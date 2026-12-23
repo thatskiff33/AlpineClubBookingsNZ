@@ -36,8 +36,10 @@ import { loadRefusalFromBody, saveErrorMessage, saveRefusalFromBody } from "@/ho
 import { ApiRefusalError, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import {
   BACKFILL_FALLBACK,
+  BACKFILL_UNCONFIRMED,
   hidesPanel,
   SAVE_FALLBACK,
+  SAVE_UNCONFIRMED,
   VIEW_FORBIDDEN,
 } from "@/components/admin/finance-report-mappings-refusals";
 
@@ -371,6 +373,8 @@ export function FinanceReportMappingsPanel() {
         | { error?: string; details?: unknown }
         | null;
       if (!response.ok || !body || !("categories" in body)) {
+        // Saved, but the reply cannot be read: not a refusal, so not a failure.
+        if (response.ok) throw new Error(SAVE_UNCONFIRMED);
         const detailText =
           body &&
           typeof body === "object" &&
@@ -388,8 +392,8 @@ export function FinanceReportMappingsPanel() {
       setState(toEditorState(body));
       setMessage("Finance report mappings saved.");
     } catch (saveError) {
-      // A dropped connection shows the fallback, not the browser's text.
-      setError(refusalMessageOr(saveError, SAVE_FALLBACK));
+      // Not a refusal: the connection dropped, so the outcome is unknown.
+      setError(refusalMessageOr(saveError, SAVE_UNCONFIRMED));
     } finally {
       setSaving(false);
     }
@@ -420,7 +424,7 @@ export function FinanceReportMappingsPanel() {
       );
       await loadMappings();
     } catch (backfillError) {
-      setError(refusalMessageOr(backfillError, BACKFILL_FALLBACK));
+      setError(refusalMessageOr(backfillError, BACKFILL_UNCONFIRMED));
     } finally {
       setBackfilling(false);
     }

@@ -3,6 +3,12 @@ import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-messag
 /** How the finance report mappings panel words a refused request (#5347). */
 export const SAVE_FALLBACK = "Failed to save finance mappings";
 export const BACKFILL_FALLBACK = "Finance backfill failed";
+// A dropped connection leaves the outcome unknown: the save, or the backfill
+// still running on the server, may have gone through, so neither claims failure.
+export const SAVE_UNCONFIRMED =
+  "Could not confirm the save. Reload the page to check the finance mappings.";
+export const BACKFILL_UNCONFIRMED =
+  "Could not confirm the backfill. It may still be running, so wait a few minutes before running it again.";
 
 // A bare 403 on either load hides the panel instead (`hidesPanel`), so this is
 // only the shared load reader's required sentence, never shown. It names the

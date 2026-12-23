@@ -165,9 +165,9 @@ describe("finance report mappings panel, other loads and writes", () => {
     expect(await screen.findByText("Invalid finance report mappings Name is required. Code 200 is used twice.")).toBeInTheDocument();
   });
   it.each([
-    ["Save", "Failed to save finance mappings"],
-    ["Backfill History", "Finance backfill failed"],
-  ])("%s with a dropped connection shows the fallback, not the browser's text", async (button, fallback) => {
+    ["Save", "Could not confirm the save. Reload the page to check the finance mappings."],
+    ["Backfill History", "Could not confirm the backfill. It may still be running, so wait a few minutes before running it again."],
+  ])("%s with a dropped connection says it could not be confirmed, never that it failed", async (button, unconfirmed) => {
     let first = true;
     vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
       if (String(input).includes("chart-of-accounts")) return Response.json({ accounts: [] });
@@ -177,8 +177,16 @@ describe("finance report mappings panel, other loads and writes", () => {
     render(<FinanceReportMappingsPanel />);
     await screen.findByDisplayValue("Lodge fees");
     fireEvent.click(screen.getByRole("button", { name: button }));
-    expect(await screen.findByText(fallback)).toBeInTheDocument();
-    expect(screen.queryByText("Failed to fetch")).toBeNull();
+    expect(await screen.findByText(unconfirmed)).toBeInTheDocument();
+    expect(screen.queryByText(/failed/i)).toBeNull();
+  });
+  it("a 2xx save with an unreadable reply says it could not be confirmed", async () => {
+    let first = true;
+    stub([["finance-report-mappings", () => (first ? ((first = false), mappingsOk()) : new Response("<html>ok</html>", { status: 200 }))]], () => Response.json({ accounts: [] }));
+    render(<FinanceReportMappingsPanel />);
+    await screen.findByDisplayValue("Lodge fees");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Could not confirm the save. Reload the page to check the finance mappings.")).toBeInTheDocument();
   });
 });
 
