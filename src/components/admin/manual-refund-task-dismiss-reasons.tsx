@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { toast } from "sonner";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import { useClubFormat } from "@/components/club-format-provider";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { Button } from "@/components/ui/button";
@@ -78,7 +79,7 @@ export function ManualRefundTaskDismissReasons({
       });
       const data = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (!response.ok) {
-        toast.error(data?.error ?? "Could not record this refund.");
+        toast.error(saveRefusalSentence(response.status, data, "Could not record this refund."));
       } else {
         toast.success(data?.message ?? "Done.");
         setOpen(false);

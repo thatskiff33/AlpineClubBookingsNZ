@@ -1,5 +1,6 @@
 "use client";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
@@ -367,7 +368,7 @@ export function DeadCardRefundsPanel({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        fail(typeof data.error === "string" ? data.error : "Could not close the card refund.");
+        fail(saveRefusalSentence(res.status, data, "Could not close the card refund."));
         // The refund or its payment moved since this page was read.
         if (res.status === 409) router.refresh();
         return;

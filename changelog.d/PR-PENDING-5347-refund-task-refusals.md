@@ -1,0 +1,2 @@
+- **The refund task queue and the card refund screens now show the server's own reason when a write is refused (#5347).**
+  This covers closing, dismissing, reopening, reducing and crediting a refund task, and marking a card refund resolved, closing it as paid another way, or trying the card again. A refusal with a reason shows that reason. A refusal with none shows that the change was not saved for your admin role, instead of the bare word "Forbidden". A server fault shows the screen's own message. Nothing to do after upgrading.

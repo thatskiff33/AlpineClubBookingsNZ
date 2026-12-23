@@ -1,5 +1,6 @@
 "use client";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 import { useState } from "react";
 import { toast } from "sonner";
@@ -120,7 +121,7 @@ export function ManualRefundTaskReopenCard({
         | { error?: string; message?: string }
         | null;
       if (!response.ok) {
-        toast.error(data?.error ?? "Could not put this item back on the queue.");
+        toast.error(saveRefusalSentence(response.status, data, "Could not put this item back on the queue."));
         return;
       }
       toast.success(data?.message ?? "Put back on the queue.");
