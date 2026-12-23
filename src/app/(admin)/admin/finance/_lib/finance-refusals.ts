@@ -14,6 +14,18 @@ export const REPORTS_VIEW_FORBIDDEN = `Your admin role cannot view these reports
 export const SUBSCRIPTIONS_VIEW_FORBIDDEN = `Your admin role cannot view subscriptions. Finance view access is required. ${REFRESH_HINT}`
 export const BILLING_VIEW_FORBIDDEN = `Your admin role cannot view the billing preview. Finance view access is required. ${REFRESH_HINT}`
 
+/** The sentence for a Finance read the admin's role may not make, naming the access its route needs. */
+export function financeViewForbidden(what: string): string {
+  return `Your admin role cannot view ${what}. Finance view access is required. ${REFRESH_HINT}`
+}
+
+/** The Xero pages (#5347): every `/api/admin/xero` read is Finance view. */
+export const XERO_VIEW_FORBIDDEN = financeViewForbidden("this Xero information")
+export const UNALLOCATED_VIEW_FORBIDDEN = financeViewForbidden("unallocated payments")
+export const MEMBER_GROUPING_VIEW_FORBIDDEN = financeViewForbidden("Xero member grouping")
+export const TAX_CATEGORIES_VIEW_FORBIDDEN = financeViewForbidden("the tax categories")
+export const TAX_OVERRIDES_VIEW_FORBIDDEN = financeViewForbidden("the GST override status")
+
 /** The sentence for a refused read: {@link loadRefusalFromResponse}'s. */
 export async function financeLoadSentence(
   response: Response,

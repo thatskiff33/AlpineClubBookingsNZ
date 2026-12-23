@@ -20,18 +20,23 @@ import { useAdminAreaEditAccess, useCanOpenAdminPath } from "@/hooks/use-admin-a
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code";
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
-import { apiErrorMessageFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { readApiObjectOrEmpty } from "@/lib/api-error-message";
+import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import { normaliseClubCurrencyCode, type ClubFormat } from "@/lib/club-format";
 import { formatStayDateOrNull, requireInstant } from "@/lib/club-time";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import { unverifiedCashCreditRefresh, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { formatCents, formatCentsPlain, formatCentsWithCurrencyCode } from "@/lib/utils";
 import { buildXeroContactUrl } from "@/lib/xero-links";
+import { UNALLOCATED_VIEW_FORBIDDEN } from "../../_lib/finance-refusals";
+import { xeroWriteSentence } from "../../_lib/xero-refusals";
 import type { XeroCashCreditQueue, XeroCashCreditQueueRow } from "@/lib/xero-cash-credits";
 
 /** What `GET /api/admin/xero/cash-credits` sends: the server's own shapes, with the instant as JSON text. */
 type QueueRow = XeroCashCreditQueueRow;
 type Queue = Omit<XeroCashCreditQueue, "refreshedAt"> & { refreshedAt: string | null };
+
+const LOAD_FALLBACK = "Could not load unallocated payments.";
 
 const KIND_LABEL: Record<QueueRow["kind"], string> = { OVERPAYMENT: "Overpayment", PREPAYMENT: "Prepayment" };
 
@@ -82,10 +87,10 @@ export default function XeroUnallocatedPaymentsPage() {
     try {
       const res = await fetch("/api/admin/xero/cash-credits");
       const body = await readApiObjectOrEmpty(res);
-      if (!res.ok) throw new Error(apiErrorMessageFromBody(body, "Could not load unallocated payments."));
+      if (!res.ok) throw loadRefusalFromBody(res.status, body, LOAD_FALLBACK, UNALLOCATED_VIEW_FORBIDDEN);
       setQueue(body as unknown as Queue);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load unallocated payments.");
+      setLoadError(err instanceof Error ? err.message : LOAD_FALLBACK);
     }
   }, []);
 
@@ -101,7 +106,7 @@ export default function XeroUnallocatedPaymentsPage() {
       const res = await fetch("/api/admin/xero/cash-credits", { method: "POST" });
       const body = await readApiObjectOrEmpty(res);
       if (!res.ok) {
-        failAction(apiErrorMessageFromBody(body, unverifiedCashCreditRefresh));
+        failAction(xeroWriteSentence(res.status, body, unverifiedCashCreditRefresh));
         return;
       }
       if (body.queue) {
@@ -375,7 +380,7 @@ function ConvertToCredit({
       });
       const body = await readApiObjectOrEmpty(res);
       if (!res.ok) {
-        setError(apiErrorMessageFromBody(body, "Could not send the conversion for approval."));
+        setError(saveRefusalSentence(res.status, body, "Could not send the conversion for approval."));
         return;
       }
       setOpen(false);

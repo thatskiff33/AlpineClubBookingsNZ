@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFullAdminEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
 
 /**
  * Derives the Xero setup wizard's server truth (#2080) — the `context` the
@@ -54,6 +55,12 @@ export interface XeroOrgReadError {
   rateLimit: "minute" | "day" | null;
   /** Seconds Xero asked us to wait, when it said (else null). */
   retryAfterSeconds: number | null;
+  /**
+   * The route's own sentence, for a `forbidden` read whose 403 carried one
+   * ("Confirm it's you before continuing."); absent for a bare 403, which the
+   * step words itself (#5347).
+   */
+  message?: string;
 }
 
 export type XeroCredentialKey = "client_id" | "client_secret" | "webhook_key";
@@ -435,8 +442,11 @@ export function useXeroWizardContext(serverConfig: XeroWizardServerConfig): {
         } else if (orgRes.status === 403) {
           // THIS SITE refused, not Xero: the signed-in admin has no finance
           // access. Retrying and waiting are both useless, so this is its own
-          // case rather than a mislabelled "temporarily unavailable".
-          reportOrgFailure(plainFailure("forbidden"));
+          // case rather than a mislabelled "temporarily unavailable". A 403 that
+          // carries its own sentence keeps it (#5347); a bare one is worded by
+          // the step.
+          const refusal = wordedForbiddenRefusal(await readApiErrorBody(orgRes));
+          reportOrgFailure({ ...plainFailure("forbidden"), message: refusal?.message });
         } else {
           // Our OWN route failed. We never learned anything about Xero, so this
           // must not be dressed up as "Xero is unavailable" (F6).
