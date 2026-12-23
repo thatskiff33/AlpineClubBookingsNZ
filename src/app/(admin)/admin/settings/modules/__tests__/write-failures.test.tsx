@@ -6,13 +6,20 @@
  * Both parsed every reply as JSON and showed `err.message`, so an HTML 502
  * from the proxy read as a JSON parse error and a dropped connection as
  * "Failed to fetch". Both now use the shared response reader and throw an
- * `ApiRefusalError`; a 403 keeps the shared forbidden-save reason.
+ * `ApiRefusalError`. A refused load or save reads the one way every admin
+ * screen does (#5347): a worded 403 keeps its own sentence, a bare 403 shows the
+ * shared save reason (or, on the load, the page's own view-forbidden sentence),
+ * never the raw word "Forbidden".
  */
 
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsABareForbiddenLoad,
+  itWordsA403Save,
+} from "@/lib/__tests__/support/failed-write-cases";
 import { MODULE_KEYS, type ModuleSettingsValues } from "@/config/modules";
 
 // The page refreshes the admin layout after a save (#5091), so it needs a router.
@@ -92,12 +99,16 @@ describe("modules page refusals", () => {
   });
 
   describe("loading the modules", () => {
-    itShowsEveryRefusal({
-      fallback: "Failed to load modules",
-      submit: async (answer) => {
-        installFetch({ load: answer });
-        render(<AdminModulesPage />);
-      },
+    const submit = async (answer: Answer) => {
+      installFetch({ load: answer });
+      render(<AdminModulesPage />);
+    };
+    itShowsEveryRefusal({ fallback: "Failed to load modules", submit });
+    itKeepsAWordedForbiddenLoad({ submit });
+    itWordsABareForbiddenLoad({
+      submit,
+      viewForbidden:
+        "Your admin role cannot view the module settings. Support view access is required. Refresh the page to see the latest permissions.",
     });
   });
 
@@ -110,11 +121,11 @@ describe("modules page refusals", () => {
       },
     });
 
-    it("keeps the forbidden-save reason for a 403", async () => {
-      installFetch({ save: () => Response.json({ error: "Forbidden" }, { status: 403 }) });
-      await turnTheModuleOffAndSave();
-
-      expect(await screen.findByText(ADMIN_FORBIDDEN_SAVE_REASON)).toBeInTheDocument();
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ save: answer });
+        await turnTheModuleOffAndSave();
+      },
     });
 
     it("says so after a successful save", async () => {

@@ -26,8 +26,8 @@ import {
 } from "@/lib/config-transfer/preview";
 import { getAdminPage } from "@/lib/admin-hubs";
 import { ConfigImportClearUpWarning } from "@/components/admin/config-import-clear-up-warning";
-import { ApiRefusalError, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
-import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalFromBody, refusalFromResponse } from "./config-transfer-refusals";
 
 // Full-admin Configuration Export & Import page. Export selected categories to a
 // portable zip; import a bundle via a mandatory dry-run before applying (the
@@ -92,18 +92,6 @@ function downloadBlob(blob: Blob, filename: string): void {
 }
 
 const READ_FAILED = "Could not read the bundle.";
-
-/**
- * The sentence for a refused config transfer call (#5347). Every one of these
- * routes is Full-Admin only, so a bare 403 says so; a worded 403 keeps its own.
- */
-function refusalFromBody(res: Response, body: unknown, fallback: string): ApiRefusalError {
-  return new ApiRefusalError(fullAdminWriteRefusalSentence(res.status, body, fallback));
-}
-
-async function refusalFromResponse(res: Response, fallback: string): Promise<ApiRefusalError> {
-  return refusalFromBody(res, await readApiErrorBody(res), fallback);
-}
 
 export default function ConfigTransferPage() {
   // The exported bundle is stamped with the CLUB's PERSISTED day. Two operators

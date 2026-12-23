@@ -114,7 +114,7 @@ afterEach(() => {
 
 describe.each(ACTIONS)("a failed $name", ({ name, fallback, enabled }) => {
   it("takes focus, and takes it again when it repeats word for word", async () => {
-    answerWrites(() => Response.json({ error: "The central server said no." }, { status: 502 }));
+    answerWrites(() => Response.json({ error: "The central server said no." }, { status: 422 }));
     render(<AlpineServerSetup initialState={initial(enabled)} />);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -205,7 +205,7 @@ describe("successes and notices stay passive", () => {
     let fail = true;
     answerWrites(() =>
       fail
-        ? Response.json({ error: "The central server said no." }, { status: 502 })
+        ? Response.json({ error: "The central server said no." }, { status: 422 })
         : Response.json({ baseUrl: "https://central.test" }),
     );
     render(<AlpineServerSetup initialState={initial()} />);

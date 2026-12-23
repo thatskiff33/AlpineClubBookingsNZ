@@ -111,7 +111,8 @@ describe("Modules layout refresh", () => {
 
   it.each([
     ["forbidden", 403, {}, ADMIN_FORBIDDEN_SAVE_REASON],
-    ["server error", 500, { error: "Could not save" }, "Could not save"],
+    ["refused", 422, { error: "Could not save" }, "Could not save"],
+    ["server error carrying a sentence", 500, { error: "connect ECONNREFUSED" }, "Failed to save modules"],
     ["missing settings", 200, { modules: [] }, "Failed to save modules"],
     ["missing modules", 200, { settings: DEFAULT_MODULE_SETTINGS }, "Failed to save modules"],
   ])("does not refresh after a %s save", async (_name, status, body, error) => {
@@ -145,7 +146,8 @@ describe("Modules layout refresh", () => {
   });
 
   it.each([
-    ["a server error", () => response({ error: "Could not load" }, 500), "Could not load"],
+    ["a refusal", () => response({ error: "Could not load" }, 422), "Could not load"],
+    ["a server error carrying a sentence", () => response({ error: "connect ECONNREFUSED" }, 500), "Failed to load modules"],
     ["a reply without settings", () => response({ modules: [] }), "Failed to load modules"],
     ["a reply without modules", () => response({ settings: DEFAULT_MODULE_SETTINGS }), "Failed to load modules"],
   ])("does not refresh the layout when Refresh gets %s", async (_name, reply, error) => {

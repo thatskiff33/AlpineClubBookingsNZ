@@ -19,7 +19,7 @@ import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { ADMIN_FULL_ADMIN_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { readApiErrorBody } from "@/lib/api-error-message";
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import { parseInstant, type BoundClubTime } from "@/lib/club-time";
@@ -178,9 +178,7 @@ export function CredentialsStep({
       );
       helpers.refresh();
     } catch (saveError) {
-      failure.fail(
-        saveError instanceof Error ? saveError.message : "Failed to save.",
-      );
+      failure.fail(refusalMessageOr(saveError, "Failed to save."));
     } finally {
       setSaving(false);
     }
