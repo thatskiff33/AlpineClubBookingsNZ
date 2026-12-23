@@ -34,7 +34,12 @@ import {
 } from "@/lib/induction-display";
 
 import { adminHref } from "@/lib/admin-hubs";
-import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  MEMBER_SEARCH_FORBIDDEN_REASON,
+  REGISTER_FORBIDDEN_REASON,
+} from "@/components/admin/induction-template-refusal-copy";
 
 interface RegisterRow {
   id: string;
@@ -87,6 +92,10 @@ const KIND_OPTIONS: InductionKind[] = [
   "YOUTH_TO_FULL",
 ];
 
+async function memberSearchRefusal(res: Response): Promise<string> {
+  return (await loadRefusalFromResponse(res, "Failed to search members", MEMBER_SEARCH_FORBIDDEN_REASON)).message;
+}
+
 export function InductionRegisterTable() {
   const { hutLeaderLabel } = useClubIdentity();
   const clubTime = useClubTime();
@@ -118,10 +127,11 @@ export function InductionRegisterTable() {
       const res = await fetch(`/api/admin/inductions?${params.toString()}`, {
         credentials: "same-origin",
       });
+      if (!res.ok) throw await loadRefusalFromResponse(res, "Failed to load register", REGISTER_FORBIDDEN_REASON);
       const body = await res.json();
       setRows(body.inductions ?? []);
-    } catch {
-      toast.error("Failed to load register");
+    } catch (err) {
+      toast.error(refusalMessageOr(err, "Failed to load register"));
     } finally {
       setLoading(false);
     }
@@ -137,6 +147,10 @@ export function InductionRegisterTable() {
       `/api/admin/members?search=${encodeURIComponent(memberSearch.trim())}`,
       { credentials: "same-origin" }
     );
+    if (!res.ok) {
+      toast.error(await memberSearchRefusal(res));
+      return;
+    }
     const body = await res.json().catch(() => ({}));
     setMemberResults((body.members ?? []).slice(0, 10));
   }
@@ -147,6 +161,10 @@ export function InductionRegisterTable() {
       `/api/admin/members?search=${encodeURIComponent(signerSearch.trim())}`,
       { credentials: "same-origin" }
     );
+    if (!res.ok) {
+      toast.error(await memberSearchRefusal(res));
+      return;
+    }
     const body = await res.json().catch(() => ({}));
     const results: MemberResult[] = (body.members ?? []).slice(0, 10);
     setSignerResults(results.filter((m) => !selectedSigners.some((s) => s.id === m.id)));
@@ -184,6 +202,10 @@ export function InductionRegisterTable() {
       `/api/admin/members?search=${encodeURIComponent(reassignSearch.trim())}`,
       { credentials: "same-origin" }
     );
+    if (!res.ok) {
+      toast.error(await memberSearchRefusal(res));
+      return;
+    }
     const body = await res.json().catch(() => ({}));
     const results: MemberResult[] = (body.members ?? []).slice(0, 10);
     setReassignResults(
