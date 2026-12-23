@@ -23,6 +23,30 @@ export const SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE =
 export const REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE =
   "That is more account credit than this payment has left once its other open card refund is paid back to the card. Lower the credit to what is left and complete this task again.";
 
+/** ALP-1061: what each hand-back refused for an open card refund row's cash is told first. */
+const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND =
+  "That is more than this payment has left once its other open card refund is paid back to the card, so recording it would count the same money as refunded twice. Waiting will not change that.";
+
+/**
+ * ALP-1061 (`INV-PAY-150`): a hand-back marked paid back, refused because an open card refund row owes the cash it
+ * would record. As with the credit above, the refund sending leaves the room the same, so it is never a wait; each
+ * names the way out its task has (review F2, F3). An edit review lowers its amount, as the credit above does. A
+ * hand-back whose Dismiss offers "raised in error" is dismissed so if that card refund already pays the money back.
+ * Any other (an edit's refund once its booking is cancelled, a group organiser's) goes to the treasurer: its amount is
+ * fixed and its Dismiss refused or offers no such reason.
+ */
+export const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES = {
+  "lower-the-amount":
+    "That is more than this payment has left once its other open card refund is paid back to the card. Lower the amount to what is left and complete this task again.",
+  "dismiss-as-raised-in-error":
+    `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} If that card refund already pays the member this money, dismiss this task as raised in error; if not, check both with the treasurer.`,
+  treasurer:
+    `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.`,
+} as const;
+
+/** ALP-1061 review (F2, F3): which way out a hand-back's refusal for owed card cash names. */
+type HandBackOwedCardCashWayOut = keyof typeof HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES;
+
 /** The allocation's refusal for want of headroom (`RefundAllocationExceedsCapturedError`), matched by its words so a caller's mocked module needs no new export (#3924 round 4). */
 const isAllocationShortOfHeadroom = (error: unknown) => error instanceof Error && error.message === "Refund amount exceeds captured payments";
 
@@ -37,8 +61,10 @@ export function settlementWriteRefusal(
   route?: { kind: string; cardShortfall?: { nothingToAllocateMessage?: string } } | null,
   /** #4872: the live superseded-capture hold-back the allocation left alone; 0 when none. */
   supersededHeldBackCents = 0,
-  /** ALP-1033: what a cancel's card shortfall part left alone for open card refund rows; 0 when none. */
+  /** ALP-1033, ALP-1061: what the allocation left alone for open card refund rows; 0 when none. */
   owedCardCashHeldCents = 0,
+  /** ALP-1061 review (F2, F3): the way out a hand-back's refusal for that cash names. */
+  handBackWayOut: HandBackOwedCardCashWayOut = "treasurer",
 ): unknown {
   // #3030: the settlement cap is now OPERATOR-REACHABLE. Before this the amount
   // always came from cancellation or capture policy and could not exceed what
@@ -61,6 +87,7 @@ export function settlementWriteRefusal(
     }
     // ALP-1056 (`INV-PAY-150`): an edit review's account credit is allocated past what open card refund rows owe.
     if (route?.kind === "account-credit" && owedCardCashHeldCents > 0) return new ManualBookingPaymentError(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, 409);
+    if (route?.kind === "local-allocation" && owedCardCashHeldCents > 0) return new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES[handBackWayOut], 409); // ALP-1061: past what open card refund rows owe
     return new ManualBookingPaymentError("That is more than was ever captured on this payment — check the amount against the booking's payment history.", 400);
   }
   // #3032: a lock-free writer on the same payment (the charge.refunded sync; a

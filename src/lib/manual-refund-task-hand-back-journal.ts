@@ -226,6 +226,14 @@ export function handBackDismissReasons(task: PaymentHandBackTask, context: HandB
   return dismissReasonsOf(task, journalHandBackDismissal(task, context), bookingCancelled);
 }
 
+/**
+ * ALP-1061 review (F2): whether this task's Dismiss offers "raised in error" now, read off the same rule over the
+ * decision a door already holds, so a refusal names that way out only where the dialog offers it.
+ */
+export function dismissOffersRaisedInError(task: HandBackFacts & { amountCents: number | null }, dismissal: JournalHandBackDismissal, bookingCancelled: boolean): boolean {
+  return dismissReasonsOf(task, dismissal, bookingCancelled).includes("raised-in-error");
+}
+
 /** The same rule over a dismissal already decided (`decideJournalHandBackDismissal`), as the doors hold it. */
 function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, dismissal: JournalHandBackDismissal, bookingCancelled: boolean): HandBackDismissReason[] {
   if (!dismissal.asksReason) return [];

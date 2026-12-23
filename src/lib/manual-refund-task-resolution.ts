@@ -31,7 +31,7 @@ import { accountCreditWriteRefusal, settlementWriteRefusal } from "@/lib/manual-
 import { prisma } from "@/lib/prisma";
 import { clubToday } from "@/lib/club-time";
 import { lockBookingRowForOwnerRead, postRefundObligation, resolveBookingDoorClock, reverseKeptCapture } from "@/lib/member-money/doors";
-import { decideJournalHandBackDismissal, lockCancellationHandBackBeforeClaim, postHandBackCompletion, recordHandBackDismissal, takesHandBackJournalLocksFirst, withDismissReason } from "@/lib/manual-refund-task-hand-back-journal";
+import { decideJournalHandBackDismissal, dismissOffersRaisedInError, lockCancellationHandBackBeforeClaim, postHandBackCompletion, recordHandBackDismissal, takesHandBackJournalLocksFirst, withDismissReason } from "@/lib/manual-refund-task-hand-back-journal";
 // #3195: the $0 refusal is said by the settle SCREEN as well as thrown here, and
 // this module is `server-only` - so the sentence lives in a client-safe home and
 // both read it (`INV-SSOT`).
@@ -161,9 +161,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { kind: true, occurrenceKey: true, bookingId: true, lateCaptureApprovalIntentId: true, partPaymentReviewPaymentId: true, reason: true } });
     // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back.
     const handBackJournalFirst = head !== null && takesHandBackJournalLocksFirst(head);
-    if (head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst))) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    }
+    const holdsGlobalLock = head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst)); // ALP-1061: also what a hand-back's allocation may read under it
+    if (holdsGlobalLock) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     // #4840 (#4627): an edit review's booking row next, so the owner below is read under it, and the claim (the officer) and credit writes (the owner), each a Member KEY SHARE, follow it as member merge orders them. A late-capture approval and a journal hand-back take it here too, before any Payment row.
     if (head && (head.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || handBackJournalFirst)) await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
@@ -388,7 +387,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
           await lockPaymentForRefundedTotal(tx, settlementRoute.paymentId);
-          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, Boolean(settlementRoute.cardShortfall)); // ALP-1033, ALP-1047 (`INV-PAY-129`): every card shortfall part also leaves owed card cash alone
+          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, holdsGlobalLock); // ALP-1033, ALP-1047, ALP-1061 (`INV-PAY-129`, `INV-PAY-150`): every hand-back under lock(1), each card shortfall part among them (a journal hand-back), also leaves owed card cash alone
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
@@ -440,7 +439,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           });
         }
       } catch (error) {
-        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.kind === "local-allocation" ? settlementRoute.cardShortfall?.onlyTransactionIds : undefined) : 0); // ALP-1047 review: owed where the allocation may take it
+        throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.kind === "local-allocation" ? settlementRoute.cardShortfall?.onlyTransactionIds : undefined) : 0, // ALP-1047 review: owed where the allocation may take it
+          isEditReview ? "lower-the-amount" : dismissOffersRaisedInError(task, journalDismissal, task.booking.status === BookingStatus.CANCELLED) ? "dismiss-as-raised-in-error" : "treasurer"); // ALP-1061 review (F2, F3): the way out this task has
       }
       // #3599: the money the club handed back by hand, on the booking ledger.
       if (isBankTransferHandBackRoute(settlementRoute) && settlementRoute.refundCents > 0) {

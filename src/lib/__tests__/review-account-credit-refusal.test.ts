@@ -19,6 +19,7 @@ vi.mock("@/lib/card-plan-held-back", async (importOriginal) => ({
 import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import {
   accountCreditWriteRefusal,
+  HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES,
   REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE,
   settlementWriteRefusal,
   SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE,
@@ -62,11 +63,22 @@ describe("an edit review's account credit refused for want of headroom", () => {
     expect(mockReadCardPlanHeldBack).not.toHaveBeenCalled();
   });
 
-  it("only the account-credit route reads the owed figure, and its refusal asks for less credit, not a wait", () => {
-    expect(settlementWriteRefusal(new RefundAllocationExceedsCapturedError(), { kind: "local-allocation" }, 0, 10_000)).toMatchObject({ status: 400 });
-    // Review (money lens): the other refund sending never frees room, so the refusal asks for a lower credit, never a wait.
+  // ALP-1061: a hand-back's local allocation reads the owed figure too, in its own words, never the credit's.
+  // Review F2, F3: each names the way out its task has; the caller says which (`resolveManualRefundTask`).
+  // MUTATION: index the messages by a fixed way out in `settlementWriteRefusal` and two of these read the wrong one.
+  it("the account-credit refusal asks for less credit, not a wait; a hand-back's names the other refund and its own way out", () => {
+    const refused = (wayOut?: keyof typeof HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES) =>
+      settlementWriteRefusal(new RefundAllocationExceedsCapturedError(), { kind: "local-allocation" }, 0, 10_000, wayOut);
+    expect(refused("lower-the-amount")).toMatchObject({ status: 409, message: expect.stringContaining("Lower the amount to what is left and complete this task again") });
+    expect(refused("dismiss-as-raised-in-error")).toMatchObject({ status: 409, message: expect.stringContaining("dismiss this task as raised in error") });
+    expect(refused("treasurer")).toMatchObject({ status: 409, message: expect.stringContaining("to the treasurer") });
+    expect(refused()).toMatchObject({ message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.treasurer });
+    // Review (money lens): the other refund sending never frees room, so no refusal is a wait.
     expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).toContain("Lower the credit");
-    expect(REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE).not.toMatch(/once that refund has gone through/);
+    for (const message of [REVIEW_CREDIT_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, ...Object.values(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES)]) expect(message).not.toMatch(/once that refund has gone through|try again/i);
+    // Only an edit review sets its own amount: no other way out asks for one.
+    expect(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["dismiss-as-raised-in-error"]).not.toMatch(/Lower the amount/);
+    expect(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.treasurer).not.toMatch(/Lower the amount|dismiss/i);
   });
 });
 
