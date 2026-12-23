@@ -10,10 +10,18 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 import { formatStayDateOrNull } from "@/lib/club-time";
 import { saveResponseAsFile } from "@/lib/save-response-as-file";
 
 const REPORT_PATH = "/api/admin/members/subject-access";
+
+// A bare 403 on either read can only be the membership view guard: the Full
+// Admin refusals both routes give carry their own sentence (#5347).
+const REPORT_VIEW_FORBIDDEN =
+  "Your admin role cannot produce a subject access report. Membership view access is required. Refresh the page to see the latest permissions.";
+const GUEST_VIEW_FORBIDDEN =
+  "Your admin role cannot search guests for a subject access report. Membership view access is required. Refresh the page to see the latest permissions.";
 
 type Lookup = SubjectAccessSubject;
 
@@ -46,8 +54,11 @@ export function SubjectAccessReport({ memberId, className }: { memberId: string;
     try {
       const response = await fetchWithRecentAuth(`${REPORT_PATH}?${new URLSearchParams(lookup)}`);
       if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        setError(body.error ?? "Could not produce the report.");
+        const body = await response.json().catch(() => null);
+        setError(
+          loadRefusalFromBody(response.status, body, "Could not produce the report.", REPORT_VIEW_FORBIDDEN)
+            .message,
+        );
         return;
       }
       await saveResponseAsFile(response, "subject-access-report.json");
@@ -66,12 +77,15 @@ export function SubjectAccessReport({ memberId, className }: { memberId: string;
       const response = await fetch(
         `${REPORT_PATH}/guests?${new URLSearchParams({ name: guestName.trim() })}`,
       );
-      const body = (await response.json().catch(() => ({}))) as { guests?: GuestMatch[]; error?: string };
-      if (!response.ok || !body.guests) {
-        setError(body.error ?? "Could not search guests.");
+      const body = await response.json().catch(() => null);
+      const found = (body as { guests?: GuestMatch[] } | null)?.guests;
+      if (!response.ok || !found) {
+        setError(
+          loadRefusalFromBody(response.status, body, "Could not search guests.", GUEST_VIEW_FORBIDDEN).message,
+        );
         return;
       }
-      setGuests(body.guests);
+      setGuests(found);
     } catch {
       setError("Could not search guests.");
     } finally {
