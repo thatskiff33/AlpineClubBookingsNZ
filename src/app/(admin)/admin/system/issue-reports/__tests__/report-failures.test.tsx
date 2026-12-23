@@ -11,7 +11,12 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 const navigation = vi.hoisted(() => ({ searchParams: new URLSearchParams() }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => navigation.searchParams }));
@@ -59,7 +64,7 @@ const report = {
 
 type Answer = () => Response | Promise<Response>;
 
-function installFetch({ detail, update }: { detail?: Answer; update?: Answer }) {
+function installFetch({ list, detail, update }: { list?: Answer; detail?: Answer; update?: Answer }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/api/admin/issue-reports/report-1")) {
@@ -68,7 +73,7 @@ function installFetch({ detail, update }: { detail?: Answer; update?: Answer }) 
       }
       return (detail ?? (() => Response.json({ report })))();
     }
-    return Response.json({ reports: [report], total: 1, page: 1, pageSize: 20, totalPages: 1 });
+    return (list ?? (() => Response.json({ reports: [report], total: 1, page: 1, pageSize: 20, totalPages: 1 })))();
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -102,6 +107,46 @@ afterEach(() => {
 });
 
 describe("issue report refusals", () => {
+  // #5347: the list, the report and the update read a 403 the one way every
+  // admin screen does: a worded 403 keeps its sentence, a bare 403 on a read
+  // shows the page's own "cannot view" sentence and on a write the shared
+  // reason, never the raw word "Forbidden".
+  describe("loading the list", () => {
+    const submit = async (answer: Answer) => {
+      installFetch({ list: answer });
+      render(<AdminIssueReportsPage />);
+    };
+    itWordsABareForbiddenLoad({
+      submit,
+      viewForbidden:
+        "Your admin role cannot view issue reports. Support view access is required. Refresh the page to see the latest permissions.",
+    });
+    itKeepsAWordedForbiddenLoad({ submit });
+    itShowsEveryRefusal({ submit, fallback: "Failed to load issue reports." });
+  });
+
+  describe("a bare or worded 403 on opening a report", () => {
+    const submit = async (answer: Answer) => {
+      installFetch({ detail: answer });
+      await viewTheReport();
+    };
+    itWordsABareForbiddenLoad({
+      submit,
+      viewForbidden:
+        "Your admin role cannot view this issue report. Support view access is required. Refresh the page to see the latest permissions.",
+    });
+    itKeepsAWordedForbiddenLoad({ submit });
+  });
+
+  describe("a 403 on resolving a report", () => {
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ update: answer });
+        await resolveTheReport();
+      },
+    });
+  });
+
   describe("opening a report", () => {
     itShowsEveryRefusal({
       fallback: "Failed to load report",

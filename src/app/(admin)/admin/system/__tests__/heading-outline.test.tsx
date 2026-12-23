@@ -163,7 +163,8 @@ describe("/admin/system/ai-assistant heading outline (#5216)", () => {
     });
     render(await AiAssistantPage());
     if (state === "loaded") await screen.findByText("2026-07", { exact: false });
-    else if (state === "failed") await screen.findAllByText(/The service is unavailable/);
+    // #5347: a 5xx shows each card's own message, not the server's sentence.
+    else if (state === "failed") await screen.findAllByText(/Could not load (the spend cap|AI usage)\./);
     expect(headingNamesAt(2)).toEqual(AI_CARDS);
     expectSoundOutline("AI help assistant");
   });

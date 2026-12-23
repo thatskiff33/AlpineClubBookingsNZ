@@ -13,7 +13,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { requireInstant } from "@/lib/club-time";
 import type { MailFeedbackSecretState } from "@/lib/email/mail-feedback/credentials";
 import type { MailFeedbackSetup, UnusedMailFeedbackSecret } from "@/lib/email/mail-feedback/setup";
@@ -91,7 +91,7 @@ async function removeStoredSecret(credentialKey: string, version: string): Promi
   try {
     const query = new URLSearchParams({ key: credentialKey, version });
     const res = await fetchWithRecentAuth(`${REMOVE_URL}?${query}`, { method: "DELETE" });
-    return res.ok ? null : await apiErrorMessageFromResponse(res, fallback);
+    return res.ok ? null : saveErrorMessage(await saveRefusalFromResponse(res, fallback), fallback);
   } catch {
     return fallback;
   }
@@ -246,7 +246,8 @@ function RelayServiceCard({ setup }: { setup: Extract<MailFeedbackSetup, { kind:
         body: JSON.stringify({ provider: "mail-feedback", key: setup.credentialKey, value: trimmed }),
       });
       if (!res.ok) {
-        failSave(await apiErrorMessageFromResponse(res, `Could not store the ${guide.secretLabel.toLowerCase()}.`));
+        const storeFallback = `Could not store the ${guide.secretLabel.toLowerCase()}.`;
+        failSave(saveErrorMessage(await saveRefusalFromResponse(res, storeFallback), storeFallback));
         return;
       }
       const saved: { setAt?: string; version?: string } | null = await res.json().catch(() => null);

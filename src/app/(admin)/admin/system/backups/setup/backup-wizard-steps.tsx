@@ -19,12 +19,14 @@ import {
   MAX_BACKUP_RETENTION_DAYS,
 } from "@/lib/backup-config-shared";
 import type { BackupWizardContext } from "./use-backup-wizard-context";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { adminHref } from "@/lib/admin-hubs";
 
 const CREDENTIALS_ENDPOINT = "/api/admin/integrations/credentials";
 const CONFIG_ENDPOINT = "/api/admin/backups/config";
 const RUN_ENDPOINT = "/api/admin/backups/run";
+const CONFIG_SAVE_FALLBACK = "Could not save the configuration.";
+const VERIFY_FALLBACK = "Could not start a verification backup.";
 
 /** Human-readable size for the verified backup object (base-1024). */
 function formatBytes(bytes: number): string {
@@ -47,7 +49,7 @@ async function writeCredential(key: string, value: string): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider: "backup", key, value }),
   });
-  if (!res.ok) throw new Error(await apiErrorMessageFromResponse(res, `Could not save ${key}.`));
+  if (!res.ok) throw await saveRefusalFromResponse(res, `Could not save ${key}.`);
 }
 
 /** Write non-secret backup configuration through the backups config route. */
@@ -58,9 +60,7 @@ async function writeConfig(payload: Record<string, unknown>): Promise<void> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) {
-    throw new Error(await apiErrorMessageFromResponse(res, "Could not save the configuration."));
-  }
+  if (!res.ok) throw await saveRefusalFromResponse(res, CONFIG_SAVE_FALLBACK);
 }
 
 function SetStatus({ set }: { set: boolean }) {
@@ -177,7 +177,7 @@ export function CredentialsStep({
       setSuccess("Saved. Stored values are write-only and never shown again.");
       helpers.refresh();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save.");
+      setError(saveErrorMessage(saveError, "Could not save."));
     } finally {
       setSaving(false);
     }
@@ -310,7 +310,7 @@ export function DestinationStep({
       setSuccess("Destination saved.");
       helpers.refresh();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save.");
+      setError(saveErrorMessage(saveError, "Could not save."));
     } finally {
       setSaving(false);
     }
@@ -426,7 +426,7 @@ export function OperationalStep({
       setSuccess("Backup configuration saved.");
       helpers.refresh();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save.");
+      setError(saveErrorMessage(saveError, "Could not save."));
     } finally {
       setSaving(false);
     }
@@ -550,12 +550,12 @@ export function VerificationStep({
         credentials: "same-origin",
       });
       if (!res.ok && res.status !== 202) {
-        setError(await apiErrorMessageFromResponse(res, "Could not start a verification backup."));
+        setError(saveErrorMessage(await saveRefusalFromResponse(res, VERIFY_FALLBACK), VERIFY_FALLBACK));
         return;
       }
       helpers.refresh();
     } catch {
-      setError("Could not start a verification backup.");
+      setError(VERIFY_FALLBACK);
     } finally {
       setStarting(false);
     }
