@@ -1444,6 +1444,7 @@ describe("tabs and anchors", () => {
       ["family-groups", ["groups", "suggestions"], []],
       ["health", [], ["integration-readiness"]],
       ["stuck-states", [], ["bank-refund-voids", ...STUCK_STATE_ROW_ANCHORS, ...STUCK_STATE_MONEY_ROW_ANCHORS]],
+      ["ai-diagnostics", [], ["diagnostics-key", "diagnostics-budget"]],
     ]);
   });
 
@@ -1572,6 +1573,18 @@ describe("tabs and anchors", () => {
       renders: "<BankRefundVoidsToAnswerPanel",
       file: "src/components/admin/bank-refund-voids-to-answer-panel.tsx",
       id: "id={BANK_REFUND_VOIDS_ANCHOR}",
+    },
+    // ALP-947: the AI Diagnostics page puts these ids on its key card and budget
+    // section through the constant the status items and the Help refusals link by.
+    "diagnostics-key": {
+      renders: "id={DIAGNOSTICS_PAGE_ANCHORS.key}",
+      file: "src/lib/ai-diagnostics-blockers.ts",
+      id: 'key: "diagnostics-key"',
+    },
+    "diagnostics-budget": {
+      renders: "id={DIAGNOSTICS_PAGE_ANCHORS.budget}",
+      file: "src/lib/ai-diagnostics-blockers.ts",
+      id: 'budget: "diagnostics-budget"',
     },
     ...Object.fromEntries(
       STUCK_STATE_ROW_ANCHORS.map((anchor) => [
@@ -2816,6 +2829,12 @@ describe("who may import the registry", () => {
     "src/app/(admin)/admin/system/health/_components/health-dashboard.tsx":
       "C7: the Email Deliverability and Background Jobs cards link with adminHref",
     "src/app/(admin)/admin/system/stuck-states/page.tsx": "C7: the System Health link is adminHref",
+    "src/app/(admin)/admin/system/ai-diagnostics/page.tsx":
+      "ALP-947: the status items link to the Modules page and to the key and budget sections (adminHref, adminAnchorHref)",
+    "src/lib/ai-diagnostics-blockers.ts":
+      "ALP-947: types the page's anchors against the ones the registry declares for it",
+    "src/components/help-widget/use-diagnostics-chat.ts":
+      "ALP-947: a refusal links to the AI Diagnostics page or the section that holds its fix (adminHref, adminAnchorHref)",
     "src/app/(admin)/admin/booking-desk/waitlist/page.tsx":
       "C7: the audit-log and email deliverability links are adminHref; C10: its own address is adminHref",
     "src/app/api/issue-reports/route.ts": "C7: the alert email's Issue Reports link is adminHref",

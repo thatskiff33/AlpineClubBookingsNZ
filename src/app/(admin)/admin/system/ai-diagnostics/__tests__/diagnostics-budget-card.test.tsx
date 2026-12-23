@@ -28,7 +28,13 @@ import { adminPageLabelById } from "@/lib/admin-menu-path";
 
 import { DiagnosticsBudgetCard } from "../_components/diagnostics-budget-card";
 
-const mocks = vi.hoisted(() => ({ canEdit: true as boolean | undefined }));
+const mocks = vi.hoisted(() => ({
+  canEdit: true as boolean | undefined,
+  refresh: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: mocks.refresh }),
+}));
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
   useAdminAreaEditAccess: () => mocks.canEdit,
@@ -188,6 +194,34 @@ describe("the server owns the number (#2378 decision 3)", () => {
   currency, and nothing else. A euro club therefore still takes "$25.00", and
   no club takes a trailing sign.
 */
+describe("saving the budget refreshes the page's status (ALP-947)", () => {
+  async function save(responses: Array<ReturnType<typeof settingsResponse> | { ok: false; status: number }>) {
+    const fetchMock = vi.fn();
+    for (const r of responses) fetchMock.mockResolvedValueOnce(r);
+    vi.stubGlobal("fetch", fetchMock);
+    render(<DiagnosticsBudgetCard moduleEnabled />);
+    const input = (await screen.findByTestId("budget-input")) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "40" } });
+    fireEvent.click(screen.getByTestId("budget-save"));
+  }
+
+  it("asks the server to re-render the page once the save succeeds", async () => {
+    await save([
+      settingsResponse(), // initial read
+      { ok: true, status: 200 } as never, // PUT
+      settingsResponse({ monthlyBudgetCents: 4000 }), // re-read
+    ]);
+    await screen.findByTestId("budget-saved");
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refresh when the save was refused", async () => {
+    await save([settingsResponse(), { ok: false, status: 500 }]);
+    await screen.findByTestId("budget-error");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+});
+
 describe("the budget parse does not follow the club's currency (#5748)", () => {
   const clubs = [
     { name: "an NZD club (en-NZ)", currencyCode: "NZD", locale: "en-NZ" },

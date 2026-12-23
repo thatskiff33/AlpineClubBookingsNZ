@@ -11,7 +11,7 @@ import { useDiagnosticsRecord } from "./help-widget-context";
  * SUBJECT (AID-7, #2378, owner decision D11, 13 Aug 2026).
  *
  * WHY IT EXISTS. The page-context registry declares a `recordKind` on the bookings,
- * booking-requests (#2812), waitlist and payments lists, but a list does not say
+ * booking-requests (#2812), waitlist, payments and refund-requests lists, but a list does not say
  * WHICH row the operator means, and there is no `/admin/bookings/[id]` page in this
  * codebase — admin rows link out
  * to the member-facing `/bookings/{id}`, which is not an admin route and is not in the

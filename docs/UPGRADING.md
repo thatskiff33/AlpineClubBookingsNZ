@@ -1059,7 +1059,7 @@ Do these once the release is deployed, except a step marked "before or during th
   "Re-provision the AI Diagnostics role after the upgrade (#5402)", has the
   command and the rollback.
 
-  How to check it worked: Admin → AI Diagnostics no longer shows the database role as `over_privileged`,
+  How to check it worked: Admin → Help & system → AI Diagnostics no longer shows the database role as `over_privileged`,
   or the deployment does not use AI Diagnostics with its read-only role.
 
   From [#5424](https://github.com/thatskiff33/AlpineClubBookingsNZ/pull/5424).

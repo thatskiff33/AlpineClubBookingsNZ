@@ -25,9 +25,19 @@ import {
   type DiagnosticsViewState,
 } from "@/components/help-widget/help-widget-context";
 import type { HelpPageContent } from "@/lib/help/types";
-import type { DiagnosticsAskResponse } from "@/lib/diagnostics/answer/contract";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import {
+  DIAGNOSTICS_PAGE_ANCHORS,
+  DIAGNOSTICS_PAGE_ANCHOR_LABELS,
+} from "@/lib/ai-diagnostics-blockers";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
+import {
+  DIAGNOSTICS_ASK_BLOCKED_COPY,
+  type DiagnosticsAskResponse,
+} from "@/lib/diagnostics/answer/contract";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_NO_PAGE_CONTEXT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
   diagnosticsRecordButtonLabel,
 } from "@/lib/diagnostics/consent-copy";
@@ -140,6 +150,54 @@ describe("the tab exists only where the server granted it (#2378, Q6)", () => {
     openDiagnostics();
     expect(screen.getByText(/AI Diagnostics is switched off/)).toBeTruthy();
     expect(screen.queryByTestId("diagnostics-input")).toBeNull();
+  });
+});
+
+describe("the panel says when the page it is on gives no context (ALP-947)", () => {
+  afterEach(() => {
+    mocks.pathname = "/admin/bookings/abc";
+  });
+
+  it("tells the officer on a page the registry does not list, in the shared copy", () => {
+    // The finance dashboard is not a registered page, and it is the first place a
+    // finance officer opens the tab.
+    mocks.pathname = "/finance";
+    renderWidget();
+    openDiagnostics();
+    const note = screen.getByTestId("diagnostics-no-page-context");
+    expect(note.textContent).toContain(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.heading);
+    expect(note.textContent).toContain(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body);
+    // It is a note, not a refusal: the box still takes a question.
+    expect(screen.getByTestId("diagnostics-input")).toBeTruthy();
+  });
+
+  it("names the stethoscope as the control is named, and says it is an icon", () => {
+    expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain(
+      "“Ask diagnostics about”",
+    );
+    // The control has no visible text, so an officer looking for a button with
+    // that name on the screen would find none.
+    expect(DIAGNOSTICS_NO_PAGE_CONTEXT_COPY.body).toContain("stethoscope icon");
+  });
+
+  it.each([
+    "/admin/refund-requests",
+    "/admin/subscriptions",
+    "/admin/xero",
+    "/admin/bookings",
+    "/admin/members/clxmember0000000000000001",
+  ])("stays silent on %s, a page the registry lists", (pathname) => {
+    mocks.pathname = pathname;
+    renderWidget();
+    openDiagnostics();
+    expect(screen.queryByTestId("diagnostics-no-page-context")).toBeNull();
+  });
+
+  it("does not show it over the module-off message", () => {
+    mocks.pathname = "/finance";
+    renderWidget({ diagnostics: { moduleEnabled: false } });
+    openDiagnostics();
+    expect(screen.queryByTestId("diagnostics-no-page-context")).toBeNull();
   });
 });
 
@@ -752,6 +810,53 @@ function renderWidgetWithPublisher(view: DiagnosticsViewState | undefined) {
     navigateAway: () => rerender(tree(undefined, false)),
   };
 }
+
+describe("a refusal whose fix is on the AI Diagnostics page links there (ALP-947)", () => {
+  async function refuse(reason: keyof typeof DIAGNOSTICS_ASK_BLOCKED_COPY) {
+    const copy = DIAGNOSTICS_ASK_BLOCKED_COPY[reason];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "blocked", reason, ...copy }),
+      }),
+    );
+    renderWidget();
+    openDiagnostics();
+    await ask("why is this stuck?");
+    await screen.findByTestId("diagnostics-message-assistant");
+  }
+
+  it("not_ready offers the page as a link, not only as a path to follow", async () => {
+    await refuse("not_ready");
+    const link = screen.getByTestId("diagnostics-refusal-link");
+    expect(link.getAttribute("href")).toBe(adminHref("ai-diagnostics"));
+    expect(link.textContent).toBe(`Open ${adminPageLabelById("ai-diagnostics")}`);
+  });
+
+  // A rejected key's page shows "Ready" and "Saved", so a link to the page top leaves the
+  // officer hunting for the card that fixes it: these go straight to it.
+  it.each([
+    ["not_configured", DIAGNOSTICS_PAGE_ANCHORS.key],
+    ["provider_key_rejected", DIAGNOSTICS_PAGE_ANCHORS.key],
+    ["budget_exhausted", DIAGNOSTICS_PAGE_ANCHORS.budget],
+  ] as const)("%s links straight to its section", async (reason, anchor) => {
+    await refuse(reason);
+    const link = screen.getByTestId("diagnostics-refusal-link");
+    expect(link.getAttribute("href")).toBe(adminAnchorHref("ai-diagnostics", anchor));
+    expect(link.getAttribute("href")).toContain(`#${anchor}`);
+    expect(link.textContent).toBe(DIAGNOSTICS_PAGE_ANCHOR_LABELS[anchor]);
+  });
+
+  it.each(["rate_limited", "provider_busy", "provider_unavailable", "permissions_unreadable"] as const)(
+    "%s has nothing on that page to fix, so no link",
+    async (reason) => {
+      await refuse(reason);
+      expect(screen.queryByTestId("diagnostics-refusal-link")).toBeNull();
+    },
+  );
+});
 
 function sentBody(call = 0) {
   return JSON.parse(
