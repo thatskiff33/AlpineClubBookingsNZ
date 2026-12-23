@@ -481,6 +481,8 @@ export async function cleanHistories(prisma: PrismaClient, prefix: string): Prom
   await prisma.memberCredit.deleteMany({ where: { memberId: { in: [names.memberId, names.officerId] } } });
   await prisma.manualRefundTask.deleteMany({ where });
   await prisma.refundRequest.deleteMany({ where });
+  // #5535: an open question names no debt, so the row's cascade leaves it behind.
+  await prisma.cardRefundDashboardAnswer.deleteMany({ where: { paymentId: { in: paymentIds } } });
   await prisma.paymentRecoveryOperation.deleteMany({ where });
   await prisma.bookingEvent.deleteMany({ where });
   await prisma.auditLog.deleteMany({ where: { targetId: { in: ids } } });

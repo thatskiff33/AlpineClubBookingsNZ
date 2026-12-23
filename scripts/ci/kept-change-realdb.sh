@@ -125,6 +125,8 @@ files=(
   src/lib/__tests__/xero-object-link-create-only.realdb.test.ts
   # #5343: a late capture's per-refund notes on a bank transfer, held to its capped receipt.
   src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
+  # #5535: a dashboard refund's answer, its Undo and a later failure in the member-money journal.
+  src/lib/__tests__/card-refund-dashboard-answer-journal.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
   src/test/providers/xero-slice-document-journal-tax.realdb.test.ts
   src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts
