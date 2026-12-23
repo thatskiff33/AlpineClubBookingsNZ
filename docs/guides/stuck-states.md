@@ -308,8 +308,9 @@ follows. If it is there, what you do depends on whether the app linked it:
   is not in Xero - still waiting, failed before it reached Xero, or refused
   by Xero - is in the amount to record by hand. A note an officer retried
   from Xero Operations counts once it is in Xero, even though the original
-  waiting note still shows as failed. A card note that may be in Xero - the
-  app tried to send it and cannot tell whether Xero took it - is named
+  waiting note still shows as failed or was marked resolved. A card note
+  voided in Xero no longer counts as in Xero. A card note that may be in
+  Xero - the app tried to send it and cannot tell whether Xero took it - is named
   separately, so check Xero for that credit note and record it by hand only
   if it is not there. If the charge still has another invoice in Xero, or one
   on its way there, the app notes its card refunds against that one: record

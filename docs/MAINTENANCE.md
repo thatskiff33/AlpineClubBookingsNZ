@@ -2082,7 +2082,9 @@ recorded by hand; or may be in Xero (it called Xero and the outcome is
 unknown), so the 409 names it apart: check Xero for that credit note and
 record it by hand only if it is not there. A queued note is not proof that
 nothing reached Xero: an officer's retry of a failed note sends it again on a
-new row, and round 15 counts that row and its link, once. While the capture
+new row, and round 15 counts that row and its link, once; since #4051 the
+original counts with it once even when it was resolved by hand naming no note,
+and a note voided in Xero counts nothing (`INV-PAY-179`). While the capture
 still has another invoice in Xero, or another receipt on its way there, its
 card notes land there: nothing of them is recorded by hand, and the 409 says
 the app notes what no note covers yet the next time it notes the charge. With
