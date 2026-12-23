@@ -45,7 +45,9 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   applyLocalRefundAllocation: vi.fn(async () => { h.order.push("allocate refund"); }),
   lockPaymentForRefundedTotal: vi.fn(async () => { h.order.push("payment row"); }),
 }));
-vi.mock("@/lib/superseded-capture-hold-back", () => ({ readSupersededCaptureHeldBack: vi.fn(async () => ({ byTransaction: new Map(), totalCents: 0 })) }));
+vi.mock("@/lib/card-plan-held-back", () => ({
+  readCardPlanHeldBack: vi.fn(async () => ({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map(), owedHeldCents: 0 })),
+}));
 vi.mock("@/lib/xero-operation-outbox", () => ({
   enqueueXeroAccountCreditNoteOperation: vi.fn(async () => (h.order.push("xero note"), { queueOperationId: "xop-1" })),
   kickQueuedXeroOutboxOperationsIfConnected: vi.fn(async () => undefined),
@@ -61,9 +63,11 @@ import {
   importedRefundCreditRefusal,
 } from "@/lib/booking-import/refund-credit-rule";
 import { giveImportedRefundAsCredit, IMPORTED_REFUND_CREDIT_STALE } from "@/lib/booking-import/refund-credit";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { sendImportedRefundCreditedEmail } from "@/lib/email/imported-refund-credited";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { restoreReopenedHandBackDebt, withdrawCreditedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
 import { createCancellationCredit } from "@/lib/member-credit";
 import { applyLocalRefundAllocation } from "@/lib/payment-transactions";
@@ -189,6 +193,26 @@ describe("giveImportedRefundAsCredit", () => {
   it("turns an allocation refusal into the settlement's own words and rolls back before the credit", async () => {
     vi.mocked(applyLocalRefundAllocation).mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
     await expect(give()).rejects.toMatchObject({ status: 400, message: expect.stringContaining("more than was ever captured") });
+    expect(createCancellationCredit).not.toHaveBeenCalled();
+  });
+
+  it("ALP-1063: allocates past the card plan's hold-back, read under the locks after the claim", async () => {
+    const byTransaction = new Map([["charge-new", 10_000]]);
+    vi.mocked(readCardPlanHeldBack).mockImplementationOnce(async () => (h.order.push("held back"), { superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction, owedHeldCents: 10_000 }));
+    await give();
+    expect(readCardPlanHeldBack).toHaveBeenCalledWith(h.tx, "payment-1");
+    expect(h.order.slice(0, 7)).toEqual(["lock(1)", "booking row", "member credit", "payment row", "claim task", "held back", "allocate refund"]);
+    expect(vi.mocked(applyLocalRefundAllocation).mock.calls[0]![0].heldBackByTransaction).toBe(byTransaction);
+  });
+
+  it("ALP-1063: a refusal short of headroom names the open card refund owing the cash, or the superseded refund first", async () => {
+    const heldBack = (supersededCents: number, owedHeldCents: number) => ({ superseded: { byTransaction: new Map(), totalCents: supersededCents }, byTransaction: new Map(), owedHeldCents });
+    const short = new Error("Refund amount exceeds captured payments");
+    vi.mocked(applyLocalRefundAllocation).mockRejectedValueOnce(short).mockRejectedValueOnce(short);
+    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(0, 10_000));
+    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["imported-credit"], 409));
+    vi.mocked(readCardPlanHeldBack).mockResolvedValueOnce(heldBack(5_000, 10_000));
+    await expect(give()).rejects.toEqual(new ManualBookingPaymentError(SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE, 409));
     expect(createCancellationCredit).not.toHaveBeenCalled();
   });
 

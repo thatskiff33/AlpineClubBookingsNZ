@@ -45,6 +45,9 @@ export const HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES = {
     `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.`,
   treasurer:
     `${HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND} Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.`,
+  /** ALP-1063: a cancelled imported booking's refund given as account credit (`giveImportedRefundAsCredit`), its amount fixed. */
+  "imported-credit":
+    "That is more than this payment has left once its other open card refund is paid back to the card, so giving it as account credit would count the same money as refunded twice. Waiting will not change that. Take this task and that card refund to the treasurer: the booking's figures need correcting before this task can be closed.",
 } as const;
 
 /** ALP-1061 review (F2, F3): which way out a hand-back's refusal for owed card cash names. */

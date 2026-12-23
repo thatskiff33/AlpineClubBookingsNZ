@@ -19,9 +19,9 @@ import { createCancellationCredit, lockMemberCreditLedger, requireMemberCreditRe
 import { resolveBookingDoorClock } from "@/lib/member-money/doors";
 import { applyLocalRefundAllocation, lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { assertNoUnfinishedReopen, CLEARED_FOUR_WAY_STATE } from "@/lib/manual-refund-task-four-way-state";
 import { finishingUnfinishedReopen } from "@/lib/manual-refund-task-reopen";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-outbox";
 
 /**
@@ -35,7 +35,8 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
  *    cancellation hand-back's completion takes them;
  * 2. the task claimed OPEN -> COMPLETED with a status- and amount-guarded update, so it can never also be marked
  *    paid back, and a lost claim writes nothing;
- * 3. the refund allocated against the payment (`applyLocalRefundAllocation`) and the credit created by the one
+ * 3. the refund allocated against the payment (`applyLocalRefundAllocation`), past the superseded hold-back and the
+ *    cash open card refund rows still owe (`readCardPlanHeldBack`, ALP-1063), and the credit created by the one
  *    cancellation-credit writer (`createCancellationCredit`, which posts its booking ledger line and the CREDITED
  *    event), as a cancelled bank-transfer booking's credit is; the task then names that credit;
  * 4. the journal's refund debt for the task withdrawn (`withdrawCreditedHandBackDebt`), so the journal shows no bank
@@ -128,11 +129,13 @@ async function giveImportedRefundAsCreditOnce(input: ImportedRefundCreditInput, 
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(IMPORTED_REFUND_CREDIT_STALE, 409);
 
-    const heldBack = await readSupersededCaptureHeldBack(tx, paymentId);
+    // ALP-1063 (`INV-PAY-150`): past the superseded hold-back and the cash open card refund rows still owe on each
+    // charge, as every credit allocation under `lock(1)` and the Payment row is (`readCardPlanHeldBack`).
+    const heldBack = await readCardPlanHeldBack(tx, paymentId);
     try {
       await applyLocalRefundAllocation({ paymentId, amountCents, store: tx, heldBackByTransaction: heldBack.byTransaction });
     } catch (error) {
-      throw settlementWriteRefusal(error, null, heldBack.totalCents);
+      throw settlementWriteRefusal(error, { kind: "local-allocation" }, heldBack.superseded.totalCents, heldBack.owedHeldCents, "imported-credit");
     }
     const memberCreditId = await createCancellationCredit(tx, memberId, amountCents, task.bookingId, undefined, journal);
     await tx.manualRefundTask.update({ where: { id: task.id }, data: { settledAsCreditId: memberCreditId } });
