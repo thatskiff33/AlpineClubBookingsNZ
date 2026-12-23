@@ -11,7 +11,7 @@ import { closeKeptCaptureReturn, postKeptCapture, postRefundObligation, type Boo
 import { lockKeptCaptureAnchor } from "@/lib/kept-late-capture-change-receipt";
 import { keptCaptureBilledCents } from "@/lib/late-capture-kept-xero";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import { readCardPlanHeldBack, releaseSupersededHeldBack } from "@/lib/card-plan-held-back";
+import { readCardPlanHeldBack, readUnrowedReservedCentsOnCharge, releaseSupersededHeldBack } from "@/lib/card-plan-held-back";
 import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { enqueueLateCaptureApprovalRefundRecovery } from "@/lib/payment-recovery";
 import {
@@ -60,6 +60,12 @@ export const LATE_CAPTURE_APPROVAL_UNREADABLE_MESSAGE =
   "This item no longer matches a captured card payment on the booking, so it cannot be refunded from here. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
 export const LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE =
   "Part or all of this payment has already been refunded outside this item, so refunding it again from here is refused. Check the payment in Stripe, then dismiss the item with a note saying what you found.";
+/**
+ * #5997 review F2: the capture's own refund to the card is reserved and not yet recorded (the webhook's automatic one).
+ * Once it is recorded the refusal above answers; the sentence names the way out either way.
+ */
+export const LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE =
+  "This payment is being refunded to the card right now, so marking it paid back as well would count the same money as refunded twice. If that refund pays the member this money, dismiss this task; if the club has also handed it back itself, take both to the treasurer.";
 /**
  * ALP-1047: not a recorded refund but one still on its way. Once it is recorded the refusal above answers, so a retry
  * never refunds the whole capture: the sentence sends it to the treasurer, never straight to a dismissal.
@@ -191,6 +197,8 @@ export async function assertLateCaptureHandBackStillOwed({
     ? await store.paymentTransaction.findMany({
         where: { paymentId: task.paymentId, stripePaymentIntentId: { not: null } },
         select: {
+          id: true,
+          paymentId: true,
           stripePaymentIntentId: true,
           status: true,
           amountCents: true,
@@ -210,6 +218,12 @@ export async function assertLateCaptureHandBackStillOwed({
   }
   if (captureRefundState(capture).heldCents < amountCents) {
     throw new ManualBookingPaymentError(LATE_CAPTURE_APPROVAL_ALREADY_REFUNDED_MESSAGE, 409);
+  }
+  // #5997 review F2: nor while the capture's own refund is reserved and not yet recorded. Its allocation would hold
+  // those cents back (`readHandBackAllocationHeldBack`) and land on another charge, the kept fee, and the refund would
+  // then be recorded too: one capture counted back twice. Another door's row planned onto this charge is other money.
+  if (captureRefundState(capture).heldCents - await readUnrowedReservedCentsOnCharge(store, capture.paymentId, capture.id) < amountCents) {
+    throw new ManualBookingPaymentError(LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE, 409);
   }
 }
 

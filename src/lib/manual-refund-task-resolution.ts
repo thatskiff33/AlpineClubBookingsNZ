@@ -70,6 +70,7 @@ export type { ManualRefundTaskResolution } from "@/lib/manual-refund-task-resolu
 import type { ManualRefundTaskResolution } from "@/lib/manual-refund-task-resolution-input";
 import { MANUAL_REFUND_TASK_RESOLUTION_SELECT } from "@/lib/manual-refund-task-resolution-select";
 import type { ClubFormat } from "@/lib/club-format";
+import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { persistLateCaptureApprovalRefundDebt, prepareLateCaptureDecision } from "@/lib/late-capture-refund-approval";
 import { settleKeptLateCaptureRecordOnApproval } from "@/lib/xero-kept-late-capture-invoice";
 import {
@@ -159,16 +160,16 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     // as neither refunded nor promised. Its occurrence key, like its kind, is
     // written once at creation and never again.
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { kind: true, occurrenceKey: true, bookingId: true, lateCaptureApprovalIntentId: true, partPaymentReviewPaymentId: true, reason: true } });
-    // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back.
+    // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back. #5997 (`INV-PAY-150`): and a late capture's hand-back (#2700; a legacy NULL-kind row by its sentence), so its allocation reads the full hold-back.
     const handBackJournalFirst = head !== null && takesHandBackJournalLocksFirst(head);
-    const holdsGlobalLock = head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst)); // ALP-1061: also what a hand-back's allocation may read under it
+    const holdsGlobalLock = head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst || isLateCaptureHandBackTask(head))); // ALP-1061: also what a hand-back's allocation may read under it
     if (holdsGlobalLock) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     // #4840 (#4627): an edit review's booking row next, so the owner below is read under it, and the claim (the officer) and credit writes (the owner), each a Member KEY SHARE, follow it as member merge orders them. A late-capture approval and a journal hand-back take it here too, before any Payment row.
     if (head && (head.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || handBackJournalFirst)) await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
-    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run holds no lock(1) for the approval's hold-back read
+    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run took no booking row before its Payment row, as an approval's plan must (#5997: it holds lock(1) either way)
     if (task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW) await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx); // INV-LOCK-002: the owner's credit key under the booking row, before any Payment row; the review's credit writes re-enter it
     assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and
@@ -440,7 +441,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         }
       } catch (error) {
         throw settlementWriteRefusal(error, settlementRoute, heldBack?.superseded.totalCents ?? 0, heldBack ? owedHeldCentsOn(heldBack, settlementRoute?.kind === "local-allocation" ? settlementRoute.cardShortfall?.onlyTransactionIds : undefined) : 0, // ALP-1047 review: owed where the allocation may take it
-          isEditReview ? "lower-the-amount" : dismissOffersRaisedInError(task, journalDismissal, task.booking.status === BookingStatus.CANCELLED) ? "dismiss-as-raised-in-error" : "treasurer"); // ALP-1061 review (F2, F3): the way out this task has
+          isEditReview ? "lower-the-amount" : dismissOffersRaisedInError(task, journalDismissal, task.booking.status === BookingStatus.CANCELLED) ? "dismiss-as-raised-in-error" : isLateCaptureHandBackTask(task) ? "dismiss" : "treasurer"); // ALP-1061 review (F2, F3): the way out this task has; #5997 review F1: a late capture's Dismiss asks no reason
       }
       // #3599: the money the club handed back by hand, on the booking ledger.
       if (isBankTransferHandBackRoute(settlementRoute) && settlementRoute.refundCents > 0) {

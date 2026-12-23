@@ -248,7 +248,7 @@ type CardPlanHeldBackDb = Pick<Prisma.TransactionClient, "payment" | "paymentTra
 async function readUnrowedReservedCents(
   db: CardPlanHeldBackDb,
   payment: OpenCardRefundDebtPayment,
-  charges: readonly CardPlanCharge[],
+  charges: readonly Pick<CardPlanCharge, "id">[],
   ownSenderKeyPrefix: string | undefined,
 ): Promise<Map<string, number>> {
   const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
@@ -256,6 +256,18 @@ async function readUnrowedReservedCents(
   const openRows = payment.recoveryOperations.filter((row) => isOpenCardRefundOperationStatus(row.status));
   const ownSender = ownSenderKeyPrefix === undefined ? [] : [ownSenderKeyPrefix];
   return unrowedReservedCentsByTransaction(reservations, [...openRows.map(cardRefundOperationStripeKeyPrefix), ...ownSender]);
+}
+
+/**
+ * #5997 review F2 (`INV-PAY-150`): the cents a refund with no open row has reserved on one charge and not yet recorded
+ * (`readUnrowedReservedCents`). Only a late capture's own refund sends with no row (the webhooks' automatic one, the
+ * Xero repair's), each pinned to the capture's own charge (`lateCaptureOwnChargeSlice`), so on a late capture's charge
+ * this is that capture's refund in flight. Under the Payment row a reservation and its release both take.
+ */
+export async function readUnrowedReservedCentsOnCharge(db: CardPlanHeldBackDb, paymentId: string, transactionId: string): Promise<number> {
+  const { payment } = await readOpenCardRefundDebt(db, paymentId);
+  if (!payment) return 0;
+  return (await readUnrowedReservedCents(db, payment, [{ id: transactionId }], undefined)).get(transactionId) ?? 0;
 }
 
 /**
@@ -309,10 +321,9 @@ export async function readCardPlanHeldBack(
  * `readsOwedCardCash` true) the cash open card refund rows owe and (ALP-1054)
  * refunds with no row have reserved as well, as a card plan does. Those are a
  * cancellation's hand-backs (its own, and each card shortfall part, a capacity
- * race's included), an edit's, a refund request's, a group organiser's and an
- * edit review's by hand. A late capture's hand-back (#2700) takes no `lock(1)`
- * and reads the superseded hold-back alone: `readCardPlanHeldBack` refuses
- * without that lock. Same locks as `readCardPlanHeldBack`; `owedHeldCents` is
+ * race's included), an edit's, a refund request's, a group organiser's, an
+ * edit review's by hand and (#5997) a late capture's (#2700). Same locks as
+ * `readCardPlanHeldBack`, which refuses without `lock(1)`; `owedHeldCents` is
  * 0 when the flag is false.
  */
 export async function readHandBackAllocationHeldBack(

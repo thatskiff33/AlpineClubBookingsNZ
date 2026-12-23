@@ -333,7 +333,8 @@ vi.mock("@/lib/member-credit", () => {
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
-import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
+import { readHandBackAllocationHeldBack, readUnrowedReservedCentsOnCharge } from "@/lib/card-plan-held-back";
+import { LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE } from "@/lib/late-capture-refund-approval";
 import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED } from "@/lib/manual-refund-task-dismiss-reason-copy";
@@ -3225,7 +3226,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
   });
 
   // ALP-1047 review (both lenses): the late-capture hold can stamp its marker on an OPEN #2700 question between the
-  // unlocked kind read and the re-read, so the completion holds no lock(1) where the approval reads the hold-back.
+  // unlocked kind read and the re-read, so the completion has not taken the booking row the approval takes before its
+  // Payment row. Since #5997 it holds lock(1) (a #2700 hand-back's), and still refuses before the booking row or claim.
   it("refuses 409 when the late-capture marker lands between the head read and the re-read, before any claim (ALP-1047)", async () => {
     const question = {
       id: "task-1", bookingId: "booking-1", paymentId: "payment-1", amountCents: 5000, raisedAmountCents: 5000, kind: null, occurrenceKey: null,
@@ -3237,7 +3239,8 @@ describe("#3032 - routing a confirmed review amount through canonical settlement
     await expect(
       resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: null, recordedNightPrices: null }, CLUB_FORMAT_TEST),
     ).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
-    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).toHaveBeenCalledTimes(1);
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
     expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -5845,9 +5848,9 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       booking: { memberId: "member-1", lodgeId: "lodge-1", status: "CANCELLED", payment: null },
     });
     mocks.paymentTransactionFindMany.mockResolvedValue([
-      { stripePaymentIntentId: "pi_primary", amountCents: 12000, refundedAmountCents: 0 },
+      { id: "txn-primary", paymentId: "payment-1", stripePaymentIntentId: "pi_primary", amountCents: 12000, refundedAmountCents: 0 },
       ...(capture
-        ? [{ stripePaymentIntentId: "pi_mod", amountCents: 2500, ...capture }]
+        ? [{ id: "txn-mod", paymentId: "payment-1", stripePaymentIntentId: "pi_mod", amountCents: 2500, ...capture }]
         : []),
     ]);
   }
@@ -5874,11 +5877,44 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       amountCents: 2500,
       store: tx,
      heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
-    // ALP-1061: a #2700 hand-back takes no lock(1), so its allocation reads the superseded hold-back alone.
-    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", false);
+    // #5997 (`INV-PAY-150`): a #2700 hand-back takes lock(1) first, so its allocation reads the full hold-back: the
+    // cash open card refund rows owe as well as the superseded one.
+    // MUTATION: drop `isLateCaptureHandBackTask(head)` from `holdsGlobalLock` and no lock(1) is taken and this reads `false`.
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!);
+    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", true);
     // #4838: the Payment row before the capture is read, and so before the claim.
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);
+  });
+
+  // #5997 review F1: refused for the cash an open card refund row owes, it names the way out this task has. Its Dismiss
+  // asks no reason (it is not a journal hand-back), so it is told to dismiss, never sent to the treasurer to close it.
+  // MUTATION: drop the `isLateCaptureHandBackTask(task) ? "dismiss"` arm and this reads the treasurer's sentence.
+  it("refused for an open card refund row's cash, it is told to dismiss if that refund already pays it", async () => {
+    armHandBack({ refundedAmountCents: 0 });
+    vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-card", 5_000]]), owedHeldCents: 5_000 });
+    mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+
+    await expect(complete()).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss });
+    expect(HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.dismiss).toContain("If that card refund already pays the member this money, dismiss this task; if not, check both with the treasurer.");
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+  });
+
+  // #5997 review F2: the capture's own refund to the card reserved and not yet recorded (the webhook's automatic one,
+  // in flight) is the same money. Under lock(1) the allocation would hold those cents back and land the hand-back on
+  // the kept primary charge, and the webhook would then record its refund too: one capture counted back twice.
+  // MUTATION: drop the in-flight read from `assertLateCaptureHandBackStillOwed` and this completes on the primary.
+  it("refuses, before the claim, while the capture's own refund is in flight - the task stays OPEN", async () => {
+    armHandBack({ refundedAmountCents: 0 });
+    vi.mocked(readUnrowedReservedCentsOnCharge).mockResolvedValueOnce(2500);
+
+    await expect(complete()).rejects.toMatchObject({ status: 409, message: LATE_CAPTURE_HAND_BACK_REFUND_IN_FLIGHT_MESSAGE });
+
+    expect(readUnrowedReservedCentsOnCharge).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", "txn-mod");
+    expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(readUnrowedReservedCentsOnCharge).mock.invocationCallOrder[0]!);
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.applyLocalRefundAllocation).not.toHaveBeenCalled();
   });
 
   it("refuses, before the claim, a capture Stripe already refunded - the task stays OPEN", async () => {
@@ -5941,6 +5977,9 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
 
       expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
       expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith({ paymentId: "payment-1", amountCents: 2500, store: tx, heldBackByTransaction: expect.any(Map), journal: expect.anything() });
+      // #5997: found by its sentence, so it takes lock(1) first and its allocation reads the full hold-back too.
+      expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]!);
+      expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", true);
     });
 
     it("leaves a NULL-kind row with any other reason alone: a cancellation's own hand-back asks nothing of a capture", async () => {

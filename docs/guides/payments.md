@@ -320,7 +320,10 @@ member is told the club will arrange their refund.
    treasurer. A booking change's refund once its booking is cancelled, or a
    group organiser's repayment, cannot be dismissed or changed here: take it
    to the treasurer to correct the booking's figures. An edit review paid by
-   hand: lower the amount to what is left and complete it again.
+   hand: lower the amount to what is left and complete it again. Since #5997 a
+   late capture's hand-back is held to the same rule. Its Dismiss asks no
+   reason: dismiss it if that card refund already pays the member this money;
+   if not, check both with the treasurer.
 
 **The same task for a booking change (#3827).** When a member or an officer
 changes a booking that was paid by internet banking or in cash, and the change
@@ -991,9 +994,11 @@ sitting at Stripe and has to be refunded from there. Nothing appears on the
 "Refunded automatically" card for these, because no automatic refund was made; your
 own closed task is the record.
 
-There is one timing you cannot be protected from. If you mark the task paid back at
-the exact moment Stripe's refund is going out, the check cannot see your work yet
-and the refund goes as well. You are emailed *Payment may have been refunded TWICE
+There is one timing you cannot be fully protected from. Since #5997, once Stripe's
+refund is going out, **Mark paid back** is refused and says the payment is being
+refunded to the card right now: if that refund pays the member, dismiss the task.
+But if you mark the task paid back in the instant just before the refund sets off,
+the check cannot see your work yet and the refund goes as well. You are emailed *Payment may have been refunded TWICE
 — reconcile* and the audit log carries
 `booking.payment.late_capture_double_refund_suspected`. **Assume the member has been
 paid twice until you have checked**: compare the refund on the Stripe payment

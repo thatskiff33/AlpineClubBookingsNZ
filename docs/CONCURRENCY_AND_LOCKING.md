@@ -5891,9 +5891,8 @@ PostgreSQL by `late-capture-record-recovery.realdb.test.ts`.
 `findCompletedHandBackForLateCapture` — a single unlocked `findFirst` for a
 `COMPLETED` `ManualRefundTask` on this capture, which means an operator has already
 paid the member back by hand and refunding again would pay them twice. It takes no
-lock, and it CANNOT be made to close its own window: `resolveManualRefundTask` (the
-hand-completion) holds no advisory key either (since #3582 only an
-`EDIT_FINANCIAL_REVIEW` completion takes one, below), so serialising them would require the
+lock, and it CANNOT be made to close its own window: since #5997 the #2700
+hand-completion (`resolveManualRefundTask`) takes `lock(1)`, but serialising them would still require the
 webhook to hold `lock(1)` across the Stripe refund round trip — the bounded-exception
 rule in this document forbids exactly that. So the fence is documented as a
 **window-narrowing** guard rather than a mutual exclusion: it shrinks the exposure
@@ -8159,7 +8158,7 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   (#5312).
 - **A #2700 hand-back** of a late capture (no approval intent) takes the same
   Payment row before it reads what its capture still holds, then claims
-  (#4838). Nothing between takes a lodge, member-credit or task-row lock: the
+  (#4838); since #5997 after `lock(1)`, with no booking row. Nothing between takes a lodge, member-credit or task-row lock: the
   group-mirror and card-shortfall routes return before locking for this kind.
   Read first, a `charge.refunded` sync committing before the claim let the
   mirror land on another charge's headroom as well; proven by
@@ -9430,16 +9429,26 @@ already did: global, then (where taken) the booking row and the owner's credit
 key, then the Payment row (`INV-LOCK-002`). Since ALP-1048 the cancel sizes
 its hand-back past the cash open card refund rows owe, so its completion now
 allocates past the same cash and never raises a charge's refunded total into a
-refund another door is about to record. A late capture's hand-back (#2700)
-takes no `lock(1)`, so it keeps the superseded hold-back alone
-(`readCardPlanHeldBack` refuses without that lock). That is a limit, filed as
-#5997: its allocation can still take cash an open card refund row owes on its
-payment, and that refund is then short of room on its charge and left owed for
-a person (`INV-PAY-145`). A refusal for want of that cash names the other
-refund and the task's own way out (409), the task left OPEN. No new key, order, participant or provider
-call (`INV-LOCK-003`: no site to register). Proven by
-`manual-refund-task.test.ts` and
-`cancel-hand-back-card-plan-hold-back.realdb.test.ts`.
+refund another door is about to record. Since #5997 a late capture's
+hand-back (#2700; a legacy NULL-kind row by its sentence,
+`isLateCaptureHandBackTask`) takes `lock(1)` first too, one predicate deciding
+both the lock and the read, so its allocation leaves an open card refund row's
+owed cash alone. It is a new `lock(1)` participant on the existing site: global,
+then the Payment row its still-owed check takes, then the claim; no booking row.
+Every counterpart on the late-capture path takes `lock(1)` first (the #2700
+raise, the treasurer hold, the record writer, the free-cash read, a "Paid
+another way" close, the approval and keep) or the Payment row alone (the
+`charge.refunded` sync), so no new edge. A refusal for want of that cash names the other
+refund and the task's own way out (409), the task left OPEN. Its still-owed
+check also nets what refunds with no row have reserved on the capture's own
+charge (`readUnrowedReservedCentsOnCharge`, under the same locks): the
+webhook's own refund of this capture in flight refuses it (409) rather than
+spilling onto the kept fee and being recorded twice (#5997 review F2, proven in
+`late-capture-in-flight-hold-back.realdb.test.ts`). No new key, order or provider
+call (`INV-LOCK-003`: the site's registry reason names it). Proven by
+`manual-refund-task.test.ts`,
+`cancel-hand-back-card-plan-hold-back.realdb.test.ts` and
+`late-capture-hand-back-card-plan-hold-back.realdb.test.ts`.
 
 A cancellation hand-back's completion holds `lock(1)`,
 then the booking row, then the Payment row (#4516 M4d), so its cash posts

@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { cardPlanHeldBack, cardPlanHeldBackByTransaction, cardPlanHeldBackCents, readCardPlanHeldBack, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
+import { cardPlanHeldBack, cardPlanHeldBackByTransaction, cardPlanHeldBackCents, readCardPlanHeldBack, readUnrowedReservedCentsOnCharge, unrowedReservedCentsByTransaction } from "@/lib/card-plan-held-back";
 import { type CardRefundOperationRow } from "@/lib/open-card-refund-owed";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { supersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -305,6 +305,17 @@ describe("the asking sender's own reservations (ALP-1054 review M-F1, C-F3)", ()
     // Any other door counts them all, capped at what the charge still holds.
     const other = await readCardPlanHeldBack(store as never, "pay-1", { superseded });
     expect(Object.fromEntries(other.byTransaction)).toEqual({ "txn-late": 5_000 });
+  });
+
+  // #5997 review F2: what a late capture's hand-back nets off its capture. The capture's own refund in flight counts;
+  // an open row's own slice on the same charge (another door's money) does not, nor another charge's reservation.
+  // MUTATION: pass the open rows' prefixes as none in `readUnrowedReservedCents` and the row's 2000 is counted too.
+  it("#5997: reads one charge's reservations no open row covers", async () => {
+    const open = { ...row({ id: "op-edit", idempotencyKey: "edit_review_t1" }), bookingId: "b1", stripeKeyPrefix: "edit_financial_review_refund_t1" };
+    const store = db([["edit_financial_review_refund_t1_txn-late_2000", 2_000], [`${own}_txn-late_3000`, 3_000]], [open]);
+    expect(await readUnrowedReservedCentsOnCharge(store as never, "pay-1", "txn-late")).toBe(3_000);
+    expect(await readUnrowedReservedCentsOnCharge(store as never, "pay-1", "txn-first")).toBe(0);
+    expect(await readUnrowedReservedCentsOnCharge({ ...store, payment: { findUnique: async () => null } } as never, "pay-1", "txn-late")).toBe(0);
   });
 
   it("leaves out an open row's own reservation on the rows the payment's one read holds (review C-F5)", async () => {
