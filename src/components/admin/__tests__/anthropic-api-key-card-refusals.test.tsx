@@ -10,7 +10,7 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, expect, vi } from "vitest";
+import { afterEach, describe, vi } from "vitest";
 import {
   itShowsEveryRefusal,
   itWordsAFullAdminWrite,
