@@ -3334,14 +3334,14 @@ mispricing a booking.
   before the claim, on `STARTED` at the claim's `lastAttemptAt` after it, so a
   sender that stalls past the threshold cannot write over a row the sweep has
   settled. A deferred row (`deferDelivery`, never swept) is the retry job's to
-  claim after its backoff, so its sender's gate writes are guarded on
-  `FAILED`, attempts 1 and a body kept (#5616); the job's claim raises
-  attempts, so whichever write PostgreSQL lets through first wins. The retry job is guarded the same way (#5569): every write after
-  its claim (a replay's SENT or FAILED) on the row as it claimed it, and every
-  write before it (a blocked address, "No emails", a booking email with no
-  booking) on the row as it read it. A late SENT that matches nothing is only
-  logged, since the email went out. The sweep settles a row whose
-  `lastAttemptAt` is strictly older than `strandedQueuedAfterMs()`, the
+  claim after its backoff, so its sender's gate writes are guarded on `FAILED`,
+  attempts 1 and a body kept (#5616); the job's claim raises attempts, so
+  whichever write PostgreSQL lets through first wins. The retry job is guarded
+  the same way (#5569): every write after its claim (a replay's SENT or FAILED)
+  on the row as it claimed it, and every write before it (a blocked address,
+  "No emails", a booking email with no booking) on the row as it read it. A
+  late SENT that matches nothing is only logged, since the email went out. The
+  sweep settles a row whose `lastAttemptAt` is strictly older than `strandedQueuedAfterMs()`, the
   greater of 30 minutes and `replayInFlightWindowMs()` (up to about 110
   minutes with the largest transport timeouts), with one `updateMany` guarded
   on the row exactly as read (status, hand-over state,
