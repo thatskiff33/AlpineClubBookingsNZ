@@ -270,8 +270,8 @@ describe("opening credit screens", () => {
 /**
  * ALP-1066: a request that never answers. MUTATION PROOF. Each guard was removed
  * in turn and a case here went red: the preview's and the post's `catch`, the emptied
- * picker, the rows check, the refresh after a dropped post, and the refresh's
- * own `catch`.
+ * picker, the rows check and the refresh after a dropped post. Without the
+ * refresh's own `catch` the run fails on an unhandled rejection.
  */
 describe("opening credit import, lost replies", () => {
   const UNVERIFIED =
