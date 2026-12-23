@@ -1017,13 +1017,16 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   (`readResolvedRefundCreditNoteCoverage`), which the refund-note caps read,
   count a group by its credit note where a row holds one, else by one row
   resolved by hand. Since #4424 resolving the original is refused; this
-  covers rows resolved before it.
-- **A note Xero voided counts nothing** (#4051): a row naming a note whose
-  links are all switched off and recorded VOIDED or DELETED
-  (`voidedRefundNoteIdsOf`) is not in Xero, so the record-by-hand figure
-  includes it and the note writer asks for it again
-  (`lateCaptureCardNoteAsks`, shared by `sumLateCaptureNotedCents` and the
-  note plan).
+  covers rows resolved before it. A group whose note Xero voided counts its
+  row resolved by hand, in both readers alike.
+- **A note Xero voided counts nothing** (#4051): a row naming a note recorded
+  VOIDED or DELETED that no live link holds (`refundNoteIdSets(...).voided`)
+  is not in Xero, so the record-by-hand figure includes it. A link is live
+  only while active and not so recorded: one Xero voided counts nothing
+  though the nightly cleanup has yet to switch it off. The note writer asks
+  again for a voided note on a queued row (`lateCaptureCardNoteAsks`, shared
+  by `sumLateCaptureNotedCents` and the note plan); not yet for one a retry
+  landed, whose FAILED original still counts as asked.
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
   `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.
