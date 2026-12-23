@@ -167,9 +167,9 @@ function senderNamesAsStrings(code: string): string[] {
 const NOTICE_FLAG_REFERENCES = [
   "src/app/api/admin/notices/[id]/route.ts:160: if (becamePublished && parsed.data.sendEmail) {",
   "src/app/api/admin/notices/route.ts:116: if (willPublish && parsed.data.sendEmail) {",
-  "src/components/admin/notice-editor.tsx:216: sendEmail: boolean,",
-  "src/components/admin/notice-editor.tsx:241: if (sendEmail) {",
-  "src/components/admin/notice-editor.tsx:242: payload.sendEmail = true;",
+  "src/components/admin/notice-editor.tsx:219: sendEmail: boolean,",
+  "src/components/admin/notice-editor.tsx:244: if (sendEmail) {",
+  "src/components/admin/notice-editor.tsx:245: payload.sendEmail = true;",
   "src/lib/admin-membership-api/notices.ts:44: sendEmail: z.boolean().optional().default(false),",
   "src/lib/admin-membership-api/notices.ts:60: sendEmail: z.boolean().optional(),",
   "src/lib/mcp/catalogue/membership-notices.ts:38: const NO_NOTICE_EMAIL = { sendEmail: false } as const;",
