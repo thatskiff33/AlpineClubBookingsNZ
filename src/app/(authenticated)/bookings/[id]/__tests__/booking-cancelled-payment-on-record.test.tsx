@@ -750,7 +750,7 @@ describe("the payment record decides whether a stored payment event is told (ALP
 
   it.each([
     ["with its reversal marker", [paid(100, "manual_mark_paid"), REVERSED, CANCEL]],
-    // The marker is written best effort after the reversal commits, so it can be missing.
+    // Before ALP-948 the marker was written best effort after the reversal's commit, so an old one can be missing.
     ["with its reversal marker lost", [paid(100, "manual_mark_paid"), CANCEL]],
   ] as const)("MUTATION: a hand-recorded payment reversed, then cancelled unpaid, %s: neither says a payment was taken", async (_case, events) => {
     mocks.bookingEvents.mockResolvedValue([...events]);

@@ -195,7 +195,8 @@ function standingPaymentEvents(events: readonly NarrativeEvent[]): readonly Narr
  * narrative quotes. An event says when and how much; whether a payment was
  * taken is `paymentTaken`'s to say, so with none taken there is no event to
  * tell (ALP-948). That also covers a reversal with no marker: until ALP-948 it
- * was written best effort, after the reversal's commit, and could be lost.
+ * was written best effort, after the reversal's commit, and could be lost. On a
+ * booking paid again since, such a reversal's payment is still the one quoted.
  */
 function findAmountPaidEvent(
   events: readonly NarrativeEvent[],

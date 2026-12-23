@@ -2168,12 +2168,14 @@ export async function markBookingPaymentManuallySettled({
 
   // The single durable "paid" fact, recorded by the same helper and with the
   // same event types every other settlement path uses — with the ACTING ADMIN
-  // as the actor, so the history says who recorded it.
+  // as the actor, so the history says who recorded it. Dated by the settle, not
+  // by this later insert, so a quick reversal's marker still follows it (ALP-948).
   await recordBookingEvent({
     bookingId,
     type: reconciliation.booking.parentBookingId
       ? BookingEventType.NON_MEMBER_CONFIRMED
       : BookingEventType.MEMBER_PAID,
+    occurredAt: reconciliation.settledAt,
     actorMemberId: actingAdminMemberId,
     amountCents: reconciliation.effectiveAmountCents,
     reason: "manual_mark_paid",

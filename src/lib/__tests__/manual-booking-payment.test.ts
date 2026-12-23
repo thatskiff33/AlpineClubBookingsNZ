@@ -504,6 +504,8 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
       expect.objectContaining({
         bookingId: "booking-1",
         type: "MEMBER_PAID",
+        // ALP-948: the settle's own time, so a reversal's marker always follows it.
+        occurredAt: new Date(),
         actorMemberId: ADMIN_ID,
         amountCents: 10000,
         reason: "manual_mark_paid",
