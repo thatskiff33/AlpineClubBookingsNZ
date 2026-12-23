@@ -2,7 +2,7 @@ import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody } from "@/li
 import { BOARD_LODGE_MISMATCH_CODE, BOARD_LODGE_MISMATCH_MESSAGE } from "@/lib/bed-allocation-board-scope";
 import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { BEDS_LOAD_FAILED, BOARD_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
+import { BEDS_LOAD_FAILED, BOARD_VIEW_FORBIDDEN, BOARD_WRITE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
 import type { DashboardPayload } from "./types";
 
 /**
@@ -37,4 +37,13 @@ export async function fetchBoardDashboard(url: string, signal: AbortSignal): Pro
 /** The sentence for a refused board write: the route's busy 503 ("nothing was saved, try again") is kept. */
 export async function boardWriteRefusal(response: Response, fallback: string): Promise<string> {
   return contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), fallback);
+}
+
+/**
+ * {@link boardWriteRefusal} for allocating a bed. Both routes write their audit
+ * entry after the allocation commits, so any other server fault may follow a
+ * saved bed and is unconfirmed, never "failed".
+ */
+export async function allocateBedRefusal(response: Response): Promise<string> {
+  return boardWriteRefusal(response, response.status >= 500 ? BOARD_WRITE_UNCONFIRMED.allocate : "Failed to allocate bed");
 }

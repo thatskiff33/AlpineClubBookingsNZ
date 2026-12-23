@@ -280,12 +280,18 @@ describe("allocating a waiting guest", () => {
       });
     });
   };
-  it.each(contendedRefusalCases("Failed to allocate bed"))("full stay: %s", async (_n, answer, expected) => {
+  // Both routes write their audit entry after the commit, so a server fault
+  // other than the busy 503 may follow a saved bed: unconfirmed, not "Failed".
+  const ALLOCATE_FAILED = "Failed to allocate bed";
+  const allocateCases = contendedRefusalCases(ALLOCATE_FAILED).map(([name, answer, expected]) => [
+    name, answer, expected === ALLOCATE_FAILED && answer().status >= 500 ? BOARD_WRITE_UNCONFIRMED.allocate : expected,
+  ] as const);
+  it.each(allocateCases)("full stay: %s", async (_n, answer, expected) => {
     serve({ write: answer });
     await drop(false);
     await errorShown(expected);
   });
-  it.each(contendedRefusalCases("Failed to allocate bed").filter(([name]) => !/^a 4xx/.test(name)))(
+  it.each(allocateCases.filter(([name]) => !/^a 4xx/.test(name)))(
     "one night: %s",
     async (_n, answer, expected) => {
       serve({ write: answer });

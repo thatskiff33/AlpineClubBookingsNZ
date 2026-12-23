@@ -47,7 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { BOARD_WRITE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
-import { boardWriteRefusal, fetchBoardDashboard } from "./_components/board-requests";
+import { allocateBedRefusal, boardWriteRefusal, fetchBoardDashboard } from "./_components/board-requests";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import {
@@ -926,7 +926,7 @@ export default function AdminBedAllocationPage() {
 
         if (!response.ok) {
           setPayload(snapshot);
-          toast.error(await boardWriteRefusal(response, "Failed to allocate bed"));
+          toast.error(await allocateBedRefusal(response));
           await loadDashboard();
           return;
         }
@@ -1000,7 +1000,7 @@ export default function AdminBedAllocationPage() {
               `That bed was just taken for ${stayDate} — refreshing the board`,
             );
           } else {
-            toast.error(await boardWriteRefusal(response, "Failed to allocate bed"));
+            toast.error(await allocateBedRefusal(response));
           }
           await loadDashboard();
           return;
