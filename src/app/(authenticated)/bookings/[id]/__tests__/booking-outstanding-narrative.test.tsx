@@ -7,8 +7,8 @@ import { bindClubFormat } from "@/lib/club-format-bound";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { BookingStatusBanners } from "../_components/booking-status-banners";
 const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
-function narrative(pending: boolean, events: NarrativeEvent[] = []) {
-  return resolveBookingNarrative({ paymentTaken: null, cashCover: { kind: "covered" }, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { status: "COMPLETED", firstName: "Member", finalPriceCents: 3000,
+function narrative(pending: boolean, events: NarrativeEvent[] = [], paymentTaken: { amountCents: number } | null = null) {
+  return resolveBookingNarrative({ paymentTaken, cashCover: { kind: "covered" }, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, booking: { status: "COMPLETED", firstName: "Member", finalPriceCents: 3000,
     adminReviewStatus: null, adminReviewNotes: null, adminReviewReason: null,
     amountOwed: { owedCents: 3000, dueCents: 3000, appliedCreditCents: 0 }, checkIn: new Date("2026-06-01T00:00:00Z"), checkOut: new Date("2026-06-02T00:00:00Z") },
     events, club, additionalCollectionPending: pending }, CLUB_FORMAT_TEST);
@@ -20,12 +20,12 @@ describe("additional evidence and the status narrative", () => {
     expect(narrative(false).message).toContain("No payment was required");
   });
   it("preserves durable received-payment facts while an additional amount is owed", () => {
-    const result = narrative(true, [{ type: "MEMBER_PAID", occurredAt: new Date("2026-06-01T00:00:00Z"), amountCents: 5000, reason: null, snapshot: null }]);
+    const result = narrative(true, [{ type: "MEMBER_PAID", occurredAt: new Date("2026-06-01T00:00:00Z"), amountCents: 5000, reason: null, snapshot: null }], { amountCents: 5000 });
     expect(result.message).toContain("received your payment of $50.00");
     expect(result.nextStep).not.toContain("Nothing more to do");
   });
   it("keeps a linked guest's confirmation neutral while officers who are also guests see money", () => {
-    const received = narrative(true, [{ type: "MEMBER_PAID", occurredAt: new Date("2026-06-01T00:00:00Z"), amountCents: 5000, reason: null, snapshot: null }]);
+    const received = narrative(true, [{ type: "MEMBER_PAID", occurredAt: new Date("2026-06-01T00:00:00Z"), amountCents: 5000, reason: null, snapshot: null }], { amountCents: 5000 });
     const render = (canSeeOwnerCredit: boolean) => renderToStaticMarkup(<BookingStatusBanners
       booking={{ status: "COMPLETED", creditElectionCents: null } as never} club={club} money={bindClubFormat(CLUB_FORMAT_TEST)}
       viewer={{ isBookingOwner: false, nonOwnerAdminViewer: canSeeOwnerCredit, isLinkedGuestViewer: true, canSeeOwnerCredit } as never}

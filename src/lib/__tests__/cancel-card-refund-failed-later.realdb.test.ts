@@ -200,7 +200,7 @@ let markerFinishedAt: Date | null = null;
       });
       return resolveBookingNarrative(
         {
-          paymentTaken: null,
+          paymentTaken: { amountCents: PAID_CENTS },
           cashCover: null,
           cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
           club,

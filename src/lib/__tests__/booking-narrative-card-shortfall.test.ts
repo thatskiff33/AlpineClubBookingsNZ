@@ -66,7 +66,7 @@ function narrate(
     }),
     ...settlements,
   ];
-  return resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events, cardShortfallStatuses: statuses }, CLUB_FORMAT_TEST).message;
+  return resolveBookingNarrative({ paymentTaken: { amountCents: 12000 }, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events, cardShortfallStatuses: statuses }, CLUB_FORMAT_TEST).message;
 }
 
 const LEAD = "You cancelled this booking on 5 May 2026 after paying $120.00 on 2 May 2026. Under the cancellation policy in effect at the time, ";

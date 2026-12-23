@@ -67,7 +67,7 @@ import type { BookingCashCover } from "@/lib/booking-cash-evidence";
 
 const CLUB = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
-function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCents?: number } | null) {
+function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCents?: number; capturedCents?: number } | null) {
   return {
     id: "booking-1",
     status: "PAYMENT_PENDING",
@@ -84,8 +84,8 @@ function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCent
     adminReviewReason: null,
     payment: payment
       ? {
-          status: "PENDING",
-          amountCents: 0,
+          status: payment.capturedCents ? "SUCCEEDED" : "PENDING",
+          amountCents: payment.capturedCents ?? 0,
           refundedAmountCents: 0,
           additionalAmountCents: 0,
           additionalPaymentStatus: null,
@@ -95,7 +95,7 @@ function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCent
           creditAppliedCents: payment.creditAppliedCents ?? 0,
           changeFeeCents: payment.changeFeeCents,
           // #3924: what the Net Collected cash parts read on the pay projection.
-          _count: { transactions: 0 },
+          _count: { transactions: payment.capturedCents ? 1 : 0 },
           recoveryOperations: [],
           refunds: [],
         }
@@ -162,7 +162,7 @@ describe("booking page history narrative reads a cancelled card refund's row (#4
       { id: "op-1", idempotencyKey: "capacity_claim_failed_refund_recovery_booking-1_pi_1", status: "FAILED", attempts: 5, nextRetryAt: null },
     ]);
 
-    const narrative = await narrativeFor({ ...(bookingWith(null) as object), status: "CANCELLED" } as never);
+    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: null, capturedCents: 20000 }) as object), status: "CANCELLED" } as never);
 
     expect(narrative.message).toContain("$200.00 is being refunded to you; the club will be in touch about the card refund.");
     expect(narrative.message).not.toContain("on its way");
@@ -190,7 +190,7 @@ describe("booking page history narrative reads a cancelled card refund's row (#4
       { bookingId: "booking-1", refundCents: 20000, paidBackCents: 5000, restClosed },
     );
 
-    const narrative = await narrativeFor({ ...(bookingWith(null) as object), status: "CANCELLED" } as never);
+    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: null, capturedCents: 20000 }) as object), status: "CANCELLED" } as never);
 
     expect(narrative.message).toContain(`Under the cancellation policy in effect at the time, ${said}`);
   });
@@ -257,7 +257,7 @@ describe("booking page history narrative quotes the amount owed (#3991, INV-PAY-
         snapshot: null,
       },
     ] as never);
-    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: 2500 }) as object), status: "PAID" } as never);
+    const narrative = await narrativeFor({ ...(bookingWith({ changeFeeCents: 2500, capturedCents: 22500 }) as object), status: "PAID" } as never);
     expect(narrative.state).toBe("paid");
     expect(narrative.message).toContain("$225.00");
   });

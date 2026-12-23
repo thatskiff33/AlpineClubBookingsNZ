@@ -101,7 +101,7 @@ describe("the premise these assertions rest on", () => {
 describe("an instant is read in the club's zone (#3123's lead defect)", () => {
   it("names the club's day in the payment confirmation, not the container's", () => {
     const result = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: { amountCents: 12000 }, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: AUCKLAND,
       booking: booking(),
@@ -123,14 +123,14 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
       event(BookingEventType.MEMBER_PAID, OCCURRED_AT, { amountCents: 12000 }),
     ];
     const ahead = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: { amountCents: 12000 }, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: KIRITIMATI,
       booking: booking(),
       events: paid,
     }, CLUB_FORMAT_TEST);
     const behind = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: { amountCents: 12000 }, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking(),
@@ -149,14 +149,14 @@ describe("an instant is read in the club's zone (#3123's lead defect)", () => {
       event(BookingEventType.REFUNDED, OCCURRED_AT, { amountCents: 9000 }),
     ];
     const atTheClub = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: { amountCents: 12000 }, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: AUCKLAND,
       booking: booking({ status: "CANCELLED" }),
       events,
     }, CLUB_FORMAT_TEST);
     const behindGreenwich = resolveBookingNarrative({
-      paymentTaken: null, cashCover: null,
+      paymentTaken: { amountCents: 12000 }, cashCover: null,
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking({ status: "CANCELLED" }),
@@ -241,14 +241,14 @@ describe("a lodge night takes no zone at all — the half a sweep would break", 
       event(BookingEventType.MEMBER_PAID, OCCURRED_AT, { amountCents: 12000 }),
     ];
     const ahead = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: { amountCents: 12000 }, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: KIRITIMATI,
       booking: booking(),
       events: paid,
     }, CLUB_FORMAT_TEST).message;
     const behind = resolveBookingNarrative({
-      paymentTaken: null, cashCover: { kind: "covered" },
+      paymentTaken: { amountCents: 12000 }, cashCover: { kind: "covered" },
       cancellationDetailsShown: true, cancellationRestoredCreditCents: 0,
       club: PAGO,
       booking: booking(),

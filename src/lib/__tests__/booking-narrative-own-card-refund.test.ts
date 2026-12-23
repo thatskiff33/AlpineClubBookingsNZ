@@ -79,7 +79,7 @@ const REVIEW_CREDITED = event(BookingEventType.CREDITED, "2026-05-07T00:00:00.00
 const REVIEW_REFUNDED = event(BookingEventType.REFUNDED, "2026-05-07T00:00:00.000Z", { amountCents: 2500, reason: "edit_financial_review_completed" });
 
 function narrate(events: NarrativeEvent[], cardRefundState?: CardRefundState, cardShortfallStatuses: CardShortfallTaskStatuses = {}, cardRefundClose?: PaidAnotherWayClose): string {
-  return resolveBookingNarrative({ paymentTaken: null, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [PAID, ...events], cardRefundState, cardShortfallStatuses, cardRefundClose }, CLUB_FORMAT_TEST).message;
+  return resolveBookingNarrative({ paymentTaken: { amountCents: 12000 }, cashCover: null, cancellationDetailsShown: true, cancellationRestoredCreditCents: 0, club: CLUB, booking: BOOKING, events: [PAID, ...events], cardRefundState, cardShortfallStatuses, cardRefundClose }, CLUB_FORMAT_TEST).message;
 }
 
 /**

@@ -801,7 +801,7 @@ describe("getPaymentLinkContext", () => {
 
   // #4097 (`INV-PAY-129`): the parts of a card refund shortfall that are done read as done here too.
   it("MUTATION: reads a cancelled booking's card refund shortfall parts, so a part paid back says so", async () => {
-    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
     mockedBookingEventFindMany.mockResolvedValue([
       { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
       {
@@ -825,7 +825,7 @@ describe("getPaymentLinkContext", () => {
   // #4125: a card refund no REFUNDED event records says where its recovery row
   // stands - a dead capacity-race refund is the club's to follow up, never "on its way".
   it("MUTATION: reads a cancelled booking's card refund row, so a dead refund says the club will be in touch", async () => {
-    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
     mockedBookingEventFindMany.mockResolvedValue([
       { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
       {
@@ -867,7 +867,7 @@ describe("getPaymentLinkContext", () => {
       ["while the rest is still owed", false, "$40.00 could not go back to your card and was paid back to you another way and $80.00 is being refunded to you; the club will be in touch about the card refund."],
       ["once a later close paid the rest", true, "$120.00 could not go back to your card and was paid back to you another way."],
     ] as const)("MUTATION: says what was paid back %s", async (_when, restClosed, said) => {
-      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
       mockedBookingEventFindMany.mockResolvedValue([
         { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
         {
