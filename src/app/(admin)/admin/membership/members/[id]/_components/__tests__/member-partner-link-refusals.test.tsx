@@ -108,3 +108,27 @@ describe("member partner link card: a refused assign", () => {
     expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
   });
 });
+
+describe("member partner link card: a refused or failed read", () => {
+  function refuseRead(answer: Answer) {
+    stubFetch({ confirmed: null, pendingIncoming: [], pendingOutgoing: [] }, (m) => m === "GET", answer);
+    renderCard();
+  }
+
+  it("words a bare 403 as the view reason and offers no Assign Partner", async () => {
+    refuseRead(() => Response.json({ error: "Forbidden" }, { status: 403 }));
+    expect(
+      await screen.findByText(/cannot view this member's partner link/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+    expect(screen.queryByText("No partner recorded.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign Partner" })).not.toBeInTheDocument();
+  });
+
+  it("shows the card's own sentence for a 500, never the server's text", async () => {
+    refuseRead(() => Response.json({ error: "db exploded" }, { status: 500 }));
+    expect(await screen.findByText("Failed to load partner link")).toBeInTheDocument();
+    expect(screen.queryByText("db exploded")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign Partner" })).not.toBeInTheDocument();
+  });
+});

@@ -23,7 +23,16 @@ import type {
 } from "@/lib/partner-link-views"
 
 import { adminHref } from "@/lib/admin-hubs";
-import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state"
+import { refusalMessageOr } from "@/lib/api-error-message"
+
+const LOAD_FALLBACK = "Failed to load partner link"
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view this member's partner link. Membership view access is required. Refresh the page to see the latest permissions."
 
 /**
  * The sentence for a refused assign or remove (#5347): a worded 403 keeps its
@@ -72,6 +81,9 @@ export function MemberPartnerLinkCard({
   const [saving, setSaving] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [error, setError] = useState("")
+  // #5347: a refused or failed read says so, never an empty card that offers
+  // Assign Partner over a partner it could not see.
+  const [loadError, setLoadError] = useState("")
   // #1769a: which action is waiting on the admin's notify-or-not choice, and
   // whether the dialog is open. Only assign and CONFIRMED-remove open it — a
   // PENDING remove sends no email so it never asks. The choice is kept set
@@ -98,9 +110,14 @@ export function MemberPartnerLinkCard({
   })
 
   async function loadState() {
-    const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
-    if (!res.ok) return
-    setState(await res.json())
+    try {
+      const res = await fetch(`/api/admin/members/${memberId}/partner-link`)
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN_REASON)
+      setState(await res.json())
+      setLoadError("")
+    } catch (cause) {
+      setLoadError(refusalMessageOr(cause, LOAD_FALLBACK))
+    }
   }
 
   useEffect(() => {
@@ -270,7 +287,7 @@ export function MemberPartnerLinkCard({
           <Badge variant="secondary" className="border-border bg-muted text-foreground">
             Archived
           </Badge>
-        ) : !state?.confirmed && isAdultMember ? (
+        ) : !loadError && !state?.confirmed && isAdultMember ? (
           <ViewOnlyActionButton canEdit={canEdit} describeReason={!ancestorRendersViewOnlyBanner} variant="outline" size="sm" onClick={() => setAssignOpen((open) => !open)}>
             <HeartHandshake className="h-4 w-4 mr-1" />
             Assign Partner
@@ -279,6 +296,11 @@ export function MemberPartnerLinkCard({
       </CardHeader>
       <CardContent>
         <div className="space-y-3">
+          {loadError && (
+            <div role="alert" className="rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
+              {loadError}
+            </div>
+          )}
           {(error || searchError) && (
             <div className="rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
               {error || searchError}
