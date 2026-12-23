@@ -187,7 +187,7 @@ function installFetch(reloads: Array<ReturnType<typeof queue> | null>) {
     if (!body) {
       return {
         ok: false,
-        status: 500,
+        status: 409,
         json: async () => ({ error: "The queue could not be read." }),
       };
     }

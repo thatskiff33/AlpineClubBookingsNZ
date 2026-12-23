@@ -13,7 +13,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 // The page reads its tab from the URL since S1 (#4796); no tab is the queue.
 // Stable instances: a fresh URLSearchParams per render re-runs the load effect.
@@ -227,6 +232,16 @@ describe("membership-cancellation reviews and queue loads", () => {
         render(<MembershipCancellationsPage />);
       },
     });
+    const loadRefused = async (answer: Answer) => {
+      installFetch({ cancellationGet: answer });
+      render(<MembershipCancellationsPage />);
+    };
+    itKeepsAWordedForbiddenLoad({ submit: loadRefused });
+    itWordsABareForbiddenLoad({
+      submit: loadRefused,
+      viewForbidden:
+        "Your admin role cannot view membership cancellation requests. Membership view access is required. Refresh the page to see the latest permissions.",
+    });
   });
 
   describe("loading the archive queue", () => {
@@ -237,11 +252,29 @@ describe("membership-cancellation reviews and queue loads", () => {
         render(<MembershipCancellationsPage />);
       },
     });
+    const loadRefused = async (answer: Answer) => {
+      installFetch({ archiveGet: answer });
+      render(<MembershipCancellationsPage />);
+    };
+    itKeepsAWordedForbiddenLoad({ submit: loadRefused });
+    itWordsABareForbiddenLoad({
+      submit: loadRefused,
+      viewForbidden:
+        "Your admin role cannot view archive requests. Membership view access is required. Refresh the page to see the latest permissions.",
+    });
   });
 
   describe("reviewing a cancellation participant", () => {
     itShowsEveryRefusal({
       fallback: "Could not review participant.",
+      submit: async (answer) => {
+        installFetch({ participantReview: answer });
+        render(<MembershipCancellationsPage />);
+        await screen.findByText("Jo Member");
+        await approveTheParticipant();
+      },
+    });
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ participantReview: answer });
         render(<MembershipCancellationsPage />);
@@ -270,6 +303,14 @@ describe("membership-cancellation reviews and queue loads", () => {
   describe("reviewing an archive request", () => {
     itShowsEveryRefusal({
       fallback: "Could not review archive request.",
+      submit: async (answer) => {
+        installFetch({ archiveReview: answer });
+        render(<MembershipCancellationsPage />);
+        await screen.findByText("Sam Archive");
+        await approveTheArchive();
+      },
+    });
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ archiveReview: answer });
         render(<MembershipCancellationsPage />);

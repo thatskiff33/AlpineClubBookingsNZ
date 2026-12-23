@@ -56,7 +56,18 @@ import { parseInstant, type BoundClubTime } from "@/lib/club-time";
 import { cn } from "@/lib/utils";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+
+/** A bare 403 on a queue read: both queues read at Membership view. */
+const REQUESTS_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view membership cancellation requests. Membership view access is required. Refresh the page to see the latest permissions.";
+const ARCHIVE_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view archive requests. Membership view access is required. Refresh the page to see the latest permissions.";
 
 type RequestFilter =
   | "REQUESTED"
@@ -474,7 +485,11 @@ function MembershipCancellationRequests() {
         `/api/admin/membership-cancellation-requests?${params.toString()}`,
       );
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, "Could not load cancellation requests.");
+        throw await loadRefusalFromResponse(
+          response,
+          "Could not load cancellation requests.",
+          REQUESTS_VIEW_FORBIDDEN_REASON,
+        );
       }
       const body = await response.json();
       if (!isCurrent()) return null;
@@ -508,7 +523,11 @@ function MembershipCancellationRequests() {
         `/api/admin/member-lifecycle-action-requests?${params.toString()}`,
       );
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, "Could not load archive requests.");
+        throw await loadRefusalFromResponse(
+          response,
+          "Could not load archive requests.",
+          ARCHIVE_VIEW_FORBIDDEN_REASON,
+        );
       }
       const body = await response.json();
       if (!isCurrent()) return;
@@ -590,7 +609,7 @@ function MembershipCancellationRequests() {
         },
       );
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, "Could not review participant.");
+        throw await saveRefusalFromResponse(response, "Could not review participant.");
       }
       const body = await response.json();
 
@@ -611,8 +630,7 @@ function MembershipCancellationRequests() {
       notifyAdminQueueChanged();
       await loadRequests();
     } catch (err) {
-      const failure =
-        refusalMessageOr(err, "Could not review participant.");
+      const failure = saveErrorMessage(err, "Could not review participant.");
       // #2392 (review M6): a refusal is a statement about the queue, not just
       // about this click — most often "Xero says money is owing" on a row whose
       // own panel was loaded before the invoice was raised, or shows nothing at
@@ -657,7 +675,7 @@ function MembershipCancellationRequests() {
         },
       );
       if (!response.ok) {
-        throw await apiRefusalFromResponse(response, "Could not review archive request.");
+        throw await saveRefusalFromResponse(response, "Could not review archive request.");
       }
       const body = await response.json();
 
@@ -673,9 +691,7 @@ function MembershipCancellationRequests() {
       notifyAdminQueueChanged();
       await loadArchiveRequests();
     } catch (err) {
-      setError(
-        refusalMessageOr(err, "Could not review archive request."),
-      );
+      setError(saveErrorMessage(err, "Could not review archive request."));
     } finally {
       setArchiveSubmittingId(null);
     }

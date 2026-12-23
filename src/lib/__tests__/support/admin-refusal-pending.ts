@@ -96,12 +96,6 @@ export const pending: Record<string, readonly string[]> = {
     "raw: data.error || \"Failed to send password reset\"",
     "raw: data.error || \"Failed to send setup invite\"",
   ],
-  "src/app/(admin)/admin/membership/membership-cancellations/page.tsx": [
-    "generic: apiRefusalFromResponse(response, \"Could not load cancellation requests.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not load archive requests.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not review participant.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not review archive request.\")",
-  ],
   "src/app/(admin)/admin/membership/membership-types/page.tsx": [
     "generic: apiErrorMessageFromBody(body, \"Failed to load membership types\")",
     "status: response.status === 403",
