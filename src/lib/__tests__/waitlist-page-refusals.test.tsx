@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminWaitlistPage from "@/app/(admin)/admin/booking-desk/waitlist/page";
 import { WAITLIST_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
+import { WHOLE_LODGE_HOLD_BLOCKED_MESSAGE } from "@/lib/whole-lodge-hold-refusal";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { adminHref } from "@/lib/admin-hubs";
@@ -100,10 +101,13 @@ describe("loading the waitlist", () => {
 });
 
 describe("force-confirming a waitlisted booking", () => {
-  // An unreadable 5xx may be a proxy's page after the write began, so it is
-  // unconfirmed rather than the screen's own "Failed".
-  const readable = contendedRefusalCases("Failed to force-confirm booking").filter(([name]) => !/unreadable/.test(name));
-  it.each(readable)("%s", async (_n, answer, expected) => {
+  // A server fault may follow the commit, so only the busy 503's own words are
+  // kept: every other one is unconfirmed, never "Failed".
+  const FALLBACK = "Failed to force-confirm booking";
+  const cases = contendedRefusalCases(FALLBACK).map(([name, answer, expected]) => [
+    name, answer, expected === FALLBACK && answer().status >= 500 ? FORCE_CONFIRM_UNCONFIRMED : expected,
+  ] as const);
+  it.each(cases)("%s", async (_n, answer, expected) => {
     serve({ forceConfirm: answer });
     await forceConfirm();
     expect(await screen.findByText(expected)).toBeInTheDocument();
@@ -114,7 +118,7 @@ describe("force-confirming a waitlisted booking", () => {
     await forceConfirm();
     expect(await screen.findByText(ADMIN_FORBIDDEN_SAVE_REASON)).toBeInTheDocument();
   });
-  it.each([502, 503])("an unreadable %i says the outcome could not be confirmed", async (status) => {
+  it.each([500, 504])("an unreadable %i says the outcome could not be confirmed", async (status) => {
     serve({ forceConfirm: () => new Response("<html>Gateway</html>", { status, headers: { "Content-Type": "text/html" } }) });
     await forceConfirm();
     expect(await screen.findByText(FORCE_CONFIRM_UNCONFIRMED)).toBeInTheDocument();
@@ -127,6 +131,11 @@ describe("force-confirming a waitlisted booking", () => {
     await forceConfirm();
     expect(await screen.findByText(FORCE_CONFIRM_UNCONFIRMED)).toBeInTheDocument();
     expect(screen.queryByText(/Failed to fetch|Failed to force-confirm/)).not.toBeInTheDocument();
+  });
+  it("words the bare whole-lodge hold code", async () => {
+    serve({ forceConfirm: json({ error: "WHOLE_LODGE_HOLD_BLOCKED", code: "WHOLE_LODGE_HOLD_BLOCKED", blockedNights: ["2026-07-01"] }, 409) });
+    await forceConfirm();
+    expect(await screen.findByText(WHOLE_LODGE_HOLD_BLOCKED_MESSAGE)).toBeInTheDocument();
   });
   it("an over-capacity 409 still asks the officer to confirm the overbook", async () => {
     serve({ forceConfirm: json({ error: "CAPACITY_EXCEEDED", overbookDates: ["2026-07-01"] }, 409) });

@@ -2,6 +2,7 @@ import { readApiErrorBody } from "@/lib/api-error-message";
 import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody, loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { wordWholeLodgeHoldRefusal } from "@/lib/whole-lodge-hold-refusal";
 
 /**
  * The sentences the booking desk's bed, hold and waitlist screens show when a
@@ -72,10 +73,17 @@ const CHARGE_FAILED_STATUS = 502;
  * route's own words and tell the officer what happened to the card or booking,
  * so they are kept: the 502 for a failed charge ("The card charge failed; the
  * booking was returned to pending...") and the busy 503 (nothing saved, or
- * check the status first). Every other status follows the shared writer reader.
+ * check the status first). Any other server fault is unconfirmed, never
+ * "failed": the route's last catch also covers steps after the card is charged,
+ * and a proxy's page says nothing about the card. A 4xx follows the shared
+ * writer reader.
  */
-export function confirmPendingGuestsRefusalSentence(status: number, body: unknown, fallback: string): string {
-  return keptWordedSentence(status, body, fallback, CHARGE_FAILED_STATUS) ?? contendedWriteRefusalSentence(status, body, fallback);
+export function confirmPendingGuestsRefusalSentence(status: number, body: unknown, willCharge: boolean): string {
+  const fallback = status >= 500 ? confirmPendingGuestsUnconfirmed(willCharge) : "Failed to confirm pending guests";
+  return (
+    keptWordedSentence(status, body, fallback, CHARGE_FAILED_STATUS) ??
+    contendedWriteRefusalSentence(status, wordWholeLodgeHoldRefusal(body), fallback)
+  );
 }
 
 // The refusal sentences of the dialogs and the panel, kept here so each screen's
@@ -96,7 +104,8 @@ export const removalApplyRefusal = async (response: Response) =>
 // A 2xx with no result is unconfirmed (`RANGE_UNCONFIRMED`); only a refused reply is worded here.
 export const rangeRefusal = (status: number, body: unknown) =>
   contendedWriteRefusalSentence(status, body, "Failed to assign the range");
+export const BEDS_LOAD_FAILED = "Failed to load bed allocation";
 export const panelLoadRefusal = async (response: Response) =>
-  (await loadRefusalFromResponse(response, "Failed to load bed allocation", BOOKING_BEDS_VIEW_FORBIDDEN)).message;
+  (await loadRefusalFromResponse(response, BEDS_LOAD_FAILED, BOOKING_BEDS_VIEW_FORBIDDEN)).message;
 export const panelConfirmBedsRefusal = async (response: Response) =>
   contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), "Failed to confirm beds");

@@ -226,8 +226,7 @@ export function ConfirmPendingGuestsButton({
         return;
       }
 
-      const parsed = await res.json().catch(() => null);
-      const data = parsed ?? {};
+      const data = await res.json().catch(() => ({}));
       // #5681: read before the guards below narrow `data` to their own shapes.
       const held: unknown = data.notifyChoiceHeld;
       if (isCancelledRefundRecovery(data)) {
@@ -265,18 +264,13 @@ export function ConfirmPendingGuestsButton({
         return;
       }
       const uncaptured = uncapturedAnswer(data.paymentStatus);
-      // A server fault that sent no readable reply (a proxy's page after the
-      // charge may have started) says nothing about the card: it is unconfirmed.
-      const unreadableFault = parsed === null && res.status >= 500;
       const message =
         data.error === "CAPACITY_EXCEEDED"
           ? "Not enough beds remain for these dates. Use Force confirm to overbook if intended."
-          : unreadableFault
-            ? confirmPendingGuestsUnconfirmed(willCharge)
-            : withSentence(
-                confirmPendingGuestsRefusalSentence(res.status, parsed, "Failed to confirm pending guests"),
-                uncaptured ? choiceSentence(uncaptured, held) : undefined,
-              );
+          : withSentence(
+              confirmPendingGuestsRefusalSentence(res.status, data, willCharge),
+              uncaptured ? choiceSentence(uncaptured, held) : undefined,
+            );
       showActionError(message);
       toast.error(message);
       setConfirming(false);

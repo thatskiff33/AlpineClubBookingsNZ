@@ -2,10 +2,8 @@ import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody } from "@/li
 import { BOARD_LODGE_MISMATCH_CODE, BOARD_LODGE_MISMATCH_MESSAGE } from "@/lib/bed-allocation-board-scope";
 import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { BOARD_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
+import { BEDS_LOAD_FAILED, BOARD_VIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
 import type { DashboardPayload } from "./types";
-
-const LOAD_FAILED = "Failed to load bed allocation";
 
 /**
  * The board read (#5347 step 12a). A refused reply is worded by the shared
@@ -22,17 +20,17 @@ export async function fetchBoardDashboard(url: string, signal: AbortSignal): Pro
     response = await fetch(url, { cache: "no-store", signal });
   } catch (error) {
     // An abort is the hook's own cancel, which it swallows.
-    throw signal.aborted ? error : new ApiRefusalError(LOAD_FAILED);
+    throw signal.aborted ? error : new ApiRefusalError(BEDS_LOAD_FAILED);
   }
   if (!response.ok) {
     const body = await readApiErrorBody(response);
     if (response.status === 409 && apiQuestionCodeFromBody(response.status, body) === BOARD_LODGE_MISMATCH_CODE) {
       throw new ApiRefusalError(BOARD_LODGE_MISMATCH_MESSAGE);
     }
-    throw loadRefusalFromBody(response.status, body, LOAD_FAILED, BOARD_VIEW_FORBIDDEN);
+    throw loadRefusalFromBody(response.status, body, BEDS_LOAD_FAILED, BOARD_VIEW_FORBIDDEN);
   }
   const payload = (await response.json().catch(() => null)) as DashboardPayload | null;
-  if (!payload) throw new ApiRefusalError(LOAD_FAILED);
+  if (!payload) throw new ApiRefusalError(BEDS_LOAD_FAILED);
   return payload;
 }
 

@@ -8,6 +8,7 @@ import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { wordWholeLodgeHoldRefusal } from "@/lib/whole-lodge-hold-refusal";
 import {
   CAPACITY_HOLD_UNCONFIRMED,
   CAPACITY_RELEASE_UNCONFIRMED,
@@ -106,7 +107,7 @@ export function AdminCapacityHoldControls({
       return;
     }
 
-    const message = saveRefusalSentence(res.status, data, "Failed to hold capacity");
+    const message = saveRefusalSentence(res.status, wordWholeLodgeHoldRefusal(data), "Failed to hold capacity");
     setError(message);
     toast.error(message);
   }

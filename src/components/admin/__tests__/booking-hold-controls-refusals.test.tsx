@@ -25,6 +25,7 @@ import {
   confirmPendingGuestsUnconfirmed,
 } from "@/components/admin/bed-desk-refusals";
 import { contendedRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { WHOLE_LODGE_HOLD_BLOCKED_MESSAGE } from "@/lib/whole-lodge-hold-refusal";
 import { RETURN_TO_WAITLIST_CONTENDED_MESSAGE } from "@/lib/waitlist-return-contract";
 
 /**
@@ -56,6 +57,9 @@ async function accept(name: string) {
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.click(dialog.getByRole("button", { name }));
 }
+
+const wholeLodgeHeld = () =>
+  Response.json({ error: "WHOLE_LODGE_HOLD_BLOCKED", code: "WHOLE_LODGE_HOLD_BLOCKED", blockedNights: ["2026-07-04"] }, { status: 409 });
 
 describe("placing a capacity hold", () => {
   const props = {
@@ -90,6 +94,11 @@ describe("placing a capacity hold", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ allowOverbook: true });
     expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+  it("words the bare whole-lodge hold code", async () => {
+    reply(wholeLodgeHeld);
+    await place();
+    await shown(WHOLE_LODGE_HOLD_BLOCKED_MESSAGE);
   });
   it("a dropped connection says the hold could not be confirmed", async () => {
     dropped();
@@ -200,11 +209,11 @@ describe("confirming pending guests", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Confirm and email member" }));
   };
 
-  // An unreadable 5xx may be a proxy's page after the card charge began, so it
-  // is unconfirmed rather than the screen's own "Failed".
-  const unreadable = "an unreadable 502 shows the screen's own message";
-  const unreadable503 = "an unreadable 503 shows the screen's own message";
-  const cases = contendedRefusalCases(FALLBACK).filter(([name]) => name !== unreadable && name !== unreadable503);
+  // A server fault may follow the card charge, so where the route's words do
+  // not settle it the shared table expects the unconfirmed copy, not "Failed".
+  const cases = contendedRefusalCases(FALLBACK).map(([name, answer, expected]) => [
+    name, answer, expected === FALLBACK && answer().status >= 500 ? confirmPendingGuestsUnconfirmed(false) : expected,
+  ] as const);
 
   it.each(cases)("%s", async (_n, answer, expected) => {
     reply(answer);
@@ -218,7 +227,18 @@ describe("confirming pending guests", () => {
     await confirmWithCard();
     await shown(sentence);
   });
-  it.each([502, 503])("an unreadable %i is unconfirmed, and tells the officer to check before pressing again", async (status) => {
+  it("a readable generic 500 is unconfirmed: the route's last catch also covers steps after the charge", async () => {
+    reply(() => Response.json({ error: FALLBACK }, { status: 500 }));
+    await confirmWithCard();
+    await shown(confirmPendingGuestsUnconfirmed(true));
+    expect(toastMocks.error).not.toHaveBeenCalledWith(FALLBACK);
+  });
+  it("words the bare whole-lodge hold code", async () => {
+    reply(wholeLodgeHeld);
+    await confirmNoCard();
+    await shown(WHOLE_LODGE_HOLD_BLOCKED_MESSAGE);
+  });
+  it.each([500, 502, 503, 504])("an unreadable %i is unconfirmed, and tells the officer to check before pressing again", async (status) => {
     reply(() => new Response("<html>Gateway</html>", { status, headers: { "Content-Type": "text/html" } }));
     await confirmWithCard();
     await shown(confirmPendingGuestsUnconfirmed(true));

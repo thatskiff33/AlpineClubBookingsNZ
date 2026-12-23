@@ -30,7 +30,7 @@ import {
   collapseNightRuns,
   stayWindowPage,
 } from "@/lib/bed-allocation-board-window";
-import { PANEL_CONFIRM_BEDS_UNCONFIRMED, panelConfirmBedsRefusal, panelLoadRefusal } from "@/components/admin/bed-desk-refusals";
+import { BEDS_LOAD_FAILED, PANEL_CONFIRM_BEDS_UNCONFIRMED, panelConfirmBedsRefusal, panelLoadRefusal } from "@/components/admin/bed-desk-refusals";
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path";
 import {
   bedAllocationRemovalCategoryForAnchor,
@@ -371,7 +371,7 @@ export function BookingBedAllocationPanel({
     } catch {
       if (!isCurrent()) return;
       setPayload(null);
-      setLoadError("Failed to load bed allocation");
+      setLoadError(BEDS_LOAD_FAILED);
     } finally {
       if (isCurrent()) setLoading(false);
     }
