@@ -4,13 +4,23 @@ owner
 
 ## What to do
 
-Only if a refund made in the Stripe dashboard was recorded as paying a card
-refund before this release. Run `pnpm run member-money:refund-reservations`,
-which only reads. If it lists that refund as `UNAPPLIED_CARD_REFUND`, run
-`pnpm run member-money:refund-reservations --reconcile`. It asks Stripe nothing
-and moves no money.
+Once only the new version is running, run
+`pnpm run member-money:refund-reservations --reconcile` once against the
+production database. It brings the member-money journal up to date with every
+Stripe dashboard refund recorded, or undone, as paying a card refund before or
+during the release (#5535). It works through every booking payment in the
+journal, not one refund: it also posts any card refund the journal missed, and
+settles any reservation whose refund is already on record. It asks Stripe
+nothing and moves no money. Running it again posts nothing more.
 
 ## How to check it worked
 
-The command no longer lists that refund. One recorded as paying none of the
-debts, or paying a debt the member-money journal does not hold, stays listed.
+It prints `posted`, how many journal entries it made (0 when there was nothing
+to catch up), and `findings`, what is still listed. A dashboard refund recorded
+as paying a card refund is no longer listed as `UNAPPLIED_CARD_REFUND`. One
+stays listed when it was recorded as paying none of the debts, when the journal
+does not hold that debt or has no room left on it, or when a member merge moved
+the debt to another member; one whose card payment has no receipt in the journal
+is listed as `RESERVATION_SKIPPED_NO_RECEIPT`. None of those needs a second run.
+The command ends with exit code 2 when it lists an open reservation or an
+unbalanced refund debt: that is about those rows, not a failure of this step.

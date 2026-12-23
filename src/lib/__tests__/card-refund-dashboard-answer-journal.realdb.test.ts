@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { postBookingReceipts, postRefundObligation, reserveCardRefundSlice } from "@/lib/member-money/doors";
-import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus } from "@/lib/member-money";
+import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations } from "@/lib/member-money";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
@@ -217,16 +217,31 @@ const unanswered = async (debt: Debt) => {
     await unanswered(debt);
   });
 
-  it("an answer already on record from before the journal followed it is applied by the next recorder run on the payment", async () => {
+  it("recording that it paid none reverses, in that transaction, an answer an older release undid without the journal", async () => {
+    const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
+    await record(debt);
+    await settle(debt);
+    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
+    await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
+    await db.cardRefundDashboardAnswer.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.row.id, stripeRefundId: debt.refundId, amountCents: OWED, answered: false, source: "automatic" } });
+    await answered(debt); // the journal still says it paid the debt
+    await officerAnswers(debt, true);
+    await unanswered(debt);
+  });
+
+  it.each(["the next recorder run on the payment", "the owner's --reconcile"])("an answer already on record from before the journal followed it is applied by %s", async (run) => {
     const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
     await record(debt);
     await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, madeRefundId: debt.refundId }] } });
     await db.cardRefundDashboardAnswer.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.row.id, stripeRefundId: debt.refundId, amountCents: OWED,
       answered: true, source: "automatic", paymentRecoveryOperationId: debt.operationId, sliceIndex: 0 } });
     await unanswered(debt);
-    await record(debt);
+    const reconcile = () => db.$transaction((tx) => reconcileMadeRefundReservations(tx, context, debt.paymentId));
+    if (run === "the owner's --reconcile") expect(await reconcile()).toBe(1);
+    else await record(debt);
     await answered(debt);
     expect(await answers(debt)).toHaveLength(1);
+    expect(await reconcile()).toBe(0);
   });
 
   it("an answered refund Stripe later fails reverses its answer, its cash and its funding once, and the debt can be reserved again", async () => {

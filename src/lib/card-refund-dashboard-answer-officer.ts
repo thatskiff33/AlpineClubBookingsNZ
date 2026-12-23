@@ -128,6 +128,7 @@ export async function answerDashboardRefund(input: {
         memberId: input.actingMemberId,
         paysNoneRefundId: prior.stripeRefundId,
       });
+      await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId });
       return;
     }
     const found = dashboardRefundCandidates(view, [debtView(operation)], prior.paymentTransactionId);
@@ -231,7 +232,7 @@ export async function undoDashboardRefundAnswer(input: {
         source: "undo",
       },
     });
-    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, undoneByMemberId: input.actingMemberId });
+    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, undone: { stripeRefundId: prior.stripeRefundId, memberId: input.actingMemberId } });
     const bookingId = operation.bookingId ?? (await tx.payment.findUnique({ where: { id: prior.paymentId }, select: { bookingId: true } }))?.bookingId;
     if (!bookingId) return;
     await createAuditLog(

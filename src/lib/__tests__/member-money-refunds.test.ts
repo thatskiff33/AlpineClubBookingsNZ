@@ -487,7 +487,7 @@ async function dashboardRefund(input: { recoveryKey?: string } = {}) {
   const mark = (madeRefundId?: string) => { operation.allocationPlan = [{ paymentTransactionId: t.row.id, amountCents: 8_000, ...(madeRefundId ? { madeRefundId } : {}) }]; };
   mark();
   await t.refund(t.row, "re_dash", 8_000);
-  const follow = (undoneByMemberId?: string) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undoneByMemberId });
+  const follow = (undone?: { stripeRefundId: string; memberId: string }) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undone });
   let live: Record<string, unknown> | undefined;
   const answer = (source: "automatic" | "officer", extra: Record<string, unknown> = {}) => {
     mark("re_dash");
@@ -495,11 +495,13 @@ async function dashboardRefund(input: { recoveryKey?: string } = {}) {
       paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source, answeredByMemberId: source === "officer" ? OFFICER : null, ...extra })[0]!;
     return follow();
   };
-  const undo = () => { mark(); live!.undoneAt = new Date(context.effectiveAt); return follow(OFFICER); };
+  /** An Undo as a release before #5535 recorded it, without the journal's step. */
+  const undoRecordOnly = () => { mark(); live!.undoneAt = new Date(context.effectiveAt); };
+  const undo = () => { undoRecordOnly(); return follow({ stripeRefundId: "re_dash", memberId: OFFICER }); };
   const applied = () => t.family(t.root).paid;
-  const answers = () => t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith(keys.refundAnswer("re_dash")))
+  const answers = (refundId = "re_dash") => t.db.rows("memberMoneyEvent").filter((e) => String(e.eventKey).startsWith(keys.refundAnswer(refundId)))
     .map((e) => ({ origin: e.origin, actor: e.actorMemberId, standing: !t.reversed(String(e.eventKey)) }));
-  return { ...t, mark, follow, answer, undo, applied, answers };
+  return { ...t, operation, mark, follow, answer, undo, undoRecordOnly, applied, answers };
 }
 
 describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)", () => {
@@ -511,7 +513,7 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect([t.applied(), await t.follow(), await t.census()]).toEqual([8_000, 0, []]);
 
     expect(await t.undo()).toBe(2);
-    expect([t.applied(), t.family(t.root).funded, await t.follow(OFFICER)]).toEqual([0, 0, 0]);
+    expect([t.applied(), t.family(t.root).funded, await t.follow({ stripeRefundId: "re_dash", memberId: OFFICER })]).toEqual([0, 0, 0]);
     expect(t.reversed(keys.refund("re_dash"))).toBe(false);
     expect((await t.census()).map((f) => f.kind)).toEqual(["UNAPPLIED_CARD_REFUND"]);
 
@@ -586,6 +588,55 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ stripeRefundId: "re_dash" }), expect.stringContaining("#5535"));
     error.mockRestore();
     expect((await t.census()).map((f) => f.kind)).toContain("UNAPPLIED_CARD_REFUND");
+  });
+
+  it("MUTATION (review): one run catches up an Undo and the answer that took over its slice, whichever refund sorts first", async () => {
+    const t = await dashboardRefund();
+    await t.refund(t.row, "re_aaa", 8_000); // sorts before re_dash, whose standing answer still spends the slice's key
+    await t.answer("automatic");
+    t.undoRecordOnly();
+    t.mark("re_aaa");
+    t.db.seed("cardRefundDashboardAnswer", { id: "taken-over", paymentId: `${t.id}-payment`, stripeRefundId: "re_aaa", amountCents: 8_000, paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source: "automatic" });
+    expect(await t.follow()).toBe(3);
+    expect(t.answers("re_aaa")).toEqual([{ origin: "APP", actor: null, standing: true }]);
+    expect(t.answers()).toEqual([{ origin: "APP", actor: null, standing: false }]);
+    expect([t.applied(), await t.follow(), t.caps()]).toEqual([8_000, 0, []]);
+    expect((await t.census()).map((f) => f.identity)).toEqual(["re_dash"]);
+  });
+
+  it("MUTATION (review): an Undo caught up later, or beside another refund's, names no officer who did not make it", async () => {
+    const t = await dashboardRefund();
+    await t.answer("automatic");
+    t.undoRecordOnly();
+    expect(await t.follow({ stripeRefundId: "re_other", memberId: OFFICER })).toBe(2);
+    const reversal = t.db.rows("memberMoneyEvent", { eventKey: keys.reversal(t.journalOf(keys.refundAnswer("re_dash"))!.id as string) })[0]!;
+    expect(reversal).toMatchObject({ origin: "OFFICER", actorMemberId: null });
+    expect(t.family(t.root)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
+  });
+
+  it("MUTATION (review): an answer moves with the slice its row marks, and stands while the row marks none", async () => {
+    const t = await dashboardRefund();
+    await t.answer("officer");
+    t.mark(); // the row's mark is gone, but the record still names the debt
+    expect(await t.follow()).toBe(0);
+    expect(t.answers()).toEqual([{ origin: "OFFICER", actor: OFFICER, standing: true }]);
+    t.operation.allocationPlan = [{ paymentTransactionId: t.row.id, amountCents: 8_000, madeRefundId: "re_dash", stripeKeySuffix: "refused1" }];
+    expect(await t.follow()).toBe(3); // another of the row's keys: reversed with its funding, then answered under that key
+    expect(t.answers().map((a) => a.standing)).toEqual([false, true]);
+    expect([t.applied(), t.family(t.root).funded, await t.follow(), await t.census(), t.caps()]).toEqual([8_000, 8_000, 0, [], []]);
+  });
+
+  it("MUTATION (review): a failure an older release recorded, leaving a second answer standing, is put right by the next run", async () => {
+    const t = await dashboardRefund();
+    await t.answer("automatic");
+    await t.undo();
+    await t.answer("officer");
+    const cash = t.journalOf(keys.refund("re_dash"))!.id as string;
+    await reverseMemberMoneyJournal(t.db.tx, context, { origin: "STRIPE", reversesJournalId: cash, source: { kind: "REFUND", id: "re_dash", version: keys.reversal(cash) }, reason: "The older release's R13" });
+    expect(await t.refund(t.row, "re_dash", 8_000, "failed")).toBe(2);
+    expect(t.answers().map((a) => a.standing)).toEqual([false, false]);
+    expect(t.family(t.root)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
+    expect([await t.follow(), t.caps()]).toEqual([0, []]);
   });
 });
 

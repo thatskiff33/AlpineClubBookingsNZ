@@ -393,12 +393,12 @@ export async function writeDecisions(
  * The member-money journal's half of an answer or an Undo, in the transaction
  * that records it, under the Payment row it holds: the one cash writer reads
  * the rows just written and posts or reverses `refund-answer:<refund>`
- * (`followDashboardAnswer`). A journal fault rolls the answer back with it.
+ * (`reverseUngivenAnswer`). A journal fault rolls the answer back with it.
  */
 export async function followDashboardAnswersInJournal(
   tx: Prisma.TransactionClient,
   journal: BookingJournalContext,
-  input: { paymentId: string; undoneByMemberId?: string },
+  input: { paymentId: string; undone?: { stripeRefundId: string; memberId: string } },
 ): Promise<void> {
   await postCardRefundCash(tx, journal, { ...input, attemptKeys: new Map() });
 }

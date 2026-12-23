@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
-import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
+import { cardRefundOperationStripeKeyPrefix } from "../../card-refund-stripe-key-prefix";
+import { parseRefundAllocationPlan } from "../../open-card-refund-owed";
+import { isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "../../payment-recovery-keys";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
@@ -81,6 +83,13 @@ export interface CardRefundSliceReservation {
 export type CardRefundReservationOutcome =
   | { outcome: "reserved"; reservationId: string; attemptKey: string; replayed: boolean }
   | { outcome: "skipped"; reason: "inactive" | "outside-population" | "no-receipt" | "no-obligation" | "merged-debtor" | "key-already-decided" };
+
+/** A recovery row's plan, each slice with the attempt key its sender sends it under (`INV-SSOT`). */
+export function recoveryRowSlices(row: Parameters<typeof cardRefundOperationStripeKeyPrefix>[0] & { allocationPlan: Prisma.JsonValue }) {
+  const senderKeyPrefix = cardRefundOperationStripeKeyPrefix(row);
+  return { senderKeyPrefix, slices: (parseRefundAllocationPlan(row.allocationPlan) ?? [])
+    .map((slice) => ({ slice, attemptKey: refundSliceStripeIdempotencyKey(senderKeyPrefix, slice) })) };
+}
 
 /**
  * Whether Stripe already made a refund under this key, so a send replays it and nothing is reserved. An answer spends
