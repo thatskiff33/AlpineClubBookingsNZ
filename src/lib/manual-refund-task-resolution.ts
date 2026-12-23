@@ -160,8 +160,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     // as neither refunded nor promised. Its occurrence key, like its kind, is
     // written once at creation and never again.
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { kind: true, occurrenceKey: true, bookingId: true, lateCaptureApprovalIntentId: true, partPaymentReviewPaymentId: true, reason: true } });
-    // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back.
-    // #5997 (`INV-PAY-150`): and a late capture's hand-back (#2700, a legacy NULL-kind row by its sentence), so its allocation reads the full hold-back.
+    // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back. #5997 (`INV-PAY-150`): and a late capture's hand-back (#2700; a legacy NULL-kind row by its sentence), so its allocation reads the full hold-back.
     const handBackJournalFirst = head !== null && takesHandBackJournalLocksFirst(head);
     const holdsGlobalLock = head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst || isLateCaptureHandBackTask(head))); // ALP-1061: also what a hand-back's allocation may read under it
     if (holdsGlobalLock) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
