@@ -1378,14 +1378,15 @@ reservation. Undo reverses the answer and its funding once; the R12 stands,
 unapplied again. A new answer posts under the answer's next key
 (`refundAnswerChain`), so no event is ever posted twice. A run first reverses
 every failed refund and every answer no longer given, and posts after, so an
-answer that took over another refund's slice finds the slice's key free. A slice whose debt is not in the journal, or
-that breaks a cap, posts nothing here: the officer's record stands and the
-census goes on listing the refund. Two limits: an app refund of unknown outcome
-whose slice a dashboard refund was recorded as paying has lost its reservation
-to that answer, so it stays unapplied if it turns up later; and a dashboard
-refund whose R12 itself posted applied (`--reconcile`, before #5535, on a
-refund with no R12 yet and its slice's reservation open) keeps that
-application through an Undo, and the census does not list it.
+answer that took over another refund's slice finds the slice's key free. A slice
+whose debt is not in the journal, or that breaks a cap, posts nothing here: the
+officer's record stands and the census goes on listing the refund. Two limits:
+an app refund of unknown outcome whose slice a dashboard refund was recorded as
+paying has lost its reservation to that answer, so it stays unapplied if it
+turns up later; and a dashboard refund whose R12 itself posted applied
+(`--reconcile`, before #5535, on a refund with no R12 yet and its slice's
+reservation open) keeps that application through an Undo, and the census does
+not list it.
 
 A failed refund whose
 key's reservation is still open releases it (REFUSED) when the failure is first

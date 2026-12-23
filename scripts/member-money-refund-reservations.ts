@@ -5,12 +5,13 @@
  * after a rollback across M4c runs. On every population payment that writer also posts any refund cash it missed and
  * applies or reverses a dashboard refund's answer to match its record (#5535). A fault stops it at one payment, which
  * the error names; every payment before it committed. `--release <reservationId> --note "<why>"` releases one
- * reservation nothing can answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`). `--repair-refund-families`
- * (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for every booking the census
- * lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking (`repairRefundFamilies`);
- * journal-only, and a second run posts nothing. It prints each booking's closes (each closed booking audited), each
- * booking the journal refused (the run carries on past it, then exits 1), the booking a fault stopped the run at
- * (`failed`, with every booking before it committed and printed; exits 1), and the findings left. No provider call; nothing is matched by amount or time.
+ * reservation nothing can answer (OPERATOR), with its funding, audited (`card-refund-reservation-operator.ts`).
+ * `--repair-refund-families` (#5438) closes each refund debt withdrawn whole after a member merge on the survivor, for
+ * every booking the census lists with a `repairable` `REFUND_PAYABLE_UNBALANCED` family, one transaction per booking
+ * (`repairRefundFamilies`); journal-only, and a second run posts nothing. It prints each booking's closes (each closed
+ * booking audited), each booking the journal refused (the run carries on past it, then exits 1), the booking a fault
+ * stopped the run at (`failed`, with every booking before it committed and printed; exits 1), and the findings left. No
+ * provider call; nothing is matched by amount or time.
  */
 import { Prisma } from "@prisma/client";
 import { releaseCardRefundReservationByOperator } from "../src/lib/card-refund-reservation-operator";
@@ -78,8 +79,8 @@ async function main() {
   try {
     findings = await census(paymentIds);
   } catch (error) {
-    // A repair's committed closes are printed even when the census after it fails, so the owner can record them.
-    if (!repaired) throw error;
+    // What a repair or a reconcile committed is printed even when the census after it fails, so the owner can record it.
+    if (!repaired && !reconcile) throw error;
     console.log(JSON.stringify({ mode, payments: paymentIds.length, posted, ...repaired, findings: null,
       censusError: error instanceof Error ? error.message : String(error) }, null, 2));
     process.exitCode = 1;

@@ -26,7 +26,8 @@ is listed as `RESERVATION_SKIPPED_NO_RECEIPT`. None of those needs a second run.
 If it stops with "Reconcile stopped at payment …" and prints no `posted`, it did
 not finish: everything before that payment is kept and nothing after it was
 looked at. Give the message to a developer, and run the command again once that
-payment is put right.
+payment is put right. If it prints `censusError` instead of `findings`, the
+journal is up to date and only the list failed: run it again to see the list.
 
 The command ends with exit code 2 when it lists an open reservation or an
 unbalanced refund debt: that is about those rows, not a failure of this step.
