@@ -2,15 +2,22 @@
 
 /**
  * A refused club time zone save reads the one way every admin screen does
- * (#5347): a worded 403 keeps its own sentence, a bare 403 shows the shared
- * save reason, never the raw word "Forbidden"; a 4xx shows the route's
+ * (#5347): a worded 403 keeps its own sentence, a bare 403 shows the Full
+ * Admin sentence (Full Admin is the screen's only level, so the shared save
+ * reason would name the wrong permission), never the raw word "Forbidden"; a
+ * 4xx shows the route's
  * sentence; a 5xx or unreadable reply shows the panel's own message.
  */
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, vi } from "vitest";
-import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  bareForbiddenReply,
+  itShowsEveryRefusal,
+} from "@/lib/__tests__/support/failed-write-cases";
+import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 import { ClubTimeZonePanel } from "@/components/admin/club-time-zone-panel";
 
@@ -46,5 +53,18 @@ afterEach(() => {
 
 describe("a refused club time zone save", () => {
   itShowsEveryRefusal({ submit: save, fallback: "Could not save the club time zone." });
-  itWordsA403Save({ submit: save });
+
+  it("keeps a worded 403's own sentence", async () => {
+    await save(() => Response.json({ error: "Confirm it's you before continuing." }, { status: 403 }));
+
+    expect(await screen.findByText("Confirm it's you before continuing.")).toBeInTheDocument();
+  });
+
+  it("names Full Admin for a bare 403, never the area-edit reason or the raw word", async () => {
+    await save(bareForbiddenReply);
+
+    expect(await screen.findByText(ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)).toBeInTheDocument();
+    expect(screen.queryByText(ADMIN_FORBIDDEN_SAVE_REASON)).not.toBeInTheDocument();
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
 });

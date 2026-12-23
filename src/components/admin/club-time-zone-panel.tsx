@@ -12,7 +12,8 @@ import {
 } from "@/lib/club-time-zone";
 import { useClubTime } from "@/components/club-time-provider";
 import { adminMenuPath } from "@/lib/admin-menu-path";
-import { readApiErrorBody } from "@/lib/api-error-message";
+import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 
 const SAVE_FALLBACK = "Could not save the club time zone.";
@@ -291,7 +292,13 @@ export function ClubTimeZonePanel() {
       });
       const payload = await readApiErrorBody(response);
       if (!response.ok) {
-        setError(saveRefusalSentence(response.status, payload, SAVE_FALLBACK));
+        // Full Admin is this screen's only level, so a bare 403 names it rather
+        // than the shared reason's area-edit level.
+        setError(
+          response.status === 403
+            ? (wordedForbiddenRefusal(payload)?.message ?? ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE)
+            : saveRefusalSentence(response.status, payload, SAVE_FALLBACK),
+        );
         return;
       }
       const saved = (payload as { state?: ClubTimeZoneState } | null)?.state;

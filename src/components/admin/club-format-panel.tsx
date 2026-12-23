@@ -15,6 +15,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
+  ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
   useFullAdminEditAccess,
 } from "@/hooks/use-admin-area-edit-access";
@@ -647,8 +648,7 @@ export function ClubFormatPanel({
                 instead — the same reason the two buttons carry.
               */
               <AdminForbiddenSaveNotice>
-                {`Nothing was saved. ${ADMIN_FULL_ADMIN_ONLY_ACTION_REASON} ` +
-                  "Refresh the page to see the latest permissions."}
+                {ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE}
               </AdminForbiddenSaveNotice>
             ) : null}
 
