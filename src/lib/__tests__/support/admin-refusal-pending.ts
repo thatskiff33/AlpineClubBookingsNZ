@@ -31,21 +31,6 @@ export const pending: Record<string, readonly string[]> = {
     "generic: apiErrorMessageFromBody(data, \"Failed to load waitlist\")",
     "generic: apiErrorMessageFromBody(data, \"Failed to force-confirm booking\")",
   ],
-  "src/components/admin/bed-allocation-move-dialog.tsx": [
-    "raw: body.error ?? \"Failed to preview allocation move\"",
-    "raw: body.error ?? \"No allocations were moved\"",
-  ],
-  "src/components/admin/bed-allocation-removal-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Removal preview failed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Removal failed\")",
-  ],
-  "src/components/admin/bed-range-assign-dialog.tsx": [
-    "raw: body?.error ?? \"Failed to assign the range\"",
-  ],
-  "src/components/admin/booking-bed-allocation-panel.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to confirm beds\")",
-  ],
   "src/components/admin/booking-fresh-email-copies-panel.tsx": [
     "raw: data.error || \"The fresh copy could not be sent.\"",
   ],

@@ -27,6 +27,8 @@ import {
 } from "@/components/ui/select";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { ADMIN_VIEW_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import { RANGE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
 // `bed-allocation-range-report.ts` carries the range endpoint's wire shapes and
 // nothing else — no prisma, no logger, no audit writer — so this import cannot
 // pull the server into the client bundle even before type erasure (#2688). Kept
@@ -355,15 +357,21 @@ export function BedRangeAssignDialog({
         return;
       }
 
-      if (!response.ok || !body?.result) {
-        toast.error(body?.error ?? "Failed to assign the range");
+      if (!response.ok) {
+        toast.error(contendedWriteRefusalSentence(response.status, body, "Failed to assign the range"));
+        return;
+      }
+      // A success whose reply cannot be read: the range may have been written.
+      if (!body?.result) {
+        toast.error(RANGE_UNCONFIRMED);
         return;
       }
 
       onAssigned(body.result);
       onOpenChange(false);
     } catch {
-      toast.error("Failed to assign the range");
+      // A dropped connection: the range may have been written.
+      toast.error(RANGE_UNCONFIRMED);
     } finally {
       setSubmitting(false);
     }

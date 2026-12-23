@@ -25,7 +25,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { REMOVAL_PREVIEW_FORBIDDEN } from "@/components/admin/bed-desk-refusals";
 import { ADMIN_VIEW_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
 import type {
   BedAllocationRemovalCategory,
@@ -287,10 +290,13 @@ export function BedAllocationRemovalDialog({
       );
       if (generation !== requestGenerationRef.current || !open) return;
       if (!response.ok) {
-        const message = await apiErrorMessageFromResponse(
-          response,
+        // A preview writes nothing: a bare 403 is about viewing, not saving.
+        const message = loadRefusalFromBody(
+          response.status,
+          await readApiErrorBody(response),
           "Removal preview failed",
-        );
+          REMOVAL_PREVIEW_FORBIDDEN,
+        ).message;
         if (generation !== requestGenerationRef.current || !open) return;
         setError(message);
         setStatus("");
@@ -377,7 +383,12 @@ export function BedAllocationRemovalDialog({
       }
       if (!response.ok) {
         if (generation !== requestGenerationRef.current || !open) return;
-        const message = await apiErrorMessageFromResponse(response, "Removal failed");
+        // The route's busy 503 says nothing was changed and to try again.
+        const message = contendedWriteRefusalSentence(
+          response.status,
+          await readApiErrorBody(response),
+          "Removal failed",
+        );
         if (generation !== requestGenerationRef.current || !open) return;
         setError(message);
         setStatus("");
