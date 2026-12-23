@@ -50,7 +50,22 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+
+const LIST_LOAD_FALLBACK = "Failed to load issue reports.";
+const REPORT_LOAD_FALLBACK = "Failed to load report";
+const REPORT_UPDATE_FALLBACK = "Failed to update report";
+// Shown for a bare 403 on a read, in place of the raw word "Forbidden" (#5347).
+// Both routes read at support view.
+const LIST_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view issue reports. Support view access is required. Refresh the page to see the latest permissions.";
+const REPORT_VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view this issue report. Support view access is required. Refresh the page to see the latest permissions.";
 
 type IssueReportSummary = {
   id: string;
@@ -148,10 +163,12 @@ export default function AdminIssueReportsPage() {
         page: String(page),
       });
       const response = await fetch(`/api/admin/issue-reports?${params}`);
-      if (!response.ok) throw new Error("Failed to load issue reports");
+      if (!response.ok) {
+        throw await loadRefusalFromResponse(response, LIST_LOAD_FALLBACK, LIST_VIEW_FORBIDDEN_REASON);
+      }
       setData(await response.json());
-    } catch {
-      setError("Failed to load issue reports.");
+    } catch (err) {
+      setError(refusalMessageOr(err, LIST_LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
@@ -161,12 +178,14 @@ export default function AdminIssueReportsPage() {
     setDetailLoading(true);
     try {
       const response = await fetch(`/api/admin/issue-reports/${id}`);
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to load report");
+      if (!response.ok) {
+        throw await loadRefusalFromResponse(response, REPORT_LOAD_FALLBACK, REPORT_VIEW_FORBIDDEN_REASON);
+      }
       const body = await response.json();
       setSelectedReport(body.report);
       setResolutionNote(body.report?.resolutionNote ?? "");
     } catch (err) {
-      alert(refusalMessageOr(err, "Failed to load report"));
+      alert(refusalMessageOr(err, REPORT_LOAD_FALLBACK));
     } finally {
       setDetailLoading(false);
     }
@@ -195,14 +214,14 @@ export default function AdminIssueReportsPage() {
           reason: action === "deleteScreenshot" ? "Deleted during admin triage" : undefined,
         }),
       });
-      if (!response.ok) throw await apiRefusalFromResponse(response, "Failed to update report");
+      if (!response.ok) throw await saveRefusalFromResponse(response, REPORT_UPDATE_FALLBACK);
       const body = await response.json();
       setSelectedReport(body.report);
       setResolutionNote(body.report?.resolutionNote ?? "");
       notifyAdminQueueChanged();
       fetchReports();
     } catch (err) {
-      alert(refusalMessageOr(err, "Failed to update report"));
+      alert(saveErrorMessage(err, REPORT_UPDATE_FALLBACK));
     } finally {
       setSubmitting(false);
     }

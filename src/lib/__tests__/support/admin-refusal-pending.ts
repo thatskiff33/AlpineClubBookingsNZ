@@ -318,35 +318,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/app/(admin)/admin/settings/stripe/setup/stripe-wizard-steps.tsx": [
     "raw: data?.error || `Failed to save ${key}.`",
   ],
-  "src/app/(admin)/admin/system/ai-assistant/ai-assistant-client.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Could not load the spend cap.\")",
-    "generic: apiErrorMessageFromResponse(res, \"Could not save the spend cap.\")",
-    "generic: apiErrorMessageFromResponse(res, \"Could not load AI usage.\")",
-  ],
-  "src/app/(admin)/admin/system/ai-diagnostics/_components/diagnostics-budget-card.tsx": [
-    "status: response.status === 403",
-    "status: response.status === 403",
-  ],
-  "src/app/(admin)/admin/system/audit-log/page.tsx": [
-    "raw: json.error || \"Failed to load audit log\"",
-  ],
-  "src/app/(admin)/admin/system/backups/setup/backup-wizard-steps.tsx": [
-    "generic: apiErrorMessageFromResponse(res, `Could not save ${key}.`)",
-    "generic: apiErrorMessageFromResponse(res, \"Could not save the configuration.\")",
-    "generic: apiErrorMessageFromResponse(res, \"Could not start a verification backup.\")",
-  ],
-  "src/app/(admin)/admin/system/email-deliverability/mail-feedback-card.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, `Could not store the ${guide.secretLabel.toLowerCase()}.`)",
-  ],
-  "src/app/(admin)/admin/system/health/_components/email-deliverability-section.tsx": [
-    "raw: data.error || \"Failed to hand the email back to the retry job\"",
-    "raw: data.error || \"Failed to reissue token email\"",
-  ],
-  "src/app/(admin)/admin/system/issue-reports/page.tsx": [
-    "generic: apiRefusalFromResponse(response, \"Failed to load report\")",
-    "generic: apiRefusalFromResponse(response, \"Failed to update report\")",
-  ],
   "src/components/admin/ai-spend-currency-card.tsx": [
     "status: response.status === 403",
   ],
@@ -467,14 +438,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/app/(admin)/admin/settings/video-meetings/setup/video-meetings-setup.tsx": [
     "raw: data?.error ?? \"Could not store that value.\"",
     "raw: data?.error ?? \"Could not clear that value.\"",
-  ],
-  "src/app/(admin)/admin/system/backups/backups-client.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Could not start a backup.\")",
-    "generic: apiErrorMessageFromResponse(res, \"Could not save the credential.\")",
-  ],
-  "src/app/(admin)/admin/system/backups/local-backup-card.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Could not start the backup.\")",
-    "generic: apiErrorMessageFromResponse(res, \"The restore failed.\")",
   ],
   "src/components/admin/booking-policies/minimum-night-stay-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, \"Failed to deactivate\")",

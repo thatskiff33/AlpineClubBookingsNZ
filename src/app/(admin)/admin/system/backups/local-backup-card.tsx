@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import {
   loadRefusalFromResponse,
+  saveErrorMessage,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
@@ -29,9 +30,10 @@ import {
   STATUS_VIEW_FORBIDDEN_REASON,
   type BackupStatus,
 } from "@/app/(admin)/admin/system/backups/backup-status";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 
 const SAVE_FALLBACK = "Could not save local backup settings.";
+const RUN_FALLBACK = "Could not start the backup.";
+const RESTORE_FALLBACK = "The restore failed.";
 
 /**
  * Local (on-host) database backups.
@@ -199,13 +201,13 @@ export function LocalBackupCard({
     try {
       const res = await fetch(RUN_URL, { method: "POST" });
       if (!res.ok) {
-        setRunError(await apiErrorMessageFromResponse(res, "Could not start the backup."));
+        setRunError(saveErrorMessage(await saveRefusalFromResponse(res, RUN_FALLBACK), RUN_FALLBACK));
         return;
       }
       setRunMessage("Backup started. Progress appears under Status and Recent runs.");
       await onSaved();
     } catch {
-      setRunError("Could not start the backup.");
+      setRunError(RUN_FALLBACK);
     } finally {
       setRunning(false);
     }
@@ -222,7 +224,9 @@ export function LocalBackupCard({
         body: JSON.stringify({ filename: selectedFilename, confirm: "RESTORE" }),
       });
       if (!res.ok) {
-        setRestoreError(await apiErrorMessageFromResponse(res, "The restore failed."));
+        setRestoreError(
+          saveErrorMessage(await saveRefusalFromResponse(res, RESTORE_FALLBACK), RESTORE_FALLBACK),
+        );
         return;
       }
       const data = (await res.json()) as {
@@ -236,7 +240,7 @@ export function LocalBackupCard({
       setConfirming(false);
       await onSaved();
     } catch {
-      setRestoreError("The restore failed.");
+      setRestoreError(RESTORE_FALLBACK);
     } finally {
       setRestoring(false);
     }

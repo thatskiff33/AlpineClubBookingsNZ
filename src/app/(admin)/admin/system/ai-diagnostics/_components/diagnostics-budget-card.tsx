@@ -11,6 +11,8 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { MoneyInput } from "@/components/ui/money-input";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import { formatCents } from "@/lib/utils";
 import { centsToDollars } from "@/app/(admin)/admin/system/ai-assistant/budget";
 import { adminHref } from "@/lib/admin-hubs";
@@ -58,7 +60,7 @@ type BudgetState =
   | { kind: "loading" }
   | { kind: "module_off" }
   | { kind: "module_unknown" }
-  | { kind: "not_permitted" }
+  | { kind: "not_permitted"; message: string }
   | { kind: "unavailable"; message: string }
   | {
       kind: "loaded";
@@ -84,6 +86,13 @@ type BudgetState =
 function normalizeBudgetDraft(value: string): string {
   return value.trim().replace(/^\$/, "");
 }
+
+const BUDGET_UNAVAILABLE = "The budget could not be read just now.";
+const BUDGET_SAVE_FALLBACK = "That could not be saved. Try again shortly.";
+// Shown for a bare 403 or a 401 on the read, in place of the raw word (#5347).
+// The route reads at support view.
+const BUDGET_VIEW_FORBIDDEN_REASON =
+  "The monthly budget is not shown to your admin role. Someone with support access can see and change it.";
 
 function dollarsToCents(value: string): number | null {
   return parseDecimalDollarsToCents(normalizeBudgetDraft(value));
@@ -136,15 +145,28 @@ export function DiagnosticsBudgetCard({
         setState({ kind: "module_off" });
         return;
       }
-      if (response.status === 401 || response.status === 403) {
-        setState({ kind: "not_permitted" });
+      if (response.status === 401) {
+        setState({ kind: "not_permitted", message: BUDGET_VIEW_FORBIDDEN_REASON });
+        return;
+      }
+      if (response.status === 403) {
+        const refusal = loadRefusalFromBody(
+          response.status,
+          await readApiErrorBody(response),
+          BUDGET_UNAVAILABLE,
+          BUDGET_VIEW_FORBIDDEN_REASON,
+        );
+        setState({ kind: "not_permitted", message: refusal.message });
         return;
       }
       if (!response.ok) {
-        setState({
-          kind: "unavailable",
-          message: "The budget could not be read just now.",
-        });
+        const refusal = loadRefusalFromBody(
+          response.status,
+          await readApiErrorBody(response),
+          BUDGET_UNAVAILABLE,
+          BUDGET_VIEW_FORBIDDEN_REASON,
+        );
+        setState({ kind: "unavailable", message: refusal.message });
         return;
       }
       const data = (await response.json()) as {
@@ -170,7 +192,7 @@ export function DiagnosticsBudgetCard({
     } catch {
       setState({
         kind: "unavailable",
-        message: "The budget could not be read just now.",
+        message: BUDGET_UNAVAILABLE,
       });
     }
   }, [moduleEnabled]);
@@ -219,8 +241,7 @@ export function DiagnosticsBudgetCard({
   if (state.kind === "not_permitted") {
     return (
       <p className="text-sm text-muted-foreground" data-testid="budget-denied">
-        The monthly budget is not shown to your admin role. Someone with support
-        access can see and change it.
+        {state.message}
       </p>
     );
   }
@@ -258,12 +279,14 @@ export function DiagnosticsBudgetCard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ monthlyBudgetCents: cents }),
       });
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
         setSaveError(ADMIN_VIEW_ONLY_ACTION_REASON);
         return;
       }
       if (!response.ok) {
-        setSaveError("That could not be saved. Try again shortly.");
+        setSaveError(
+          saveRefusalSentence(response.status, await readApiErrorBody(response), BUDGET_SAVE_FALLBACK),
+        );
         return;
       }
       // Re-read rather than trust what was typed: the server is the source of
@@ -271,7 +294,7 @@ export function DiagnosticsBudgetCard({
       await load();
       setSavedAt(Date.now());
     } catch {
-      setSaveError("That could not be saved. Try again shortly.");
+      setSaveError(BUDGET_SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }

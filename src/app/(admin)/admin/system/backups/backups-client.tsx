@@ -25,13 +25,13 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
 import {
   loadRefusalFromResponse,
+  saveErrorMessage,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant, type BoundClubTime } from "@/lib/club-time";
 import { LocalBackupCard } from "@/app/(admin)/admin/system/backups/local-backup-card";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
 import { adminHref } from "@/lib/admin-hubs";
 import {
   CONFIG_URL,
@@ -207,6 +207,9 @@ export function BackupsClient() {
   );
 }
 
+const RUN_FALLBACK = "Could not start a backup.";
+const CREDENTIAL_FALLBACK = "Could not save the credential.";
+
 function StatusCard({
   status,
   canEdit,
@@ -230,12 +233,12 @@ function StatusCard({
     try {
       const res = await fetch(RUN_URL, { method: "POST" });
       if (!res.ok && res.status !== 202) {
-        failRun(await apiErrorMessageFromResponse(res, "Could not start a backup."));
+        failRun(saveErrorMessage(await saveRefusalFromResponse(res, RUN_FALLBACK), RUN_FALLBACK));
         return;
       }
       await onRan();
     } catch {
-      failRun("Could not start a backup.");
+      failRun(RUN_FALLBACK);
     } finally {
       setRunning(false);
     }
@@ -640,7 +643,7 @@ function CredentialsSection({
       body: JSON.stringify({ provider: "backup", key, value }),
     });
     if (!res.ok) {
-      throw new Error(await apiErrorMessageFromResponse(res, "Could not save the credential."));
+      throw await saveRefusalFromResponse(res, CREDENTIAL_FALLBACK);
     }
   }, []);
 
@@ -668,7 +671,7 @@ function CredentialsSection({
       setSuccess("Saved. Stored values are write-only and never shown again.");
       await onSaved();
     } catch (err) {
-      failSave(err instanceof Error ? err.message : "Could not save.");
+      failSave(saveErrorMessage(err, "Could not save."));
     } finally {
       setSaving(false);
     }
