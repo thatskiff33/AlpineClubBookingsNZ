@@ -25,7 +25,7 @@ vi.mock("@/components/lodge-select", async (importOriginal) => {
     ...actual,
     initialLodgeIdFromLocation: () => null,
     useLodgeOptions: () => ({
-      lodges: [{ id: "lodge-a", name: "Lodge A" }],
+      lodges: [{ id: "lodge-a", name: "Lodge A" }, { id: "lodge-b", name: "Lodge B" }],
       loading: false,
       failed: false,
       forbidden: false,
@@ -43,7 +43,7 @@ vi.mock("@/components/lodge-select", async (importOriginal) => {
       useEffect(() => {
         if (!value && lodges[0]) onChange(lodges[0].id);
       }, [lodges, onChange, value]);
-      return <div data-testid="lodge-select" />;
+      return <button type="button" onClick={() => onChange("lodge-b")}>Switch to Lodge B</button>;
     },
   };
 });
@@ -129,6 +129,40 @@ describe("Hut Fees: a refused seasons read", () => {
 
     expect(await screen.findByText(WORDED)).toBeInTheDocument();
     expect(screen.queryByText(VIEW_FORBIDDEN)).not.toBeInTheDocument();
+  });
+});
+
+describe("Hut Fees: a superseded lodge's refused read", () => {
+  it("leaves the newer lodge's rates up when the old 403's body lands late", async () => {
+    let finishBody: () => void = () => {};
+    const lateBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        finishBody = () => {
+          controller.enqueue(new TextEncoder().encode("{}"));
+          controller.close();
+        };
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/admin/age-tier-settings")) return Response.json({ settings: [] });
+        if (url.startsWith("/api/admin/membership-types")) return Response.json({ membershipTypes: [FULL] });
+        if (url.startsWith("/api/admin/seasons?lodgeId=lodge-a")) return new Response(lateBody, { status: 403 });
+        if (url.startsWith("/api/admin/seasons")) return Response.json([WINTER]);
+        throw new Error(`unexpected request: ${url}`);
+      }),
+    );
+    render(<HutFeesSection canEdit={true} />, { wrapper: ClubTimeTestProvider });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Switch to Lodge B" }));
+    expect(await screen.findByRole("button", { name: "Edit Winter 2026" })).toBeInTheDocument();
+    finishBody();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.queryByText(VIEW_FORBIDDEN)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit Winter 2026" })).toBeInTheDocument();
   });
 });
 

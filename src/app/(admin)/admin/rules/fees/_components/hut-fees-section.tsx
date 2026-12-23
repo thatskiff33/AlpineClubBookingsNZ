@@ -332,7 +332,10 @@ export function HutFeesSection({ canEdit }: { canEdit: boolean }) {
         { signal },
       );
       if (res.status === 403) {
-        setForbiddenNotice((await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN)).message);
+        const refusal = await loadRefusalFromResponse(res, "Failed to fetch seasons", HUT_FEES_VIEW_FORBIDDEN);
+        // The body read swallows an abort, so a superseded lodge's 403 stops here.
+        if (signal?.aborted) return;
+        setForbiddenNotice(refusal.message);
         setError("");
         return;
       }
