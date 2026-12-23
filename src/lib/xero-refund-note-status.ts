@@ -145,50 +145,27 @@ export async function readRefundNoteLinks(
 }
 
 /**
- * The payment's refund notes, active or not, in one read on the caller's client:
- * its per-refund notes (#3880), the notes Xero recorded VOIDED/DELETED, which
- * are never re-adopted as its one refund note (`INV-ADDPAY-041`), (#4250)
- * the notes with an active link, and (#4051) the live and voided notes - all
- * from the same read, so a void landing meanwhile never shows in one set and
- * not another.
+ * The payment's refund notes, active or not, from one read on the caller's client,
+ * so a void landing meanwhile never shows in one set and not another: per-refund
+ * (#3880); recorded VOIDED/DELETED, never re-adopted as its one refund note
+ * (`INV-ADDPAY-041`); with an active link (#4250); (#4051) live, a link active and
+ * not so recorded (not one awaiting the nightly cleanup); voided, so recorded, not live.
  */
-export async function refundNoteIdSets(
-  paymentId: string,
-  db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
-): Promise<RefundNoteIdSets> {
+export async function refundNoteIdSets(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">) {
   return refundNoteIdSetsOf(await readRefundNoteLinks(paymentId, db));
 }
 
-type RefundNoteIdSets = { perDelta: Set<string>; cancelled: Set<string>; active: Set<string>; live: Set<string>; voided: Set<string> };
-
-/**
- * ALP-922 (`INV-SSOT-002`): the one place the sets are built from refund-note
- * links. #4051 (`INV-PAY-179`): `live` is a note with a link both active and
- * not recorded VOIDED/DELETED - an active link marked voided stays active
- * until the nightly link cleanup switches it off, and the link sum counts it
- * nothing (`recoverRefundCreditNoteLinkAmountCents`). `voided` is a note
- * recorded VOIDED/DELETED that no live link holds.
- */
-export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>): RefundNoteIdSets {
+/** ALP-922 (`INV-SSOT-002`): the one place the sets are built from refund-note links (#4051: `INV-PAY-179`). */
+export function refundNoteIdSetsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>) {
   const idsWhere = (keep: (link: (typeof links)[number]) => boolean) => new Set(links.filter(keep).map((link) => link.xeroObjectId));
   const cancelled = idsWhere((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata));
   const live = idsWhere((link) => link.active === true && !isRefundCreditNoteLinkCancelledInXero(link.metadata));
   return {
     perDelta: idsWhere((link) => isPerDeltaRefundNoteLink(link.metadata)),
-    cancelled,
     active: idsWhere((link) => link.active === true),
-    live,
+    cancelled, live,
     voided: new Set([...cancelled].filter((noteId) => !live.has(noteId))),
   };
-}
-
-/**
- * #4051 case 4 (`INV-PAY-179`): `refundNoteIdSets(...).voided` - the notes
- * Xero voided or deleted that no live link holds. A row still naming one holds
- * nothing in Xero.
- */
-export async function readVoidedRefundNoteIds(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">): Promise<Set<string>> {
-  return (await refundNoteIdSets(paymentId, db)).voided;
 }
 
 /**

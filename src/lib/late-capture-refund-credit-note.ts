@@ -18,7 +18,7 @@ import {
   readLateCaptureCardNotes,
   readLateCaptureCardNotesInXero,
 } from "@/lib/late-capture-card-notes-in-xero";
-import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
+import { refundNoteIdSets } from "@/lib/xero-refund-note-status";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import type { Prisma } from "@prisma/client";
@@ -136,7 +136,7 @@ async function planLateCaptureAsk(
   // #4051 (concurrency L1): links are read before rows, so a void landing
   // between the reads still counts that row as asked - it under-asks once,
   // never over-asks, and the next note call corrects it.
-  const voidedNoteIds = await readVoidedRefundNoteIds(paymentId, prisma);
+  const voidedNoteIds = (await refundNoteIdSets(paymentId, prisma)).voided;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
     if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
     const recorded = parsePaymentCreditNoteRetryInput(note);

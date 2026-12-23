@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { lateCaptureCardNoteAsks, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
-import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
+import { refundNoteIdSets } from "@/lib/xero-refund-note-status";
 import {
   findLateCapturePaymentIntents,
   lateCaptureNotableRefundCents,
@@ -73,7 +73,7 @@ export async function sumLateCaptureNotedCents(
   // #4051 (concurrency L1): links are read before rows, so a void landing
   // between the reads still counts that row as asked - it under-asks once,
   // never over-asks, and the next note call corrects it.
-  const voidedNoteIds = await readVoidedRefundNoteIds(paymentId, db);
+  const voidedNoteIds = (await refundNoteIdSets(paymentId, db)).voided;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId, {}, db)) {
     if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
     if (exceptCardRefundId !== undefined && cardRefundIdOfNoteRow(note) === exceptCardRefundId) continue;
