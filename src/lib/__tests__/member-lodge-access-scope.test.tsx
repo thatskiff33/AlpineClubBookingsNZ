@@ -158,12 +158,13 @@ describe("MemberLodgeAccessCard action failures (#4975)", () => {
   })
 
   it("keeps a failed load passive, and retires it when a save lands", async () => {
+    // #5347: a 5xx shows the card's own sentence, so the route's sentence rides a 4xx.
     vi.stubGlobal(
       "fetch",
       vi.fn(async (_url: string, init?: RequestInit) =>
         init?.method === "PUT"
           ? answer(200, { lodgeAccess: [] })
-          : answer(500, { error: "Grants unavailable." }),
+          : answer(404, { error: "Grants unavailable." }),
       ),
     )
     render(<MemberLodgeAccessCard memberId="member-1" />)

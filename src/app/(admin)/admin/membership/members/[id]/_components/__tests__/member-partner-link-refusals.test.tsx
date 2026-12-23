@@ -132,15 +132,15 @@ describe("member partner link card: a refused or failed read", () => {
     expect(screen.queryByRole("button", { name: "Assign Partner" })).not.toBeInTheDocument();
   });
 
-  it("reads again on Try again and shows the card once the read succeeds", async () => {
+  it("reads again on Load the partner link again and shows the card once the read succeeds", async () => {
     let refuse = true;
     stubFetch({ confirmed: null, pendingIncoming: [], pendingOutgoing: [] }, (m) => m === "GET" && refuse, () =>
       Response.json({ error: "db exploded" }, { status: 500 }),
     );
     renderCard();
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load the partner link again" }));
     refuse = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load the partner link again" }));
     expect(await screen.findByText("No partner recorded.")).toBeInTheDocument();
     expect(screen.queryByText("Failed to load partner link")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assign Partner" })).toBeInTheDocument();

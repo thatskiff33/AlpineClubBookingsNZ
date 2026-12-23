@@ -303,7 +303,7 @@ export function MemberPartnerLinkCard({
             <div role="alert" className="flex flex-wrap items-center gap-2 rounded border border-danger/20 bg-danger-muted p-2 text-sm text-danger">
               <span>{loadError}</span>
               <Button type="button" variant="outline" size="sm" onClick={() => void loadState()}>
-                Try again
+                Load the partner link again
               </Button>
             </div>
           )}
