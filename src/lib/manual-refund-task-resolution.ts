@@ -161,9 +161,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const head = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: { kind: true, occurrenceKey: true, bookingId: true, lateCaptureApprovalIntentId: true, partPaymentReviewPaymentId: true, reason: true } });
     // #4042 (`INV-PAY-124`): so does a group organiser's, which later joiners' shares grow under it. #4516 (M4d): so do a late-capture approval and a journal hand-back.
     const handBackJournalFirst = head !== null && takesHandBackJournalLocksFirst(head);
-    if (head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst))) {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-    }
+    const holdsGlobalLock = head?.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || (head !== null && (isNonCancellationHandBackTask(head) || isGroupOrganiserHandBackTask(head) || handBackJournalFirst)); // ALP-1061: also what a hand-back's allocation may read under it
+    if (holdsGlobalLock) await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     // #4840 (#4627): an edit review's booking row next, so the owner below is read under it, and the claim (the officer) and credit writes (the owner), each a Member KEY SHARE, follow it as member merge orders them. A late-capture approval and a journal hand-back take it here too, before any Payment row.
     if (head && (head.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW || handBackJournalFirst)) await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
@@ -388,7 +387,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         if (settlementRoute.kind === "local-allocation" && settlementRoute.refundCents > 0) {
           // #4872: after the credit give-back (member ledger first); also covers a card-shortfall check part's fall-through.
           await lockPaymentForRefundedTotal(tx, settlementRoute.paymentId);
-          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, Boolean(settlementRoute.cardShortfall)); // ALP-1033, ALP-1047 (`INV-PAY-129`): every card shortfall part also leaves owed card cash alone
+          heldBack = await readHandBackAllocationHeldBack(tx, settlementRoute.paymentId, holdsGlobalLock || Boolean(settlementRoute.cardShortfall)); // ALP-1033, ALP-1047, ALP-1061 (`INV-PAY-129`, `INV-PAY-150`): every hand-back under lock(1), each card shortfall part among them, also leaves owed card cash alone
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)

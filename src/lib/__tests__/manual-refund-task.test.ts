@@ -332,7 +332,7 @@ vi.mock("@/lib/member-credit", () => {
 
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
-import { SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
+import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
@@ -724,6 +724,30 @@ describe("resolveManualRefundTask", () => {
       amountCents: 9000,
       heldBackByTransaction: held,
     }));
+  });
+
+  // ALP-1061 (`INV-PAY-129`, `INV-PAY-150`): a cancellation's own hand-back is completed under lock(1), so its allocation
+  // leaves alone the cash open card refund rows owe, as the cancel that sized it did; not only a card shortfall part.
+  // MUTATION: pass `Boolean(settlementRoute.cardShortfall)` alone as the flag and this reads `false`.
+  it("ALP-1061: a cancellation's own hand-back marked paid back allocates past the cash open card refund rows owe", async () => {
+    const held = new Map([["txn-card", 5_000]]);
+    vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: held, owedHeldCents: 5_000 });
+
+    await resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST);
+
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", true);
+    expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "payment-1", amountCents: 9000, heldBackByTransaction: held }));
+  });
+
+  // MUTATION: drop the local-allocation arm of `settlementWriteRefusal` and this is told the amount was never captured (400).
+  it("ALP-1061: refused for want of the cash an open card refund row owes, it names that refund, never an amount never captured", async () => {
+    vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-card", 5_000]]), owedHeldCents: 5_000 });
+    mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+
+    await expect(resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST))
+      .rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
   });
 
   it("rolls the hand-back back when the hold-back leaves too little to allocate (#4872)", async () => {
@@ -5827,6 +5851,8 @@ describe("#3639 - a #2700 hand-back asks what already happened to its capture", 
       amountCents: 2500,
       store: tx,
      heldBackByTransaction: expect.any(Map), journal: expect.anything(),});
+    // ALP-1061: a #2700 hand-back takes no lock(1), so its allocation reads the superseded hold-back alone.
+    expect(readHandBackAllocationHeldBack).toHaveBeenCalledExactlyOnceWith(tx, "payment-1", false);
     // #4838: the Payment row before the capture is read, and so before the claim.
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.paymentTransactionFindMany.mock.invocationCallOrder[0]!);
     expect(mocks.lockPaymentForRefundedTotal.mock.invocationCallOrder[0]).toBeLessThan(mocks.manualRefundTaskUpdateMany.mock.invocationCallOrder[0]!);

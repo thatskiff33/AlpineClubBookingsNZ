@@ -475,14 +475,14 @@ describe("the refund appeal ceiling (INV-PAY-118)", () => {
     await expect(approvalCeilingCents(store as never, payment)).resolves.toBe(4000);
   });
 
-  it("ALP-1033 server: a hand-back's allocation leaves the owed cash alone only for a route that says so (a cancel's card shortfall part)", async () => {
+  it("ALP-1033, ALP-1061 server: a hand-back's allocation leaves the owed cash alone when its completion holds lock(1), and only then", async () => {
     const findMany = vi.fn(async () => [{ id: "txn-1", source: "STRIPE", stripePaymentIntentId: "pi_txn-1", status: "SUCCEEDED", amountCents: 10_000, refundedAmountCents: 1000, createdAt: new Date(Date.UTC(2026, 5, 20)), insertionSeq: 0 }]);
     const store = { ...selectingStore({ refundedAmountCents: 1000, recoveryOperations: [owingOperation] }), $queryRaw: vi.fn(async () => [{ held: true }]), paymentTransaction: { findMany } };
-    // MUTATION: read the superseded hold-back alone for the shortfall part and it holds nothing of txn-1's owed $25.
-    const shortfallPart = await readHandBackAllocationHeldBack(store as never, payment.id, true);
-    expect(Object.fromEntries(shortfallPart.byTransaction)).toEqual({ "txn-1": 2500 });
-    expect(shortfallPart.owedHeldCents).toBe(2500);
-    // Any other hand-back keeps the superseded hold-back alone, and reads no open row or charge for it.
+    // MUTATION: read the superseded hold-back alone under lock(1) and it holds nothing of txn-1's owed $25.
+    const underLock = await readHandBackAllocationHeldBack(store as never, payment.id, true);
+    expect(Object.fromEntries(underLock.byTransaction)).toEqual({ "txn-1": 2500 });
+    expect(underLock.owedHeldCents).toBe(2500);
+    // A completion with no lock(1) (a late capture's hand-back) keeps the superseded hold-back alone, and reads no open row or charge for it.
     findMany.mockClear();
     const other = await readHandBackAllocationHeldBack(store as never, payment.id, false);
     expect(Object.fromEntries(other.byTransaction)).toEqual({});
