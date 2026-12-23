@@ -225,7 +225,7 @@ describe("committee role form on the shared form layer (#4467)", () => {
   });
 
   it.each([
-    ["a 500", 500, { error: "Committee roles are unavailable." }],
+    ["a 409", 409, { error: "Committee roles are unavailable." }],
     [
       "a 400 with no field details (PATCH's empty-body refusal)",
       400,

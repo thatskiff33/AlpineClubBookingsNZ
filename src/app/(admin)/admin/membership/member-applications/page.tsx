@@ -31,7 +31,7 @@ import ApprovalMappingPanel, {
 } from "./_components/approval-mapping-panel";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { getAdminPage } from "@/lib/admin-hubs";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { APPLICATIONS_VIEW_FORBIDDEN_REASON, MEMBER_SEARCH_FORBIDDEN_REASON, readRefusalText, writeRefusalText } from "./_components/refusal-text";
 
 type ApplicationStatus =
   | "PENDING_NOMINATORS"
@@ -244,7 +244,7 @@ export default function MemberApplicationsPage() {
       const response = await fetch(`/api/admin/member-applications?${params.toString()}`);
       if (!response.ok) {
         // Read the refusal safely, then drop it if the officer has moved on.
-        const refusal = await apiErrorMessageFromResponse(response, "Could not load member applications.");
+        const refusal = await readRefusalText(response, "Could not load member applications.", APPLICATIONS_VIEW_FORBIDDEN_REASON);
         if (!isCurrent()) return;
         fail(refusal);
         return;
@@ -340,7 +340,7 @@ export default function MemberApplicationsPage() {
         }),
       });
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not update the application."));
+        setError(await writeRefusalText(response, "Could not update the application."));
         return;
       }
 
@@ -377,7 +377,7 @@ export default function MemberApplicationsPage() {
         { method: "POST" }
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not refresh the nomination workflow."));
+        setError(await writeRefusalText(response, "Could not refresh the nomination workflow."));
         return;
       }
 
@@ -413,7 +413,7 @@ export default function MemberApplicationsPage() {
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not search members."));
+        setError(await readRefusalText(response, "Could not search members.", MEMBER_SEARCH_FORBIDDEN_REASON));
         return;
       }
 
@@ -449,7 +449,7 @@ export default function MemberApplicationsPage() {
         }
       );
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "Could not replace the nominator."));
+        setError(await writeRefusalText(response, "Could not replace the nominator."));
         return;
       }
 

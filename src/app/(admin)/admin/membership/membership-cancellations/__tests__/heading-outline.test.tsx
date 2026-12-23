@@ -160,7 +160,7 @@ function serve(answer: Answer, filled = true) {
 
 const pending: Answer = () => new Promise<Response>(() => {});
 const ok: Answer = () => Response.json({});
-const down: Answer = () => Response.json({ error: "Cancellations are unavailable" }, { status: 500 });
+const down: Answer = () => Response.json({ error: "Cancellations are unavailable" }, { status: 409 });
 
 afterEach(() => {
   cleanup();

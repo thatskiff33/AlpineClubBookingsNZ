@@ -292,10 +292,10 @@ const NOT_ENVIRONMENT_SAFETY_READS: Allowance[] = [
       "Dev-only console guard in a client component; nothing ships.",
   },
   {
-    file: "src/components/admin/subscription-lockout-settings-panel.tsx",
+    file: "src/components/admin/subscription-lockout-read-denial.ts",
     reads: 1,
     reason:
-      "Dev-only console guard in a client component; nothing ships.",
+      "Dev-only console guard in the lockout panel's client helper; nothing ships.",
   },
 ];
 

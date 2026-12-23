@@ -133,7 +133,7 @@ describe("committee save attention (#2934)", () => {
         }
         // The refresh that follows the successful POST fails.
         if (posted && url.includes("/api/admin/committee/roles")) {
-          return json({ error: "Committee roles are unavailable." }, 500);
+          return json({ error: "Committee roles are unavailable." }, 409);
         }
         return respondOk(url);
       },

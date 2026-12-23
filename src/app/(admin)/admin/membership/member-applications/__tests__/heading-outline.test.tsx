@@ -162,7 +162,7 @@ describe("/admin/membership/member-applications heading outline (#5216)", () => 
   });
 
   it("the applications failed to load", async () => {
-    serve(() => Response.json({ error: "Applications are unavailable" }, { status: 500 }));
+    serve(() => Response.json({ error: "Applications are unavailable" }, { status: 409 }));
     render(<MemberApplicationsPage />);
     await screen.findByText("Applications are unavailable");
     expect(headingNamesAt(2)).toEqual([]);

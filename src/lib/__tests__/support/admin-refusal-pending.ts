@@ -12,36 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // Membership
-  "src/app/(admin)/admin/membership/committee/page.tsx": [
-    "generic: apiErrorMessageFromBody(rolesBody, \"Failed to load committee roles\")",
-    "generic: apiErrorMessageFromBody(assignmentsBody, \"Failed to load committee assignments\")",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/membership/deletion-requests/deletion-requests-client.tsx": [
-    "raw: body.error || \"Failed\"",
-    "raw: body.error || \"Failed\"",
-  ],
-  "src/app/(admin)/admin/membership/family-groups/page.tsx": [
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "generic: apiErrorMessageFromResponse(res, fallback)",
-    "raw: data.error || `Could not revoke the invitation to ${invite.invitedEmail}. It may have just been claimed or already revoked.`",
-  ],
-  "src/app/(admin)/admin/membership/member-applications/_components/approval-mapping-panel.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Could not build the mapping preview.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not search members.\")",
-  ],
-  "src/app/(admin)/admin/membership/member-applications/page.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Could not load member applications.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not update the application.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not refresh the nomination workflow.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not search members.\")",
-    "generic: apiErrorMessageFromResponse(response, \"Could not replace the nominator.\")",
-  ],
   "src/app/(admin)/admin/membership/members/[id]/_components/member-billing-family-card.tsx": [
     "generic: apiRefusalFromResponse(response, \"Failed to update billing family\")",
   ],
@@ -126,36 +96,6 @@ export const pending: Record<string, readonly string[]> = {
     "raw: data.error || \"Failed to send password reset\"",
     "raw: data.error || \"Failed to send setup invite\"",
   ],
-  "src/app/(admin)/admin/membership/membership-cancellations/page.tsx": [
-    "generic: apiRefusalFromResponse(response, \"Could not load cancellation requests.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not load archive requests.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not review participant.\")",
-    "generic: apiRefusalFromResponse(response, \"Could not review archive request.\")",
-  ],
-  "src/app/(admin)/admin/membership/membership-types/page.tsx": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load membership types\")",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
-  "src/app/(admin)/admin/membership/subscription-categories/_components/use-subscription-categories.ts": [
-    "generic: apiErrorMessageFromBody(body, \"Failed to load subscription categories\")",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-    "status: response.status === 403",
-    "reason: setError(ADMIN_FORBIDDEN_SAVE_REASON)",
-  ],
   "src/components/admin/committee-photo-display-control.tsx": [
     "raw: new Error(data.error)",
   ],
@@ -170,32 +110,11 @@ export const pending: Record<string, readonly string[]> = {
     "raw: data.error || \"Failed to search member records.\"",
     "raw: data.error || `Failed to ${action} request.`",
   ],
-  "src/components/admin/induction-register-table.tsx": [
-    "raw: body.error ?? \"Failed to reassign signers\"",
-    "raw: body.error ?? \"Failed to create induction\"",
-    "raw: body.error ?? \"Failed to complete induction\"",
-    "raw: body.error ?? \"Failed to void induction\"",
-  ],
-  "src/components/admin/induction-settings-panel.tsx": [
-    "status: res.status === 403",
-    "raw: body.error ?? \"Failed to save settings\"",
-  ],
-  "src/components/admin/induction-template-manager.tsx": [
-    "raw: body.error ?? \"Failed to delete template\"",
-    "raw: body.error ?? \"Failed to create template\"",
-    "raw: body.error ?? \"Failed to open template\"",
-    "raw: body.error ?? \"Failed to save template\"",
-  ],
   "src/components/admin/joining-fee-preview.tsx": [
     "raw: (data && data.error) || \"Failed to load default\"",
   ],
   "src/components/admin/subscription-liability-rule-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, PREVIEW_FALLBACK)",
-  ],
-  "src/components/admin/subscription-lockout-settings-panel.tsx": [
-    "status: lockoutRes.status === 403",
-    "raw: lockoutBody.error ?? \"Failed to save settings\"",
-    "raw: body.error ?? \"Failed to save detection codes\"",
   ],
   // Rules
   "src/app/(admin)/admin/rules/age-tier-settings/page.tsx": [
@@ -655,10 +574,5 @@ export const pending: Record<string, readonly string[]> = {
     "status: response.status === 403",
     "status: response.status === 403",
     "generic: apiErrorMessageFromBody(responseBody, \"Failed to reset email template\")",
-  ],
-  "src/components/admin/membership-cancellation-settings-panel.tsx": [
-    "generic: apiErrorMessageFromBody(body, LOAD_FALLBACK)",
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save membership cancellation settings\")",
   ],
 };

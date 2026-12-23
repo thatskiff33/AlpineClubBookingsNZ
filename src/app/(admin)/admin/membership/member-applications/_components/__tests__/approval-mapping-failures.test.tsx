@@ -12,7 +12,12 @@
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import {
+  itKeepsAWordedForbiddenLoad,
+  itShowsEveryRefusal,
+  itWordsA403Save,
+  itWordsABareForbiddenLoad,
+} from "@/lib/__tests__/support/failed-write-cases";
 
 // The joining-fee preview runs its own fetch; it is not under test here.
 vi.mock("@/components/admin/joining-fee-preview", async (importOriginal) => ({
@@ -22,6 +27,7 @@ vi.mock("@/components/admin/joining-fee-preview", async (importOriginal) => ({
 }));
 
 import ApprovalMappingPanel from "../approval-mapping-panel";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "../refusal-text";
 
 const application = {
   id: "application-1",
@@ -117,6 +123,12 @@ describe("approval mapping panel", () => {
         await searchForAMember();
       },
     });
+    const searchRefused = async (answer: Answer) => {
+      installFetch({ search: answer });
+      await searchForAMember();
+    };
+    itKeepsAWordedForbiddenLoad({ submit: searchRefused });
+    itWordsABareForbiddenLoad({ submit: searchRefused, viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON });
 
     it("lists the members found", async () => {
       installFetch({});
@@ -130,6 +142,12 @@ describe("approval mapping panel", () => {
   describe("previewing the mapping", () => {
     itShowsEveryRefusal({
       fallback: "Could not build the mapping preview.",
+      submit: async (answer) => {
+        installFetch({ preview: answer });
+        await previewTheMapping();
+      },
+    });
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ preview: answer });
         await previewTheMapping();

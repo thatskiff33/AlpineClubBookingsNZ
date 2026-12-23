@@ -44,20 +44,23 @@ import { useActionAttention } from "@/hooks/use-scroll-to-feedback";
 import { useClubSeason } from "@/components/club-season-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
-  ADMIN_FORBIDDEN_SAVE_REASON,
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
+import { refusalMessageOr, readApiObjectOrEmpty } from "@/lib/api-error-message";
 import {
-  ApiRefusalError,
-  apiErrorMessageFromBody,
-  refusalMessageOr,
-  readApiObjectOrEmpty,
-} from "@/lib/api-error-message";
+  loadRefusalFromBody,
+  saveErrorMessage,
+  saveRefusalFromBody,
+} from "@/hooks/use-section-edit-state";
 import {
   MEMBERSHIP_TYPE_BOOKING_BEHAVIOR_LABELS,
   canonicalKeyResolvedRateHolderBookingBehavior,
 } from "@/lib/membership-types";
+
+/** A bare 403 on the membership types read: it reads at Membership view. */
+const VIEW_FORBIDDEN_REASON =
+  "Your admin role cannot view membership types. Membership view access is required. Refresh the page to see the latest permissions.";
 
 type BookingBehavior = "MEMBER_RATE" | "NON_MEMBER_RATE" | "BLOCK_BOOKING";
 type SubscriptionBehavior = "REQUIRED" | "NOT_REQUIRED" | "BASED_ON_AGE_TIER";
@@ -1133,8 +1136,11 @@ export default function AdminMembershipTypesPage() {
         | MembershipTypesResponse
         | { error?: string };
       if (!response.ok || !("membershipTypes" in body)) {
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to load membership types"),
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          "Failed to load membership types",
+          VIEW_FORBIDDEN_REASON,
         );
       }
       setMembershipTypes(body.membershipTypes);
@@ -1228,15 +1234,9 @@ export default function AdminMembershipTypesPage() {
         | { membershipType: MembershipType }
         | { error?: string };
       if (!response.ok || !("membershipType" in body)) {
-        // Stale-tab / narrowed-permission save surfaces the persistent
-        // forbidden-save reason in the existing error banner (#1940).
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to create membership type"),
-        );
+        // A worded 403 keeps its sentence; a bare one is the shared reason
+        // (#1940, #5347).
+        throw saveRefusalFromBody(response.status, body, "Failed to create membership type");
       }
       setMembershipTypes((current) => [...current, body.membershipType]);
       setDrafts((current) => replaceOrAppendDraft(current, body.membershipType));
@@ -1245,7 +1245,7 @@ export default function AdminMembershipTypesPage() {
       setSavedMessage("Membership type created.");
     } catch (createError) {
       setError(
-        refusalMessageOr(createError, "Failed to create membership type"),
+        saveErrorMessage(createError, "Failed to create membership type"),
       );
     } finally {
       setCreating(false);
@@ -1279,13 +1279,7 @@ export default function AdminMembershipTypesPage() {
         | { membershipType: MembershipType }
         | { error?: string };
       if (!response.ok || !("membershipType" in body)) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return false;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to save membership type"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to save membership type");
       }
       setMembershipTypes((current) =>
         current.map((item) =>
@@ -1297,7 +1291,7 @@ export default function AdminMembershipTypesPage() {
       return true;
     } catch (saveError) {
       setError(
-        refusalMessageOr(saveError, "Failed to save membership type"),
+        saveErrorMessage(saveError, "Failed to save membership type"),
       );
       return false;
     } finally {
@@ -1334,13 +1328,7 @@ export default function AdminMembershipTypesPage() {
         | MembershipTypesResponse
         | { error?: string };
       if (!response.ok || !("membershipTypes" in body)) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to reorder membership types"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to reorder membership types");
       }
       setMembershipTypes(body.membershipTypes);
       setDrafts((current) =>
@@ -1354,7 +1342,7 @@ export default function AdminMembershipTypesPage() {
       setSavedMessage("Membership type order saved.");
     } catch (reorderError) {
       setError(
-        refusalMessageOr(reorderError, "Failed to reorder membership types"),
+        saveErrorMessage(reorderError, "Failed to reorder membership types"),
       );
     } finally {
       setReordering(false);
@@ -1375,13 +1363,7 @@ export default function AdminMembershipTypesPage() {
         | { ok?: boolean; error?: string }
         | null;
       if (!response.ok || !body?.ok) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to delete membership type"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to delete membership type");
       }
       setMembershipTypes((current) =>
         current.filter((item) => item.id !== type.id),
@@ -1394,7 +1376,7 @@ export default function AdminMembershipTypesPage() {
       setSavedMessage(`Deleted ${type.name}.`);
     } catch (deleteError) {
       setError(
-        refusalMessageOr(deleteError, "Failed to delete membership type"),
+        saveErrorMessage(deleteError, "Failed to delete membership type"),
       );
     } finally {
       setDeletingId(null);
@@ -1451,13 +1433,7 @@ export default function AdminMembershipTypesPage() {
         | { ok?: boolean; reassignedCount?: number; error?: string }
         | null;
       if (!response.ok || !body?.ok) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(body, "Failed to merge membership type"),
-        );
+        throw saveRefusalFromBody(response.status, body, "Failed to merge membership type");
       }
       const reassignedCount = body.reassignedCount ?? 0;
       setMergeSource(null);
@@ -1472,7 +1448,7 @@ export default function AdminMembershipTypesPage() {
       );
     } catch (mergeError) {
       setError(
-        refusalMessageOr(mergeError, "Failed to merge membership type"),
+        saveErrorMessage(mergeError, "Failed to merge membership type"),
       );
     } finally {
       setMerging(false);
@@ -1502,6 +1478,9 @@ export default function AdminMembershipTypesPage() {
   }
 
   async function rollForwardAssignments(dryRun: boolean) {
+    const fallback = dryRun
+      ? "Failed to preview seasonal assignment roll-forward"
+      : "Failed to roll forward seasonal assignments";
     setRollForwardMode(dryRun ? "preview" : "run");
     setError("");
     setSavedMessage("");
@@ -1521,18 +1500,7 @@ export default function AdminMembershipTypesPage() {
         | RollForwardResponse
         | { error?: string };
       if (!response.ok || !("wouldCopyCount" in body)) {
-        if (response.status === 403) {
-          setError(ADMIN_FORBIDDEN_SAVE_REASON);
-          return;
-        }
-        throw new ApiRefusalError(
-          apiErrorMessageFromBody(
-            body,
-            dryRun
-              ? "Failed to preview seasonal assignment roll-forward"
-              : "Failed to roll forward seasonal assignments",
-          ),
-        );
+        throw saveRefusalFromBody(response.status, body, fallback);
       }
       setRollForwardResult(body);
       if (!dryRun) {
@@ -1546,14 +1514,7 @@ export default function AdminMembershipTypesPage() {
             }.`,
       );
     } catch (rollForwardError) {
-      setError(
-        refusalMessageOr(
-          rollForwardError,
-          dryRun
-            ? "Failed to preview seasonal assignment roll-forward"
-            : "Failed to roll forward seasonal assignments",
-        ),
-      );
+      setError(saveErrorMessage(rollForwardError, fallback));
     } finally {
       setRollForwardMode(null);
     }
