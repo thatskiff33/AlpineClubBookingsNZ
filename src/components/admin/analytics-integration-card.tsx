@@ -30,6 +30,8 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
@@ -107,6 +109,10 @@ const SETTINGS_ENDPOINT = "/api/admin/integrations/analytics";
 const RECONSENT_ENDPOINT = "/api/admin/integrations/analytics/reconsent";
 const LOAD_FALLBACK = "Could not load the Google Analytics settings.";
 const SAVE_FALLBACK = "Could not save the Google Analytics settings.";
+const RECONSENT_FALLBACK = "Could not ask visitors to choose again.";
+// The route's GET needs `finance:view` (the integrations area, `ROUTE_AREA_PREFIXES`).
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the Google Analytics settings. Finance view access is required. Refresh the page to see the latest permissions.";
 
 /**
  * Owner decision section 10, reproduced as the prominent warning the setup must
@@ -182,7 +188,9 @@ export function AnalyticsIntegrationCard() {
         signal,
         cache: "no-store",
       });
-      if (!response.ok) throw new Error(LOAD_FALLBACK);
+      if (!response.ok) {
+        throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
+      }
       const payload = (await response.json()) as AnalyticsSettingsPayload;
       applyPayload(payload);
       return {
@@ -236,16 +244,8 @@ export function AnalyticsIntegrationCard() {
     setReconsentMessage("");
     try {
       const response = await fetch(RECONSENT_ENDPOINT, { method: "POST" });
-      const payload: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        const message =
-          payload && typeof payload === "object" && "error" in payload
-            ? String((payload as { error: unknown }).error)
-            : "Could not ask visitors to choose again.";
-        setReconsentError(message);
-        return;
-      }
-      const saved = payload as {
+      if (!response.ok) throw await saveRefusalFromResponse(response, RECONSENT_FALLBACK);
+      const saved = (await response.json()) as {
         settings: AnalyticsSettingsValues;
         status: AnalyticsIntegrationStatus;
       };
@@ -254,8 +254,8 @@ export function AnalyticsIntegrationCard() {
         `Visitors will be asked to choose again. Consent revision is now ${saved.settings.consentRevision}.`,
       );
       setConfirmingReconsent(false);
-    } catch {
-      setReconsentError("Could not ask visitors to choose again.");
+    } catch (err) {
+      setReconsentError(saveErrorMessage(err, RECONSENT_FALLBACK));
     } finally {
       reconsentInFlight.current = false;
       setReconsentBusy(false);

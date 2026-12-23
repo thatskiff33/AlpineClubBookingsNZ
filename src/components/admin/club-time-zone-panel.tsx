@@ -12,6 +12,10 @@ import {
 } from "@/lib/club-time-zone";
 import { useClubTime } from "@/components/club-time-provider";
 import { adminMenuPath } from "@/lib/admin-menu-path";
+import { readApiErrorBody } from "@/lib/api-error-message";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
+
+const SAVE_FALLBACK = "Could not save the club time zone.";
 
 /**
  * The club-timezone maintenance panel (CT-1, #2989; epic #2988).
@@ -285,17 +289,20 @@ export function ClubTimeZonePanel() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ timeZone: chosen, confirmed: true }),
       });
-      const payload = (await response.json().catch(() => null)) as
-        | { state?: ClubTimeZoneState; error?: string }
-        | null;
-      if (!response.ok || !payload?.state) {
-        setError(payload?.error ?? "Could not save the club time zone.");
+      const payload = await readApiErrorBody(response);
+      if (!response.ok) {
+        setError(saveRefusalSentence(response.status, payload, SAVE_FALLBACK));
         return;
       }
-      setState(payload.state);
+      const saved = (payload as { state?: ClubTimeZoneState } | null)?.state;
+      if (!saved) {
+        setError(SAVE_FALLBACK);
+        return;
+      }
+      setState(saved);
       cancelEditing();
     } catch {
-      setError("Could not save the club time zone.");
+      setError(SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }

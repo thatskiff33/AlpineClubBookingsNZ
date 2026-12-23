@@ -8,11 +8,23 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
+  loadRefusalFromResponse,
+  saveErrorMessage,
+  saveRefusalFromResponse,
+} from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 
 type Role = { key: string; name: string };
+
+const LOAD_FALLBACK = "Could not load the club contact setting.";
+const SAVE_FALLBACK = "Could not update the club contact.";
+// The route's GET needs `content:view`, and its PUT `content:edit`.
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view the club contact setting. Content view access is required. Refresh the page to see the latest permissions.";
 
 const selectClasses =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -27,22 +39,23 @@ export function ClubContactPanel() {
   const [roleKey, setRoleKey] = useState<string>("");
   const [roles, setRoles] = useState<Role[]>([]);
   const [saving, setSaving] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [accessDenied, setAccessDenied] = useState(false);
+  const [loadFailed, setLoadFailed] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const canEdit = useAdminAreaEditAccess("content");
   const viewOnlyReasonId = useId();
 
   function load() {
-    setLoadFailed(false);
-    setAccessDenied(false);
+    setLoadFailed(null);
+    setAccessDenied(null);
     void fetch("/api/admin/club-contact")
       .then(async (response) => {
         if (response.status === 403) {
-          setAccessDenied(true);
+          const refusal = await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
+          setAccessDenied(refusal.message);
           return;
         }
-        if (!response.ok) throw new Error();
+        if (!response.ok) throw await loadRefusalFromResponse(response, LOAD_FALLBACK, VIEW_FORBIDDEN);
         const data = (await response.json()) as {
           contactCommitteeRoleKey: string | null;
           roles: Role[];
@@ -51,9 +64,10 @@ export function ClubContactPanel() {
         setRoleKey(data.contactCommitteeRoleKey ?? "");
         setLoaded(true);
       })
-      .catch(() => {
-        setLoadFailed(true);
-        toast.error("Could not load the club contact setting.");
+      .catch((err) => {
+        const message = refusalMessageOr(err, LOAD_FALLBACK);
+        setLoadFailed(message);
+        toast.error(message);
       });
   }
   useEffect(() => {
@@ -69,19 +83,14 @@ export function ClubContactPanel() {
     </div>
   );
 
-  if (accessDenied)
+  if (accessDenied !== null)
     return (
-      <p className="text-sm text-muted-foreground">
-        Your admin role does not include content access, so the club contact can
-        only be changed by an admin with content permissions.
-      </p>
+      <p className="text-sm text-muted-foreground">{accessDenied}</p>
     );
-  if (loadFailed)
+  if (loadFailed !== null)
     return (
       <div className="space-y-3">
-        <p className="text-sm text-danger">
-          Could not load the club contact setting.
-        </p>
+        <p className="text-sm text-danger">{loadFailed}</p>
         <Button variant="outline" onClick={load}>
           Retry
         </Button>
@@ -103,10 +112,10 @@ export function ClubContactPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contactCommitteeRoleKey: roleKey || null }),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) throw await saveRefusalFromResponse(response, SAVE_FALLBACK);
       toast.success("Club contact updated.");
-    } catch {
-      toast.error("Could not update the club contact.");
+    } catch (err) {
+      toast.error(saveErrorMessage(err, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }

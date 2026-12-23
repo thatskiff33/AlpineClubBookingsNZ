@@ -31,6 +31,8 @@ import {
   clubFormatXeroBaseCurrencyMismatch,
 } from "@/lib/club-format-copy";
 import { xeroBaseCurrencyMismatch } from "@/lib/xero-base-currency";
+import { readApiErrorBody, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import {
   ClubFormatCurrencyChange,
   type ClubFormatInFlightCardPayments,
@@ -99,6 +101,21 @@ import {
  * the sentence `clubFormatXeroBaseCurrencyMismatch`, the ones the Xero setup
  * wizard and the setup-readiness list use. A warning only: nothing is blocked.
  */
+
+const SAVE_FALLBACK = "Could not save the club's currency and locale.";
+
+/*
+  The sentence for a refused save, or `null` for the bare 403 the panel shows as
+  its Full-Admin notice instead. That is the defence-in-depth case behind the
+  gating: a tab opened while this admin was a Full Admin, whose Full Admin was
+  removed since. A worded refusal keeps its own sentence; the bare "Forbidden"
+  says nothing useful, and the shared reason ("can view this area but cannot
+  make changes") names the wrong permission for a Full-Admin-only write.
+*/
+function refusedSaveMessage(status: number, payload: unknown): string | null {
+  if (status === 403) return wordedForbiddenRefusal(payload)?.message ?? null;
+  return saveRefusalSentence(status, payload, SAVE_FALLBACK);
+}
 
 type ClubFormatFieldSource =
   | "persisted"
@@ -405,26 +422,19 @@ export function ClubFormatPanel({
           currencyChangeConfirmed: currencyChanges && currencyAcknowledged,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as
-        | { state?: ClubFormatState; error?: string }
-        | null;
-      if (response.status === 403) {
-        /*
-          The defence-in-depth case behind the gating above: a tab opened while
-          this admin was a Full Admin, whose Full Admin was removed since. The
-          route's own "Forbidden" says nothing useful, so the shared notice
-          below carries the Full-Admin reason rather than its area-level default.
-        */
-        setForbiddenSave(true);
+      const payload = await readApiErrorBody(response);
+      if (!response.ok) {
+        const message = refusedSaveMessage(response.status, payload);
+        if (message === null) setForbiddenSave(true);
+        else setError(message);
         return;
       }
-      if (!response.ok || !payload?.state) {
-        setError(
-          payload?.error ?? "Could not save the club's currency and locale.",
-        );
+      const saved = (payload as { state?: ClubFormatState } | null)?.state;
+      if (!saved) {
+        setError(SAVE_FALLBACK);
         return;
       }
-      setState(payload.state);
+      setState(saved);
       cancelEditing();
       /*
         #3633 review: the club's currency also reaches the browser through
@@ -436,7 +446,7 @@ export function ClubFormatPanel({
       */
       router.refresh();
     } catch {
-      setError("Could not save the club's currency and locale.");
+      setError(SAVE_FALLBACK);
     } finally {
       setSaving(false);
     }
