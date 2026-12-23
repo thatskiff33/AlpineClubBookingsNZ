@@ -5,8 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tes
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const toastError = vi.hoisted(() => vi.fn());
+const toastSuccess = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: toastError } }));
+vi.mock("sonner", () => ({ toast: { success: toastSuccess, error: toastError } }));
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
   useAdminAreaEditAccess: () => true,
@@ -124,6 +125,63 @@ describe("finance report mappings panel", () => {
   });
 });
 
+describe("finance report mappings panel, other loads and writes", () => {
+  const mappingsOk = () => Response.json(MAPPINGS);
+  const COA = "/api/admin/xero/chart-of-accounts";
+  const hidden = () => expect(screen.queryByText("Finance Report Mappings")).toBeNull();
+
+  it.each([401, 404].map((status) => [status]))("a %i on the mappings load goes quiet", async (status) => {
+    stub([["finance-report-mappings", () => Response.json({ error: "x" }, { status })]]);
+    render(<FinanceReportMappingsPanel />);
+    await waitFor(hidden);
+    expect(screen.queryByText("x")).toBeNull();
+  });
+  it("a 401 on the chart of accounts goes quiet", async () => {
+    stub([[COA, () => Response.json({ error: "x" }, { status: 401 })]], mappingsOk);
+    render(<FinanceReportMappingsPanel />);
+    await waitFor(hidden);
+  });
+  it.each([
+    ["a worded 403", () => Response.json({ error: "Xero access needed" }, { status: 403 }), "Xero access needed"],
+    ["a 4xx", () => Response.json({ error: "Bad scope" }, { status: 400 }), "Bad scope"],
+    ["a 5xx", () => Response.json({ error: "pool timeout" }, { status: 500 }), "Failed to load Xero chart of accounts"],
+  ] as Array<[string, Answer, string]>)("%s on the chart of accounts shows in the amber note", async (_n, answer, expected) => {
+    stub([[COA, answer]], mappingsOk);
+    render(<FinanceReportMappingsPanel />);
+    expect(await screen.findByText(new RegExp(`Could not load the Xero chart of accounts \\(${expected}\\)`))).toBeInTheDocument();
+    expect(screen.queryByText(/pool timeout/)).toBeNull();
+  });
+  it("a bare 403 on the chart of accounts hides the panel", async () => {
+    stub([[COA, () => Response.json({ error: "Forbidden" }, { status: 403 })]], mappingsOk);
+    render(<FinanceReportMappingsPanel />);
+    await waitFor(hidden);
+  });
+  it("a save 400 appends the route's details", async () => {
+    let first = true;
+    stub([["finance-report-mappings", () => (first ? ((first = false), mappingsOk()) : Response.json({ error: "Invalid finance report mappings", details: ["Name is required.", "Code 200 is used twice."] }, { status: 400 }))]], () => Response.json({ accounts: [] }));
+    render(<FinanceReportMappingsPanel />);
+    await screen.findByDisplayValue("Lodge fees");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Invalid finance report mappings Name is required. Code 200 is used twice.")).toBeInTheDocument();
+  });
+  it.each([
+    ["Save", "Failed to save finance mappings"],
+    ["Backfill History", "Finance backfill failed"],
+  ])("%s with a dropped connection shows the fallback, not the browser's text", async (button, fallback) => {
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("chart-of-accounts")) return Response.json({ accounts: [] });
+      if (first) { first = false; return mappingsOk(); }
+      throw new TypeError("Failed to fetch");
+    }));
+    render(<FinanceReportMappingsPanel />);
+    await screen.findByDisplayValue("Lodge fees");
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(await screen.findByText(fallback)).toBeInTheDocument();
+    expect(screen.queryByText("Failed to fetch")).toBeNull();
+  });
+});
+
 describe("internet banking settings panel", () => {
   it.each(loadRefusalCases("Failed to load Internet Banking settings", "Your admin role cannot view Internet Banking settings. Finance view access is required. Refresh the page to see the latest permissions."))(
     "load: %s",
@@ -140,6 +198,32 @@ describe("internet banking settings panel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Save Settings" }));
     await waitFor(() => expect(toastError).toHaveBeenCalledWith(expected));
     expect(toastError).not.toHaveBeenCalledWith("Forbidden");
+  });
+});
+
+describe("internet banking settings panel, save outcome", () => {
+  it("a 2xx with an unreadable body reloads the settings and says saved", async () => {
+    let puts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (_u: unknown, init?: RequestInit) => {
+      if (init?.method === "PUT") { puts += 1; return new Response("<html>ok</html>", { status: 200 }); }
+      return Response.json(IB);
+    }));
+    render(<InternetBankingSettingsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("Internet Banking settings saved"));
+    expect(puts).toBe(1);
+    expect(toastError).not.toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method !== "PUT")).toHaveLength(2);
+  });
+  it("a dropped connection says the save could not be confirmed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_u: unknown, init?: RequestInit) => {
+      if (init?.method === "PUT") throw new TypeError("Failed to fetch");
+      return Response.json(IB);
+    }));
+    render(<InternetBankingSettingsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Could not confirm the save. Reload the page to check the Internet Banking settings."));
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });
 
@@ -162,7 +246,7 @@ describe("opening credit screens", () => {
     render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={async () => {}} when={(iso) => iso} />);
     fireEvent.change(screen.getByLabelText("CSV file"), { target: { files: [csv()] } });
   }
-  it.each(refusalCases("The file could not be previewed"))("previewing a file: %s", async (_name, answer, expected) => {
+  it.each(loadRefusalCases("The file could not be previewed", "Your admin role cannot preview opening credits. Finance edit access is required. Refresh the page to see the latest permissions."))("previewing a file: %s", async (_name, answer, expected) => {
     stub([["/preview", answer]]);
     await chooseFile();
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);

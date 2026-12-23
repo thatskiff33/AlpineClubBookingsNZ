@@ -33,7 +33,7 @@ import {
 } from "@/components/admin/view-only-action";
 import type { XeroAccount } from "@/lib/xero-admin-cache";
 import { loadRefusalFromBody, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import {
   BACKFILL_FALLBACK,
   hidesPanel,
@@ -381,18 +381,15 @@ export function FinanceReportMappingsPanel() {
         // A worded 403 keeps its sentence, a bare one is the shared reason, a
         // 4xx shows the route's sentence plus its details, a 5xx the fallback
         // (#5347).
-        throw new Error(
+        throw new ApiRefusalError(
           `${saveErrorMessage(saveRefusalFromBody(response.status, body, SAVE_FALLBACK), SAVE_FALLBACK)}${detailText}`,
         );
       }
       setState(toEditorState(body));
       setMessage("Finance report mappings saved.");
     } catch (saveError) {
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : SAVE_FALLBACK,
-      );
+      // A dropped connection shows the fallback, not the browser's text.
+      setError(refusalMessageOr(saveError, SAVE_FALLBACK));
     } finally {
       setSaving(false);
     }
@@ -414,7 +411,7 @@ export function FinanceReportMappingsPanel() {
         | { status?: string; snapshotCount?: number; error?: string }
         | null;
       if (!response.ok) {
-        throw new Error(
+        throw new ApiRefusalError(
           saveErrorMessage(saveRefusalFromBody(response.status, body, BACKFILL_FALLBACK), BACKFILL_FALLBACK),
         );
       }
@@ -423,11 +420,7 @@ export function FinanceReportMappingsPanel() {
       );
       await loadMappings();
     } catch (backfillError) {
-      setError(
-        backfillError instanceof Error
-          ? backfillError.message
-          : BACKFILL_FALLBACK,
-      );
+      setError(refusalMessageOr(backfillError, BACKFILL_FALLBACK));
     } finally {
       setBackfilling(false);
     }

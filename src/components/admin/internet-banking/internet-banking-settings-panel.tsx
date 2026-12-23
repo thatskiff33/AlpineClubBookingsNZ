@@ -32,6 +32,8 @@ interface ModuleState {
 const LOAD_FALLBACK = "Failed to load Internet Banking settings";
 const SAVE_FALLBACK = "Failed to save Internet Banking settings";
 // The settings route needs the Finance area at view level to read.
+// A dropped connection leaves the outcome unknown, so it never claims failure.
+const SAVE_UNCONFIRMED = "Could not confirm the save. Reload the page to check the Internet Banking settings.";
 const VIEW_FORBIDDEN =
   "Your admin role cannot view Internet Banking settings. Finance view access is required. Refresh the page to see the latest permissions.";
 
@@ -91,11 +93,17 @@ export function InternetBankingSettingsPanel() {
         throw refusalError(await refusedWrite(response, SAVE_FALLBACK), () => setForbiddenSave(true));
       }
       const responseBody = await response.json().catch(() => null);
-      setSettings(responseBody.settings);
-      setHoldPolicySummary(responseBody.holdPolicySummary ?? "");
+      if (responseBody?.settings) {
+        setSettings(responseBody.settings);
+        setHoldPolicySummary(responseBody.holdPolicySummary ?? "");
+      } else {
+        // The save went through but its reply cannot be read: show what the
+        // server now holds rather than claim a failure.
+        await load();
+      }
       toast.success("Internet Banking settings saved");
     } catch (error) {
-      toast.error(refusalMessageOr(error, SAVE_FALLBACK));
+      toast.error(refusalMessageOr(error, SAVE_UNCONFIRMED));
     } finally {
       setSaving(false);
     }

@@ -17,10 +17,14 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import type { OpeningCreditPreview } from "@/lib/opening-credit-batch"
 import { OPENING_CREDIT_CSV_MAX_CHARS } from "@/lib/opening-credit-csv"
 import { formatCents } from "@/lib/utils"
+
+// The preview route needs Finance edit (`requireAdmin`, area finance, level edit).
+const PREVIEW_FORBIDDEN =
+  "Your admin role cannot preview opening credits. Finance edit access is required. Refresh the page to see the latest permissions."
 
 type Preview = Omit<OpeningCreditPreview, "alreadyPosted"> & {
   alreadyPosted: { batchId: string; postedAt: string; reversedAt: string | null } | null
@@ -76,7 +80,8 @@ export function OpeningCreditImportDialog({
         body: JSON.stringify({ csvText: text }),
       })
       if (!response.ok) {
-        setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The file could not be previewed"), "The file could not be previewed"))
+        // Preview writes nothing, so a bare 403 must not say a change was not saved.
+        setDialogError((await loadRefusalFromResponse(response, "The file could not be previewed", PREVIEW_FORBIDDEN)).message)
         return
       }
       setPreview((await response.json()) as Preview)
