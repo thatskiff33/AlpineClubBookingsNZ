@@ -479,19 +479,24 @@ describe("R12 and R13 in the one cash writer", () => {
   });
 });
 
-/** #5535: a debt's recovery row and an unapplied dashboard refund of its 8000, with the answer a writer then records. */
-async function dashboardRefund(input: { recoveryKey?: string } = {}) {
+/**
+ * #5535: a debt's recovery row and an unapplied dashboard refund of its 8000, with the answer a writer then records.
+ * With `siblingCents`, that much of the 8000 is a second slice of the row on the same capture, and the refund paid the rest.
+ */
+async function dashboardRefund(input: { recoveryKey?: string; siblingCents?: number } = {}) {
   const t = await cancelled();
+  const cents = 8_000 - (input.siblingCents ?? 0);
   const operation = t.db.seed("paymentRecoveryOperation", { id: "op", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: input.recoveryKey ?? `booking_cancel_refund_recovery_${t.id}`,
     bookingId: t.id, paymentId: `${t.id}-payment`, paymentIntentId: t.row.stripePaymentIntentId, amountCents: 8_000 })[0]!;
-  const mark = (madeRefundId?: string) => { operation.allocationPlan = [{ paymentTransactionId: t.row.id, amountCents: 8_000, ...(madeRefundId ? { madeRefundId } : {}) }]; };
+  const mark = (madeRefundId?: string) => { operation.allocationPlan = [{ paymentTransactionId: t.row.id, amountCents: cents, ...(madeRefundId ? { madeRefundId } : {}) },
+    ...(input.siblingCents ? [{ paymentTransactionId: t.row.id, amountCents: input.siblingCents }] : [])]; };
   mark();
-  await t.refund(t.row, "re_dash", 8_000);
+  await t.refund(t.row, "re_dash", cents);
   const follow = (undone?: { stripeRefundId: string; memberId: string }) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undone });
   let live: Record<string, unknown> | undefined;
   const answer = (source: "automatic" | "officer", extra: Record<string, unknown> = {}) => {
     mark("re_dash");
-    live = t.db.seed("cardRefundDashboardAnswer", { id: `answer-${t.db.rows("cardRefundDashboardAnswer").length}`, paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: 8_000,
+    live = t.db.seed("cardRefundDashboardAnswer", { id: `answer-${t.db.rows("cardRefundDashboardAnswer").length}`, paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: cents,
       paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source, answeredByMemberId: source === "officer" ? OFFICER : null, ...extra })[0]!;
     return follow();
   };
@@ -588,6 +593,19 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ stripeRefundId: "re_dash" }), expect.stringContaining("#5535"));
     error.mockRestore();
     expect((await t.census()).map((f) => f.kind)).toContain("UNAPPLIED_CARD_REFUND");
+  });
+
+  it("MUTATION (review): an answer to one slice leaves the row's other slice reserved, and that slice's own refund then pays it", async () => {
+    const t = await dashboardRefund({ siblingCents: 3_000 });
+    const sender = `booking_cancel_refund_${t.id}_${t.row.id}`;
+    const sibling = `${sender}_3000`;
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, sibling, 3_000, [`${sender}_5000`, sibling]); // sent, its outcome not yet known
+    expect(await t.answer("automatic")).toBe(1);
+    expect(t.release(sibling)).toBeNull();
+    expect(t.family(t.root)).toMatchObject({ funded: 8_000, paid: 5_000, reserved: 3_000 });
+    await t.refund(t.row, "re_sibling", 3_000, "succeeded", sibling);
+    expect(t.family(t.root)).toMatchObject({ funded: 8_000, paid: 8_000, reserved: 0 });
+    expect([await t.census(), t.caps()]).toEqual([[], []]);
   });
 
   it("MUTATION (review): one run catches up an Undo and the answer that took over its slice, whichever refund sorts first", async () => {
