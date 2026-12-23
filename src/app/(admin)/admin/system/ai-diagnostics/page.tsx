@@ -55,6 +55,7 @@
  * whole point.
  */
 
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { guardAdminLayout } from "@/lib/admin-layout-guard";
@@ -69,6 +70,12 @@ import { AiDiagnosticsDisclosure } from "@/components/admin/ai-diagnostics-discl
 import { AnthropicApiKeyCard } from "@/components/admin/anthropic-api-key-card";
 import { AiSpendCurrencyCard } from "@/components/admin/ai-spend-currency-card";
 import { AI_DIAGNOSTICS_DISCLOSURE } from "@/lib/ai-diagnostics-disclosure";
+import {
+  DIAGNOSTICS_BLOCKER_OPERATOR_STEPS,
+  DIAGNOSTICS_PAGE_ANCHORS,
+} from "@/lib/ai-diagnostics-blockers";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import { ANTHROPIC_KEY_STATE_LABELS } from "@/lib/anthropic-key-slots";
 
 import { DiagnosticsBudgetCard } from "./_components/diagnostics-budget-card";
 import { RecordLookupsStatus } from "./_components/record-lookups-status";
@@ -109,6 +116,9 @@ export default async function DiagnosticsPage() {
           () => ({ state: readiness.keyState, keySetAt: null }),
         )
       : null;
+
+  // A control a view-only reader cannot use is not offered to them as a next step.
+  const canEditSupport = guard.permissionMatrix.support === "edit";
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -162,7 +172,7 @@ export default async function DiagnosticsPage() {
               </div>
               <div className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">Credential</dt>
-                <dd>{readiness.keyState}</dd>
+                <dd>{ANTHROPIC_KEY_STATE_LABELS[readiness.keyState]}</dd>
               </div>
             </dl>
             {/* Beside the verdict, never part of it (ALP-944): the role limits
@@ -177,10 +187,39 @@ export default async function DiagnosticsPage() {
                 <h3 className="mt-2 text-sm font-medium">
                   What is still needed
                 </h3>
-                <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                  {readiness.blockers.map((blocker) => (
-                    <li key={String(blocker)}>{String(blocker)}</li>
-                  ))}
+                <ul className="mt-1 list-disc pl-5">
+                  {readiness.blockers.map((blocker) => {
+                    // One sentence and at most one action link per item; the
+                    // code is kept, in small text, for anyone reporting it.
+                    const step = DIAGNOSTICS_BLOCKER_OPERATOR_STEPS[blocker];
+                    return (
+                      <li key={blocker} data-testid={`blocker-${blocker}`}>
+                        <span>{step.sentence}</span>
+                        {step.action &&
+                        (!step.actionNeedsSupportEdit || canEditSupport) ? (
+                          <>
+                            {" "}
+                            <Link
+                              className="underline"
+                              href={
+                                "page" in step.action.target
+                                  ? adminHref(step.action.target.page)
+                                  : adminAnchorHref(
+                                      "ai-diagnostics",
+                                      step.action.target.anchor,
+                                    )
+                              }
+                            >
+                              {step.action.label}
+                            </Link>
+                          </>
+                        ) : null}{" "}
+                        <small className="text-xs text-muted-foreground">
+                          ({blocker})
+                        </small>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -203,9 +242,8 @@ export default async function DiagnosticsPage() {
         {readiness.moduleEnabled === null && (
           <p className="mt-3 text-sm text-muted-foreground">
             Whether the module is switched on could not be established — this is not
-            the same as it being off, so switching it on will not help. The blocker
-            list above names it, and it usually means the club settings could not be
-            read. Try again shortly.
+            the same as it being off, so switching it on will not help. It usually
+            means the club settings could not be read. Try again shortly.
           </p>
         )}
       </section>
@@ -216,11 +254,13 @@ export default async function DiagnosticsPage() {
           the card. The card itself shows the field to a Full Admin only, the
           permission the credentials route enforces, and never receives the key. */}
       {keyCard && (
-        <AnthropicApiKeyCard
-          slot="diagnostics"
-          initialState={keyCard.state}
-          keySetAt={keyCard.keySetAt}
-        />
+        <div id={DIAGNOSTICS_PAGE_ANCHORS.key}>
+          <AnthropicApiKeyCard
+            slot="diagnostics"
+            initialState={keyCard.state}
+            keySetAt={keyCard.keySetAt}
+          />
+        </div>
       )}
 
       <section
@@ -244,6 +284,7 @@ export default async function DiagnosticsPage() {
       </section>
 
       <section
+        id={DIAGNOSTICS_PAGE_ANCHORS.budget}
         aria-labelledby="diagnostics-budget-heading"
         className="rounded-lg border border-border p-4"
       >
@@ -300,7 +341,7 @@ export default async function DiagnosticsPage() {
           member or payment already in front of you.
         </p>
         <p className="mt-2 text-sm text-muted-foreground">
-          On the bookings, booking requests, waitlist and payments lists, the
+          On the bookings, booking requests, waitlist, payments and refund requests lists, the
           stethoscope beside a row starts a question about that booking or
           payment. Every answer shows where its evidence came from and when it
           was read.

@@ -18,9 +18,13 @@ import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
+  DIAGNOSTICS_RECORD_CONTROL_PHRASE,
 } from "../../consent-copy";
 import { matchDiagnosticsPageRoute } from "../../page-context/match";
-import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "../../tools/definitions";
+import {
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE,
+} from "../../tools/definitions";
 import {
   DIAGNOSTICS_PROVENANCE_CAVEATS,
   buildDiagnosticsProvenance,
@@ -122,6 +126,64 @@ describe("a clean answer says where it came from (#2378, D10)", () => {
       now: NOW,
     });
     expect(provenance.line).toContain("A, B and 2 more");
+  });
+});
+
+describe("an unavailable deployed-code bundle is said, not silently dropped (ALP-947)", () => {
+  const withCode = (codeEvidence?: "available" | "unavailable", sources = [source("ok")]) =>
+    buildDiagnosticsProvenance({
+      sources,
+      summary: summariseDiagnosticCase(
+        caseWith(sources.map((entry) => ({ state: entry.state }))),
+      ),
+      roundsUsed: 1,
+      codeEvidence,
+      now: NOW,
+    });
+
+  it("raises a caveat naming the code, beside the evidence that was read", () => {
+    const provenance = withCode("unavailable");
+    expect(provenance.hasCaveat).toBe(true);
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+    expect(provenance.line).toContain("Read from Booking blockers");
+  });
+
+  it("no longer claims an answer with no live data is 'based on the deployed code'", () => {
+    const provenance = withCode("unavailable", []);
+    expect(provenance.line).not.toMatch(/based on the deployed code/);
+    expect(provenance.line).toContain("based only on the page you are on");
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+  });
+
+  it("a caller with no data access gets a code-free headline too, not 'based only on the deployed code'", () => {
+    const provenance = buildDiagnosticsProvenance({
+      sources: [],
+      summary: summariseDiagnosticCase(caseWith([])),
+      roundsUsed: 1,
+      withheld: {
+        noDataAccess: true,
+        noRecordChosen: true,
+        searchOff: true,
+        pageHasRecordButton: false,
+      },
+      codeEvidence: "unavailable",
+      now: NOW,
+    });
+    expect(provenance.line).toContain(
+      DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE.replace(/\.$/, ""),
+    );
+    expect(provenance.line).not.toMatch(/deployed code and the page/);
+    expect(provenance.line).toContain(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
+    expect(provenance.hasCaveat).toBe(true);
+  });
+
+  it("says nothing extra when the bundle was available, or the caller did not say", () => {
+    for (const state of ["available", undefined] as const) {
+      const provenance = withCode(state, []);
+      expect(provenance.hasCaveat).toBe(false);
+      expect(provenance.line).toContain("based on the deployed code");
+      expect(provenance.line).not.toContain("could not be consulted");
+    }
   });
 });
 
@@ -334,10 +396,10 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     const caveats = DIAGNOSTICS_PROVENANCE_CAVEATS;
     expect(caveats.personalDetailsWithheld).toContain(tick);
     expect(caveats.recordNotIncluded).toContain(button);
-    expect(caveats.recordNotIncluded).toContain("choose it with its");
+    expect(caveats.recordNotIncluded).toContain(`choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`);
     expect(caveats.recordNotIncludedElsewhere).toContain(button);
     // The page has no such button, so this one must not tell the operator to press it.
-    expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with its");
+    expect(caveats.recordNotIncludedElsewhere).not.toContain("choose it with");
     expect(caveats.recordNotIncludedElsewhere).toContain("ask from a list that has");
     // The refused record may be a member, and no list has a button for a member.
     expect(caveats.recordNotIncluded).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);

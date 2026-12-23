@@ -10760,7 +10760,7 @@ new key, and `lockPaymentForRefundedTotal` is still the one statement.
 settle (VOID cases); without the rows the queued reader sees the note counted.
 
 **A lowered bank-transfer total records what it leaves above the booking
-(#5561, `INV-PAY-179`).** `recordUncountedNoteExcess`
+(#5561, `INV-PAY-180`).** `recordUncountedNoteExcess`
 (`uncounted-note-excess.ts`) runs on the caller's transaction, after its claim
 on the payment is won and while it holds that `Payment` row. It reads the
 booking's price, what is owed, what its supplementary invoices bill (raised or on their way) and any open

@@ -64,6 +64,12 @@ const cardNote = (amountCents: number) => ({
   requestPayload: { queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE, refundAmountCents: amountCents, paymentIntentId: "pi_late" },
 });
 
+/** The record-by-hand share, and the share to check Xero for first. */
+const figuresOf = async (paymentId: string, paymentIntentId: string) => {
+  const { byHandCents, mayBeInXeroCents } = await readUnnotedLateCaptureCardRefunds(paymentId, paymentIntentId);
+  return { byHandCents, mayBeInXeroCents };
+};
+
 /** Round 14: the record-by-hand share alone. */
 const byHandCentsOf = async (paymentId: string, paymentIntentId: string) =>
   (await readUnnotedLateCaptureCardRefunds(paymentId, paymentIntentId)).byHandCents;
@@ -364,7 +370,7 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
       ...extra,
     },
   });
-  const cn1Link = { xeroObjectId: "cn_1", metadata: { amountCents: 40000, watermarkCents: 40000, paymentIntentId: "pi_late" } };
+  const cn1Link = { xeroObjectId: "cn_1", active: true, metadata: { amountCents: 40000, watermarkCents: 40000, paymentIntentId: "pi_late" } };
 
   beforeEach(() => {
     mocks.refunds.mockResolvedValue([
@@ -391,15 +397,10 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
         }),
       }),
     );
-    // The links read are the capture's active refund-note links.
+    // The links read are the payment's refund-note links, active or not (#4051: a voided one is told apart).
     expect(mocks.links).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          localId: "payment_1",
-          role: "REFUND_CREDIT_NOTE",
-          active: true,
-          metadata: { path: ["paymentIntentId"], equals: "pi_late" },
-        }),
+        where: expect.objectContaining({ localId: "payment_1", role: "REFUND_CREDIT_NOTE" }),
       }),
     );
   });
@@ -412,6 +413,10 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
     mocks.links.mockResolvedValue([{ ...cn1Link, metadata: { ...cn1Link.metadata, amountCents: 25000 } }]);
     // CN-1 holds 250 per its link, once: 150 is left.
     await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(15000);
+    // Only an active link naming this capture counts it.
+    mocks.notes.mockResolvedValue([queuedFailed(40000)]);
+    mocks.links.mockResolvedValue([{ ...cn1Link, metadata: { ...cn1Link.metadata, paymentIntentId: "pi_other" } }, { ...cn1Link, xeroObjectId: "cn_2", active: false }]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
   });
 
   it("MUTATION: a retry row is sorted the same three ways, and a close's row is never one", async () => {
@@ -435,6 +440,125 @@ describe("round 15: an officer's retry of a card note, and a note Xero refused",
     // A timeout, a rate limit or a server error is not a refusal: it may be in Xero.
     for (const lastErrorCode of ["408", "429", "500", null]) {
       expect(classifyLateCaptureCardNote({ ...refused, lastErrorCode })).toBe("sent-outcome-unknown");
+    }
+  });
+});
+
+describe("#4051: a retried note counts once (case 1), and a note Xero voided counts nothing (case 4)", () => {
+  const RESOLVED_AT = new Date("2026-06-20T00:00:00Z");
+  /** The queued note, FAILED, then resolved by hand before #4424 naming no note. */
+  const original = (extra: Record<string, unknown> = {}) => ({
+    ...cardNote(40000), id: "op_original", correlationKey: "key_1", status: "FAILED", xeroObjectId: null as string | null, manuallyResolvedAt: RESOLVED_AT as Date | null, ...extra,
+  });
+  /** The officer's retry of it, on a new row, that landed CN-1. */
+  const retry = (extra: Record<string, unknown> = {}) => ({
+    id: "op_retry", correlationKey: "key_1", status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: "cn_1" as string | null, manuallyResolvedAt: null as Date | null,
+    requestPayload: { creditNotes: [{ lineItems: [{ unitAmount: 400 }] }], allocation: { invoiceId: "inv_kept", amount: 400 }, refundMethod: "card", paymentIntentId: "pi_late", retryOfOperationId: "op_original" },
+    ...extra,
+  });
+  const cn1 = { xeroObjectId: "cn_1", active: true, metadata: { amountCents: 40000, paymentIntentId: "pi_late", status: "AUTHORISED" } };
+
+  beforeEach(() => {
+    // $800 refunded of the capture; one $400 note in Xero.
+    mocks.refunds.mockResolvedValue([
+      { amountCents: 80000, status: "succeeded", stripeCreatedAt: null, createdAt: new Date("2026-06-20T00:00:00Z") },
+    ]);
+    mocks.links.mockResolvedValue([cn1]);
+  });
+
+  it("MUTATION (case 1): $400 in Xero reads as $400, not $800 - $400 is still recorded by hand", async () => {
+    mocks.notes.mockResolvedValue([original(), retry()]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("MUTATION (case 1): the retry's recorded original links them where the keys differ", async () => {
+    mocks.notes.mockResolvedValue([original(), retry({ correlationKey: "key_at_retry" })]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  it("case 1: a resolved row of another refund, linked to no retry, still counts", async () => {
+    mocks.notes.mockResolvedValue([original({ correlationKey: "key_other" }), retry({ requestPayload: { ...retry().requestPayload, retryOfOperationId: undefined } })]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(0);
+  });
+
+  it("case 1: an original and its retry both resolved naming no note count one amount", async () => {
+    mocks.notes.mockResolvedValue([original(), retry({ status: "FAILED", xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT })]);
+    mocks.links.mockResolvedValue([]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+  });
+
+  const voidedCn1 = { ...cn1, active: false, metadata: { ...cn1.metadata, status: "VOIDED" } };
+
+  const oneNote = () => [{ ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" }];
+  // Switched off by the nightly cleanup, or voided in Xero and still active.
+  const voidedLinks = [voidedCn1, { ...voidedCn1, active: true }];
+
+  it("MUTATION (case 4): a note Xero voided is not in Xero, and its $400 is one to check Xero for first", async () => {
+    mocks.notes.mockResolvedValue(oneNote());
+    for (const link of voidedLinks) {
+      mocks.links.mockResolvedValue([link]);
+      await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+    }
+    // An inactive link with no recorded status is not known voided: it still counts.
+    mocks.links.mockResolvedValue([{ ...cn1, active: false, metadata: { amountCents: 40000, paymentIntentId: "pi_late" } }]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 0 });
+  });
+
+  it("MUTATION (#6008 review): a voided note is never recorded by hand unchecked - the nightly check's or the officer's own may stand for it", async () => {
+    mocks.refunds.mockResolvedValue([{ amountCents: 40000, status: "succeeded", stripeCreatedAt: null, createdAt: new Date("2026-06-20T00:00:00Z") }]);
+    mocks.notes.mockResolvedValue(oneNote());
+    // The replacement names no capture, so the reader cannot count it.
+    mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_new", active: true, metadata: { amountCents: 40000 } }]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 0, mayBeInXeroCents: 40000 });
+  });
+
+  it("MUTATION (#6008 review): two rows naming one voided note are one note", async () => {
+    // The second row found the first's note already covering it (`coveredByExistingNote`).
+    mocks.notes.mockResolvedValue([...oneNote(), { ...oneNote()[0], id: "op_2", correlationKey: "key_2" }]);
+    mocks.links.mockResolvedValue([voidedCn1]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+  });
+
+  it("MUTATION (#6008 review): a voided note named first by an answered group is still one to check, whatever the row order", async () => {
+    // Row B names A's voided note; B's own group already has a live $100 note.
+    const rowA = oneNote()[0];
+    const rowB = { ...rowA, id: "op_2", correlationKey: "key_2" };
+    const liveOfB = { ...cardNote(10000), id: "op_3", correlationKey: "key_2", xeroObjectId: "cn_live" };
+    mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_live", active: true, metadata: { amountCents: 10000, paymentIntentId: "pi_late" } }]);
+    for (const rows of [[rowA, rowB, liveOfB], [rowB, liveOfB, rowA]]) {
+      mocks.notes.mockResolvedValue(rows);
+      await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 30000, mayBeInXeroCents: 40000 });
+    }
+  });
+
+  it("MUTATION (#6008 review): one retry group with two voided notes is one amount", async () => {
+    mocks.notes.mockResolvedValue([original({ status: "SUCCEEDED", xeroObjectId: "cn_0", manuallyResolvedAt: null }), retry()]);
+    mocks.links.mockResolvedValue([voidedCn1, { ...voidedCn1, xeroObjectId: "cn_0" }]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+  });
+
+  it("MUTATION (case 4): a voided note only its link names is checked first too", async () => {
+    mocks.notes.mockResolvedValue([]);
+    mocks.links.mockResolvedValue([voidedCn1]);
+    await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 40000 });
+  });
+
+  it("MUTATION (case 4): a hand-resolved original whose retry's note Xero voided counts its hand amount, and nothing to check", async () => {
+    mocks.notes.mockResolvedValue([original(), retry()]);
+    for (const link of voidedLinks) {
+      mocks.links.mockResolvedValue([link]);
+      await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 40000, mayBeInXeroCents: 0 });
+    }
+  });
+
+  it("MUTATION (#6010): the writer's sum still counts a note Xero voided as asked", async () => {
+    const live = { ...cardNote(15000), id: "op_2", correlationKey: "key_2", xeroObjectId: "cn_2" };
+    const liveLink = { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } };
+    mocks.notes.mockResolvedValue([...oneNote(), live]);
+    for (const link of voidedLinks) {
+      mocks.links.mockResolvedValue([link, liveLink]);
+      await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(55000);
+      await expect(figuresOf("payment_1", "pi_late")).resolves.toEqual({ byHandCents: 25000, mayBeInXeroCents: 40000 });
     }
   });
 });

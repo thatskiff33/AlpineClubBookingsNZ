@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
@@ -124,6 +125,7 @@ export function DiagnosticsBudgetCard({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const router = useRouter();
   const canEdit = useAdminAreaEditAccess("support");
   const inputId = useId();
   const hintId = useId();
@@ -293,6 +295,10 @@ export function DiagnosticsBudgetCard({
       // truth, and a re-read also refreshes the month's spend beside it.
       await load();
       setSavedAt(Date.now());
+      // The page's Status block (its "budget not set" item and the verdict) is
+      // server-rendered and read the OLD budget: without this it kept saying "Not
+      // ready yet — set the budget" beside a budget that was just saved (ALP-947).
+      router.refresh();
     } catch {
       setSaveError(BUDGET_SAVE_FALLBACK);
     } finally {

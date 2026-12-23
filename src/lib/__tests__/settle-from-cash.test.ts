@@ -327,7 +327,7 @@ describe("the alert's words (#3979)", () => {
     );
   });
 
-  it("#5561 (INV-PAY-179): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
+  it("#5561 (INV-PAY-180): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
     const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00" });
     expect(text).toContain("no longer counts, usually because it was cancelled in Xero or taken off the invoice. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
     expect(text).toContain("Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.");

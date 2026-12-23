@@ -12,6 +12,7 @@ import { encryptCredential } from "@/lib/integration-crypto";
 import {
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
   ANTHROPIC_KEY_SLOTS,
+  ANTHROPIC_KEY_STATE_LABELS,
 } from "@/lib/anthropic-key-slots";
 
 /**
@@ -333,11 +334,16 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
     .locator("dl > div")
     .filter({ has: page.getByRole("term").filter({ hasText: /^Credential$/ }) })
     .getByRole("definition");
-  await expect(credentialState).toHaveText("not_configured");
+  // The status row and the key card's pill both read the state's label (ALP-947), so
+  // the pill is looked for inside the card, not on the whole page.
+  const keyCard = page.locator("#diagnostics-key");
+  await expect(credentialState).toHaveText(ANTHROPIC_KEY_STATE_LABELS.not_configured);
   await expect(
     page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
   ).toBeVisible();
-  await expect(page.getByText("Not configured", { exact: true })).toBeVisible();
+  await expect(
+    keyCard.getByText(ANTHROPIC_KEY_STATE_LABELS.not_configured, { exact: true }),
+  ).toBeVisible();
 
   const field = page.getByLabel("API key", { exact: true });
   await field.fill(fakeKey);
@@ -363,7 +369,7 @@ test("a Full Admin saves the dedicated key on the page, and it is never shown ba
   await expect(page.getByText(/write-only and never shown again/)).toBeVisible();
   await expect(field).toHaveValue("");
   // The server re-renders the readiness it reads from the store.
-  await expect(credentialState).toHaveText("saved");
+  await expect(credentialState).toHaveText(ANTHROPIC_KEY_STATE_LABELS.saved);
   expect(await page.content()).not.toContain(fakeKey);
 });
 
@@ -382,7 +388,11 @@ test("an officer with support view but not Full Admin sees the key's state and n
   await expect(
     page.getByRole("heading", { level: 2, name: "Anthropic API key" }),
   ).toBeVisible();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .locator("#diagnostics-key")
+      .getByText(ANTHROPIC_KEY_STATE_LABELS.saved, { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/needs Full Admin access/)).toBeVisible();
   await expect(page.getByLabel("API key", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save API key" })).toHaveCount(0);

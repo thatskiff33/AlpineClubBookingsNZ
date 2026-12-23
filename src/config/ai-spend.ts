@@ -27,6 +27,14 @@ export const AI_ASSISTANT_DEFAULT_MONTHLY_BUDGET_CENTS = 1000;
 export const AI_DIAGNOSTICS_DEFAULT_MONTHLY_BUDGET_CENTS = 0;
 
 /**
+ * Who can change the Diagnostics budget, in the words every screen uses for it (ALP-947):
+ * the module card, the status page's "budget not set" item and the Help panel's
+ * "budget used up" refusal all read this. It names the admin area by the label the
+ * access-roles screen shows (`ADMIN_PERMISSION_AREAS`, pinned by a test).
+ */
+export const AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE = "someone with edit access to Support & System";
+
+/**
  * The largest monthly cap an officer may set, a guard so a fat-finger cannot
  * uncap spend. Page help: 1,000.00 in the club's currency. AI Diagnostics
  * reasons over code with tools, so it can cost materially more per session

@@ -47,6 +47,8 @@ import {
   ANTHROPIC_API_KEY_CARD_HEADING,
   ANTHROPIC_API_KEY_CREDENTIAL_KEY,
   ANTHROPIC_KEY_SLOTS,
+  ANTHROPIC_KEY_REENTRY_CAUSE,
+  ANTHROPIC_KEY_STATE_LABELS,
   type AnthropicKeySlot,
   type AnthropicKeyState,
 } from "@/lib/anthropic-key-slots";
@@ -65,15 +67,15 @@ const SLOT_COPY: Record<AnthropicKeySlot, { description: string; offWithoutKey: 
   },
   diagnostics: {
     description:
-      "A dedicated key for AI Diagnostics, separate from the AI help assistant's key; the two are never shared. Saving a key is one of several setup steps: Diagnostics also needs a monthly budget above zero and its verified read-only (SELECT-only) database role before it answers anything.",
+      "A dedicated key for AI Diagnostics, separate from the AI help assistant's key; the two are never shared. Saving a key is one of several setup steps: Diagnostics also needs a monthly budget above zero before it answers anything. Questions about a particular booking, member or payment also need its read-only database login, shown as Record lookups on this page; general questions are answered without it.",
     offWithoutKey: "Diagnostics is off until you re-enter the key below.",
   },
 };
 
-const STATE_PILL: Record<AnthropicKeyState, { label: string; tone: string }> = {
-  saved: { label: "Saved", tone: "bg-success-muted text-success" },
-  needs_reentry: { label: "Re-enter required", tone: "bg-danger-muted text-danger" },
-  not_configured: { label: "Not configured", tone: "bg-muted text-muted-foreground" },
+const STATE_PILL_TONE: Record<AnthropicKeyState, string> = {
+  saved: "bg-success-muted text-success",
+  needs_reentry: "bg-danger-muted text-danger",
+  not_configured: "bg-muted text-muted-foreground",
 };
 
 export function AnthropicApiKeyCard({
@@ -143,17 +145,15 @@ export function AnthropicApiKeyCard({
     }
   }, [clearSaveFailure, failSave, router, slot, value]);
 
-  const pill = STATE_PILL[keyState];
-
   return (
     <Card>
       <CardHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle headingLevel={2}>{ANTHROPIC_API_KEY_CARD_HEADING}</CardTitle>
           <span
-            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${pill.tone}`}
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATE_PILL_TONE[keyState]}`}
           >
-            {pill.label}
+            {ANTHROPIC_KEY_STATE_LABELS[keyState]}
           </span>
         </div>
         <CardDescription>
@@ -167,8 +167,8 @@ export function AnthropicApiKeyCard({
             role="alert"
             className="rounded-md border border-danger bg-danger-muted px-3 py-2 text-sm text-danger"
           >
-            The stored Anthropic key could not be decrypted (the app encryption
-            key changed). {copy.offWithoutKey}
+            The stored Anthropic key could not be decrypted ({ANTHROPIC_KEY_REENTRY_CAUSE}).{" "}
+            {copy.offWithoutKey}
           </div>
         ) : null}
 

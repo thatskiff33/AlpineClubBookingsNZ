@@ -154,10 +154,18 @@ export default async function FinanceLayout({
         </main>
         </div>
         <ReportIssueWidget avoidDesktopSidebar />
+        {/* ALP-947: the Diagnostics tab rides in this Help bubble too, so a finance
+            officer on /finance can ask the same question the admin screens answer.
+            The gate is the one the admin layout's is: `requireFinanceViewer` above
+            admits only a member holding `finance:view`, and holding any one area is
+            exactly the admission `POST /api/admin/ai-diagnostics/ask` applies
+            (`permission: "any-admin"`), so everyone who sees the tab here is someone
+            the route would let ask. The route still re-checks on every question. */}
         <HelpWidgetAdmin
           scope="finance"
           llmEnabled={llmEnabled}
           chatEndpoint="/api/help/chat"
+          diagnostics={{ moduleEnabled: effectiveModules.aiDiagnostics }}
         />
         </AdminPreviewFrame>
         </HelpWidgetProvider>

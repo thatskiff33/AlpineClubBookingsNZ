@@ -145,12 +145,25 @@ no filters, no record" and widens one field at a time.
 | `admin.members` | `/admin/members` | `membership` | member | — |
 | `admin.member-detail` | `/admin/members/[id]` | `membership` | member | — (the address names the member) |
 | `admin.payments` | `/admin/payments` | `finance` | payment | yes |
+| `admin.refund-requests` | `/admin/refund-requests` | `finance` | booking | yes, on each appeal |
+| `admin.subscriptions` | `/admin/subscriptions` | `finance` | — | — |
+| `admin.xero` | `/admin/xero` | `finance` | — | — |
 | `admin.stuck-states` | `/admin/stuck-states` | `support` | — | — |
 | `admin.setup` | `/admin/setup` | `support` | — | — |
 | `admin.setup-finance` | `/admin/setup/finance` | `finance` | — | — |
 | `admin.health` | `/admin/health` | `support` | — | — |
 
-Six drift guards keep this table honest, all in
+**The three finance rows (ALP-947)** are the only ones added for a finance
+officer's lists. Refunds & Credits takes a **booking** (one appeal names one booking)
+and its appeals carry the stethoscope. Subscriptions and Xero Sync are **page-only**
+on purpose, with no record kind: a subscription row is a member, the one kind with
+no stethoscope on a list, and a Xero operation row points at a local record of any
+model while the server picks the kind from the route. A page the table does not list
+at all (the `/finance` dashboard, any unregistered admin page) matches no row, and the
+Help panel says "AI Diagnostics cannot see this page" rather than looking the same as
+it does on a covered one.
+
+Seven drift guards keep this table honest, all in
 `src/lib/diagnostics/page-context/__tests__/registry.test.ts`:
 
 - **Every pathname is a page an operator can stand on (#2812).** Each row's
@@ -175,6 +188,10 @@ Six drift guards keep this table honest, all in
   hand-written TypeScript union rather than a generated enum, so the registry pins
   the forward direction with `satisfies` at compile time and the test pins the
   reverse — a fourth severity cannot be added without this list gaining it.
+- **The finance lists keep their reasons (ALP-947).** `admin.refund-requests`,
+  `admin.subscriptions` and `admin.xero` are pinned to their pathnames, to `finance`
+  alone, to their record kind and button, and the refund queue to an empty status
+  vocabulary (its `?status=` is a review filter, not a booking status).
 - **The record button column tracks the pages (ALP-945).** A row says
   `recordButton` only when a page or panel of that route renders the "Ask
   diagnostics about" button, and every source that renders one is listed beside

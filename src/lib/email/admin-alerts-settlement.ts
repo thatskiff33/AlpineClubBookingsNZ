@@ -100,7 +100,7 @@ export async function sendAdminSecondInstrumentSettlementConflictAlert(data: {
 /**
  * #3979 (`INV-PAY-125`): the inbound settle recorded a bank transfer but kept
  * the stored figure instead of the invoice's cash, or the cash is not what the
- * booking owes; or (#5561, `INV-PAY-179`) a credit note that stopped counting
+ * booking owes; or (#5561, `INV-PAY-180`) a credit note that stopped counting
  * left it above the booking. It first shipped through `sendAdminPaymentFailureAlert`
  * ("Payment Failed"), which misdescribed it and let the `adminPaymentFailure`
  * checkbox mute it. ITS OWN SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE and
@@ -121,7 +121,7 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
   recordedCents: number;
   cashCents: number | null;
   owedCents: number | null;
-  /** #5561 (`INV-PAY-179`): what a credit note that stopped counting left above the booking. */
+  /** #5561 (`INV-PAY-180`): what a credit note that stopped counting left above the booking. */
   uncountedExcessCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;

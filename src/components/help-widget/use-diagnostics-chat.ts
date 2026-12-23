@@ -2,8 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
+import { adminPageLabelById } from "@/lib/admin-menu-path";
+import { DIAGNOSTICS_PAGE_ANCHOR_LABELS } from "@/lib/ai-diagnostics-blockers";
 import {
+  DIAGNOSTICS_ASK_BLOCKED_COPY,
   DIAGNOSTICS_WIRE_BOUNDS,
+  type DiagnosticsAskBlockedReason,
   type DiagnosticsAskProvenance,
   type DiagnosticsAskRequest,
   type DiagnosticsAskResponse,
@@ -31,6 +36,32 @@ import {
  * memory, exactly as long as the conversation does. A reload loses both.
  */
 
+/**
+ * The link a refusal carries to the AI Diagnostics page, or the section of it that
+ * holds the fix, read from the server's own copy table (ALP-947). `?.` because a
+ * server a release ahead may send a reason this build has no entry for; it then
+ * simply has no link.
+ */
+function refusalLink(
+  reason: DiagnosticsAskBlockedReason,
+): { link?: { href: string; label: string } } {
+  const linkTo = DIAGNOSTICS_ASK_BLOCKED_COPY[reason]?.linkTo;
+  if (!linkTo) return {};
+  return linkTo.anchor
+    ? {
+        link: {
+          href: adminAnchorHref(linkTo.page, linkTo.anchor),
+          label: DIAGNOSTICS_PAGE_ANCHOR_LABELS[linkTo.anchor],
+        },
+      }
+    : {
+        link: {
+          href: adminHref(linkTo.page),
+          label: `Open ${adminPageLabelById(linkTo.page)}`,
+        },
+      };
+}
+
 export type DiagnosticsMessageRole = "operator" | "assistant";
 
 export interface DiagnosticsMessage {
@@ -48,6 +79,11 @@ export interface DiagnosticsMessage {
    * replaying it invites the model to reason about its own plumbing.
    */
   blocked?: boolean;
+  /**
+   * A refusal whose fix is on the AI Diagnostics page carries a link to it (ALP-947),
+   * so the operator is not left to follow a menu path from the sentence by hand.
+   */
+  link?: { href: string; label: string };
   /**
    * The screen this turn was asked from. Client-side only, and never sent: it exists
    * so the panel can tell the operator that the conversation began somewhere else.
@@ -311,6 +347,7 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
             role: "assistant",
             text: data.nextStep ? `${data.message} ${data.nextStep}` : data.message,
             blocked: true,
+            ...refusalLink(data.reason),
             ...(data.provenance ? { provenance: data.provenance } : {}),
           });
           return;

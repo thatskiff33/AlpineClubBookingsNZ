@@ -2,7 +2,7 @@
  * #3979 (`INV-PAY-125`): the admin alert for a bank transfer the inbound Xero
  * settle recorded but whose figure needs a person - the stored amount was kept
  * instead of the invoice's cash, or the cash is not what the booking owes -
- * and (#5561, `INV-PAY-179`) for one left above its booking by a credit note
+ * and (#5561, `INV-PAY-180`) for one left above its booking by a credit note
  * that stopped counting.
  *
  * Part of the finance/money-event family (`src/lib/email/admin-alerts-finance.ts`

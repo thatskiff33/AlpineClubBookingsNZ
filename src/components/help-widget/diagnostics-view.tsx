@@ -21,7 +21,11 @@ import {
 } from "@/lib/diagnostics/page-context/match";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 
-import { DiagnosticsProvenance } from "./diagnostics-provenance";
+import {
+  DiagnosticsMessageBubble,
+  DiagnosticsNoPageContextNote,
+  DiagnosticsPendingStatus,
+} from "./diagnostics-thread";
 import {
   DIAGNOSTICS_STILL_WORKING_AFTER_MS,
   type UseDiagnosticsChat,
@@ -371,6 +375,7 @@ export function DiagnosticsView({
   const elapsedSeconds = Math.floor(chat.elapsedMs / 1000);
   const moved = movedScreenNotice(chat.messages, pathname);
   const subject = investigationSubject(pathname, recordId, recordSubject);
+  const noPageContext = matchDiagnosticsPageRoute(pathname) === null;
 
   if (!moduleEnabled) {
     // The one state the bubble answers itself, because the operator would otherwise
@@ -435,6 +440,8 @@ export function DiagnosticsView({
         </p>
       </div>
 
+      {noPageContext ? <DiagnosticsNoPageContextNote /> : null}
+
       {moved ? (
         // NOT a security control, and it does not pretend to be one. The server
         // re-derives the page context from the CURRENT pathname on every request, so
@@ -472,63 +479,15 @@ export function DiagnosticsView({
           className="flex flex-col gap-3"
         >
           {chat.messages.map((message) => (
-            <div
-              key={message.id}
-              data-testid={`diagnostics-message-${message.role}`}
-              className={
-                message.role === "operator"
-                  ? "self-end rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground"
-                  : "rounded-lg bg-muted px-3 py-2 text-sm text-foreground"
-              }
-            >
-              <p className="whitespace-pre-wrap">{message.text}</p>
-              {message.truncated ? (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  That answer was shortened. Ask a follow-up if you need the rest.
-                </p>
-              ) : null}
-              {message.provenance ? (
-                <DiagnosticsProvenance provenance={message.provenance} />
-              ) : null}
-            </div>
+            <DiagnosticsMessageBubble key={message.id} message={message} />
           ))}
         </div>
 
-        {/* THE "STILL WORKING" STATE (#2804, owner decision 12 Aug 2026).
-            A diagnostics read may wait ~15 s for a busy database, and the owner
-            accepted that only on condition the wait never reaches a screen without a
-            progress state. It appears well before that worst case.
-
-            `role="status"` with `aria-live="polite"` announces it without interrupting,
-            and the elapsed count is in `aria-hidden` text so a screen reader hears the
-            sentence once rather than a new number every second — the issue names that
-            exact failure ("live/status announcements that do not turn streaming/status
-            noise into an accessibility problem").
-
-            It never suggests reloading: a reload during contention adds another queued
-            reader and makes the cause worse, which is the failure this state exists to
-            prevent. */}
         {chat.pending ? (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="diagnostics-pending"
-            className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground"
-          >
-            {stillWorking ? (
-              <>
-                <span>
-                  Still working — reading the system and waiting for a free database
-                  connection. This can take a few seconds longer when the club is busy.
-                </span>
-                <span aria-hidden="true" className="ml-1 tabular-nums">
-                  ({elapsedSeconds}s)
-                </span>
-              </>
-            ) : (
-              <span>Looking into that…</span>
-            )}
-          </div>
+          <DiagnosticsPendingStatus
+            stillWorking={stillWorking}
+            elapsedSeconds={elapsedSeconds}
+          />
         ) : null}
         <div ref={threadEndRef} />
       </div>

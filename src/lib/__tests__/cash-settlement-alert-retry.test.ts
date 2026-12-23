@@ -100,7 +100,7 @@ it("selects only unsent settlement markers older than the in-flight window", asy
   expect(mocks.send).not.toHaveBeenCalled();
 });
 
-/** #5561 (`INV-PAY-179`): what a credit note that stopped counting leaves, as its writer records it. */
+/** #5561 (`INV-PAY-180`): what a credit note that stopped counting leaves, as its writer records it. */
 const uncountedNoteSnapshot = (invoiceId: string | null): IbSettlementFigureCheckEventSnapshot => ({
   ...snapshot, invoiceId, refusal: null, recordedCents: 30000, cashCents: null, cashComplete: false, owedCents: 20000,
   uncountedNote: { creditNoteId: "cn-1", excessCents: 10000 },

@@ -188,7 +188,7 @@ export type UnprovenPaymentIds = string[];
  * cannot take after the Payment row, so every caller hands such a payment to a
  * recount after its commit (`UnprovenPaymentIds`).
  *
- * #5561 (`INV-PAY-179`): a total it lowers that leaves the payment above its
+ * #5561 (`INV-PAY-180`): a total it lowers that leaves the payment above its
  * booking records the officer's alert in this transaction, with the total.
  */
 export async function decideBankTransferRefundedTotal(

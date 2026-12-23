@@ -82,6 +82,7 @@ vi.mock("@/lib/diagnostics/knowledge/load", () => ({
   loadKnowledgeBundle: mocks.loadBundle,
 }));
 vi.mock("@/lib/observability-bridge", () => ({ reportAiError: vi.fn() }));
+import { reportAiError } from "@/lib/observability-bridge";
 
 import { POST } from "../route";
 import { DIAGNOSTICS_PROVENANCE_CAVEATS } from "@/lib/diagnostics/answer/provenance";
@@ -162,7 +163,9 @@ beforeEach(() => {
     observedAt: "2026-08-13T00:00:00.000Z",
     audit: {},
   });
-  mocks.loadBundle.mockResolvedValue({ ok: false, reason: "missing" });
+  // A LOADED bundle that matches nothing, by default: an unavailable one now adds a
+  // caveat to every line (ALP-947), which the tests about other caveats must not see.
+  mocks.loadBundle.mockResolvedValue({ ok: true, bundle: { meta: {}, entries: [] } });
   mocks.runAnswer.mockResolvedValue({
     ok: true,
     answer: "The deposit is unpaid.",
@@ -457,8 +460,64 @@ describe("the failure states are first-class and structured (#2378)", () => {
     // look to the operator like "diagnostics found nothing".
     mocks.freshMatrix.mockResolvedValue({ ok: false, failure: "read_failed" });
     const json = await (await POST(request())).json();
-    expect(json.status).toBe("blocked");
+    // Its own reason (ALP-947), not the provider's "could not be reached".
+    expect(json).toMatchObject({ status: "blocked", reason: "permissions_unreadable" });
+    expect(json.message).toMatch(/permissions could not be read/);
+    expect(json.message).not.toMatch(/could not be reached/);
     expect(mocks.runAnswer).not.toHaveBeenCalled();
+    expect(mocks.apiKey).not.toHaveBeenCalled();
+  });
+});
+
+describe("a rejected API key is named only to someone who can replace it (ALP-947)", () => {
+  const rejected = {
+    ok: false,
+    reason: "provider_key_rejected",
+    sources: [],
+    summary: OK_SUMMARY,
+    roundsUsed: 1,
+  };
+
+  function asUser(accessRoles: string[]) {
+    mocks.requireAdmin.mockResolvedValue({
+      ok: true,
+      session: { user: { id: "member-1", accessRoles, canLogin: true } },
+    });
+  }
+
+  it("tells a Full Admin the key was rejected, and where to enter another", async () => {
+    asUser(["ADMIN"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_key_rejected" });
+    expect(json.message).toMatch(/rejected the API key/);
+    expect(json.nextStep).toMatch(/Full Admin/);
+  });
+
+  it("gives everyone else the generic 'could not be reached', never the key's state", async () => {
+    asUser(["USER"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_unavailable" });
+    expect(JSON.stringify(json)).not.toMatch(/key/i);
+  });
+
+  it("gives a scoped admin who can EDIT support the generic reason too: editing support is not Full Admin", async () => {
+    // Only a Full Admin can save the key, so a support editor (who can see readiness
+    // detail) still must not be told the key was rejected.
+    asUser(["ADMIN_CONTENT"]);
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: { support: "edit" } });
+    mocks.runAnswer.mockResolvedValue(rejected);
+    const json = await (await POST(request())).json();
+    expect(json).toMatchObject({ status: "blocked", reason: "provider_unavailable" });
+    expect(JSON.stringify(json)).not.toMatch(/key/i);
+  });
+
+  it("does not raise a second alert for a rejected key: the loop already reports it", async () => {
+    asUser(["ADMIN"]);
+    mocks.runAnswer.mockResolvedValue(rejected);
+    await POST(request());
+    expect(reportAiError).not.toHaveBeenCalled();
   });
 });
 
@@ -567,6 +626,51 @@ describe("deployed-code evidence degrades rather than refusing (#2378)", () => {
     const json = await (await POST(request())).json();
     expect(json.status).toBe("answered");
     expect(mocks.runAnswer.mock.calls[0][0].sourceBlock).toBeUndefined();
+  });
+});
+
+describe("a bundle that cannot be used is said in the answer's line (ALP-947)", () => {
+  it("raises the caveat and reports the fault when the bundle failed verification", async () => {
+    mocks.loadBundle.mockResolvedValue({
+      ok: false,
+      reason: "unverified-commit",
+      detail: "0000000000000000000000000000000000000000",
+    });
+    const json = await (await POST(request())).json();
+    expect(json.status).toBe("answered");
+    expect(json.provenance.hasCaveat).toBe(true);
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(mocks.runAnswer.mock.calls[0][0].sourceBlock).toBeUndefined();
+    // The reason only; `detail` can carry a parser message.
+    expect(reportAiError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tag: "diagnostics-knowledge-bundle-unusable",
+        context: { reason: "unverified-commit" },
+      }),
+    );
+  });
+
+  it("raises the caveat, but no fault report, when no bundle was provisioned", async () => {
+    mocks.loadBundle.mockResolvedValue({ ok: false, reason: "missing" });
+    const json = await (await POST(request())).json();
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(reportAiError).not.toHaveBeenCalled();
+  });
+
+  it("raises neither when the bundle was loaded", async () => {
+    mocks.loadBundle.mockResolvedValue({
+      ok: true,
+      bundle: { meta: {}, entries: [] },
+    });
+    const json = await (await POST(request())).json();
+    expect(json.provenance.line).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable,
+    );
+    expect(reportAiError).not.toHaveBeenCalled();
   });
 });
 

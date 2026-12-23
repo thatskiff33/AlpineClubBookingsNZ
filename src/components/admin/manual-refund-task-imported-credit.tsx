@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
 import { useClubFormat } from "@/components/club-format-provider";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { ACCOUNT_CREDIT_FAILED } from "@/lib/manual-refund-task-copy";
 import { formatCents } from "@/lib/utils";
 
 /**
@@ -55,7 +57,7 @@ export function ManualRefundTaskImportedCredit({
       });
       const data = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
       if (!response.ok) {
-        toast.error(data?.error ?? "Could not give this refund as account credit.");
+        toast.error(contendedWriteRefusalSentence(response.status, data, ACCOUNT_CREDIT_FAILED));
       } else {
         toast.success(data?.message ?? "Given as account credit.");
         setOpen(false);

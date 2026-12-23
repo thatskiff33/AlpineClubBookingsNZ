@@ -115,7 +115,7 @@ describe("adminMenuPath — a menu path from the hub registry", () => {
       { currencyCode: "NZD", locale: "en-NZ" },
       adminMenuPath,
     ).join("\n");
-    expect(moduleCard).toContain(`in ${keyCard} (`);
+    expect(moduleCard).toContain(`in ${keyCard}. `);
     expect(DIAGNOSTICS_ASK_BLOCKED_COPY.not_configured.nextStep).toBe(`A Full Admin can add it in ${keyCard}.`);
     const guide = fs.readFileSync(path.join(ROOT, "docs/ai-diagnostics/deployment.md"), "utf8");
     expect(guide).toContain(`**${keyCard}**`);

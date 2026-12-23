@@ -465,7 +465,7 @@ describe("the allocation write decides its bank-transfer payment's refunded tota
     expect(mocks.recordExcess).not.toHaveBeenCalled();
   });
 
-  it("MUTATION (#5561, INV-PAY-179): a won claim hands the payment as read, the total decided and the note to the excess marker, in the same transaction", async () => {
+  it("MUTATION (#5561, INV-PAY-180): a won claim hands the payment as read, the total decided and the note to the excess marker, in the same transaction", async () => {
     mocks.decideLinked.mockResolvedValue(new Map([["pay-1", { cents: 0, correctionCents: 0 }]]));
     await writeCurrentCreditNoteAllocation(link, target);
     expect(mocks.recordExcess).toHaveBeenCalledTimes(1);

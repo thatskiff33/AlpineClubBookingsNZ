@@ -308,13 +308,19 @@ follows. If it is there, what you do depends on whether the app linked it:
   is not in Xero - still waiting, failed before it reached Xero, or refused
   by Xero - is in the amount to record by hand. A note an officer retried
   from Xero Operations counts once it is in Xero, even though the original
-  waiting note still shows as failed. A card note that may be in Xero - the
-  app tried to send it and cannot tell whether Xero took it - is named
-  separately, so check Xero for that credit note and record it by hand only
-  if it is not there. If the charge still has another invoice in Xero, or one
+  waiting note still shows as failed or was marked resolved. A card note that
+  may be in Xero is named separately, so check Xero for that credit note and
+  record it by hand only if it is not there. That is a note the app tried to
+  send and cannot tell whether Xero took, or one voided in Xero, which another
+  note may have replaced. If the charge still has another invoice in Xero, or one
   on its way there, the app notes its card refunds against that one: record
   none of them by hand, because the app notes any not yet noted the next time
-  it notes the charge.
+  it notes the charge. The exception is a card note voided in Xero. On a card
+  payment whose booking has a Xero invoice, the nightly credit check
+  [raises a fresh one](payments.md#answer-a-bank-refund-whose-xero-credit-note-was-voided).
+  Otherwise raise it by hand: a bank transfer payment is listed
+  [here](#pick-the-refund-a-voided-bank-refund-note-recorded), and a card
+  payment whose booking Xero never invoiced is not listed anywhere.
 
 The Xero repair tool a developer runs retries the other failed records, and
 queues a note that never followed its record. If the note itself fails, the

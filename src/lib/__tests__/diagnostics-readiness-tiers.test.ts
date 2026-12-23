@@ -83,6 +83,8 @@ describe("readiness is tiered on the server, not in the markup (#2378 Q6)", () =
     expect(tiered.moduleEnabled).toBe(true);
     // Not a blocker list — the question they actually have.
     expect(tiered.whoCanResolve).toMatch(/support access/i);
+    // The key is Full-Admin-only, so "support access" alone cannot finish the setup (ALP-947).
+    expect(tiered.whoCanResolve).toMatch(/Full Admin can finish the setup/);
   });
 
   it("points a coarse reader at the module switch when that is the blocker", () => {

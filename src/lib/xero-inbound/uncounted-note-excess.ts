@@ -1,6 +1,6 @@
 /**
  * A CREDIT NOTE THAT STOPPED COUNTING ON A BANK TRANSFER, AND WHAT IT LEAVES
- * RECORDED ABOVE THE BOOKING (#5561, `INV-PAY-179`).
+ * RECORDED ABOVE THE BOOKING (#5561, `INV-PAY-180`).
  *
  * A kept settle counts an invoice correction as money refunded on the receipt
  * (`INV-PAY-126`). When the note is later voided in Xero, or taken off the

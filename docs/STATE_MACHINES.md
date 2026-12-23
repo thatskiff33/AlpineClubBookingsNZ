@@ -2334,7 +2334,7 @@ The marker is an admin-only `SETTLEMENT_MARKERS` event written in the settle's
 transaction; the alert follows the commit and is recorded on it once sent.
 
 A credit note that stops counting writes the same kind of marker under its own
-reason (#5561, `INV-PAY-179`):
+reason (#5561, `INV-PAY-180`):
 
 ```text
 note voided or taken off the invoice -> refunded total falls, money kept above the booking

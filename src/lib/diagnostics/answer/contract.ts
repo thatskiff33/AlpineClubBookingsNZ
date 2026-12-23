@@ -27,8 +27,14 @@
  * nothing and still decides each request on what that request carries.
  */
 
+import { AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE } from "@/config/ai-spend";
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import { ANTHROPIC_API_KEY_CARD_HEADING } from "@/lib/anthropic-key-slots";
+import {
+  capitalise,
+  DIAGNOSTICS_PAGE_ANCHORS,
+  type DiagnosticsPageAnchor,
+} from "@/lib/ai-diagnostics-blockers";
 import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import type { DiagnosticsEvidenceState } from "../case/states";
@@ -127,9 +133,12 @@ export type DiagnosticsAskBlockedReason =
   | "not_configured"
   | "budget_exhausted"
   | "metering_unavailable"
+  /** The asker's own admin permissions could not be read (ALP-947). Not a provider fault. */
+  | "permissions_unreadable"
   | "rate_limited"
   | "provider_busy"
   | "provider_unavailable"
+  | "provider_key_rejected"
   | "provider_refused"
   | "round_limit_reached"
   | "no_answer";
@@ -212,6 +221,19 @@ export type DiagnosticsAskResponse =
       provenance?: DiagnosticsAskProvenance;
     };
 
+/** One refusal's wording. `linkTo` marks a refusal whose fix is on the AI Diagnostics page. */
+export interface DiagnosticsAskBlockedCopy {
+  message: string;
+  nextStep?: string;
+  /**
+   * Where the next step sends the operator, so the Help panel can offer it as a link
+   * instead of a menu path to follow by hand (ALP-947): the AI Diagnostics page, and
+   * the section of it that holds the fix when there is one. The panel resolves the
+   * address from the registry; this only names the destination.
+   */
+  linkTo?: { page: "ai-diagnostics"; anchor?: DiagnosticsPageAnchor };
+}
+
 /**
  * The operator-facing sentence and next step for every blocked reason.
  *
@@ -227,29 +249,38 @@ export type DiagnosticsAskResponse =
  */
 export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
   DiagnosticsAskBlockedReason,
-  { message: string; nextStep?: string }
+  DiagnosticsAskBlockedCopy
 > = {
   not_ready: {
     message:
       "Diagnostics is not ready to answer questions in this deployment yet.",
     nextStep:
-      `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask someone with support access to finish the setup.`,
+      `Open ${adminMenuPath("ai-diagnostics")} to see what is still needed, or ask a Full Admin to finish the setup.`,
+    linkTo: { page: "ai-diagnostics" },
   },
   not_configured: {
     message: "Diagnostics has not been given its own API key yet.",
     nextStep:
       `A Full Admin can add it in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
   },
   budget_exhausted: {
     message:
       "Diagnostics has reached this month's spending limit, so it cannot answer any more questions right now.",
     nextStep:
-      `Someone who can manage the diagnostics budget can raise it in ${adminMenuPath("ai-diagnostics")}.`,
+      `${capitalise(AI_DIAGNOSTICS_BUDGET_EDITOR_PHRASE)} can raise it in ${adminMenuPath("ai-diagnostics")}.`,
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.budget },
   },
   metering_unavailable: {
     message:
       "Diagnostics cannot record what it spends at the moment, so it will not spend anything.",
     nextStep: "Try again shortly. If it persists, someone with support access should check the diagnostics settings.",
+  },
+  permissions_unreadable: {
+    message:
+      "Your admin permissions could not be read just now, so Diagnostics has not looked anything up.",
+    nextStep:
+      "Try again shortly. Nothing was sent to the assistant and nothing was spent.",
   },
   rate_limited: {
     message: "That is a lot of questions in a short time.",
@@ -263,6 +294,13 @@ export const DIAGNOSTICS_ASK_BLOCKED_COPY: Record<
     message: "The assistant could not be reached.",
     nextStep:
       "Try again shortly. If it keeps happening, someone with support access should check the diagnostics settings.",
+  },
+  provider_key_rejected: {
+    message:
+      "Anthropic rejected the API key saved for Diagnostics, so it cannot answer questions. The key may be wrong, or it may have been revoked.",
+    nextStep:
+      `A Full Admin can enter a working key in ${adminMenuPath("ai-diagnostics", { within: [ANTHROPIC_API_KEY_CARD_HEADING] })}.`,
+    linkTo: { page: "ai-diagnostics", anchor: DIAGNOSTICS_PAGE_ANCHORS.key },
   },
   provider_refused: {
     message: "The assistant declined to answer that question.",

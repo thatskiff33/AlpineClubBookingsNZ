@@ -15,54 +15,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],
-  "src/components/admin/card-refunds-paid-twice-list.tsx": [
-    "raw: typeof data.error === \"string\" ? data.error : \"Could not mark it resolved.\"",
-  ],
-  "src/components/admin/dead-card-refund-row-actions.tsx": [
-    "raw: typeof data.error === \"string\" ? data.error : failure",
-  ],
-  "src/components/admin/dead-card-refunds-panel.tsx": [
-    "raw: typeof data.error === \"string\" ? data.error : \"Could not close the card refund.\"",
-  ],
-  "src/components/admin/finance-report-mappings-panel.tsx": [
-    "status: response.status === 403",
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save finance mappings\")",
-    "generic: apiErrorMessageFromBody(body, \"Finance backfill failed\")",
-  ],
-  "src/components/admin/internet-banking/internet-banking-settings-panel.tsx": [
-    "raw: responseBody?.error ?? \"Failed to load Internet Banking settings\"",
-    "status: response.status === 403",
-    "raw: responseBody?.error ?? \"Failed to save Internet Banking settings\"",
-  ],
-  "src/components/admin/manual-refund-task-dismiss-reasons.tsx": [
-    "raw: data?.error ?? \"Could not record this refund.\"",
-  ],
-  "src/components/admin/manual-refund-task-dispute-reduction.tsx": [
-    "raw: data?.error ?? DISPUTED_HAND_BACK_REDUCTION_FAILED",
-  ],
-  "src/components/admin/manual-refund-task-imported-credit.tsx": [
-    "raw: data?.error ?? \"Could not give this refund as account credit.\"",
-  ],
-  "src/components/admin/manual-refund-task-queue.tsx": [
-    "raw: data?.error ?? \"Could not close this refund task.\"",
-  ],
-  "src/components/admin/manual-refund-task-reopen-card.tsx": [
-    "raw: data?.error ?? \"Could not put this item back on the queue.\"",
-  ],
-  "src/components/admin/opening-credit-batches-card.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be reversed\")",
-  ],
-  "src/components/admin/opening-credit-import-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The file could not be previewed\")",
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be posted\")",
-  ],
-  "src/components/admin/school-contact-editor.tsx": [
-    "generic: apiErrorMessageFromBody(body, fallback)",
-  ],
-  "src/components/admin/xero-record-activity-panel.tsx": [
-    "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
-  ],
   // Booking desk and requests
   "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
     "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",

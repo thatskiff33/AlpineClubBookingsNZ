@@ -86,7 +86,7 @@ function whoCanResolve(readiness: DiagnosticsReadiness): string {
   if (readiness.moduleEnabled === false) {
     return `AI Diagnostics is switched off for this club. Someone who can manage the ${adminPageLabelById("modules")} page can turn it on.`;
   }
-  return "AI Diagnostics is not ready yet. Someone with support access can see what is still needed and finish the setup.";
+  return "AI Diagnostics is not ready yet. Someone with support access can see what is still needed, and a Full Admin can finish the setup.";
 }
 
 /**

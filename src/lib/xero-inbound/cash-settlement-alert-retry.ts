@@ -66,7 +66,7 @@ export async function listExhaustedCashSettlementAlerts(take: number): Promise<E
 
 /**
  * Backstop for an invoice that is never delivered again (#4446, INV-INT-001),
- * and the only sender of an uncounted note's marker (#5561, INV-PAY-179).
+ * and the only sender of an uncounted note's marker (#5561, INV-PAY-180).
  * No money or booking transition, transaction or new lock (INV-LOCK-001–003):
  * the sender's existing cooldown arbitrates against deliveries and other runs.
  * Recent markers belong to their after-commit sender for ten minutes. A failed

@@ -1,5 +1,5 @@
 /**
- * #5561 (`INV-PAY-179`): what a credit note that stopped counting leaves on a
+ * #5561 (`INV-PAY-180`): what a credit note that stopped counting leaves on a
  * bank transfer above its booking is recorded for an officer, in the
  * transaction that lowered the refunded total. The real-PostgreSQL void,
  * sweep and cancel are in `kept-settle-queued-cancel.realdb.test.ts`.

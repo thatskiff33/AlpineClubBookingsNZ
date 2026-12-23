@@ -17,6 +17,7 @@ import {
   rateLimitedResponse,
   rateLimiters,
 } from "@/lib/rate-limit";
+import { isFullAdmin } from "@/lib/access-roles";
 import { requireAdmin } from "@/lib/session-guards";
 
 import {
@@ -35,9 +36,9 @@ import {
   matchDiagnosticsPageRoute,
   selectDiagnosticsQuestionRecord,
 } from "@/lib/diagnostics/page-context/match";
+import { allowlistDiagnosticsView } from "@/lib/diagnostics/page-context/view-allowlist";
 import { buildPageContextUserTurn } from "@/lib/diagnostics/page-context/render";
 import { resolveDiagnosticsPageContext } from "@/lib/diagnostics/page-context/resolve";
-import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 import { createDiagnosticsConsentLedger } from "@/lib/diagnostics/tools/consent";
 import { summariseDiagnosticsWithheld } from "@/lib/diagnostics/tools/definitions";
 import type { DiagnosticsConsentRecordRef } from "@/lib/diagnostics/tools/consent";
@@ -336,9 +337,12 @@ export async function POST(request: Request) {
   const freshMatrix = await readFreshAdminPermissionMatrix(actingMemberId);
   if (!freshMatrix.ok) {
     // A read failure is not a permission answer, so it must not be treated as one.
-    // Fail closed and say the product is unavailable rather than answering with an
+    // Fail closed and say so rather than answering with an
     // empty toolset, which would look to the operator like "diagnostics found nothing".
-    return blocked("provider_unavailable");
+    // Its own reason (ALP-947): this is not the provider's fault, and "the assistant
+    // could not be reached" sent the operator to check a key and a provider that were
+    // never asked.
+    return blocked("permissions_unreadable");
   }
   const matrix = freshMatrix.matrix;
   // The stored-credential state is one of exactly three things the readiness
@@ -394,98 +398,9 @@ export async function POST(request: Request) {
   // declares a kind for it, and an ill-formed id is dropped rather than costing the
   // operator their whole page context.
   const selectedRecordId = selectDiagnosticsQuestionRecord(matched, recordId)?.id;
-  // THE VIEW IS FILTERED TO THE MATCHED ROUTE'S OWN ALLOWLISTS HERE (#2816),
-  // by the same degrade-don't-reject reasoning as the record id above: the
-  // selector parser's rejection is TOTAL, so one stray query parameter — a
-  // pagination key, an uppercase enum spelling, an unregistered filter — would
-  // cost the operator their whole page context. The browser sends its live URL
-  // state raw; this keeps what the row explicitly permits and silently drops
-  // the rest. Nothing here is trusted: whatever survives is re-validated by
-  // `parseDiagnosticsPageSelector` against the same allowlists, so this filter
-  // can only ever NARROW what reaches the resolver, never widen it.
-  //
-  // Status/tab spellings are normalised from the pages' own enum casing
-  // (`PAYMENT_PENDING`) to the registry's token vocabulary (`payment-pending`)
-  // before the allowlist test — a mapping, not a loosening: an unknown token
-  // still matches nothing and is dropped.
-  //
-  // The type is written on the CONST, not left to inference, because the selector
-  // below names these five fields one by one rather than spreading them: an inferred
-  // `{}` from the early return would make `allowlistedView.tab` a compile error and
-  // invite the spread back.
-  const allowlistedView: {
-    tab?: string;
-    step?: string;
-    status?: string;
-    errorCode?: string;
-    filters?: Record<string, string>;
-  } = (() => {
-    if (!matched || !view) return {};
-    const token = (value: string | undefined): string | undefined => {
-      const normalised = value?.trim().toLowerCase().replace(/_/g, "-");
-      return normalised && /^[a-z0-9][a-z0-9._-]*$/.test(normalised)
-        ? normalised
-        : undefined;
-    };
-    const pick = (
-      value: string | undefined,
-      allowed: readonly string[],
-    ): string | undefined => {
-      const candidate = token(value);
-      return candidate && allowed.includes(candidate) ? candidate : undefined;
-    };
-    const out: {
-      tab?: string;
-      step?: string;
-      status?: string;
-      errorCode?: string;
-      filters?: Record<string, string>;
-    } = {};
-    const tab = pick(view.tab, matched.route.tabs);
-    if (tab) out.tab = tab;
-    const step = pick(view.step, matched.route.steps);
-    if (step) out.step = step;
-    const status = pick(view.status, matched.route.statuses);
-    if (status) out.status = status;
-    const errorCode = pick(view.errorCode, matched.route.errorCodes);
-    if (errorCode) out.errorCode = errorCode;
-    if (view.filters) {
-      const filters: Record<string, string> = {};
-      let kept = 0;
-      for (const [key, value] of Object.entries(view.filters)) {
-        // The bounds are IMPORTED, never restated (review finding, 13 Aug 2026).
-        // The selector parser's rejection is total, so tightening `maxFilters` or
-        // `filterValueMaxChars` there and not here would silently cost every
-        // question its page context — the exact failure this filter exists to
-        // avoid.
-        if (kept >= DIAGNOSTICS_PAGE_CONTEXT_BOUNDS.maxFilters) break;
-        if (!matched.route.filterKeys.includes(key)) continue;
-        const trimmed = value.trim();
-        // An overlong or control-carrying value is DROPPED, not truncated: a
-        // truncated filter value would tell the model the operator filtered by
-        // something they did not.
-        //
-        // The C1 block (U+0080–U+009F) is in the class below because U+0085 is a
-        // line terminator that JavaScript's `\s` does NOT match, so it survives
-        // the evidence renderer's newline collapse and can fake a new bullet
-        // inside the block. `page-context/parse.ts` refuses the same range; this
-        // filter must never be the looser of the two, or a value kept here would
-        // sink the whole selector there.
-        if (
-          trimmed.length === 0 ||
-          trimmed.length >
-            DIAGNOSTICS_PAGE_CONTEXT_BOUNDS.filterValueMaxChars ||
-          /[\u0000-\u001f\u007f\u0080-\u009f]/.test(trimmed)
-        ) {
-          continue;
-        }
-        filters[key] = trimmed;
-        kept += 1;
-      }
-      if (kept > 0) out.filters = filters;
-    }
-    return out;
-  })();
+  // THE VIEW IS NARROWED TO THE MATCHED ROUTE'S OWN ALLOWLISTS (#2816), degrading
+  // rather than rejecting: see `view-allowlist.ts`. It can only narrow, never widen.
+  const allowlistedView = allowlistDiagnosticsView(matched, view);
   // THE FIVE VIEW FIELDS ARE WRITTEN OUT, never spread (hardening finding, 14 Aug
   // 2026). `...allowlistedView` after `routeKey` was safe only because that object
   // is a fresh literal built four lines up with exactly these five keys: the day an
@@ -549,6 +464,18 @@ export async function POST(request: Request) {
   if (bundle.ok) {
     const excerpts = retrieveExcerpts(bundle.bundle, question);
     if (excerpts.length > 0) sourceBlock = renderSourceEvidenceBlock(excerpts);
+  } else if (bundle.reason !== "missing") {
+    // An unverifiable bundle (malformed, tampered, placeholder commit) is a FAULT,
+    // not the expected "not provisioned" case, and it used to disappear without a
+    // trace: code knowledge was dropped while the provenance still said the answer
+    // was based on the deployed code (ALP-947). The answer's own line now says so
+    // (`codeEvidence` below); this makes it visible to whoever runs the deployment.
+    // Only the reason code, never `detail`, which can carry a parser message.
+    reportAiError({
+      tag: "diagnostics-knowledge-bundle-unusable",
+      message: "The AI Diagnostics knowledge bundle failed verification and was not used",
+      context: { reason: bundle.reason },
+    });
   }
 
   // 12. ANSWER.
@@ -578,9 +505,13 @@ export async function POST(request: Request) {
       matched?.route.recordButton === true,
     ),
     searchJoinedCount: consent.searchJoinedCount,
+    codeEvidence: bundle.ok ? "available" : "unavailable",
   });
 
   if (!result.ok) {
+    // `provider_key_rejected` is reported by the loop itself (`diagnostics-answer-auth`),
+    // so only the unreachable case is reported here; reporting both would raise two
+    // alerts for one rejected key.
     if (result.reason === "provider_unavailable") {
       reportAiError({
         tag: "diagnostics-ask-unavailable",
@@ -592,7 +523,16 @@ export async function POST(request: Request) {
         context: { routeKey: matched?.route.key ?? "unmatched" },
       });
     }
-    return blocked(result.reason, provenance);
+    // THE KEY'S REJECTION IS ONLY NAMED TO SOMEONE WHO CAN REPLACE IT (ALP-947).
+    // Only a Full Admin may save the key (the credentials route), and the stored
+    // credential is support-only detail like gates 8 and 9, so anyone else gets the
+    // same generic "could not be reached" they always did.
+    const reason =
+      result.reason === "provider_key_rejected" &&
+      !isFullAdmin(guard.session.user)
+        ? "provider_unavailable"
+        : result.reason;
+    return blocked(reason, provenance);
   }
 
   const body: DiagnosticsAskResponse = {

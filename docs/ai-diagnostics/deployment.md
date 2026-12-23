@@ -12,6 +12,10 @@ SELECT-only database role (AID-5, #2374), the live question-and-answer product
 end-to-end [architecture](architecture.md) and the [security verification matrix](e2e-matrix.md)
 are AID-8's (#2379) reference documents.
 
+For the volunteer-facing walk-through (the four screens in order, what you should
+see, cost per question) read [Turning on AI Diagnostics](../guides/ai-diagnostics.md).
+This guide is the deployment reference behind it.
+
 Switching Diagnostics on shows the administrator where it sends data and asks
 them to acknowledge it; there is no retention setting. See
 [provider disclosure and retention](#provider-disclosure-and-retention).
@@ -101,12 +105,16 @@ latent misconfiguration that would previously have gone unnoticed.
    can be billed and capped on its own workspace, and a Page help key can never
    silently authorise Diagnostics spend. The card shows to an officer with support
    access; one who is not a Full Admin sees the key's state and no field.
-4. **Set a positive monthly budget** in integer cents, on the same page.
+4. **Set a positive monthly budget** in the **Monthly budget** section of the same
+   page (someone with edit access to Support & System). It cannot come before step
+   2: the budget route (`/api/admin/ai-diagnostics/settings`) answers Not Found while
+   the module is off, as the page does.
 
 Check progress at any time with `GET /api/admin/ai-diagnostics/readiness`
 (support-area admin permission; reachable **while the module is off**, on purpose,
-so setup can be completed before the paid product is switched on). It spends
-nothing and returns no secret value.
+so a read of what is missing never depends on the switch). It is a read, not a way
+to finish setup early: the key and the budget are saved on the setup page, which
+needs the module on. It spends nothing and returns no secret value.
 
 Readiness is **fail-closed**: `ready` is true only when the module is on, the
 dedicated key is stored and decryptable, and the monthly budget is positive. Any
@@ -694,8 +702,8 @@ deliberately distinct:
 
 | Blocker | Meaning | Operator action |
 | --- | --- | --- |
-| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin → Club settings → Modules. | Switch the module on. |
-| `module_flags_unreadable` | The module settings could not be **read**, so whether the module is on is unknown (`moduleEnabled: null`). | Do **not** switch anything on — it may already be on. Investigate the settings read: a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet. |
+| `module_off` | The module settings were read, and AI Diagnostics is switched **off** in Admin → Club settings → Modules. The status page says "AI Diagnostics is switched off for this club." with an **Open Modules** link. | Switch the module on (step 1 of [Turning on AI Diagnostics](../guides/ai-diagnostics.md)). |
+| `module_flags_unreadable` | The module settings could not be **read**, so whether the module is on is unknown (`moduleEnabled: null`). The status page says "The club's settings could not be read just now, so it is not known whether AI Diagnostics is switched on. Try again shortly. Switching it on will not help." | Do **not** switch anything on — it may already be on. Investigate the settings read: a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet. |
 
 No `databaseState` blocks readiness (until ALP-944 every state but `verified` did, so a
 role nobody had provisioned switched the whole product off). Each record lookup is

@@ -37,6 +37,9 @@ const ALLOWED: Record<string, { literals: readonly string[]; why: string }> = {
   "src/lib/diagnostics/page-context/registry.ts": {
     literals: [
       '"/admin/payments"',
+      '"/admin/refund-requests"',
+      '"/admin/subscriptions"',
+      '"/admin/xero"',
       '"/admin/stuck-states"',
       '"/admin/health"',
       '"/admin/bookings"',

@@ -141,7 +141,7 @@ export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON =
   "Xero reported this booking's bank-transfer invoice paid, but the amount the app recorded needs checking: it kept the stored figure, or the cash is not what the booking owes. The booking was not cancelled.";
 
 /**
- * #5561 (`INV-PAY-179`): the same marker's second reason. A credit note counted
+ * #5561 (`INV-PAY-180`): the same marker's second reason. A credit note counted
  * as refunded on the booking's bank transfer stopped counting and left the
  * recorded payment above what the booking accounts for. One kind, because it is
  * one alert ("bank transfer amount needs checking") with one sender; its own

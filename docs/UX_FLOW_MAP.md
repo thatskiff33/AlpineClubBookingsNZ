@@ -364,7 +364,7 @@ Screen: `/admin/finance/refund-requests`.
 
 Shows: Refund requests with booking context and decision controls, paged 25 rows with a total line (INV-OPS-020). A credit approval shows the account the requester chose.
 
-Journey: Open a request, inspect the booking and amounts, then use the permitted decision action.
+Journey: Open a request, inspect the booking and amounts, then use the permitted decision action. Each appeal card has a stethoscope icon that asks AI Diagnostics about its booking.
 
 [Guide](guides/refund-requests.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
@@ -948,11 +948,11 @@ Journey: Filter events, open an entry, and follow the affected record.
 
 Screen: `/admin/system/ai-diagnostics`.
 
-Shows: Access, deployment, "Where your data goes" and, to an officer with support access, the write-only "Anthropic API key" card for Diagnostics' dedicated key (Full Admin to save; others see its state only) and a "Record lookups" row: whether lookups work and when the deploy last set up the read-only database role.
+Shows: Status ("Ready to use" or "Not ready yet", with "What is still needed" as plain sentences), "Where your data goes", the write-only "Anthropic API key" card (Full Admin to save), "Monthly budget", and "Record lookups". Not Found until the module is on.
 
-Journey: Inspect diagnostic access, save the dedicated key and set a budget; the deploy sets up the database role.
+Journey: Tick the module, save the key, set a budget above zero, then ask from the Help button.
 
-[Guide](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
+[Guide: Turning on AI Diagnostics](guides/ai-diagnostics.md) · [Deployment reference](ai-diagnostics/deployment.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
 ### AI Help Assistant — ai-assistant
 
@@ -1168,6 +1168,16 @@ is listed, so it never shows a link the officer could not open; other pages
 stay reachable through Ctrl K.
 
 [Guide](guides/access-roles.md)
+
+### Help bubble: the Diagnostics tab
+
+Screen: the Help bubble on every `/admin` page and on `/finance`.
+
+Shows: a **Diagnostics** tab. A page it knows (a row's stethoscope icon, a member's own page) is answered about; any other page, such as the finance dashboard, shows "AI Diagnostics cannot see this page". While the module is off it says "AI Diagnostics is switched off".
+
+Journey: open Help, choose **Diagnostics**, ask; press a row's stethoscope first to choose the record.
+
+[Guide](guides/ai-diagnostics.md)
 
 ## Feedback Conventions
 

@@ -18,6 +18,8 @@ import {
 } from "@/lib/__tests__/support/failed-write-cases";
 import { DiagnosticsBudgetCard } from "../_components/diagnostics-budget-card";
 
+const refresh = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
   useAdminAreaEditAccess: () => true,
@@ -32,6 +34,8 @@ const settings = {
 };
 
 afterEach(() => {
+  // ALP-947: only a saved budget re-reads the page's Status block, never a refused one.
+  expect(refresh).not.toHaveBeenCalled();
   cleanup();
   vi.unstubAllGlobals();
 });

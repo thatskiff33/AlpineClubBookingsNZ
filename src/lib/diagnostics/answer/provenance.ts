@@ -38,10 +38,11 @@ import type { DiagnosticsEvidenceState } from "../case/states";
 import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
-  DIAGNOSTICS_RECORD_BUTTON_LABEL,
+  DIAGNOSTICS_RECORD_CONTROL_PHRASE,
 } from "../consent-copy";
 import {
   DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE,
+  DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE,
   type DiagnosticsWithheldSummary,
 } from "../tools/definitions";
 import { diagnosticsToolRequiresProviderCheck } from "../tools/registry";
@@ -124,18 +125,25 @@ function agoPhrase(observedAt: string, now: Date): string {
 export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
   /** A record outside the question was refused, on a page whose rows have record buttons. */
-  recordNotIncluded: `a record that is not part of this question was not read — choose it with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  recordNotIncluded: `a record that is not part of this question was not read — choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   /** The same refusal, asked from a page with no record button to send the operator to. */
-  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
+  recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
   /** No record on the question: the page has record buttons, and search could be ticked. */
-  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
+  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
   /** No record on the question, and this caller has no search to tick. */
-  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with its “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
   /** No record on the question, asked from a page with no record button. */
-  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
   /** No record, no record button on this page, and this caller has no search to tick. */
-  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has an “${DIAGNOSTICS_RECORD_BUTTON_LABEL}” button`,
+  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
+  /**
+   * The deployed code could not be consulted (ALP-947): no knowledge bundle, or one that
+   * failed verification and is therefore not used. Without this the line said an answer
+   * was "based on the deployed code" when none of it had been read.
+   */
+  codeUnavailable:
+    "the deployed code could not be consulted, so nothing in this answer comes from it",
 } as const;
 
 /** "1 record found by search joined this question", pluralised. */
@@ -157,6 +165,11 @@ export interface BuildDiagnosticsProvenanceInput {
   withheld?: DiagnosticsWithheldSummary;
   /** How many records an exact search added to this question's ledger (ALP-945). */
   searchJoinedCount?: number;
+  /**
+   * Whether the deployed-code knowledge bundle was loaded and verified for this question
+   * (ALP-947). Defaults to "available" so a caller with no bundle state keeps its line.
+   */
+  codeEvidence?: "available" | "unavailable";
   /** Injected so the phrasing is deterministic under test. */
   now?: Date;
 }
@@ -205,7 +218,9 @@ export function buildDiagnosticsProvenance(
   // an area, before the model could ask for one. `noRecordChosen` deliberately is NOT:
   // asking a general question with no record is the ordinary case, the line says so in
   // words, and a warning mark on every such answer would teach operators to ignore it.
+  const codeUnavailable = input.codeEvidence === "unavailable";
   const hasCaveat =
+    codeUnavailable ||
     input.summary.hasWithheldEvidence ||
     withheld?.noDataAccess === true ||
     hasPartialEvidence ||
@@ -230,8 +245,13 @@ export function buildDiagnosticsProvenance(
         ? opensWithNoDataAccess
           ? // The registry's own sentence, verbatim and whole. Its full stop is dropped
             // because the line adds its own.
-            DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE.replace(/\.$/, "")
-          : "No live data was read — this answer is based on the deployed code and the page you are on"
+            (codeUnavailable
+              ? DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE_WITHOUT_CODE
+              : DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE
+            ).replace(/\.$/, "")
+          : codeUnavailable
+            ? "No live data was read — this answer is based only on the page you are on"
+            : "No live data was read — this answer is based on the deployed code and the page you are on"
         : "No live data could be read for this answer",
     );
   } else {
@@ -297,6 +317,9 @@ export function buildDiagnosticsProvenance(
   // exactly-searched record to read, so the operator is told that it did.
   if (searchJoinedCount > 0) {
     caveats.push(diagnosticsSearchJoinedCaveat(searchJoinedCount));
+  }
+  if (codeUnavailable) {
+    caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
   }
   if (hasPartialEvidence) {
     caveats.push("part of a longer result was left out");

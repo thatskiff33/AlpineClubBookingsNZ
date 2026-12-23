@@ -88,7 +88,7 @@ vi.mock("@/lib/xero-error-alert", () => ({
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: logger }));
 
-// #5561 (`INV-PAY-179`): what a bank transfer's lowered total leaves above its booking, pinned on its own in
+// #5561 (`INV-PAY-180`): what a bank transfer's lowered total leaves above its booking, pinned on its own in
 // `uncounted-note-excess.test.ts`; which writes ask for it is the module's own answer, pinned below.
 const excess = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock("@/lib/xero-inbound/uncounted-note-excess", async (importOriginal) => ({ ...((await importOriginal()) as object), recordUncountedNoteExcess: excess.record }));

@@ -17,7 +17,7 @@ Delivered by AID-7 (#2378). ADR-008 governs how an answer is rendered
 
 | surface | owns | why |
 |---|---|---|
-| `/admin/ai-diagnostics` | setup and status — readiness, the monthly budget | it is where you go when it is *not working* |
+| `/admin/system/ai-diagnostics` (**Admin → Help & system → AI Diagnostics**) | setup and status — readiness, the key, the monthly budget | it is where you go when it is *not working* |
 | the **Help** bubble, on any admin screen | the conversation — asking, consent, evidence, provenance | it is where you are when you have a *question* |
 
 That split is owner decision D8, and it is load-bearing rather than cosmetic: the
@@ -26,6 +26,16 @@ reviewed in ONE place instead of two that drift. It is also why the bubble shows
 readiness detail of its own — a second readiness surface is exactly the drift D8 rules
 out, so a deployment that is not ready says so through the server's own refusal copy,
 which points at the page.
+
+## Setting it up, in order
+
+The volunteer-facing walk-through is [Turning on AI Diagnostics](../guides/ai-diagnostics.md):
+the Modules tick (and the "I understand…" tick), then the setup page's status, the
+Anthropic API key card and the Monthly budget, each with what you should see, plus
+troubleshooting keyed to the on-screen wording. The order is fixed by the screens: the
+setup page is Not Found while the module is off, so the module goes first. The
+wording quoted in that guide is the code's own, and
+`src/lib/__tests__/ai-diagnostics-guide-wording.test.ts` fails when the two drift.
 
 ## Switching it on: where your data goes
 
@@ -36,16 +46,17 @@ Anthropic on the club's own account. Ticking the module adds a second tick — "
 understand…" — and Save stays disabled, with a one-line hint, until it is ticked.
 Unticking the module clears it. The tick appears only for a save that switches
 Diagnostics on: switching it off, or saving other modules while it is already on,
-asks for nothing. `/admin/ai-diagnostics` repeats the statement, without the tick,
+asks for nothing. The AI Diagnostics page repeats the statement, without the tick,
 under "Where your data goes". See the
 [deployment guide](deployment.md#provider-disclosure-and-retention).
 
 ## The route in, from a standing start
 
-1. An admin opens any admin screen. If their role and the module both allow it, the
-   Help bubble carries a third tab, **Diagnostics**, beside Ask and Page guide.
-2. On the **bookings**, **booking requests**, **waitlist** and **payments** lists,
-   each row carries a stethoscope. Pressing it makes that row the subject and opens
+1. An admin opens any admin screen, or the finance area (`/finance`). If their role
+   and the module both allow it, the Help bubble carries a third tab,
+   **Diagnostics**, beside Ask and Page guide.
+2. On the **bookings**, **booking requests**, **waitlist**, **payments** and
+   **refunds and credits** lists, each row carries a stethoscope. Pressing it makes that row the subject and opens
    the bubble on
    Diagnostics. On `/admin/members/[id]` the address already names the record, so no
    control is needed.
@@ -192,10 +203,11 @@ the control's own label:
 | what happened | the line says |
 |---|---|
 | names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
-| a record outside the question was refused | choose it with its "Ask diagnostics about" button; on a page with no such button, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
+| a record outside the question was refused | choose it with the small stethoscope icon (its "Ask diagnostics about" button); on a page with no such icon, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
 | a search was refused | tick "Let the assistant search for people and records" |
-| no record was chosen, so per-record tools were not offered | choose one with its button, or tick search — whichever of the two applies on that page and for that operator |
+| no record was chosen, so per-record tools were not offered | choose one with the small stethoscope icon, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
+| the deployed code could not be consulted (no knowledge bundle, or one that failed verification) | "the deployed code could not be consulted, so nothing in this answer comes from it". The headline stops saying the answer is based on the deployed code, and a bundle that failed verification (as opposed to never having been provisioned) is also reported to operators by reason code |
 | records joined through search | "N records found by search joined this question" |
 
 The no-record sentence and the joined count are information, not a failure: neither
@@ -209,11 +221,11 @@ says where the state is produced and what the operator is told to do next.
 | # | state | where it comes from | what the operator gets |
 |---|---|---|---|
 | 1 | module disabled | route gate 3 + the bubble's own module-off panel | "AI Diagnostics is switched off", link to the Modules page. The route's 404 is byte-identical to the feature gate's |
-| 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — a Full Admin adds the key on the AI Diagnostics page's Anthropic API key card. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
-| 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed |
+| 2 | configuration incomplete | route gate 9 (dedicated credential) | `not_configured` for a caller with `support:view` — a Full Admin adds the key on the AI Diagnostics page's Anthropic API key card, and the refusal carries a link straight to that card. The status page's matching item shows its "Go to the API key" link to every reader on purpose: the card shows the key's state and says a Full Admin is needed, so a reader who can't save a key still sees why. Only the budget item's link is hidden from readers without edit access, because the budget form is the control they would land on. Anyone else gets the coarse `not_ready`, because the stored-credential state is itself support-only detail |
+| 3 | coarse readiness blocked | route gate 8 | `not_ready` — open the page to see what is needed; asks for a Full Admin to finish the setup (the key is theirs alone to save), with a link to the page |
 | 4 | detailed readiness permission denied | `readinessForAdmin` | the coarse tier plus "who can resolve this" — never a blocker list with fields blanked |
 | 5 | missing / under-provisioned database evidence | evidence state `record_lookups_unavailable` | the one sentence for why record lookups are unavailable, and that the next deploy repairs the read-only database role. The question is still answered from everything else |
-| 6 | budget exhausted / reservation refused | `reserveDiagnosticsBudget` | `budget_exhausted`, and the input disables for the rest of the session |
+| 6 | budget exhausted / reservation refused | `reserveDiagnosticsBudget` | `budget_exhausted`, with a link to the budget section of the AI Diagnostics page, and the input disables for the rest of the session |
 | 7 | rate limit | route gate 2, before the body is read | wait a minute or two. The per-admin limiter's 429 gets the client's own copy of that sentence (a 429 carries no diagnostics body); the global backstop's `rate_limited` is server copy. Never "check your connection" |
 | 8 | tool-loop limit | the loop's round ceiling | `round_limit_reached` — ask about one booking, member or payment at a time |
 | 9 | circuit breaker | route gate 6 (metering) | `metering_unavailable` — it cannot record what it spends, so it will not spend |
@@ -228,6 +240,9 @@ says where the state is produced and what the operator is told to do next.
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |
 | 18 | transport failure | the client, when no response arrives at all | "check your connection" — the one state where that sentence is true |
 | 19 | stored provider evidence (#2815) | the answer loop folds `provider_check_required` onto an otherwise-clean read from a tool carrying the stored-provider disclosure (the finance pack, plus the two membership tools whose subscription fields mirror a Xero invoice); the collapsed caveat itself keys on the TOOL, so truncated and empty reads carry it too | `hasProviderCheckRequired` on the collapsed line: "provider state here is what the platform last recorded, not a live answer — confirm against Stripe or Xero's own console before acting on it". The evidence still counts as READ — the state qualifies its liveness, not its retrieval |
+| 20 | the provider rejected the stored API key | the answer loop, on the provider's auth error (reported once, as `diagnostics-answer-auth`) | a **Full Admin** gets `provider_key_rejected` — "Anthropic rejected the API key saved for Diagnostics… it may be wrong, or it may have been revoked" — with a link straight to the key card, where they save a working one. **Everyone else** gets the generic `provider_unavailable`: the route narrows the reason, because the key is a deployment credential and only a Full Admin can replace it, so naming its state to anyone else tells them something they cannot act on. Holding `support:edit` is not enough |
+| 21 | the asker's admin permissions could not be read | route gate 7, `readFreshAdminPermissionMatrix` failing | `permissions_unreadable` — "try again shortly; nothing was sent to the assistant and nothing was spent". Its own reason because it is not the provider's fault: it used to be reported as `provider_unavailable` ("the assistant could not be reached"), which sent operators to check a provider and a key that were never asked |
+| 22 | the page gives no context | the panel, when the matcher finds no registered row for the pathname (the finance dashboard, any page the registry does not list) | a note, "AI Diagnostics cannot see this page", saying it does not know what the page is showing and to ask from a page it covers. It is a note and not a refusal: the box still takes a question. It reads the same matcher the ask route runs, so it cannot disagree with the evidence |
 
 Two properties hold across the whole table:
 
@@ -272,6 +287,9 @@ What an operator needs to know about it:
   question is about the screen in front of them. This is deliberate: the server works
   out what KIND of record you mean from the page you are on, so a booking carried onto
   the payments list could only ever ask about a payment that does not exist.
+- A refund appeal on Refunds & Credits carries one too (ALP-947); it chooses the
+  appeal's **booking**. Subscriptions and Xero Sync are registered but take no record,
+  so they have no stethoscope ([why](page-context.md#the-route-registry)).
 - The approvals queue (a tab of `/admin/booking-requests`) carries the stethoscope
   too — #2812 closed what used to be a documented gap here, retargeting its dead
   registry row (which named a redirect-only address) at the real page.

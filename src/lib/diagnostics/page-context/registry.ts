@@ -305,6 +305,51 @@ const ROUTES: readonly DiagnosticsPageContextRoute[] = [
     ],
   }),
   route({
+    // ALP-947: the Refunds & Credits queue, where an officer asks "why can't I
+    // refund this?". Each appeal names ONE booking, so the row takes a booking and
+    // the appeal's stethoscope chooses it. NO status or filter vocabulary: the page's
+    // own `?status=` values are REVIEW filters (`PENDING`/`APPROVED`/`REJECTED`/`ALL`),
+    // not booking statuses, and the booking-status census forces any non-empty list on
+    // a booking row to equal the whole BookingStatus enum — the same reason the
+    // booking-requests row above carries none. Empty means refused, the fail-closed
+    // default.
+    key: "admin.refund-requests",
+    pathname: "/admin/refund-requests",
+    label: "Refunds and credits",
+    requiredAreas: ["finance"],
+    recordKind: "booking",
+    recordButton: true,
+    errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
+  }),
+  route({
+    // ALP-947: the Subscriptions page, registered so Diagnostics knows which screen
+    // the officer is on. NO RECORD, deliberately: a row here is a member's season
+    // subscription, and the member is the one record kind with no stethoscope on a
+    // list (see `DIAGNOSTICS_MEMBER_NO_BUTTON_HINT`) — a member is chosen from their
+    // own page. A subscription is not a booking, payment or member, and a new record
+    // kind needs its own restricted projection, so this row stays page-only until one
+    // is decided.
+    key: "admin.subscriptions",
+    pathname: "/admin/subscriptions",
+    label: "Subscriptions",
+    requiredAreas: ["finance"],
+    recordKind: null,
+    errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
+  }),
+  route({
+    // ALP-947: the Xero Sync page, whose Operations list is where a stuck sync is
+    // chased. NO RECORD, deliberately: an operation row points at a local record of
+    // any model (booking, payment, member, credit…), and the SERVER picks the record
+    // KIND from the route, so one row cannot honestly name one kind for a list that
+    // mixes them. Page-only until a decision says how an operation's subject is read.
+    key: "admin.xero",
+    pathname: "/admin/xero",
+    label: "Xero Sync",
+    requiredAreas: ["finance"],
+    recordKind: null,
+    errorCodes: DIAGNOSTICS_PAGE_ERROR_CODES,
+  }),
+  route({
     key: "admin.stuck-states",
     pathname: "/admin/stuck-states",
     label: "Stuck states dashboard",
