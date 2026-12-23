@@ -310,6 +310,17 @@ member is told the club will arrange their refund.
    reopened for the money still free" below), the alert names it as not
    reopened, with that reason. Where only part is promised, reopening it here
    puts it back for the smaller amount.
+4. **Marking it paid back is refused while another card refund owes the same
+   money** (ALP-1061). If a card refund on the same payment has not finished,
+   the app keeps that refund's money for it, and refuses to record more than
+   is left. Waiting for that refund does not help: when it goes through, the
+   money it takes is no longer there either. The refusal says what to do. A
+   task you can dismiss as **Raised in error**: dismiss it so if that card
+   refund already pays the member this money; if not, check both with the
+   treasurer. A booking change's refund once its booking is cancelled, or a
+   group organiser's repayment, cannot be dismissed or changed here: take it
+   to the treasurer to correct the booking's figures. An edit review paid by
+   hand: lower the amount to what is left and complete it again.
 
 **The same task for a booking change (#3827).** When a member or an officer
 changes a booking that was paid by internet banking or in cash, and the change

@@ -332,7 +332,7 @@ vi.mock("@/lib/member-credit", () => {
 
 import { resolveManualRefundTask, TASK_CHANGED_WHILE_CLOSING_MESSAGE } from "@/lib/manual-refund-task-resolution";
 import { chooseEditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
-import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
+import { HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES, SUPERSEDED_HOLD_BACK_REFUSAL_MESSAGE } from "@/lib/manual-refund-task-settlement-refusal";
 import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { CARD_SHORTFALL_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE } from "@/lib/cancel-card-refund-shortfall-settle";
 import { closeKeptCaptureReturn, postHandBackCloseOut, postHandBackPayment, postRefundObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
@@ -728,7 +728,7 @@ describe("resolveManualRefundTask", () => {
 
   // ALP-1061 (`INV-PAY-129`, `INV-PAY-150`): a cancellation's own hand-back is completed under lock(1), so its allocation
   // leaves alone the cash open card refund rows owe, as the cancel that sized it did; not only a card shortfall part.
-  // MUTATION: pass `Boolean(settlementRoute.cardShortfall)` alone as the flag and this reads `false`.
+  // MUTATION: pass `Boolean(settlementRoute.cardShortfall)` in place of `holdsGlobalLock` as the flag and this reads `false`.
   it("ALP-1061: a cancellation's own hand-back marked paid back allocates past the cash open card refund rows owe", async () => {
     const held = new Map([["txn-card", 5_000]]);
     vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: held, owedHeldCents: 5_000 });
@@ -740,14 +740,37 @@ describe("resolveManualRefundTask", () => {
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(expect.objectContaining({ paymentId: "payment-1", amountCents: 9000, heldBackByTransaction: held }));
   });
 
-  // MUTATION: drop the local-allocation arm of `settlementWriteRefusal` and this is told the amount was never captured (400).
-  it("ALP-1061: refused for want of the cash an open card refund row owes, it names that refund, never an amount never captured", async () => {
-    vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-card", 5_000]]), owedHeldCents: 5_000 });
-    mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+  // MUTATION: drop the local-allocation arm of `settlementWriteRefusal` and these are told the amount was never captured
+  // (400). Review F2, F3: each names the way out its own task has, never a wait (`dismissOffersRaisedInError`).
+  describe("ALP-1061: refused for want of the cash an open card refund row owes, it names that refund and the task's way out", () => {
+    const owedRefusal = async () => {
+      vi.mocked(readHandBackAllocationHeldBack).mockResolvedValueOnce({ superseded: { byTransaction: new Map(), totalCents: 0 }, byTransaction: new Map([["txn-card", 5_000]]), owedHeldCents: 5_000 });
+      mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new Error("Refund amount exceeds captured payments"));
+    };
+    const complete = (confirmedAmountCents: number | null = null, note: string | null = null) => resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note, actingMemberId: "admin-1", confirmedAmountCents, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST);
 
-    await expect(resolveManualRefundTask({ taskId: "task-1", resolution: "completed", note: null, actingMemberId: "admin-1", confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null }, CLUB_FORMAT_TEST))
-      .rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGE });
-    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+    // MUTATION: name "treasurer" for every hand-back in the completion and this one is never told to dismiss it.
+    it("a cancellation's own hand-back: dismiss it as raised in error if that card refund already pays it", async () => {
+      await owedRefusal();
+      await expect(complete()).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["dismiss-as-raised-in-error"] });
+      expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+    });
+
+    // Its amount is fixed and its Dismiss refused once the booking is cancelled (`INV-PAY-117`), so the treasurer.
+    // MUTATION: drop the booking's cancelled status from the `dismissOffersRaisedInError` call and this is told to dismiss.
+    it("an edit's refund on a cancelled booking: the treasurer, never a Dismiss that is refused", async () => {
+      mocks.manualRefundTaskFindUnique.mockResolvedValue({ ...(await mocks.manualRefundTaskFindUnique()), amountCents: 5000, raisedAmountCents: 5000, occurrenceKey: "edit-refund-hand-back:mod-1" });
+      await owedRefusal();
+      await expect(complete()).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES.treasurer });
+    });
+
+    // An edit review prices its own amount, so it is told to lower it, as its account credit is.
+    // MUTATION: drop the `isEditReview` arm and an edit review is told to dismiss itself as raised in error.
+    it("an edit review settled by hand: lower the amount and complete it again", async () => {
+      mocks.manualRefundTaskFindUnique.mockResolvedValue(editReviewTask());
+      await owedRefusal();
+      await expect(complete(9000, "Priced from the June invoice: two nights at $45.")).rejects.toMatchObject({ status: 409, message: HAND_BACK_OWED_TO_ANOTHER_CARD_REFUND_MESSAGES["lower-the-amount"] });
+    });
   });
 
   it("rolls the hand-back back when the hold-back leaves too little to allocate (#4872)", async () => {
