@@ -95,7 +95,7 @@ describe("site style wizard", () => {
   }
 
   it("focuses a failed save, and focuses it again when it repeats", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.")));
+    vi.stubGlobal("fetch", vi.fn(async () => failing("Theme not stored.", 422)));
     renderWizard();
     const alert = document.getElementById("site-style-action-error");
 

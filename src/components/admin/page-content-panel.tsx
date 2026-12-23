@@ -86,6 +86,10 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { useClubTime } from "@/components/club-time-provider";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusedWriteFromBody } from "@/hooks/refused-write";
+import { PAGES_VIEW_FORBIDDEN_REASON, pageWriteError } from "@/components/admin/page-content-refusals";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 
 function stripHtml(html: string): string {
@@ -746,7 +750,9 @@ export const WysiwygEditor = forwardRef<
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(body?.error ?? "Failed to upload image");
+        throw new ApiRefusalError(
+          refusedWriteFromBody(response.status, body, "Failed to upload image").message,
+        );
       }
 
       const uploaded = body.image as MediaImageSummary;
@@ -754,9 +760,7 @@ export const WysiwygEditor = forwardRef<
       setSelectedImagePath(uploaded.url);
       toast.success(`Uploaded ${uploaded.filename}`);
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to upload image",
-      );
+      toast.error(refusalMessageOr(error, "Failed to upload image"));
     } finally {
       setUploading(false);
     }
@@ -785,7 +789,9 @@ export const WysiwygEditor = forwardRef<
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(body?.error ?? "Failed to delete image");
+        throw new ApiRefusalError(
+          refusedWriteFromBody(response.status, body, "Failed to delete image").message,
+        );
       }
 
       setUploadedImages((current) =>
@@ -806,9 +812,7 @@ export const WysiwygEditor = forwardRef<
         toast.success(`Deleted ${image.filename}`);
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to delete image",
-      );
+      toast.error(refusalMessageOr(error, "Failed to delete image"));
     }
   }
 
@@ -1520,7 +1524,7 @@ export function PageContentPanel() {
   const [pages, setPages] = useState<EditablePageRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [helpDialogOpen, setHelpDialogOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1594,15 +1598,16 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(body?.error ?? "Failed to load editable pages");
+        throw loadRefusalFromBody(
+          response.status,
+          body,
+          "Failed to load editable pages",
+          PAGES_VIEW_FORBIDDEN_REASON,
+        );
       }
       setPages(body.pages ?? []);
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to load editable pages",
-      );
+      toast.error(refusalMessageOr(error, "Failed to load editable pages"));
     } finally {
       setLoading(false);
     }
@@ -1614,7 +1619,7 @@ export function PageContentPanel() {
 
   async function togglePublished(page: EditablePageRecord) {
     const nextPublished = !page.published;
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "PATCH",
@@ -1624,12 +1629,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        // The page-content routes' custom forbiddenResponse replies 401
-        // ("Unauthorized") on permission denial, so treat 401 as forbidden
-        // too — only authenticated admins can reach this panel.
-        if (response.status === 403 || response.status === 401)
-          setForbidden(true);
-        throw new Error(body?.error ?? "Failed to update page visibility");
+        throw pageWriteError(response, body, "Failed to update page visibility", setForbidden);
       }
       setPages((current) =>
         current.map((item) =>
@@ -1644,11 +1644,7 @@ export function PageContentPanel() {
           : `Hidden ${page.title} from the public site`,
       );
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Failed to update page visibility",
-      );
+      toast.error(refusalMessageOr(error, "Failed to update page visibility"));
     }
   }
 
@@ -1809,7 +1805,7 @@ export function PageContentPanel() {
         return;
       }
 
-      setForbidden(false);
+      setForbidden(null);
       const response = await fetch("/api/admin/page-content", {
         method: "DELETE",
         credentials: "same-origin",
@@ -1818,12 +1814,7 @@ export function PageContentPanel() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        // The page-content routes' custom forbiddenResponse replies 401
-        // ("Unauthorized") on permission denial, so treat 401 as forbidden
-        // too — only authenticated admins can reach this panel.
-        if (response.status === 403 || response.status === 401)
-          setForbidden(true);
-        throw new Error(body?.error ?? "Failed to delete page");
+        throw pageWriteError(response, body, "Failed to delete page", setForbidden);
       }
 
       setPages((current) => current.filter((item) => item.id !== page.id));
@@ -1890,9 +1881,7 @@ export function PageContentPanel() {
       // every delete, not only on the ones that moved the Book Now target.
       emitPublicContentSettingsChanged();
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to delete page",
-      );
+      toast.error(refusalMessageOr(error, "Failed to delete page"));
     } finally {
       deleteInFlightRef.current = null;
     }
@@ -1921,7 +1910,7 @@ export function PageContentPanel() {
     setDraftHeaderText(currentHeaderText);
 
     setSaving(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "PUT",
@@ -1941,12 +1930,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        // The page-content routes' custom forbiddenResponse replies 401
-        // ("Unauthorized") on permission denial, so treat 401 as forbidden
-        // too — only authenticated admins can reach this panel.
-        if (response.status === 403 || response.status === 401)
-          setForbidden(true);
-        throw new Error(body?.error ?? "Failed to save page content");
+        throw pageWriteError(response, body, "Failed to save page content", setForbidden);
       }
 
       setPages((current) =>
@@ -1980,9 +1964,7 @@ export function PageContentPanel() {
       );
       setDialogOpen(false);
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to save page content",
-      );
+      toast.error(refusalMessageOr(error, "Failed to save page content"));
     } finally {
       setSaving(false);
     }
@@ -1998,7 +1980,7 @@ export function PageContentPanel() {
     }
 
     setCreating(true);
-    setForbidden(false);
+    setForbidden(null);
     try {
       const response = await fetch("/api/admin/page-content", {
         method: "POST",
@@ -2016,12 +1998,7 @@ export function PageContentPanel() {
 
       const body = await response.json().catch(() => null);
       if (!response.ok) {
-        // The page-content routes' custom forbiddenResponse replies 401
-        // ("Unauthorized") on permission denial, so treat 401 as forbidden
-        // too — only authenticated admins can reach this panel.
-        if (response.status === 403 || response.status === 401)
-          setForbidden(true);
-        throw new Error(body?.error ?? "Failed to create page");
+        throw pageWriteError(response, body, "Failed to create page", setForbidden);
       }
 
       const createdPage = body.page as EditablePageRecord;
@@ -2042,9 +2019,7 @@ export function PageContentPanel() {
       toast.success(`Created ${createdPage.title}`);
       openEditor(createdPage);
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Failed to create page",
-      );
+      toast.error(refusalMessageOr(error, "Failed to create page"));
     } finally {
       setCreating(false);
     }
@@ -2091,7 +2066,7 @@ export function PageContentPanel() {
           because the Delete control it serves is rendered on the page cards
           below and there are none until the list arrives. */}
       {confirmDialog}
-      {forbidden ? <AdminForbiddenSaveNotice className="mb-4" /> : null}
+      {forbidden ? <AdminForbiddenSaveNotice className="mb-4">{forbidden}</AdminForbiddenSaveNotice> : null}
       <div className="mb-4 flex items-center justify-end gap-2">
         <Button
           type="button"

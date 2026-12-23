@@ -61,7 +61,8 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromBody } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { refusalError, refusedWriteFromBody } from "@/hooks/refused-write";
 
 // Type-only reference to the lazy-loaded zod schema. `typeof import(...)` in a
 // type position emits no runtime import, so naming the schema's type here never
@@ -84,6 +85,7 @@ type SiteStyleWizardProps = {
  * stay out of this client bundle; the server enforces the real cap regardless.
  */
 const MAX_LOGO_UPLOAD_BYTES = 2 * 1024 * 1024;
+const SAVE_FALLBACK = "Failed to save site style";
 
 const steps = [
   { id: "colours", label: "Colours", icon: Palette },
@@ -198,7 +200,7 @@ function seedAdjustments(values: ClubThemeValues): SeedAdjustment[] {
 export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
   const router = useRouter();
   const canEdit = useAdminAreaEditAccess("content");
-  const [forbidden, setForbidden] = useState(false);
+  const [forbidden, setForbidden] = useState<string | null>(null);
   const [values, setValues] = useState<ClubThemeValues>({
     brandGold: initialTheme.brandGold,
     brandDeep: initialTheme.brandDeep,
@@ -351,7 +353,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
     setSaving(true);
     failure.clear();
     setSavedMessage("");
-    setForbidden(false);
+    setForbidden(null);
 
     try {
       const response = await fetch("/api/admin/site-style", {
@@ -364,10 +366,8 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok || !body?.theme) {
-        if (response.status === 403) setForbidden(true);
-        throw new Error(
-          apiErrorMessageFromBody(body, "Failed to save site style"),
-        );
+        const refused = refusedWriteFromBody(response.status, body, SAVE_FALLBACK);
+        throw refusalError(refused, setForbidden);
       }
 
       const theme = body.theme as SiteStyleThemeResponse;
@@ -393,11 +393,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       router.refresh();
       return true;
     } catch (saveError) {
-      failure.fail(
-        saveError instanceof Error
-          ? saveError.message
-          : "Failed to save site style",
-      );
+      failure.fail(refusalMessageOr(saveError, SAVE_FALLBACK));
       return false;
     } finally {
       setSaving(false);
@@ -464,7 +460,9 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
       }
 
       if (!response.ok) {
-        failure.fail(apiErrorMessageFromBody(payload, "Logo could not be uploaded."));
+        failure.fail(
+          refusedWriteFromBody(response.status, payload, "Logo could not be uploaded.").message,
+        );
         return;
       }
 
@@ -541,7 +539,7 @@ export function SiteStyleWizard({ initialTheme }: SiteStyleWizardProps) {
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
-          {forbidden ? <AdminForbiddenSaveNotice /> : null}
+          {forbidden ? <AdminForbiddenSaveNotice>{forbidden}</AdminForbiddenSaveNotice> : null}
           <div className="grid gap-2 sm:grid-cols-5">
             {steps.map((item) => {
               const Icon = item.icon;

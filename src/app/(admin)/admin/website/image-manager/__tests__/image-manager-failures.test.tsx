@@ -12,7 +12,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { itShowsEveryRefusal } from "@/lib/__tests__/support/failed-write-cases";
+import { itShowsEveryRefusal, itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 
 vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
@@ -121,6 +121,13 @@ describe("image manager refusals", () => {
       },
     });
 
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ upload: answer });
+        await uploadAnImage();
+      },
+    });
+
     it("reloads the gallery on success", async () => {
       const fetchMock = installFetch({});
       await uploadAnImage();
@@ -133,6 +140,13 @@ describe("image manager refusals", () => {
   describe("deleting a folder", () => {
     itShowsEveryRefusal({
       fallback: "Failed to delete directory",
+      submit: async (answer) => {
+        installFetch({ deleteFolder: answer });
+        await deleteTheFolder();
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ deleteFolder: answer });
         await deleteTheFolder();
@@ -164,6 +178,13 @@ describe("image manager refusals", () => {
       },
     });
 
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ createFolder: answer });
+        await createAFolder();
+      },
+    });
+
     it("raises the forbidden-save notice for a 403", async () => {
       installFetch({ createFolder: () => Response.json({ error: "Forbidden" }, { status: 403 }) });
       await createAFolder();
@@ -189,6 +210,13 @@ describe("image manager refusals", () => {
       },
     });
 
+    itWordsA403Save({
+      submit: async (answer) => {
+        installFetch({ renameFolder: answer });
+        await renameTheFolder();
+      },
+    });
+
     it("reloads the folders on success", async () => {
       const fetchMock = installFetch({});
       await renameTheFolder();
@@ -201,6 +229,13 @@ describe("image manager refusals", () => {
   describe("deleting an image", () => {
     itShowsEveryRefusal({
       fallback: "Failed to delete image",
+      submit: async (answer) => {
+        installFetch({ deleteImage: answer });
+        await deleteTheImage();
+      },
+    });
+
+    itWordsA403Save({
       submit: async (answer) => {
         installFetch({ deleteImage: answer });
         await deleteTheImage();
