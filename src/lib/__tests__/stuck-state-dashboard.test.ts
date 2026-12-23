@@ -661,8 +661,11 @@ describe("getStuckStateDashboard", () => {
         // groups; the stale-settlement tile queries PENDING/FAILED ones.
         if (args?.where?.status === "SUCCEEDED") {
           return [
-            { refundPlan: { "child-1": 4500 } },
-            { refundPlan: null }, // no plan -> refund executed or never due
+            { status: "SUCCEEDED", stripePaymentIntentId: "pi_card", refundPlan: { "child-1": 4500 } },
+            { status: "SUCCEEDED", stripePaymentIntentId: "pi_card", refundPlan: { perChildRefunds: { "child-2": 900 } } },
+            { status: "SUCCEEDED", stripePaymentIntentId: null, refundPlan: { "child-3": 4500 } }, // bank: no card refund to make (#5993)
+            { status: "SUCCEEDED", stripePaymentIntentId: null, refundPlan: {} }, // bank child with extra invoices (#5993)
+            { status: "SUCCEEDED", stripePaymentIntentId: "pi_card", refundPlan: null }, // no plan -> refund executed or never due
           ];
         }
         return [];
@@ -697,7 +700,7 @@ describe("getStuckStateDashboard", () => {
           status: "SUCCEEDED",
           groupBooking: { status: "CANCELLED" },
         },
-        select: { refundPlan: true },
+        select: { refundPlan: true, status: true, stripePaymentIntentId: true },
       }),
     );
     expect(
@@ -707,7 +710,7 @@ describe("getStuckStateDashboard", () => {
     ).toMatchObject({
       severity: "critical",
       owner: "Finance",
-      count: 1,
+      count: 2,
     });
   });
 
@@ -1232,8 +1235,9 @@ describe("named rows behind the stuck-state signals (#4959)", () => {
     const settlementFindMany = vi.fn(async (args: { where: { status?: unknown } }) =>
       args.where.status === "SUCCEEDED"
         ? [
-            { id: "settlement-planned", amountCents: 90_000, refundPlan: { child: 4_500 }, groupBooking: { organiserBooking: owned("organiser-planned") } },
-            { id: "settlement-done", amountCents: 10_000, refundPlan: null, groupBooking: { organiserBooking: owned("organiser-done") } },
+            { id: "settlement-planned", amountCents: 90_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_card", refundPlan: { child: 4_500 }, groupBooking: { organiserBooking: owned("organiser-planned") } },
+            { id: "settlement-bank", amountCents: 20_000, status: "SUCCEEDED", stripePaymentIntentId: null, refundPlan: { child: 4_500 }, groupBooking: { organiserBooking: owned("organiser-bank") } },
+            { id: "settlement-done", amountCents: 10_000, status: "SUCCEEDED", stripePaymentIntentId: "pi_card", refundPlan: null, groupBooking: { organiserBooking: owned("organiser-done") } },
           ]
         : [
             {

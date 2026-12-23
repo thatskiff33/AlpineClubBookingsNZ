@@ -122,6 +122,25 @@ export function mirrorPlanRefundUnmade(settlement: { status: string; refundPlan:
 }
 
 /**
+ * #5993: does a SUCCEEDED settlement under a cancelled group still have a CARD
+ * refund to make? The one rule the stuck-state "unexecuted settlement refund"
+ * tile and its rows read (`INV-SSOT`). A bank settlement (no card intent)
+ * stores its plan only to mirror per-child refunds and stays SUCCEEDED for
+ * good, with no card refund for the recovery queue to make, so it never counts.
+ * A card settlement counts while it holds a #3653 per-child plan (its
+ * `organiser_child_refund_*` operations flip it as they land) or a pre-#3653
+ * mirror plan with cents still to send (`mirrorPlanRefundUnmade`).
+ */
+export function settlementCardRefundStillToMake(settlement: {
+  status: string;
+  refundPlan: unknown;
+  stripePaymentIntentId: string | null;
+}): boolean {
+  if (settlement.status !== "SUCCEEDED" || !settlement.stripePaymentIntentId) return false;
+  return readPerChildRefundPlan(settlement.refundPlan) !== null || mirrorPlanRefundUnmade(settlement);
+}
+
+/**
  * What a card organiser's settlement since #3653 has already handed back, or
  * still owes, on one child — the figure a cancellation of the child tiers from.
  * The ONE formula (`INV-SSOT`; #3854 F1): the larger of the child's stored

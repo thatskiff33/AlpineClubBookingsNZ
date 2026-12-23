@@ -578,8 +578,10 @@ settlement, applies the per-child `refundedAmountCents` mirrors idempotently
 (only to already-`CANCELLED` plan children whose mirror is still zero; ACTIVE
 children stay owned by the reaper resume path), and enqueues the per-child
 Xero credit notes. Admins are alerted only when the retries exhaust, and the
-stuck-state dashboard flags any `SUCCEEDED` settlement under a `CANCELLED`
-group whose refund plan has not executed.
+stuck-state dashboard flags any `SUCCEEDED` card settlement under a `CANCELLED`
+group whose refund plan has not executed (`settlementCardRefundStillToMake`).
+An Internet Banking settlement stores a plan too but stays `SUCCEEDED` with no
+card refund to make, so it is never flagged (#5993).
 
 Booking quote and create paths reject a linked member who is already present on
 another live booking for any requested lodge night. The guard covers draft,
