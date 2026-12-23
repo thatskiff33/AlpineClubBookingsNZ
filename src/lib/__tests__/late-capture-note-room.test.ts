@@ -216,35 +216,30 @@ describe("a sibling's note that never lands is still asked for (#5343, owner not
   });
 });
 
-describe("#4051 case 4: a note Xero voided is asked for again", () => {
-  /** r1's own $20 note sent, then Xero voided it: the inbound sync switched its link off and recorded the status. */
-  async function r1NoteVoided(status: string, active: boolean) {
+describe("#6010: a note Xero voided is never raised again; the officer raises it by hand", () => {
+  /** r1's own $20 note sent, then Xero moved it to `status`; `active` is whether its link is still on. */
+  async function r1NoteLinked(status: string, active: boolean) {
     state.refunds = [{ stripeRefundId: R1, amountCents: 2000 }];
     const r1 = queue(R1, 2000);
     await expect(send(r1)).resolves.toBe(2000);
     state.links = [{ localId: "payment_1", xeroObjectId: r1.xeroObjectId!, xeroObjectNumber: null, active, metadata: { amountCents: 2000, paymentIntentId: "pi_late", cardRefundId: R1, status } }];
   }
 
-  it("MUTATION: the capture's next note call asks $20 on r1 again, by the noted sum and the plan alike", async () => {
-    await r1NoteVoided("VOIDED", false);
-    await expect(sumLateCaptureNotedCents(prisma as never, "payment_1", "pi_late")).resolves.toBe(0);
-    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
-    expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R1, 2000]]);
-  });
-
-  it("MUTATION: so does a voided note whose link is still active, before the nightly cleanup switches it off", async () => {
-    await r1NoteVoided("VOIDED", true);
-    await expect(sumLateCaptureNotedCents(prisma as never, "payment_1", "pi_late")).resolves.toBe(0);
-    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
-    expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R1, 2000]]);
-  });
-
-  it("a live note, or one whose link is switched off with no void recorded, is not asked for again", async () => {
-    for (const [status, active] of [["AUTHORISED", true], ["AUTHORISED", false]] as const) {
-      state.notes = [];
-      await r1NoteVoided(status, active);
-      await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("nothing-owed");
-    }
+  it.each([
+    ["voided, its link switched off", "VOIDED", false],
+    ["voided, its link still active before the nightly cleanup", "VOIDED", true],
+    ["live", "AUTHORISED", true],
+  ] as const)("MUTATION: a note %s still counts as asked, by the noted sum and the plan alike", async (_name, status, active) => {
+    await r1NoteLinked(status, active);
+    await expect(sumLateCaptureNotedCents(prisma as never, "payment_1", "pi_late")).resolves.toBe(2000);
+    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("nothing-owed");
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: nor is it raised with a later refund of the same capture, which asks for its own amount only", async () => {
+    await r1NoteLinked("VOIDED", false);
+    state.refunds.push({ stripeRefundId: R2, amountCents: 1000 });
+    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
+    expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R2, 1000]]);
   });
 });

@@ -14,11 +14,10 @@ import { lateCaptureRefundPaymentIntentId } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import {
-  lateCaptureCardNoteAsks,
+  classifyLateCaptureCardNote,
   readLateCaptureCardNotes,
   readLateCaptureCardNotesInXero,
 } from "@/lib/late-capture-card-notes-in-xero";
-import { refundNoteIdSets } from "@/lib/xero-refund-note-status";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import type { Prisma } from "@prisma/client";
@@ -133,12 +132,9 @@ async function planLateCaptureAsk(
   const legacy = counted.filter((refund) => !own.includes(refund));
   const askedByRefund = new Map<string, number>();
   let legacyNotedCents = 0;
-  // #4051 (concurrency L1): links are read before rows, so a void landing
-  // between the reads still counts that row as asked - it under-asks once,
-  // never over-asks, and the next note call corrects it.
-  const voidedNoteIds = (await refundNoteIdSets(paymentId, prisma)).voided;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
-    if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
+    // A note Xero voided still counts as asked: never raised again (`INV-PAY-179`, #6010).
+    if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
     const recorded = parsePaymentCreditNoteRetryInput(note);
     const cents = recorded?.amountCents ?? 0;
     const refundId = cardRefundIdOfNoteRow(note);

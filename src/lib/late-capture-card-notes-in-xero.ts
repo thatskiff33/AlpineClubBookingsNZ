@@ -177,21 +177,6 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
   return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), sentCents };
 }
 
-/**
- * Whether a card note row of a late capture still asks for its amount - what
- * the note writer and its plan (`sumLateCaptureNotedCents`,
- * `planLateCaptureAsk`) take off before asking again: any row but one that
- * completed without raising a note, or (#4051 case 4) one whose note Xero
- * voided (`voidedNoteIds`), which is asked for again.
- */
-export function lateCaptureCardNoteAsks(
-  note: Parameters<typeof classifyLateCaptureCardNote>[0],
-  voidedNoteIds: ReadonlySet<string>,
-): boolean {
-  if (note.xeroObjectId && voidedNoteIds.has(note.xeroObjectId)) return false;
-  return !(note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero");
-}
-
 /** Round 14: where one card note of a late capture stands in Xero (see above). */
 export function classifyLateCaptureCardNote(note: {
   status: string;

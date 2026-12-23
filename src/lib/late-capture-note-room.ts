@@ -1,8 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
-import { lateCaptureCardNoteAsks, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
-import { refundNoteIdSets } from "@/lib/xero-refund-note-status";
+import { classifyLateCaptureCardNote, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
 import {
   findLateCapturePaymentIntents,
   lateCaptureNotableRefundCents,
@@ -55,8 +54,7 @@ export async function readLateCaptureNotableRefunds(db: NoteRoomStore, paymentId
  * (`parsePaymentCreditNoteRetryInput`, both payload shapes), in any state but
  * withdrawn: a queued or failed one is not asked for again, and one resolved
  * by hand in Xero covers its amount. A row that completed without raising a
- * note (nothing uncovered, or skipped) covers nothing, nor (#4051 case 4) one
- * whose note Xero voided (`lateCaptureCardNoteAsks`).
+ * note (nothing uncovered, or skipped) covers nothing.
  *
  * #5343: `exceptCardRefundId` leaves out the rows of one card refund's own
  * note (`cardRefundIdOfNoteRow`) - the note being sized, whose own rows are
@@ -70,12 +68,8 @@ export async function sumLateCaptureNotedCents(
   { exceptCardRefundId }: { exceptCardRefundId?: string } = {},
 ): Promise<number> {
   let notedCents = 0;
-  // #4051 (concurrency L1): links are read before rows, so a void landing
-  // between the reads still counts that row as asked - it under-asks once,
-  // never over-asks, and the next note call corrects it.
-  const voidedNoteIds = (await refundNoteIdSets(paymentId, db)).voided;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId, {}, db)) {
-    if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;
+    if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
     if (exceptCardRefundId !== undefined && cardRefundIdOfNoteRow(note) === exceptCardRefundId) continue;
     notedCents += parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
   }
@@ -101,12 +95,10 @@ export async function sumLateCaptureNotedCents(
  * "not-a-card-booking"). It holds if a later change lets a capped receipt
  * reach an Internet Banking payment.
  *
- * Stated limit: the other notes are every non-CANCELLED row still asking
- * (`lateCaptureCardNoteAsks`), as main counts asks, so a sibling note that
- * never lands (FAILED, refused) keeps holding its room until it is cancelled
- * and the next note call runs. One whose note Xero voided (#4051) holds none
- * once its link records the void, switched off or not. It under-notes for
- * that while; it never notes past the receipt.
+ * Stated limit: the other notes are every non-CANCELLED row, as main counts
+ * asks, so a sibling note that never lands (FAILED, refused, voided later)
+ * keeps holding its room until it is cancelled and the next note call runs.
+ * It under-notes for that while; it never notes past the receipt.
  */
 export async function capLateCaptureCardRefundNoteCents(
   db: NoteRoomStore,

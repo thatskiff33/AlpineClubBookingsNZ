@@ -506,14 +506,16 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
     }
   });
 
-  it("MUTATION (case 4): sumLateCaptureNotedCents asks again for a note Xero voided, and only that one", async () => {
+  it("MUTATION (#6010): the writer's sum still counts a note Xero voided as asked, while the by-hand figure includes it", async () => {
     const voided = { ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" };
     const live = { ...cardNote(15000), id: "op_2", correlationKey: "key_2", xeroObjectId: "cn_2" };
+    const liveLink = { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } };
     mocks.notes.mockResolvedValue([voided, live]);
-    mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } }]);
-    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(15000);
-    // Still active (voided in Xero, not yet switched off by the nightly cleanup): voided all the same.
-    mocks.links.mockResolvedValue([{ ...voidedCn1, active: true }, { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } }]);
-    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(15000);
+    // Switched off by the nightly cleanup, or voided in Xero and still active.
+    for (const link of [voidedCn1, { ...voidedCn1, active: true }]) {
+      mocks.links.mockResolvedValue([link, liveLink]);
+      await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(55000);
+      await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(65000);
+    }
   });
 });
