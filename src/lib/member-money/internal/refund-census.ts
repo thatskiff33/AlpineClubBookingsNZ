@@ -10,7 +10,7 @@ import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
 import { postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
+import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockedRefundBooking } from "./refund-obligations";
@@ -29,7 +29,8 @@ import { eventPosted } from "./booking-journal-read";
  *   on record: `--reconcile` answers it (or releases it, REFUSED, when that refund failed) through the cash writer.
  * - `CARD_REFUND_WITHOUT_EVENT`: a card refund row with no R12; the next cash-writer run on the payment posts it.
  * - `RESERVATION_SKIPPED_NO_RECEIPT` / `UNAPPLIED_CARD_REFUND`: a live R12 answered to no debt, without or with
- *   an R06 receipt for its capture. A dashboard refund, a capture with no receipt, or a debtor a merge moved.
+ *   an R06 receipt for its capture. A dashboard refund no debt is recorded for (never answered, answered as paying
+ *   none, or its answer undone, #5535), a capture with no receipt, a debt not in the journal, or a debtor a merge moved.
  * - `PAID_ANOTHER_WAY_WITHOUT_EVENT`: a "Paid another way" close of one of the payment's card refund rows with no
  *   R14 (#4516 review M3): one made before M4c (M9 back-posts history), or while the journal was inactive.
  * - `KEPT_REST_WITHOUT_CLOSE_OUT`: a part close whose record says the club kept the rest, whose R14 posted
@@ -107,8 +108,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       continue;
     }
     if (event.journal.reversedBy || event.journal.applications.length > 0) continue;
-    const answered = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refundAnswer(refund.stripeRefundId) }, select: { id: true } });
-    if (answered) continue;
+    if ((await refundAnswerChain(tx, refund.stripeRefundId)).live) continue;
     const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId) : null;
     add(receipt ? "UNAPPLIED_CARD_REFUND" : "RESERVATION_SKIPPED_NO_RECEIPT", refund.stripeRefundId, refund.amountCents);
   }

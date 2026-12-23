@@ -39,9 +39,9 @@ import { MemberMoneyReservationRefused, reserveMemberMoneyRefund } from "./store
  *    replayed only if it reserved the same slice (capture, charge and cents; review L1), else refused, unless the
  *    sender found no refund made under the key and only the cents moved (round-2 review C: released, and the next
  *    generation reserved at the new cents); one that
- *    answered a refund means Stripe made it and will replay it, so nothing is reserved again; otherwise (none, or
- *    each released without a refund) the key's next generation is reserved, so the slice never leaves unreserved
- *    (review F4).
+ *    answered a refund means Stripe made it and will replay it, so nothing is reserved again (`keySpentByAnAnswer`,
+ *    unless what it answered was a dashboard refund, #5535); otherwise (none, or each released without a refund) the
+ *    key's next generation is reserved, so the slice never leaves unreserved (review F4).
  * 5. The slice is funded from its receipt, taking back that receipt's own collection for any shortfall.
  * 6. C3 and C4 are checked and the reservation written. A broken cap throws `MemberMoneyReservationRefused`
  *    BEFORE Stripe is asked; nothing here commits, the door that committed earlier stands, and the caller reports
@@ -82,6 +82,23 @@ export type CardRefundReservationOutcome =
   | { outcome: "reserved"; reservationId: string; attemptKey: string; replayed: boolean }
   | { outcome: "skipped"; reason: "inactive" | "outside-population" | "no-receipt" | "no-obligation" | "merged-debtor" | "key-already-decided" };
 
+/**
+ * Whether Stripe already made a refund under this key, so a send replays it and nothing is reserved. An answer spends
+ * its key, reversed or not (a refund Stripe later failed is still what the key replays), except one that recorded a
+ * dashboard refund as paying the slice (#5535, `INV-PAY-176`) and was then reversed, by an officer's Undo or by
+ * Stripe failing that refund: Stripe made it under no key of ours, so the slice's next send is a new refund.
+ */
+async function keySpentByAnAnswer(tx: Db, generations: readonly {
+  release: { reason: string; stripeRefundId: string | null; application: { journal: { reversedBy: { id: string } | null } } | null } | null;
+}[]): Promise<boolean> {
+  for (const { release } of generations) {
+    if (release?.reason !== "ANSWERED") continue;
+    if (!release.application?.journal.reversedBy || release.stripeRefundId === null) return true;
+    if ((await tx.cardRefundDashboardAnswer.count({ where: { stripeRefundId: release.stripeRefundId, answered: true } })) === 0) return true;
+  }
+  return false;
+}
+
 /** Steps 1-6 for one slice, inside the caller's short root-client transaction. */
 export async function reserveCardRefundSlice(tx: Db, context: BookingJournalContext, input: CardRefundSliceReservation): Promise<CardRefundReservationOutcome> {
   if (isBookingJournalInactive(context)) return { outcome: "skipped", reason: "inactive" };
@@ -121,7 +138,7 @@ export async function reserveCardRefundSlice(tx: Db, context: BookingJournalCont
 
   const generations = await tx.memberMoneyRefundReservation.findMany({ where: reservationGenerationsWhere(input.attemptKey),
     select: { id: true, attemptKey: true, obligationId: true, stripePaymentIntentId: true, paymentTransactionId: true, amountCents: true,
-      release: { select: { reason: true } } } });
+      release: { select: { reason: true, stripeRefundId: true, application: { select: { journal: { select: { reversedBy: { select: { id: true } } } } } } } } } });
   let open = generations.find((generation) => !generation.release);
   if (open && input.unsentKeyMayResize && familyIds.has(open.obligationId) && open.stripePaymentIntentId === capture
     && open.paymentTransactionId === input.paymentTransactionId && open.amountCents !== input.amountCents) {
@@ -139,7 +156,7 @@ export async function reserveCardRefundSlice(tx: Db, context: BookingJournalCont
     }
     return { outcome: "reserved", reservationId: open.id, attemptKey: open.attemptKey, replayed: true };
   }
-  if (generations.some((generation) => generation.release?.reason === "ANSWERED")) return { outcome: "skipped", reason: "key-already-decided" };
+  if (await keySpentByAnAnswer(tx, generations)) return { outcome: "skipped", reason: "key-already-decided" };
   const attemptKey = reservationGenerationKey(input.attemptKey, generations.length + 1);
   const fundingKey = memberMoneyEventKeys.refundFunding(attemptKey);
   const funding = await fundRefundFromReceipt(tx, context, { bookingId, receiptLineId: receipt.id, obligationKey: tip.key, amountCents: input.amountCents,

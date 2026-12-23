@@ -100,7 +100,8 @@ const officerAnswers = async (debt: Debt, paysNone = false) =>
 const undo = (debt: Debt) => undoDashboardRefundAnswer({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId });
 
 const census = async (debt: Debt) => (await db.$transaction((tx) => readBookingRefundCensus(tx, debt.paymentId))).map((finding) => finding.kind);
-const answers = (debt: Debt) => db.memberMoneyEvent.findMany({ where: { eventKey: { startsWith: memberMoneyEventKeys.refundAnswer(debt.refundId) } }, orderBy: { recordedAt: "asc" },
+/** The refund's answers, first to last: a later one's key extends the first's, and the frozen clock ties `recordedAt`. */
+const answers = (debt: Debt) => db.memberMoneyEvent.findMany({ where: { eventKey: { startsWith: memberMoneyEventKeys.refundAnswer(debt.refundId) } }, orderBy: { eventKey: "asc" },
   select: { eventKey: true, origin: true, actorMemberId: true, sourceKind: true, sourceIdentity: true, journal: { select: { reversedBy: { select: { event: { select: { origin: true, actorMemberId: true } } } }, applications: { select: { amountCents: true } } } } } });
 const cash = (debt: Debt) => db.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(debt.refundId) }, select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
 const events = (debt: Debt) => db.memberMoneyEvent.count({ where: { journal: { lines: { some: { bookingId: debt.id } } } } });

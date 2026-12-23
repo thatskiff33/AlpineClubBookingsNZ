@@ -37,17 +37,36 @@ import { MemberMoneyReservationRefused, writeMemberMoneyBatch, type ApplicationC
 type Db = Prisma.TransactionClient;
 export type RefundBooking = { bookingId: string; lodgeId: string };
 
-
-/**
- * The R05 key a door's refund debt lives under now: its chain's live tip (`memberMoneyChainKey`), or null when no
- * live R05 is posted for it. `next` is the key a fresh R05 for that door posts under.
- */
 /** The live tip of a reversal chain. The reversal sits on the journal, never on the event. */
 export async function memberMoneyChainTip(tx: Pick<Db, "memberMoneyEvent">, base: MemberMoneyEventKey): Promise<MemberMoneyEventKey> {
   return walkMemberMoneyChain(base, async (eventKey) =>
     (await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { reversedBy: { select: { id: true } } } } } }))?.journal ?? null);
 }
 
+/**
+ * A card refund's answers (`refund-answer:<id>`), walked once (#5535, `INV-SSOT`). An answer an officer undid is
+ * reversed and the next posts under the chain's next key. `live` is the answer standing now, with its journal; `next`
+ * the key a fresh one posts under; `applied` the last answer that said what the refund paid: the live one, or one
+ * only Stripe's failure reversed (R13). One an officer undid (`OFFICER`) said nothing, and is never read back.
+ */
+export async function refundAnswerChain(tx: Pick<Db, "memberMoneyEvent">, stripeRefundId: string): Promise<{
+  live: { eventKey: MemberMoneyEventKey; journalId: string } | null; next: MemberMoneyEventKey; applied: MemberMoneyEventKey | null;
+}> {
+  const chain: { live: { eventKey: MemberMoneyEventKey; journalId: string } | null; applied: MemberMoneyEventKey | null } = { live: null, applied: null };
+  const next = await walkMemberMoneyChain(memberMoneyEventKeys.refundAnswer(stripeRefundId), async (eventKey) => {
+    const journal = (await tx.memberMoneyEvent.findUnique({ where: { eventKey },
+      select: { journal: { select: { id: true, reversedBy: { select: { id: true, event: { select: { origin: true } } } } } } } }))?.journal ?? null;
+    if (journal && !journal.reversedBy) chain.live = { eventKey, journalId: journal.id };
+    if (journal && journal.reversedBy?.event.origin !== "OFFICER") chain.applied = eventKey;
+    return journal;
+  });
+  return { ...chain, next };
+}
+
+/**
+ * The R05 key a door's refund debt lives under now: its chain's live tip (`memberMoneyChainKey`), or null when no
+ * live R05 is posted for it. `next` is the key a fresh R05 for that door posts under.
+ */
 export async function refundObligationChain(tx: Db, scope: RefundObligationScope, id: string): Promise<{ live: MemberMoneyEventKey | null; next: MemberMoneyEventKey }> {
   const tip = await memberMoneyChainTip(tx, memberMoneyEventKeys.refundObligation(scope, id));
   return (await eventPosted(tx, tip)) ? { live: tip, next: tip } : { live: null, next: tip };

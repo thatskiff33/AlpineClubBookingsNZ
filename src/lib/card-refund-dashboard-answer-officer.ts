@@ -11,6 +11,7 @@ import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
+  followDashboardAnswersInJournal,
   markSlice,
   sliceResendsAFailure,
   writeAnsweredPlan,
@@ -26,6 +27,7 @@ import {
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
@@ -58,6 +60,7 @@ export async function answerDashboardRefund(input: {
   paysNone: boolean;
 }): Promise<void> {
   if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+  const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
   await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
@@ -148,6 +151,7 @@ export async function answerDashboardRefund(input: {
       source: "officer",
       memberId: input.actingMemberId,
     });
+    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
@@ -159,6 +163,7 @@ export async function undoDashboardRefundAnswer(input: {
 }): Promise<void> {
   if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
   const exhaustion: DashboardAnswerExhaustionAlert[] = [];
+  const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
   await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
@@ -225,6 +230,7 @@ export async function undoDashboardRefundAnswer(input: {
         source: "undo",
       },
     });
+    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, undoneByMemberId: input.actingMemberId });
     const bookingId = operation.bookingId ?? (await tx.payment.findUnique({ where: { id: prior.paymentId }, select: { bookingId: true } }))?.bookingId;
     if (!bookingId) return;
     await createAuditLog(
