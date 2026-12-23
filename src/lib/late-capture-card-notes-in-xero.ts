@@ -145,8 +145,9 @@ function lateCaptureCardNoteRowsWhere(paymentId: string, withRetries: boolean): 
  * #4051 case 1: once per retry group (`refundNoteRetryGroups`). A row
  * resolved by hand naming no note adds nothing where its original or a retry
  * of it holds a credit note, and a group's rows resolved by hand add one
- * amount between them. Case 4: a row whose note Xero voided, its link
- * switched off (`voidedRefundNoteIdsOf`), counts nothing.
+ * amount between them. Case 4: a row whose note Xero voided
+ * (`refundNoteIdSetsOf(...).voided`) counts nothing, nor does that note's
+ * link while it waits, still active, for the nightly cleanup.
  */
 export async function readLateCaptureCardNotesInXero(paymentId: string, paymentIntentId: string, db: CardNoteStore = prisma) {
   const { inXeroByNote, voidedNoteIds } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
@@ -174,23 +175,6 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
     resolvedByHandCents += row.cents;
   }
   return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), sentCents };
-}
-
-/**
- * #4051 case 4 (`INV-PAY-179`): the notes Xero voided or deleted that no
- * active link still holds - the link switched off, the recorded status
- * cancelled (`isRefundCreditNoteLinkCancelledInXero`, through
- * `refundNoteIdSetsOf`). A row still naming such a note holds nothing in
- * Xero. Built from the payment's links, read once (`readRefundNoteLinks`).
- */
-function voidedRefundNoteIdsOf(links: ReadonlyArray<{ xeroObjectId: string; metadata: unknown; active: boolean }>): Set<string> {
-  const sets = refundNoteIdSetsOf(links);
-  return new Set([...sets.cancelled].filter((noteId) => !sets.active.has(noteId)));
-}
-
-/** `voidedRefundNoteIdsOf` for one payment, from one read of its links. */
-export async function readVoidedRefundNoteIds(paymentId: string, db: Pick<Prisma.TransactionClient, "xeroObjectLink">): Promise<Set<string>> {
-  return voidedRefundNoteIdsOf(await readRefundNoteLinks(paymentId, db));
 }
 
 /**
@@ -245,19 +229,22 @@ export async function readLateCaptureCardNotes(
 }
 
 /**
- * Round 15: the capture's card notes in Xero by their active
+ * Round 15: the capture's card notes in Xero by their live
  * `REFUND_CREDIT_NOTE` links naming its `paymentIntentId`, each credit note's
- * amount as its link records it (`amountCents`). #4051 case 4: and, from the
- * same read of the payment's links, the notes Xero voided.
+ * amount as its link records it (`amountCents`). #4051 case 4: live, not
+ * merely active (`refundNoteIdSetsOf(...).live`) - an active link marked
+ * VOIDED/DELETED holds nothing - and, from the same read of the payment's
+ * links, the notes Xero voided.
  */
 async function readLateCaptureCardNoteLinks(paymentId: string, paymentIntentId: string, db: CardNoteStore) {
   const links = await readRefundNoteLinks(paymentId, db);
+  const { live, voided } = refundNoteIdSetsOf(links);
   const inXeroByNote = new Map<string, number>();
   for (const link of links) {
     const metadata = link.metadata as { amountCents?: unknown; paymentIntentId?: unknown } | null;
-    if (!link.active || metadata?.paymentIntentId !== paymentIntentId) continue;
+    if (!live.has(link.xeroObjectId) || metadata?.paymentIntentId !== paymentIntentId) continue;
     const amount = metadata?.amountCents;
     if (typeof amount === "number" && Number.isFinite(amount)) inXeroByNote.set(link.xeroObjectId, Math.max(0, amount));
   }
-  return { inXeroByNote, voidedNoteIds: voidedRefundNoteIdsOf(links) };
+  return { inXeroByNote, voidedNoteIds: voided };
 }

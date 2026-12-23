@@ -17,8 +17,8 @@ import {
   lateCaptureCardNoteAsks,
   readLateCaptureCardNotes,
   readLateCaptureCardNotesInXero,
-  readVoidedRefundNoteIds,
 } from "@/lib/late-capture-card-notes-in-xero";
+import { readVoidedRefundNoteIds } from "@/lib/xero-refund-note-status";
 import { xeroDocumentDateFromInstant } from "@/lib/xero-provider-dates";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import type { Prisma } from "@prisma/client";
@@ -133,6 +133,9 @@ async function planLateCaptureAsk(
   const legacy = counted.filter((refund) => !own.includes(refund));
   const askedByRefund = new Map<string, number>();
   let legacyNotedCents = 0;
+  // #4051 (concurrency L1): links are read before rows, so a void landing
+  // between the reads still counts that row as asked - it under-asks once,
+  // never over-asks, and the next note call corrects it.
   const voidedNoteIds = await readVoidedRefundNoteIds(paymentId, prisma);
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
     if (!lateCaptureCardNoteAsks(note, voidedNoteIds)) continue;

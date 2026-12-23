@@ -232,6 +232,13 @@ describe("#4051 case 4: a note Xero voided is asked for again", () => {
     expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R1, 2000]]);
   });
 
+  it("MUTATION: so does a voided note whose link is still active, before the nightly cleanup switches it off", async () => {
+    await r1NoteVoided("VOIDED", true);
+    await expect(sumLateCaptureNotedCents(prisma as never, "payment_1", "pi_late")).resolves.toBe(0);
+    await expect(noteLateCaptureRefunds({ paymentId: "payment_1", paymentIntentId: "pi_late" })).resolves.toBe("queued");
+    expect(enqueue.mock.calls.map(([, cents, options]) => [options.cardRefundId, cents])).toEqual([[R1, 2000]]);
+  });
+
   it("a live note, or one whose link is switched off with no void recorded, is not asked for again", async () => {
     for (const [status, active] of [["AUTHORISED", true], ["AUTHORISED", false]] as const) {
       state.notes = [];

@@ -225,6 +225,10 @@ describe("#4051 case 1: a resolved original and its retry count once", () => {
     expect(await coveredOf([original(), retry()], [])).toBe(25_000);
   });
 
+  it("MUTATION: the retry's note voided, its link still active until the nightly cleanup: the hand resolve stands", async () => {
+    expect(await coveredOf([original(), retry()], [{ ...liveRetryLink, metadata: { amountCents: 25_000, status: "VOIDED" } }])).toBe(25_000);
+  });
+
   it("MUTATION: an original and its retry both resolved naming no note count one amount", async () => {
     expect(await coveredOf([original(), retry({ xeroObjectId: null, manuallyResolvedAt: RESOLVED_AT })], [])).toBe(25_000);
   });

@@ -492,14 +492,28 @@ describe("#4051: a retried note counts once (case 1), and a note Xero voided cou
     await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
   });
 
+  it("MUTATION (case 4): a voided note's link still active until the nightly cleanup counts nothing either", async () => {
+    mocks.notes.mockResolvedValue([{ ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" }]);
+    mocks.links.mockResolvedValue([{ ...voidedCn1, active: true }]);
+    await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(80000);
+  });
+
+  it("MUTATION (case 4): a hand-resolved original whose retry's note Xero voided counts its hand amount", async () => {
+    mocks.notes.mockResolvedValue([original(), retry()]);
+    for (const link of [voidedCn1, { ...voidedCn1, active: true }]) {
+      mocks.links.mockResolvedValue([link]);
+      await expect(byHandCentsOf("payment_1", "pi_late")).resolves.toBe(40000);
+    }
+  });
+
   it("MUTATION (case 4): sumLateCaptureNotedCents asks again for a note Xero voided, and only that one", async () => {
     const voided = { ...cardNote(40000), id: "op_1", correlationKey: "key_1", xeroObjectId: "cn_1" };
     const live = { ...cardNote(15000), id: "op_2", correlationKey: "key_2", xeroObjectId: "cn_2" };
     mocks.notes.mockResolvedValue([voided, live]);
     mocks.links.mockResolvedValue([voidedCn1, { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } }]);
     await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(15000);
-    // Still active (a mirror Xero later voided, not yet switched off): it still counts.
-    mocks.links.mockResolvedValue([{ ...voidedCn1, active: true }]);
-    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(55000);
+    // Still active (voided in Xero, not yet switched off by the nightly cleanup): voided all the same.
+    mocks.links.mockResolvedValue([{ ...voidedCn1, active: true }, { xeroObjectId: "cn_2", active: true, metadata: { amountCents: 15000, paymentIntentId: "pi_late" } }]);
+    await expect(sumLateCaptureNotedCents(prisma, "payment_1", "pi_late")).resolves.toBe(15000);
   });
 });
