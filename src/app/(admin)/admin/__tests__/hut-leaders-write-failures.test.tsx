@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/sup
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { settleLodgeScopedPage } from "@/lib/__tests__/helpers/lodge-scope-settle";
 import {
-  htmlErrorPage,
   itKeepsAWordedForbiddenLoad,
   itShowsEveryRefusal,
   itWordsABareForbiddenLoad,
