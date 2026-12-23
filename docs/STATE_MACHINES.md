@@ -2545,7 +2545,11 @@ Both directions record an `AuditLog` naming the acting admin, and the reversal
 records a durable `BookingEvent` — a `CANCELLED` event carrying the
 `manual_mark_paid_reversed` discriminator
 (`src/lib/manual-settlement-reversal-event.ts`), which the shared narrative
-EXCLUDES so a later genuine cancellation is not misdated by it. The reciprocal
+EXCLUDES so a later genuine cancellation is not misdated by it. The same marker
+retires every payment event stored before it: no reader of the narrative quotes
+or dates a payment by one (ALP-948). The marker is written best effort after the
+reversal commits, so a payment event is told only where the payment itself says
+money was taken (`bookingPaymentTaken`, `INV-PAY-177`). The reciprocal
 inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 
