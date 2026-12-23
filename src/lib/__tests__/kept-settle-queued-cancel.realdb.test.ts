@@ -53,6 +53,7 @@ import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -895,7 +896,12 @@ async function paymentFigures() {
     await expectCancelCredits(30_000);
   }, 60_000);
 
-  it("MUTATION (#5561) EXCESS ALERT, RISE BILLED IN XERO: a rise to $300 on a supplementary invoice is not on the receipt, so a correction voided after the settle still records its $100", async () => {
+  it.each([
+    { state: "linked", status: null, resolved: false },
+    { state: "queued", status: "PENDING", resolved: false },
+    { state: "failed", status: "FAILED", resolved: false },
+    { state: "made by hand", status: "FAILED", resolved: true },
+  ])("MUTATION (#5561) EXCESS ALERT, RISE BILLED IN XERO ($state): a rise to 30,000c on a supplementary invoice is not on the receipt, so a correction voided after the settle still records its 10,000c", async ({ status, resolved }) => {
     await bookInvoicedAndCutTo(30_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await syncNote(CORRECTION, 10_000);
@@ -904,9 +910,15 @@ async function paymentFigures() {
     await prisma.bookingModification.create({
       data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
     });
-    await prisma.xeroObjectLink.create({
-      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
-    });
+    if (status === null) {
+      await prisma.xeroObjectLink.create({
+        data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+      });
+    } else {
+      await prisma.xeroSyncOperation.create({
+        data: { ...SUPPLEMENTARY_INVOICE_CREATE_WHERE, localModel: "BookingModification", localId: RISE_MODIFICATION_ID, status, manuallyResolvedAt: resolved ? CHECK_IN : null },
+      });
+    }
     await voidNote(CORRECTION, 10_000);
     expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { owedCents: 30_000, hasSupplementaryInvoice: true } }]);
   }, 60_000);

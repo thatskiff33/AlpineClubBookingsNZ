@@ -19,11 +19,13 @@ const create = vi.fn();
 const findUniqueOrThrow = vi.fn();
 const edits = vi.fn();
 const supplementaryLinks = vi.fn();
+const supplementaryOperations = vi.fn();
 const tx = {
   payment: { findUniqueOrThrow },
   bookingEvent: { create },
   bookingModification: { findMany: edits },
   xeroObjectLink: { findMany: supplementaryLinks },
+  xeroSyncOperation: { findMany: supplementaryOperations },
 } as unknown as Prisma.TransactionClient;
 
 /** $300 recorded on a transfer with a $100 correction counted refunded, before the note stopped counting. */
@@ -58,6 +60,7 @@ beforeEach(() => {
   mocks.owed.mockResolvedValue({ dueCents: 20_000 });
   mocks.handBack.mockResolvedValue(0);
   edits.mockResolvedValue([]);
+  supplementaryOperations.mockResolvedValue([]);
   mocks.invoiceIds.mockResolvedValue(new Map([["pay-1", "inv-1"]]));
 });
 
@@ -137,6 +140,15 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     expect(edits).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "booking-1" } }));
     expect(supplementaryLinks).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ role: "SUPPLEMENTARY_INVOICE", active: true }) }));
     expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 30_000, hasSupplementaryInvoice: true } });
+  });
+
+  it("MUTATION: a rise whose supplementary invoice has not reached Xero yet is not on the receipt either, and is asked about before the links", async () => {
+    billedRise();
+    supplementaryLinks.mockResolvedValue([]);
+    supplementaryOperations.mockResolvedValue([{ localId: "rise-1" }]);
+    await record();
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { hasSupplementaryInvoice: true } });
+    expect(supplementaryOperations.mock.invocationCallOrder[0]!).toBeLessThan(supplementaryLinks.mock.invocationCallOrder[0]!);
   });
 
   it("MUTATION: a supplementary-billed rise the member is also asked for is taken off once, by the ask", async () => {

@@ -107,11 +107,12 @@ export async function recordUncountedNoteExcess(
     // receipt (`INV-PAY-125`), so neither explains any of it. An edit with an additional payment of its own is counted by
     // that payment alone: still asked for just below, or collected and so in the recorded amount.
     const askedCents = isAdditionalAmountUncollected(facts) ? facts.additionalAmountCents : 0;
-    supplementaryCents = await supplementaryBilledCents(
-      tx,
-      payment.bookingId,
-      facts.transactions.flatMap((row) => (row.kind === PaymentTransactionKind.ADDITIONAL && row.bookingModificationId ? [row.bookingModificationId] : [])),
-    );
+    supplementaryCents = await supplementaryBilledCents(tx, payment.bookingId, {
+      exceptModificationIds: facts.transactions.flatMap((row) =>
+        row.kind === PaymentTransactionKind.ADDITIONAL && row.bookingModificationId ? [row.bookingModificationId] : [],
+      ),
+      notYetLinked: true,
+    });
     // Cash an open hand-back already promises is on its way to the member (`INV-PAY-117`).
     const keptCents = payment.amountCents - decided.refundedAmountCents - (await openNonCancellationHandBackCents(tx, payment.id));
     excessCents = Math.min(uncoveredCents, keptCents - Math.max(0, owedCents - askedCents - supplementaryCents));
