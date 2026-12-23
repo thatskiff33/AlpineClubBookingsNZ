@@ -23,14 +23,15 @@ import {
   useAdminAreaViewAccess,
 } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
-import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { formatAgeTierName } from "@/lib/use-age-tier-options";
 import { canonicalizeAgeTiers } from "@/lib/age-tier-schema";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { useClubTime } from "@/components/club-time-provider";
 import { requireInstant } from "@/lib/club-time";
-import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { MEMBER_GROUPING_VIEW_FORBIDDEN } from "../../_lib/finance-refusals";
+import { ApiError, REQUEST_FAILED, api } from "./member-grouping-api";
 import {
   CategoryGroupsCard,
   type CategoryGroupMapping,
@@ -113,32 +114,7 @@ const MODE_HELP: Record<GroupingMode, string> = {
   MEMBERSHIP_TYPE_AND_AGE: "Membership Type + Age: the most specific rule wins — type+tier beats type-only beats tier-only.",
 };
 
-const REQUEST_FAILED = "Request failed";
 const LOAD_FAILED = "Failed to load configuration";
-
-class ApiError extends ApiRefusalError {
-  status: number;
-  reason?: string;
-  constructor(message: string, status: number, reason?: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.reason = reason;
-  }
-}
-
-async function api(body: unknown) {
-  const res = await fetch("/api/admin/xero/member-grouping", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(saveErrorMessage(saveRefusalFromBody(res.status, json, REQUEST_FAILED), REQUEST_FAILED), res.status, json.reason);
-  }
-  return json;
-}
 
 export default function XeroMemberGroupingPage() {
   // The Xero contact-group cache refresh stamp is a real INSTANT (CT-4, #2870).
