@@ -6409,6 +6409,14 @@ retries are spent again (#4368, #4492). The developer repair (#5268) takes the
 same lock and the same guard, so it loses to, or shuts out, any of the three
 in the same way.
 
+"Nothing left owed" also marks each planned slice with the refund that fills it
+(`madeRefundId`, #5535, `INV-PAY-147`). If that refund fails later, the row
+raised for it records the marked row as its maker. Limit: a slice re-sent for a
+refund Stripe failed stays unmarked, because the mark would make that failure's
+Xero note cover this refund (#4312). Should the refund it closed on then fail
+too, the money is owed again just the same, but the maker is read from the
+refund's own metadata.
+
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing. The runner, refused for a broken
 cap, stops the row as above; an inline send refused because a dashboard refund
