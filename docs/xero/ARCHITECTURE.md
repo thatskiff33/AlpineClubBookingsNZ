@@ -3667,22 +3667,30 @@ replacement for a refund whose note was voided: the old 5:00 am credit check, on
 up to 50 payments; an old worker, for a row already queued; and an officer's
 Retry on an old page. A later nightly run then marks those voids spare.
 
-**Rolling back.** The old release's credit check replaces every voided card note
-again, and it cannot see a note an officer made by hand: with one $50 refund and
-a $50 note made by hand, Xero would end up holding $100 of credit. This release
-has nowhere to record such a note, so the panel asks officers to wait for the
-answer buttons and, if they have already made one, to keep its number. Before
-rolling back:
+**Rolling back.** The old release's credit check raises a new note for a voided
+card note again, and it cannot see one an officer made by hand: with one $50
+refund and a $50 note made by hand, Xero would end up holding $100 of credit.
+This release has nowhere to record such a note, so the panel asks officers to
+wait for the answer buttons and, if they have already made one, to keep its
+number. Void a note made by hand only once the old release's own note is there,
+because it does not raise one for every refund on the panel:
 
-1. Ask the officers for the credit notes made by hand for the payments listed on
-   Stuck States under **Voided or retired card refund notes to answer**.
-2. If there are any, keep the cron leader stopped, or start the old release's
-   with `CRON_ENABLED=false`. That stops every scheduled job: the credit check
-   has no switch of its own. Start it with Compose, not the deploy script, whose
-   health check fails a cron leader with its jobs off.
-3. Void each of those notes in Xero, so the old release's own note stands alone,
-   then turn the jobs back on. Until then make no refund on those payments and
-   press no Retry on their credit notes: either raises the second note too.
+1. Before rolling back, ask the officers for the credit notes made by hand for
+   the payments listed on Stuck States under **Voided or retired card refund
+   notes to answer**. Write down each booking, note number and amount: the old
+   release has no such panel.
+2. Roll back in the ordinary way
+   ([Rollback](../../DEPLOYMENT.md#rollback)). Scheduled jobs stay on.
+3. The old 5:00 am credit check then raises one note for all of a payment's
+   refund money that has none, on up to 50 payments a night. It leaves a payment
+   alone until 24 hours after its last change. Until step 4 is done, Xero holds
+   both notes.
+4. Each morning, look in Xero for the old release's note on each booking you
+   wrote down. When it is there, void the note made by hand. If its amount is
+   not what you expect, check the payment's refunds first.
+5. Keep the note made by hand where the old release raises none: a booking
+   with no Xero invoice, or the note of a "Paid another way" close. Voiding it
+   there would leave that refund with no credit note.
 
 ### A later refund folded into the first note (#4230)
 
