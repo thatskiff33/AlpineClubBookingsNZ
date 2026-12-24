@@ -395,17 +395,24 @@ result. The row carries that reference back with the action, category and time, 
 | `actorState` | What it means |
 | --- | --- |
 | `named` | `actorName` holds the member's name. No other state carries one |
-| `not_recorded` | The event names nobody |
-| `system` | An automatic process did it, not a person (the shared `system:` prefix, `src/lib/audit-system-actor.ts`) |
+| `not_recorded` | No acting member is stored in the field this tool reads (`actorMemberId`). That is usual for automatic jobs and payment-provider callbacks. The event may still concern a member, and an older entry may still show a name on the Audit Log |
+| `system` | It was written under a system name, not a member (the shared `system:` prefix, `src/lib/audit-system-actor.ts`). Few writers use one, so most automatic events read `not_recorded` |
 | `account_deleted` | They have since deleted their account. The query itself returns no name for them |
 | `member_record_missing` | The recorded id matches no member now |
 | `name_unavailable` | The member exists and their record holds no usable name |
 | `unrecognised_state` | A state this release does not know. Nothing is guessed |
 
+`not_recorded` says less than it seems to because the database role reads one column.
+`memberId`, which the Audit Log screen falls back to for rows written before
+`actorMemberId` existed, and `subjectMemberId`, which says whom the event is about, stay
+ungranted.
+
 What bounds it, since an audit event is not a record an operator can select:
 
 - **The personal-details tick**, which stays on for the conversation until it is
-  cleared. With it off, the lookup is refused as `sensitive_consent_required`.
+  cleared. With it off, the lookup is refused as `sensitive_consent_required`. So is a
+  tick made in a tab opened before the wording beside it covered these lookups
+  ([the wording version](tools.md#the-one-read-that-names-no-record)).
 - **Three lookups a question, across all five entries together**
   (`DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` in `src/lib/diagnostics/consent-copy.ts`). The
   next one is refused as `event_actor_limit_reached`. A lookup counts even when it finds
@@ -417,6 +424,9 @@ What bounds it, since an audit event is not a record an operator can select:
   answer adds nobody to the investigation by itself. With the search tick on and access
   to Membership, the name can be searched for, and an exact search on what that finds can
   join the member, as one of the three it allows.
+
+The line under the answer counts the events whose member was named, because the person
+may be nobody the operator chose.
 
 What that does **not** bound: the event need not belong to a selected record, and the
 person named need not be one. See abuse case AC11 in the
@@ -436,6 +446,12 @@ nothing was sent. An email withheld by choice may be recorded without its member
 sent to a member record that was later merged keeps the old record, so for either ask
 about the booking.
 
+**Two kinds of booking mail are recorded differently.** The invoice emails Xero sends for
+the club are recorded only when they were withheld: by the booking's "No emails" switch
+or, for a booking's own invoice, by the choice not to email the member. So having no row
+for one says nothing about whether it was sent. And a chore roster for a dependant who
+uses a parent's address is recorded against the parent, not the dependant.
+
 | `outcome` | What happened |
 | --- | --- |
 | `accepted_by_mail_server` | The mail server took it. That is not delivery to an inbox, and not that it was read |
@@ -443,7 +459,8 @@ about the booking.
 | `handed_over_unconfirmed` | A send started, or on a row from an older release may have, and no result is recorded |
 | `may_have_been_sent_unconfirmed` | The send was cut off, so it may or may not have gone. An officer decides whether to resend |
 | `failed_below_retry_ceiling` | Recorded as failed, with attempts left. It may not have been tried yet, or it may be a cut-off send an officer asked to try again, which may already have arrived. This tool cannot tell whether the retry job will send it |
-| `failed_no_more_retries` | It will not be retried. That is not proof it was tried: an email the app could not send again is put here directly |
+| `failed_no_copy_to_resend` | It failed, or was stopped before it was sent, with attempts left, but the retry job never sends it: no copy of its wording is kept, because it carries a code or a link, or because the feature that sent it owns sending it again. The tool reads this from the template name through the app's own rule, `shouldPersistEmailHtml`. That feature may send its own again |
+| `failed_no_more_retries` | It will not be retried. That is not proof it was tried: an email the app could not send again is put here directly. Nor is it proof it never arrived: an earlier send may have been cut off after it went, and then tried again by an officer |
 | `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome except `unrecognised_state` |
 | `bounced_after_sending` | It was sent and came back |
 | `address_blocked_before_sending` | The address was already blocked, so it was not sent |
@@ -461,11 +478,21 @@ booking notices. Every other registered email, and the two invoice emails Xero s
 reads `other_notice`, because some names
 state a fact on their own: "saved-card-charge-failed" says a card was declined, and that
 is finance evidence. A name this release does not know reads `unrecognised_template`.
+`lastAttemptAt` is returned only beside `accepted_by_mail_server` and
+`bounced_after_sending`. On any other row the column does not mean "last tried": it is
+also set when the row is written, by the job that gives up on an email nobody sent, and
+when an officer retires a row or presses **Try again**.
 
 The outcome is not `keyedEmailRowState` (`src/lib/email/keyed-email-state.ts`), which
 decides whether a member counts as told. That rule needs the stored bodies, which this
-role cannot read. Whether a failed email will be sent again is on
-**Admin → Help & system → Email Deliverability**.
+role cannot read.
+
+**Where to go for a failed email depends on its outcome.**
+**Admin → Help & system → Email Deliverability** lists a failed email only once it has no
+retries left, so it does not show `failed_below_retry_ceiling` or
+`failed_no_copy_to_resend`. A booking confirmation, a pre-arrival reminder or a guest
+payment link can be sent afresh from the booking's own page
+([email-deliverability.md](../guides/email-deliverability.md#send-a-fresh-copy-of-a-booking-email)).
 
 ## Evidence sources
 
@@ -617,7 +644,8 @@ ALP-946 added `EmailLog` at eleven columns:
 | `bookingId`, `bookingRecipientMemberId` | Compared with the selected record, and with the booking's owner; the recipient also with `Member`, to see whether that record still exists. Never returned |
 | `templateName` | Which notice it was, through the allowlist above |
 | `status`, `deliveryBlockReason`, `handoverState`, `attempts`, `sentAt` | Together they are the outcome |
-| `createdAt`, `lastAttemptAt` | When it was recorded and last tried. `createdAt` is also the 180-day window |
+| `createdAt` | When it was recorded. It is also the 180-day window |
+| `lastAttemptAt` | When the send that worked was started. Returned only for the two outcomes that prove one did |
 
 **Withheld, and refused by PostgreSQL:** both body columns (`htmlBody`,
 `bookingRetryHtmlBody`), `to`, `subject`, `errorMessage` (provider text that can quote an

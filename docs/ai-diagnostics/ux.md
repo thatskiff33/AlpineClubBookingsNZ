@@ -169,7 +169,8 @@ now stays on until the operator clears it.
 - **The personal-details tick also names people outside the question's records**
   (ALP-946): the member recorded against up to three audit events a question. They may
   be the person the event was about rather than the person who acted. The tick's
-  description says both.
+  description says both. A tab opened before the description said it sends no wording
+  version, or an old one, so its tick does not cover them.
 - A tick survives a refused or failed question too. D9 reset there so a permission was
   not reused silently; it is now reused in the open, behind its badge.
 - A reload loses the conversation and both ticks: they live in tab memory only. The
@@ -206,15 +207,21 @@ the control's own label:
 
 | what happened | the line says |
 |---|---|
-| names, emails or typed text were refused | tick "Include the personal details of the records I selected" |
+| names, emails or typed text were refused | tick "Include personal details: names, email addresses and typed text" |
+| the member recorded against an audit event was refused, and that box was already ticked | this page was opened before the wording beside the box changed: open it again in a new tab and tick it there |
 | a record outside the question was refused | choose it with the small stethoscope icon (its "Ask diagnostics about" button); on a page with no such icon, ask from a list that has one. Either way it adds that a member has no button and is asked about from that member's own page |
 | a search was refused | tick "Let the assistant search for people and records" |
 | no record was chosen, so per-record tools were not offered | choose one with the small stethoscope icon, or tick search — whichever of the two applies on that page and for that operator |
 | the operator's areas reach no diagnostics data tool | ask a Full Admin; it never suggests a tick that could not help |
 | the deployed code could not be consulted (no knowledge bundle, or one that failed verification) | "the deployed code could not be consulted, so nothing in this answer comes from it". The headline stops saying the answer is based on the deployed code, and a bundle that failed verification (as opposed to never having been provisioned) is also reported to operators by reason code |
 | records joined through search | "N records found by search joined this question" |
+| the member recorded against an audit event was named | "the member recorded against 1 audit event was named" ("the members recorded against N audit events were named"). It counts events, not lookups, and never says who |
 
-The no-record sentence and the joined count are information, not a failure: neither
+**An event lookup needs no record, so the no-record sentence makes an exception for it.**
+Once one returns an event, the sentence says no record's data was read "beyond 1 audit
+event and who it was recorded against", whether or not the event named anybody.
+
+The no-record sentence and the two counts are information, not a failure: none of them
 marks the line as carrying a caveat.
 
 ## Failure states
@@ -239,7 +246,7 @@ says where the state is produced and what the operator is told to do next.
 | 13 | record not found vs not authorised | evidence states `not_found` and `permission_denied`, kept separate | a denial names the missing AREA; an empty result says nothing matched. Neither is inferred from a source the caller does happen to hold |
 | 14 | people search not enabled | evidence state `search_consent_required` | `hasSearchWithheld` — names the search tick by its label |
 | 15 | record not part of the question | evidence state `consent_required` (tool reason `record_not_included`) | `hasConsentWithheld` — choose the record with its stethoscope button, or for a member ask from that member's own page. The tick has no say here |
-| 15a | personal details not ticked | evidence state `personal_details_required` (tool reason `sensitive_consent_required`) | `hasPersonalDetailsWithheld` — names, emails and typed text were not read. The record was in the question, or it was an audit event's recorded member, which is never a record in it. Names the personal-details tick by its label |
+| 15a | personal details not ticked | evidence state `personal_details_required` (tool reason `sensitive_consent_required`) | `hasPersonalDetailsWithheld` — names, emails and typed text were not read. The record was in the question, or it was an audit event's recorded member, which is never a record in it. Names the personal-details tick by its label. A box ticked in a tab older than its current wording is refused the recorded member in the same way, and the line then says to open the page again in a new tab |
 | 15b | a fourth audit event's recorded member asked for in one question | evidence state `limit_exceeded` (tool reason `event_actor_limit_reached`) | the collapsed line says some evidence could not be gathered. The model is given the reason's own sentence, which says three is the most and to ask about the others in a new question |
 | 16 | runtime evidence unavailable, deployed evidence available | evidence state `evidence_unavailable` beside `ok` sources | the answer still lands, with the gap named in the collapsed line |
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |

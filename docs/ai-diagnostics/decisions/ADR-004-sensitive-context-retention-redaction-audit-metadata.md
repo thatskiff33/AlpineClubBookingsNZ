@@ -103,7 +103,8 @@ An audit event is not a record an operator can choose, so inclusion cannot bound
 read. One closed exemption (`personalReadExemption: "audit_event_actor"`, held by
 exactly five entries) puts these in its place:
 
-- the **personal-details tick**, which now also allows these lookups;
+- the **personal-details tick**, which now also allows these lookups, but only when it was
+  made under the wording that says so: a tab opened earlier is refused them;
 - **three events a question**, across the five entries together, found or not;
 - the areas and audit categories of the event's own domain;
 - one name and no id, so the answer joins nobody to the question by itself. With the
@@ -265,8 +266,8 @@ and its audit row says so (`sensitiveInclusion: "granted"` beside
 `search_consent_required`, naming the tick that would allow it.
 
 **The five event-actor entries name no record, so the gate asks them two other
-questions** (ALP-946): is the personal-details tick on, and has this question already
-made three such lookups. The first refusal is `sensitive_consent_required`; the second is
+questions** (ALP-946): is the personal-details tick on under its current wording, and has
+this question already made three such lookups. The first refusal is `sensitive_consent_required`; the second is
 `event_actor_limit_reached`, which maps to the evidence state `limit_exceeded`. That is a
 new value in the failure reason the audit row already stores: no new field, no new
 column. The row's record kind and origin are null, because there is no record.

@@ -170,7 +170,7 @@ typed result carrying **no rows**.
 | 3 | **Authorize** | the caller's freshly re-read matrix lacks `view` on **any** area the tool declares, or their account is locked out |
 | 4 | **Arguments** | the entry's `.strict()` schema rejects them, or they carry a reserved key |
 | 4a | **Channel** | the entry is a record **search** (`operatorOnly`) and this is neither the operator's own record-picker action nor a request on which they ticked people-search |
-| 4b | **Consent** | first, the entry reads about **one named record** and this investigation does not cover that record (`record_not_included`); then, the entry can return a name, an email address or typed text and the operator did not tick personal details (`sensitive_consent_required`). An entry classed `identifiers_only` runs for a covered record with the tick off (ADR-004 §1; owner decision, 18 Dec 2026). An [exempt event-actor read](#the-one-read-that-names-no-record) names no record: it is refused without the tick, and after three in one question (`event_actor_limit_reached`) |
+| 4b | **Consent** | first, the entry reads about **one named record** and this investigation does not cover that record (`record_not_included`); then, the entry can return a name, an email address or typed text and the operator did not tick personal details (`sensitive_consent_required`). An entry classed `identifiers_only` runs for a covered record with the tick off (ADR-004 §1; owner decision, 18 Dec 2026). An [exempt event-actor read](#the-one-read-that-names-no-record) names no record: it is refused without the tick, or when the tick was made under older wording (both `sensitive_consent_required`), and after three in one question (`event_actor_limit_reached`) |
 | 5 | **Metering** | AID-2's metering circuit breaker is open |
 | 6 | **Credential** | (`select_only_sql` only) the dedicated role is absent, malformed, carries a connection parameter that would redirect it, is the app's own role, is unverifiable, under-provisioned, or over-privileged (including table-wide SELECT on a column declaration) |
 | 7 | **Read** | the entry's parameters do not match the `$n` its SQL references, the statement fails, or the statement timeout cancels it — or, for a `server_owned` entry, its source refuses or misses its deadline |
@@ -289,6 +289,19 @@ required `eventRef` as the whole input. Gate 4b then requires the personal-detai
 and claims one of three lookups the question has across all five entries
 (`claimEventActorLookup` in `session.ts`). The claim comes before the read, so a lookup
 that finds nothing still counts. It joins nothing to the ledger.
+
+**The tick counts for these reads only under its current wording.** Naming somebody
+outside the selected records is something the operator has to have been told. The browser
+sends `consentWordingVersion` with the tick, and `ask/route.ts` grants
+`unselectedPersonalReadsGranted` only when it equals
+`DIAGNOSTICS_CONSENT_WORDING_VERSION` (`consent-copy.ts`). A tab opened before a change
+sends an old version or none: its question is answered and its tick still covers the
+selected records, but an event-actor lookup is refused before it spends one of the three.
+Change the label or description and `consent.test.ts` fails until the version is raised.
+
+After a successful read, `noteExemptPersonalRead` tells the session how many events were
+found and how many named somebody. Those two counts are what the line under the answer
+reads; no name or id is kept.
 
 The free-text `consentRecordExemption` is a different thing and opens nothing: an entry
 carrying one can never surface personal data.

@@ -256,8 +256,13 @@ flowchart TD
   from any event id the assistant holds in that domain. They need not be in the
   selected records, and they are on top of AC10's three searched records. This is what
   the owner's decision of 18 Dec 2026 (ALP-946) accepted; the bounds are the lane's:
-  - no tick, no name; a fourth lookup in a question is refused, and a lookup that finds
-    nothing still counts, so guessing costs the same as asking;
+  - no tick, no name, and a tick made under wording that did not mention these lookups is
+    no tick for them. That refusal's audit row reads `recordConsentTick: "granted"` beside
+    `sensitiveInclusion: "refused"`;
+  - a fourth lookup in a question is refused, and a lookup that finds nothing still
+    counts, so guessing costs the same as asking;
+  - the line under the answer counts the events whose member was named, so a naming the
+    operator did not ask for is visible;
   - each lookup takes one exact event id and the domain's own areas, and there is no
     search by person;
   - the member's id is never returned, and a name adds nobody to the question by itself.

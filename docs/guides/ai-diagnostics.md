@@ -70,25 +70,40 @@ deploy skips that step when `AI_DIAGNOSTICS_DB_PROVISION=off`, and lookups fail 
 ## Asking who did something, or whether an email was sent
 
 **Who was this recorded against?** Ask what happened to the record first, then ask who.
-The answer needs the tick "Include the personal details of the records I selected", and
+The answer needs the tick "Include personal details: names, email addresses and typed text", and
 access to Support & System as well as the area the event belongs to.
 
 - **The name is the member recorded against the event, who may be the person it was
   about.** Some events record only the member they concern. Do not treat the answer as
-  proof that someone did it. **Admin → Help & system → Audit Log** shows the same name,
-  so read the entry's summary and details there to tell which it was.
+  proof that someone did it. Read the entry's summary and details in
+  **Admin → Help & system → Audit Log** to tell which it was.
 - One question can name the member for at most **three** events. Ask again for more.
 - A general search of recent events goes back seven days at most. The history of one
   booking, member or payment goes back further.
-- An automatic process is reported as the system, and somebody who has deleted their
-  account is not named.
+- **"Not recorded" does not mean the event concerns nobody.** It means no acting member
+  is stored for it, which is usual for automatic jobs and messages from Stripe or Xero.
+  The event may still be about a member, and the Audit Log may still show a name on an
+  older entry. A few automatic changes are recorded under a system name instead.
+- Somebody who has deleted their account is not named.
+- The line under the answer says how many events had their member named.
+- If the box is ticked and the assistant still says it needs personal details, the page
+  was opened before the wording beside the box changed. Open the page again in a new tab
+  and tick it there.
 
 **Was the email sent?** Choose the booking, or open the member's page, and ask. This
 needs access to Support & System, Bookings and Membership, and no tick. It covers booking
 emails only, and a member's from the last 180 days. "Accepted by the mail server" does
 not mean it arrived or was read. The answer never shows an address or what the email
-said, and Diagnostics cannot resend one: use
-**Admin → Help & system → Email Deliverability**.
+said.
+
+- An invoice email Xero sends is recorded only when it was withheld, so "nothing
+  recorded" does not mean the invoice was not sent.
+- A chore roster for a child who uses a parent's address is listed under the parent.
+- **Diagnostics cannot resend an email.** To send a booking confirmation, pre-arrival
+  reminder or guest payment link again, use
+  [Send a fresh copy of a booking email](email-deliverability.md#send-a-fresh-copy-of-a-booking-email)
+  on the booking's own page. **Admin → Help & system → Email Deliverability** lists a
+  failed email only once the site has stopped retrying it.
 
 ## Cost per question
 

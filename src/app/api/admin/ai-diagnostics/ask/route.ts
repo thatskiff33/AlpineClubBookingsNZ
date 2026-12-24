@@ -30,8 +30,7 @@ import {
 import { runDiagnosticsAnswer } from "@/lib/diagnostics/answer/loop";
 import { buildDiagnosticsProvenance } from "@/lib/diagnostics/answer/provenance";
 import { DIAGNOSTICS_CONSENT_WORDING_VERSION } from "@/lib/diagnostics/consent-copy";
-import { loadKnowledgeBundle } from "@/lib/diagnostics/knowledge/load";
-import { renderSourceEvidenceBlock, retrieveExcerpts } from "@/lib/diagnostics/knowledge/retrieve";
+import { gatherDeployedCodeEvidence } from "@/lib/diagnostics/knowledge/source-evidence";
 import { readFreshAdminPermissionMatrix } from "@/lib/diagnostics/page-context/authorize";
 import {
   matchDiagnosticsPageRoute,
@@ -468,29 +467,7 @@ export async function POST(request: Request) {
   });
   const session = createDiagnosticsToolSession();
 
-  // DEPLOYED-CODE EVIDENCE (AID-3), when this deployment carries a bundle. A missing
-  // bundle is the expected "diagnostics not provisioned" case and is NOT a refusal:
-  // the answer proceeds on runtime evidence alone, which is the issue's own
-  // "runtime evidence available while deployed-code evidence is not" state seen from
-  // the other side. `loadKnowledgeBundle` never throws.
-  let sourceBlock: string | undefined;
-  const bundle = await loadKnowledgeBundle();
-  if (bundle.ok) {
-    const excerpts = retrieveExcerpts(bundle.bundle, question);
-    if (excerpts.length > 0) sourceBlock = renderSourceEvidenceBlock(excerpts);
-  } else if (bundle.reason !== "missing") {
-    // An unverifiable bundle (malformed, tampered, placeholder commit) is a FAULT,
-    // not the expected "not provisioned" case, and it used to disappear without a
-    // trace: code knowledge was dropped while the provenance still said the answer
-    // was based on the deployed code (ALP-947). The answer's own line now says so
-    // (`codeEvidence` below); this makes it visible to whoever runs the deployment.
-    // Only the reason code, never `detail`, which can carry a parser message.
-    reportAiError({
-      tag: "diagnostics-knowledge-bundle-unusable",
-      message: "The AI Diagnostics knowledge bundle failed verification and was not used",
-      context: { reason: bundle.reason },
-    });
-  }
+  const { sourceBlock, codeEvidence } = await gatherDeployedCodeEvidence(question);
 
   // 12. ANSWER.
   const result = await runDiagnosticsAnswer({
@@ -522,7 +499,7 @@ export async function POST(request: Request) {
     eventActors: session.eventActors(),
     consentWordingOutdated:
       consent.recordConsentGranted && !consent.unselectedPersonalReadsGranted,
-    codeEvidence: bundle.ok ? "available" : "unavailable",
+    codeEvidence,
   });
 
   if (!result.ok) {

@@ -12,12 +12,13 @@ reason: the spec and the built entry each need the new `personalReadExemption`
   new check; the check and its explanation are in `personal-detail.ts`.
 
 file: src/lib/diagnostics/tools/invoke.ts
-lines: 1174
-reason: gate 4b gains one branch that asks `exemptPersonalReadRefusal`; it has
-  to sit in the gate it is an exception to.
+lines: 1179
+reason: gate 4b gains one branch that asks `exemptPersonalReadRefusal`, and step 11
+  one call that counts what an exempt read returned; each has to sit at its own
+  gate, and both decisions live in `personal-detail.ts`.
 
 function: src/lib/diagnostics/tools/invoke.ts#invokeDiagnosticsTool
-lines: 704
+lines: 708
 reason: the same growth as the file's; the gate order is the contract the
   executor's tests pin, and the decision itself was moved out.
 
@@ -27,7 +28,7 @@ reason: the allowlist is one reviewed list, and each grant is argued for in the
   paragraph above it; a second file would split the list from its reasons.
 
 file: src/lib/diagnostics/tools/types.ts
-lines: 777
+lines: 778
 reason: one new member of the closed refusal list, its operator sentence, and
   the audit row's field comments, all beside the values they document.
 
