@@ -466,13 +466,7 @@ export default async function BookingDetailPage({
         payment={payment}
       />
 
-      <BookingNotesAndHistory
-        booking={booking}
-        viewer={viewer}
-        club={club}
-        access={access}
-        history={history}
-      />
+      <BookingNotesAndHistory booking={booking} viewer={viewer} club={club} access={access} history={history} />
 
       <p className="text-xs text-muted-foreground">
         Waiting on a booking email? This page always shows the live status of

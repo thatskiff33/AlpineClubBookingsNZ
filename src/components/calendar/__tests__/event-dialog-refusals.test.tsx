@@ -14,6 +14,7 @@ import type { RefusalAudience } from "@/hooks/refused-write";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
 import type { CalendarEventDTO } from "@/lib/calendar-events";
+import { requireCalendarDate } from "@/lib/club-time";
 import { MEMBER_CALENDAR_CHANGE_FORBIDDEN, MEMBER_MEETING_JOIN_FORBIDDEN } from "@/lib/member-refusal-copy";
 import { ADMIN_MEETING_JOIN_FORBIDDEN, MEETING_JOIN_FAILED } from "../calendar-event-refusals";
 import { EventDialog } from "../event-dialog";
@@ -45,7 +46,7 @@ function openDialog(audience: RefusalAudience, answer: Answer, event: CalendarEv
       open
       onOpenChange={onOpenChange}
       event={event}
-      initialDate="2026-08-03"
+      initialDate={requireCalendarDate("2026-08-03")}
       canCreate
       canManage
       canEditExisting={canEditExisting}
