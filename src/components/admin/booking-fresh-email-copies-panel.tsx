@@ -9,12 +9,12 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
-  deskWriteSentence,
   FRESH_COPY_FAILED,
   FRESH_COPY_SERVER_UNCONFIRMED,
   FRESH_COPY_UNCONFIRMED,
   FRESH_COPY_WORDED_5XX,
 } from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import {
   BOOKING_FRESH_COPY_ANCHOR,
@@ -88,7 +88,7 @@ export function BookingFreshEmailCopiesPanel({
         // fault may follow a send, so it is unconfirmed.
         show(
           false,
-          deskWriteSentence(res.status, body, {
+          writeOutcomeSentence(res.status, body, {
             failed: FRESH_COPY_FAILED,
             unconfirmed: FRESH_COPY_SERVER_UNCONFIRMED,
             worded: FRESH_COPY_WORDED_5XX,

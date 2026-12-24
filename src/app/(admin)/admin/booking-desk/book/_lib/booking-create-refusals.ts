@@ -1,4 +1,4 @@
-import { deskWriteSentence } from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
@@ -37,9 +37,9 @@ export const quoteRefusal = (status: number, body: unknown) =>
 // try again") and a Xero lock-date check that could not run with another ("try
 // again", "reconnect Xero"); both are kept. Any other server fault is unconfirmed.
 const createRefusal = (status: number, body: unknown) =>
-  deskWriteSentence(status, body, { failed: CREATE_FAILED, unconfirmed: CREATE_SERVER_UNCONFIRMED, contended: true });
+  writeOutcomeSentence(status, body, { failed: CREATE_FAILED, unconfirmed: CREATE_SERVER_UNCONFIRMED, contended: true });
 const draftRefusal = (status: number, body: unknown) =>
-  deskWriteSentence(status, body, { failed: DRAFT_FAILED, unconfirmed: DRAFT_SERVER_UNCONFIRMED, contended: true });
+  writeOutcomeSentence(status, body, { failed: DRAFT_FAILED, unconfirmed: DRAFT_SERVER_UNCONFIRMED, contended: true });
 
 /**
  * What `POST /api/bookings` came back with. A refused reply carries the sentence

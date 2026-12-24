@@ -4,12 +4,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
-  deskWriteSentence,
   RESEND_FAILED,
   RESEND_SERVER_UNCONFIRMED,
   RESEND_UNCONFIRMED,
   RESEND_WORDED_5XX,
 } from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 
 /**
@@ -60,7 +60,7 @@ export function ResendAdditionalPaymentButton({
         // The route words its 502 and 503 ("nothing was sent"); any other server
         // fault may follow the send (its audit row is written after it).
         setError(
-          deskWriteSentence(res.status, body, {
+          writeOutcomeSentence(res.status, body, {
             failed: RESEND_FAILED,
             unconfirmed: RESEND_SERVER_UNCONFIRMED,
             worded: RESEND_WORDED_5XX,

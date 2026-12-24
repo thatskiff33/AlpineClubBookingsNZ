@@ -66,6 +66,9 @@ afterEach(() => {
 });
 
 const reply = (status: number, body: unknown) => Response.json(body, { status });
+// The route's own 409 for a changed preview, pinned against its source below.
+const STALE_409 =
+  "The preview has changed since you checked it. Any bookings already imported stay imported and are not imported twice; check the new preview before you confirm again.";
 const html = (status: number) => new Response("<html>Gateway</html>", { status, headers: { "Content-Type": "text/html" } });
 const says = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(text));
 
@@ -90,6 +93,9 @@ function serveImport({ preview, confirm }: Answers) {
 
 async function reachPreview() {
   render(<BookingImportDialog open onOpenChange={vi.fn()} onImported={vi.fn()} />);
+  await uploadAndPreview();
+}
+async function uploadAndPreview() {
   const input = document.getElementById("booking-import-file") as HTMLInputElement;
   // jsdom's File has no text(); the dialog only needs a name and its text.
   const file = { name: "bookings.csv", text: async () => CSV };
@@ -136,6 +142,45 @@ describe("import dialog: the confirm", () => {
     await reachConfirm();
     await says("The file changed since you previewed it.");
     expect(await screen.findByRole("button", { name: /^Import 1 booking / })).toBeInTheDocument();
+  });
+
+  it("shows the route's 409 after an earlier slice imported bookings, which says they stay imported", async () => {
+    let calls = 0;
+    serveImport({
+      confirm: () =>
+        ++calls === 1
+          ? reply(200, { batchId: "batch-1", imported: 1, refused: 0, remaining: 1 })
+          : reply(409, { error: STALE_409, plan: { ...PLAN, digest: "d2" } }),
+    });
+    await reachConfirm();
+    await says(STALE_409);
+    expect(calls).toBe(2);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was written");
+  });
+
+  it("shows the batch's figures to date as each slice reports them, not a running sum", async () => {
+    // The route returns the whole batch's imported and refused counts every time.
+    const slices = [
+      { batchId: "batch-1", imported: 2, refused: 0, remaining: 2 },
+      { batchId: "batch-1", imported: 3, refused: 1, remaining: 1 },
+    ];
+    let release: (answer: Response) => void = () => {};
+    let calls = 0;
+    serveImport({
+      confirm: () => {
+        const slice = slices[calls++];
+        return slice ? reply(200, slice) : new Promise<Response>((resolve) => (release = resolve));
+      },
+    });
+    const onImported = vi.fn();
+    render(<BookingImportDialog open onOpenChange={vi.fn()} onImported={onImported} />);
+    await uploadAndPreview();
+    fireEvent.click(await confirmButton());
+    // The third slice is in flight: the progress shows the second slice's figures as sent.
+    await waitFor(() => expect(calls).toBe(3));
+    expect(screen.getByRole("status")).toHaveTextContent("Imported 3, refused 1; 1 still to do.");
+    release(reply(200, { batchId: "batch-1", imported: 4, refused: 1, remaining: 0 }));
+    await waitFor(() => expect(onImported).toHaveBeenCalledWith("batch-1"));
   });
 
   it("says a 409 with no sentence could not continue, never that it failed", async () => {
@@ -223,6 +268,25 @@ describe("import batch page: the reversal", () => {
     expect(document.body).not.toHaveTextContent("Failed to fetch");
   });
 
+  it("keeps the page and the dialog when the reload after a failed slice fails too, with the network down", async () => {
+    let loads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/reverse")) throw new TypeError("Failed to fetch");
+      // The first load shows the batch; the reload after the failed slice has no network.
+      if (++loads === 1) return reply(200, DETAIL);
+      throw new TypeError("Failed to fetch");
+    }));
+    await reachReverse();
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(dialog).toHaveTextContent(REVERSE_DROPPED));
+    await waitFor(() => expect(loads).toBe(2));
+    // The load error sits beside the page; the dialog still offers to reverse again.
+    expect(await screen.findByText(/The import batch could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveTextContent(REVERSE_DROPPED);
+    expect(screen.getAllByRole("button", { name: "Reverse batch" }).at(-1)).toBeEnabled();
+    expect(screen.getByText("Lodge")).toBeInTheDocument();
+  });
+
   it.each([
     ["an unreadable success", () => html(200)],
     ["a success with no rows", () => reply(200, { outcome: "reversed" })],
@@ -238,7 +302,9 @@ describe("import batch page: the reversal", () => {
 // the route source so a reworded route cannot drift from what the screen says.
 describe("the routes' 500 sentences", () => {
   it("are the ones the screens keep", () => {
-    expect(readFileSync("src/app/api/admin/bookings/import/confirm/route.ts", "utf8")).toContain(IMPORT_STOPPED);
+    const confirmRoute = readFileSync("src/app/api/admin/bookings/import/confirm/route.ts", "utf8");
+    expect(confirmRoute).toContain(IMPORT_STOPPED);
+    expect(confirmRoute).toContain(STALE_409);
     expect(readFileSync("src/app/api/admin/bookings/import/batches/[id]/reverse/route.ts", "utf8")).toContain(REVERSE_STOPPED);
   });
 });

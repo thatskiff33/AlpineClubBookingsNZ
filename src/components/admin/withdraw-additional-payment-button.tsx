@@ -4,12 +4,12 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
-  deskWriteSentence,
   WITHDRAW_FAILED,
   WITHDRAW_SERVER_UNCONFIRMED,
   WITHDRAW_UNCONFIRMED,
   WITHDRAW_WORDED_5XX,
 } from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -63,7 +63,7 @@ export function WithdrawAdditionalPaymentButton({
         // the status first"); any other server fault may follow the card
         // request's cancellation, which runs before the ledger write.
         setError(
-          deskWriteSentence(res.status, body, {
+          writeOutcomeSentence(res.status, body, {
             failed: WITHDRAW_FAILED,
             unconfirmed: WITHDRAW_SERVER_UNCONFIRMED,
             worded: WITHDRAW_WORDED_5XX,

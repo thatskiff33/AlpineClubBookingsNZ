@@ -151,7 +151,8 @@ export function BookingImportDialog({
         })
         const reply = await readApiErrorBody(response)
         if (response.status === 409) {
-          // The preview changed (or the batch was reversed): nothing was written.
+          // The preview changed (or the batch was reversed). Earlier slices may have
+          // imported bookings, and they stay imported and are never imported twice.
           const plan = jsonObjectOrNull(reply)?.plan as BookingImportPlan | undefined
           if (plan) setPreview({ plan, existingBatch: preview.existingBatch })
           setError(saveErrorMessage(saveRefusalFromBody(response.status, reply, "The import could not continue"), "The import could not continue"))
@@ -170,8 +171,9 @@ export function BookingImportDialog({
           setError(IMPORT_UNREADABLE)
           return
         }
-        totals.imported += slice.imported
-        totals.refused += slice.refused
+        // The route reports the batch's figures to date, so each slice replaces the last.
+        totals.imported = slice.imported
+        totals.refused = slice.refused
         totals.remaining = slice.remaining
         setProgress({ ...totals })
         if (slice.remaining === 0) {

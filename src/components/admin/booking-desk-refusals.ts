@@ -1,4 +1,4 @@
-import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
+import { keptWordedSentence, writeOutcomeSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
@@ -23,45 +23,6 @@ export const IMPORT_PREVIEW_FORBIDDEN = `Your admin role cannot preview a bookin
 export const WORK_PARTIES_VIEW_FORBIDDEN = `Your admin role cannot view work parties for this booking. Bookings view access is required. ${PERMISSIONS}`;
 export const BOOKING_WORK_PARTY_VIEW_FORBIDDEN = `Your admin role cannot view this booking's work party. Bookings view access is required. ${PERMISSIONS}`;
 export const WORK_PARTY_PREVIEW_FORBIDDEN = `Your admin role cannot check the new total for this change. Bookings edit access is required. ${PERMISSIONS}`;
-
-/**
- * How a refused write is worded. A 4xx is the route's sentence (or `failed`, with
- * the shared reason for a bare 403); a server fault is `unconfirmed`, because a
- * route's last catch can follow a commit and a proxy's page says nothing about
- * the write. Two exceptions keep the route's own words, each pinned per writer:
- * the statuses a route documents as worded (`worded`, such as "nothing was
- * sent"), and the busy 503 of a route that answers contention with
- * `transactionContendedResponse` (`contended`).
- */
-export interface DeskWrite {
-  /** A 4xx with no sentence of its own. */
-  failed: string;
-  /** Any other server fault: the write may have gone through. */
-  unconfirmed: string;
-  /** Statuses whose route words them for the officer, kept as sent. */
-  worded?: readonly number[];
-  /** The route answers a busy transaction with its worded 503. */
-  contended?: boolean;
-  /**
-   * The 500 sentence a route sends only when its one transaction rolled back.
-   * Kept when the body is exactly it; any other 500 is `unconfirmed`.
-   */
-  rolledBack?: string;
-}
-
-export function deskWriteSentence(status: number, body: unknown, write: DeskWrite): string {
-  const fallback = status >= 500 ? write.unconfirmed : write.failed;
-  if (write.rolledBack !== undefined && keptWordedSentence(status, body, "", 500) === write.rolledBack) {
-    return write.rolledBack;
-  }
-  for (const worded of write.worded ?? []) {
-    const kept = keptWordedSentence(status, body, fallback, worded);
-    if (kept !== null) return kept;
-  }
-  return write.contended
-    ? contendedWriteRefusalSentence(status, body, fallback)
-    : saveRefusalSentence(status, body, fallback);
-}
 
 // A dropped connection, or a success reply that cannot be read, leaves the
 // outcome unknown: the server may have done the write. None of these says it
@@ -90,12 +51,13 @@ export const NO_EMAILS_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage("the N
 
 export const FRESH_COPY_FAILED = "The fresh copy could not be sent.";
 const CHECK_FRESH_COPY =
-  "Do not send another yet. Reload the page and check the booking's delivery log first; the owner may already have it. A failed copy is never retried automatically.";
+  "Do not send another yet. The owner may already have it, so ask them first. Reload the page to see whether this copy is listed as failed. A failed copy is never retried automatically.";
 export const FRESH_COPY_UNCONFIRMED = unverifiedWriteMessage("the fresh copy was sent", CHECK_FRESH_COPY);
 export const FRESH_COPY_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage("the fresh copy was sent", CHECK_FRESH_COPY);
 
 const CHECK_PAYMENT = "Reload the booking and check before recording it again.";
-export const MANUAL_PAYMENT_FAILED = "Could not record this payment.";
+export const manualPaymentFailed = (direction: "paid" | "unpaid") =>
+  direction === "paid" ? "Could not record this payment." : "Could not reverse this manual payment.";
 export const manualPaymentUnconfirmed = (direction: "paid" | "unpaid", fromServer: boolean) => {
   const outcome = direction === "paid" ? "this payment was recorded" : "this manual payment was reversed";
   const check = direction === "paid" ? CHECK_PAYMENT : "Reload the booking and check before reversing it again.";
@@ -121,8 +83,8 @@ export async function manualPaymentReply(
       : { kind: "done", message: typeof data.message === "string" ? data.message : "Done." };
   }
   const serverFault = manualPaymentUnconfirmed(direction, true);
-  const message = deskWriteSentence(response.status, body, {
-    failed: MANUAL_PAYMENT_FAILED,
+  const message = writeOutcomeSentence(response.status, body, {
+    failed: manualPaymentFailed(direction),
     unconfirmed: serverFault,
     contended: true,
   });
@@ -132,9 +94,6 @@ export async function manualPaymentReply(
 export const WORK_PARTY_LOAD_FAILED = "Could not load the work parties for this booking.";
 export const BOOKING_WORK_PARTY_LOAD_FAILED = "Could not load this booking's work party.";
 export const WORK_PARTY_PREVIEW_FAILED = "Could not check the new total.";
-// The route's own 500 for a change that rolled back, which says nothing was changed.
-export const WORK_PARTY_ADD_ROLLED_BACK = "The booking could not be added to the work party. Nothing was changed.";
-export const WORK_PARTY_REMOVE_ROLLED_BACK = "The booking could not be removed from the work party. Nothing was changed.";
 const CHECK_WORK_PARTY = "Reload the booking and check its price and history before trying again.";
 export const WORK_PARTY_ADD_UNCONFIRMED = unverifiedWriteMessage("the booking was added to the work party", CHECK_WORK_PARTY);
 export const WORK_PARTY_REMOVE_UNCONFIRMED = unverifiedWriteMessage("the booking was removed from the work party", CHECK_WORK_PARTY);
@@ -143,9 +102,9 @@ export const WORK_PARTY_REMOVE_SERVER_UNCONFIRMED = unconfirmedServerWriteMessag
 
 /**
  * The sentence for a refused work party add or remove. A preview writes nothing,
- * so its bare 403 is about checking the total; an apply is a write. The route's
- * 500 for a rolled-back change says nothing was changed and is kept only when the
- * body is exactly it; any other server fault is unconfirmed. Its worded 503 (the
+ * so its bare 403 is about checking the total and a failure says the total could
+ * not be checked; an apply is a write, and any server fault is unconfirmed (a
+ * connection lost at commit reaches the route's 500 too). Its worded 503 (the
  * Xero lock-date check, "try again") is kept either way.
  */
 export function workPartyRefusalSentence(
@@ -158,15 +117,14 @@ export function workPartyRefusalSentence(
   const failed = `The booking could not be ${add ? "added to" : "removed from"} the work party.`;
   if (mode === "preview") {
     return (
-      keptWordedSentence(status, body, failed, 503) ??
-      loadRefusalFromBody(status, body, failed, WORK_PARTY_PREVIEW_FORBIDDEN).message
+      keptWordedSentence(status, body, WORK_PARTY_PREVIEW_FAILED, 503) ??
+      loadRefusalFromBody(status, body, WORK_PARTY_PREVIEW_FAILED, WORK_PARTY_PREVIEW_FORBIDDEN).message
     );
   }
-  return deskWriteSentence(status, body, {
+  return writeOutcomeSentence(status, body, {
     failed,
     unconfirmed: add ? WORK_PARTY_ADD_SERVER_UNCONFIRMED : WORK_PARTY_REMOVE_SERVER_UNCONFIRMED,
     worded: WORK_PARTY_WORDED_5XX,
-    rolledBack: add ? WORK_PARTY_ADD_ROLLED_BACK : WORK_PARTY_REMOVE_ROLLED_BACK,
   });
 }
 

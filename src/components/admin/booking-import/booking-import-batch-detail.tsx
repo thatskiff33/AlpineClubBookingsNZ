@@ -128,14 +128,14 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
     }
   }
 
-  if (loadError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {loadError}
-      </p>
-    )
-  }
-  if (!detail) return <p className="text-sm text-muted-foreground">Loading...</p>
+  // Once the batch has been shown, a failed reload (after a reversal) keeps the page
+  // and the dialog, and shows its error beside them.
+  const loadAlert = loadError ? (
+    <p role="alert" className="text-sm text-destructive">
+      {loadError}
+    </p>
+  ) : null
+  if (!detail) return loadAlert ?? <p className="text-sm text-muted-foreground">Loading...</p>
 
   const { batch, reversal } = detail
   const untouched = reversal.totals.UNTOUCHED
@@ -144,6 +144,7 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
 
   return (
     <div className="space-y-6">
+      {loadAlert}
       <Card>
         <CardHeader>
           <CardTitle headingLevel={2} className="flex items-center gap-2">
