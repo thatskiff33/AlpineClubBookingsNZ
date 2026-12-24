@@ -6696,9 +6696,10 @@ the pre-#4217 code). Now:
   process never sent, exactly once. The credit-note allocation write and the
   outbound completion of a note's own allocation that would race it take the
   same row first (#4449, #5289 B, below), so whichever commits second counts
-  the correction and a writer queued on `lock(1)` reads the net. After it
-  commits, outside every lock, a keep or a replay with an applied correction
-  still triggers the inbound recount, which takes no advisory lock
+  the correction, and its links and the total commit together: a writer queued
+  on `lock(1)` never reads one without the other. After it commits, outside
+  every lock, a keep or a replay with an applied correction still triggers the
+  inbound recount, which takes no advisory lock
   (`repairRefundedPaymentBusinessState`, no note of its own) as a backstop,
   whose claim on the row as read loses to any writer in between; it adds no
   key. Both run only when exactly one payment matches the invoice
@@ -10926,16 +10927,24 @@ read again under the rows; an allocation committed in between that names a
 payment not held rolls the write back, and it runs again (three attempts,
 then the event is retried). A settle holding a row has either committed before
 the status changes, and its total is decided again here, or waits and reads
-the status this write left; the cancel queued on `lock(1)` reads that total.
+the status this write left. The settle's commit frees the row and `lock(1)` at
+once, and PostgreSQL does not promise which waiter goes next: a cancel queued on
+`lock(1)` reads this write's total, or goes first and reads the settle's with
+the note still counted, as a cancel made before the void does. This write then
+decides the total after that cancel: the credit the cancel recorded holds the
+bank-transfer floor, and an officer is alerted once Xero has the credit's own
+note.
 A live reading over a live link changes nothing a total reads and keeps the
 funnel's own write with no `Payment` row, so the sync's first wait on the row
-is still its allocation write or removal, and a newer reading's removal still
-decides straight after the settle it queued behind. The note's other links
+is still its allocation write or removal, and a newer reading's removal queues
+behind the settle alone. The note's other links
 keep the funnel (a refund note's void takes its row there, #4200). Order
 (`INV-LOCK-002`): `Payment` rows, then link rows, as the allocation write; no
 new key, and `lockPaymentForRefundedTotal` is still the one statement.
 `kept-settle-queued-cancel.realdb.test.ts` drives a void before and during the
-settle (VOID cases); without the rows the queued reader sees the note counted.
+settle (VOID cases); without the rows the queued reader finds the note voided
+and its amount still counted. Its CANCEL FIRST cases drive a cancel that beats
+the change: what it credits, and what tells an officer.
 
 **A lowered bank-transfer total records what it leaves above the booking
 (#5561, `INV-PAY-180`).** `recordUncountedNoteExcess`
@@ -10986,7 +10995,8 @@ throws and its event is retried: a refund note's link write takes no `Payment`
 row, so it can commit between those statements. The recount reads them in one
 read-only snapshot. `kept-settle-queued-cancel.realdb.test.ts` drives both
 commit orders and a fold above the rows, each with a writer queued on `lock(1)`
-and the `Payment` row, through the real inbound sync (#5289 G), for a payment
+and the `Payment` row that must find links and total in agreement whichever
+waiter wakes first, through the real inbound sync (#5289 G), for a payment
 named only by its link (C) and for the outbound completion (B); `kept-settle-failed-card-refund.realdb.test.ts` drives a
 keep over a failed-later card refund on a bank transfer.
 
