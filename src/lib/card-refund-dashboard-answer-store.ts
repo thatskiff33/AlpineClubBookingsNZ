@@ -393,12 +393,13 @@ export async function writeDecisions(
  * The member-money journal's half of an answer or an Undo, in the transaction
  * that records it, under the Payment row it holds: the one cash writer reads
  * the rows just written and posts or reverses `refund-answer:<refund>`
- * (`reverseUngivenAnswer`). A journal fault rolls the answer back with it.
+ * (`reverseUngivenAnswer`). What the journal's rules refuse leaves the answer standing and the refund listed
+ * by the census; any other journal fault rolls the answer back with it.
  */
 export async function followDashboardAnswersInJournal(
   tx: Prisma.TransactionClient,
   journal: BookingJournalContext,
-  input: { paymentId: string; undone?: { stripeRefundId: string; memberId: string } },
+  input: { paymentId: string; justAnswered?: ReadonlySet<string>; undone?: { stripeRefundId: string; memberId: string } },
 ): Promise<void> {
   await postCardRefundCash(tx, journal, { ...input, attemptKeys: new Map() });
 }
@@ -416,7 +417,8 @@ export async function settleListedDashboardRefunds(input: {
   return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, input.paymentId);
     const settled = await applyDashboardRefundAnswers(tx, input);
-    if (settled.adoptedByOperation.size > 0) await followDashboardAnswersInJournal(tx, journal, { paymentId: input.paymentId });
+    const justAnswered = new Set([...settled.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
+    if (justAnswered.size > 0) await followDashboardAnswersInJournal(tx, journal, { paymentId: input.paymentId, justAnswered });
     return settled;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }

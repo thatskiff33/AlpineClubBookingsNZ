@@ -492,13 +492,13 @@ async function dashboardRefund(input: { recoveryKey?: string; siblingCents?: num
     ...(input.siblingCents ? [{ paymentTransactionId: t.row.id, amountCents: input.siblingCents }] : [])]; };
   mark();
   await t.refund(t.row, "re_dash", cents);
-  const follow = (undone?: { stripeRefundId: string; memberId: string }) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undone });
+  const follow = (undone?: { stripeRefundId: string; memberId: string }, justAnswered?: ReadonlySet<string>) => postCardRefundCash(t.db.tx, context, { paymentId: `${t.id}-payment`, attemptKeys: new Map(), undone, justAnswered });
   let live: Record<string, unknown> | undefined;
   const answer = (source: "automatic" | "officer", extra: Record<string, unknown> = {}) => {
     mark("re_dash");
     live = t.db.seed("cardRefundDashboardAnswer", { id: `answer-${t.db.rows("cardRefundDashboardAnswer").length}`, paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: cents,
       paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source, answeredByMemberId: source === "officer" ? OFFICER : null, ...extra })[0]!;
-    return follow();
+    return follow(undefined, new Set(["re_dash"]));
   };
   /** An Undo as a release before #5535 recorded it, without the journal's step. */
   const undoRecordOnly = () => { mark(); live!.undoneAt = new Date(context.effectiveAt); };
@@ -542,16 +542,154 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect(await resolveCardRefundObligation(t.db.tx, failedLater)).toEqual({ scope: "cancellation", id: t.id });
   });
 
-  it("MUTATION: an undone answer leaves the slice's own key free to send, and that send's refund then spends it", async () => {
+  it("MUTATION: an answered slice is refused a send; undone, its own key is free to send, and that send's refund then spends it", async () => {
     const t = await dashboardRefund();
     const send = () => t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
     await t.answer("officer");
-    expect(await send()).toEqual({ outcome: "skipped", reason: "key-already-decided" });
+    await expect(send()).rejects.toMatchObject({ name: "MemberMoneyReservationRefused", message: expect.stringContaining("re_dash") });
+    t.mark(); // a row that has lost the mark: the record still numbers the slice it paid
+    await expect(send()).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+    t.mark("re_dash");
     await t.undo();
     expect(await send()).toMatchObject({ outcome: "reserved", attemptKey: `${t.key}#2`, replayed: false });
     await t.refund(t.row, "re_sent", 8_000, "succeeded", t.key);
     await t.refund(t.row, "re_sent", 8_000, "failed"); // reversed, but Stripe replays it to this key
     expect(await send()).toEqual({ outcome: "skipped", reason: "key-already-decided" });
+  });
+
+  it("MUTATION: a slice the record says a dashboard refund paid is refused a send though the journal posted no answer, and only that slice", async () => {
+    const t = await dashboardRefund({ siblingCents: 3_000 });
+    const sender = `booking_cancel_refund_${t.id}_${t.row.id}`;
+    const debt = { scope: "cancellation" as const, id: t.id };
+    t.db.rows("paymentRefund", { stripeRefundId: "re_dash" })[0]!.stripePaymentIntentId = "another-capture"; // no answer can post
+    expect(await t.answer("automatic")).toBe(0);
+    await expect(t.reserve(t.row, debt, `${sender}_5000`, 5_000)).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+    expect(await t.reserve(t.row, debt, `${sender}_3000`, 3_000)).toMatchObject({ outcome: "reserved" });
+    // Not a debt in the journal: the record alone holds the send.
+    await expect(t.reserve(t.row, { scope: "modification", id: "absent" }, `${sender}_5000`, 5_000)).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+    await expect(reserveCardRefundSlice(t.db.tx, INACTIVE, { paymentId: `${t.id}-payment`, obligation: debt, attemptKey: `${sender}_5000`, senderKeyPrefix: sender,
+      paymentTransactionId: t.row.id, amountCents: 5_000, planAttemptKeys: [] })).rejects.toBeInstanceOf(MemberMoneyReservationRefused);
+    // Stripe has failed that refund, and this run has not yet released its answer: it paid nothing.
+    t.db.rows("paymentRefund", { stripeRefundId: "re_dash" })[0]!.status = "failed";
+    expect(await t.reserve(t.row, { scope: "modification", id: "absent" }, `${sender}_5000`, 5_000)).toEqual({ outcome: "skipped", reason: "no-obligation" });
+  });
+
+  /** The app reserved the slice and sent it, and Stripe's reply was lost; the dashboard refund's answer then consumed that reservation. */
+  async function lostReply() {
+    const t = await dashboardRefund();
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
+    expect(await t.answer("automatic")).toBe(1);
+    expect(t.reservation(`${t.key}#2`)).toBeNull();
+    /** The app's own refund turns up, by the key it was sent under. */
+    const lateRefund = (attemptKey = t.key, cents = 8_000) => t.refund(t.row, "re_app", cents, "succeeded", attemptKey);
+    const paidByOurs = async () => {
+      expect(t.answers("re_app")).toEqual([{ origin: "APP", actor: null, standing: true }]);
+      expect(t.family(t.root)).toMatchObject({ funded: 8_000, paid: 8_000, reserved: 0 });
+      expect([(await t.census()).map((f) => f.identity).filter((id) => id !== "re_dash"), t.caps()]).toEqual([[], []]);
+      expect([await t.follow(), await t.refund(t.row, "re_app", 8_000, "succeeded", t.key)]).toEqual([0, 0]);
+    };
+    return { ...t, lateRefund, paidByOurs };
+  }
+
+  it.each(["before the Undo", "after the Undo", "before Stripe fails the dashboard refund", "after Stripe fails the dashboard refund"])(
+    "MUTATION: the app's own refund, its reply lost, answers its debt when it turns up %s", async (order) => {
+      const t = await lostReply();
+      const ends = async () => {
+        if (order.includes("Undo")) await t.undo();
+        else await t.refund(t.row, "re_dash", 8_000, "failed");
+      };
+      if (order.startsWith("before")) {
+        expect(await t.lateRefund()).toBe(1);
+        // The record says the dashboard refund paid the slice, so its answer stands and ours is listed.
+        expect([t.answers("re_app"), (await t.census()).map((f) => f.identity)]).toEqual([[], ["re_app"]]);
+        await ends();
+      } else {
+        await ends();
+        expect(await t.lateRefund()).toBe(2);
+      }
+      await t.paidByOurs();
+    });
+
+  it("MUTATION: a late refund answers only its own key's slice, and only while nothing but undone answers used that key", async () => {
+    const stays = async (t: Awaited<ReturnType<typeof lostReply>>) => {
+      expect(t.answers("re_app")).toEqual([]);
+      expect((await t.census()).map((f) => f.identity)).toContain("re_app");
+    };
+    const before = await lostReply(); // a key that reserved nothing: a refund from before M4c
+    await before.undo();
+    await before.lateRefund("before_m4c_key");
+    await stays(before);
+
+    const other = await lostReply(); // other cents than the slice's
+    await other.undo();
+    await other.lateRefund(other.key, 7_999);
+    await stays(other);
+
+    const released = await lostReply(); // a later claim of the key, released with no refund: who paid is no longer exact
+    await released.undo();
+    await released.reserve(released.row, { scope: "cancellation", id: released.id }, released.key, 8_000);
+    await releaseReservationByOperator(released.db.tx, context, { reservationId: released.reservation(`${released.key}#2`)!.id as string });
+    await released.lateRefund();
+    await stays(released);
+
+    const spent = await lostReply(); // another refund of ours already answers the key
+    await spent.undo();
+    await spent.refund(spent.row, "re_first", 8_000, "succeeded", spent.key);
+    expect(spent.answers("re_first")).toHaveLength(1);
+    await spent.lateRefund();
+    await stays(spent);
+  });
+
+  it("MUTATION: a late refund never takes a claim still waiting on Stripe, and supersedes no other claim", async () => {
+    const t = await lostReply();
+    await t.lateRefund();
+    await t.undo();
+    await t.paidByOurs();
+    const waiting = await lostReply();
+    await waiting.undo();
+    await waiting.reserve(waiting.row, { scope: "cancellation", id: waiting.id }, waiting.key, 8_000); // sent again, in flight
+    waiting.db.seed("paymentRefund", { id: "re_app", paymentId: `${waiting.id}-payment`, paymentTransactionId: waiting.row.id, stripeRefundId: "re_app", stripePaymentIntentId: waiting.row.stripePaymentIntentId,
+      amountCents: 8_000, status: "succeeded", createdAt: new Date(context.effectiveAt), updatedAt: new Date(context.effectiveAt) });
+    await waiting.follow(); // this run does not know the refund's key, so its R12 names none
+    expect([waiting.answers("re_app"), waiting.release(`${waiting.key}#2`)]).toEqual([[], null]);
+
+    // The slice's re-planned key is reserved beside it: ours is refused for want of room, and leaves that claim open.
+    const beside = await lostReply();
+    await beside.undo();
+    const replanned = `${beside.key}_refused1`;
+    await beside.reserve(beside.row, { scope: "cancellation", id: beside.id }, replanned, 8_000);
+    const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
+    expect(await beside.lateRefund()).toBe(1); // its cash alone
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+    expect([beside.release(replanned), beside.answers("re_app"), beside.caps()]).toEqual([null, [], []]);
+  });
+
+  it.each(["dashboard", "own key"])("MUTATION: a stored state already past a cap refuses the %s answer alone: the payment's other refunds are still recorded", async (kind) => {
+    const t = await dashboardRefund();
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
+    t.db.rows("memberMoneyObligation", { obligationKey: t.root })[0]!.faceCents = 5_000; // the claim now holds more than the debt
+    if (kind === "dashboard") {
+      t.mark("re_dash");
+      t.db.seed("cardRefundDashboardAnswer", { id: "stored", paymentId: `${t.id}-payment`, stripeRefundId: "re_dash", amountCents: 8_000, paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source: "automatic" });
+    }
+    const [error, warn] = [vi.spyOn(logger, "error").mockImplementation(() => undefined as never), vi.spyOn(logger, "warn").mockImplementation(() => undefined as never)];
+    const other = await t.capture(1_000, false);
+    if (kind === "dashboard") expect(await t.refund(other, "re_other", 1_000)).toBe(1);
+    else expect(await t.refund(t.row, "re_dash", 8_000, "succeeded", t.key)).toBe(0);
+    expect(await t.refund(other, "re_another", 500)).toBe(1);
+    expect(t.answers()).toEqual([]);
+    expect(t.release(t.key)).toBeNull();
+    expect([error.mock.calls.length, warn.mock.calls.length]).toEqual([0, kind === "dashboard" ? 2 : 1]); // met before: not an error on every run
+    error.mockRestore();
+    warn.mockRestore();
+  });
+
+  it("a fault that is not the journal's refusal is never swallowed by a catch-up", async () => {
+    const t = await dashboardRefund();
+    const createMany = t.db.tx.memberMoneyRefundReservation.createMany;
+    t.db.tx.memberMoneyRefundReservation.createMany = (async () => { throw new Error("connection lost"); }) as unknown as typeof createMany;
+    await expect(t.answer("automatic")).rejects.toThrow("connection lost");
   });
 
   it("applies nothing for an answer that it paid none of the debts, an open question, a debt not in the journal, or a slice not marked", async () => {
@@ -591,6 +729,11 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect(t.db.rows("memberMoneyRefundReservationRelease")).toEqual([]);
     expect(t.family(t.root)).toMatchObject({ funded: 8_000, reserved: 8_000 });
     expect(error).toHaveBeenCalledWith(expect.objectContaining({ stripeRefundId: "re_dash" }), expect.stringContaining("#5535"));
+    // Refused again on every later run, which is not news: a warning.
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined as never);
+    expect(await t.follow()).toBe(0);
+    expect([error.mock.calls.length, warn.mock.calls.length]).toEqual([1, 1]);
+    warn.mockRestore();
     error.mockRestore();
     expect((await t.census()).map((f) => f.kind)).toContain("UNAPPLIED_CARD_REFUND");
   });

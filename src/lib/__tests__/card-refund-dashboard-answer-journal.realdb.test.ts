@@ -6,6 +6,7 @@ import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
@@ -39,6 +40,8 @@ const CUTOFF_MIGRATION = "20261115010000_card_refund_failed_later_cutoff";
 /** After the migrations its writers read finished on this database. */
 let refundCreatedSeconds = 0;
 let db: PrismaClient;
+/** Its own client, so the row it holds is never one the raced writers' pool could be waiting to borrow a connection for. */
+let holderClient: PrismaClient;
 // Loaded in `beforeAll`, never at the top of the file. The harness imports many suites into one module graph: a module
 // loaded while it is still importing them keeps the doubles registered so far, so a later suite's double, or a spy set
 // on it, is missed (Stripe's, and `member-money/internal/hand-backs`, which `doors` re-exports).
@@ -109,8 +112,10 @@ const census = async (debt: Debt) => (await db.$transaction((tx) => readBookingR
 /** The refund's answers, first to last: a later one's key extends the first's, and the frozen clock ties `recordedAt`. */
 const answers = (debt: Debt) => db.memberMoneyEvent.findMany({ where: { eventKey: { startsWith: memberMoneyEventKeys.refundAnswer(debt.refundId) } }, orderBy: { eventKey: "asc" },
   select: { eventKey: true, origin: true, actorMemberId: true, sourceKind: true, sourceIdentity: true, journal: { select: { reversedBy: { select: { event: { select: { origin: true, actorMemberId: true } } } }, applications: { select: { amountCents: true } } } } } });
-const cash = (debt: Debt) => db.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(debt.refundId) }, select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
-const events = (debt: Debt) => db.memberMoneyEvent.count({ where: { journal: { lines: { some: { bookingId: debt.id } } } } });
+const cash = (debt: Debt, refundId = debt.refundId) => db.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(refundId) }, select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
+/** Every event naming the booking or its refunds, a ZERO one with no lines included: what a broken savepoint leaves behind has none. */
+const events = (debt: Debt) => db.memberMoneyEvent.count({ where: { OR: [{ eventKey: { contains: `${debt.id}_` } }, { eventKey: { contains: `${debt.id}|` } }, { eventKey: { endsWith: debt.id } }] } });
+const takenBack = (attemptKey: string) => db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.refundUncollect(memberMoneyEventKeys.refundFunding(attemptKey)) } });
 /** What the debt's family has funded, paid and reserved; and the journal's caps, which must hold after every step. */
 async function family(debt: Debt) {
   const state = await db.$transaction((tx) => readMemberMoneyApplicationState(tx, debt.id));
@@ -121,6 +126,27 @@ const answered = async (debt: Debt) => {
   expect(await census(debt)).toEqual([]);
   expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
 };
+/** The app's own refund for the slice, whose reply was lost: found by the key Stripe returns with it. */
+const recordLate = (debt: Debt) => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id,
+  refunds: [{ ...listed(debt), id: `re_${debt.id}_own`, metadata: { refundSliceKey: debt.key } }] });
+/** The sender's reservation of the debt's slice, as it makes it before asking Stripe. */
+const send = (debt: Debt) => db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
+  senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }));
+/** Two writers queued on the held Payment row in this order, each seen waiting by `pg_blocking_pids`, then let go. */
+async function raced(debt: Debt, first: () => Promise<unknown>, second: () => Promise<unknown>) {
+  const queued: Promise<unknown>[] = [];
+  await holderClient.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${debt.paymentId} FOR UPDATE`;
+    const holder = await backendPid(tx);
+    queued.push(first());
+    queued[0]!.catch(() => {}); // its refusal is read below
+    const ahead = await untilBlockedBy(db, [holder]);
+    queued.push(second());
+    queued[1]!.catch(() => {});
+    await untilBlockedBy(db, [holder, ...ahead], 2);
+  }, { timeout: 20_000, maxWait: 5_000 });
+  return Promise.allSettled(queued);
+}
 const unanswered = async (debt: Debt) => {
   expect(await census(debt)).toEqual(["UNAPPLIED_CARD_REFUND"]);
   expect(await family(debt)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
@@ -134,6 +160,8 @@ const unanswered = async (debt: Debt) => {
     assertSafeRaceDbUrl(url, "#5535 dashboard refund answers in the journal");
     process.env.DATABASE_URL = url;
     ({ prisma: db } = await import("@/lib/prisma"));
+    const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
+    holderClient = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url) });
     doors = await import("@/lib/member-money/doors");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
     store = await import("@/lib/card-refund-dashboard-answer-store");
@@ -155,6 +183,7 @@ const unanswered = async (debt: Debt) => {
   afterEach(() => resetStripeRaceHooks());
   afterAll(async () => {
     if (db) await cleanHistories(db, PREFIX);
+    await holderClient?.$disconnect();
   }, 60_000);
 
   it("the automatic answer applies the refund to its debt in the run that records the answer, once", async () => {
@@ -214,10 +243,8 @@ const unanswered = async (debt: Debt) => {
     await answered(debt);
     await undo(debt);
     await unanswered(debt);
-    const send = () => db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
-      senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }));
     // The slice's key was never sent to Stripe, so the undone answer does not spend it.
-    expect(await send()).toMatchObject({ outcome: "reserved", replayed: false });
+    expect(await send(debt)).toMatchObject({ outcome: "reserved", replayed: false });
     expect(await family(debt)).toMatchObject({ funded: OWED, paid: 0, reserved: OWED });
   });
 
@@ -273,8 +300,7 @@ const unanswered = async (debt: Debt) => {
     const posted = await events(debt);
     await record(debt, "failed");
     expect(await events(debt)).toBe(posted);
-    expect(await db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
-      senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }))).toMatchObject({ outcome: "reserved" });
+    expect(await send(debt)).toMatchObject({ outcome: "reserved" });
   });
 
   it("an answer the journal's caps refuse still stands on the debt, and leaves the journal whole with the refund listed", async () => {
@@ -282,11 +308,80 @@ const unanswered = async (debt: Debt) => {
     const debt = await owedCardRefund({ status: "FAILED", attempts: 5, faceCents: OWED - 1_000 });
     await record(debt);
     const posted = await events(debt);
+    expect(posted).toBeGreaterThan(5); // the charge, its receipt, the cancel, the debt, the cash and their applications
     await settle(debt);
+    expect(await takenBack(debt.key)).toBe(0);
     expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: debt.refundId, answered: true, undoneAt: null } })).toBe(1);
     expect(await events(debt)).toBe(posted);
     await unanswered(debt);
   });
+
+  it.each([["before the Undo", false], ["after the Undo", true], ["after Stripe fails the dashboard refund", true]] as const)(
+    "the app's own refund, its reply lost, answers its debt when it turns up %s", async (order, endsFirst) => {
+      const debt = await owedCardRefund({ status: "FAILED", attempts: 1 });
+      await send(debt); // reserved and sent; Stripe's reply never came
+      await record(debt);
+      await settle(debt);
+      await answered(debt);
+      const ends = () => (order.includes("Undo") ? undo(debt) : record(debt, "failed"));
+      if (endsFirst) await ends();
+      await recordLate(debt);
+      if (!endsFirst) {
+        expect(await census(debt)).toEqual(["UNAPPLIED_CARD_REFUND"]); // two refunds, one debt: ours is the spare while the answer stands
+        await ends();
+      }
+      expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+      expect(await cash(debt, `re_${debt.id}_own`)).toEqual({ journal: { reversedBy: null, applications: [] } });
+      expect(await db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.refundAnswer(`re_${debt.id}_own`) } })).toBe(1);
+      expect(await census(debt)).toEqual(order.includes("Undo") ? ["UNAPPLIED_CARD_REFUND"] : []); // the undone dashboard refund, which paid nothing
+      const posted = await events(debt);
+      await recordLate(debt);
+      expect(await events(debt)).toBe(posted);
+    });
+
+  it("two automatic answers queued on one Payment row post one answer", async () => {
+    const debt = await owedCardRefund({ status: "PENDING", attempts: 0 });
+    await record(debt);
+    expect((await raced(debt, () => settle(debt), () => settle(debt))).map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: debt.refundId } })).toBe(1);
+    expect(await answers(debt)).toHaveLength(1);
+    await answered(debt);
+  });
+
+  it.each(["the Undo", "the recorder"])("an Undo and the recorder saving the refund as failed, %s first, reverse its answer, cash and funding once", async (first) => {
+    const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
+    await record(debt);
+    await settle(debt);
+    const [undoing, failing] = [() => undo(debt), () => record(debt, "failed")];
+    const results = await (first === "the Undo" ? raced(debt, undoing, failing) : raced(debt, failing, undoing));
+    // The recorder releases the answer it saw fail, so an Undo that comes second has none left to undo.
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", first === "the Undo" ? "fulfilled" : "rejected"]);
+    if (results[1]!.status === "rejected") expect(results[1]!.reason).toMatchObject({ status: 409 });
+    expect((await answers(debt)).map((answer) => answer.journal?.reversedBy?.event.origin)).toEqual([first === "the Undo" ? "OFFICER" : "STRIPE"]);
+    expect((await cash(debt))?.journal?.reversedBy).not.toBeNull();
+    expect(await family(debt)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
+    expect(await census(debt)).toEqual([]);
+    expect(await send(debt)).toMatchObject({ outcome: "reserved" });
+  });
+
+  it.each([["the officer", "succeeded"], ["the recorder", "succeeded"], ["the officer", "failed"], ["the recorder", "failed"]])(
+    "an officer's answer and the recorder, %s first with the refund %s, leave one answer or none", async (first, status) => {
+      const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
+      await record(debt);
+      await db.cardRefundDashboardAnswer.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.row.id, stripeRefundId: debt.refundId, amountCents: OWED, answered: false, source: "automatic" } });
+      const [answering, recording] = [() => officerAnswers(debt), () => record(debt, status)];
+      const results = await (first === "the officer" ? raced(debt, answering, recording) : raced(debt, recording, answering));
+      expect(results.map((r) => r.status)).toEqual(["fulfilled", first === "the recorder" && status === "failed" ? "rejected" : "fulfilled"]);
+      if (status === "succeeded") {
+        expect(await answers(debt)).toHaveLength(1);
+        await answered(debt);
+        return;
+      }
+      expect((await answers(debt)).map((answer) => answer.journal?.reversedBy?.event.origin)).toEqual(first === "the officer" ? ["STRIPE"] : []);
+      expect((await cash(debt))?.journal?.reversedBy).not.toBeNull();
+      expect(await family(debt)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
+      expect(await census(debt)).toEqual([]);
+    });
 
   it("a dashboard refund answered to a slice before the inline send stops that send: the debt is not refunded twice, and the runner closes the row", async () => {
     // The cancel committed its row (PENDING, no attempt); the dashboard refund is answered to its slice before the send.

@@ -128,7 +128,7 @@ export async function answerDashboardRefund(input: {
         memberId: input.actingMemberId,
         paysNoneRefundId: prior.stripeRefundId,
       });
-      await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId });
+      await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, justAnswered: new Set([prior.stripeRefundId]) });
       return;
     }
     const found = dashboardRefundCandidates(view, [debtView(operation)], prior.paymentTransactionId);
@@ -153,7 +153,7 @@ export async function answerDashboardRefund(input: {
       source: "officer",
       memberId: input.actingMemberId,
     });
-    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId });
+    await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, justAnswered: new Set([prior.stripeRefundId]) });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
