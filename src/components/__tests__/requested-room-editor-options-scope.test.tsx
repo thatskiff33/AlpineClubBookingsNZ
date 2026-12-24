@@ -180,6 +180,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit
+        audience="admin"
       />,
     );
 
@@ -249,6 +250,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit={false}
+        audience="admin"
       />,
     );
 

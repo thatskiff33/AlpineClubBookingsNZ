@@ -637,7 +637,8 @@ export default function SubscriptionsPage() {
             </div>
             <XeroContactGroupFilter
               groups={xeroContactGroupsList}
-              loadError={xeroContactGroupsError}
+              // With Xero switched off or not connected the read is refused as a matter of course.
+              loadError={xeroConnected ? xeroContactGroupsError : ""}
               value={xeroContactGroup}
               onChange={(value) => { setXeroContactGroup(value); setPage(1); }}
             />

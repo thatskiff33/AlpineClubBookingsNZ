@@ -35,7 +35,8 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   useAdminAreaEditAccess: () => true,
   useAdminAreaViewAccess: () => true,
 }));
-vi.mock("@/hooks/use-xero-status", () => ({ useXeroStatus: () => ({ connected: true }) }));
+const xero = vi.hoisted(() => ({ connected: true as boolean | null }));
+vi.mock("@/hooks/use-xero-status", () => ({ useXeroStatus: () => xero }));
 vi.mock("@/hooks/use-xero-org-short-code", () => ({
   useXeroOrgShortCode: () => ({ shortCode: null }),
 }));
@@ -94,6 +95,7 @@ const shown = async (answer: () => Response | Promise<Response>) => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  xero.connected = true;
 });
 
 describe("Subscriptions: a contact group filter that did not load", () => {
@@ -113,6 +115,16 @@ describe("Subscriptions: a contact group filter that did not load", () => {
 
     expect(await screen.findByText(/Aroha/)).toBeInTheDocument();
     expect(screen.getByLabelText("Season Year")).toBeEnabled();
+  });
+
+  // The routes answer 404 while the Xero module is off, which is not a fault to report.
+  it.each([["is off or not connected", false], ["has not said yet", null]])("shows no message while Xero %s", async (_name, connected) => {
+    xero.connected = connected;
+    const answer = vi.fn(() => Response.json({ error: "Not found" }, { status: 404 }));
+    await loadGroups(answer);
+    await screen.findByText(/Aroha/);
+    await waitFor(() => expect(answer).toHaveBeenCalled());
+    expect(screen.queryByText(new RegExp(UNAVAILABLE))).not.toBeInTheDocument();
   });
 
   it("shows no message for a club whose groups loaded, whether or not it has any", async () => {

@@ -62,7 +62,7 @@ const ROOM_REQUEST_UNCONFIRMED = unconfirmedServerWriteMessage(ROOM_REQUEST_WRIT
 const WORDED_403 = "Password change required";
 const ROUTE_409 = "Your beds have been allocated by the lodge and can no longer be changed here.";
 
-type Answer = () => Response | Promise<Response>;
+type Answer = (init?: RequestInit) => Response | Promise<Response>;
 
 /** Renders the editor, stages a different room (or no preference) and presses Save. */
 async function save(audience: Audience, answer: Answer, staged: string = CEDAR.id) {

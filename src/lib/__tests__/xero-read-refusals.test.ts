@@ -30,7 +30,7 @@ const UNAVAILABLE = "Xero is temporarily unavailable. Please try again shortly."
 const A_FEW_MINUTES = "Xero is temporarily unavailable. Please try again in a few minutes.";
 const WORDED_403 = "Two-factor verification required";
 
-type Reply = { status: number; body: unknown };
+type Reply = { status: number; body: object | null };
 
 const bare403: Reply = { status: 403, body: { error: "Forbidden" } };
 const unreadable403: Reply = { status: 403, body: null };
