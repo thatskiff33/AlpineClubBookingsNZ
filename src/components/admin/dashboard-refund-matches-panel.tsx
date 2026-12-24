@@ -167,6 +167,10 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
                 : null}
               Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
             </p>
+            <p className="text-sm text-muted-foreground">
+              You can&apos;t put the match back on this list. If you undo the wrong one, open Record the Stripe refund on
+              its row under {DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it.
+            </p>
             <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />
             <DialogFooter className="flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
               <Button variant="outline" disabled={action.busy} onClick={() => setTargetId(null)}>

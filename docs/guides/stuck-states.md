@@ -91,7 +91,8 @@ Never a new dashboard refund. A charge-backed row offers:
   debts. Recording it never closes the row: once nothing is left owed, close it
   with **Nothing left owed**. Neither choice sends money or puts the row back in
   the queue. Use **Try the card again** when the member is still owed. **Undo**
-  on this row takes your record back while the row is still on this list.
+  on this row takes your record back while the row is still on this list. Once
+  the row is closed, your own record can't be undone.
 
 When the app can tell which card refund a Stripe dashboard refund paid, it
 records that itself, emails the finance officers and lists the match under
@@ -416,16 +417,16 @@ and still counts in **Refunds owed**:
   Where the payment no longer holds the whole amount, the dialog says so, and
   **Refunds owed** shows only what is left.
 
-If you undid the wrong match, use **Record the Stripe refund** on the row that
-owes the money, while that row is still for the whole amount, and record that
-the refund paid it after all. That is then your own record, so it does not return
-to this list.
+An undone match can't be put back on this list. If you undid the wrong one, use
+**Record the Stripe refund** on the row that owes the money and record that the
+refund paid it after all. Do it before any of that row is paid back: once part of
+it has been, the refund no longer fits it. That is then your own record.
 
 Some rows say why they can't be undone instead of offering the button:
 
 - **Everything this payment took has already gone back to the member**, or what
-  it still holds does not cover the amount, and the card refund has closed. The app cannot owe the member money
-  the payment no longer holds. If the member is still out of pocket, that is a
+  it still holds does not cover the amount, and the card refund has closed. The
+  app cannot owe the member money the payment no longer holds. If the member is still out of pocket, that is a
   payment to make and record outside this list.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer

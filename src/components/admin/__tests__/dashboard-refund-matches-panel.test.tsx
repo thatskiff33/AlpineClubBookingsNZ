@@ -107,6 +107,7 @@ describe("the refunds matched automatically", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("They are then owed $80.00 again.");
     expect(screen.getByRole("dialog")).toHaveTextContent("It will be listed under Card refunds Stripe gave up on, for you to settle there.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Undoing sends nothing to the member or the card.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("You can't put the match back on this list. If you undo the wrong one, open Record the Stripe refund on its row under Card refunds Stripe gave up on, before any of it is paid back, and record that this refund paid it.");
 
     respond(200, { success: true });
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));

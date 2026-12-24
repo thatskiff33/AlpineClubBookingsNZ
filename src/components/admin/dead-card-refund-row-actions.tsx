@@ -285,8 +285,9 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
           <DialogTitle>Which Stripe refund paid this debt?</DialogTitle>
           <DialogDescription>
             A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
-            Recording it here does not send money. You can undo it here until this card refund is closed. A match the app
-            made by itself can also be undone after that, under {DASHBOARD_REFUND_MATCHES_TITLE}.
+            Recording it here does not send money. You can undo your own record here until this card refund is closed.
+            After that it can&apos;t be undone. A match the app made by itself may still be, under{" "}
+            {DASHBOARD_REFUND_MATCHES_TITLE}.
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-3">

@@ -1005,7 +1005,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
     // #5535: this dialog's Undo ends with the close; an automatic match's does not.
-    expect(dialog).toHaveTextContent("You can undo it here until this card refund is closed. A match the app made by itself can also be undone after that, under Refunds matched automatically.");
+    expect(dialog).toHaveTextContent("You can undo your own record here until this card refund is closed. After that it can't be undone. A match the app made by itself may still be, under Refunds matched automatically.");
   });
 
   it("MUTATION: a row an undone match raised says so, instead of when a refund started (#5535)", () => {
