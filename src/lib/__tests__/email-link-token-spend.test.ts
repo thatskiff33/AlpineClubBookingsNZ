@@ -82,7 +82,7 @@ vi.mock("@/lib/member-email-inheritance", () => ({
 }));
 vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: mocks.isXeroConnected }));
 vi.mock("@/lib/xero-contacts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/xero-contacts")>()),
+  ...((await importOriginal()) as typeof import("@/lib/xero-contacts")),
   updateXeroContact: mocks.updateXeroContact,
 }));
 
