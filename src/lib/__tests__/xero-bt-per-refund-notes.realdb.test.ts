@@ -280,7 +280,7 @@ function answerRefundsAsStripeWould(params: { paymentIntentId: string; amountCen
     /** What the coverage and gap readers report, and the payment's refunded total against its charge rows. */
     async function readers() {
       const { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } = await import("@/lib/xero-resolved-in-xero-fences");
-      const { readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
       const rows = await prisma.paymentTransaction.aggregate({ where: { paymentId: PAYMENT_ID }, _sum: { refundedAmountCents: true } });
       const coveredCents = await sumRefundCreditNoteCoverageCents(PAYMENT_ID, await readResolvedRefundCreditNoteCoverage(PAYMENT_ID));

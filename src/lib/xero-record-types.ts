@@ -48,6 +48,8 @@ export interface XeroRecordActivityOperation {
   updatedAt: string
   supported: boolean
   reason: string | null
+  /** #6010: a refund note a voided note holds back: it waits for an officer, not for a retry. */
+  awaitsRefundNoteAnswer: boolean
 }
 
 export interface XeroRecordObjectLink {

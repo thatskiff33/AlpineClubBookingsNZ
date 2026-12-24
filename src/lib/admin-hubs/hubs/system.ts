@@ -42,10 +42,11 @@ export const SYSTEM_HUB = defineHub({
       label: "Stuck States",
       oldPath: "/admin/stuck-states",
       area: "support",
-      // The voided bank refund notes panel (#4162), linked from its stuck-state
-      // row, and the rows that name their bookings on this page (#4959).
+      // The voided bank refund notes panel (#4162) and the voided card refund
+      // notes panel (#6010), each linked from its stuck-state row, and the rows that name their bookings on this page (#4959).
       anchors: [
         "bank-refund-voids",
+        "card-refund-voids",
         "payment-group-settlement-refund-unexecuted",
         "payment-cancelled-refund-unrecorded",
         "payment-recovery-exhausted",

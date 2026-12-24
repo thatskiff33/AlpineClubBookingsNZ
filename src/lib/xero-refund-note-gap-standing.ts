@@ -2,7 +2,7 @@ import type { PaymentSource, Prisma } from "@prisma/client";
 
 /**
  * Which payments are asked about their Xero refund credit notes, and where one
- * stands once the gap `readRefundCreditNoteGap` (`xero-admin-health.ts`) has
+ * stands once the gap `readRefundCreditNoteGap` (`xero-refund-credit-note-gap.ts`) has
  * measured it. The one reading of both: the booking page and the missing-notes
  * list ask the same payments and read the same answer here, so one payment
  * never reads two ways.
@@ -38,10 +38,15 @@ export function isRefundNoteGapPayment(payment: {
 /**
  * Where a card payment stands on its Xero refund credit notes.
  *
- * - `note-pending`: refunded card cash no note covers. Only this owes a note.
+ * - `note-pending`: refunded card cash no note covers, and that no voided note
+ *   holds back. Only this owes a note the app will raise.
  *   A note an officer raised by hand and resolved covers its own recorded
  *   amount and no more (#3635, `INV-INT-025`), so a later refund beyond it is
  *   still pending however much was resolved by hand.
+ * - `awaiting-officer` (#6010): all that is uncovered had a note that was
+ *   voided or retired. The app raises nothing until an officer answers.
+ * - `none-needed` (#6010): the same, and an officer said no note is needed.
+ *   Closed: nobody is asked again.
  * - `resolved-by-hand`: nothing is uncovered, and a hand-resolved note is part
  *   of why (`INV-INT-025`: done is not absent, so it is still reported).
  * - `resolved-by-hand-none-owed`: an officer resolved a refund note operation
@@ -57,6 +62,8 @@ export function isRefundNoteGapPayment(payment: {
  */
 export type RefundNoteGapStanding =
   | "note-pending"
+  | "awaiting-officer"
+  | "none-needed"
   | "resolved-by-hand"
   | "resolved-by-hand-none-owed"
   | "nothing-outstanding";
@@ -64,9 +71,13 @@ export type RefundNoteGapStanding =
 export function refundNoteGapStanding(gap: {
   cashRefundCents: number;
   uncoveredCents: number;
+  awaitingOfficerCents: number;
+  noneNeededCents: number;
   resolvedInXeroCents: number;
 }): RefundNoteGapStanding {
-  if (gap.uncoveredCents > 0) return "note-pending";
+  if (gap.uncoveredCents - gap.awaitingOfficerCents - gap.noneNeededCents > 0) return "note-pending";
+  if (gap.awaitingOfficerCents > 0) return "awaiting-officer";
+  if (gap.noneNeededCents > 0) return "none-needed";
   if (gap.resolvedInXeroCents <= 0) return "nothing-outstanding";
   return gap.cashRefundCents > 0 ? "resolved-by-hand" : "resolved-by-hand-none-owed";
 }

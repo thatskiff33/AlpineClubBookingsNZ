@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   listDeadCardRefunds: vi.fn(),
   listCardRefundsPaidTwice: vi.fn(),
   listBankRefundVoidsToAnswerRows: vi.fn(),
+  listCardRefundVoidsToAnswer: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { id: "officer-1" } }) }));
@@ -29,6 +30,10 @@ vi.mock("@/lib/card-refund-paid-another-way", () => ({
 // #4162: the voided bank refund notes a person answers, under the same finance:view gate.
 vi.mock("@/lib/bank-refund-void-follow-up", () => ({
   listBankRefundVoidsToAnswerRows: mocks.listBankRefundVoidsToAnswerRows,
+}));
+// #6010: the voided card refund notes, under the same gate.
+vi.mock("@/lib/card-refund-void-scan", () => ({
+  listCardRefundVoidsToAnswer: mocks.listCardRefundVoidsToAnswer,
 }));
 vi.mock("@/lib/card-refund-paid-twice", () => ({
   listCardRefundsPaidTwice: mocks.listCardRefundsPaidTwice,
@@ -78,6 +83,7 @@ beforeEach(() => {
   mocks.listDeadCardRefunds.mockResolvedValue([DEAD]);
   mocks.listCardRefundsPaidTwice.mockResolvedValue([PAID_TWICE]);
   mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([]);
+  mocks.listCardRefundVoidsToAnswer.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -183,5 +189,35 @@ describe("who sees the card refunds Stripe gave up on", () => {
     } finally {
       delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
     }
+  });
+
+  it("#6010: a Finance viewer sees each voided card refund note, how much it holds back, and that the answers are still to come", async () => {
+    mocks.areas = ["support"];
+    render(await AdminStuckStatesPage());
+    expect(mocks.listCardRefundVoidsToAnswer).not.toHaveBeenCalled();
+    cleanup();
+
+    mocks.areas = ["support", "finance"];
+    const row = { paymentId: "pay-1", bookingId: "booking-1", bookingReference: "B-123", foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: false };
+    mocks.listCardRefundVoidsToAnswer.mockResolvedValue([
+      { ...row, linkId: "link-1", creditNoteNumber: "CN-0456", heldCents: 4_000, noteAmountCents: 4_000 },
+      { ...row, linkId: "link-2", creditNoteNumber: "CN-0457", heldCents: 3_000, noteAmountCents: 8_000 },
+      { ...row, linkId: "link-3", creditNoteNumber: null, heldCents: 2_000, noteAmountCents: null },
+      { ...row, linkId: "link-4", creditNoteNumber: "CN-0461", heldCents: 1_000, noteAmountCents: 1_000, retiredNotFoundInXero: true },
+    ]);
+    render(await AdminStuckStatesPage());
+
+    expect(screen.getByText("Voided or retired card refund notes to answer")).toBeInTheDocument();
+    expect(screen.getByTestId("card-refund-voids-answers-coming")).toHaveTextContent("You cannot answer these here yet: the answer buttons are coming in the next update.");
+    const rows = screen.getByRole("list", { name: "Voided or retired card refund notes to answer" }).children;
+    expect(rows[0]).toHaveTextContent("Booking B-123: $40.00");
+    expect(rows[0]).toHaveTextContent("Xero credit note CN-0456 was found voided on 30 Jun 2026.");
+    expect(rows[1]).toHaveTextContent("The note was for $80.00. $30.00 of this payment's refunds now has no credit note.");
+    expect(rows[2]).toHaveTextContent("Xero credit note (no number)");
+    expect(rows[2]).toHaveTextContent("The app cannot read the note's own amount");
+    // #5678: a note Xero does not hold is never asked to be raised again.
+    expect(rows[3]).toHaveTextContent("Do not raise another credit note for it");
+    // Read-only until the answers ship: nothing here can be pressed.
+    expect(screen.queryByRole("button", { name: /voided/i })).not.toBeInTheDocument();
   });
 });

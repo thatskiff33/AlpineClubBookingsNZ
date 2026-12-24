@@ -8,6 +8,8 @@ import logger from "@/lib/logger";
 import { createXeroMembershipCancellationCreditNote, syncXeroMembershipCancellationContact } from "@/lib/membership-cancellation-xero";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import { refundNoteNotQueued } from "@/lib/card-refund-note-size";
+import { readUnheldCardGap, readUnheldCloseGap, type UnheldGap } from "@/lib/card-refund-void-hold";
 import { cardRefundNoteRowsWhere, paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
@@ -934,6 +936,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
     Boolean(options?.cardRefundId);
   // #4312: what a card refund's own notes already cover, which keys its note.
   let cardRefundCoveredCents: number | null = null;
+  let gap: UnheldGap | null = null;
   if (stepped) {
     // Stripe payments can be refunded in several steps, and each step needs
     // its own credit note for the still-uncovered delta. The cumulative total
@@ -964,8 +967,9 @@ export async function enqueueXeroRefundCreditNoteOperation(
       }
       // Never more than the caller asks for. A covered failed-later close asks
       // for the whole amount (`INV-PAY-151`); the record no longer stores a
-      // card-note cover that would shrink it.
-      noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
+      // card-note cover that would shrink it. #6010 (`INV-ADDPAY-069`): nor what its own voided note holds back.
+      gap = await readUnheldCloseGap(db, paymentId, options.paidAnotherWayTaskId, share.uncoveredCents);
+      noteAmountCents = Math.max(0, Math.min(refundAmountCents, gap.unheldCents));
     } else if (options?.cardRefundId) {
       // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap; #5343: within a late capture's receipt.
       const share = await readCardRefundNoteRoom(db, paymentId, options.cardRefundId, options.paymentIntentId);
@@ -974,9 +978,11 @@ export async function enqueueXeroRefundCreditNoteOperation(
       cardRefundCoveredCents = share.coveredCents;
     } else {
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
-      // late captures the app never recorded in Xero (`INV-PAY-110`).
+      // late captures the app never recorded in Xero (`INV-PAY-110`). #6010 (`INV-ADDPAY-069`): less what a
+      // voided note holds back, for every caller, a later refund of the same payment included.
       const { eligibleCashCents } = await resolveRefundNoteEligibleCash(payment, db);
-      noteAmountCents = Math.max(0, Math.min(refundAmountCents, eligibleCashCents - coveredCents));
+      gap = await readUnheldCardGap(db, paymentId, eligibleCashCents - coveredCents);
+      noteAmountCents = Math.max(0, Math.min(refundAmountCents, gap.unheldCents));
     }
     watermarkCents = coveredCents + noteAmountCents;
     if (noteAmountCents <= 0) {
@@ -986,14 +992,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
           "Xero refund credit note not queued: notes raised by hand in Xero cover this payment's cash refunds (#3635)"
         );
       }
-      return {
-        queueOperationId: null,
-        message: options?.paidAnotherWayTaskId
-          ? "This paid-another-way close's own refund credit notes already cover what it paid back."
-          : options?.cardRefundId
-          ? "This card refund's own refund credit notes already cover it, its late capture's receipt leaves no room, or it gets no note of its own."
-          : "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
-      };
+      return refundNoteNotQueued(gap, options);
     }
   } else if (canonicalLink) {
     // Non-Stripe callers that name no record of their own (internet-banking cron,

@@ -35,7 +35,7 @@ import { recordAndNoteRepairedLateCaptureRefunds } from "@/lib/late-capture-repa
 import { lateCaptureSliceFitsFreeCash } from "@/lib/late-capture-free-cash";
 import { readOpenCardRefundDebt } from "@/lib/card-plan-held-back";
 import { readLateCaptureCardRefundsByHand } from "@/lib/late-capture-card-refund-by-hand";
-import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
+import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { adoptExistingRefundNote } from "@/lib/xero-existing-refund-note";

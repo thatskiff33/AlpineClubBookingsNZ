@@ -71,8 +71,9 @@ export async function readRefundNoteGaps(
         bookingId: booking.id,
         refundedAmountCents: payment.refundedAmountCents,
       });
-      // #3924 round 8: a CARD note's ask, so a close's own bank cash is left out.
-      if (cancelled) refundNoteUncoveredCentsByPaymentId.set(payment.id, gap.uncoveredCents - gap.paidAnotherWayUncoveredCents);
+      // #3924 round 8: a CARD note's ask, so a close's own bank cash is left out;
+      // #6010: and what a voided note holds back, which an officer answers for.
+      if (cancelled) refundNoteUncoveredCentsByPaymentId.set(payment.id, gap.cardNoteRaisableCents);
       // No note-eligible cash means the reader summed no coverage; a
       // hand-resolved note with no readable amount means the sum left it out.
       const readable = gap.cashRefundCents > 0 && gap.unreadableResolvedOperationIds.length === 0;

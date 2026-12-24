@@ -75,6 +75,7 @@ vi.mock("@/lib/card-refund-paid-another-way", () => ({
 vi.mock("@/lib/bank-refund-void-follow-up", () => ({
   listBankRefundVoidsToAnswerRows: async () => mocks.bankRefundVoids,
 }));
+vi.mock("@/lib/card-refund-void-scan", () => ({ listCardRefundVoidsToAnswer: async () => [] }));
 vi.mock("@/lib/card-refund-paid-twice", () => ({ listCardRefundsPaidTwice: async () => [] }));
 vi.mock("@/lib/club-time/server", async () => {
   const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");

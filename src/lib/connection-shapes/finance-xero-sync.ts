@@ -108,6 +108,7 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
     XeroSyncOperation & {
       supported: boolean;
       reason: string | null;
+      awaitsRefundNoteAnswer: boolean;
       failureState: string | null;
       failureStateReason: string | null;
       staleRunning: boolean;
@@ -143,6 +144,7 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
     updatedAt: true,
     supported: true,
     reason: true,
+    awaitsRefundNoteAnswer: true,
     failureState: true,
     failureStateReason: true,
     staleRunning: true,
@@ -279,6 +281,7 @@ export const XERO_RECORD_ACTIVITY_CONNECTION_SHAPE = connectionShapeFor<{ data: 
       updatedAt: true,
       supported: true,
       reason: true,
+      awaitsRefundNoteAnswer: true,
     },
     links: {
       localModel: true,

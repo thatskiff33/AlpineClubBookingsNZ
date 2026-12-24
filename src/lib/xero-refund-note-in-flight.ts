@@ -85,7 +85,7 @@ export async function assertNoRefundCreditNoteInFlight(
  * on a payment, and a refund's note: an inline account-credit row has a null
  * queue type too (#4692 review).
  */
-function isPaymentRefundNoteCreateRow(row: Pick<XeroSyncOperation, "direction" | "entityType" | "operationType" | "localModel" | "localId" | "queueType" | "requestPayload">): row is typeof row & { localId: string } {
+export function isPaymentRefundNoteCreateRow(row: Pick<XeroSyncOperation, "direction" | "entityType" | "operationType" | "localModel" | "localId" | "queueType" | "requestPayload">): row is typeof row & { localId: string } {
   return isRefundNoteCreateRow(row) && !!row.localId && parsePaymentCreditNoteRetryInput(row)?.kind === "refund";
 }
 
