@@ -242,6 +242,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 5 (Xero inbound): the bank-transfer floor alerts after each allocation removal commits (#4449).",
   },
+  "src/lib/xero-inbound/settle-from-cash-notice.ts#raiseCashSettlementAlert#sendAdminBankTransferSettlementFigureAlert": {
+    calls: 1,
+    after: ["recheckUncountedNoteExcess"],
+    reason:
+      "Already recovered: the alert has a marker of its own (#3979, #5561, INV-PAY-125, INV-PAY-180). The commit it follows is the sender's recheck, which either closes that marker, and then nothing is sent, or writes nothing. For both callers (the settle's delivery and the inbound cron's sweep) the marker committed earlier, with the change it is about, and is stamped sent only after the send; a stop in between leaves it unsent, and the sweep (retryCashSettlementAlerts) sends it on a later run.",
+  },
 
   // internet-banking-payment-cron.ts
   "src/lib/internet-banking-payment-cron.ts#releaseExpiredInternetBankingHolds#sendBookingCancelledEmail": {
