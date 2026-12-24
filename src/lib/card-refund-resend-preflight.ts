@@ -47,7 +47,7 @@ export class EarlierKeyRefundBeforeResendError extends UnattributedCardRefundBef
   constructor(stripeRefundIds: string[]) {
     super(
       stripeRefundIds,
-      "A refund the app itself made under an earlier request for this debt may already have paid it, and the app cannot tell for certain (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds leave nothing owed, close it with Nothing left owed in Stuck States.",
+      "A refund the app itself made under an earlier request for this debt may already have paid it, and the app cannot tell for certain (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there.",
     );
   }
 }
@@ -145,7 +145,7 @@ export async function preflightCardRefundResend({
       if (hasStoredPlan) {
         // #5535: a slice moved to a new key since may have been paid under an
         // earlier one. A row without a stored plan never moved.
-        earlier = await findEarlierKeyRefunds({ operationId: operation.id, paymentId: operation.paymentId, plan: marked, paymentTransactionId: charge.id, counted });
+        earlier = await findEarlierKeyRefunds({ operationId: operation.id, paymentId: operation.paymentId, plan: marked, paymentTransactionId: charge.id, listed: onCharge, counted });
         for (const [index, refundId] of earlier.adopt) {
           marked[index] = { ...marked[index]!, madeRefundId: refundId };
           matched.add(refundId);

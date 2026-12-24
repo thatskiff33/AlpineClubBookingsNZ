@@ -23,6 +23,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -495,9 +496,7 @@ export function unadoptedOwnStripeRefunds(
   listed: ReadonlyArray<ListedStripeRefund>,
 ): string[] {
   const marked = new Set(
-    payment.recoveryOperations.flatMap((row) =>
-      (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : [])),
-    ),
+    payment.recoveryOperations.flatMap((row) => madeRefundIdsOfPlan(parseRefundAllocationPlan(row.allocationPlan))),
   );
   return listed
     .filter(

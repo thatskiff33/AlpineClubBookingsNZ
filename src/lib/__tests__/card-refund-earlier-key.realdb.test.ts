@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus } from "@/lib/member-money";
+import { buildBookingCancellationRefundMetadata, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
@@ -110,7 +111,7 @@ const listed = (debt: Debt, id: string, overrides: Partial<Stripe.Refund> = {}) 
   ({ id: `re_${debt.id}_${id}`, object: "refund", amount: OWED, currency: "nzd", status: "succeeded", created: refundCreatedSeconds, payment_intent: debt.intentId, metadata: {}, ...overrides }) as Stripe.Refund;
 /** One the app made under this slice key, with the metadata Stripe keeps for it. */
 const appRefund = (debt: Debt, id: string, key: string, overrides: Partial<Stripe.Refund> = {}) =>
-  listed(debt, id, { metadata: { bookingId: debt.id, reason: "booking_cancellation", [REFUND_SLICE_KEY_METADATA]: key }, ...overrides });
+  listed(debt, id, { metadata: { ...buildBookingCancellationRefundMetadata(debt.id), [REFUND_SLICE_KEY_METADATA]: key }, ...overrides });
 
 /**
  * Stripe: keeps every refund it makes, answers a repeated key with the first one, and lists what it kept beside
@@ -297,10 +298,58 @@ async function resentTwice(debt: Debt) {
     const [owed, ...others] = await openRows(debt);
     expect(others).toEqual([]);
     expect(owed!.idempotencyKey).toBe(`card_refund_failed_later_${own.id}`);
+    expect((await rowOf(owed!.id)).allocationPlan).toMatchObject([{ madeByOperationId: debt.operationId }]);
     expect(await run(owed!.id)).toBe("succeeded");
     expect(provider.made).toHaveLength(1);
     expect(provider.asked).toEqual([`card_refund_failed_later_${own.id}_${debt.chargeId}_${OWED}`]);
     expect(await refundedCents(debt)).toBe(OWED);
+  });
+
+  describe("two equal edits of one kind, whose refunds carry the same metadata", () => {
+    /** Both owed and closed together, neither slice marked: `re_..._one` paid the first, `re_..._two` the second. */
+    async function twoEdits() {
+      const debt = await paidByCard(false);
+      const closedAt = new Date((refundCreatedSeconds + 100) * 1000);
+      const refunds: Stripe.Refund[] = [];
+      for (const [at, edit] of (["one", "two"] as const).entries()) {
+        const row = { id: `${debt.id}-${edit}`, type: "REFUND_BOOKING_MODIFICATION" as const, bookingId: debt.id, idempotencyKey: `booking_modification_refund_recovery_${debt.id}-${edit}`, stripeKeyPrefix: `modify_dates_refund_${debt.id}-${edit}` };
+        const slice = { paymentTransactionId: debt.chargeId, amountCents: OWED };
+        await db.paymentRecoveryOperation.create({ data: { ...row, status: "SUCCEEDED", succeededAt: closedAt, createdAt: new Date(RAISED_AT.getTime() + at * 1000), paymentId: debt.paymentId, paymentIntentId: debt.intentId, amountCents: OWED, allocationPlan: [slice] } });
+        refunds.push(listed(debt, edit, { created: refundCreatedSeconds + at, metadata: { ...cardRefundOperationRefundMetadata(row), [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(row.stripeKeyPrefix, slice) } }));
+      }
+      return { debt, refunds };
+    }
+
+    it("sends the first edit's refund again when it fails, and never takes the second edit's for it", async () => {
+      const { debt, refunds } = await twoEdits();
+      const provider = stripe(debt, { elsewhere: refunds });
+      await webhook(debt, refunds);
+      provider.elsewhere[0] = { ...refunds[0]!, status: "failed" };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: provider.elsewhere });
+      const [owed, ...others] = await openRows(debt);
+      expect(others).toEqual([]);
+      // The recorded maker is a guess, and here the wrong one: only the failed refund's own key names the first edit.
+      expect((await rowOf(owed!.id)).allocationPlan).toMatchObject([{ madeByOperationId: `${debt.id}-two` }]);
+      expect(await run(owed!.id)).toBe("succeeded");
+      expect(provider.made).toHaveLength(1);
+      expect(await rowOf(owed!.id)).toMatchObject({ allocationPlan: [{ madeRefundId: provider.made[0]!.id }] });
+      expect(await refundedCents(debt)).toBe(2 * OWED);
+    });
+
+    it("holds the row when nothing proves which edit the failed refund paid", async () => {
+      const { debt, refunds } = await twoEdits();
+      // Made before slices carried their key, so the recorded maker is all there is.
+      const { [REFUND_SLICE_KEY_METADATA]: _key, ...unstamped } = refunds[0]!.metadata!;
+      const failing = { ...refunds[0]!, metadata: unstamped };
+      const provider = stripe(debt, { elsewhere: [failing, refunds[1]!] });
+      await webhook(debt, provider.elsewhere);
+      provider.elsewhere[0] = { ...failing, status: "failed" };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: provider.elsewhere });
+      const [owed] = await openRows(debt);
+      expect(await run(owed!.id)).toBe("failed");
+      expect(provider.asked).toEqual([]);
+      expect(await rowOf(owed!.id)).toMatchObject({ status: "FAILED", lastError: expect.stringContaining("under an earlier request for this debt") });
+    });
   });
 
   // The plan-less superseded row (`holdSupersededRowSizedOnAnotherRefund`) needs no such search. Its request asks for

@@ -275,6 +275,25 @@ describe("card refund preflight", () => {
       expect(queueRecordedCardRefundNotes).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["a dashboard refund answered it", { metadata: {} }, true],
+      ["an earlier refund of its own", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: original } }, true],
+      ["another row's refund", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: `another_row_${args.plan[0]!.paymentTransactionId}_4000` } }, false],
+      ["an app refund with no slice key", { metadata: { bookingId: "booking-test" } }, false],
+      ["a refund Stripe does not list", null, false],
+    ])("re-planned after the failure of %s: takes the refund only when that proves whose debt it is", async (_what, failed, proved) => {
+      const replanned = [{ ...regenerated, failedRefundIds: ["re_failed"] }];
+      operations.mockResolvedValue([
+        { id: "operation-test", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "row-test", stripeKeyPrefix: args.stripeKeyPrefix, bookingId: "booking-test", allocationPlan: replanned },
+        { id: "another-row", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "another-row", stripeKeyPrefix: "another_row", bookingId: "booking-test", allocationPlan: args.plan },
+      ]);
+      list.mockResolvedValue([made("re_test"), ...(failed ? [refund({ id: "re_failed", status: "failed", ...failed })] : [])]);
+      refundsOnLedger.mockResolvedValue([{ stripeRefundId: "re_test", status: "succeeded" }]);
+      const checked = checkCardRefundResend({ ...input, plan: replanned, operation: { ...args.operation, allocationPlan: replanned } });
+      if (proved) await expect(checked).resolves.toEqual([{ ...replanned[0], madeRefundId: "re_test" }]);
+      else await expect(checked).rejects.toBeInstanceOf(EarlierKeyRefundBeforeResendError);
+    });
+
     it("sends nothing when the app's own records cannot be read", async () => {
       list.mockResolvedValue([made("re_test")]);
       refundsOnLedger.mockRejectedValue(new Error("connection lost"));
