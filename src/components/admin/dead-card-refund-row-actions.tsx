@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
+import { DASHBOARD_REFUND_MATCHES_TITLE } from "@/lib/dashboard-refund-match-note";
 import { formatCents } from "@/lib/utils";
 
 /** A later Stripe refund that covers a dead card refund (`laterStripeRefundsCovering`). */
@@ -59,7 +60,7 @@ interface DialogProps {
  * show. A 409 refreshes the list (the row moved since the page was read), and
  * so does a success.
  */
-function useConfirmedAction(failure: string) {
+export function useConfirmedAction(failure: string) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -284,7 +285,8 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
           <DialogTitle>Which Stripe refund paid this debt?</DialogTitle>
           <DialogDescription>
             A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
-            Recording it here does not send money. Undo stays available until this card refund is closed.
+            Recording it here does not send money. You can undo it here until this card refund is closed. A match the app
+            made by itself can also be undone after that, under {DASHBOARD_REFUND_MATCHES_TITLE}.
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-3">

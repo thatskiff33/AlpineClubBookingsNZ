@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@/lib/__tests__/support/club-time-render";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  canEdit: true as boolean | undefined,
+  refresh: vi.fn(),
+  toastSuccess: vi.fn(),
+  fetch: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mocks.refresh, push: vi.fn() }) }));
+vi.mock("sonner", () => ({ toast: { success: mocks.toastSuccess, error: vi.fn() } }));
+vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/hooks/use-admin-area-edit-access")),
+  useAdminAreaEditAccess: () => mocks.canEdit,
+}));
+
+import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund-matches-panel";
+import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { servedAdminPathname } from "@/lib/admin-hubs";
+import { CLOSED_MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
+import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
+
+/**
+ * #5535 (owner decision, 24 Dec 2026; `INV-PAY-176`): the Stuck States list of the dashboard refunds the app matched by
+ * itself. What it lists and the Undo's rules have their own witnesses (`dashboard-refund-matches.test.ts`,
+ * `card-refund-dashboard-answer-store.test.ts`); this pins what the treasurer sees and sends.
+ */
+
+function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
+  return {
+    answerId: "ans-1",
+    operationId: "op-1",
+    stripeRefundId: "re_dash",
+    amountCents: 8_000,
+    bookingId: "b-1",
+    bookingReference: "ABCDEF12",
+    memberName: "Jane Example",
+    refundMadeAt: "2026-06-20T01:00:00.000Z",
+    matchedAt: "2026-06-20T01:01:00.000Z",
+    closed: true,
+    sending: false,
+    undoRefusal: null,
+    ...over,
+  };
+}
+
+const UNDO = { name: "Undo the match of Stripe refund re_dash on booking ABCDEF12" };
+const dialog = () => within(screen.getByRole("dialog"));
+function respond(status: number, body: unknown) {
+  mocks.fetch.mockResolvedValueOnce({ ok: status >= 200 && status < 300, status, json: async () => body });
+}
+
+beforeEach(() => {
+  mocks.canEdit = true;
+  vi.stubGlobal("fetch", mocks.fetch);
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("the refunds matched automatically", () => {
+  it("shows each match: whose it is, how much, both dates and whether the refund it paid has closed", () => {
+    render(<DashboardRefundMatchesPanel rows={[match(), match({ answerId: "ans-2", stripeRefundId: "re_two", closed: false, refundMadeAt: null })]} />);
+    const list = screen.getByRole("list", { name: "Refunds matched automatically" });
+    const [first, second] = [...list.children] as HTMLElement[];
+    expect(first).toHaveTextContent("Booking ABCDEF12 - Jane Example - $80.00");
+    expect(first).toHaveTextContent("Refund closed");
+    expect(first).toHaveTextContent("Stripe refund re_dash, made 20 Jun 2026. Matched 20 Jun 2026");
+    expect(within(first!).getByRole("link", { name: "Booking ABCDEF12" })).toHaveAttribute("href", servedAdminPathname("/admin/bookings/b-1"));
+    expect(second).toHaveTextContent("Refund still open");
+    expect(second).toHaveTextContent("Stripe refund re_two. Matched 20 Jun 2026");
+  });
+
+  it("renders nothing when there has never been a match to show", () => {
+    render(<DashboardRefundMatchesPanel rows={[]} />);
+    expect(screen.queryByText("Refunds matched automatically")).not.toBeInTheDocument();
+  });
+
+  it("MUTATION: says why instead of offering an Undo the app would refuse", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: CLOSED_MATCH_NOTHING_LEFT })]} />);
+    expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
+    expect(screen.getByText(`Can't be undone: ${CLOSED_MATCH_NOTHING_LEFT}`)).toBeInTheDocument();
+    cleanup();
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, sending: true })]} />);
+    expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
+    expect(screen.getByText(/^This card refund is being sent\./)).toBeInTheDocument();
+  });
+
+  it("a view-only finance officer sees the list and cannot undo", () => {
+    mocks.canEdit = false;
+    render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    expect(screen.getByText(/Jane Example/)).toBeInTheDocument();
+    expect(screen.getByRole("button", UNDO)).toBeDisabled();
+  });
+
+  it("MUTATION: asks first, saying nothing is sent; then posts the Undo and says who is owed what", async () => {
+    render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveTextContent("They are then owed $80.00 again.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("It will be listed under Card refunds Stripe gave up on, for you to settle there.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Undoing sends nothing to the member or the card.");
+
+    respond(200, { success: true });
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    const said = "The match of Stripe refund re_dash was undone. Jane Example is owed $80.00 again on booking ABCDEF12.";
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(said));
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/api/admin/payments/card-refunds/op-1/dashboard-answer",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ stripeRefundId: "re_dash", answer: "undo", confirmed: true }) }),
+    );
+    expect(mocks.refresh).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(said)).toHaveFocus());
+    expect(screen.getByText(said)).toHaveAttribute("role", "status");
+  });
+
+  it("on a card refund still open, says it stays open and waits for an answer", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it.");
+  });
+
+  it("keeping the match sends nothing", () => {
+    render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    fireEvent.click(dialog().getByRole("button", { name: "Keep the match" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a match another officer undid meanwhile refuses in the dialog, refreshes, and closes it once the row is gone", async () => {
+    const view = render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    respond(409, { error: "There is no recorded match of this Stripe refund to undo." });
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    expect(await dialog().findByRole("alert")).toHaveTextContent("There is no recorded match of this Stripe refund to undo.");
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+    view.rerender(<DashboardRefundMatchesPanel rows={[]} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText(/^That match is no longer on this list, so its dialog was closed\./)).toHaveAttribute("role", "status");
+    expect(screen.getByText("No automatic matches are left on this list.")).toBeInTheDocument();
+  });
+
+  it.each(contendedRefusalCases("Could not undo the match."))("a refused Undo: %s", async (_name, answer, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
+    render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    expect(await dialog().findByRole("alert")).toHaveTextContent(expected);
+  });
+});

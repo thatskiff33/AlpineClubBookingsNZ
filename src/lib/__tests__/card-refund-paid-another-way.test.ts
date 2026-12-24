@@ -1469,6 +1469,15 @@ describe("the list on the stuck-states page", () => {
     expect(await listDeadCardRefunds()).toEqual([]);
   });
 
+  it("MUTATION: #5535: names the Stripe refund whose undone match raised a row, and no other row's", async () => {
+    const raised = { ...deadOperation(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
+    mocks.listOperations.mockResolvedValue([{ ...raised, payment: payment(raised) }]);
+    expect(await listDeadCardRefunds()).toEqual([expect.objectContaining({ owedCents: 15_000, undoneRefundId: "re_dash" })]);
+    const ordinary = deadOperation();
+    mocks.listOperations.mockResolvedValue([{ ...ordinary, payment: payment(ordinary) }]);
+    expect((await listDeadCardRefunds())[0]).not.toHaveProperty("undoneRefundId");
+  });
+
   it("MUTATION: #4368: keeps a refund that owes nothing, with the later Stripe refund covering it and no re-send offered", async () => {
     const sent = deadOperation();
     mocks.listOperations.mockResolvedValue([

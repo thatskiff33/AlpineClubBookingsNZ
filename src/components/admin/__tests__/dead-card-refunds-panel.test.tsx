@@ -1004,5 +1004,20 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
+    // #5535: this dialog's Undo ends with the close; an automatic match's does not.
+    expect(dialog).toHaveTextContent("You can undo it here until this card refund is closed. A match the app made by itself can also be undone after that, under Refunds matched automatically.");
+  });
+
+  it("MUTATION: a row an undone match raised says so, instead of when a refund started (#5535)", () => {
+    render(
+      <DeadCardRefundsPanel
+        rows={[row({ undoneRefundId: "re_dash" }), row({ operationId: "op-2", bookingReference: "BK-0002" })]}
+        bankNoteWording={BANK_NOTE_WORDING}
+      />,
+    );
+    const [again, other] = [...screen.getByRole("list", { name: "Card refunds Stripe gave up on" }).children];
+    expect(again).toHaveTextContent("Owed again on 20 Jun 2026: the match with Stripe refund re_dash was undone. Nothing has been sent.");
+    expect(again).not.toHaveTextContent("Refund started");
+    expect(other).toHaveTextContent("Refund started 20 Jun 2026");
   });
 });

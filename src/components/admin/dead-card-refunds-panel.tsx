@@ -79,7 +79,12 @@ export interface DeadCardRefundPanelRow {
   paidAnotherWayRefusal: string | null;
   /** Stripe refunds made outside the app that this row can answer (INV-PAY-176). */
   dashboardRefunds?: DashboardRefundPanelChoice[];
+  /** #5535: the Stripe refund whose undone match raised this row; absent for any other row. */
+  undoneRefundId?: string;
 }
+
+/** The list's heading, which the undo of an automatic match names. */
+export const DEAD_CARD_REFUNDS_TITLE = "Card refunds Stripe gave up on";
 
 function isGroupCardRefund(row: { settleKind?: string }): boolean {
   return row.settleKind === "organiser-child" || row.settleKind === "legacy-group";
@@ -402,7 +407,7 @@ export function DeadCardRefundsPanel({
 
   if (!shown) return null;
   return (
-    <RefundListCard title="Card refunds Stripe gave up on">
+    <RefundListCard title={DEAD_CARD_REFUNDS_TITLE}>
       <div className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
         <p className="text-sm text-muted-foreground">
@@ -425,7 +430,7 @@ export function DeadCardRefundsPanel({
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No card refunds are waiting to be closed.</p>
         ) : null}
-        <ul className="space-y-2" aria-label="Card refunds Stripe gave up on">
+        <ul className="space-y-2" aria-label={DEAD_CARD_REFUNDS_TITLE}>
           {rows.map((row) => (
             <li
               key={row.operationId}
@@ -440,7 +445,9 @@ export function DeadCardRefundsPanel({
                   {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  Refund started {clubTime.instantDate(new Date(row.raisedAt))}
+                  {row.undoneRefundId
+                    ? `Owed again on ${clubTime.instantDate(new Date(row.raisedAt))}: the match with Stripe refund ${row.undoneRefundId} was undone. Nothing has been sent.`
+                    : `Refund started ${clubTime.instantDate(new Date(row.raisedAt))}`}
                 </div>
                 {isGroupCardRefund(row) ? (
                   <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>

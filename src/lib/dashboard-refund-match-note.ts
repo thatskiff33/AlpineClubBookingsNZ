@@ -9,6 +9,9 @@ export const DASHBOARD_REFUND_MATCH_DAYS = 90;
 /** The list's heading, which the email names. */
 export const DASHBOARD_REFUND_MATCHES_TITLE = "Refunds matched automatically";
 
+/** Why a match waits while the runner holds its card refund: the list says it, and the Undo refuses with it. */
+export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
+
 /**
  * The email's "if this is wrong" paragraph. It offers Undo only where the app would allow it, and never another refund
  * in Stripe: an Undo leaves the debt for a person to settle in the app, and sends nothing.

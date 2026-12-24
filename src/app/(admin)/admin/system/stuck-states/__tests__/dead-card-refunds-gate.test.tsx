@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   listCardRefundsPaidTwice: vi.fn(),
   listBankRefundVoidsToAnswerRows: vi.fn(),
   listCardRefundVoidsToAnswer: vi.fn(),
+  listDashboardRefundMatches: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { id: "officer-1" } }) }));
@@ -37,6 +38,10 @@ vi.mock("@/lib/card-refund-void-scan", () => ({
 }));
 vi.mock("@/lib/card-refund-paid-twice", () => ({
   listCardRefundsPaidTwice: mocks.listCardRefundsPaidTwice,
+}));
+// #5535: the dashboard refunds the app matched by itself, under the same gate.
+vi.mock("@/lib/dashboard-refund-matches", () => ({
+  listDashboardRefundMatches: mocks.listDashboardRefundMatches,
 }));
 vi.mock("@/lib/club-time/server", async () => {
   const { bindClubTime, requireClubTimeZone } = await import("@/lib/club-time");
@@ -84,6 +89,7 @@ beforeEach(() => {
   mocks.listCardRefundsPaidTwice.mockResolvedValue([PAID_TWICE]);
   mocks.listBankRefundVoidsToAnswerRows.mockResolvedValue([]);
   mocks.listCardRefundVoidsToAnswer.mockResolvedValue([]);
+  mocks.listDashboardRefundMatches.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -189,6 +195,26 @@ describe("who sees the card refunds Stripe gave up on", () => {
     } finally {
       delete process.env.XERO_ENABLE_BANK_REFUND_VOID_WRITES;
     }
+  });
+
+  it("MUTATION: #5535: only a Finance viewer gets the refunds matched automatically, or the read behind them", async () => {
+    mocks.listDashboardRefundMatches.mockResolvedValue([
+      {
+        answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000, bookingId: "b-1", bookingReference: "BK-0001", memberName: "Jane Example",
+        refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null,
+      },
+    ]);
+    mocks.areas = ["support", "membership"];
+    render(await AdminStuckStatesPage());
+    expect(mocks.listDashboardRefundMatches).not.toHaveBeenCalled();
+    expect(screen.queryByText("Refunds matched automatically")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Jane Example/)).not.toBeInTheDocument();
+    cleanup();
+
+    mocks.areas = ["support", "finance"];
+    render(await AdminStuckStatesPage());
+    expect(mocks.listDashboardRefundMatches).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("list", { name: "Refunds matched automatically" })).toHaveTextContent("Jane Example - $80.00");
   });
 
   it("#6010: a Finance viewer sees each voided card refund note, how much it holds back, and that the answers are still to come", async () => {

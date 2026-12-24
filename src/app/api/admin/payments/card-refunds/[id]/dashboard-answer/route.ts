@@ -10,14 +10,12 @@ import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-ref
 import { DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
 
-const bodySchema = z
-  .object({
-    expectedOwedCents: nonNegativeCentsSchema,
-    confirmed: z.literal(true),
-    stripeRefundId: z.string().min(1),
-    answer: z.enum(["this-debt", "pays-none", "undo"]),
-  })
-  .strict();
+const answerFields = { confirmed: z.literal(true), stripeRefundId: z.string().min(1) };
+const bodySchema = z.discriminatedUnion("answer", [
+  z.object({ ...answerFields, answer: z.enum(["this-debt", "pays-none"]), expectedOwedCents: nonNegativeCentsSchema }).strict(),
+  // An Undo needs no owed figure: the list of automatic matches (#5535) shows none.
+  z.object({ ...answerFields, answer: z.literal("undo"), expectedOwedCents: nonNegativeCentsSchema.optional() }).strict(),
+]);
 
 /**
  * POST /api/admin/payments/card-refunds/[id]/dashboard-answer

@@ -26,6 +26,7 @@ import {
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
 } from "@/lib/card-refund-dead-row";
+import { DASHBOARD_REFUND_BEING_SENT } from "@/lib/dashboard-refund-match-note";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
@@ -36,8 +37,8 @@ import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
+const NOTHING_TO_UNDO = "There is no recorded match of this Stripe refund to undo. Someone may have undone it already. Refresh the list.";
 const ALREADY = "This Stripe refund already has an answer. Undo that answer first.";
-const SENDING = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 const RESENDS_FAILURE =
   "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
 const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
@@ -93,7 +94,7 @@ export async function answerDashboardRefund(input: {
       },
     });
     if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOT_WAITING, 409);
-    if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(SENDING, 409);
+    if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     if (!isOpenCardRefundOperationStatus(operation.status)) throw new DeadCardRefundActionError(CLOSED, 409);
     if ((await owedNow(tx, operation)) !== input.expectedOwedCents) {
       throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
@@ -195,29 +196,29 @@ export async function undoDashboardRefundAnswer(input: {
   stripeRefundId: string;
   actingMemberId: string;
 }): Promise<void> {
-  if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+  if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
   const exhaustion: DashboardAnswerExhaustionAlert[] = [];
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
   await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
-    if (!table) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    if (!table) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     // The same order as the answer: lock(1), then the Payment row.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const live = (await table.findMany({ where: { stripeRefundId: input.stripeRefundId, undoneAt: null, answered: true } })) as StoredAnswer[];
     const prior = live[0];
-    if (!prior) throw new DeadCardRefundActionError(NOT_WAITING, 409);
+    if (!prior) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     await lockPaymentForRefundedTotal(tx, prior.paymentId);
     // The URL's debt is the one undone. A pays-none answer has no debt: the
     // URL's debt must still be one this charge can show.
     if (prior.paymentRecoveryOperationId && prior.paymentRecoveryOperationId !== input.operationId) {
-      throw new DeadCardRefundActionError(NOT_WAITING, 409);
+      throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
     }
     const operation = await tx.paymentRecoveryOperation.findUnique({
       where: { id: prior.paymentRecoveryOperationId ?? input.operationId },
       select: { id: true, status: true, attempts: true, allocationPlan: true, bookingId: true, paymentId: true, paymentIntentId: true },
     });
-    if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOT_WAITING, 409);
-    if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(SENDING, 409);
+    if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
+    if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     const closed = operation.status === "SUCCEEDED";
     // A "paid none" answer has no debt to owe again, and the URL's row must be one its charge can still show.
     if (closed && !prior.paymentRecoveryOperationId) throw new DeadCardRefundActionError(CLOSED_MATCH_NOT_UNDOABLE, 409);

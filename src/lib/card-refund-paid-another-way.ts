@@ -54,6 +54,7 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { withListedDashboardRefunds, type DashboardRefundChoice } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
@@ -230,6 +231,8 @@ export interface DeadCardRefundRow {
    */
   paidAnotherWayRefusal: string | null;
   dashboardRefunds?: DashboardRefundChoice[];
+  /** #5535 (`INV-PAY-176`): the Stripe refund whose undone match raised this row; absent for any other row. */
+  undoneRefundId?: string;
 }
 
 /**
@@ -341,6 +344,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         ? await paidAnotherWayXeroPlan(prisma, operation, operation.payment, { lockApprovalTask: false })
         : null;
       const { owed } = entry;
+      const undoneRefundId = parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId;
       const bankCloseRefusal = paidAnotherWayRefusal(operation.payment, operation, owed,
         charges.filter((charge) => charge.paymentId === operation.paymentId));
       return {
@@ -357,6 +361,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
+        ...(undoneRefundId ? { undoneRefundId } : {}),
       };
     }),
   ));

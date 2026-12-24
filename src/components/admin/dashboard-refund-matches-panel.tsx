@@ -1,0 +1,181 @@
+"use client";
+
+import { useId, useRef, useState } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
+import { FocusedActionError } from "@/components/focused-action-error";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-refund-list-card";
+import { useConfirmedAction } from "@/components/admin/dead-card-refund-row-actions";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/components/admin/dead-card-refunds-panel";
+import { useClubFormat } from "@/components/club-format-provider";
+import { useClubTime } from "@/components/club-time-provider";
+import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { adminHref } from "@/lib/admin-hubs";
+import {
+  DASHBOARD_REFUND_BEING_SENT,
+  DASHBOARD_REFUND_MATCH_DAYS,
+  DASHBOARD_REFUND_MATCHES_TITLE,
+} from "@/lib/dashboard-refund-match-note";
+import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
+import { formatCents } from "@/lib/utils";
+
+/**
+ * #5535 (owner decision, 24 Dec 2026: "Email, plus a list with Undo"; `INV-PAY-176`): the dashboard refunds the app
+ * matched to a card refund by itself (`listDashboardRefundMatches`), each with an Undo that still works once that card
+ * refund has closed. The Undo is the one the "Record the Stripe refund" dialog posts: `finance:edit`, the recent
+ * sign-in check, and nothing sent. The section's banner states the view-only reason once (`describeReason={false}`).
+ *
+ * A match the app would refuse to undo says why instead of offering the button, and so does one whose card refund is
+ * being sent. A 409 shows in the dialog and refreshes the list; if the refresh drops the row the dialog closes and
+ * says so. After any of these focus moves to the list's status line, as on the other card refund lists.
+ */
+export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMatch[] }) {
+  const canEdit = useAdminAreaEditAccess("finance");
+  const format = useClubFormat();
+  const clubTime = useClubTime();
+  const errorId = useId();
+  const action = useConfirmedAction("Could not undo the match.");
+  const [targetId, setTargetId] = useState<string | null>(null);
+  const [listNotice, setListNotice] = useState("");
+  const listNoticeRef = useRef<HTMLParagraphElement>(null);
+  const shown = useShownOnceItHadRows(rows.length);
+
+  const target = targetId === null ? null : (rows.find((row) => row.answerId === targetId) ?? null);
+  if (targetId !== null && target === null && !action.busy) {
+    setTargetId(null);
+    setListNotice("That match is no longer on this list, so its dialog was closed. The list is up to date.");
+  }
+
+  function open(row: DashboardRefundMatch) {
+    setTargetId(row.answerId);
+    setListNotice("");
+    action.reset();
+  }
+
+  async function undo() {
+    if (!target) return;
+    const ok = await action.post(`/api/admin/payments/card-refunds/${target.operationId}/dashboard-answer`, {
+      stripeRefundId: target.stripeRefundId,
+      answer: "undo",
+    });
+    if (!ok) return;
+    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.`;
+    toast.success(done);
+    setListNotice(done);
+    setTargetId(null);
+  }
+
+  if (!shown) return null;
+  return (
+    <RefundListCard title={DASHBOARD_REFUND_MATCHES_TITLE}>
+      <div className="space-y-3">
+        <AdminViewOnlySectionBanner canEdit={canEdit} />
+        <p className="text-sm text-muted-foreground">
+          The app decided by itself that these refunds, made in the Stripe dashboard, paid back a card refund a member
+          was owed. If one is wrong, undo it: the member is then owed the money again. Undo never sends money. Showing
+          the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first.
+        </p>
+        <p
+          ref={listNoticeRef}
+          role="status"
+          tabIndex={-1}
+          className="text-sm text-muted-foreground outline-none empty:hidden"
+        >
+          {listNotice}
+        </p>
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No automatic matches are left on this list.</p>
+        ) : null}
+        <ul className="space-y-2" aria-label={DASHBOARD_REFUND_MATCHES_TITLE}>
+          {rows.map((row) => {
+            const blocked = row.undoRefusal !== null ? `Can't be undone: ${row.undoRefusal}` : row.sending ? DASHBOARD_REFUND_BEING_SENT : null;
+            return (
+              <li
+                key={row.answerId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium">
+                    <span>
+                      <Link href={`${adminHref("bookings")}/${row.bookingId}`} className="underline">
+                        Booking {row.bookingReference}
+                      </Link>
+                      {" - "}
+                      {row.memberName}
+                      {" - "}
+                      {formatCents(row.amountCents, format)}
+                    </span>
+                    <Badge variant="outline">{row.closed ? "Refund closed" : "Refund still open"}</Badge>
+                  </div>
+                  <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    Stripe refund {row.stripeRefundId}
+                    {row.refundMadeAt ? `, made ${clubTime.instantDate(new Date(row.refundMadeAt))}` : null}. Matched{" "}
+                    {clubTime.instantDateTime(new Date(row.matchedAt))}.
+                  </div>
+                  {blocked ? <div className="text-xs text-muted-foreground">{blocked}</div> : null}
+                </div>
+                {blocked ? null : (
+                  <ViewOnlyActionButton
+                    canEdit={canEdit}
+                    describeReason={false}
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Undo the match of Stripe refund ${row.stripeRefundId} on booking ${row.bookingReference}`}
+                    onClick={() => open(row)}
+                  >
+                    Undo match
+                  </ViewOnlyActionButton>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <Dialog open={target !== null} onOpenChange={(next) => !action.busy && !next && setTargetId(null)}>
+          <DialogContent
+            onCloseAutoFocus={(event) => {
+              if (listNotice === "") return;
+              event.preventDefault();
+              listNoticeRef.current?.focus();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Undo this match?</DialogTitle>
+              <DialogDescription>
+                {target
+                  ? `Stripe refund ${target.stripeRefundId} (${formatCents(target.amountCents, format)}) will no longer count as paying the card refund ${target.memberName} was owed on booking ${target.bookingReference}. They are then owed ${formatCents(target.amountCents, format)} again.`
+                  : null}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              {target?.closed === false
+                ? "Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it."
+                : `It will be listed under ${DEAD_CARD_REFUNDS_TITLE}, for you to settle there.`}{" "}
+              Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
+            </p>
+            <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />
+            <DialogFooter className="flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
+              <Button variant="outline" disabled={action.busy} onClick={() => setTargetId(null)}>
+                Keep the match
+              </Button>
+              <Button disabled={action.busy} onClick={() => void undo()}>
+                {action.busy ? "Undoing..." : "Undo match"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </RefundListCard>
+  );
+}
