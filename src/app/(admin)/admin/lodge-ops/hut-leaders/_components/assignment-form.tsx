@@ -94,6 +94,8 @@ interface AssignmentFormProps {
   // Step 2
   eligibleMembers: EligibleMember[];
   loadingMembers: boolean;
+  /** Why the members staying could not be read, or null. Never shown as "nobody". */
+  membersLoadError: string | null;
   target: AssignmentTarget | null;
   onSelectEligible: (member: EligibleMember) => void;
   onSelectAnyMember: (member: PickedMember) => void;
@@ -149,6 +151,7 @@ export function AssignmentForm({
   overlayLegend,
   eligibleMembers,
   loadingMembers,
+  membersLoadError,
   target,
   onSelectEligible,
   onSelectAnyMember,
@@ -296,6 +299,11 @@ export function AssignmentForm({
               {memberTab === "staying" ? (
                 loadingMembers ? (
                   <p className="text-sm text-muted-foreground">Loading eligible members...</p>
+                ) : membersLoadError ? (
+                  <p role="alert" className="text-sm text-danger-11">
+                    {membersLoadError} This does not mean nobody is staying. The
+                    &quot;Any member&quot; tab can still be used to assign someone.
+                  </p>
                 ) : eligibleMembers.length === 0 ? (
                   <p className="text-sm text-warning">
                     No adult members have bookings during this date range. Use the

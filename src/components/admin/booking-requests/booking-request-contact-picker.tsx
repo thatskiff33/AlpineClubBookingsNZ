@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  checkContacts,
+  ContactCheckRefusal,
+  REQUEST_CONTACTS_FORBIDDEN,
+} from "@/components/admin/contact-check-refusal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -53,22 +58,25 @@ export function BookingRequestContactPicker({
   const [results, setResults] = useState<ContactSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  // Why each check got no answer, or null. Kept apart from an empty list, so a
+  // failed search never reads as "no matching contacts" (#5347).
+  const [suggestionsRefusal, setSuggestionsRefusal] = useState<string | null>(null);
+  const [searchRefusal, setSearchRefusal] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load likely matches once (a repeat contact email surfaces the existing
   // Organisation/School contact so the admin can map to it or create new).
   useEffect(() => {
     let active = true;
-    fetch(`/api/admin/booking-requests/${requestId}/contacts`)
-      .then((res) => (res.ok ? res.json() : { contacts: [] }))
-      .then((data) => {
-        if (active) {
-          setSuggestions(Array.isArray(data.contacts) ? data.contacts : []);
-        }
-      })
-      .catch(() => {
-        if (active) setSuggestions([]);
-      });
+    setSuggestionsRefusal(null);
+    void checkContacts<ContactSuggestion>(
+      `/api/admin/booking-requests/${requestId}/contacts`,
+      REQUEST_CONTACTS_FORBIDDEN,
+    ).then((check) => {
+      if (!active) return;
+      setSuggestions(check.contacts);
+      setSuggestionsRefusal(check.refusal);
+    });
     return () => {
       active = false;
     };
@@ -77,26 +85,30 @@ export function BookingRequestContactPicker({
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const trimmed = query.trim();
+    setSearchRefusal(null);
     if (trimmed.length < 2) {
       setResults([]);
       setSearched(false);
+      setLoading(false);
       return;
     }
+    setLoading(true);
+    let active = true;
     debounceRef.current = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(
-          `/api/admin/booking-requests/${requestId}/contacts?q=${encodeURIComponent(trimmed)}`
-        );
-        const data = res.ok ? await res.json() : { contacts: [] };
-        setResults(Array.isArray(data.contacts) ? data.contacts : []);
-      } catch {
-        setResults([]);
-      } finally {
-        setSearched(true);
-        setLoading(false);
-      }
+      const check = await checkContacts<ContactSuggestion>(
+        `/api/admin/booking-requests/${requestId}/contacts?q=${encodeURIComponent(trimmed)}`,
+        REQUEST_CONTACTS_FORBIDDEN,
+      );
+      if (!active) return;
+      setResults(check.contacts);
+      setSearchRefusal(check.refusal);
+      setSearched(check.refusal === null);
+      setLoading(false);
     }, 300);
+    return () => {
+      active = false;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, [query, requestId]);
 
   function selectContact(contact: ContactSuggestion) {
@@ -107,6 +119,7 @@ export function BookingRequestContactPicker({
   }
 
   const isMap = choice.mode === "map";
+  const contactChosen = isMap && choice.memberId !== "";
 
   return (
     <fieldset
@@ -177,7 +190,7 @@ export function BookingRequestContactPicker({
 
       {/* Suggestions surfaced from the request's own email/name. Shown until a
           map target is chosen so the admin can spot an obvious duplicate. */}
-      {suggestions.length > 0 && !(isMap && choice.memberId) ? (
+      {suggestions.length > 0 && !contactChosen ? (
         <div className="space-y-1">
           <p className="text-xs text-muted-foreground">
             Possible existing contacts for this request:
@@ -207,8 +220,13 @@ export function BookingRequestContactPicker({
         </div>
       ) : null}
 
+      {/* Shown in create mode too, which is where the duplicate gets made. */}
+      {contactChosen ? null : (
+        <ContactCheckRefusal refusal={searchRefusal ?? suggestionsRefusal} />
+      )}
+
       {/* Search box (map mode, no contact chosen yet). */}
-      {isMap && !choice.memberId ? (
+      {isMap && !contactChosen ? (
         <div className="space-y-2">
           <Label
             htmlFor={`owner-contact-search-${requestId}`}
