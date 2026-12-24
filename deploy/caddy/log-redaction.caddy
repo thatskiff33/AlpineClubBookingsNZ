@@ -49,11 +49,20 @@
 # the button, and that address carries the still-unspent token (#5954). Measured:
 # without the rule the access entry printed it under `resp_headers`.
 #
+# `Next-Url` and `Next-Router-State-Tree` are dropped whole. Next's router sends
+# the current page's address in them each time a link on the page prefetches, so
+# `/booking-requests/verify/<token>` printed its unspent token there while the
+# person was still reading (#5954). The state tree holds the token as JSON, which
+# the expression cannot match, and neither header says anything the URI and
+# `Referer` do not. Measured on Caddy 2.11.9.
+#
 # `Cookie`, `Set-Cookie` and `Authorization` need no rule: Caddy withholds
 # credential headers from logs unless the global `log_credentials` is set, and it
 # is not set anywhere in this repository.
 fields {
 	request>uri regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
 	request>headers>Referer regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	request>headers>Next-Url delete
+	request>headers>Next-Router-State-Tree delete
 	resp_headers>Location regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
 }

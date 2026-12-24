@@ -1609,7 +1609,8 @@ entries and `http.log.error` entries are covered. The rules live in one place,
 `deploy/caddy/log-redaction.caddy`, and strip the same two families of secret the
 application's own logger strips (`src/lib/redact-sensitive-json.ts`): bearer
 tokens carried as a path segment, and secrets carried as a query parameter. They
-cover the request address, its `Referer` and a redirect's `Location`. Add a new
+cover the request address, its `Referer` and a redirect's `Location`, and drop the
+two headers in which Next's router repeats the page address. Add a new
 token-bearing path prefix to both files in the same change.
 
 Logs go to the container's stderr, which Compose caps at `max-size: 10m` /
