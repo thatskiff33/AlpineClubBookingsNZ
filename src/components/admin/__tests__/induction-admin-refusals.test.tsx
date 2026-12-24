@@ -8,6 +8,7 @@
  * screen's own sentence.
  */
 
+import { MEMBER_SEARCH_FORBIDDEN_REASON, MEMBER_SEARCH_UNAUTHORISED_REASON } from "@/hooks/member-search-refusal";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -234,8 +235,6 @@ describe("a refused template open", () => {
 
 const REGISTER_FORBIDDEN =
   "Your admin role cannot view the induction register. Membership view access is required. Refresh the page to see the latest permissions.";
-const SEARCH_FORBIDDEN =
-  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
 const TEMPLATES_FORBIDDEN =
   "Your admin role cannot view induction templates. Membership view access is required. Refresh the page to see the latest permissions.";
 
@@ -282,7 +281,20 @@ describe("a refused member search", () => {
     fireEvent.change((await screen.findAllByPlaceholderText("Name or email"))[0], { target: { value: "Jo" } });
     fireEvent.click(screen.getAllByRole("button", { name: "Search" })[0]);
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(SEARCH_FORBIDDEN));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(MEMBER_SEARCH_FORBIDDEN_REASON));
+  });
+
+  it.each([
+    ["the 401 the route sends an admin without access", () => Response.json({ error: "Unauthorized" }, { status: 401 }), MEMBER_SEARCH_UNAUTHORISED_REASON],
+    ["a 200 that is not JSON", () => new Response("<html></html>", { status: 200 }), "Failed to search members"],
+  ])("words %s", async (_name, answer, expected) => {
+    stubFetch(refusesSearch, answer);
+    renderRegister();
+    fireEvent.change((await screen.findAllByPlaceholderText("Name or email"))[0], { target: { value: "Jo" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Search" })[0]);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expected));
+    expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
   it("shows the refusal for the signer search", async () => {

@@ -369,7 +369,7 @@ export function MemberPartnerLinkCard({
                   ))}
                 </div>
               ) : search.trim().length >= 2 && !searching ? (
-                <p className="text-sm text-muted-foreground">No eligible adult members found.</p>
+                searchError ? null : <p className="text-sm text-muted-foreground">No eligible adult members found.</p>
               ) : (
                 <p className="text-sm text-muted-foreground">
                   Start typing at least 2 characters to search. Assigning records the

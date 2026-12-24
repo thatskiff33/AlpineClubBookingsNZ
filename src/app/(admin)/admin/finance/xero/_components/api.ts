@@ -75,6 +75,10 @@ export async function fetchJson<T>(url: string, options?: RequestInit, fallbackM
     const data = await readOptionalJson<ErrorBody | null>(res, null)
     throw new XeroRequestError(refusalSentence(url, options?.method, res.status, data, fallbackMessage), res.status, data)
   }
+  // A read's 200 that is not JSON (a sign-in page) is no answer: the caller's words, never the parser's (#5347).
+  if ((options?.method ?? "GET").toUpperCase() === "GET") {
+    return readJson<T>(res).catch(() => { throw new Error(fallbackMessage) })
+  }
   return readJson<T>(res)
 }
 

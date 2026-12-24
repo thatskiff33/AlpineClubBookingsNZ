@@ -1,5 +1,5 @@
-import { keptWordedSentence } from "@/hooks/refused-write"
-import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state"
+import { saveRefusalSentence } from "@/hooks/use-section-edit-state"
+import { keptXeroFaultSentence, xeroReadRefusal } from "@/hooks/xero-read-refusal"
 
 /**
  * How the Finance > Xero screens word a refused request (#5347). It is the one
@@ -13,20 +13,16 @@ import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-ed
  * ...", a refresh's "nothing was refreshed") and a 503 ("try again shortly").
  * Each screen's own fallback says less, so those keep the route's sentence.
  * Every other 5xx shows the screen's own message, so a route that ever answers
- * a 500 with internal text never reaches the officer (#5347's rule).
+ * a 500 with internal text never reaches the officer (#5347's rule). The two
+ * statuses, and the read's whole rule, live in `src/hooks/xero-read-refusal.ts`.
  */
-const WORDED_XERO_STATUSES: ReadonlySet<number> = new Set([502, 503])
-
-function keptFiveXx(status: number, body: unknown, fallback: string): string | null {
-  return WORDED_XERO_STATUSES.has(status) ? keptWordedSentence(status, body, fallback, status) : null
-}
 
 /** The sentence for a refused write. */
 export function xeroWriteSentence(status: number, body: unknown, fallback: string): string {
-  return keptFiveXx(status, body, fallback) ?? saveRefusalSentence(status, body, fallback)
+  return keptXeroFaultSentence(status, body, fallback) ?? saveRefusalSentence(status, body, fallback)
 }
 
 /** The sentence for a refused read, `viewForbidden` being its bare 403's. */
 export function xeroLoadSentence(status: number, body: unknown, fallback: string, viewForbidden: string): string {
-  return keptFiveXx(status, body, fallback) ?? loadRefusalFromBody(status, body, fallback, viewForbidden).message
+  return xeroReadRefusal(status, body, fallback, viewForbidden).message
 }

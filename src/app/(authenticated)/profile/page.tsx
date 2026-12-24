@@ -28,7 +28,7 @@ import { ConnectedAppsSection } from "./connected-apps-section";
 import { loadProfilePendingRequests } from "./pending-requests";
 import { googleCredentialsConfigured } from "@/lib/google-oauth";
 import { memberHoldsRetiredRecoveryCodes } from "@/lib/two-factor";
-import { AuditTimeline } from "@/components/audit-timeline";
+import { AccountActivityTimeline } from "./account-activity-timeline";
 import { SectionNav, type SectionNavItem } from "@/components/section-nav";
 import {
   Card,
@@ -40,7 +40,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { MEMBER_AUDIT_TIMELINE_CATEGORY_OPTIONS } from "@/lib/audit-query";
 import { profileQuery } from "./profile-query";
 import { getAvailablePromoCodesForMember } from "@/lib/promo";
 import {
@@ -660,11 +659,7 @@ export default async function ProfilePage({
           id="account-activity"
           title="Account Activity"
         >
-          <AuditTimeline
-            endpoint="/api/member/audit-log"
-            categoryOptions={MEMBER_AUDIT_TIMELINE_CATEGORY_OPTIONS}
-            showMetadata={false}
-          />
+          <AccountActivityTimeline />
         </ProfileSectionCard>
 
         {/* Privacy & Data */}

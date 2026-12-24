@@ -326,7 +326,7 @@ describe("BookingPeriodsSection returns focus after a row write (#4116)", () => 
     press(del);
     dropFocusToPage();
 
-    await screen.findByText("Failed to delete");
+    await screen.findByText(/could not confirm whether the booking period was deleted/);
     await expectToHoldFocus(del);
   });
 

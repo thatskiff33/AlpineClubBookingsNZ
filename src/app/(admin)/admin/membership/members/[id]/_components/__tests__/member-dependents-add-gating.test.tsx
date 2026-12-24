@@ -653,3 +653,19 @@ describe("MemberParentLinkDialog — the same picker, the same truth (#2282)", (
     ).toBeInTheDocument();
   });
 });
+
+describe("a refused link search (#5347)", () => {
+  const refused = { linkSearch: "Rangi", linkSearchResults: [], linkSelected: null, error: "The search was refused." };
+
+  it("shows the refusal and never says nobody was found beside it", () => {
+    renderDialog(buildMember(), "link", refused);
+    expect(screen.getByText("The search was refused.")).toBeInTheDocument();
+    expect(screen.queryByText(/No (eligible )?members (found|matched)/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Start typing/)).not.toBeInTheDocument();
+  });
+
+  it("still says so when the search was answered and found nobody", () => {
+    renderDialog(buildMember(), "link", { ...refused, error: "" });
+    expect(screen.getByText(/No (eligible )?members (found|matched)/)).toBeInTheDocument();
+  });
+});

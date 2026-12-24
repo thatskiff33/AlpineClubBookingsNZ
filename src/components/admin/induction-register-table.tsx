@@ -36,11 +36,8 @@ import {
 import { adminHref } from "@/lib/admin-hubs";
 import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { refusalMessageOr } from "@/lib/api-error-message";
-import {
-  MEMBER_SEARCH_FORBIDDEN_REASON,
-  readInductionJson,
-  REGISTER_FORBIDDEN_REASON,
-} from "@/components/admin/induction-template-refusal-copy";
+import { readMemberSearch } from "@/hooks/member-search-refusal";
+import { readInductionJson, REGISTER_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 
 interface RegisterRow {
   id: string;
@@ -97,7 +94,7 @@ const KIND_OPTIONS: InductionKind[] = [
 async function findMembers(term: string): Promise<MemberResult[] | null> {
   try {
     const url = `/api/admin/members?search=${encodeURIComponent(term)}`;
-    const body = await readInductionJson(url, "Failed to search members", MEMBER_SEARCH_FORBIDDEN_REASON);
+    const body = await readMemberSearch(await fetch(url, { credentials: "same-origin" }), "Failed to search members");
     return ((body.members ?? []) as MemberResult[]).slice(0, 10);
   } catch (err) {
     toast.error(refusalMessageOr(err, "Failed to search members"));

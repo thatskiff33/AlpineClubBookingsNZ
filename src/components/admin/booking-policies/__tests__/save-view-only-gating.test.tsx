@@ -722,10 +722,8 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
     );
   });
 
-  // #2142 review: the save callback now parses the server row AFTER the write
-  // has already succeeded. On an EDIT that is safe — the retry re-PUTs the same
-  // row — but on a CREATE the row exists while the form still has no id, so
-  // leaving the form open turns the natural retry into a SECOND row.
+  // A 2xx that is not JSON is not proof of a save: a sign-in page answers 200
+  // too (#5347). So no form closes on one, and no section says it was saved.
   describe("a 2xx whose body cannot be parsed", () => {
     function stubUnparseableWrite() {
       const fetchMock = vi.fn<
@@ -751,14 +749,17 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
       active: true,
     };
 
-    it("closes the CREATE form anyway, so a retry cannot POST a second period", async () => {
+    // The period route refuses no duplicate, so a retry of a create that landed
+    // adds a second period (#2142 review): the sentence has to say so.
+    it("keeps the CREATE form open, and warns that creating it again could add a second period", async () => {
       const fetchMock = stubUnparseableWrite();
       await createPeriod();
 
       await waitFor(() =>
-        expect(screen.getByText("Period created")).toBeTruthy(),
+        expect(screen.getByText(/could not verify whether the booking period was created.*would add a second period/i)).toBeTruthy(),
       );
-      expect(screen.queryByRole("button", { name: "Create Period" })).toBeNull();
+      expect(screen.queryByText("Period created")).toBeNull();
+      expect(screen.getByRole("button", { name: "Create Period" })).toBeTruthy();
       expect(
         fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
       ).toHaveLength(1);
@@ -802,7 +803,7 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Update Period" }));
 
       await waitFor(() =>
-        expect(screen.getByText(/could not be read/i)).toBeTruthy(),
+        expect(screen.getByText(/could not verify whether the booking period was updated/i)).toBeTruthy(),
       );
       expect(screen.getByRole("button", { name: "Update Period" })).toBeTruthy();
     });
