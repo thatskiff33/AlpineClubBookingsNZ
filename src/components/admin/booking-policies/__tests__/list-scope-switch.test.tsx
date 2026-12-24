@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import "@testing-library/jest-dom/vitest";
 import {
   act,
   cleanup,
@@ -57,14 +58,17 @@ vi.mock("../policy-scope-select", () => ({
   PolicyScopeSelect: ({
     value,
     onChange,
+    disabled,
   }: {
     value: string | null;
     onChange: (lodgeId: string | null) => void;
+    disabled?: boolean;
     id?: string;
   }) => (
     <select
       aria-label="Rules for"
       value={value ?? ""}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value || null)}
     >
       <option value="">Club-wide rules (default)</option>
@@ -80,6 +84,8 @@ vi.mock("../policy-scope-select", () => ({
 import { getAdminPage } from "@/lib/admin-hubs";
 import { BookingPeriodsSection } from "../booking-periods-section";
 import { MinimumNightStaySection } from "../minimum-night-stay-section";
+import { minimumStayWrites } from "../minimum-stay-refusals";
+import { periodWrites } from "../booking-period-refusals";
 
 const CLUB_PERIOD = {
   id: "club-period",
@@ -547,5 +553,76 @@ describe("the unknown-scope card can retry in place (#2142 review)", () => {
     expect(
       screen.queryByText(/Could not load the minimum-stay policies/i),
     ).toBeNull();
+  });
+});
+
+// #5347: a reload puts the scope back to club-wide, where a lodge's own row is
+// missing whatever happened to it, and a scope switch part-way through a write
+// would lose the outcome or show it over another lodge's list.
+describe.each([
+  {
+    name: "BookingPeriodsSection",
+    section: () => <BookingPeriodsSection />,
+    row: CLUB_PERIOD,
+    outcomes: periodWrites,
+    failed: /Could not load the booking periods/i,
+  },
+  {
+    name: "MinimumNightStaySection",
+    section: () => <MinimumNightStaySection />,
+    row: CLUB_MIN_STAY,
+    outcomes: minimumStayWrites,
+    failed: /Could not load the minimum/i,
+  },
+])("$name: a write in a lodge's own list (#5347)", ({ section, row, outcomes, failed }) => {
+  const LODGE_ROW = { ...row, id: "lodge-row", name: "Lodge One Row" };
+
+  /** Every list answers; a write waits for `answer`. */
+  function stubWrite(answer: () => Promise<Response>) {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
+      if (init?.method) return answer();
+      return jsonResponse(url.includes("lodgeId=lodge-1") ? [LODGE_ROW] : [row]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("says to choose the same lodge again when one is selected, and not when none is", async () => {
+    stubWrite(() => Promise.reject(new TypeError("Failed to fetch")));
+    render(section());
+    await screen.findByText(row.name);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(outcomes(false).delete.check));
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/lodge/i);
+
+    switchScopeTo("lodge-1");
+    await screen.findByText(LODGE_ROW.name);
+    // The club-wide message does not follow the officer to the lodge's list.
+    expect(screen.getByRole("alert")).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        'Reload the page, choose the same lodge under "Rules for" again and check the list before trying again.',
+      ),
+    );
+  });
+
+  it.each(["Delete", "Deactivate", "Edit"] as const)("holds the lodge choice until a %s is finished", async (button) => {
+    let release: (value: Response) => void = () => {};
+    stubWrite(() => new Promise<Response>((resolve) => { release = resolve; }));
+    render(section());
+    await screen.findByText(row.name);
+    expect(scopeSelect()).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    if (button === "Edit") {
+      expect(scopeSelect()).toBeEnabled();
+      fireEvent.change(screen.getByLabelText(/^(Period|Policy) Name$/), { target: { value: "Renamed" } });
+      fireEvent.click(screen.getByRole("button", { name: /^Update (Period|Policy)$/ }));
+    }
+
+    await waitFor(() => expect(scopeSelect()).toBeDisabled());
+    release(jsonResponse({ success: true }));
+    await waitFor(() => expect(scopeSelect()).toBeEnabled());
+    expect(screen.queryByText(failed)).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 import type { WriteWording } from "@/hooks/refused-write";
-import { CHECK_FORM, CHECK_LIST, savedNotReloaded } from "./policy-list-writes";
+import { checkForm, checkList, savedNotReloaded } from "./policy-list-writes";
 
 /**
  * What the minimum stay screen says when its list cannot be read, or a write is
@@ -14,24 +14,30 @@ import { CHECK_FORM, CHECK_LIST, savedNotReloaded } from "./policy-list-writes";
  */
 
 export const MIN_STAY_LOAD_FAILED = "Could not load the minimum stay policies.";
+export const MIN_STAY_SAVE_FAILED = "Failed to save";
 export const MIN_STAY_VIEW_FORBIDDEN =
   "Your admin role cannot view minimum stay policies. Bookings view access is required. Refresh the page to see the latest permissions.";
 
 export type MinimumStayWrite = "create" | "update" | "delete" | "activate" | "deactivate";
 
-export const MINIMUM_STAY_WRITES: Record<MinimumStayWrite, WriteWording> = {
-  create: { failed: "Failed to save", outcome: "the minimum stay policy was created", check: CHECK_FORM },
-  update: { failed: "Failed to save", outcome: "the minimum stay policy was updated", check: CHECK_FORM },
-  // A soft delete: the row stays on the list.
-  delete: {
-    failed: "Failed to deactivate",
-    outcome: "the minimum stay policy was deleted",
-    check: `${CHECK_LIST} A deleted policy stays listed, marked Inactive.`,
-  },
-  activate: { failed: "Failed to update", outcome: "the minimum stay policy was activated", check: CHECK_LIST },
-  deactivate: { failed: "Failed to update", outcome: "the minimum stay policy was deactivated", check: CHECK_LIST },
-};
+/** The writes, for the club-wide list or for a lodge chosen under "Rules for". */
+export function minimumStayWrites(lodgeSelected: boolean): Record<MinimumStayWrite, WriteWording> {
+  const form = checkForm(lodgeSelected);
+  const list = checkList(lodgeSelected);
+  return {
+    create: { failed: MIN_STAY_SAVE_FAILED, outcome: "the minimum stay policy was created", check: form },
+    update: { failed: MIN_STAY_SAVE_FAILED, outcome: "the minimum stay policy was updated", check: form },
+    // A soft delete: the row stays on the list.
+    delete: {
+      failed: "Failed to deactivate",
+      outcome: "the minimum stay policy was deleted",
+      check: `${list} A deleted policy stays listed, marked Inactive.`,
+    },
+    activate: { failed: "Failed to update", outcome: "the minimum stay policy was activated", check: list },
+    deactivate: { failed: "Failed to update", outcome: "the minimum stay policy was deactivated", check: list },
+  };
+}
 
-/** A write that was saved, when only the reload of the list after it failed. */
+/** A write that was saved, when only the reload of the list after it failed: "Try again" keeps the lodge. */
 export const minimumStaySavedNotReloaded = (write: MinimumStayWrite) =>
-  savedNotReloaded(MINIMUM_STAY_WRITES[write], "so try again below to see it.");
+  savedNotReloaded(minimumStayWrites(false)[write], "so try again below to see it.");

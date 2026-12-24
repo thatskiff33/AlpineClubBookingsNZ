@@ -28,13 +28,13 @@ import {
 } from "@/components/admin/view-only-action"
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message"
 import {
-  MIN_STAY_LOAD_FAILED,
+  MIN_STAY_LOAD_FAILED, MIN_STAY_SAVE_FAILED,
   MIN_STAY_VIEW_FORBIDDEN,
-  MINIMUM_STAY_WRITES,
+  minimumStayWrites,
   minimumStaySavedNotReloaded,
   type MinimumStayWrite,
 } from "./minimum-stay-refusals"
-import { reloadAfterSaved } from "./policy-list-writes"
+import { reloadAfterSaved, useWriteInFlight } from "./policy-list-writes"
 import { dateOnlyFromIsoString } from "@/lib/date-only"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
@@ -148,7 +148,7 @@ function MinStayForm({
     // The section renders its own `PolicyFeedback` above the list, so the
     // success copy is set by the parent when the form closes.
     successMessage: "",
-    saveErrorFallback: MINIMUM_STAY_WRITES.update.failed,
+    saveErrorFallback: MIN_STAY_SAVE_FAILED,
     // #2143: an Edit -> Save that changed nothing must not reach the PUT, which
     // logs and revalidates unconditionally. Creating is the first-save
     // exception: there is no persisted row for the draft to be unchanged FROM.
@@ -346,6 +346,13 @@ export function MinimumNightStaySection() {
   const rowHeadings = useRowHeadings()
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
+  const { writing, track } = useWriteInFlight()
+
+  const resetMinStayForm = useCallback(() => {
+    setShowMinStayForm(false)
+    setEditingMinStayId(null)
+    setEditingDraft(NEW_MIN_STAY_DRAFT)
+  }, [])
 
   /**
    * Load the list for the CURRENT scope.
@@ -406,21 +413,16 @@ export function MinimumNightStaySection() {
 
   useEffect(() => {
     scopeRef.current = scopeLodgeId
+    // A message about the list we are leaving is not true of the next one.
+    setError("")
+    setSuccess("")
     // An open editor belongs to the partition we are leaving, so a scope change
     // closes it. Its row id would otherwise stay pointed at the old partition.
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
+    resetMinStayForm()
     const controller = new AbortController()
     void fetchMinStay({ signal: controller.signal, scopeLoad: true })
     return () => controller.abort()
-  }, [fetchMinStay, scopeLodgeId])
-
-  function resetMinStayForm() {
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
-  }
+  }, [fetchMinStay, resetMinStayForm, scopeLodgeId])
 
   /** Close the open editor and clear the message it mirrored up (#2142 review). */
   function cancelMinStayForm() {
@@ -468,11 +470,9 @@ export function MinimumNightStaySection() {
   const refreshAfterMutation = useCallback(async (): Promise<boolean> => {
     if (!policyScopeReady || scopeRef.current !== scopeLodgeId) return false
     setLoadedScope(UNLOADED_SCOPE)
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
+    resetMinStayForm()
     return fetchMinStay({ scopeLoad: true })
-  }, [fetchMinStay, policyScopeReady, scopeLodgeId])
+  }, [fetchMinStay, policyScopeReady, resetMinStayForm, scopeLodgeId])
 
   /** After a saved write: reload the list, and say it was saved if only the reload failed. */
   const refreshAfterSaved = useCallback(
@@ -518,7 +518,7 @@ export function MinimumNightStaySection() {
           // Partition is set at creation; edits keep the row's partition.
           ...(editingMinStayId ? {} : scopeLodgeId ? { lodgeId: scopeLodgeId } : {}),
         }),
-      }), MINIMUM_STAY_WRITES[write])
+      }), minimumStayWrites(scopeLodgeId !== null)[write])
       if (!reply.ok) {
         if (reply.status !== 409) throw new ApiRefusalError(reply.message)
         await showConflict(reply.message)
@@ -576,7 +576,7 @@ export function MinimumNightStaySection() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ version: policy.version }),
         }),
-        MINIMUM_STAY_WRITES.delete,
+        minimumStayWrites(scopeLodgeId !== null).delete,
       )
       if (!reply.ok) return await showRowRefusal(reply)
       const saved = parseMinStayPolicy(reply.body.policy)
@@ -619,7 +619,7 @@ export function MinimumNightStaySection() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ active: !policy.active, version: policy.version }),
         }),
-        MINIMUM_STAY_WRITES[write],
+        minimumStayWrites(scopeLodgeId !== null)[write],
       )
       if (!reply.ok) return await showRowRefusal(reply)
       const saved = parseMinStayPolicy(reply.body)
@@ -683,6 +683,7 @@ export function MinimumNightStaySection() {
           options={policyScope}
           value={scopeLodgeId}
           onChange={setScopeLodgeId}
+          disabled={writing}
           id="min-stay-scope"
         />
 
@@ -750,7 +751,7 @@ export function MinimumNightStaySection() {
                   policyId={editingMinStayId}
                   initial={editingDraft}
                   canEdit={canEdit}
-                  onSubmit={submitMinStay}
+                  onSubmit={(draft) => track(() => submitMinStay(draft))}
                   onCancel={cancelMinStayForm}
                   onError={setError}
                 />
@@ -788,7 +789,7 @@ export function MinimumNightStaySection() {
                               disabled={rowActionId === policy.id}
                               {...editorFocus.triggerProps(toggleKey(policy.id))}
                               {...rowHeadings.describedBy(policy.id)}
-                              onClick={() => void handleToggleMinStay(policy)}
+                              onClick={() => void track(() => handleToggleMinStay(policy))}
                             >
                               {policy.active ? "Deactivate" : "Activate"}
                             </ViewOnlyActionButton>
@@ -809,7 +810,7 @@ export function MinimumNightStaySection() {
                               say what a soft delete actually leaves behind.
                             */}
                             {policy.active && (
-                              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" disabled={rowActionId === policy.id} {...rowHeadings.describedBy(policy.id)} onClick={() => void handleDeleteMinStay(policy)}>
+                              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" disabled={rowActionId === policy.id} {...rowHeadings.describedBy(policy.id)} onClick={() => void track(() => handleDeleteMinStay(policy))}>
                                 Delete
                               </ViewOnlyActionButton>
                             )}

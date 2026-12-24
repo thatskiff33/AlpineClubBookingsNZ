@@ -38,13 +38,14 @@ import {
   type PeriodDraft,
 } from "./booking-period-draft"
 import {
-  PERIOD_WRITES,
+  PERIOD_SAVE_FAILED,
   periodSavedNotReloaded,
+  periodWrites,
   PERIODS_LOAD_FAILED,
   PERIODS_VIEW_FORBIDDEN,
   type PeriodWrite,
 } from "./booking-period-refusals"
-import { reloadAfterSaved } from "./policy-list-writes"
+import { reloadAfterSaved, useWriteInFlight } from "./policy-list-writes"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
 import type { BookingPeriod } from "./types"
@@ -74,7 +75,7 @@ function PeriodForm({
     // The section renders its own `PolicyFeedback` above the list, so the
     // success copy is set by the parent when the form closes.
     successMessage: "",
-    saveErrorFallback: PERIOD_WRITES.update.failed,
+    saveErrorFallback: PERIOD_SAVE_FAILED,
     // #2143: an Edit -> Save that changed nothing must not reach the PUT, which
     // writes a `booking-period.update` audit entry with a `before`/`after` pair
     // unconditionally — identical halves and all — and busts the public-page
@@ -252,6 +253,7 @@ export function BookingPeriodsSection() {
   const rowHeadings = useRowHeadings()
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
+  const { writing, track } = useWriteInFlight()
 
   /**
    * Load the list for the CURRENT scope.
@@ -307,6 +309,7 @@ export function BookingPeriodsSection() {
     scopeRef.current = scopeLodgeId
     // A message about the list we are leaving is not true of the next one.
     setError("")
+    setSuccess("")
     // An open editor belongs to the partition we are leaving, so a scope change
     // closes it. Its row id would otherwise stay pointed at the old partition.
     setShowPeriodForm(false)
@@ -354,7 +357,7 @@ export function BookingPeriodsSection() {
       reloadAfterSaved(
         fetchPeriods,
         () => scopeRef.current === scopeLodgeId,
-        () => setError(periodSavedNotReloaded(write)),
+        () => setError(periodSavedNotReloaded(write, scopeLodgeId !== null)),
       ),
     [fetchPeriods, scopeLodgeId],
   )
@@ -390,7 +393,7 @@ export function BookingPeriodsSection() {
           // Partition is set at creation; edits keep the row's partition.
           ...(editingPeriodId ? {} : scopeLodgeId ? { lodgeId: scopeLodgeId } : {}),
         }),
-      }), PERIOD_WRITES[write])
+      }), periodWrites(scopeLodgeId !== null)[write])
       if (!reply.ok) throw new ApiRefusalError(reply.message)
       resetPeriodForm()
       // Focus goes back to the Add or row Edit that opened the editor (#4087).
@@ -418,7 +421,7 @@ export function BookingPeriodsSection() {
     try {
       const reply = await sendWrite(
         () => fetch(`/api/admin/booking-policies/periods/${id}`, { method: "DELETE" }),
-        PERIOD_WRITES.delete,
+        periodWrites(scopeLodgeId !== null).delete,
       )
       if (!reply.ok) return setError(reply.message)
       const index = periods.findIndex((period) => period.id === id)
@@ -462,7 +465,7 @@ export function BookingPeriodsSection() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ active: !period.active }),
         }),
-        PERIOD_WRITES[write],
+        periodWrites(scopeLodgeId !== null)[write],
       )
       if (!reply.ok) return setError(reply.message)
       await refreshAfterSaved(write)
@@ -533,6 +536,7 @@ export function BookingPeriodsSection() {
           options={policyScope}
           value={scopeLodgeId}
           onChange={setScopeLodgeId}
+          disabled={writing}
           id="periods-scope"
         />
 
@@ -599,7 +603,7 @@ export function BookingPeriodsSection() {
                   periodId={editingPeriodId}
                   initial={editingDraft}
                   canEdit={canEdit}
-                  onSubmit={submitPeriod}
+                  onSubmit={(draft) => track(() => submitPeriod(draft))}
                   onCancel={cancelPeriodForm}
                   onError={setError}
                 />
@@ -645,14 +649,14 @@ export function BookingPeriodsSection() {
                               disabled={togglingId === period.id}
                               {...editorFocus.triggerProps(toggleKey(period.id))}
                               {...rowHeadings.describedBy(period.id)}
-                              onClick={() => void handleTogglePeriod(period)}
+                              onClick={() => void track(() => handleTogglePeriod(period))}
                             >
                               {period.active ? "Deactivate" : "Activate"}
                             </ViewOnlyActionButton>
                             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" {...editorFocus.triggerProps(rowKey(period.id))} {...rowHeadings.describedBy(period.id)} onClick={() => startEditPeriod(period)}>
                               Edit
                             </ViewOnlyActionButton>
-                            <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" {...rowHeadings.describedBy(period.id)} onClick={() => void handleDeletePeriod(period.id)}>
+                            <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" {...rowHeadings.describedBy(period.id)} onClick={() => void track(() => handleDeletePeriod(period.id))}>
                               Delete
                             </ViewOnlyActionButton>
                           </div>

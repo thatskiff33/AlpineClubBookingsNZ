@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import type { WriteWording } from "@/hooks/refused-write";
 
 /**
@@ -6,11 +7,23 @@ import type { WriteWording } from "@/hooks/refused-write";
  * officer back to that list to find out.
  */
 
+/**
+ * A reload puts the "Rules for" select back to the club-wide list, where a
+ * lodge's own rows are missing whatever happened to them. So the advice for a
+ * selected lodge says to choose it again; a club whose page shows no select is
+ * never told about lodges.
+ */
+export const afterReload = (lodgeSelected: boolean) =>
+  lodgeSelected ? 'reload the page, choose the same lodge under "Rules for" again' : "reload the page";
+
+const sentence = (words: string) => words[0].toUpperCase() + words.slice(1);
+
 /** The check for a write from the open editor, which keeps what was typed. */
-export const CHECK_FORM =
-  "What you entered is still in the form. Note it down if you need it, then reload the page and check the list before trying again.";
+export const checkForm = (lodgeSelected: boolean) =>
+  `What you entered is still in the form. Note it down if you need it, then ${afterReload(lodgeSelected)} and check the list before trying again.`;
 /** The check for a write from a row's own button. */
-export const CHECK_LIST = "Reload the page and check the list before trying again.";
+export const checkList = (lodgeSelected: boolean) =>
+  `${sentence(afterReload(lodgeSelected))} and check the list before trying again.`;
 
 /** A write that was saved, when only the reload of the list after it failed. */
 export const savedNotReloaded = (write: WriteWording, whatNow: string) =>
@@ -28,4 +41,22 @@ export async function reloadAfterSaved(
   const reloaded = await reload();
   if (!reloaded && inScope()) sayNotReloaded();
   return reloaded;
+}
+
+/**
+ * Whether a write, its reload included, is still running. The "Rules for" select
+ * is disabled meanwhile: a switch part-way would drop the outcome, or show it
+ * over another lodge's list. A count, because two rows can be written at once.
+ */
+export function useWriteInFlight() {
+  const [inFlight, setInFlight] = useState(0);
+  const track = useCallback(async <T>(write: () => Promise<T>): Promise<T> => {
+    setInFlight((count) => count + 1);
+    try {
+      return await write();
+    } finally {
+      setInFlight((count) => count - 1);
+    }
+  }, []);
+  return { writing: inFlight > 0, track };
 }

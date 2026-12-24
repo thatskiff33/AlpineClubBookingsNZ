@@ -17,9 +17,10 @@ vi.mock("@/components/lodge-select", () => ({
 import { loadRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import {
-  PERIOD_WRITES,
   PERIODS_LOAD_FAILED,
   PERIODS_VIEW_FORBIDDEN,
+  periodSavedNotReloaded,
+  periodWrites,
   type PeriodWrite,
 } from "../booking-period-refusals";
 import { BookingPeriodsSection } from "../booking-periods-section";
@@ -48,6 +49,8 @@ const PERIOD = {
   cancellationRules: [],
   active: true,
 };
+// This club shows no scope select, so no sentence mentions a lodge.
+const CLUB_WRITES = periodWrites(false);
 const panel: ReactElement = <BookingPeriodsSection />;
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 const page = () => new Response("<html>Sign in</html>", { status: 200, headers: { "Content-Type": "text/html" } });
@@ -101,7 +104,7 @@ const WRITES = [
 
 describe.each(WRITES)("%s", (button, write: PeriodWrite, row) => {
   const listWith = () => reply(200, [row]);
-  const { failed, outcome, check } = PERIOD_WRITES[write];
+  const { failed, outcome, check } = CLUB_WRITES[write];
   const editor = write === "update" || write === "create";
 
   it.each(refusalCases(unconfirmedServerWriteMessage(outcome, check)))("%s", async (_name, answer, expected) => {
@@ -137,7 +140,7 @@ describe.each(WRITES)("%s", (button, write: PeriodWrite, row) => {
     serve(() => reply(200, { success: true }), (written) => (written ? dropped() : listWith()));
     await press(button);
     await says(
-      `Saved: ${outcome}. The list could not be reloaded, so what it shows may be out of date. Reload the page to see it.`,
+      `Saved: ${outcome}. The list could not be reloaded, so what it shows may be out of date. To see the change, reload the page.`,
     );
     expect(screen.queryByText(SUCCESS)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Period Name")).not.toBeInTheDocument();
@@ -155,12 +158,22 @@ describe.each(WRITES)("%s", (button, write: PeriodWrite, row) => {
 });
 
 describe("the check an officer is given", () => {
+  it("says to choose the same lodge again after a reload, for every write to a lodge's own list", () => {
+    const again = 'reload the page, choose the same lodge under "Rules for" again';
+    for (const [, write] of WRITES) {
+      expect(periodWrites(true)[write].check.toLowerCase()).toContain(again.toLowerCase());
+      expect(periodWrites(false)[write].check).not.toMatch(/lodge/i);
+      expect(periodSavedNotReloaded(write, true)).toContain(`${again}.`);
+      expect(periodSavedNotReloaded(write, false)).not.toMatch(/lodge/i);
+    }
+  });
+
   it("warns that creating a listed period again adds a second one, and only there", () => {
-    expect(PERIOD_WRITES.create.check).toBe(
+    expect(CLUB_WRITES.create.check).toBe(
       "What you entered is still in the form. Note it down if you need it, then reload the page and check the list before trying again. If it is listed, do not create it again: that would add a second period.",
     );
-    expect(PERIOD_WRITES.update.check).not.toMatch(/second period/);
-    expect(PERIOD_WRITES.delete.check).toMatch(/A deleted period is no longer listed\.$/);
+    expect(CLUB_WRITES.update.check).not.toMatch(/second period/);
+    expect(CLUB_WRITES.delete.check).toMatch(/A deleted period is no longer listed\.$/);
   });
 });
 
