@@ -144,6 +144,34 @@ describe("a Sentry Replay payload holds no token address (INV-AUTH-017)", () => 
     expect(document.querySelector("a")?.getAttribute("href")).toContain(TOKEN);
   });
 
+  it("redacts a display preview's grant in the frame's source and in its request", async () => {
+    const grant = `${TOKEN}.${TOKEN}`;
+    const preview = `/display?previewGrant=${grant}`;
+    const frame = (src: string) => {
+      const element = document.createElement("iframe");
+      element.setAttribute("src", src);
+      // The preview frame is sandboxed, so the page cannot read into it, and only
+      // then does the recorder keep the frame's source.
+      Object.defineProperty(element, "contentDocument", { value: null });
+      return element;
+    };
+    document.body.append(frame(preview));
+    startRedactedReplay();
+    document.body.append(frame(`/login?callbackUrl=${encodeURIComponent(preview)}`));
+    const url = `/api/display/state?previewGrant=${grant}`;
+    // What the SDK reports for a request the page makes, with the call's arguments.
+    Sentry.addBreadcrumb({ category: "fetch", type: "http", data: { method: "GET", url } }, { input: [url] });
+    // Replay reads the request asynchronously before it stores it.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const { recording, everything } = await finish();
+    expect(everything).not.toContain(TOKEN);
+    expect(everything).toContain('"rr_src":"');
+    expect(everything).toContain("/display?previewGrant=[REDACTED]");
+    expect(everything).toContain("/login?callbackUrl=%2Fdisplay%3FpreviewGrant%3D[REDACTED]");
+    const requests = recording.filter((event) => JSON.stringify(event).includes("resource.fetch"));
+    expect(JSON.stringify(requests)).toContain("/api/display/state?previewGrant=[REDACTED]");
+  });
+
   it("does not start when the recorder's hook is gone", async () => {
     startRedactedReplay();
     const replay = Sentry.getReplay();
