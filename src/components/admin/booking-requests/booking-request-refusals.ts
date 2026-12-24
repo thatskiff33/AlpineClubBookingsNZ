@@ -1,9 +1,8 @@
 import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
-import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
+import { contendedWriteRefusalSentence, keptWordedSentence, writeOutcomeSentence } from "@/hooks/refused-write";
 import {
   loadRefusalFromBody,
   loadRefusalFromResponse,
-  saveRefusalSentence,
 } from "@/hooks/use-section-edit-state";
 import {
   CORRECTION_NOT_RELOADED_MESSAGE,
@@ -98,19 +97,17 @@ export function memberSearch(response: Response, body: unknown): ApiRefusalError
 
 /** A write whose route answers a busy transaction with its worded 503. */
 function contendedWrite(response: Response, body: unknown, failed: string, unknownOutcome: string): ApiRefusalError {
-  const { status } = response;
   return new ApiRefusalError(
     response.ok
       ? unknownOutcome
-      : contendedWriteRefusalSentence(status, body, status >= 500 ? unknownOutcome : failed),
+      : writeOutcomeSentence(response.status, body, { failed, unconfirmed: unknownOutcome, contended: true }),
   );
 }
 
 /** A write whose route words no 5xx: any server fault is an unknown outcome. */
 function plainWrite(response: Response, body: unknown, failed: string, unknownOutcome: string): ApiRefusalError {
-  const { status } = response;
   return new ApiRefusalError(
-    response.ok ? unknownOutcome : saveRefusalSentence(status, body, status >= 500 ? unknownOutcome : failed),
+    response.ok ? unknownOutcome : writeOutcomeSentence(response.status, body, { failed, unconfirmed: unknownOutcome }),
   );
 }
 

@@ -499,7 +499,9 @@ describe("unverified-write copy contract (#2668)", () => {
         bannedPhrase: "Your room request was not saved",
       },
       {
-        file: "src/components/admin/booking-manual-payment-controls.tsx",
+        // The dialog's sentence is built in the booking desk's refusal module
+        // since #5347 step 12c; the dialog holds it and disarms its buttons.
+        file: "src/components/admin/booking-desk-refusals.ts",
         outcome: "this payment was recorded",
         bannedPhrase: "Nothing was recorded",
       },
