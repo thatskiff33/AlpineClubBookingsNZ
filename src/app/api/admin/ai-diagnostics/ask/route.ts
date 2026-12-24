@@ -29,6 +29,7 @@ import {
 } from "@/lib/diagnostics/answer/contract";
 import { runDiagnosticsAnswer } from "@/lib/diagnostics/answer/loop";
 import { buildDiagnosticsProvenance } from "@/lib/diagnostics/answer/provenance";
+import { DIAGNOSTICS_CONSENT_WORDING_VERSION } from "@/lib/diagnostics/consent-copy";
 import { loadKnowledgeBundle } from "@/lib/diagnostics/knowledge/load";
 import { renderSourceEvidenceBlock, retrieveExcerpts } from "@/lib/diagnostics/knowledge/retrieve";
 import { readFreshAdminPermissionMatrix } from "@/lib/diagnostics/page-context/authorize";
@@ -165,6 +166,13 @@ const bodySchema = z
      */
     allowPeopleSearch: z.boolean(),
     allowRecordPersonalDetails: z.boolean(),
+    /**
+     * Which wording of the personal-details tick the operator read (ALP-946). OPTIONAL,
+     * unlike the ticks, because a tab opened before it existed does not send it, and that
+     * tab's question should still be answered: it is refused the one kind of read its
+     * wording did not cover (step 11), not the question.
+     */
+    consentWordingVersion: z.number().int().optional(),
     /**
      * The record the operator has open, when the page they are on is a LIST rather
      * than a detail URL.
@@ -308,6 +316,7 @@ export async function POST(request: Request) {
     transcript,
     allowPeopleSearch,
     allowRecordPersonalDetails,
+    consentWordingVersion,
     recordId,
     view,
   } = parsed.data;
@@ -449,6 +458,11 @@ export async function POST(request: Request) {
 
   const consent = createDiagnosticsConsentLedger({
     recordConsentGranted: allowRecordPersonalDetails,
+    // Only words that said so are consent to name somebody outside the selected records.
+    // The CURRENT words exactly: this server cannot know what any other version said.
+    unselectedPersonalReadsGranted:
+      allowRecordPersonalDetails &&
+      consentWordingVersion === DIAGNOSTICS_CONSENT_WORDING_VERSION,
     peopleSearchGranted: allowPeopleSearch,
     selectedRecords,
   });
@@ -505,6 +519,9 @@ export async function POST(request: Request) {
       matched?.route.recordButton === true,
     ),
     searchJoinedCount: consent.searchJoinedCount,
+    eventActors: session.eventActors(),
+    consentWordingOutdated:
+      consent.recordConsentGranted && !consent.unselectedPersonalReadsGranted,
     codeEvidence: bundle.ok ? "available" : "unavailable",
   });
 

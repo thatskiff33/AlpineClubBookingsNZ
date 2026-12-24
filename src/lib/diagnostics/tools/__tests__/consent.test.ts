@@ -7,6 +7,8 @@
  * model text, from a failed call, from an undeclared field or from a record two hops
  * away is not bounded, and nothing else in the substrate would notice.
  */
+import { createHash } from "node:crypto";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,6 +22,7 @@ import {
 import {
   DIAGNOSTICS_CONSENT_COPY,
   DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX,
+  DIAGNOSTICS_CONSENT_WORDING_VERSION,
 } from "../../consent-copy";
 import { RECORD_ID } from "../packs/finance-shared";
 import { DIAGNOSTICS_CONSENT_RECORD_KINDS } from "../types";
@@ -123,6 +126,28 @@ describe("consent ledger — seeding (#2785)", () => {
     expect(searchOnly.recordConsentGranted).toBe(false);
     expect(searchOnly.peopleSearchGranted).toBe(true);
     expect(seeded().peopleSearchGranted).toBe(false);
+  });
+
+  it("grants a read outside the selected records only on its own flag AND the tick (ALP-946)", () => {
+    const flags = (recordConsentGranted: boolean, unselected?: unknown) =>
+      createDiagnosticsConsentLedger({
+        recordConsentGranted,
+        peopleSearchGranted: true,
+        selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+        ...(unselected === undefined
+          ? {}
+          : { unselectedPersonalReadsGranted: unselected as boolean }),
+      }).unselectedPersonalReadsGranted;
+    expect(flags(true, true)).toBe(true);
+    // A caller that says nothing, or a truthy value that is not `true`, grants nothing.
+    expect(flags(true)).toBe(false);
+    expect(flags(true, 1)).toBe(false);
+    expect(flags(true, "true")).toBe(false);
+    // Without the tick there is nothing for the flag to widen.
+    expect(flags(false, true)).toBe(false);
+    expect(
+      createEmptyDiagnosticsConsentLedger().unselectedPersonalReadsGranted,
+    ).toBe(false);
   });
 
   it("treats a non-boolean tick as NOT granted", () => {
@@ -828,6 +853,27 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
     for (const copy of [record.label, record.description, search.label, search.description]) {
       expect(copy.length).toBeGreaterThan(20);
     }
+  });
+
+  it("does not promise in the LABEL that only selected records are covered (ALP-946)", () => {
+    // Many people read the label and not the helper under it. The tick also covers
+    // linked records, searched ones, and the member recorded against an audit event.
+    const { label } = DIAGNOSTICS_CONSENT_COPY.record;
+    expect(label).not.toMatch(/\bselected\b|\bchose|\bchosen\b/i);
+    expect(label).toContain("names, email addresses and typed text");
+  });
+
+  it("makes a change to the personal-details wording a decision about its version (ALP-946)", () => {
+    // A tab opened before a deploy sends the version it showed. If this fails: when the
+    // new words widen what a tick allows, raise the version; then update both here.
+    const { label, description } = DIAGNOSTICS_CONSENT_COPY.record;
+    expect({
+      version: DIAGNOSTICS_CONSENT_WORDING_VERSION,
+      wording: createHash("sha256")
+        .update(`${label}\n${description}`)
+        .digest("hex")
+        .slice(0, 16),
+    }).toEqual({ version: 1, wording: "96db73bbad5c5b86" });
   });
 
   it("tells the operator that a tick HOLDS, and what a held tick reaches (ALP-945)", () => {

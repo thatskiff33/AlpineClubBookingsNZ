@@ -18,6 +18,7 @@ import { DIAGNOSTICS_RECORD_LOOKUP_LIMITS } from "@/lib/ai-diagnostics-blockers"
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT,
   DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
@@ -316,6 +317,15 @@ describe("evidence states (#2375)", () => {
     const messages = DIAGNOSTICS_TOOL_FAILURE_MESSAGES;
     expect(messages.sensitive_consent_required).toContain(tick);
     expect(messages.sensitive_consent_required).not.toContain(button);
+    // A box ticked under older wording is refused as well (ALP-946), so neither
+    // sentence may claim it was unticked, or stop at "tick it".
+    expect(messages.sensitive_consent_required).not.toContain("It was not ticked,");
+    for (const sentence of [
+      messages.sensitive_consent_required,
+      descriptions.personal_details_required,
+    ]) {
+      expect(sentence).toContain(DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT);
+    }
     expect(messages.record_not_included).toContain(button);
     expect(messages.record_not_included).not.toContain(tick);
     expect(messages.operator_action_required).toContain(search);

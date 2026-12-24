@@ -42,6 +42,7 @@ import {
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT,
   DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX,
   DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
 } from "../consent-copy";
@@ -752,7 +753,7 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
   // per reason and cannot know the page: a member's own page has no record button, and
   // the sentence must not tell an operator there to press one. The provenance line,
   // which does know the page, picks its wording by it.
-  sensitive_consent_required: `That diagnostics tool can return names, email addresses or typed text, and those are only read when “${DIAGNOSTICS_CONSENT_COPY.record.label}” is ticked. It was not ticked, so the tool was not run.`,
+  sensitive_consent_required: `That diagnostics tool can return names, email addresses or typed text, and those are only read when “${DIAGNOSTICS_CONSENT_COPY.record.label}” is ticked. This question carried no tick that allows it, so the tool was not run. ${DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT}`,
   record_not_included: `That diagnostics tool reads one specific record, and the record it was asked about is not part of this question, so it was not run. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   operator_action_required:
     `Searching for people or records is only allowed when “${DIAGNOSTICS_CONSENT_COPY.search.label}” is ticked. It was not ticked, so that search was not run.`,

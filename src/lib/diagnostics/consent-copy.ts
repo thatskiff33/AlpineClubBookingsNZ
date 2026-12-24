@@ -143,6 +143,31 @@ export const DIAGNOSTICS_NO_PAGE_CONTEXT_COPY = {
 } as const;
 
 /**
+ * Which wording of the personal-details tick a question was asked under (ALP-946).
+ *
+ * A TICK IS CONSENT TO THE WORDS BESIDE IT. A tab opened before a deploy goes on showing
+ * the old words and sending the old tick, so the browser sends this number with the tick
+ * and the server refuses any read OUTSIDE the selected records unless it is the current
+ * one (`createDiagnosticsConsentLedger`). A question with no number at all comes from a
+ * page that predates the number, whose words covered the selected records only. What the
+ * tick has always covered goes on working in that tab.
+ *
+ * RAISE IT when the tick's label or description changes in substance — a new kind of data
+ * or of person — as `AI_DIAGNOSTICS_DISCLOSURE_VERSION` says of its own statement. A test
+ * pins the words beside the number, so neither changes without somebody deciding.
+ */
+export const DIAGNOSTICS_CONSENT_WORDING_VERSION = 1;
+
+/**
+ * The way out for a box that IS ticked, on a page older than the current wording. Shared
+ * by the sentences fixed per refusal reason and per evidence state, which cannot know
+ * which of the two happened, so each says "tick it" and then this. A NEW TAB, because
+ * loading the page again in this one would lose the conversation.
+ */
+export const DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT =
+  "If it is already ticked, this page was opened before the wording beside it changed: open this page again in a new tab and tick it there.";
+
+/**
  * Operator-facing copy for the two conversation ticks (ADR-004 §1).
  *
  * `label` is the checkbox. `description` is the helper under it. `badge` is what the
@@ -154,7 +179,7 @@ export const DIAGNOSTICS_CONSENT_COPY = {
   legend: "For this conversation",
   /** The personal-details tick. */
   record: {
-    label: "Include the personal details of the records I selected",
+    label: "Include personal details: names, email addresses and typed text",
     /**
      * IT NAMES THE PEOPLE, not only the records (#2785 review). The one-hop rule
      * bounds which RECORDS may be read; it does not bound how many PEOPLE those
@@ -168,10 +193,11 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      * record the assistant found by search. An operator who ticked it for one booking
      * has to be told that, in the sentence they read before ticking.
      *
-     * AND IT SAYS IT NAMES PEOPLE OUTSIDE THE SELECTED RECORDS (ALP-946). The label is
-     * about "the records I selected", and an event-actor lookup is the one read behind
-     * this tick that is not: the member it names can be anybody an audit event was
-     * recorded against. The count is the bound, so the sentence gives it.
+     * AND IT SAYS IT NAMES PEOPLE OUTSIDE THE SELECTED RECORDS (ALP-946). An
+     * event-actor lookup is the one read behind this tick that is about no record: the
+     * member it names can be anybody an audit event was recorded against. The count is
+     * the bound, so the sentence gives it. The label says WHAT is included and not
+     * whose, because "the records I selected" stopped being true of it.
      */
     description:
       `Only needed for names, email addresses and typed text — choosing a record is enough for the assistant to read its state. Off by default, and once ticked it stays on for this conversation until you clear it. While it is on, the assistant may read the personal details of every record in a question: the ones you chose, the records directly linked to them, such as the member who owns a booking you picked, and any record found by an exact search. That can name other people: a member's family details include their partner's, parents' and dependents' names, and a booking's party lists its guests. It also covers records you choose later in this conversation. And it allows the assistant to name the member recorded against up to ${DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX} audit events per question: someone who is not one of the records you selected, and who may be the person the event was about rather than the person who acted. Without this tick those reads are refused, and the answer says so rather than guessing.`,

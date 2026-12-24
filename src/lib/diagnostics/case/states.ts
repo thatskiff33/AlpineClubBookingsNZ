@@ -26,6 +26,7 @@
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT,
   DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
 } from "../consent-copy";
 import type {
@@ -224,7 +225,7 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   // `consent_required` SAYS "ON A LIST THAT SHOWS ONE": the sentence is fixed per state
   // and is read on pages with no record button too (a member's own page), where
   // "choose it with its button" would name a control that is not on the screen.
-  personal_details_required: `Names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
+  personal_details_required: `Names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them. ${DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT}`,
   consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:

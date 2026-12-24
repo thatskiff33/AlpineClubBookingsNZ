@@ -85,6 +85,7 @@ import {
 import {
   exemptPersonalReadRefusal,
   isExemptPersonalRead,
+  noteExemptPersonalRead,
   requiresPersonalDetailsTick,
 } from "./personal-detail";
 import { findDiagnosticsTool } from "./registry";
@@ -553,10 +554,13 @@ export async function invokeDiagnosticsTool(
    */
   let peopleSearchGranted = false;
   let recordConsentGranted = false;
+  let unselectedPersonalReadsGranted = false;
   let consentIsForThisQuestion = false;
   try {
     peopleSearchGranted = input.consent.peopleSearchGranted === true;
     recordConsentGranted = input.consent.recordConsentGranted === true;
+    unselectedPersonalReadsGranted =
+      input.consent.unselectedPersonalReadsGranted === true;
     consentIsForThisQuestion =
       input.consent.bindToLoopSession(input.session) === true;
   } catch {
@@ -810,7 +814,7 @@ export async function invokeDiagnosticsTool(
     //     resolves no record, so the record fields stay null and nothing joins the ledger.
     if (isExemptPersonalRead(tool)) {
       const refusal = exemptPersonalReadRefusal(tool, {
-        recordConsentGranted,
+        unselectedPersonalReadsGranted,
         session: input.session,
       });
       consentDecision = refusal === null ? "granted" : "refused";
@@ -1108,6 +1112,7 @@ export async function invokeDiagnosticsTool(
     //     disagree about what happened. Failing to absorb is fail-closed anyway: the
     //     investigation simply does not widen.
     try {
+      noteExemptPersonalRead(tool, rows, input.session);
       input.consent.absorbRelatedRecordRefs({
         tool,
         acceptedArgs: binding.args,

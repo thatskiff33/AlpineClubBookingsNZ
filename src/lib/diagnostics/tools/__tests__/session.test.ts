@@ -90,6 +90,23 @@ describe("diagnostics tool session bounds (#2374, ADR-005 §3)", () => {
     expect(createDiagnosticsToolSession().claimEventActorLookup().ok).toBe(true);
   });
 
+  it("counts the audit events an answer read, and those whose member it named (ALP-946)", () => {
+    // Read by the provenance line, so an EVENT asked about twice is one event.
+    const session = createDiagnosticsToolSession();
+    expect(session.eventActors()).toEqual({ found: 0, named: 0 });
+    session.noteEventActor({ eventRef: "event-a", named: true });
+    session.noteEventActor({ eventRef: "event-a", named: true });
+    session.noteEventActor({ eventRef: "event-b", named: false });
+    expect(session.eventActors()).toEqual({ found: 2, named: 1 });
+    // A lookup claimed is not an event read, and it belongs to one question.
+    expect(session.claimEventActorLookup()).toEqual({ ok: true });
+    expect(session.eventActors()).toEqual({ found: 2, named: 1 });
+    expect(createDiagnosticsToolSession().eventActors()).toEqual({
+      found: 0,
+      named: 0,
+    });
+  });
+
   it("allows exactly maxRounds rounds and then refuses", () => {
     const session = createDiagnosticsToolSession({ maxRounds: 3 });
     expect(session.beginRound()).toEqual({ ok: true, roundIndex: 0 });

@@ -736,6 +736,8 @@ describe("invokeDiagnosticsTool — every gate fails closed (#2374)", () => {
       beginRound: () => ({ ok: true as const, roundIndex: 0 }),
       claimToolCall: () => ({ ok: true as const, roundIndex: 0 }),
       claimEventActorLookup: () => ({ ok: true as const }),
+      noteEventActor: () => {},
+      eventActors: () => ({ found: 0, named: 0 }),
       stats: () => {
         throw new Error("session is broken");
       },

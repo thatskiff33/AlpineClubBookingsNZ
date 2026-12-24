@@ -13,7 +13,7 @@
  */
 
 import type { DiagnosticsToolSession } from "./session";
-import type { DiagnosticsConsentRecordKind } from "./types";
+import type { DiagnosticsConsentRecordKind, DiagnosticsToolRow } from "./types";
 
 /**
  * What KIND of personal data a per-record entry's projection hands back (owner
@@ -332,22 +332,43 @@ export function requiresPersonalDetailsTick(
  *
  * An audit event is not a record an operator can select, so the ledger has nothing to
  * say and two other bounds stand in, in this order. THE TICK first, so a refused lookup
- * costs nothing. THEN THE COUNT, claimed before the read and spent whatever the read
+ * costs nothing — and it must have been made under wording that says it covers people
+ * outside the selected records, which is what `unselectedPersonalReadsGranted` means. THEN THE COUNT, claimed before the read and spent whatever the read
  * does: a claim handed back on failure would let a caller retry its way to a fourth
  * name.
  */
 export function exemptPersonalReadRefusal(
   tool: Parameters<typeof requiresPersonalDetailsTick>[0],
   request: {
-    recordConsentGranted: boolean;
+    unselectedPersonalReadsGranted: boolean;
     session: Pick<DiagnosticsToolSession, "claimEventActorLookup">;
   },
 ): "sensitive_consent_required" | "event_actor_limit_reached" | null {
-  if (requiresPersonalDetailsTick(tool) && !request.recordConsentGranted) {
+  if (requiresPersonalDetailsTick(tool) && !request.unselectedPersonalReadsGranted) {
     return "sensitive_consent_required";
   }
   const lookup = request.session.claimEventActorLookup();
   return lookup.ok ? null : lookup.reason;
+}
+
+/**
+ * Tell the question's session what an exempt read RETURNED, so the line under the answer
+ * can own up to it (ALP-946). `invoke.ts` calls it once the read is audited; for any other
+ * entry it does nothing. It reads the projected row, and `actorName` is the fact itself:
+ * a name in the row is a member the answer was given.
+ */
+export function noteExemptPersonalRead(
+  tool: DiagnosticsPersonalReadShape,
+  rows: readonly DiagnosticsToolRow[],
+  session: Pick<DiagnosticsToolSession, "noteEventActor">,
+): void {
+  if (!isExemptPersonalRead(tool)) return;
+  for (const row of rows) {
+    session.noteEventActor({
+      eventRef: String(row[DIAGNOSTICS_EVENT_REF_ARG_KEY] ?? ""),
+      named: typeof row.actorName === "string" && row.actorName !== "",
+    });
+  }
 }
 
 /**

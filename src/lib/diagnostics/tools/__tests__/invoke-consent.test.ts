@@ -475,14 +475,18 @@ describe("gate 4b — naming who an audit event was recorded against (ALP-946)",
       id: `diagnostics.${domain}_event_actor_fixture`,
       personalDetail: "names_or_free_text",
       personalReadExemption: "audit_event_actor",
-      project: (row) => ({ actorName: String(row.actor_name ?? "") }),
+      project: (row) => ({
+        eventRef: String(row.event_ref ?? EVENT),
+        actorName: row.actor_name == null ? null : String(row.actor_name),
+      }),
     });
   const BOOKING_ACTOR = actorTool("booking");
   const FINANCE_ACTOR = actorTool("finance");
   const EVENT = "ckevent000000000000000001";
-  const tick = (granted: boolean) =>
+  const tick = (granted: boolean, currentWording = granted) =>
     createDiagnosticsConsentLedger({
       recordConsentGranted: granted,
+      unselectedPersonalReadsGranted: currentWording,
       peopleSearchGranted: false,
       selectedRecords: [{ kind: "booking", id: BOOKING_A }],
     });
@@ -519,12 +523,89 @@ describe("gate 4b — naming who an audit event was recorded against (ALP-946)",
     });
   });
 
+  it("reads NOTHING on a tick made under older wording, which still covers the chosen record", async () => {
+    // The old sentence beside the tick was about the selected records only.
+    const asked = question(tick(true, false));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const refused = await run({
+        ...asked,
+        tool: BOOKING_ACTOR,
+        args: { eventRef: EVENT },
+      });
+      expect(refused).toMatchObject({
+        status: "error",
+        reason: "sensitive_consent_required",
+      });
+    }
+    expect(runQueryMock).not.toHaveBeenCalled();
+    expect(asked.session.eventActors()).toEqual({ found: 0, named: 0 });
+    // Told apart in the durable row from a box nobody ticked: the tick was granted.
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "refused",
+      recordConsentTick: "granted",
+      consentRecordKind: null,
+    });
+
+    // The refusals spent no lookup, and the selected record is read as before.
+    expect(asked.session.claimEventActorLookup()).toEqual({ ok: true });
+    const next = question(tick(true, false));
+    const selected = await run({ ...next, tool: PER_RECORD });
+    expect(selected.status).toBe("ok");
+  });
+
+  it("tells the question's session what each read returned, once per event", async () => {
+    const asked = question(tick(true));
+    const read = async (rows: Record<string, unknown>[]) => {
+      runQueryMock.mockResolvedValue({ ok: true, rows, durationMs: 3 });
+      await run({ ...asked, tool: BOOKING_ACTOR, args: { eventRef: EVENT } });
+    };
+    // Nothing found, then an event with nobody named, then a named one.
+    await read([]);
+    expect(asked.session.eventActors()).toEqual({ found: 0, named: 0 });
+    await read([{ event_ref: "event-a", actor_name: null }]);
+    expect(asked.session.eventActors()).toEqual({ found: 1, named: 0 });
+    await read([{ event_ref: "event-b", actor_name: "Jane Tramper" }]);
+    expect(asked.session.eventActors()).toEqual({ found: 2, named: 1 });
+  });
+
+  it("counts nothing for a read that is not an exempt one, or whose evidence was discarded", async () => {
+    const selected = question(tick(true));
+    runQueryMock.mockResolvedValue({
+      ok: true,
+      rows: [{ event_ref: "event-a", actor_name: "Jane Tramper" }],
+      durationMs: 3,
+    });
+    const perRecord = await run({
+      ...selected,
+      tool: entry({
+        ...PER_RECORD,
+        project: (row) => ({
+          eventRef: String(row.event_ref),
+          actorName: String(row.actor_name),
+        }),
+      }),
+    });
+    expect(perRecord.status).toBe("ok");
+    expect(selected.session.eventActors()).toEqual({ found: 0, named: 0 });
+
+    const unaudited = question(tick(true));
+    auditMock.mockRejectedValueOnce(new Error("audit down"));
+    const discarded = await run({
+      ...unaudited,
+      tool: BOOKING_ACTOR,
+      args: { eventRef: EVENT },
+    });
+    expect(discarded.status).toBe("error");
+    expect(unaudited.session.eventActors()).toEqual({ found: 0, named: 0 });
+  });
+
   it("reads with the tick on, though no record was selected, and audits it as granted", async () => {
     const result = await run({
       tool: BOOKING_ACTOR,
       args: { eventRef: EVENT },
       consent: createDiagnosticsConsentLedger({
         recordConsentGranted: true,
+        unselectedPersonalReadsGranted: true,
         peopleSearchGranted: false,
         selectedRecords: [],
       }),

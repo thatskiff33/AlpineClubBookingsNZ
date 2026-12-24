@@ -86,6 +86,10 @@ import { reportAiError } from "@/lib/observability-bridge";
 
 import { POST } from "../route";
 import { DIAGNOSTICS_PROVENANCE_CAVEATS } from "@/lib/diagnostics/answer/provenance";
+import {
+  DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_VERSION,
+} from "@/lib/diagnostics/consent-copy";
 import { DIAGNOSTICS_PAGE_CONTEXT_BOUNDS } from "@/lib/diagnostics/page-context/types";
 import { DIAGNOSTICS_NO_TOOLS_AVAILABLE_NOTICE } from "@/lib/diagnostics/tools/definitions";
 
@@ -821,6 +825,101 @@ describe("the line says which control would have allowed a read (ALP-945)", () =
     ).json();
     expect(off.provenance.searchJoinedCount).toBe(0);
     expect(off.provenance.line).not.toContain("found by search");
+  });
+
+  it("owns up to a member it named with no record chosen and search off (ALP-946)", async () => {
+    mocks.freshMatrix.mockResolvedValue({ ok: true, matrix: ALL_AREAS });
+    mocks.resolveContext.mockResolvedValue(NO_RECORD);
+    mocks.runAnswer.mockImplementation(async ({ consent, session }) => {
+      // The case the review found: an EMPTY ledger, and the one read that needs none.
+      expect(consent.size).toBe(0);
+      expect(consent.peopleSearchGranted).toBe(false);
+      expect(consent.unselectedPersonalReadsGranted).toBe(true);
+      session.noteEventActor({ eventRef: "event-a", named: true });
+      return {
+        ok: true,
+        answer: "Jane Tramper is recorded against it.",
+        truncated: false,
+        sources: [],
+        summary: OK_SUMMARY,
+        roundsUsed: 2,
+      };
+    });
+    const json = await (
+      await POST(
+        request(
+          body({
+            pathname: "/admin/bookings",
+            allowRecordPersonalDetails: true,
+            consentWordingVersion: DIAGNOSTICS_CONSENT_WORDING_VERSION,
+          }),
+        ),
+      )
+    ).json();
+    expect(json.provenance.eventActorsNamedCount).toBe(1);
+    expect(json.provenance.line).toContain(
+      "the member recorded against 1 audit event was named",
+    );
+    expect(json.provenance.line).not.toContain("so no record's data was read —");
+  });
+});
+
+describe("a tick is consent only to the wording it was made under (ALP-946)", () => {
+  const REFUSED = {
+    ok: true,
+    answer: "I could not look that up.",
+    truncated: false,
+    sources: [],
+    summary: {
+      ...OK_SUMMARY,
+      complete: false,
+      hasWithheldEvidence: true,
+      hasPersonalDetailsWithheld: true,
+    },
+    roundsUsed: 1,
+  };
+
+  it.each([
+    ["missing, from a tab opened before the version existed", {}],
+    ["old", { consentWordingVersion: DIAGNOSTICS_CONSENT_WORDING_VERSION - 1 }],
+    // A newer tab against an older server: this server cannot know what it said.
+    ["newer", { consentWordingVersion: DIAGNOSTICS_CONSENT_WORDING_VERSION + 1 }],
+  ])("grants no read outside the selected records when the version is %s", async (_, version) => {
+    mocks.runAnswer.mockResolvedValue(REFUSED);
+    const json = await (
+      await POST(request(body({ allowRecordPersonalDetails: true, ...version })))
+    ).json();
+    const { consent } = mocks.runAnswer.mock.calls[0][0];
+    expect(consent.unselectedPersonalReadsGranted).toBe(false);
+    // The tick still means what it said then: the records the operator selected.
+    expect(consent.recordConsentGranted).toBe(true);
+    // And the line names the way out, not a box that is already ticked.
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWordingOutdated,
+    );
+    expect(json.provenance.line).not.toContain(
+      `tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
+    );
+  });
+
+  it("grants nothing for a current version without the tick, and says to tick it", async () => {
+    mocks.runAnswer.mockResolvedValue(REFUSED);
+    const json = await (
+      await POST(
+        request(body({ consentWordingVersion: DIAGNOSTICS_CONSENT_WORDING_VERSION })),
+      )
+    ).json();
+    const { consent } = mocks.runAnswer.mock.calls[0][0];
+    expect(consent.unselectedPersonalReadsGranted).toBe(false);
+    expect(json.provenance.line).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
+    );
+  });
+
+  it("refuses a version that is not a whole number", async () => {
+    for (const consentWordingVersion of ["1", 1.5, true, null]) {
+      expect((await POST(request(body({ consentWordingVersion })))).status).toBe(400);
+    }
   });
 });
 

@@ -49,6 +49,14 @@ export interface DiagnosticsToolSessionStats {
   callsThisSession: number;
 }
 
+/** Distinct audit events, so an event looked up twice is still one event. */
+export interface DiagnosticsEventActorCounts {
+  /** Events a lookup returned, named or not. */
+  found: number;
+  /** Those whose recorded member was named. Never more than `found`. */
+  named: number;
+}
+
 export interface DiagnosticsToolSession {
   readonly limits: DiagnosticsToolSessionLimits;
   /**
@@ -73,6 +81,10 @@ export interface DiagnosticsToolSession {
   claimEventActorLookup():
     | { ok: true }
     | { ok: false; reason: "event_actor_limit_reached" };
+  /** Record that an event-actor lookup returned one event, and whether it named anybody. */
+  noteEventActor(event: { eventRef: string; named: boolean }): void;
+  /** What this question's lookups returned, for the provenance line: counts, never whom. */
+  eventActors(): DiagnosticsEventActorCounts;
   stats(): DiagnosticsToolSessionStats;
 }
 
@@ -110,6 +122,7 @@ export function createDiagnosticsToolSession(
   let callsThisRound = 0;
   let callsThisSession = 0;
   let eventActorLookups = 0;
+  const eventActors = new Map<string, boolean>();
 
   return {
     limits,
@@ -140,6 +153,13 @@ export function createDiagnosticsToolSession(
       }
       eventActorLookups += 1;
       return { ok: true };
+    },
+    noteEventActor({ eventRef, named }) {
+      eventActors.set(eventRef, named || eventActors.get(eventRef) === true);
+    },
+    eventActors() {
+      const named = [...eventActors.values()].filter(Boolean).length;
+      return { found: eventActors.size, named };
     },
     stats() {
       return { roundIndex, roundsStarted, callsThisRound, callsThisSession };

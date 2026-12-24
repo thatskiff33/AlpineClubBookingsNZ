@@ -82,6 +82,13 @@ export interface DiagnosticsAskRequest {
   allowPeopleSearch: boolean;
   allowRecordPersonalDetails: boolean;
   /**
+   * Which wording of the personal-details tick the operator read
+   * (`DIAGNOSTICS_CONSENT_WORDING_VERSION`), sent only with that tick on. Missing or old,
+   * the tick covers the selected records and not the member recorded against an audit
+   * event (ALP-946).
+   */
+  consentWordingVersion?: number;
+  /**
    * The record the operator has open, when the page is a LIST rather than a detail
    * URL — there is no `/admin/bookings/[id]` in this codebase, so without this the
    * product could not answer its own flagship question.
@@ -186,6 +193,11 @@ export interface DiagnosticsAskProvenance {
    * choose, and names none of them.
    */
   searchJoinedCount: number;
+  /**
+   * How many audit events had their recorded member named (ALP-946). A count, never who:
+   * the person may be nobody the operator selected, so the line says that it happened.
+   */
+  eventActorsNamedCount: number;
   /** At least one source returned only part of a longer result. */
   hasPartialEvidence: boolean;
   /** Evidence was read earlier in this conversation and may have moved on. */
