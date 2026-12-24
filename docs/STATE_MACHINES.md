@@ -6414,8 +6414,9 @@ in the same way.
 raised for it records the marked row as its maker. Limit: a slice re-sent for a
 refund Stripe failed stays unmarked, because the mark would make that failure's
 Xero note cover this refund (#4312). Should the refund it closed on then fail
-too, the money is owed again just the same, but the maker is read from the
-refund's own metadata.
+too, one the app made is owed again on a row of its own, but its maker is read
+from the refund's metadata; one made in the Stripe dashboard is alerted and
+audited, and owed on no row (`not-resent`, `INV-PAY-128`).
 
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing. The runner, refused for a broken
