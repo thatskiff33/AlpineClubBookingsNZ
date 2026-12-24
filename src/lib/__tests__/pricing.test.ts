@@ -10,6 +10,7 @@ import {
   type GuestInput,
   type PromoCodeInput,
 } from "../pricing"
+import { MissingNightlyRateError } from "../policies/pricing"
 import { formatDateOnly } from "../date-only"
 import { seasonYearOfStoredDate } from "../financial-year"
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture"
@@ -230,6 +231,10 @@ describe("calculateBookingPrice - single guest", () => {
         allSeasons
       )
     ).toThrow("No rate found")
+    // Typed, so a caller can refuse the dates in words (`admin-booking-copy.ts`).
+    expect(() =>
+      calculateBookingPrice(new Date("2026-10-10"), new Date("2026-10-12"), guests, allSeasons)
+    ).toThrow(MissingNightlyRateError)
   })
 
   /*

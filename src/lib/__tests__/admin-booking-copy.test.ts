@@ -89,7 +89,15 @@ vi.mock("@/lib/member-guest-consent-notifications", () => ({
 }));
 
 import { copyBookingToDraft } from "@/lib/admin-booking-copy";
+import { ApiError } from "@/lib/api-error";
+import { BookingLodgeError } from "@/lib/booking-create-types";
+import { BookingGuestValidationError } from "@/lib/booking-guests";
+import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conflicts";
+import { LodgeBookingEligibilityError } from "@/lib/lodge-access";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
+import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
+import { MissingNightlyRateError } from "@/lib/policies/pricing";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /**
  * `copyBookingToDraft` refuses a target check-in that is already in the past,
@@ -317,6 +325,60 @@ describe("copyBookingToDraft", () => {
       status: 400,
     });
     expect(mocks.createDraftBooking).not.toHaveBeenCalled();
+  });
+
+  // ALP-1092: the create refuses these before it saves anything. Left untyped they
+  // reach the route's last catch, whose 500 says the copy may have been made.
+  // Mutation: drop any one branch of `toApiError` and its case goes red.
+  it.each<[string, Error, number, RegExp]>([
+    [
+      "a member already booked on one of the nights",
+      new BookingMemberNightConflictError([], CLUB_FORMAT_TEST),
+      409,
+      /./,
+    ],
+    ["a guest refusal", new BookingGuestValidationError("Not that guest.", 403), 403, /^Not that guest\.$/],
+    [
+      "a lodge the member may not book",
+      new LodgeBookingEligibilityError(),
+      403,
+      /^This member cannot book the selected lodge\.$/,
+    ],
+    ["a closed lodge", new BookingLodgeError("Unknown or inactive lodgeId"), 400, /^Unknown or inactive lodgeId$/],
+    ["a membership type that may not book", new MembershipTypeBookingPolicyError([]), 403, /./],
+    [
+      "a night with no rate, without the pricing engine's own words",
+      new MissingNightlyRateError("No rate found for ADULT (rate type: type-1) on 2026-09-10"),
+      400,
+      /^This booking cannot be copied to those dates, because a guest has no nightly rate/,
+    ],
+  ])("refuses %s in words, as the refusal it is", async (_name, refusal, status, words) => {
+    mocks.bookingFindUnique.mockResolvedValue(makeSourceBooking());
+    mocks.createDraftBooking.mockRejectedValue(refusal);
+
+    const error = await copyBookingToDraft({
+      sourceBookingId: "source-booking",
+      targetCheckIn: "2026-09-10",
+      adminMemberId: "admin-1",
+    }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, message: expect.stringMatching(words) });
+    expect(mocks.logAudit).not.toHaveBeenCalled();
+  });
+
+  it("hands an unexpected fault on as it was thrown", async () => {
+    const fault = new Error("connection lost");
+    mocks.bookingFindUnique.mockResolvedValue(makeSourceBooking());
+    mocks.createDraftBooking.mockRejectedValue(fault);
+
+    await expect(
+      copyBookingToDraft({
+        sourceBookingId: "source-booking",
+        targetCheckIn: "2026-09-10",
+        adminMemberId: "admin-1",
+      }),
+    ).rejects.toBe(fault);
   });
 
   it("rejects deleted source bookings", async () => {

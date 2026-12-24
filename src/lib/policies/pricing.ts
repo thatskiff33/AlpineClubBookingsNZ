@@ -423,6 +423,14 @@ export function getNightlyRate(
   };
 }
 
+/** A guest-night no active season prices, so the booking has no total to write. */
+export class MissingNightlyRateError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MissingNightlyRateError";
+  }
+}
+
 /**
  * Check if a group discount applies for a given night.
  * Returns true if the group discount should override isMember to true.
@@ -496,7 +504,7 @@ export function calculateBookingPrice(
 
       const rate = findRateForNight(night, guest.ageTier, effectiveRateTypeId, seasons);
       if (rate === null) {
-        throw new Error(
+        throw new MissingNightlyRateError(
           `No rate found for ${guest.ageTier} (rate type: ${effectiveRateTypeId}) on ${formatDateOnly(night)}`
         );
       }
