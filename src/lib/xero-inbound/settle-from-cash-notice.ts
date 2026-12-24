@@ -253,6 +253,7 @@ export async function raiseCashSettlementAlert(input: {
         owedCents: snapshot.owedCents,
         uncountedExcessCents: snapshot.uncountedNote?.excessCents ?? null,
         uncountedWithEarlierAlertsCents: snapshot.uncountedNote?.withEarlierAlertsCents ?? null,
+        uncountedAskedByCancel: snapshot.uncountedNote?.askedByCancel ?? false,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         // Cross-lane #2283: Xero deep links are BUILT, never hand-rolled.
         xeroInvoiceUrl: input.invoiceId ? buildXeroInvoiceUrl(input.invoiceId) : null,

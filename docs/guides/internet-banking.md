@@ -122,11 +122,20 @@ When the email arrives:
 
 If the booking has a supplementary invoice that was cancelled in Xero, the figure
 in the email can be too high: the app may not have read the cancellation yet, and
-never learns it for an invoice made by hand. A credit note cancelled before the
-app had this check is reported when the booking is cancelled in the app. If an
-earlier email about the same bank transfer may be about some of the same money,
-the new one gives the most the two can be about together: never give back more
-than that for both.
+never learns it for an invoice made by hand. If an earlier email about the same
+bank transfer may be about some of the same money, the new one gives the most the
+two can be about together: never give back more than that for both.
+
+**When the email follows a cancelled booking.** Cancelling a booking also reports
+a credit note that stopped counting earlier and was never asked about: one
+cancelled before the app had this check, or while the booking's price still
+covered the money. That figure can include money the club's own policy kept. For
+example, $300 is recorded and a $100 correction is cancelled while the booking is
+$300, so no email goes. The booking is then cut to $200, and a 50% policy gives
+back $50 and keeps $50. When the booking is cancelled, the email asks about that
+$50, which the club was right to keep. The email says so: money kept by policy is
+not owed back, so check the booking's history for an earlier change that kept
+money before refunding anything.
 
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to

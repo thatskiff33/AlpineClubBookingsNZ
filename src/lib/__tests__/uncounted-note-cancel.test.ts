@@ -36,9 +36,12 @@ const standingAsk = (creditNoteId: string | null, excessCents: number, options: 
     uncountedNote: { creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: null },
   },
 });
-const note = (creditNoteId: string | null, excessCents: number, options: { stoppedCents?: number; withEarlierAlertsCents?: number } = {}) => ({
+/** What a live void's ask holds after the cancel settles it: no mark of the cancel's. */
+const voidsNote = (creditNoteId: string | null, excessCents: number, options: { stoppedCents?: number; withEarlierAlertsCents?: number } = {}) => ({
   creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: options.withEarlierAlertsCents ?? null,
 });
+/** What an ask the cancel wrote itself holds. */
+const note = (...ask: Parameters<typeof voidsNote>) => ({ ...voidsNote(...ask), askedByCancel: true });
 const record = (input: { payment?: Partial<Payment>; organiserSettled?: boolean; paidAboveRefundableCents?: number } = {}) =>
   recordCancelKeptNoteExcess(tx, {
     payment: { ...payment, ...input.payment },
@@ -162,7 +165,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     expect(update).toHaveBeenCalledTimes(1);
     expect(update).toHaveBeenCalledWith({
       where: expect.objectContaining({ id: "ask-cn-2" }),
-      data: { amountCents: 5_000, snapshot: expect.objectContaining({ uncountedNote: note("cn-2", 5_000, { withEarlierAlertsCents: 11_000 }) }) },
+      data: { amountCents: 5_000, snapshot: expect.objectContaining({ uncountedNote: voidsNote("cn-2", 5_000, { withEarlierAlertsCents: 11_000 }) }) },
     });
     expect(create).not.toHaveBeenCalled();
     // Room for both: nothing to say.
@@ -193,7 +196,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     await record({ paidAboveRefundableCents: 4_000 });
     expect(update).toHaveBeenLastCalledWith({
       where: { id: "ask-cn-1", snapshot: { equals: standingAsk("cn-1", 10_000, { sent: false }).snapshot } },
-      data: { amountCents: 4_000, snapshot: expect.objectContaining({ uncountedNote: note("cn-1", 4_000, { stoppedCents: 10_000 }) }) },
+      data: { amountCents: 4_000, snapshot: expect.objectContaining({ uncountedNote: voidsNote("cn-1", 4_000, { stoppedCents: 10_000 }) }) },
     });
     await record({ paidAboveRefundableCents: 0 });
     expect(update).toHaveBeenLastCalledWith({ where: expect.objectContaining({ id: "ask-cn-1" }), data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null } });

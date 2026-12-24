@@ -6,10 +6,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn(), transaction: vi.fn(), lock: vi.fn() }));
+const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn(), transaction: vi.fn(), lock: vi.fn(), stopped: vi.fn() }));
 vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mocks.owed }));
 vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.handBack }));
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decisionInvoiceIdsOf: mocks.invoiceIds }));
+vi.mock("@/lib/xero-inbound/stopped-note-cents", () => ({ readStoppedNotes: mocks.stopped }));
 vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));
 vi.mock("@/lib/payment-transactions", () => ({ lockPaymentForRefundedTotal: mocks.lock, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 1, timeout: 2 } }));
 
@@ -322,7 +323,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       uncountedNote: { creditNoteId: "cn-1", stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null },
       alertSentAt: null,
     } as IbUncountedNoteSnapshot;
-    const recheck = (now: { refundedAmountCents?: number; status?: string } = {}) => {
+    const recheck = (now: { refundedAmountCents?: number; status?: string; creditNoteId?: null } = {}) => {
       findUniqueOrThrow.mockResolvedValue({
         ...facts,
         amountCents: 30_000,
@@ -332,12 +333,13 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       return recheckUncountedNoteExcess({
         id: "marker",
         bookingId: "booking-1",
-        snapshot,
+        snapshot: now.creditNoteId === null ? { ...snapshot, uncountedNote: { ...snapshot.uncountedNote, creditNoteId: null } } : snapshot,
       });
     };
     beforeEach(() => {
       mocks.transaction.mockImplementation((work: (client: Prisma.TransactionClient) => unknown) => work(tx));
       findUnique.mockResolvedValue({ id: "pay-1" });
+      mocks.stopped.mockResolvedValue(new Map([["cn-1", 10_000]]));
     });
 
     it("MUTATION: reads under the Payment row lock, and sends the figures that still stand unchanged", async () => {
@@ -380,6 +382,29 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
 
     it("MUTATION: a cancel since that refunded everything recorded closes the marker", async () => {
       expect(await recheck({ refundedAmountCents: 30_000, status: "CANCELLED" })).toBeNull();
+    });
+
+    it("MUTATION: with the note back on the invoice, money an earlier edit's policy kept is not asked about in its place", async () => {
+      // $300 recorded, the note's $100 counted again, and $50 above the $150 price that a policy kept.
+      mocks.owed.mockResolvedValue({ dueCents: 15_000 });
+      mocks.stopped.mockResolvedValue(new Map([["cn-1", 0]]));
+      expect(await recheck({ refundedAmountCents: 10_000 })).toBeNull();
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.stopped).toHaveBeenCalledWith(tx, expect.objectContaining({ id: "pay-1", bookingId: "booking-1" }));
+      expect(mocks.lock.mock.invocationCallOrder[0]!).toBeLessThan(mocks.stopped.mock.invocationCallOrder[0]!);
+    });
+
+    it("MUTATION: a note put back in part is asked about for what it still leaves", async () => {
+      mocks.stopped.mockResolvedValue(new Map([["cn-1", 3_000]]));
+      expect(await recheck()).toMatchObject({ uncountedNote: { excessCents: 3_000 } });
+    });
+
+    it("MUTATION: a note nothing can be read about caps nothing, and an ask that names none reads none", async () => {
+      mocks.stopped.mockResolvedValue(new Map());
+      expect(await recheck()).toEqual(snapshot);
+      mocks.stopped.mockClear();
+      expect(await recheck({ creditNoteId: null })).toMatchObject({ uncountedNote: { creditNoteId: null, excessCents: 10_000 } });
+      expect(mocks.stopped).not.toHaveBeenCalled();
     });
 
     it("a payment no longer there has nothing to recheck, and the marker's own figures are sent", async () => {

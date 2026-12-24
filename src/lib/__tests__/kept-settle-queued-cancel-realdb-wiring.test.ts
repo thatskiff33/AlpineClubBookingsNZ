@@ -38,6 +38,7 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("EXCESS ALERT, RISE BILLED IN XERO (");
     expect(suite).toContain("EXCESS ALERT, ALREADY CANCELLED:");
     expect(suite).toContain("EXCESS ALERT, NEVER PAID:");
+    expect(suite).toContain("EXCESS AT THE CANCEL, KEPT BY A POLICY:");
     expect(suite).toContain("syncFakeXeroCreditNote");
   });
 

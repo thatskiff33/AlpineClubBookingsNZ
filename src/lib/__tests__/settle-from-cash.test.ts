@@ -352,6 +352,18 @@ describe("the alert's words (#3979)", () => {
     expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that $120.00: what is left is the most this alert can still be about, and never more than $100.00.");
   });
 
+  it("MUTATION #5561 (INV-PAY-180): a cancel's ask says it can include money a policy kept, and a live void's never does", () => {
+    const uncounted = (uncountedAskedByCancel?: boolean) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$50.00", uncountedAskedByCancel });
+    const onlyThisChange = "It covers only this change: money an earlier change left above the booking is not in it.";
+    const mayIncludeKept = "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit. That money is not owed back: check the booking's history for an earlier change that kept money before refunding anything.";
+    // An ask from before the mark reads as a live void's.
+    expect(uncounted()).toBe(uncounted(false));
+    expect(uncounted(false)).toContain(onlyThisChange);
+    // The one sentence is all that differs.
+    expect(uncounted(true)).toBe(uncounted(false).replace(onlyThisChange, mayIncludeKept));
+  });
+
   it("renders the figures through the club's format", () => {
     const html = adminBankTransferSettlementFigureTemplate(
       {
@@ -365,7 +377,7 @@ describe("the alert's words (#3979)", () => {
         recordedCents: 30_000,
         cashCents: 20_000,
         owedCents: null,
-        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null,
+        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null, uncountedAskedByCancel: false,
         xeroInvoiceNumber: "INV-1",
         xeroInvoiceUrl: null,
         bookingUrl: "https://club.test/bookings/b-1",

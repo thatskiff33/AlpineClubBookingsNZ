@@ -450,6 +450,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       owedCents: null,
       uncountedExcessCents: null,
       uncountedWithEarlierAlertsCents: null,
+      uncountedAskedByCancel: false,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -492,6 +493,15 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(excessRendered).not.toContain("invoice paid");
     expect(excessRendered).toContain("Cash Xero shows: check in Xero");
     expect(excessRendered).toContain("Booking owes: $200.00");
+    expect(excessRendered).toContain("It covers only this change");
+    mocks.sendUnmuteableAdminAlert.mockClear();
+    await sendAdminBankTransferSettlementFigureAlert(
+      { ...alert, keptReason: null, cashCents: null, owedCents: 0, uncountedExcessCents: 5000, uncountedAskedByCancel: true },
+      CLUB_FORMAT_TEST,
+    );
+    const cancelRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
+    expect(cancelRendered).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit");
+    expect(cancelRendered).not.toContain("It covers only this change");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

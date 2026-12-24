@@ -2467,7 +2467,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(excess.slice(0, recheckAt), "it reads and writes on the caller's transaction, takes no lock and sends nothing").not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal\(|sendAdmin|raiseCashSettlementAlert/);
     // Its recheck at the send takes the Payment row first and alone, reads under it, and writes only the marker, by a guarded claim.
     const recheck = excess.slice(recheckAt);
-    inOrder(recheck, ["prisma.$transaction(", "lockPaymentForRefundedTotal(tx, payment.id)", "readPaymentFacts(tx,", "readAboveBooking(tx,", "tx.bookingEvent.updateMany(", "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS"]);
+    inOrder(recheck, ["prisma.$transaction(", "lockPaymentForRefundedTotal(tx, payment.id)", "readPaymentFacts(tx,", "readAboveBooking(tx,", "readStoppedNotes(tx,", "tx.bookingEvent.updateMany(", "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS"]);
     expect(recheck).not.toMatch(/pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|\.payment\.update|sendAdmin/);
     // The paid cancel's ask runs on the claim's own client, after the claim is won.
     const cancelAsk = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-cancel.ts")?.text ?? "");

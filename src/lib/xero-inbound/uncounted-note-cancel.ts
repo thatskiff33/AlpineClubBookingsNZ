@@ -13,6 +13,12 @@
  * the payment's invoice less what it still does and less what a standing ask has
  * already reported of it, and never more than the cancel keeps above the price.
  *
+ * WHAT IT CANNOT TELL APART. A void the price covered at the time reported
+ * nothing, and an edit since can have kept money above a lower price under the
+ * club's policy: the cancel sees both as money above the price and a note that
+ * stopped counting. So its ask is marked as the cancel's (`askedByCancel`), and
+ * the email says the amount can include such money, which is not owed back.
+ *
  * THE ASKS ALREADY ON THE BOOKING. One not yet emailed is cut to what the cancel
  * keeps above the price, and closed at nothing: the rest was under the price, so
  * the cancel's own policy has decided it, as it decides any money paid. One
@@ -28,14 +34,7 @@ import {
   IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   type IbUncountedNoteSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
-import { clearingAllocationOf, distinctClearingAllocations } from "@/lib/xero-clearing-allocations";
-import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
-import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { asRecord } from "@/lib/xero-json";
-import { invoiceCorrectionNoteIds } from "./account-credit-modification-notes";
-import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
-import { paymentsCountingInvoiceCorrections } from "./invoice-correction-payments";
-import { readEditNoteIdsOfBookings, readNoteAllocationLinks } from "./shared-note-owner";
+import { readStoppedNotes } from "./stopped-note-cents";
 import { writeUncountedNoteMarker } from "./uncounted-note-excess";
 
 /**
@@ -100,7 +99,7 @@ function planAsks(asks: StandingAsk[], stopped: Map<string, number>, keptAboveCe
   const toEmailCents = keptAboveCents - leftCents + excessCents;
   const withEarlierAlertsCents = emailedCents > 0 && emailedCents + toEmailCents > keptAboveCents ? keptAboveCents : null;
   const ask: UncountedNote | null =
-    excessCents > 0 ? { creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null, stoppedCents, excessCents, withEarlierAlertsCents } : null;
+    excessCents > 0 ? { creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null, stoppedCents, excessCents, withEarlierAlertsCents, askedByCancel: true } : null;
   return { unsent: unsent.map((each) => ({ ...each, withEarlierAlertsCents })), ask };
 }
 
@@ -133,30 +132,4 @@ async function readStandingAsks(tx: Prisma.TransactionClient, bookingId: string)
     const snapshot = asIbSettlementFigureCheckSnapshot(event.snapshot);
     return snapshot?.uncountedNote ? [{ id: event.id, snapshot }] : [];
   });
-}
-
-/** By note, for the invoice corrections this payment counts: how much less each takes off its invoice than it once did, 0 for one that takes off all of it. */
-async function readStoppedNotes(tx: Prisma.TransactionClient, payment: Payment): Promise<Map<string, number>> {
-  const none = new Map<string, number>();
-  if (!(await paymentsCountingInvoiceCorrections([payment.id], tx)).has(payment.id)) return none;
-  const invoiceId = (await decisionInvoiceIdsOf([payment], tx)).get(payment.id);
-  if (!invoiceId) return none;
-  const corrections = [...(await invoiceCorrectionNoteIds(await readEditNoteIdsOfBookings([payment.bookingId], tx), tx))];
-  if (corrections.length === 0) return none;
-  return readStoppedCents(tx, corrections, invoiceId);
-}
-
-/** A voided note takes off nothing; one never on this invoice is left out. */
-async function readStoppedCents(tx: Prisma.TransactionClient, creditNoteIds: string[], invoiceId: string): Promise<Map<string, number>> {
-  const noteLinks = await tx.xeroObjectLink.findMany({
-    where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: { in: creditNoteIds } },
-    select: { xeroObjectId: true, metadata: true },
-  });
-  const voided = new Set(noteLinks.filter((link) => !isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status)).map((link) => link.xeroObjectId));
-  const links = (await readNoteAllocationLinks(creditNoteIds, tx, { includeInactive: true })).filter((link) => clearingAllocationOf(link)?.invoiceId === invoiceId);
-  return new Map(creditNoteIds.flatMap((creditNoteId): Array<[string, number]> => {
-    const onceCents = Math.max(0, ...links.map(clearingAllocationOf).map((allocation) => (allocation?.creditNoteId === creditNoteId ? (allocation.amountCents ?? 0) : 0)));
-    const [now] = voided.has(creditNoteId) ? [] : distinctClearingAllocations(links.filter((link) => link.active), { creditNoteId, requireAmount: true });
-    return onceCents > 0 ? [[creditNoteId, Math.max(0, onceCents - (now?.amountCents ?? 0))]] : [];
-  }));
 }

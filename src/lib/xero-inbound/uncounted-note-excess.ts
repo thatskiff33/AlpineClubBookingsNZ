@@ -53,6 +53,7 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } fro
 import { prisma } from "@/lib/prisma";
 import { readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
+import { readStoppedNotes } from "./stopped-note-cents";
 import { supplementaryBilledCents } from "./supplementary-billed";
 import type { XeroRefundedColumns } from "./xero-refunded-columns";
 
@@ -82,11 +83,13 @@ async function readPaymentFacts(tx: Prisma.TransactionClient, paymentId: string)
     select: {
       id: true,
       bookingId: true,
+      source: true,
       amountCents: true,
       refundedAmountCents: true,
       changeFeeCents: true,
       additionalAmountCents: true,
       additionalPaymentStatus: true,
+      xeroInvoiceId: true,
       xeroInvoiceNumber: true,
       booking: { select: { status: true, finalPriceCents: true } },
       transactions: { select: { kind: true, status: true, bookingModificationId: true } },
@@ -205,13 +208,14 @@ export async function writeUncountedNoteMarker(
  * At the send, under the Payment row lock: the marker's figures as they stand
  * now, or null when nothing it asked about is left above the booking and the
  * marker has been closed. Its excess can only shrink: money another change left
- * above the booking is that change's to report.
+ * above the booking is that change's to report. So an ask that names its note is
+ * capped at what that note still leaves (`readStoppedNotes`, the cancel's own
+ * reading): with the note back on the invoice, money a policy kept is not asked
+ * about in its place. A note it can read nothing about caps nothing.
  *
  * On a cancelled booking the price says nothing, so all that is still kept
  * stands above it. The cancel itself cut the ask to what it kept above the price
- * (`uncounted-note-cancel.ts`), so money its policy kept is not asked about; but
- * a note put back after a cancel whose policy kept money does not show, and the
- * ask is still sent. It says nothing is needed then.
+ * (`uncounted-note-cancel.ts`), so money its policy kept is not asked about.
  *
  * Its transaction holds the Payment row alone, reads, and writes only the
  * marker, so it composes with no other tier. A note voided again after a close
@@ -229,7 +233,9 @@ export async function recheckUncountedNoteExcess(marker: {
     await lockPaymentForRefundedTotal(tx, payment.id);
     const facts = await readPaymentFacts(tx, payment.id);
     const above = await readAboveBooking(tx, facts);
-    const leftCents = Math.min(snapshot.uncountedNote.excessCents, above.aboveCents);
+    const { creditNoteId, excessCents } = snapshot.uncountedNote;
+    const noteCents = (creditNoteId === null ? undefined : (await readStoppedNotes(tx, facts)).get(creditNoteId)) ?? excessCents;
+    const leftCents = Math.min(excessCents, noteCents, above.aboveCents);
     if (leftCents <= 0) {
       await tx.bookingEvent.updateMany({
         where: { id: marker.id, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },

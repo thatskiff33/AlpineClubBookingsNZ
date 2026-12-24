@@ -10952,14 +10952,16 @@ No send runs inside; the inbound cron sends the marker's alert.
 
 Two more sites belong to that marker, both on locks above. The paid cancel's
 claim (`claimPaidCancellation`) calls `recordCancelKeptNoteExcess`
-(`uncounted-note-cancel.ts`) under every lock it already holds, global, lodge
-and then the `Payment` row: plain reads, a cut or close of this booking's unsent
-markers, each claimed on its snapshot as read (the sender stamps a sent one
-without the row), and at most one new marker, all after its own claim is won, so
-a lost claim records nothing. And before a send the
+(`uncounted-note-cancel.ts`) under every lock it already holds, global, lodge,
+the member's credit-ledger key where the booking has a member
+(`lockMemberCreditLedger`) and then the `Payment` row: plain reads, a cut or
+close of this booking's unsent markers, each claimed on its snapshot as read (the
+sender stamps a sent one without the row), and at most one new marker, all after
+its own claim is won, so a lost claim records nothing. And before a send the
 inbound cron runs `recheckUncountedNoteExcess` in a transaction of its own
 (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`) that takes the `Payment` row through
-`lockPaymentForRefundedTotal`, first and alone, re-reads the figures and either
+`lockPaymentForRefundedTotal`, first and alone, re-reads the figures and what a
+note the marker names still leaves (`readStoppedNotes`, plain reads), and either
 returns them or closes the marker by a claim on its id, its open reason and its
 snapshot as read. It writes no money and no status, takes no advisory key, and
 holds nothing a counterpart could wait on behind it (`INV-LOCK-001`,
