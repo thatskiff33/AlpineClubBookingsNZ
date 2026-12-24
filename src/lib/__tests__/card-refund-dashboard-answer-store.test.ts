@@ -3,9 +3,9 @@
 // another refund is not a second candidate.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const sendMatched = vi.hoisted(() => vi.fn(async (_ids: readonly string[]) => undefined));
+const sendMatched = vi.hoisted(() => vi.fn<(ids: readonly string[]) => Promise<void>>(async () => undefined));
 vi.mock("@/lib/dashboard-refund-match-alert", async (original) => ({
-  ...(await original<typeof import("@/lib/dashboard-refund-match-alert")>()),
+  ...((await original()) as typeof import("@/lib/dashboard-refund-match-alert")),
   sendDashboardRefundMatchedAlerts: sendMatched,
 }));
 

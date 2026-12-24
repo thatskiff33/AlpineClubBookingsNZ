@@ -11,8 +11,8 @@ vi.mock("@/lib/prisma", () => ({
 }));
 const sendToAdmins = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/admin-alerts-shared", () => ({ sendToAdmins }));
-vi.mock("@/lib/email-theme", async (original) => ({ ...(await original<typeof import("@/lib/email-theme")>()), renderEmailHtml: async (render: () => string) => render() }));
-vi.mock("@/lib/app-url", async (original) => ({ ...(await original<typeof import("@/lib/app-url")>()), getAppBaseUrl: () => "https://bookings.example.org" }));
+vi.mock("@/lib/email-theme", async (original) => ({ ...((await original()) as typeof import("@/lib/email-theme")), renderEmailHtml: async (render: () => string) => render() }));
+vi.mock("@/lib/app-url", async (original) => ({ ...((await original()) as typeof import("@/lib/app-url")), getAppBaseUrl: () => "https://bookings.example.org" }));
 vi.mock("@/lib/club-format-server", async () => {
   const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
   return { clubFormatValues: async () => CLUB_FORMAT_TEST };
