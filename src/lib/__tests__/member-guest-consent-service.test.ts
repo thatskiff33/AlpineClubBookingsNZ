@@ -72,6 +72,10 @@ const h = vi.hoisted(() => {
     sendOutcomeEmail: vi.fn(),
     sendExpiredEmail: vi.fn(),
     sendAnsweredEmail: vi.fn(),
+    sendPaymentRequest: vi.fn(async (params: Record<string, unknown>) => {
+      void params;
+      return { status: "queued_for_retry" };
+    }),
     loggerError: vi.fn(),
     loggerWarn: vi.fn(),
     loggerInfo: vi.fn(),
@@ -135,6 +139,7 @@ vi.mock("@/lib/email/member-guest", () => ({
   sendMemberGuestConsentExpiredEmail: h.sendExpiredEmail,
   sendMemberGuestConsentAnsweredEmail: h.sendAnsweredEmail,
 }));
+vi.mock("@/lib/email/booking-change-invoice", () => ({ sendBookingChangePaymentRequestEmail: h.sendPaymentRequest }));
 vi.mock("@/lib/logger", () => ({
   default: {
     error: h.loggerError,
@@ -1514,6 +1519,59 @@ describe("#3809: a decline or expiry that lowers the price reaches Xero", () => 
       });
     }
     expect(h.queueXero).not.toHaveBeenCalled();
+  });
+});
+
+describe("ALP-1069: a decline or expiry that leaves an Internet Banking booking owing asks for it (INV-LOCKOUT-073)", () => {
+  /** The guest held the booking's promotion, so removing them raises the price $50, billed on the primary invoice raised now. */
+  const releasedPromotion = () =>
+    removalResult({
+      booking: { id: BOOKING, payment: { source: "INTERNET_BANKING", reference: "REF-1069" } },
+      hasIssuedXeroInvoice: false,
+      priceDiffCents: 5_000,
+      additionalAmountCents: 5_000,
+      primaryInvoiceBillsIncrease: true,
+    });
+  const removeOnce = (result: ReturnType<typeof removalResult>) =>
+    h.removeGuest.mockImplementationOnce(async ({ guestId }: { guestId: string }) => {
+      world().guests.delete(guestId);
+      return result;
+    });
+  const finalise = (outcome: Awaited<ReturnType<typeof respondToMemberGuestConsent>>, actorMemberId: string | null) =>
+    finaliseMemberGuestConsentTransition({ format: CLUB_FORMAT_TEST, bookingId: BOOKING, guestId: GUEST, targetMemberId: TARGET, outcome, actorMemberId });
+
+  it("MUTATION: a decline sends one payment request, with the shared Xero leg raising the invoice", async () => {
+    removeOnce(releasedPromotion());
+    const outcome = await respondToMemberGuestConsent({
+      format: CLUB_FORMAT_TEST, bookingId: BOOKING, guestId: GUEST, actorMemberId: TARGET, action: "DECLINE", now: NOW, delegateResolver: acceptDelegate,
+    });
+    expect(h.sendPaymentRequest).not.toHaveBeenCalled();
+
+    await finalise(outcome, TARGET);
+
+    expect(h.sendPaymentRequest).toHaveBeenCalledTimes(1);
+    expect(h.sendPaymentRequest.mock.calls[0]?.[0]).toMatchObject({ bookingId: BOOKING, amountCents: 5_000, paymentReference: "REF-1069", idempotencyKey: "mod-consent-1:5000" });
+    expect(h.queueXero).toHaveBeenCalledWith(expect.objectContaining({ primaryInvoiceBillsIncrease: true }));
+  });
+
+  it("MUTATION: so does a request that lapsed, though nobody acted", async () => {
+    removeOnce(releasedPromotion());
+    const outcome = await expireMemberGuestConsent({ format: CLUB_FORMAT_TEST, guestId: GUEST, now: NOW, yearEndMonth: 3 });
+    expect(outcome.outcome).toBe("EXPIRED");
+
+    await finalise(outcome, null);
+
+    expect(h.sendPaymentRequest).toHaveBeenCalledTimes(1);
+    expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "booking.paymentRequest.sent", memberId: null }));
+  });
+
+  it("a removal that lowers the price asks for nothing", async () => {
+    removeOnce(removalResult({ appliedCreditGivenBackCents: 5_000 }));
+    const outcome = await respondToMemberGuestConsent({
+      format: CLUB_FORMAT_TEST, bookingId: BOOKING, guestId: GUEST, actorMemberId: TARGET, action: "DECLINE", now: NOW, delegateResolver: acceptDelegate,
+    });
+    await finalise(outcome, TARGET);
+    expect(h.sendPaymentRequest).not.toHaveBeenCalled();
   });
 });
 

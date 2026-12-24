@@ -244,6 +244,22 @@ describe("remove from work party: the load and the preview", () => {
   });
 });
 
+describe("remove from work party: a payment request goes even without emailing (ALP-1069)", () => {
+  it.each([false, true])("says so before the officer chooses, unless No emails is on (%s)", async (noEmails) => {
+    serve({});
+    render(<BookingWorkPartyRemoveControls bookingId="booking-1" workParty={workParty} noEmails={noEmails} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove from work party" }));
+    await screen.findByTestId("work-party-remove-figures");
+    const notice = screen.queryByTestId("silent-edit-payment-notice");
+    if (noEmails) expect(notice).toBeNull();
+    else {
+      expect(notice).toHaveTextContent(
+        "If this change leaves money owing by Internet Banking, the member is still sent a payment request for it.",
+      );
+    }
+  });
+});
+
 describe("remove from work party: the apply", () => {
   it.each(refusalCases(WORK_PARTY_REMOVE_SERVER_UNCONFIRMED))("%s", async (_name, answer, expected) => {
     serve({ apply: answer });

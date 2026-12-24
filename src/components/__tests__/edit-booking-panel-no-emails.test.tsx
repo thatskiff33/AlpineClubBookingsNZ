@@ -5,6 +5,9 @@ import { render, screen, fireEvent, waitFor } from "@/lib/__tests__/support/club
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditBookingPanel } from "@/components/edit-booking-panel";
 
+const SILENT_EDIT_PAYMENT_SENTENCE =
+  "If this change leaves money owing by Internet Banking, the member is still sent a payment request for it.";
+
 /*
   #2259 honesty rule on the admin edit path.
 
@@ -169,6 +172,8 @@ describe("EditBookingPanel — No emails honesty rule (#2259)", () => {
       screen.queryByRole("button", { name: "Save and email member" }),
     ).toBeNull();
     expect(screen.getByText(/Emails are off for this booking/i)).toBeInTheDocument();
+    // ALP-1069: the switch withholds the payment request too, so it is not promised.
+    expect(screen.queryByTestId("silent-edit-payment-notice")).toBeNull();
 
     fireEvent.click(suppress);
     await waitFor(() => expect(modifyCalls()).toHaveLength(1));
@@ -190,6 +195,10 @@ describe("EditBookingPanel — No emails honesty rule (#2259)", () => {
       await screen.findByRole("button", { name: "Save and email member" }),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Emails are off for this booking/i)).toBeNull();
+    // ALP-1069 (INV-LOCKOUT-073): said before the officer picks "without emailing".
+    expect(screen.getByTestId("silent-edit-payment-notice")).toHaveTextContent(
+      SILENT_EDIT_PAYMENT_SENTENCE,
+    );
   });
 
   it("tells a member nothing, even if the flag reaches them", async () => {

@@ -24,6 +24,7 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
 
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
@@ -208,15 +209,15 @@ async function linkInvoice(): Promise<void> {
   });
 }
 
-/** An officer adds one paying non-member guest for the whole stay, through the real route; the member is emailed. */
-async function addPayingGuest(): Promise<{ additionalAmountCents: number; priceDiffCents: number }> {
+/** An officer adds one paying non-member guest for the whole stay, through the real route; the member is emailed unless `silent`. */
+async function addPayingGuest({ silent = false } = {}): Promise<{ additionalAmountCents: number; priceDiffCents: number }> {
   const { NextRequest } = await import("next/server");
   raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: ["ADMIN"], canLogin: true } };
   try {
     const response = await guestsRoute.POST(
       new NextRequest(`http://localhost/api/bookings/${BOOKING_ID}/guests`, {
         method: "POST",
-        body: JSON.stringify({ guests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }] }),
+        body: JSON.stringify({ guests: [{ firstName: "Late", lastName: "Friend", ageTier: "ADULT", isMember: false }], ...(silent ? { notifyMember: false } : {}) }),
         headers: { "content-type": "application/json" },
       }),
       { params: Promise.resolve({ id: BOOKING_ID }) },
@@ -253,24 +254,26 @@ async function supplementaryInvoiceOps() {
 }
 
 /**
- * The member's "Booking Modified" email, once the door's unawaited send has
+ * The booking's newest email of one template, once the door's unawaited send has
  * written it. Polled by hand, not with `vi.waitFor`, for the reason
  * `ib-unlinked-fee-ask.realdb.test.ts` gives: the faked `Date` would advance
  * the frozen clock later suites in this process read.
  */
-async function modifiedEmailHtml(): Promise<string> {
+async function emailHtml(templateName: string): Promise<string> {
   const started = process.hrtime.bigint();
   for (;;) {
     const row = await prisma.emailLog.findFirst({
-      where: { bookingId: BOOKING_ID, templateName: "booking-modified" },
+      where: { bookingId: BOOKING_ID, templateName },
       orderBy: { createdAt: "desc" },
       select: { htmlBody: true, bookingRetryHtmlBody: true },
     });
     if (row) return row.bookingRetryHtmlBody ?? row.htmlBody ?? "";
-    if (realElapsedMs(started) > 10_000) throw new Error("no booking-modified email yet");
+    if (realElapsedMs(started) > 10_000) throw new Error(`no ${templateName} email yet`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
+
+const modifiedEmailHtml = () => emailHtml("booking-modified");
 
 /** What the booking-changed email asks the member to pay as the amount now due, in cents; null when it asks none. */
 async function emailAskedCents(): Promise<number | null> {
@@ -431,6 +434,19 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
     const { typed, raw } = await censusVerdicts();
     expect(typed).toMatchObject({ residualCents: DUE_CENTS, verdict: "billedInXero" });
     expect(raw).toMatchObject({ residualCents: DUE_CENTS, billedInXero: true });
+  }, 60_000);
+
+  it("ALP-1069: an add saved without emailing sends one payment request for the same $115, no Booking Modified, and leaves the invoice unemailed (INV-LOCKOUT-073)", async () => {
+    await addPayingGuest({ silent: true });
+
+    const html = await emailHtml(BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME);
+    const asked = BALANCE_ASK.exec(html);
+    expect(asked && Number(asked[1]) * 100 + Number(asked[2])).toBe(DUE_CENTS);
+    expect(html).toContain(`Payment reference: ${REFERENCE}.`);
+    expect(await prisma.emailLog.findMany({ where: { bookingId: BOOKING_ID }, select: { templateName: true } }))
+      .toEqual([{ templateName: BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME }]);
+    expect(await primaryInvoiceOps()).toEqual([expect.objectContaining({ status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" })]);
+    expect(await supplementaryInvoiceOps()).toEqual([]);
   }, 60_000);
 
   it("the primary invoice raised later bills the added guest once, and its gap check queues nothing", async () => {

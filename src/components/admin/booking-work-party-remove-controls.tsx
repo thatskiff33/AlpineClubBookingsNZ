@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice";
+import { SilentEditPaymentNotice } from "@/components/silent-edit-payment-notice";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -202,7 +203,7 @@ export function BookingWorkPartyRemoveControls({
                     Asked of the member now: <strong>{money(figures.additionalAmountCents)}</strong>
                   </p>
                 )}
-                {noEmails && <BookingNoEmailsNotice />}
+                {noEmails ? <BookingNoEmailsNotice /> : <SilentEditPaymentNotice />}
               </div>
             )}
             {error && (

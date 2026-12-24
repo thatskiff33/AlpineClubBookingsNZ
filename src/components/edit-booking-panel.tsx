@@ -18,6 +18,7 @@ import {
 } from "@/components/book/member-guest-preview";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
 import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice";
+import { SilentEditPaymentNotice } from "@/components/silent-edit-payment-notice";
 import { HostingCoverageOverridePrompt } from "@/components/hosting-coverage-override-prompt";
 import {
   RequestOfficerApprovalCard,
@@ -2064,7 +2065,7 @@ export function EditBookingPanel({
             ? "The booking will be updated."
             : "The booking will be updated either way. Choose whether the member receives the standard change-notification email — your choice is recorded in the audit log."
         }
-        notice={noEmailsOn ? <BookingNoEmailsNotice /> : null}
+        notice={noEmailsOn ? <BookingNoEmailsNotice /> : <SilentEditPaymentNotice />}
         actions={
           noEmailsOn
             ? {
