@@ -49,6 +49,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await releaseBookingJournalForTeardown(prisma, [bookingId]);
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId } });
     await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
+    await prisma.memberCredit.deleteMany({ where: { sourceBookingId: bookingId } });
     await prisma.paymentRefund.deleteMany({ where: { payment: { bookingId } } });
     await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId } } });
     await prisma.payment.deleteMany({ where: { bookingId } });
@@ -112,6 +113,10 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { decrement: amountCents } } });
     await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { decrement: amountCents } } });
   }
+
+  /** Account credit the booking issued, which no credit note of a card refund answers. */
+  const accountCredit = (cents: number) =>
+    prisma.memberCredit.create({ data: { memberId, sourceBookingId: bookingId, amountCents: cents, type: "CANCELLATION_REFUND", description: prefix } });
 
   const linkOf = (noteId: string) => prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: paymentId, xeroObjectId: noteId } });
 
@@ -232,7 +237,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   }
 
   return {
-    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, note, linkOf, inboundVoid,
+    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, accountCredit, note, linkOf, inboundVoid,
     gap, asked, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,

@@ -136,15 +136,16 @@ export async function countCardRefundVoidsToAnswer(): Promise<number> {
 }
 
 /**
- * Whether live notes cover every card refund the payment ever made: no card
- * gap, and cover enough for the money no note answers any more too - refunds
+ * Whether live notes cover every card refund the payment ever made, so no card
+ * gap is left, and the money no note answers any more is covered too: refunds
  * that failed, those of captures Xero has no receipt for, a close still
  * waiting for its receipt, and what the refunded total holds beyond its refund
  * rows, account credit aside. Without those a gap that closed because its
- * refund went away would read as one a note filled.
+ * refund went away would read as one a note filled. Account credit is recorded
+ * per booking and may not be this payment's, so what the rows prove is the floor.
  */
 async function liveNotesCoverEveryCardRefund(db: Reader, { payment, gap }: PaymentVoids): Promise<boolean> {
-  if (gap.cashRefundCents <= 0 || gap.cardGapCents > 0) return false;
+  if (gap.cashRefundCents <= 0) return false;
   const paidAnotherWay = await readPaidAnotherWayCash(db, payment.id);
   const inRefundRowsCents = gap.cashRefundCents + gap.lateCaptureExcludedCents + gap.neverReceivedExcludedCents + paidAnotherWay.awaitingReceiptCents;
   const onRefundedTotalCents = legacyMirrorCashRefundCents({

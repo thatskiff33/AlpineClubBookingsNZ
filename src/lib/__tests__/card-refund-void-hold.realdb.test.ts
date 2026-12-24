@@ -265,6 +265,9 @@ let f: CardRefundVoidRaceFixture;
       // The $50 is out of what a note may answer, so the gap is closed: but nothing live covers it.
       expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       expect(await markSpares()).toBe(0);
+      // Nor where account credit of the booking's, recorded against no one payment, would explain the $50 away.
+      await f.accountCredit(5_000);
+      expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-late`)).toBeNull();
     });
 
@@ -279,6 +282,9 @@ let f: CardRefundVoidRaceFixture;
       await f.prisma.manualRefundTask.update({ where: { id: f.taskId }, data: { occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(`${P}-operation`, { xeroRefundNote: "after-receipt" }) } });
 
       expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+      expect(await markSpares()).toBe(0);
+      // Nor where account credit of the booking's, recorded against no one payment, would explain the $50 away.
+      await f.accountCredit(5_000);
       expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-n50`)).toBeNull();
     });
@@ -296,12 +302,8 @@ let f: CardRefundVoidRaceFixture;
       expect(await outcomeOf(`${P}-n50`)).toBeNull();
 
       // The $50 on the total turns out to be account credit, which no note answers: the $30's note is cover enough.
-      const credit = await f.prisma.memberCredit.create({ data: { memberId: f.memberId, amountCents: 5_000, type: "CANCELLATION_REFUND", description: P, sourceBookingId: f.bookingId } });
-      try {
-        expect(await markSpares()).toBe(1);
-      } finally {
-        await f.prisma.memberCredit.delete({ where: { id: credit.id } });
-      }
+      await f.accountCredit(5_000);
+      expect(await markSpares()).toBe(1);
     });
 
     it("MUTATION: a voided note on a payment with no refund left to note is not marked spare: nothing live covers anything", async () => {
