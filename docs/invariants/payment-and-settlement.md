@@ -5213,11 +5213,11 @@ One live answer per Stripe dashboard refund.
 - **Asked about** (`recordUncountedNoteExcess`): what the payment keeps beyond
   the amount owed (`INV-PAY-119`) and open hand-backs, capped at what the change
   uncovered. Extra payments still asked for and supplementary invoices come off
-  it: neither is on this receipt.
+  the amount owed: neither is on this receipt.
 - **A paid cancel** (`recordCancelKeptNoteExcess`) cuts unsent asks to what it
-  keeps above the price, then asks about unreported cents. A void the price
-  covered reported none, so its own ask (`askedByCancel`) can hold money a
-  policy kept, not owed back: its email says so.
+  keeps above the price, then asks about unreported cents. Its own ask
+  (`askedByCancel`) can hold policy-kept money, not owed back: its email says
+  so.
 - **A later cancel may return some or all of it**: its cap, price plus change
   fee, ignores extra payments, supplementary invoices and applied credit. Record
   a refund made outside the app first
@@ -5230,10 +5230,11 @@ One live answer per Stripe dashboard refund.
   organiser-settled joiner.
 - **Limits.** A ledger recount drops a counted correction (ALP-1068). A card
   request in recovery reads as paid. A supplementary void bills until a sync
-  stamps its link, and always for an invoice made by hand. It errs if one
-  invoice bills several edits (ALP-1070), requests folded, or the primary
-  invoice took in the rise. A cancel reads a correction split over two bookings'
-  invoices on its own only. Money kept under the cap is never asked about.
+  stamps its link (always, if made by hand). It can err if one invoice bills
+  several edits (ALP-1070), requests folded, or the primary invoice took in the
+  rise. A cancel reads a correction split over two bookings' invoices on its own
+  only, and can close its waiting ask. Money kept under the cap is never asked
+  about, whatever credit was applied.
 - Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
   `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.
