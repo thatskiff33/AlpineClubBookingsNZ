@@ -143,6 +143,8 @@ describe("import dialog: choosing the file again", () => {
     serveImport({});
     const emptied = renderWatched();
     chooseFile(CSV);
+    // Named before the read finishes, so a file that cannot be read is named too.
+    expect(screen.getByText("bookings.csv")).toBeInTheDocument();
     await waitFor(() => expect(previewButton()).toBeEnabled());
     expect(emptied).toHaveBeenCalledWith("");
     const corrected = CSV.replaceAll("x", "y");

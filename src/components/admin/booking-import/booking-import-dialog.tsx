@@ -92,10 +92,10 @@ export function BookingImportDialog({
     setError("")
     setPreview(null)
     setCsvText(null)
-    setFileName("")
-    const text = await file.text()
-    // A refused file is named too: the emptied picker no longer says which it was.
+    // Named before it is read, so an unreadable or refused file is named too: the
+    // emptied picker no longer says which it was.
     setFileName(file.name)
+    const text = await file.text()
     if (text.length > MAX_FILE_CHARS) {
       setError("That file is too large for one import")
       return
