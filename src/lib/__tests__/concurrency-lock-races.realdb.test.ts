@@ -32,6 +32,7 @@ import "./support/race-harness-env-guard";
 // #4234: after suite teardown, no queued Xero work may remain. Consumers also
 // check ownership before processing, so an earlier leak cannot be consumed away.
 import "./support/race-harness-outbox-guard";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 // #2363 reuses this suite's already-guarded, disposable hosted PostgreSQL but
 // creates/drops its own unique schema. Importing registers the trigger proofs in
 // the explicit CI race command without changing the workflow or making ordinary
@@ -1580,9 +1581,9 @@ describe("concurrency race DB safety guard (#1881)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       baselineClientA = createSeparateClient("race-2361-baseline-a");
       baselineClientB = createSeparateClient("race-2361-baseline-b");

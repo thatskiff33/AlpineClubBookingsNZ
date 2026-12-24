@@ -35,6 +35,7 @@ import {
 } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 
 /**
@@ -1117,9 +1118,9 @@ describe("member-merge shared-double race DB safety guard (#2595)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       lockHolderClient = createSeparateClient("race-2595-merge-lock-holder");
       observerClient = createSeparateClient("race-2595-merge-observer");

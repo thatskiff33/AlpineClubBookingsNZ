@@ -40,6 +40,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { FROZEN_TEST_CLOCK_BASE_ISO, realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { storedXeroInvoiceSendOutcome } from "@/lib/xero-booking-invoice-outcome";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -292,7 +293,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = createSeparateClient("race-3642-lock-holder");
       observerClient = createSeparateClient("race-3642-observer");

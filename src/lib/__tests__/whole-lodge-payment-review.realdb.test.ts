@@ -14,6 +14,7 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { realElapsedMs } from "./helpers/clock";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 
@@ -134,8 +135,8 @@ async function readBooking() {
     role = declareEnvironmentRoleForSuite("non-production");
     ({ prisma } = await import("@/lib/prisma"));
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    observer = new PrismaClient({ adapter: createPrismaPgAdapter(URL) });
-    holder = new PrismaClient({ adapter: createPrismaPgAdapter(URL) });
+    observer = releaseOnDisconnect(new PrismaClient({ adapter: createPrismaPgAdapter(URL) }));
+    holder = releaseOnDisconnect(new PrismaClient({ adapter: createPrismaPgAdapter(URL) }));
     approval = await import("@/lib/school-booking-request");
     attach = await import("@/lib/card-intent-attach");
     batch = await import("@/lib/booking-batch-modification-service");

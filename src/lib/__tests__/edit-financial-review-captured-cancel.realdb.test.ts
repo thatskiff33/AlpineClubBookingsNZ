@@ -24,6 +24,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
@@ -312,7 +313,7 @@ async function dialogSays(taskId: string, shareCents = 5_000) {
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", applicationName);
-      const client = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      const client = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       await client.$connect();
       return client;
     }

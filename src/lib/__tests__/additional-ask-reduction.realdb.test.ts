@@ -53,6 +53,7 @@ import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { openClientTransactionsElsewhere } from "./support/open-client-transactions";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 // Round 6: the harness's one shared Stripe double - pass-through unless a case
@@ -406,7 +407,7 @@ let webhookClient: PrismaClient;
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", "race-3954-webhook");
-      webhookClient = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      webhookClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       await webhookClient.$connect();
     }, 60_000);
 

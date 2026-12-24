@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { issueActionToken } from "@/lib/action-tokens";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy } from "@/lib/__tests__/support/race-lock-waits";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -48,12 +49,12 @@ let passkeySignIn: typeof import("@/lib/passkey-sign-in");
       url.searchParams.set("connection_limit", "1");
       const own = new URL(url.toString());
       own.searchParams.set("application_name", "race-4617");
-      prisma = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) });
+      prisma = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) }));
       const watching = new URL(RACE_DB_URL);
       watching.searchParams.set("application_name", "race-4617-observer");
-      observer = new SeparatePrismaClient({
+      observer = releaseOnDisconnect(new SeparatePrismaClient({
         adapter: createPrismaPgAdapter(watching.toString()),
-      });
+      }));
       await Promise.all([prisma.$connect(), observer.$connect()]);
       webauthn = await import("@/lib/webauthn");
       passkeySignIn = await import("@/lib/passkey-sign-in");

@@ -47,6 +47,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { cardShortfallLateRefundExample, EXAMPLE_BANK_CENTS, EXAMPLE_CARD_CENTS, EXAMPLE_PRICE_CENTS } from "./support/card-shortfall-late-refund-example";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
@@ -89,7 +90,7 @@ let example: ReturnType<typeof cardShortfallLateRefundExample>;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-4488-holder");
       observerClient = separate("race-4488-observer");
