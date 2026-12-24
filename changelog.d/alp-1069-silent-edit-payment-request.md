@@ -5,8 +5,10 @@
   the change email was skipped and Xero's invoice email was held back. The
   member now gets one short message, "Payment needed for your booking change",
   with the amount due after their credit and how to pay it. The officer's
-  dialog says so before they save, and the audit log records it. It is not sent
-  if the booking has since been paid or cancelled, if a later change altered
-  what is owing, or while its "No emails" switch is on. The same request now goes when a guest's approval
-  request is declined or runs out and leaves such a booking owing. See
+  dialog says so before they save, and the audit log records whether it went. It
+  goes as soon as the change is saved. If that send fails it is tried again, but
+  not if the booking has since been paid or cancelled or a later change altered
+  what is owing. It is not sent while the booking's "No emails" switch is on.
+  The same request now goes when a guest's approval request is declined or runs
+  out and leaves such a booking owing. See
   [Save a change without emailing the member](../docs/guides/bookings.md#save-a-change-without-emailing-the-member).

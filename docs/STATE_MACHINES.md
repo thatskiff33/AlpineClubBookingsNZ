@@ -4709,16 +4709,22 @@ member twice, and the queue warns the officer of that before Try again.
 Three templates are asked whether they are still wanted before this job sends them
 (`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`
 (#5568), and `booking-change-payment-request`, the payment request of a booking
-edit the member was not emailed about (`INV-LOCKOUT-073`). This job makes that
-request's first send too, so it is always asked. The request goes only while
-the booking still owes exactly what it asks for
+edit the member was not emailed about (`INV-LOCKOUT-073`). The edit sends that
+request itself, straight after its commit, so the check applies only to one whose
+first send failed or was interrupted. This job re-sends it only while the booking
+still owes exactly what it asks for
 (`silentEditPaymentRequestStillWanted`): the booking is live, no cash or outside
 settlement is recorded, no later change raised it, the amount due is unchanged,
-and no money is on its Xero invoice (a live read, then recorded payments).
+no money is on its Xero invoice (a live read, then recorded payments), and that
+invoice is not voided and shows at least the amount asked still due.
 Otherwise the row is retired where it stands: `FAILED` at the ceiling, its reason
-on Admin -> Help & system -> Email Deliverability. While Xero cannot be read the
+on Admin -> Help & system -> Email Deliverability. While Xero cannot be read, or
+does not answer within 30 seconds (its client has no time limit of its own, and a
+stalled run would stop every later one), the
 row is left as found for the next run, for one day from when it was written, then
-retired. An edit or payment that lands between this check and the send is not
+retired. Stated limit: when a first send fails and a later edit commits before
+this job runs, the first request is retired and nothing replaces it; its reason
+tells an officer what to check. An edit or payment that lands between this check and the send is not
 seen, so that one email can still state the old amount. Pinned by `silent-edit-payment-request.test.ts` and
 `ib-unlinked-fee-ask.realdb.test.ts`.
 

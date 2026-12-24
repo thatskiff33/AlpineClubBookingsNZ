@@ -296,26 +296,36 @@ There is one exception. If the change leaves money owing by Internet Banking,
 the member is still sent a payment request for it: the amount now due after
 their account credit, and how to pay it, and nothing else about the change. The
 dialog says so before you choose, and the [Audit Log](audit-log.md) shows both
-that you chose not to email the member and that the request was queued.
+that you chose not to email the member and whether the request was sent, delayed
+or not sent.
 
-- They get one request. If the member already has an invoice for the booking, a
-  message with the new invoice's number goes instead. If the invoice was being
-  raised as you saved, both can go; the second says a member who has already
-  paid need not pay again.
-- The request usually goes out 15 to 45 minutes after you save. If by then the
-  booking has been paid or cancelled, or another change has altered what is
-  owing, it is not sent, and **Admin → Help & system → Email Deliverability**
-  lists it with the reason. Check whether the member still owes money and has been asked for
-  it, and ask them yourself if not.
+- The request goes as soon as you save. If you save a second change, the member
+  is asked again for what that one adds or for the new amount due, so they can
+  get two messages.
+- If the member already has an invoice for the booking, a message with the new
+  invoice's number goes instead. If the invoice was being raised as you saved,
+  both can go; the second says a member who has already paid need not pay again.
 - If the booking has no invoice yet, and already has bank money recorded on it
   or is marked as paid outside the app, nothing is sent. Follow those up
   yourself.
+- If the booking was not yet paid and has no invoice, and the Xero module is
+  off, nothing is sent. Ask the member yourself.
 - For a place a group organiser pays for, the organiser is invoiced and the
   member is not asked.
-- While the booking's **No emails** switch is on nothing is sent. The request is
-  listed among the withheld emails on the booking, so you can pass it on.
 - The same request goes when a guest's approval request is declined or runs out
   and that leaves the booking owing by Internet Banking.
+
+A request that does not reach the member shows in one of these places. Ask the
+member yourself if they still owe the money.
+
+| What happened | Where it shows |
+| --- | --- |
+| The mail server refused it. It is tried again, usually 15 to 45 minutes later | **Admin → Help & system → Audit Log**, as "could not be sent yet" |
+| It was to be tried again, but by then the booking had been paid or cancelled, its invoice was reduced or voided in Xero, or another change had altered what is owing | **Admin → Help & system → Email Deliverability**, with the reason and what to check |
+| Every try failed | **Email Deliverability** |
+| The member has no email address, or the request could not be recorded | **Audit Log** only, as "was not sent to the member" |
+| The member's address is blocked after a bounce or a complaint | The address is listed under **Active suppressions** on **Email Deliverability**. The **Audit Log** says it was not sent, unless the block came between the first try and the next |
+| The booking's **No emails** switch is on | The withheld emails listed on the booking. With the switch on you are not asked whether to email the member, so what is listed for your own change is **Booking Modified**, which names the amount; a payment request is listed only for a guest's approval that was declined or ran out |
 
 ### Read the results table
 

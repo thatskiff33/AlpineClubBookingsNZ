@@ -4748,7 +4748,7 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   (`unallocatedAppliedCents`), never one edit's increase. Nothing
   due: no ask, no invoice. "Booking Modified" names it as the amount now due
   (`internetBankingAskNote`), with the reference; unsent,
-  `sendSilentEditPaymentRequest` asks instead, while still due
+  `sendSilentEditPaymentRequest` asks instead, at once
   (`INV-LOCKOUT-073`). A linked edit keeps "additional" (`INV-PAY-170`).
   Nothing is minted.
 - **The bill.** The edit queues the primary invoice unemailed

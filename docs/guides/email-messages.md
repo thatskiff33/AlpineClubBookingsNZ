@@ -243,8 +243,8 @@ exceptions listed in
 [Save a change without emailing the member](bookings.md#save-a-change-without-emailing-the-member).
 `{{additionalAmount}}` is what is due now, after the credit, and
 `{{paymentNote}}` how to pay it, with the bank reference. It says nothing
-else about the change. It goes through the email retry job, so it usually
-arrives 15 to 45 minutes after the change, and it is checked before it goes: if
+else about the change. It goes as soon as the change is saved. If that send
+fails it is tried again, usually 15 to 45 minutes later, and checked first: if
 the booking has since been paid or cancelled, or a later change altered what is
 owing, it is not sent and is listed with the reason on
 **Admin → Help & system → Email Deliverability**. The booking's **No emails**

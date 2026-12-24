@@ -641,9 +641,8 @@ Whether the member is emailed about an admin edit is a per-action choice:
 The member-facing change-notification email is an explicit per-action admin
 choice on **every** admin edit — not only overrides (#1696). Whenever an admin /
 Booking Officer saves a booking edit (dates, guests, or promo), a dialog asks
-whether to email the member ("Save and email member" / "Save without
-emailing"); the choice is recorded in the audit metadata (`notifyMember`) and an
-admin/API caller that omits the flag defaults to notifying. A member editing
+("Save and email member" / "Save without emailing"); the choice is recorded in the audit metadata (`notifyMember`) and an
+admin/API caller omitting the flag notifies. A member editing
 their own booking always sends the change email, and a non-admin actor can never
 suppress it — the modify / modify-dates routes 403 any `notifyMember` flag from
 a non-ADMIN caller. A recalculate override that moves money still respects the
@@ -661,14 +660,15 @@ never affected by the choice.
 
 **The Internet Banking payment instructions are outside this choice and ALWAYS
 sent**: the Xero invoice email (owner decision on #1705), a change's invoice
-number (`INV-PAY-170`) and what a change saved unemailed leaves owing
-(`INV-PAY-163`). Three further
+number (`INV-PAY-170`) and what a change saved unemailed leaves owing, sent
+at once (`INV-PAY-163`; none yet for an unpaid, uninvoiced booking with Xero
+off, ALP-1076). Three further
 cancellation emails are **deliberately always-notify** (owner decision
 2026-07-10, #1730): the joiner emails when a **group organiser cancels** the
 group, the member email on an **admin review-rejection** cancel, and the
-cancellation emails sent by **deletion-request cleanup**. All six are nonetheless withheld by the
-per-booking "No emails" switch (`INV-LOCKOUT-039`), which
-overrides every always-notify rule on this page.
+cancellation emails sent by **deletion-request cleanup**. The per-booking
+"No emails" switch (`INV-LOCKOUT-039`) withholds all six and overrides every
+always-notify rule here.
 
 ### INV-LOCKOUT-044
 
