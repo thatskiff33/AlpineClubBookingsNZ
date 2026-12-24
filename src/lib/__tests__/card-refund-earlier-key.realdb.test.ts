@@ -220,23 +220,24 @@ async function atSliceEvidence(during: () => Promise<void>): Promise<MockInstanc
 }
 
 /** A promise and the call that settles it. */
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => { open = resolve; });
+function gate<T = void>() {
+  let open!: (value: T) => void;
+  const opened = new Promise<T>((resolve) => { open = resolve; });
   return { open, opened };
 }
 
 /** A row held `FOR UPDATE` on the holder's connection until released. */
 async function holdRow(operationId: string) {
   const released = gate();
-  const held = Promise.withResolvers<number>();
+  const held = gate<number>();
   const done = holder.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "PaymentRecoveryOperation" WHERE "id" = ${operationId} FOR UPDATE`;
-    held.resolve(await backendPid(tx));
+    held.open(await backendPid(tx));
     await released.opened;
   }, { timeout: 30_000 });
-  done.catch(held.reject);
-  return { pid: await held.promise, release: async () => { released.open(); await done; } };
+  // A failure to take the row surfaces here, not as a wait with no end.
+  const pid = await Promise.race([held.opened, done.then(() => { throw new Error("the row was never held"); })]);
+  return { pid, release: async () => { released.open(); await done; } };
 }
 
 /**
