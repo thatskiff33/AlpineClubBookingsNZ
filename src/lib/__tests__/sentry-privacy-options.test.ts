@@ -345,7 +345,8 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
   });
 
   it("redacts what comes before a bracket", () => {
-    expect(redactTokensInText(`/verify-email?token=${TOKEN}&x=[1]`)).not.toContain(TOKEN);
+    expect(redactTokensInText(`/verify-email?token=${TOKEN}&x=[1]`)).toBe("/verify-email?token=[REDACTED]&x=[1]");
+    expect(redactTokensInText(`/verify-email?token=${TOKEN}`)).toBe("/verify-email?token=[REDACTED]");
     expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
   });
 });

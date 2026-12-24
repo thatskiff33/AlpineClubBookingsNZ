@@ -179,13 +179,15 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
 /**
  * `text` with every secret the log redactor knows blanked out. When the text
  * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
- * that part, so what comes before the bracket gets its own pass.
+ * that part, so what it left alone before the bracket gets its own pass.
  */
 export function redactTokensInText(text: string): string {
   const redacted = redactSensitiveText(text);
-  const bracket = redacted.search(/[[{]/);
-  return bracket > 0
-    ? redactSensitiveText(redacted.slice(0, bracket)) + redacted.slice(bracket)
+  const bracket = text.search(/[[{]/);
+  if (bracket < 1) return redacted;
+  const before = text.slice(0, bracket);
+  return redacted.startsWith(before)
+    ? redactSensitiveText(before) + redacted.slice(bracket)
     : redacted;
 }
 
