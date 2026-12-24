@@ -10392,9 +10392,11 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
    writes only over the marker it was decided on.
 
 The same transaction settles the "none needed" answers that no longer fit, which
-an older release leaves behind (`settleOutlivedNoneNeeded`): it cuts each to what
-its note still holds, or takes it back so the officer is asked again. Only one
-that reads the same both times is written, its link row last and `NOWAIT` too.
+an older release leaves behind (`readOutlivedNoneNeeded`,
+`src/lib/card-refund-void-cover.ts`; `settleOutlivedNoneNeeded`). One whose note
+holds nothing, and to which no money can come back, becomes a spare; any other is
+taken back so the officer is asked again. Only one that reads the same both times
+is written, its link row last and `NOWAIT` too.
 
 A busy link (55P03) rolls the payment back with nothing written, and the next
 night tries again. Each payment is read unlocked first, so only one with a note
@@ -10404,8 +10406,10 @@ to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
 and an officer's retry read the hold as they read coverage, with plain reads,
 coverage first. A void that commits between the two is counted as covered and
 also held: the door raises less than it could, and the next nightly check raises
-the rest. The note's run reads the cover again after the hold and fails for a
-retry if it moved (`sizeCardRefundNote`, `sizeCloseRefundNote`): an officer's
+the rest. The note's run reads the cover again after the hold, and if it moved
+raises nothing and puts its row back to `PENDING` for the next run, which is not
+a failure (`XeroRefundCreditNoteCoverMovedError`, thrown by `sizeCardRefundNote`
+and `sizeCloseRefundNote`): an officer's
 "I've already made one" adds cover and lifts the hold in one commit, and between
 the two reads it would otherwise be billed twice. An answer that commits after
 that last read leaves the run's amount right: it was sized without the held money.
@@ -10440,10 +10444,13 @@ may be recorded once only, on any payment. One transaction, in this order
 2. the `Payment` row (`lockPaymentForRefundedTotal`);
 3. under both, the gap and the hold again. The answer is refused (409) when the
    note is already answered, holds nothing, or holds another amount than the
-   officer was shown;
+   officer was shown. An answer about a card refund is refused too while an
+   earlier "none needed" on the payment, overtaken by an older release, must be
+   asked about again (`readOutlivedNoneNeeded`): the nightly run settles that;
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
-5. the trim of any "none needed" note to what it still holds, then the marker on
+5. the trim of any "none needed" note that shares the answered note's money (the
+   card refunds, or one close) to what it still holds, then the marker on
    the voided link (`writeBankRefundVoidMarker`), written only over the state it
    was decided on. **It is the once-only claim**: a second
    press or a second officer waits at step 1, then finds the marker at step 3
@@ -10455,8 +10462,9 @@ may be recorded once only, on any payment. One transaction, in this order
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
 again in a minute. An outbox row this transaction did not write itself, or one
 for another amount, rolls it back too: neither is the note the officer asked
-for. So does "none needed" at step 3 while a card refund on the payment that
-failed is still being put right and another note covers part of it, and so does
+for. At step 3, "none needed" about a card refund is refused while a card refund
+on the payment that failed is still being put right and another note covers part
+of what was refunded, and so is
 either other answer there when it would cap another unanswered note below what
 that note could hold: the amounts held can still change. Xero is
 read before the transaction and after it, never inside

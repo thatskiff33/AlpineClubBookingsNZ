@@ -49,15 +49,15 @@ let links: FakeLink[] = [];
 let raisedBy: Record<string, Record<string, unknown>> = {};
 let paymentRow: { id: string; bookingId: string; refundedAmountCents: number; xeroInvoiceId: string | null; source: string } | null = null;
 let owed: Array<{ idempotencyKey: string; allocationPlan: unknown }> = [];
-/** How many card refunds on the payment ever failed. */
-let failedRefunds = 0;
+/** The payment's refund rows, a failed one included. */
+let refundRows: Array<{ amountCents: number; status: string }> = [];
 /** Whether this answer's own transaction wrote the queued row, and what that row asks for. */
 let ownRow = true;
 let queuedPayload: Record<string, unknown> = {};
 
 const db = {
   payment: { findUnique: vi.fn(async () => paymentRow) },
-  paymentRefund: { count: vi.fn(async () => failedRefunds) },
+  paymentRefund: { findMany: vi.fn(async () => refundRows) },
   booking: { findUniqueOrThrow: vi.fn(async () => ({ memberId: "owner-1" })) },
   paymentRecoveryOperation: { findMany: vi.fn(async () => owed) },
   xeroObjectLink: {
@@ -142,6 +142,7 @@ vi.mock("@/lib/xero-card-refund-reversal-outbox", async (importOriginal) => ({
 vi.mock("@/lib/card-refund-paid-another-way-cash", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-refund-paid-another-way-cash")),
   readPaidAnotherWayCloseShare: mocks.closeShare,
+  readPaidAnotherWayCash: async () => ({ notedCents: 0, unnotedCents: 0, awaitingReceiptCents: 0 }),
 }));
 vi.mock("@/lib/xero-refund-credit-note-gap", () => ({
   readRefundCreditNoteGap: async ({ refundedAmountCents }: { refundedAmountCents: number }) =>
@@ -152,7 +153,8 @@ import { RETIRED_NOTE_NO_NEW_NOTE } from "@/lib/bank-refund-void-follow-up-copy"
 import { RETIRED_NOT_FOUND_IN_XERO_KEY } from "@/lib/xero-missing-refund-note";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { settleNoneNeededAfterFailure, settleOutlivedNoneNeeded } from "@/lib/card-refund-void-settle";
-import { readPaymentVoids } from "@/lib/card-refund-void-scan";
+import { readOutlivedNoneNeeded, readPaymentVoids } from "@/lib/card-refund-void-cover";
+import type { RefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { answerVoidedCardRefundNote, type CardRefundVoidAnswerInput } from "@/lib/card-refund-void-answer";
 
 /** A voided note of the payment's. */
@@ -198,7 +200,7 @@ beforeEach(() => {
   raisedBy = {};
   owed = [];
   ownRow = true;
-  failedRefunds = 0;
+  refundRows = [];
   refunded(5_000);
   mocks.pendingReversal.mockResolvedValue(0);
   mocks.closeShare.mockResolvedValue(null);
@@ -302,14 +304,28 @@ describe("what an answer leaves of the payment's other voided notes (#6010)", ()
     }
   });
 
-  it("an older none needed is cut to the $10 it still holds, and one holding nothing is marked done with", async () => {
-    refunded(6_000);
+  it("two notes for one $50 refund: none needed on the first moves $30 of the question to the other, and it keeps the $20 left", async () => {
     voided("n50", 5_000);
-    voided("kept", 4_000, { metadata: noneNeeded(4_000), updatedAt: new Date("2026-06-10T00:00:00.000Z") });
+    voided("n30", 3_000, { updatedAt: new Date("2026-06-10T00:00:00.000Z") });
     voided("empty", 2_000, { metadata: noneNeeded(2_000), updatedAt: new Date("2026-06-01T00:00:00.000Z") });
     await answer("n50", NONE);
-    expect(metadataOf("kept").bankRefundVoid).toMatchObject({ outcome: "none-needed", amountCents: 1_000 });
+    expect(metadataOf("n50").bankRefundVoid).toMatchObject({ outcome: "none-needed", amountCents: 2_000 });
+    expect(metadataOf("n30").bankRefundVoid).toBeUndefined();
+    // An older answer with nothing left to hold is marked done with.
     expect(metadataOf("empty").bankRefundVoid).toMatchObject({ outcome: "spare", amountCents: 0 });
+  });
+
+  it("MUTATION: an answer about a Paid another way close trims that close's notes only, never an answer about a card refund", async () => {
+    voided("card", 4_000, { metadata: noneNeeded(4_000) });
+    voided("close", 5_000);
+    voided("close-old", 5_000, { metadata: noneNeeded(5_000), updatedAt: new Date("2026-06-10T00:00:00.000Z") });
+    raisedBy = { "note-close": { paidAnotherWayTaskId: "task-1" }, "note-close-old": { paidAnotherWayTaskId: "task-1" } };
+    mocks.closeShare.mockResolvedValue({ amountCents: 5_000, coveredCents: 0, cardNoteCoversCents: 0, uncoveredCents: 5_000 });
+    // $10 of the card's $40 is left: a failure an older release recorded and did not settle.
+    refunded(1_000);
+    await answer("close", NONE);
+    expect(metadataOf("card").bankRefundVoid).toMatchObject({ outcome: "none-needed", amountCents: 4_000 });
+    expect(metadataOf("close-old").bankRefundVoid).toMatchObject({ outcome: "spare", amountCents: 0 });
   });
 });
 
@@ -347,21 +363,47 @@ describe("an answer about money that then moved (#6010)", () => {
     expect(mocks.calls).toEqual([]);
   });
 
-  it("the nightly settling: covered by a note an older release raised, the $50 answer is done with; were a refund ever failed, or one not yet in Xero, it is asked again", async () => {
-    for (const [failed, cashMayReturn, takenBack] of [[0, false, false], [1, false, true], [0, true, true]] as const) {
-      links = [];
-      failedRefunds = failed;
+  describe("the nightly settling of a $50 answer an older release's note, or its failure record, has overtaken", () => {
+    /** Settle as the nightly run does, over what the payment then holds; answers what the $50 note's link keeps. */
+    const settled = async (excluded: Partial<RefundCreditNoteGap> = {}) => {
+      const voids = (await readPaymentVoids(tx, "pay-1"))!;
+      await settleOutlivedNoneNeeded(tx, await readOutlivedNoneNeeded(tx, { ...voids, gap: { ...voids.gap, ...excluded } }));
+      const { bankRefundVoid, cardRefundVoidAskedAgain, cardRefundVoidShareCents } = metadataOf("n50");
+      return { answer: bankRefundVoid, askedAgain: cardRefundVoidAskedAgain, shareCents: cardRefundVoidShareCents };
+    };
+    const takenBack = (shareCents: number) => ({ answer: undefined, askedAgain: expect.objectContaining({ outcome: "none-needed", amountCents: 5_000 }), shareCents });
+
+    beforeEach(() => {
       voided("n50", 5_000, { metadata: noneNeeded(5_000) });
       refunded(5_000, 5_000);
-      const { notes } = (await readPaymentVoids(tx, "pay-1"))!;
-      await settleOutlivedNoneNeeded(tx, "pay-1", notes, cashMayReturn);
-      const { bankRefundVoid, cardRefundVoidAskedAgain, cardRefundVoidShareCents } = metadataOf("n50");
-      if (takenBack) expect({ bankRefundVoid, cardRefundVoidAskedAgain, cardRefundVoidShareCents }).toMatchObject({ bankRefundVoid: undefined, cardRefundVoidAskedAgain: { outcome: "none-needed", amountCents: 5_000 }, cardRefundVoidShareCents: 5_000 });
-      else expect(bankRefundVoid).toMatchObject({ outcome: "spare", amountCents: 0 });
-    }
-    mocks.calls.length = 0;
-    await settleOutlivedNoneNeeded(tx, "pay-1", [], true);
-    expect(mocks.calls).toEqual([]);
+      refundRows = [{ amountCents: 5_000, status: "succeeded" }];
+    });
+
+    it("covered in full, with no money that can come back: it is done with", async () => {
+      expect(await settled()).toEqual({ answer: expect.objectContaining({ outcome: "spare", amountCents: 0 }), askedAgain: undefined, shareCents: undefined });
+    });
+
+    it.each<[string, () => Partial<RefundCreditNoteGap> | void]>([
+      ["a card refund on the payment ever failed", () => void refundRows.push({ amountCents: 3_000, status: "failed" })],
+      ["a capture's receipt was retired", () => ({ lateCaptureExcludedCents: 2_000 })],
+      ["Xero has no receipt for a capture", () => ({ neverReceivedExcludedCents: 2_000 })],
+      ["the refunded total falls short of the refund rows", () => void refundRows.push({ amountCents: 2_000, status: "succeeded" })],
+    ])("MUTATION: covered, but %s: the officer is asked again, about the whole $50 at most", async (_name, given) => {
+      expect(await settled(given() ?? {})).toEqual(takenBack(5_000));
+    });
+
+    it("MUTATION: still holding $25 of it, perhaps a refund made since: the officer is asked about that $25, never held to it in silence", async () => {
+      refunded(7_500, 5_000);
+      expect(await settled()).toEqual(takenBack(2_500));
+    });
+
+    it("an answer that still fits, or one about what the bank paid, is left alone", async () => {
+      refunded(5_000);
+      expect(await settled()).toMatchObject({ askedAgain: undefined, answer: { outcome: "none-needed", amountCents: 5_000 } });
+      raisedBy = { "note-n50": { paidAnotherWayTaskId: "task-1" } };
+      expect(await settled()).toMatchObject({ askedAgain: undefined, answer: { outcome: "none-needed", amountCents: 5_000 } });
+      expect(mocks.calls).toEqual([]);
+    });
   });
 });
 
@@ -460,6 +502,34 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
       raisedBy = { "note-n50": { paidAnotherWayTaskId: "task-1" } };
       mocks.closeShare.mockResolvedValue({ amountCents: 5_000, coveredCents: 0, cardNoteCoversCents: 0, uncoveredCents: 5_000 });
       expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
+    });
+  });
+
+  describe("an earlier none needed about more than it holds now, which only an older release leaves", () => {
+    const OVERTAKEN =
+      'Nothing was recorded. An earlier "None is needed" answer on this payment was about more money than is waiting on it now, and tonight\'s credit check must settle that first. Answer again tomorrow.';
+    beforeEach(() => voided("n40", 4_000, { metadata: noneNeeded(4_000), updatedAt: new Date("2026-06-10T00:00:00.000Z") }));
+
+    it("MUTATION: 409 for every answer while it still holds $10, or the money can come back to it", async () => {
+      refunded(6_000);
+      asItStands();
+      for (const picked of [FRESH, MADE, NONE]) await refused(answer("n50", picked), 409, OVERTAKEN);
+      refunded(5_000);
+      refundRows = [{ amountCents: 5_000, status: "succeeded" }, { amountCents: 4_000, status: "failed" }];
+      for (const picked of [FRESH, MADE, NONE]) await refused(answer("n50", picked), 409, OVERTAKEN);
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+      expect(mocks.verify).not.toHaveBeenCalled();
+      // MUTATION: with none that can, it is done with and the answer is taken.
+      refundRows = [{ amountCents: 5_000, status: "succeeded" }];
+      expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
+      expect(metadataOf("n40").bankRefundVoid).toMatchObject({ outcome: "spare" });
+    });
+
+    it("the failure is put right first while its refund is still owed, which tonight's check cannot do", async () => {
+      refunded(6_000);
+      owed = [OWED_AGAIN];
+      asItStands();
+      await refused(answer("n50", FRESH), 409, STILL_OWED);
     });
   });
 

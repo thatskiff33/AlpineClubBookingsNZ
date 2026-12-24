@@ -194,11 +194,11 @@ describe("what a card note may be raised for when it runs (#6010)", () => {
     });
   });
 
-  it("MUTATION: raises nothing, and is retried, when the cover it was given has moved by the time the hold is read", async () => {
+  it("MUTATION: raises nothing, and waits for the next run, when the cover it was given has moved by the time the hold is read", async () => {
     mocks.eligibleCash.mockResolvedValue(cash(5_000));
     // "I've already made one" committed between the two: cover for the $50, and the hold let go.
     mocks.covered.mockImplementation(async () => (db.xeroObjectLink.findMany.mock.calls.length > 0 ? 5_000 : 0));
-    await expect(sizeCardRefundNote(payment, 0)).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized; the note will be retried");
+    await expect(sizeCardRefundNote(payment, 0)).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized; the note waits for the next run");
   });
 
   it("a Paid another way close: its uncovered share less its own voided note's hold, and nothing where its record is not on the payment", async () => {
@@ -211,7 +211,7 @@ describe("what a card note may be raised for when it runs (#6010)", () => {
       unheldCents: 2_000, heldMessage: expect.stringContaining(ASKED), heldBy: "officer", closeCoveredCents: 1_000,
       evidenceLog: { paidAnotherWayTaskId: "task-1", closeAmountCents: 8_000, closeCoveredCents: 1_000 },
     });
-    // MUTATION: a note recorded while it was sized, or the record gone, has the run raise nothing and be retried.
+    // MUTATION: a note recorded while it was sized, or the record gone, has the run raise nothing and wait for the next.
     for (const after of [share(6_000, 2_000), null]) {
       mocks.closeShare.mockReset().mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValue(after);
       await expect(sizeCloseRefundNote("pay-1", "task-1")).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized");

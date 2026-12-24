@@ -239,6 +239,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   async function closeWithVoidedNote(cents: number) {
     const { cardRefundPaidAnotherWayOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
     await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents } } });
+    await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { increment: cents } } });
     await prisma.manualRefundTask.create({
       data: {
         id: taskId, bookingId, paymentId, amountCents: cents, raisedAmountCents: cents, status: "COMPLETED",

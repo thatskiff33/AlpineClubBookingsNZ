@@ -525,7 +525,7 @@ let f: CardRefundVoidRaceFixture;
         await f.cardRefund(cents);
       };
 
-      it.each(CREDIT)("MUTATION: with %s, an older release raises the $40 all the same: the nightly run settles the answer, and the next $25 refund gets its note", async (_, creditCents) => {
+      it.each(CREDIT)("with %s, an older release raises the note all the same: the nightly run settles the answer, and the next refund gets its own", async (_, creditCents) => {
         await fortyAnswered(creditCents);
         await f.note({ id: `${P}-older`, cents: 4_000 });
         expect(await markSpares()).toBe(1);
@@ -567,13 +567,76 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 0 });
       });
 
-      it("MUTATION: only part of the $40 raised by an older release: the answer keeps the rest, and the next refund is raised whole", async () => {
+      it("MUTATION: a $25 refund lands before the nightly run: the old answer holds it back only until then, and an officer is asked about it, told why", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, noneNeededCents: 2_500, awaitingOfficerCents: 0, cardNoteRaisableCents: 0 });
+        expect(await f.asked()).toEqual([]);
+
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        // It holds that $25 at most: the refund after it is raised.
+        await f.cardRefund(3_000);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 3_000 });
+        await f.answer(`${P}-n40`, { answer: "fresh-note" });
+        await f.enqueue(3_000);
+        await f.runQueuedNotes();
+        expect(f.made().reduce((sum, { cents }) => sum + cents, 0)).toBe(5_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+      });
+
+      it("MUTATION: only part of the $40 raised by an older release: the officer is asked about the $25 left, and the next refund is raised whole", async () => {
         await fortyAnswered(2_000);
         await f.note({ id: `${P}-older`, cents: 1_500 });
         expect(await markSpares()).toBe(1);
-        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, noneNeededCents: 2_500, cardNoteRaisableCents: 0 });
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
         await f.cardRefund(2_500);
-        expect(await f.gap()).toMatchObject({ noneNeededCents: 2_500, cardNoteRaisableCents: 2_500 });
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 2_500 });
+      });
+
+      it("MUTATION: the refunded total $10 short of the refund rows: the answer is taken back, for the money comes back when that is put right", async () => {
+        await fortyAnswered(0);
+        await f.cardRefund(1_000);
+        await f.setRefundedTotal(4_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+        expect(await markSpares()).toBe(1);
+        await f.setRefundedTotal(5_000);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+      });
+
+      describe("an answer about another note, before the nightly run", () => {
+        it.each([["with a new note", { answer: "fresh-note" as const }], ["with none needed", { answer: "none-needed" as const, reason: "Also corrected" }]])("MUTATION: about another card refund, %s: refused until that run, which asks about the overtaken one", async (_, picked) => {
+          await fortyAnswered(0);
+          await f.cardRefund(3_000);
+          await f.note({ id: `${P}-n30`, cents: 3_000, state: "voided" });
+          // The dashboard refund of $40 fails: the total falls, and no refund is owed again.
+          await olderReleaseRecordsFailure(1);
+          const before = await f.linkOf(`${P}-n40`);
+          await expect(f.answer(`${P}-n30`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("tonight's credit check must settle that first") });
+          expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+          expect(await f.noteRows()).toEqual([]);
+
+          expect(await markSpares()).toBe(1);
+          // The $40 goes back again: an officer is asked about each, and nothing is raised for either by itself.
+          await f.cardRefund(4_000);
+          expect(await f.gap()).toMatchObject({ uncoveredCents: 7_000, awaitingOfficerCents: 7_000, cardNoteRaisableCents: 0 });
+          expect(await f.asked()).toEqual(expect.arrayContaining([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } }), expect.objectContaining({ heldCents: 3_000, noneNeededBefore: null })]));
+          await f.answer(`${P}-n30`, picked);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000 })]);
+        });
+
+        it("MUTATION: about a \"Paid another way\" close: taken, and the card refund's answer is left for that run", async () => {
+          await fortyAnswered(0);
+          await f.closeWithVoidedNote(5_000);
+          await olderReleaseRecordsFailure(1);
+          await f.answer(`${P}-close`, { answer: "fresh-note" });
+          expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+          expect(await markSpares()).toBe(1);
+          await f.cardRefund(4_000);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+        });
       });
 
       it("MUTATION: an answer nothing has outlived is left as it is", async () => {

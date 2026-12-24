@@ -218,6 +218,8 @@ let f: CardRefundVoidRaceFixture;
           spy.mockRestore();
         }
       };
+      /** Back in the queue with its reason, not failed: the next run sizes it afresh. */
+      const WAITS = { status: "PENDING", lastErrorMessage: expect.stringContaining("changed while its credit note was sized") };
       const madeByHand = (noteId: string) => () => f.answer(noteId, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 5_000) }, { heldCents: 5_000 });
 
       it("MUTATION: \"I've already made one\" for the $50 the run is about: the app makes no second $50 note, now or later", async () => {
@@ -229,8 +231,11 @@ let f: CardRefundVoidRaceFixture;
         await runWith("readUnheldCardRefundGap", madeByHand(`${P}-n50`));
         expect(madeCents()).toEqual([]);
         expect(await f.noteRows()).toHaveLength(1);
-        expect((await f.noteRows()).at(-1)).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining("changed while its credit note was sized") });
+        expect((await f.noteRows()).at(-1)).toMatchObject(WAITS);
         expect(await f.gap()).toMatchObject({ uncoveredCents: 0, awaitingOfficerCents: 0, cardNoteRaisableCents: 0 });
+        await f.runQueuedNotes();
+        expect((await f.noteRows()).at(-1)!.status).toBe("SUCCEEDED");
+        expect(madeCents()).toEqual([]);
         expect((await f.enqueue(5_000)).queueOperationId).toBeNull();
       });
 
@@ -241,7 +246,7 @@ let f: CardRefundVoidRaceFixture;
         await runWith("readUnheldCloseGap", madeByHand(`${P}-close`));
         expect(madeCents()).toEqual([]);
         expect(await f.noteRows()).toHaveLength(2);
-        expect((await f.noteRows()).at(-1)).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining("changed while its credit note was sized") });
+        expect((await f.noteRows()).at(-1)).toMatchObject(WAITS);
         expect(await f.gap()).toMatchObject({ uncoveredCents: 0, paidAnotherWayUncoveredCents: 0 });
       });
 

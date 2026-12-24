@@ -41,8 +41,8 @@ import {
 import { BankRefundVoidAnswerRefusal, voidedNoteSentence, writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";
+import { readOutlivedNoneNeeded, readPaymentVoids } from "@/lib/card-refund-void-cover";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
-import { readPaymentVoids } from "@/lib/card-refund-void-scan";
 import { freezeCutsOtherShares, freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -86,6 +86,7 @@ const NOTE_ON_ITS_WAY_MESSAGE =
 const NO_INVOICE_YET_MESSAGE =
   "The payment this refund was made from has not reached Xero yet, so your credit note cannot be checked against its invoice. Nothing was recorded. Wait until it has been sent, then answer again.";
 const REFUND_STILL_OWED_MESSAGE = `Nothing was recorded. A card refund on this payment failed, so the amount waiting on this credit note can still change. If that refund is listed on this page under "${DEAD_CARD_REFUNDS_TITLE}", settle it there. If it is already closed, its reversal invoice has not reached Xero yet: check the Xero operations list. Then answer again.`;
+const EARLIER_ANSWER_OVERTAKEN_MESSAGE = 'Nothing was recorded. An earlier "None is needed" answer on this payment was about more money than is waiting on it now, and tonight\'s credit check must settle that first. Answer again tomorrow.';
 
 /** The payment the note is on, read before any lock. */
 async function readVoidedNotePaymentId(linkId: string): Promise<string> {
@@ -108,9 +109,12 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
   // A close's note is about what the bank paid, which no card refund's failure changes.
   const leavesMoneyUnasked = note.paidAnotherWayTaskId === null && voids.gap.coveredCents > 0 && (input.answer === "none-needed" || freezeCutsOtherShares(voids.notes, note));
-  if (leavesMoneyUnasked && (await failedRefundStillOwed(db, paymentId))) {
+  // Any answer about a card refund trims the card refunds' "none needed" notes, and one overtaken by an older release may need asking about instead.
+  const earlierOvertaken = note.paidAnotherWayTaskId === null && (await readOutlivedNoneNeeded(db, voids)).some(({ askAgain }) => askAgain);
+  if ((leavesMoneyUnasked || earlierOvertaken) && (await failedRefundStillOwed(db, paymentId))) {
     throw new BankRefundVoidAnswerRefusal(REFUND_STILL_OWED_MESSAGE, 409);
   }
+  if (earlierOvertaken) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
   return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
 }
 
@@ -230,8 +234,8 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     await lockPaymentForRefundedTotal(tx, paymentId);
     const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
     await lockVoidedNoteLinks(tx, notes);
-    // An older "none needed" that other cover has since left holding less would take back what this answer frees.
-    await trimNoneNeededVoids(tx, paymentId);
+    // An older "none needed" that other cover has since left holding nothing would take back what this answer frees.
+    await trimNoneNeededVoids(tx, paymentId, note);
     const amountCents = note.awaitingOfficerCents;
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: input.answer,
@@ -245,7 +249,7 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     if (input.answer !== "none-needed") await freezeOtherVoidShares(tx, notes, note);
     const queuedOperationId = input.answer === "fresh-note" ? await queueNewNote(tx, paymentId, note, input.actingMemberId) : null;
     if (made) await recordHandMadeNote(tx, paymentId, note, made);
-    await trimNoneNeededVoids(tx, paymentId);
+    await trimNoneNeededVoids(tx, paymentId, note);
     const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
     await createAuditLog(
       {

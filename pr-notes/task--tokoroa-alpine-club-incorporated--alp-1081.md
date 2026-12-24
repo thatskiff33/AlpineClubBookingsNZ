@@ -24,10 +24,11 @@ None
   The answer is refused (409) when the note is already answered, holds nothing, or holds another amount than the
   officer was shown. While a failed card refund on the payment is still being put right and another note covers part
   of what is refunded, "none needed" about a card refund is refused too, and so is either other answer when it would cap another
-  unanswered note below what that note could hold.
+  unanswered note below what that note could hold. Every answer about a card refund is refused while an earlier "none
+  needed", left whole by an older release, waits for the nightly run to take it back.
   A note's own run takes no lock while it is sized (`card-refund-note-size.ts`), so it reads the cover, then what the
   voided notes hold back, then the cover again. An answer that commits in between adds cover and lets the held refund
-  go; the run sees the cover move, raises nothing and is retried.
+  go; the run sees the cover move, raises nothing and goes back to `PENDING` for the next run, with no failure recorded.
 - Status-guarded claim and proof that a lost claim runs no side effect: The marker on the voided link (`writeBankRefundVoidMarker`) is the once-only claim, written only over the state it was decided on and before the new note is queued, the hand-made note is linked or the audit row is written; all of them commit together or not at all.
   A second press or officer waits at `lock(1)`, finds the marker and gets a 409 with nothing queued. A busy link
   (55P03) rolls the answer back. An outbox row this transaction did not write itself (`xmin`), or one for another

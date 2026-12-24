@@ -28,7 +28,7 @@ import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptu
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { paymentIdsWithVoidedNote, type CardRefundVoidHolder } from "@/lib/card-refund-void-hold";
-import { readPaymentVoids } from "@/lib/card-refund-void-scan";
+import { readPaymentVoids } from "@/lib/card-refund-void-cover";
 
 /**
  * #1350 / #3639 / #3635: the Xero correction that follows a refund of a late

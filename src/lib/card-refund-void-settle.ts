@@ -20,7 +20,7 @@
  *   the other refund or have a note raised for money they said needs none.
  * - `settleOutlivedNoneNeeded`: an older release, back after a rollback or still
  *   running during a deploy, raises a note for money answered "none needed", or
- *   records a failure, and does neither of the above. The nightly run does it.
+ *   records a failure, and does neither of the above. The nightly run settles it.
  *
  * All run under the caller's Payment row and take link rows last, `NOWAIT`: a
  * busy one throws, and the caller's whole transaction rolls back. All write
@@ -29,10 +29,9 @@
  */
 import { Prisma } from "@prisma/client";
 
-import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, heldCentsOrNull, readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { readPaymentVoids, type OutlivedNoneNeeded } from "@/lib/card-refund-void-cover";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
-import { readPaymentVoids } from "@/lib/card-refund-void-scan";
-import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 /** Take these voided notes' link rows, in id order; a busy one throws (`isPostgresLockNotAvailable`). */
@@ -80,7 +79,7 @@ async function readVoidsWithNoneNeeded(tx: Prisma.TransactionClient, paymentId: 
 }
 
 async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly CardRefundVoidedNote[]): Promise<void> {
-  const toTrim = noneNeeded.filter(({ link, noneNeededCents }) => readBankRefundVoidMarker(link.metadata)?.amountCents !== noneNeededCents);
+  const toTrim = noneNeeded.filter(({ capCents, noneNeededCents }) => capCents !== noneNeededCents);
   await lockVoidedNoteLinks(tx, toTrim);
   for (const { link, noneNeededCents } of toTrim) {
     const trimmed = JSON.stringify({ amountCents: noneNeededCents, ...(noneNeededCents === 0 ? { outcome: "spare" } : {}) });
@@ -92,12 +91,16 @@ async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly Car
 }
 
 /**
- * Before an answer and after it: cap each "none needed" note on the payment at what it still
- * holds back, and make one that holds nothing a spare, so neither ever holds
- * back a later refund.
+ * Before an answer and after it: cap each "none needed" note of the answered
+ * note's own pool (the card refunds, or one close) at what it still holds back,
+ * and make one that holds nothing a spare, so neither ever holds back a later
+ * refund. An answer says nothing about another pool's money, so it leaves that
+ * alone; and before an answer about a card refund, one the officer must be asked
+ * about again has refused it (`readOutlivedNoneNeeded`).
  */
-export async function trimNoneNeededVoids(tx: Prisma.TransactionClient, paymentId: string): Promise<void> {
-  await trimToHeld(tx, (await readVoidsWithNoneNeeded(tx, paymentId))?.noneNeeded ?? []);
+export async function trimNoneNeededVoids(tx: Prisma.TransactionClient, paymentId: string, answered: CardRefundVoidedNote): Promise<void> {
+  const noneNeeded = (await readVoidsWithNoneNeeded(tx, paymentId))?.noneNeeded ?? [];
+  await trimToHeld(tx, noneNeeded.filter((note) => note.paidAnotherWayTaskId === answered.paidAnotherWayTaskId));
 }
 
 /**
@@ -116,15 +119,14 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   if (!voids || noneNeeded.length === 0) return;
   const answeredCents = noneNeeded.reduce((sum, { link }) => sum + (readBankRefundVoidMarker(link.metadata)?.amountCents ?? 0), 0);
   if (voids.gap.coveredCents === 0 && voids.gap.cardGapCents + failedCents <= answeredCents) return trimToHeld(tx, noneNeeded);
-  await takeAnswersBack(tx, noneNeeded);
+  await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
 }
 
-/** Take these notes' "none needed" back, so the officer is asked again and told what was said. */
-async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: readonly CardRefundVoidedNote[]): Promise<void> {
-  await lockVoidedNoteLinks(tx, noneNeeded);
-  for (const { link } of noneNeeded) {
+/** Take these notes' "none needed" back, so the officer is asked again, about `shareCents` at most, and told what was said. */
+async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: ReadonlyArray<Pick<OutlivedNoneNeeded, "note" | "shareCents">>): Promise<void> {
+  await lockVoidedNoteLinks(tx, noneNeeded.map(({ note }) => note));
+  for (const { note: { link }, shareCents } of noneNeeded) {
     const marker = readBankRefundVoidMarker(link.metadata);
-    const shareCents = heldCentsOrNull(marker?.amountCents);
     const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: marker, ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
     await tx.$executeRaw`
       UPDATE "XeroObjectLink"
@@ -134,17 +136,11 @@ async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: readonl
 }
 
 /**
- * The nightly run's settling of `outlived`: the card refunds' "none needed"
- * notes whose answer was about more than they now hold (`readTidyWork`,
- * `card-refund-void-scan.ts`). Where only another note's cover can explain that,
- * the answer is trimmed to what is left. Where a card refund on the payment has
- * ever failed, or (`cashMayReturn`) one is left out only for want of a receipt
- * in Xero, the money may come back, or the cover may be another refund's.
- * Trimmed there, a note would be raised for money the officer said needs none,
- * so the answer is taken back and they are asked: the safer error.
+ * The nightly run's settling of the "none needed" answers `readOutlivedNoneNeeded`
+ * found overtaken: one that holds nothing, and to which nothing can come back,
+ * becomes a spare; any other is taken back and the officer asked again.
  */
-export async function settleOutlivedNoneNeeded(tx: Prisma.TransactionClient, paymentId: string, outlived: readonly CardRefundVoidedNote[], cashMayReturn: boolean): Promise<void> {
-  if (outlived.length === 0) return;
-  if (cashMayReturn || (await tx.paymentRefund.count({ where: { paymentId, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } } })) > 0) return takeAnswersBack(tx, outlived);
-  await trimToHeld(tx, outlived);
+export async function settleOutlivedNoneNeeded(tx: Prisma.TransactionClient, outlived: readonly OutlivedNoneNeeded[]): Promise<void> {
+  await takeAnswersBack(tx, outlived.filter(({ askAgain }) => askAgain));
+  await trimToHeld(tx, outlived.filter(({ askAgain }) => !askAgain).map(({ note }) => note));
 }
