@@ -1934,9 +1934,10 @@ excused and there is no list of exceptions (the last one went with #5347). It
 follows local bindings, not calls across files. A screen that words a refusal
 for a write whose outcome can be unknown says so (a dropped connection, a
 server fault that may follow a commit, a success reply that cannot be read)
-rather than "Failed": `writeOutcomeSentence` and
-`contendedWriteRefusalSentence` in `src/hooks/refused-write.ts` hold the rule,
-and a screen adds only its own sentences beside it. Any other
+rather than "Failed", and never "saved": `writeOutcomeSentence` and
+`contendedWriteRefusalSentence` in `src/hooks/refused-write.ts` hold the rule.
+Its `sendWrite` sends a write and applies the whole rule, a `useSectionEditState`
+card's save included, and a screen adds only its own words. Any other
 sentence the officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
