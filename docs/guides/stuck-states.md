@@ -579,12 +579,12 @@ A **retired** note's row says not to raise another credit note for it: ask a
 maintainer (#5678), as for a bank refund's. A refund the club paid back another
 way on a card payment is listed too when its own note was voided.
 
-Somebody is told in two places: this list, with its **Card refund credit notes
-voided or retired in Xero** signal in the Operator Queue, and the nightly
-credit check's alert, which gives the number waiting and the payment ids, never
-a name. That is the only notice, so sweep this page if the alert is quiet. A
-refund on a booking that has no Xero invoice of its own (a late card charge the
-club kept) shows only in these two places, not on the booking page.
+Somebody is told in two places: this list, with its signal of the same name in
+the Operator Queue, and the nightly credit check's alert, which gives the number
+waiting and the payment ids, never a name. That is the only notice, so sweep
+this page if the alert is quiet. A refund on a booking that has no Xero invoice
+of its own (a late card charge the club kept) shows only in these two places,
+not on the booking page.
 
 There is nothing to switch on. `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for
 bank transfer refunds only.
