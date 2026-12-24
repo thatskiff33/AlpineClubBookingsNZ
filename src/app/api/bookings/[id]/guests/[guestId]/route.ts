@@ -334,18 +334,14 @@ export async function DELETE(
     // #3369: the owner as the transaction already resolved them — a school's
     // booking has no member row to re-read, and these are the person-shaped
     // projection the invented school member used to supply.
-    const member = {
-      email: result.memberEmail,
-      firstName: result.memberFirstName,
-    };
     if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
       const additionalTerms = additionalAskEmailTerms({ ...result, paymentSource: result.booking.payment?.source ?? null }, additionalMint);
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
-        email: member.email,
-        firstName: member.firstName,
+        email: result.memberEmail,
+        firstName: result.memberFirstName,
         modificationType: "GUEST_REMOVE",
         addedGuests: [], // #4030: adds nobody
         oldCheckIn: result.booking.checkIn,

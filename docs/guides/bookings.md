@@ -286,6 +286,28 @@ review instead. Those reviews have all been settled or closed and the review
 screens were retired; see
 [Payments & Refunds](payments.md#decide-a-booking-change-the-system-would-not-price).
 
+### Save a change without emailing the member
+
+When you save a change to a member's booking you choose **Save and email member**
+or **Save without emailing**. Saving without emailing means the member is not
+told about the change.
+
+There is one exception. If the change leaves money owing by Internet Banking,
+the member is still sent a payment request for it: the amount now due after
+their account credit, and how to pay it, and nothing else about the change. The
+dialog says so before you choose, and the [Audit Log](audit-log.md) shows both
+that you chose not to email the member and that the request was sent.
+
+- They get one request. If the member already has an invoice for the booking, a
+  message with the new invoice's number goes instead.
+- The request goes out about 15 minutes after you save. If the booking has been
+  paid, cancelled or changed again by then, it is not sent, and it is listed
+  with the reason on **Admin → Help & system → Email Deliverability**.
+- While the booking's **No emails** switch is on nothing is sent. The request is
+  listed among the withheld emails on the booking, so you can pass it on.
+- The same request goes when a guest's approval request is declined or runs out
+  and that leaves the booking owing by Internet Banking.
+
 ### Read the results table
 
 1. The toolbar shows the count, "M bookings found"; when there is more than one

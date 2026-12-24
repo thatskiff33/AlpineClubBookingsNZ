@@ -2438,16 +2438,11 @@ async function dispatchBatchPostTransactionSideEffects({
   // booking has no member row to re-read, and these three fields are the
   // person-shaped projection the invented school member used to supply, so the
   // school receives the same message at the same address.
-  const member = {
-    email: result.memberEmail,
-    firstName: result.memberFirstName,
-  };
-
   sendBookingModifiedEmail({
     bookingId: result.booking.id,
     recipientMemberId: result.memberId,
-    email: member.email,
-    firstName: member.firstName,
+    email: result.memberEmail,
+    firstName: result.memberFirstName,
     modificationType: "BATCH_MODIFY",
     oldCheckIn: result.oldCheckIn,
     oldCheckOut: result.oldCheckOut,

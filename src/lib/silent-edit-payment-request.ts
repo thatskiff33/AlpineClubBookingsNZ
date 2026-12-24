@@ -73,12 +73,12 @@ function silentEditPaymentRequestLogId(bookingModificationId: string, amountCent
   );
 }
 
-/** The edit and amount a row asks for, read back from its id: exact by round trip, or null. */
-function silentEditPaymentRequestOf(id: string): { bookingModificationId: string; amountCents: number } | null {
+/** The amount a row asks for, read back from its id: exact by round trip, or null. */
+function silentEditPaymentRequestCents(id: string): number | null {
   const [bookingModificationId = "", cents = ""] = id.slice(durableEmailLogId(BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, "").length).split(":");
   const amountCents = Number(cents);
   if (!bookingModificationId || !Number.isInteger(amountCents)) return null;
-  return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? { bookingModificationId, amountCents } : null;
+  return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? amountCents : null;
 }
 
 /** Why a request will not go, for the audit row; null when its row is the email retry job's to send. */
@@ -176,9 +176,9 @@ const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
  */
 export async function silentEditPaymentRequestStillWanted(row: { id: string; bookingId: string | null; createdAt: Date }): Promise<true | string> {
   if (!row.bookingId) return "the email names no booking";
-  const asked = silentEditPaymentRequestOf(row.id);
-  if (!asked) return "the email names no booking change";
-  const [booking, modifications] = await Promise.all([
+  const askedCents = silentEditPaymentRequestCents(row.id);
+  if (askedCents === null) return "the email names no booking change";
+  const [booking, laterModifications] = await Promise.all([
     prisma.booking.findUnique({
       where: { id: row.bookingId },
       select: {
@@ -192,8 +192,8 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
       },
     }),
     prisma.bookingModification.findMany({
-      where: { bookingId: row.bookingId },
-      select: { id: true, createdAt: true, priceDiffCents: true, changeFeeCents: true },
+      where: { bookingId: row.bookingId, createdAt: { gt: row.createdAt } },
+      select: { priceDiffCents: true, changeFeeCents: true },
     }),
   ]);
   if (!booking || booking.deletedAt) return "the booking no longer exists";
@@ -201,11 +201,12 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
   const { payment } = booking;
   if (!payment) return "the booking has no payment";
   if (hasCapturedPayment(payment) || bookingHasExternalSettlement(booking)) return "money has since been recorded for the booking";
-  const edit = modifications.find(({ id }) => id === asked.bookingModificationId);
-  if (!edit) return "the booking change no longer exists";
   // Two edits can leave the same amount due (up, down, up again): the later
   // increase asked for it in its own message, so this one would be a second.
-  if (modifications.some((later) => later.createdAt > edit.createdAt && later.priceDiffCents + later.changeFeeCents > 0)) {
+  // "Later" is measured from this row, written once its edit had committed: a
+  // modification is stamped when its transaction OPENS, so of two edits waiting
+  // on one booking the last to commit can carry the earlier stamp.
+  if (laterModifications.some((later) => later.priceDiffCents + later.changeFeeCents > 0)) {
     return "a later booking change has asked for what is due";
   }
   const dueCents = primaryInvoiceDueCents({
@@ -215,9 +216,9 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
       ? await deriveBookingAppliedCreditCents(row.bookingId)
       : await unallocatedAppliedCents(row.bookingId),
   });
-  if (dueCents !== asked.amountCents) {
+  if (dueCents !== askedCents) {
     const format = await getClubFormat();
-    return `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(asked.amountCents, format)} asked for`;
+    return `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(askedCents, format)} asked for`;
   }
   const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId });
   if (evidence.kind === "paid") return "money has arrived on the booking's invoice";

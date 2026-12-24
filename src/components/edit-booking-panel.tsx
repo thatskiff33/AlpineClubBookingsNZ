@@ -17,8 +17,7 @@ import {
   predictMemberGuestConsent,
 } from "@/components/book/member-guest-preview";
 import type { MemberGuestCandidate } from "@/lib/member-guest-find";
-import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice";
-import { SilentEditPaymentNotice } from "@/components/silent-edit-payment-notice";
+import { BookingNoEmailsNotice, SilentEditPaymentNotice } from "@/components/booking-no-emails-notice";
 import { HostingCoverageOverridePrompt } from "@/components/hosting-coverage-override-prompt";
 import {
   RequestOfficerApprovalCard,

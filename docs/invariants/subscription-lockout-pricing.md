@@ -660,12 +660,13 @@ audit, booking events, waitlist processing, and the admin-facing alerts are
 never affected by the choice.
 
 **The Internet Banking payment instructions are outside this choice and ALWAYS
-sent**: the Xero invoice email (owner decision on #1705) and a change's invoice
-number (`INV-PAY-170`). Three further
+sent**: the Xero invoice email (owner decision on #1705), a change's invoice
+number (`INV-PAY-170`) and what a change saved unemailed leaves owing
+(`INV-PAY-163`). Three further
 cancellation emails are **deliberately always-notify** (owner decision
 2026-07-10, #1730): the joiner emails when a **group organiser cancels** the
 group, the member email on an **admin review-rejection** cancel, and the
-cancellation emails sent by **deletion-request cleanup**. All five are nonetheless withheld by the
+cancellation emails sent by **deletion-request cleanup**. All six are nonetheless withheld by the
 per-booking "No emails" switch (`INV-LOCKOUT-039`), which
 overrides every always-notify rule on this page.
 

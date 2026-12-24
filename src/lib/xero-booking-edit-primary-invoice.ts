@@ -23,15 +23,15 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * That increase's invoice is created UNEMAILED (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`).
  * Xero emails an Internet Banking invoice inside the create, before the
  * allocation operation has run, so its email would show the booking's whole
- * worth as due. The booking-changed email has already asked for what is due
- * after the credit, and is the only ask. A known gap, not the intended rule: when
- * the officer saves the edit without notifying the member, neither email goes,
- * so the member may be sent no payment request. `INV-LOCKOUT-073` (#1705) says
- * Internet Banking payment instructions are always sent. #5603 extends the gap to
- * a create already running at the edit, which it marks too, and to one another
- * caller queues around it (`markCreateAnEditOvertook`). It is not absolute:
- * if that run had built the invoice before the edit and it succeeds, the gap
- * invoice for the increase still sends its own notice. Sekreton ALP-1069.
+ * worth as due. The edit asks for what is due after the credit instead, and is
+ * the only ask: in the booking-changed email, or, when the member is not sent
+ * that, in the payment request `sendSilentEditPaymentRequest` sends
+ * (`INV-LOCKOUT-073`). Both open on the same value as `allocateAppliedCredit`
+ * (`primaryInvoiceBillsIncrease`), so neither this silence nor that ask happens
+ * alone. A create already running at the edit is marked too (#5603), as is one
+ * another caller queues around it (`markCreateAnEditOvertook`); if that run had
+ * built the invoice before the edit and it succeeds, the gap invoice for the
+ * increase sends its own notice as well.
  *
  * A create already waiting or running is reused, and takes the edit's
  * instruction; so does a failed one an officer may yet Retry (#5552, #5603,

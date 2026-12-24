@@ -116,9 +116,12 @@ describe("sendSilentEditPaymentRequest", () => {
 describe("silentEditPaymentRequestStillWanted", () => {
   const AT = new Date("2026-06-30T00:00:00.000Z");
   const row = (id = LOG_ID(5_000), bookingId: string | null = "b1") => ({ id, bookingId, createdAt: AT });
-  const change = (id: string, minutes: number, priceDiffCents: number, changeFeeCents = 0) => ({
-    id, createdAt: new Date(AT.getTime() + minutes * 60_000), priceDiffCents, changeFeeCents,
-  });
+  /** The booking's changes, minutes from when the row was written; the query's own date filter applies. */
+  const changes = (...all: [minutes: number, priceDiffCents: number, changeFeeCents?: number][]) =>
+    h.modificationFindMany.mockImplementation(async ({ where }: { where: { createdAt: { gt: Date } } }) =>
+      all
+        .filter(([minutes]) => AT.getTime() + minutes * 60_000 > where.createdAt.gt.getTime())
+        .map(([, priceDiffCents, changeFeeCents = 0]) => ({ priceDiffCents, changeFeeCents })));
 
   beforeEach(() => {
     h.bookingFindUnique.mockResolvedValue({
@@ -128,7 +131,7 @@ describe("silentEditPaymentRequestStillWanted", () => {
       importRow: null,
       payment: { id: "p1", status: "SUCCEEDED", amountCents: 0, changeFeeCents: 0, xeroInvoiceId: null, xeroInvoiceNumber: null, manuallyMarkedPaidAt: null },
     });
-    h.modificationFindMany.mockResolvedValue([change("mod-1", 0, 5_000)]);
+    changes([-1, 5_000]);
     h.unallocated.mockResolvedValue(10_000);
     h.evidence.mockResolvedValue({ kind: "unpaid" });
   });
@@ -140,7 +143,6 @@ describe("silentEditPaymentRequestStillWanted", () => {
   it.each([
     ["an id that names no booking change", "email:booking-change-payment-request:", "the email names no booking change"],
     ["an id that does not round-trip", `${LOG_ID(5_000)}.0`, "the email names no booking change"],
-    ["a booking change that is gone", LOG_ID(5_000, "mod-9"), "the booking change no longer exists"],
   ])("retires %s", async (_what, id, why) => {
     await expect(silentEditPaymentRequestStillWanted(row(id))).resolves.toBe(why);
   });
@@ -156,13 +158,20 @@ describe("silentEditPaymentRequestStillWanted", () => {
 
   // Up $50, down $50, up $50: both increases leave $50 due, and the member is asked once, by the last.
   it("MUTATION: retires a request a later increase has asked for again, though the amount due is the same", async () => {
-    h.modificationFindMany.mockResolvedValue([change("mod-1", 0, 5_000), change("mod-2", 1, -5_000), change("mod-3", 2, 5_000)]);
+    changes([-1, 5_000], [1, -5_000], [2, 5_000]);
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("a later booking change has asked for what is due");
-    await expect(silentEditPaymentRequestStillWanted(row(LOG_ID(5_000, "mod-3")))).resolves.toBe(true);
+    const last = { ...row(LOG_ID(5_000, "mod-3")), createdAt: new Date(AT.getTime() + 3 * 60_000) };
+    await expect(silentEditPaymentRequestStillWanted(last)).resolves.toBe(true);
+  });
+
+  // Two edits waiting on one booking: the last to commit is stamped when its transaction opened, before the other's.
+  it("MUTATION: does not take an edit that committed first, but was stamped after this one, for a later ask", async () => {
+    changes([-3, 5_000], [-2, 3_000]);
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(true);
   });
 
   it("a later change that raised nothing asked for nothing, so the request stands", async () => {
-    h.modificationFindMany.mockResolvedValue([change("mod-1", 0, 5_000), change("mod-2", 1, 0)]);
+    changes([-1, 5_000], [1, 0]);
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(true);
   });
 });

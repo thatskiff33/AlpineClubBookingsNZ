@@ -1295,16 +1295,12 @@ export async function POST(
     // receives the message it received before this stage, at the same address.
     // The relation was loaded in the same transaction, so this is no staler than
     // the read it replaces.
-    const member = {
-      email: result.memberEmail,
-      firstName: result.memberFirstName,
-    };
     if (notifyMember !== false) {
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
-        email: member.email,
-        firstName: member.firstName,
+        email: result.memberEmail,
+        firstName: result.memberFirstName,
         modificationType: "GUEST_ADD",
         oldCheckIn: result.booking.checkIn,
         oldCheckOut: result.booking.checkOut,

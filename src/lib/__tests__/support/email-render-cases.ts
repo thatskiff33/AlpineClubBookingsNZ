@@ -133,13 +133,12 @@ import {
   bookingConfirmedTemplate,
   bookingGuestsCancelledTemplate,
   bookingModifiedTemplate,
-  bookingChangeInvoiceTemplate,
-  bookingChangePaymentRequestTemplate,
   bookingPendingTemplate,
   setupIntentFailedTemplate,
   savedCardChargeFailedTemplate,
   splitGuestPortionCancelledTemplate,
 } from "@/lib/email-templates/booking";
+import { bookingChangeInvoiceTemplate, bookingChangePaymentRequestTemplate } from "@/lib/email-templates/booking-change-invoice";
 import {
   bookingPolicyExceptionApprovedTemplate,
   bookingPolicyExceptionRefusedTemplate,

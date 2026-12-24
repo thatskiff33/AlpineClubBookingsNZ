@@ -2,7 +2,7 @@ import { bookingOwnerEmailContext } from "@/lib/booking-email-contract";
 import { internetBankingAskNote } from "@/lib/booking-modified-email-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import { EMAIL_DEFAULT_LODGE_NAME } from "@/lib/email-message-settings";
-import { bookingChangeInvoiceTemplate, bookingChangePaymentRequestTemplate } from "@/lib/email-templates/booking";
+import { bookingChangeInvoiceTemplate, bookingChangePaymentRequestTemplate } from "@/lib/email-templates/booking-change-invoice";
 import { emailCalendarDay } from "@/lib/email-templates-club-time";
 import { renderEmailHtml } from "@/lib/email-theme";
 import { formatCents as formatMoneyCents } from "@/lib/utils";

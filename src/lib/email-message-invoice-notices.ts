@@ -11,6 +11,20 @@
 import { internetBankingAskNote } from "@/lib/booking-modified-email-copy";
 import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
 
+/** Default subject and body of the two member notices, for the audit defaults' base map. */
+export const BOOKING_CHANGE_INVOICE_NOTICE_DEFAULTS = {
+  // #5528 (`INV-PAY-170`): the supplementary invoice an Internet Banking change is billed on.
+  "booking-change-invoice": {
+    "defaultSubject": "Invoice for your booking change - {{CLUB_LODGE_NAME}}",
+    "defaultBody": "Invoice for Your Booking Change\n\nHi {{firstName}}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAmount to pay: {{additionalAmount}}\nInvoice number: {{xeroInvoiceNumber}}\nPayment reference: {{paymentReference}}\n\nPlease quote the payment reference above when you pay, so the club can match your payment to your booking.\n\nIf you have already paid this amount using the payment reference, you do not need to pay again.\n\nIf you need the club's bank details or think this invoice is wrong, contact the club at {{SUPPORT_EMAIL}}.\n\nView Booking: {{BASE_URL}}/bookings"
+  },
+  // `INV-LOCKOUT-073` (#1705): what a change the member was not emailed about left owing.
+  "booking-change-payment-request": {
+    "defaultSubject": "Payment needed for your booking change - {{CLUB_LODGE_NAME}}",
+    "defaultBody": "Payment Needed\n\nHi {{firstName}}, there is an amount to pay on your lodge booking.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nAmount to pay: {{additionalAmount}}\n\n{{paymentNote}}\n\nIf you need the club's bank details, contact the club at {{SUPPORT_EMAIL}}.\n\nView Booking: {{BASE_URL}}/bookings"
+  },
+} as const;
+
 /**
  * Tokens an edited body must keep: the invoice number IS the message; the
  * amount (and reference) are how it is paid. The payment request has no invoice

@@ -302,7 +302,9 @@ Retiring a replayable `FAILED` offer email once the offer is over
 bodies), and the retry cron claims a row the same way, from `FAILED` to
 `QUEUED`, so of the two only one can win and a lost retirement changes nothing.
 Three writers use it: the retry job itself, after its "still wanted?" check
-(`email/retry-still-wanted.ts`) finds the offer over, with no advisory key; a
+(`email/retry-still-wanted.ts`) finds the offer over, or a silent edit's payment
+request no longer owed as asked (its check reads the booking and, outside any
+transaction, Xero; it writes nothing), with no advisory key; a
 sweep that finds the offer moved on, with none; and `expireStaleOffers`, inside
 its lock(1) and lodge-key transaction and before it decides who was told: a
 database-only read and write by primary key, adding no key and no provider
