@@ -94,6 +94,8 @@ interface AssignmentFormProps {
   // Step 2
   eligibleMembers: EligibleMember[];
   loadingMembers: boolean;
+  /** Why the members staying could not be read, or null. Never shown as "nobody". */
+  membersLoadError: string | null;
   target: AssignmentTarget | null;
   onSelectEligible: (member: EligibleMember) => void;
   onSelectAnyMember: (member: PickedMember) => void;
@@ -138,6 +140,21 @@ interface AssignmentFormProps {
   onCustodianChange: (isCustodian: boolean) => void;
 }
 
+/** Why there is nobody to choose: the list could not be read (#5347), or nobody is staying. */
+function NoMembersToChoose({ loadError }: { loadError: string | null }) {
+  return loadError ? (
+    <div role="alert" className="space-y-1 text-sm text-danger-11">
+      <p>{loadError}</p>
+      <p>This does not mean nobody is staying.</p>
+    </div>
+  ) : (
+    <p className="text-sm text-warning">
+      No adult members have bookings during this date range. Use the &quot;Any
+      member&quot; tab to assign someone else.
+    </p>
+  );
+}
+
 export function AssignmentForm({
   hutLeaderLabel,
   lodgeId,
@@ -149,6 +166,7 @@ export function AssignmentForm({
   overlayLegend,
   eligibleMembers,
   loadingMembers,
+  membersLoadError,
   target,
   onSelectEligible,
   onSelectAnyMember,
@@ -296,11 +314,8 @@ export function AssignmentForm({
               {memberTab === "staying" ? (
                 loadingMembers ? (
                   <p className="text-sm text-muted-foreground">Loading eligible members...</p>
-                ) : eligibleMembers.length === 0 ? (
-                  <p className="text-sm text-warning">
-                    No adult members have bookings during this date range. Use the
-                    &quot;Any member&quot; tab to assign someone else.
-                  </p>
+                ) : membersLoadError || eligibleMembers.length === 0 ? (
+                  <NoMembersToChoose loadError={membersLoadError} />
                 ) : (
                   <div className="space-y-3">
                     {eligibleMembers.map((m) => {

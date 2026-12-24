@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { ArrivalTimeEditor } from "@/components/arrival-time-editor";
+import { MEMBER_BOOKING_CHANGE_FORBIDDEN } from "@/lib/member-refusal-copy";
 
 // #2621 — the editor used to LIE.
 //
@@ -36,6 +37,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
         bookingId="booking-1"
         initialTime={initialTime}
         canEdit
+        audience="member"
       />
     );
   }
@@ -67,7 +69,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
     expect(JSON.parse(init.body)).toEqual({ expectedArrivalTime: "17:30" });
   });
 
-  it("REFUSAL: a 403 shows the server's message and never says Saved", async () => {
+  it("REFUSAL: a bare 403 says the access was refused and never says Saved", async () => {
     fetchMock.mockResolvedValue({
       ok: false,
       status: 403,
@@ -80,7 +82,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /save arrival time/i }));
 
-    await waitFor(() => expect(screen.getByText("Forbidden")).toBeDefined());
+    await waitFor(() => expect(screen.getByText(MEMBER_BOOKING_CHANGE_FORBIDDEN)).toBeDefined());
     // The whole point: the old editor printed this in green.
     expect(screen.queryByText("Saved")).toBeNull();
   });
@@ -122,7 +124,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
     const button = screen.getByRole("button", { name: /save arrival time/i });
     fireEvent.click(button);
 
-    await waitFor(() => expect(screen.getByText("Forbidden")).toBeDefined());
+    await waitFor(() => expect(screen.getByText(MEMBER_BOOKING_CHANGE_FORBIDDEN)).toBeDefined());
     // `savedTime` did not move, so the staged value still differs from it and
     // the member can retry rather than being told there is nothing to save.
     expect((button as HTMLButtonElement).disabled).toBe(false);
@@ -215,6 +217,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
         bookingId="booking-1"
         initialTime="17:30"
         canEdit={false}
+        audience="member"
       />
     );
     expect(screen.getByText("5:30 PM")).toBeDefined();
@@ -225,6 +228,7 @@ describe("ArrivalTimeEditor (#2621)", () => {
         bookingId="booking-1"
         initialTime={null}
         canEdit={false}
+        audience="member"
       />
     );
     expect(screen.getByText("Not set")).toBeDefined();

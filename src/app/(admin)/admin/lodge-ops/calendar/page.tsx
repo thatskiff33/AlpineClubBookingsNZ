@@ -60,6 +60,7 @@ export default async function AdminCalendarPage() {
       <CalendarView
         canManage={canManage}
         allowEditExisting={canEdit}
+        audience="admin"
         workPartyLink={
           modules.workParties && canViewWorkParties
             ? "admin"

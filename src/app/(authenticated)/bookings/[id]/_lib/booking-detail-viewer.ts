@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { bookingOwnerOrGuestWhere } from "@/lib/member-self-read";
 import type { auth } from "@/lib/auth";
+import type { RefusalAudience } from "@/hooks/refused-write";
 import { hasAdminAccess } from "@/lib/access-roles";
 import {
   bookingManagementAuthorizationRole,
@@ -82,6 +83,9 @@ export function resolveBookingDetailViewer({
   // suppress-customer-notification path) rather than a separate officer code
   // path — so this one predicate replaces the earlier isAdmin-only actingAsAdmin.
   const actingOnBehalf = (isAdmin || canAdminEditBookings) && !isBookingOwner;
+  // #5347: who the controls below word a refusal for. An officer is told what
+  // their admin role lacks; the owner never is, whatever roles they also hold.
+  const refusalAudience: RefusalAudience = actingOnBehalf ? "admin" : "member";
   // A non-owner admin-type viewer (Full Admin, Booking Officer, or read-only
   // admin) must not be addressed with owner second-person copy ("your place /
   // your stay") — issue #1289. Linked guests keep the member framing.
@@ -105,6 +109,7 @@ export function resolveBookingDetailViewer({
     canSeeAdminTools,
     canEditFinance,
     actingOnBehalf,
+    refusalAudience,
     nonOwnerAdminViewer,
     canSeeOwnerCredit,
   };

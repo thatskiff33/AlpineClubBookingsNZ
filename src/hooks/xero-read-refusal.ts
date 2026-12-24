@@ -1,4 +1,4 @@
-import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
+import { ApiRefusalError } from "@/lib/api-error-message";
 import { keptWordedSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
@@ -38,16 +38,10 @@ export function xeroReadRefusal(
 }
 
 /**
- * The module gate's answer, not a fault: `404 {"error":"Not found"}`, from
- * `getFeatureFlagBlockResponse` (`src/proxy.ts`) while the club has the module
- * switched off, and from `session-guards.ts` in the same shape. A Xero that is
- * only disconnected still answers, because the groups come from the database.
+ * A read refused with the module gate's 404 (`isModuleGatedNotFound`); a screen
+ * with its own use for that can stay silent. A Xero that is only disconnected
+ * still answers, because the groups come from the database.
  */
-export function isModuleOffReply(status: number, body: unknown): boolean {
-  return status === 404 && jsonObjectOrNull(body)?.error === "Not found";
-}
-
-/** A read refused with the module gate's 404; a screen with its own use for that can stay silent. */
 export class XeroModuleOffError extends ApiRefusalError {}
 
 const PERMISSIONS = "Refresh the page to see the latest permissions.";

@@ -548,7 +548,9 @@ describe("unverified-write copy contract (#2668)", () => {
         outcome: "this booking was force-confirmed",
       },
       {
-        file: "src/components/confirm-draft-button.tsx",
+        // The button's wording sits with the booking page's other writes since
+        // #5347; each is a `WriteWording`, so `sendWrite` builds the sentence.
+        file: "src/components/booking-control-refusals.ts",
         outcome: "this draft was confirmed",
       },
       {
@@ -572,7 +574,7 @@ describe("unverified-write copy contract (#2668)", () => {
         ).toBe(true);
       }
       expect(
-        /unverifiedWriteMessage|: WriteWording = /.test(source),
+        /unverifiedWriteMessage|: WriteWording = |satisfies Record<string, WriteWording>/.test(source),
         `${fixed.file} no longer builds its unverified message from the shared ` +
           "helper, so its wording can now drift from every other surface's",
       ).toBe(true);

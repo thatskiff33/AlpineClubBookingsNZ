@@ -1,16 +1,21 @@
 "use client";
 
 import { useState } from "react";
+import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 
 export function BookingNotesEditor({
   bookingId,
   initialNotes,
   canEdit,
+  audience,
 }: {
   bookingId: string;
   initialNotes: string;
   canEdit: boolean;
+  /** Who reads a refusal here (#5347): the member, or an officer acting for them. */
+  audience: RefusalAudience;
 }) {
   const [notes, setNotes] = useState(initialNotes);
   const [saving, setSaving] = useState(false);
@@ -23,23 +28,22 @@ export function BookingNotesEditor({
     setSaving(true);
     setError("");
     setSaved(false);
-    try {
-      const res = await fetch(`/api/bookings/${bookingId}/notes`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error || "Failed to save notes");
-      }
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save notes");
-    } finally {
-      setSaving(false);
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/bookings/${bookingId}/notes`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ notes }),
+        }),
+      bookingWrite(audience, "notes"),
+    );
+    setSaving(false);
+    if (!reply.ok) {
+      setError(reply.message);
+      return;
     }
+    setSaved(true);
+    setTimeout(() => setSaved(false), 3000);
   }
 
   if (!canEdit) {
