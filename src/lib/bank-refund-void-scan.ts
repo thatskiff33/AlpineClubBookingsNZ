@@ -67,6 +67,13 @@ import {
   bankRefundVoidFollowUpOccurrenceKey,
   bankRefundVoidPickKeyPrefix,
 } from "@/lib/bank-refund-void-follow-up-key";
+import {
+  BANK_REFUND_VOID_MARKER_KEY,
+  readBankRefundVoidMarker,
+  VOIDED_LINK_SELECT,
+  type BankRefundVoidMarkerOutcome,
+  type VoidedLink,
+} from "@/lib/bank-refund-void-marker";
 import { readPaidAnotherWayCash } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { unwindableHandBackCents } from "@/lib/refund-allocation-unwind";
@@ -92,55 +99,27 @@ import { sumCoveredRefundCreditNoteCents } from "@/lib/xero-sync";
 
 type Reader = Prisma.TransactionClient;
 
-/** The link metadata key a handled-without-a-follow-up marker lives under. */
-export const BANK_REFUND_VOID_MARKER_KEY = "bankRefundVoid";
-
-/**
- * Why a voided note was handled with no nightly follow-up: a spare, answered by
- * a person on Stuck States, or picked in full by a person (each pick raised its
- * own follow-up; the marker says no more picks are owed).
- */
-export type BankRefundVoidMarkerOutcome = "spare" | "answered" | "picked";
-
-export interface BankRefundVoidMarker {
-  outcome: BankRefundVoidMarkerOutcome;
-  at: string;
-  memberId?: string | null;
-  note?: string | null;
-}
-
-/** The marker a link carries, or null. */
-export function readBankRefundVoidMarker(metadata: unknown): BankRefundVoidMarker | null {
-  const marker = asRecord(asRecord(metadata)?.[BANK_REFUND_VOID_MARKER_KEY]);
-  const outcome = readString(marker?.outcome);
-  const at = readString(marker?.at);
-  if ((outcome !== "spare" && outcome !== "answered" && outcome !== "picked") || !at) return null;
-  return {
-    outcome,
-    at,
-    memberId: readString(marker?.memberId),
-    note: readString(marker?.note),
-  };
-}
-
 const CANDIDATE_ROW = z.object({ id: z.string() });
 
 /**
- * The ids of the refund-note links on bank-transfer payments whose recorded
- * status is VOIDED or DELETED, read the way `readRefundCreditNoteLinkStatus`
+ * The ids of the refund-note links on payments of one source (bank transfers
+ * unless `source` says card) whose recorded status is VOIDED or DELETED, read the way `readRefundCreditNoteLinkStatus`
  * reads it (trimmed, any case), oldest write first. One statement, so neither
  * a status stored in another case nor the card payments' many retired notes
  * are read row by row; each row is re-checked in code (`classify…`).
  *
  * Handled notes - a follow-up raised under the note's key, or a marker on the
  * link - are left out in SQL unless `includeHandled` (the count reports them),
- * so the nightly run does not re-read every note it ever handled.
+ * so the nightly run does not re-read every note it ever handled. A card
+ * payment's "none needed" answer still holds refund money (`card-refund-void-hold.ts`),
+ * so `includeNoneNeeded` keeps those in.
  */
 export async function readVoidedBankRefundNoteLinkIds(
   db: Pick<Reader, "$queryRaw">,
-  options?: { includeHandled?: boolean },
+  options?: { includeHandled?: boolean; source?: PaymentSource; includeNoneNeeded?: boolean },
 ): Promise<string[]> {
   const includeHandled = options?.includeHandled === true;
+  const includeNoneNeeded = options?.includeNoneNeeded === true;
   const rows = await db.$queryRaw`
     SELECT l."id"
     FROM "XeroObjectLink" l
@@ -149,9 +128,10 @@ export async function readVoidedBankRefundNoteLinkIds(
       AND l."xeroObjectType" = 'CREDIT_NOTE'
       AND l."role" = 'REFUND_CREDIT_NOTE'
       AND upper(btrim(l."metadata"->>'status')) IN (${PrismaRuntime.join([...CANCELLED_CREDIT_NOTE_STATUSES])})
-      AND p."source" = 'INTERNET_BANKING'
+      AND p."source"::text = ${options?.source ?? "INTERNET_BANKING"}
       AND (${includeHandled}::boolean OR (
-        (l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) IS NULL
+        ((l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) IS NULL
+          OR (${includeNoneNeeded}::boolean AND l."metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'))
         AND NOT EXISTS (
           SELECT 1 FROM "ManualRefundTask" t
           WHERE t."occurrenceKey" = ${BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX}::text || p."id" || ':' || l."xeroObjectId"
@@ -159,24 +139,8 @@ export async function readVoidedBankRefundNoteLinkIds(
       ))
     ORDER BY l."updatedAt" ASC, l."id" ASC
   `;
-  return decodeRawRows(rows, CANDIDATE_ROW, "voided bank-transfer refund notes").map((row) => row.id);
+  return decodeRawRows(rows, CANDIDATE_ROW, "voided refund notes").map((row) => row.id);
 }
-
-/** The voided note link's fields every reader here needs. */
-export const VOIDED_LINK_SELECT = {
-  id: true,
-  localModel: true,
-  localId: true,
-  xeroObjectType: true,
-  xeroObjectId: true,
-  xeroObjectNumber: true,
-  role: true,
-  active: true,
-  metadata: true,
-  updatedAt: true,
-} as const satisfies Prisma.XeroObjectLinkSelect;
-
-export type VoidedLink = Prisma.XeroObjectLinkGetPayload<{ select: typeof VOIDED_LINK_SELECT }>;
 
 /**
  * Why a voided note goes to a person. `paid-another-way`: it recorded a card

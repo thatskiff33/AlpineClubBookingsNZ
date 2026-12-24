@@ -152,7 +152,7 @@ async function page(booking: BookingDetailRecord, viewer: typeof OWNER = OWNER) 
   });
   const outcome = renderToStaticMarkup(<BookingCancellationOutcome booking={booking} money={money} payment={payment} />);
   const timeline = renderToStaticMarkup(
-    <BookingNotesAndHistory booking={booking} club={CLUB} access={{ canCancel: false } as never} history={history} />,
+    <BookingNotesAndHistory booking={booking} viewer={{ refusalAudience: "member" } as never} club={CLUB} access={{ canCancel: false } as never} history={history} />,
   );
   return { history, payment, outcome, timeline, headline: history.bookingNarrative.message };
 }

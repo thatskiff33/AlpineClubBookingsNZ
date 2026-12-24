@@ -17,6 +17,12 @@
  *    `packs/support-correlation.ts`): deployment/configuration/readiness evidence
  *    behind `support:view`, and sanitized audit correlation behind `support:view`
  *    AND the affected domain's own `area:view`.
+ *  - the audit-actor pack (`packs/audit-actor.ts`, ALP-946): five entries, one per
+ *    correlation domain and behind the same areas, each naming the member recorded
+ *    against ONE audit event. The only entries that carry `personalReadExemption`.
+ *  - the email-delivery entry (`packs/email-delivery.ts`, ALP-946): whether the booking
+ *    emails for one selected booking or member were sent, behind `support:view`,
+ *    `bookings:view` AND `membership:view`. No body, address or subject line.
  *  - the AID-6C finance pack (`packs/finance-search.ts`, `packs/finance-records.ts`,
  *    `packs/finance-state.ts`): bounded record selection and per-record payment,
  *    refund, webhook and Xero evidence behind `finance:view`; a member's Xero
@@ -79,9 +85,11 @@
 import { z } from "zod";
 
 import { defineDiagnosticsTool, type DiagnosticsToolEntry } from "./define";
+import { DIAGNOSTICS_EVENT_ACTOR_TOOLS } from "./packs/audit-actor";
 import { DIAGNOSTICS_AID6B_BOOKING_RECORD_TOOLS } from "./packs/booking-records";
 import { DIAGNOSTICS_AID6B_SEARCH_TOOLS } from "./packs/booking-search";
 import { DIAGNOSTICS_AID6B_STATE_TOOLS } from "./packs/booking-state";
+import { DIAGNOSTICS_EMAIL_DELIVERY_TOOLS } from "./packs/email-delivery";
 import { DIAGNOSTICS_AID6B_MEMBERSHIP_RECORD_TOOLS } from "./packs/membership-records";
 import { DIAGNOSTICS_FINANCE_RECORD_TOOLS } from "./packs/finance-records";
 import { DIAGNOSTICS_FINANCE_SEARCH_TOOLS } from "./packs/finance-search";
@@ -163,6 +171,8 @@ export const DIAGNOSTICS_TOOLS: readonly DiagnosticsToolEntry[] = [
   substrateProbe,
   ...DIAGNOSTICS_SUPPORT_SYSTEM_TOOLS,
   ...DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS,
+  ...DIAGNOSTICS_EVENT_ACTOR_TOOLS,
+  ...DIAGNOSTICS_EMAIL_DELIVERY_TOOLS,
   ...DIAGNOSTICS_FINANCE_SEARCH_TOOLS,
   ...DIAGNOSTICS_FINANCE_RECORD_TOOLS,
   ...DIAGNOSTICS_FINANCE_STATE_TOOLS,

@@ -69,6 +69,12 @@ export const BANK_REFUND_VOID_NOTES_ENDED = `was ${bankRefundVoidNoteKind(false)
 /** The Stuck States list of #4162's unmatched notes, either kind: its heading and its list's accessible name. */
 export const BANK_REFUND_VOIDS_TITLE = "Voided or retired bank refund notes to answer";
 
+/** #6010 (`INV-ADDPAY-069`): the Stuck States list of card refunds whose note was voided or retired: its heading and accessible name. */
+export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to answer";
+
+/** #6010: the chip on a refund note operation that waits for that list's answer, wherever operations are listed. */
+export const AWAITS_REFUND_NOTE_ANSWER_LABEL = "Waiting for an officer";
+
 /**
  * #5233 (PR #5648 review): where a retired note goes next. No restore exists yet (#5678), so nothing says to raise
  * another note: the one refund would then have two.

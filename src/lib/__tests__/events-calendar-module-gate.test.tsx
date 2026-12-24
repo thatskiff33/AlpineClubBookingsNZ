@@ -167,18 +167,21 @@ function collectText(node: ReactNode, found: string[] = []): string[] {
   return found;
 }
 
-/** Every `href` prop anywhere in a rendered element tree (no DOM required). */
-function collectHrefs(node: ReactNode, found: string[] = []): string[] {
+/** Every string `name` prop anywhere in a rendered element tree (no DOM required). */
+function collectProp(node: ReactNode, name: string, found: string[] = []): string[] {
   if (Array.isArray(node)) {
-    for (const child of node) collectHrefs(child, found);
+    for (const child of node) collectProp(child, name, found);
     return found;
   }
   if (!isValidElement(node)) return found;
   const props = (node as ReactElement).props as Record<string, unknown>;
-  if (typeof props.href === "string") found.push(props.href);
-  collectHrefs(props.children as ReactNode, found);
+  const value = props[name];
+  if (typeof value === "string") found.push(value);
+  collectProp(props.children as ReactNode, name, found);
   return found;
 }
+
+const collectHrefs = (node: ReactNode) => collectProp(node, "href");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -208,6 +211,12 @@ describe("calendar pages 404 when the eventsCalendar module is off", () => {
     await expect(MemberCalendarPage()).resolves.toBeTruthy();
     await expect(AdminCalendarPage()).resolves.toBeTruthy();
   });
+});
+
+// #5347: the audience decides whether a refusal may name an admin role.
+it("each calendar page says who is reading it", async () => {
+  expect(collectProp(await MemberCalendarPage(), "audience")).toEqual(["member"]);
+  expect(collectProp(await AdminCalendarPage(), "audience")).toEqual(["admin"]);
 });
 
 describe("organisation accounts never see the calendar", () => {

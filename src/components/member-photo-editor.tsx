@@ -14,6 +14,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { sendWrite, writeForAudience, type WriteWording } from "@/hooks/refused-write";
+import { MEMBER_PHOTO_CHANGE_FORBIDDEN } from "@/lib/member-refusal-copy";
 import { memberPhotoServingUrl } from "@/lib/member-photo-url";
 import {
   clampOffset,
@@ -37,9 +39,21 @@ const OUTPUT_TYPE = "image/jpeg";
 const OUTPUT_QUALITY = 0.9;
 
 /**
+ * The route refuses before its one transaction, so a 4xx left the photo as it
+ * was; a server fault or a lost answer can follow the commit (#5347).
+ */
+const PHOTO_CHECK = "Reload the page to see which photo is shown before trying again.";
+const PHOTO_WRITES = {
+  save: { failed: "The photo could not be saved.", outcome: "the photo was saved", check: PHOTO_CHECK },
+  remove: { failed: "The photo could not be removed.", outcome: "the photo was removed", check: PHOTO_CHECK },
+} satisfies Record<string, WriteWording>;
+
+/**
  * `self` — the member manages their own photo (profile page, MP3).
  * `admin` — an admin manages a member's photo on their behalf (member-detail
  * page, MP4): copy is third-person and a consent note is shown.
+ *
+ * It also decides who a refusal is worded for (#5347), so callers must pass it.
  */
 export type MemberPhotoEditorMode = "self" | "admin";
 
@@ -57,7 +71,7 @@ interface MemberPhotoEditorProps {
    * The MP2 endpoint independently enforces the same permission server-side.
    */
   canEdit?: boolean;
-  mode?: MemberPhotoEditorMode;
+  mode: MemberPhotoEditorMode;
 }
 
 interface LoadedSource {
@@ -92,7 +106,7 @@ export function MemberPhotoEditor({
   // so the admin membership-edit tri-state can't briefly grant edit while the
   // session resolves. `editable` below requires an explicit `true`.
   canEdit,
-  mode = "self",
+  mode,
 }: MemberPhotoEditorProps) {
   const router = useRouter();
   const zoomInputId = useId();
@@ -126,6 +140,8 @@ export function MemberPhotoEditor({
 
   const editable = canEdit === true;
   const isAdmin = mode === "admin";
+  const photoWrite = (write: keyof typeof PHOTO_WRITES) =>
+    writeForAudience(isAdmin ? "admin" : "member", PHOTO_WRITES[write], MEMBER_PHOTO_CHANGE_FORBIDDEN);
   const baseScale = source ? coverBaseScale(source.natural, VIEWPORT) : 1;
   const scale = baseScale * zoom;
   const dialogOpen = source !== null;
@@ -341,25 +357,22 @@ export function MemberPhotoEditor({
 
       const formData = new FormData();
       formData.append("file", blob, "photo.jpg");
-      const res = await fetch(memberPhotoServingUrl(memberId), {
-        method: "POST",
-        body: formData,
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        updatedAt?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        toast.error(data.error || "The photo could not be saved.");
+      const reply = await sendWrite(
+        () => fetch(memberPhotoServingUrl(memberId), { method: "POST", body: formData }),
+        photoWrite("save"),
+      );
+      if (!reply.ok) {
+        toast.error(reply.message);
         return;
       }
+      const { updatedAt } = reply.body;
       setHasPhoto(true);
-      setVersion(data.updatedAt ?? new Date().toISOString());
+      setVersion(typeof updatedAt === "string" ? updatedAt : new Date().toISOString());
       closeDialog();
       toast.success("Profile photo updated.");
       router.refresh();
     } catch {
-      toast.error("The photo could not be saved.");
+      toast.error(PHOTO_WRITES.save.failed);
     } finally {
       setSubmitting(false);
     }
@@ -368,25 +381,20 @@ export function MemberPhotoEditor({
   async function handleRemove() {
     if (!editable) return;
     setRemoving(true);
-    try {
-      const res = await fetch(memberPhotoServingUrl(memberId), {
-        method: "DELETE",
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        toast.error(data.error || "The photo could not be removed.");
-        return;
-      }
-      setHasPhoto(false);
-      setVersion(null);
-      setShowRemoveConfirm(false);
-      toast.success("Profile photo removed.");
-      router.refresh();
-    } catch {
-      toast.error("The photo could not be removed.");
-    } finally {
-      setRemoving(false);
+    const reply = await sendWrite(
+      () => fetch(memberPhotoServingUrl(memberId), { method: "DELETE" }),
+      photoWrite("remove"),
+    );
+    setRemoving(false);
+    if (!reply.ok) {
+      toast.error(reply.message);
+      return;
     }
+    setHasPhoto(false);
+    setVersion(null);
+    setShowRemoveConfirm(false);
+    toast.success("Profile photo removed.");
+    router.refresh();
   }
 
   const currentPhotoUrl = hasPhoto

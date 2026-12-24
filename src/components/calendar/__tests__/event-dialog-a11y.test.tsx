@@ -54,6 +54,7 @@ function renderEdit(event: CalendarEventDTO = oneOff) {
       canCreate
       canManage
       canEditExisting
+      audience="admin"
       onSaved={onSaved}
     />,
   );

@@ -336,6 +336,18 @@ role does not match what it expects, so there AI Diagnostics as a whole can be
 refused on the old colour until cutover. See
 [AI Diagnostics deployment → Provisioning](ai-diagnostics/deployment.md#provisioning).
 
+### A voided card refund credit note waits for an officer (#6010)
+
+Nothing to do before or after the deploy. When someone voids a card refund's
+credit note in Xero, the app no longer makes another by itself: Stuck States
+lists the refund for an officer.
+
+**If you roll back,** the older release makes those notes again and cannot see
+any an officer made by hand, so Xero can hold two for one refund. Before you
+roll back, write down the credit notes officers made by hand, and follow
+"Rolling back" in
+[Voided card refund notes](xero/ARCHITECTURE.md#voided-card-refund-notes-6010).
+
 ### The Stripe fee and payout poster's tables, switched off (#4997)
 
 What changes: migration `20270114010000_stripe_xero_postings` adds the poster's

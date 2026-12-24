@@ -28,7 +28,16 @@ import {
   type DiagnosticsSelectOnlyToolEntry,
   type DiagnosticsToolEntry,
 } from "../define";
-import { requiresPersonalDetailsTick } from "../personal-detail";
+import {
+  DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS,
+  isExemptPersonalRead,
+  requiresPersonalDetailsTick,
+} from "../personal-detail";
+import {
+  DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS,
+  DIAGNOSTICS_EVENT_ACTOR_TOOLS,
+} from "../packs/audit-actor";
+import { DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID } from "../packs/email-delivery";
 import {
   DIAGNOSTICS_BACKGROUND_JOB_HEALTH_TOOL_ID,
   DIAGNOSTICS_DEPLOYMENT_TOOL_ID,
@@ -79,7 +88,9 @@ import {
 } from "../packs/booking-evidence";
 import { PERSON_NAME_MAX_CHARS } from "../packs/booking-shared";
 import {
+  DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS,
+  DIAGNOSTICS_UNPARSEABLE_REQUEST_ID,
 } from "../packs/support-correlation";
 import { renderToolResultEvidenceBlock } from "../render";
 import {
@@ -135,10 +146,10 @@ const AREA_KEYS = new Set(ADMIN_PERMISSION_AREAS.map((area) => area.key));
  *
  *  - A field whose width is **open-ended in this system** is set to the projection's
  *    own 200-character cap, because a future feature can make it that wide without
- *    anyone revisiting the ceiling: `action_code` (audit action codes already run to 60
- *    characters and nothing bounds them) and `job_name` (any pull request may register
- *    a longer one). These are the fields that turn a comfortable ceiling into a refused
- *    result later, so they are measured at the cap now.
+ *    anyone revisiting the ceiling: `job_name` (any pull request may register a longer
+ *    one). These are the fields that turn a comfortable ceiling into a refused result
+ *    later, so they are measured at the cap now. An `action_code` is as open-ended, but
+ *    its projections stop sooner, so it is measured at the width THEY stop at.
  *  - A field whose width is **structurally fixed** is set to the widest real value: an
  *    ISO-8601 instant, a cuid, a closed enum, a 40-character commit SHA, the longest
  *    entity-type name in the schema, a request id at the 128-character cap the
@@ -162,13 +173,17 @@ const WIDEST_PROJECTED_NAME = "N".repeat(PERSON_NAME_MAX_CHARS);
 /** Likewise for a room or bed label, which `lodgeLabelOrNull` clips at 24. */
 const WIDEST_PROJECTED_LODGE_LABEL = "L".repeat(24);
 /**
- * Open-ended, so measured at the substrate's own field cap: an audit action code
- * in this repository already runs to 60 characters and nothing bounds a new one,
- * and an email address is member-typed text that RFC 5321 allows to reach 254 —
- * gate 8 caps the projected value at `fieldValueMaxChars`, so that is the widest
- * value either field can actually put in a row.
+ * An action code at the widest `projectAuditActionCode` returns. Any wider and the
+ * projection answers with its short sentinel, so the ceiling would be measured on that.
  */
-const WIDEST_ACTION_CODE = "a".repeat(DIAGNOSTICS_TOOL_BOUNDS.fieldValueMaxChars);
+const WIDEST_ACTION_CODE = "a".repeat(DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS);
+/** Likewise for the per-record histories, whose `stableCodeOrNull` stops at 48. */
+const WIDEST_STABLE_CODE = "a".repeat(48);
+/**
+ * Open-ended, so measured at the substrate's own field cap: an email address is
+ * member-typed text that RFC 5321 allows to reach 254, and gate 8 caps the projected
+ * value at `fieldValueMaxChars`.
+ */
 const WIDEST_PROJECTED_EMAIL = `${"e".repeat(
   DIAGNOSTICS_TOOL_BOUNDS.fieldValueMaxChars - "@example.org".length,
 )}@example.org`;
@@ -379,9 +394,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   ),
   [DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: "clz0000000abcdefghijklmno",
-    // Open-ended, exactly as for the AID-6A correlation entries: real action codes
-    // already reach 60 characters and nothing bounds a new one.
-    action_code: "a".repeat(48),
+    action_code: WIDEST_STABLE_CODE,
     category_code: "payment",
     severity_code: "important",
     outcome_code: "success",
@@ -423,12 +436,11 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
       tool.id,
       {
         event_ref: "clz0000000abcdefghijklmno",
-        // Open-ended, so measured at the projection's 200-character cap. Real action
-        // codes in this repository already reach 60 characters
-        // (`booking_request.member_whole_lodge_approve_idempotent_replay`) and nothing
-        // bounds a new one, so a ceiling that only fits today's codes is a ceiling that
-        // refuses a full result the first time someone writes a longer one.
-        action_code: "a".repeat(200),
+        // Measured at the projection's own cap, not at today's codes: they already reach
+        // 60 characters (`booking_request.member_whole_lodge_approve_idempotent_replay`)
+        // and nothing bounds a new one, so a ceiling that only fits today's is a ceiling
+        // that refuses a full result the first time someone writes a longer one.
+        action_code: WIDEST_ACTION_CODE,
         category: "payment",
         severity: "important",
         outcome: "success",
@@ -454,10 +466,9 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   // than as a number so a future widening of the cap re-measures these ceilings
   // instead of silently passing under them.
   //
-  // The fields still measured at the substrate's 200-character cap are the ones
-  // nothing in this pack bounds: an audit `action_code` (already 60 characters in
-  // this repository and unbounded for a new one) and an email address (a member
-  // types it; RFC 5321 allows 254 and gate 8 caps the projected value at 200).
+  // The field still measured at the substrate's 200-character cap is the one nothing in
+  // this pack bounds: an email address (a member types it; RFC 5321 allows 254 and gate
+  // 8 caps the projected value at 200).
   //
   // The code LISTS are set to every declared code at once — the genuinely widest
   // value each can hold — for the same reason `booking_finance_state` is above:
@@ -629,7 +640,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_ACTION_CODE,
+    action_code: WIDEST_STABLE_CODE,
     category_code: "booking_request",
     severity_code: "important",
     outcome_code: "success",
@@ -709,7 +720,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_ACTION_CODE,
+    action_code: WIDEST_STABLE_CODE,
     category_code: "communication",
     severity_code: "important",
     outcome_code: "success",
@@ -794,6 +805,33 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
     eligibility_code_count: MEMBER_ELIGIBILITY_CODES.length,
     observed_at_utc: WIDEST_INSTANT,
   },
+  // ALP-946. `named` is the widest state: it is the only one that carries a name.
+  ...Object.fromEntries(
+    DIAGNOSTICS_EVENT_ACTOR_TOOLS.map((tool) => [
+      tool.id,
+      {
+        event_ref: "0b7c1f2e-0000-4000-8000-0123456789ab",
+        action_code: WIDEST_ACTION_CODE,
+        category_code: "communication",
+        occurred_at_utc: WIDEST_INSTANT,
+        actor_state: "named",
+        actor_first_name: WIDEST_PROJECTED_NAME,
+        actor_last_name: WIDEST_PROJECTED_NAME,
+      },
+    ]),
+  ),
+  // A held email is the widest: it is the only outcome that carries its block reason.
+  [DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID]: {
+    template_name: "booking-policy-exception-approved",
+    delivery_status: "FAILED",
+    block_reason: "CAPTURE_TRANSPORT_IN_PRODUCTION",
+    handover_state: "PENDING",
+    attempts: 999,
+    recipient: "member_record_missing",
+    created_at: WIDEST_INSTANT,
+    last_attempt_at: WIDEST_INSTANT,
+    sent_at: WIDEST_INSTANT,
+  },
 };
 
 /**
@@ -813,9 +851,23 @@ const EXAMPLE_ARGS: Record<string, unknown> = {
   ...Object.fromEntries(
     DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS.map((tool) => [
       tool.id,
-      { window: "1h", requestId: "req-abc-123" },
+      {
+        window: "1h",
+        requestId: "req-abc-123",
+        actionCode: "booking.cancelled",
+      },
     ]),
   ),
+  ...Object.fromEntries(
+    DIAGNOSTICS_EVENT_ACTOR_TOOLS.map((tool) => [
+      tool.id,
+      { eventRef: WIDEST_RECORD_ID },
+    ]),
+  ),
+  [DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID]: {
+    subject: "member",
+    recordId: WIDEST_RECORD_ID,
+  },
   // AID-6C (#2377). Every finance entry REQUIRES an argument — there is no blank
   // search and no per-record tool that takes nothing — so each one needs its own
   // row here, and `{}` would not parse for any of them.
@@ -1265,6 +1317,8 @@ describe("diagnostics tool registry contract (#2374)", () => {
       const raw = EXAMPLE_RAW_ROWS[tool.id];
       expect(raw, `${tool.id} has no EXAMPLE_RAW_ROWS entry`).toBeDefined();
       const rows = Array.from({ length: tool.rowLimit }, () => tool.project(raw));
+      // An action code too wide to project measures the short sentinel instead.
+      expect(rows[0].action, tool.id).not.toBe(DIAGNOSTICS_UNPARSEABLE_REQUEST_ID);
       const byteCount = Buffer.byteLength(canonicalStringify(rows), "utf8");
       expect(
         byteCount,
@@ -1727,16 +1781,20 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
   });
 
   it.each(PERSONAL_DATA_TOOLS.map((tool) => [tool.id, tool] as const))(
-    "%s names the record it is about, or declares itself a search",
+    "%s names the record it is about, declares itself a search, or is an exempt read",
     (_id, tool) => {
-      // The gate `invoke.ts` runs has exactly two shapes — "did the operator include
-      // THIS record" and "did the operator allow searching" — so an entry that
-      // surfaces personal data and declares neither would have no gate at all.
+      // The gate `invoke.ts` runs has exactly three shapes — "did the operator include
+      // THIS record", "did the operator allow searching", and the counted event-actor
+      // lookup (ALP-946) — so an entry that surfaces personal data and is none of them
+      // would have no gate at all.
       // `defineDiagnosticsTool` throws on it; this is the same rule asserted over the
       // registry that actually ships.
       const namesRecord = declaresConsentRecord(tool);
-      expect(namesRecord || tool.operatorOnly === true).toBe(true);
-      expect(namesRecord && tool.operatorOnly === true).toBe(false);
+      expect(
+        [namesRecord, tool.operatorOnly === true, isExemptPersonalRead(tool)].filter(
+          Boolean,
+        ),
+      ).toEqual([true]);
     },
   );
 
@@ -1797,6 +1855,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     DIAGNOSTICS_BOOKING_EXCEPTION_REQUEST_TOOL_ID,
     DIAGNOSTICS_MEMBER_SUBSCRIPTION_STATE_TOOL_ID,
     DIAGNOSTICS_XERO_CONTACT_LINKAGE_TOOL_ID,
+    DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   ];
 
   const NAMES_OR_FREE_TEXT_TOOL_IDS = [
@@ -1855,17 +1914,18 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     for (const tool of DIAGNOSTICS_TOOLS) {
       const perRecordPersonal =
         tool.surfacesPersonalData && declaresConsentRecord(tool);
+      const classified = perRecordPersonal || isExemptPersonalRead(tool);
       // A classification on a search entry or a non-personal entry would be a
       // declaration no gate reads, so it is refused rather than ignored.
-      expect(tool.personalDetail !== undefined, tool.id).toBe(perRecordPersonal);
-      if (!perRecordPersonal) {
+      expect(tool.personalDetail !== undefined, tool.id).toBe(classified);
+      if (!classified) {
         expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
       }
     }
   });
 
   it("pins the entries that read on SELECTION ALONE — identifiers only (ALP-945)", () => {
-    // A census, not a ceiling: a tenth has to be added here in the same diff, and the
+    // A census, not a ceiling: an eleventh has to be added here in the same diff, and the
     // probe below then measures it. Removing one puts it back under the tick, which
     // is always safe.
     const identifiersOnly = PER_RECORD_PERSONAL_TOOLS.filter(
@@ -2084,10 +2144,11 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
       const answered =
         declaresConsentRecord(tool) ||
         tool.operatorOnly === true ||
+        isExemptPersonalRead(tool) ||
         (tool.consentRecordExemption ?? "").trim().length > 0;
       expect(
         answered,
-        `${tool.id} takes ${requiredIdentifierArgs(tool).join(", ")} but names no consent record, is no search, and carries no consentRecordExemption`,
+        `${tool.id} takes ${requiredIdentifierArgs(tool).join(", ")} but names no consent record, is no search, and carries neither exemption`,
       ).toBe(true);
     }
   });
@@ -2115,6 +2176,195 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     expect(webhook?.relatedRecordRefs).toBeUndefined();
   });
 
+  /**
+   * PERSONAL DATA WITH NO SELECTED RECORD (owner decision, 18 Dec 2026, ALP-946).
+   *
+   * The five event-actor entries name a member the operator may not have chosen. That is
+   * the most dangerous shape in the registry, so the whole population is pinned from
+   * three directions: who may be in it, that a name leaves only in one field, and that
+   * nothing else can be built into it.
+   */
+  const EVENT_ACTOR_IDS = Object.values(DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS);
+
+  it("lets EXACTLY the five event-actor entries read personal data with no record (ALP-946)", () => {
+    // Asked of BOTH exemptions, not of `isExemptPersonalRead`, so a sixth entry that
+    // reached personal data through the free-text one would be counted too.
+    expect(
+      DIAGNOSTICS_TOOLS.filter(
+        (tool) =>
+          tool.surfacesPersonalData &&
+          (tool.personalReadExemption !== undefined ||
+            tool.consentRecordExemption !== undefined),
+      ).map((tool) => tool.id),
+    ).toEqual([
+      "diagnostics.system_event_actor",
+      "diagnostics.booking_event_actor",
+      "diagnostics.membership_event_actor",
+      "diagnostics.finance_event_actor",
+      "diagnostics.lodge_event_actor",
+    ]);
+    expect(
+      DIAGNOSTICS_TOOLS.filter(isExemptPersonalRead).map((tool) => tool.id),
+    ).toEqual(EVENT_ACTOR_IDS);
+    expect(DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS).toEqual(["audit_event_actor"]);
+    for (const id of EVENT_ACTOR_IDS) {
+      const tool = findDiagnosticsTool(id)!;
+      expect(requiresPersonalDetailsTick(tool), id).toBe(true);
+      expect(tool.relatedRecordRefs, id).toBeUndefined();
+      expect(tool.searchHitRefs, id).toBeUndefined();
+      expect(tool.rowLimit, id).toBe(1);
+    }
+  });
+
+  it.each(EVENT_ACTOR_IDS)(
+    "%s returns a name in actorName and nowhere else, whatever its row holds (ALP-946)",
+    (id) => {
+      const tool = findDiagnosticsTool(id)!;
+      const rowNaming = (value: string): Record<string, unknown> =>
+        new Proxy(
+          {},
+          { get: (_target, key) => (key === "actor_state" ? "named" : value) },
+        );
+      for (const probe of [TYPED_TEXT_PROBE, EMAIL_PROBE, PLAIN_NAME_PROBE]) {
+        const echoed = Object.entries(tool.project(rowNaming(probe)))
+          .filter(([, value]) => /jane/i.test(String(value)))
+          .map(([field]) => field);
+        expect(echoed, `${id} given ${probe}`).toEqual(["actorName"]);
+      }
+      // A member id in every column comes back only as the event's own reference, and
+      // the actor's id is not a column the statement returns at all.
+      expect(Object.keys(tool.project({})).sort()).toEqual([
+        "action",
+        "actorName",
+        "actorState",
+        "categoryCode",
+        "eventRef",
+        "occurredAtUtc",
+      ]);
+    },
+  );
+
+  it("asks for the tick on ANY exempt personal read, whatever class it declares (ALP-946)", () => {
+    for (const exemption of [
+      { personalReadExemption: "audit_event_actor" as const },
+      { consentRecordExemption: "a reason somebody wrote" },
+    ]) {
+      for (const personalDetail of [
+        undefined,
+        "identifiers_only" as const,
+        "names_or_free_text" as const,
+      ]) {
+        expect(
+          requiresPersonalDetailsTick({
+            surfacesPersonalData: true,
+            personalDetail,
+            ...exemption,
+          }),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("refuses, at definition time, every exempt read its gate could not bound (ALP-946)", () => {
+    const exempt = {
+      id: "diagnostics.exempt_read_fixture",
+      label: "Exempt read fixture",
+      description:
+        "Test-only entry used to pin the exempt personal read's definition-time shape.",
+      requiredAreas: ["support"] as const,
+      source: "select_only_sql" as const,
+      argsSchema: z
+        .object({ eventRef: z.string().min(20).max(40).regex(/^[a-z0-9]+$/) })
+        .strict(),
+      inputSchema: {
+        type: "object" as const,
+        properties: { eventRef: { type: "string" } },
+        required: ["eventRef"],
+        additionalProperties: false as const,
+      },
+      sql: "SELECT true AS ok",
+      bind: () => [],
+      project: (row: Record<string, unknown>) => ({ ok: row.ok === true }),
+      rowLimit: 1,
+      byteLimit: 64,
+      surfacesPersonalData: true,
+      personalDetail: "names_or_free_text" as const,
+      personalReadExemption: "audit_event_actor" as const,
+    };
+    expect(() => defineDiagnosticsTool({ ...exempt })).not.toThrow();
+
+    // The free-text exemption can never allow a personal read, alone or beside this one.
+    expect(() =>
+      defineDiagnosticsTool({
+        ...exempt,
+        personalDetail: undefined,
+        personalReadExemption: undefined,
+        consentRecordExemption: "An audit event is not a record.",
+      }),
+    ).toThrow(/names neither the record it is about/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...exempt,
+        consentRecordExemption: "An audit event is not a record.",
+      }),
+    ).toThrow(/BOTH a personalReadExemption and a consentRecordExemption/);
+
+    // Not a way out of the tick.
+    for (const personalDetail of [undefined, "identifiers_only" as const]) {
+      expect(() =>
+        defineDiagnosticsTool({ ...exempt, personalDetail }),
+      ).toThrow(/must declare personalDetail: "names_or_free_text"/);
+    }
+
+    // Not on an entry another gate already governs, and not with an invented value.
+    const inapplicable = [
+      { surfacesPersonalData: false },
+      { operatorOnly: true as const },
+      { consentRecordKind: "booking" as const, consentRecordArgKey: "eventRef" },
+      { personalReadExemption: "anything_else" as "audit_event_actor" },
+    ];
+    for (const change of inapplicable) {
+      expect(() => defineDiagnosticsTool({ ...exempt, ...change })).toThrow(
+        /is not an entry it can apply to/,
+      );
+    }
+
+    // One event reference and nothing else: in what the model is told, in what is
+    // required, and in what the parser really accepts.
+    const eventRef = z.string().min(20).max(40).regex(/^[a-z0-9]+$/);
+    const wrongInputs: Record<string, unknown>[] = [
+      {
+        inputSchema: {
+          ...exempt.inputSchema,
+          properties: {
+            eventRef: { type: "string" },
+            memberId: { type: "string" },
+          },
+        },
+      },
+      { inputSchema: { ...exempt.inputSchema, required: [] } },
+      { inputSchema: { ...exempt.inputSchema, required: ["memberId"] } },
+      {
+        argsSchema: z
+          .object({ eventRef, memberId: z.string().optional() })
+          .strict(),
+      },
+      {
+        argsSchema: z.object({ memberId: eventRef }).strict(),
+        inputSchema: {
+          ...exempt.inputSchema,
+          properties: { memberId: { type: "string" } },
+          required: ["memberId"],
+        },
+      },
+    ];
+    for (const change of wrongInputs) {
+      expect(() => defineDiagnosticsTool({ ...exempt, ...change })).toThrow(
+        /something other than one required "eventRef"/,
+      );
+    }
+  });
+
   it("pins the entries whose record KIND is an argument (#2785 review)", () => {
     // A static kind cannot express `{subject, recordId}` or `{localModel, localId}`,
     // and declaring one anyway would gate every subject as the wrong kind. The map is
@@ -2128,6 +2378,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
         DIAGNOSTICS_XERO_INVOICE_LINKAGE_TOOL_ID,
         DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID,
         DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID,
+        DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
       ].sort(),
     );
     for (const tool of byArg) {
@@ -2920,11 +3171,13 @@ describe("the evidence modules are SERVER-ONLY (#2375)", () => {
     "authorize.ts",
     "database.ts",
     "invoke.ts",
+    "packs/audit-actor.ts",
     "packs/booking-evidence.ts",
     "packs/booking-records.ts",
     "packs/booking-search.ts",
     "packs/booking-shared.ts",
     "packs/booking-state.ts",
+    "packs/email-delivery.ts",
     "packs/membership-records.ts",
     "packs/finance-evidence.ts",
     "packs/finance-records.ts",

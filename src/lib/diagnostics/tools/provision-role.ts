@@ -121,12 +121,12 @@ export interface AiDiagnosticsSelectGrant {
  *
  *    Everything else on that table is deliberately absent, and each omission is a
  *    thing this credential must not be able to read: `ipAddress` and `userAgent`
- *    (network and device identifiers), `memberId`, `actorMemberId`,
- *    `subjectMemberId` and `targetId` (people), `entityId` (often a member id —
- *    per-record evidence is AID-6B/#2376 and AID-6C/#2377 work under their own area
- *    permission and privacy review), `summary` and `details` (free text), `metadata`
- *    (arbitrary JSON), and the retention bookkeeping columns, which are of no
- *    diagnostic use.
+ *    (network and device identifiers), `memberId`, `subjectMemberId` and `targetId`
+ *    (people), `summary` and `details` (free text), `metadata` (arbitrary JSON), and
+ *    the retention bookkeeping columns, which are of no diagnostic use. Two columns
+ *    AID-6A withheld have been granted since, each by the pack that needed it:
+ *    `entityId` (AID-6C, a predicate only) and `actorMemberId` (the event-actor
+ *    lookup, below).
  *
  * AID-6A's other four tools — readiness, deployment evidence, budget/usage health
  * and background-job health — need NO grant: they read fixed first-party
@@ -214,8 +214,8 @@ export interface AiDiagnosticsSelectGrant {
  * `finance_record_audit_history`. AID-6A withheld it explicitly and recorded that
  * per-record evidence was AID-6B/6C work "under their own area permission and their
  * own privacy review". This is that review: `entityId` is used as a PREDICATE
- * against an id the caller already holds, is never projected, and the three
- * member-identifying columns beside it stay ungranted.
+ * against an id the caller already holds, is never projected, and the
+ * member-identifying columns beside it stayed ungranted then.
  *
  * AND SEVEN COLUMNS REMOVED FROM THE PRE-EXISTING FINANCE GRANTS, none of them
  * AID-6B's: `PaymentTransaction."xeroInvoiceId"`,
@@ -232,6 +232,26 @@ export interface AiDiagnosticsSelectGrant {
  * columns and never passed it to an assertion. `provision-role.test.ts` now
  * reconciles this allowlist against every registered statement in BOTH directions,
  * with `alias -> relation` resolved per statement.
+ *
+ * WHO DID IT, AND WHETHER THE EMAIL WENT (owner decision, 18 Dec 2026, through the
+ * Sekreton lane). One column and one relation:
+ *
+ *  - `AuditLog."actorMemberId"`, for the five event-actor lookups
+ *    (`packs/audit-actor.ts`). Each names the member recorded against ONE audit event
+ *    the assistant already holds, behind the personal-details tick and at most
+ *    `DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` times a question. No other statement names
+ *    the column, the id itself is never projected, and `memberId`, `subjectMemberId`
+ *    and `targetId` stay ungranted. The reach a LEAKED CREDENTIAL gains is wider than
+ *    the tool's and is accepted in the threat model (AC11): this column joined to the
+ *    `Member` names already granted lists each person's recorded activity.
+ *  - `EmailLog`, for `diagnostics.email_delivery_state` (`packs/email-delivery.ts`):
+ *    delivery state and nothing about the message. Every column that holds an address
+ *    or what it said is withheld, INCLUDING FROM A PRESENCE TEST, for the reason
+ *    above — `"to"`, `"subject"`, `"htmlBody"`, `"bookingRetryHtmlBody"`,
+ *    `"errorMessage"`, `"messageId"` and `"providerMessageId"` — and so is the whole
+ *    of `EmailSuppression`, which is a list of addresses. A booking email's recipient
+ *    IS readable by a direct connection, as `"bookingRecipientMemberId"`; the tool only
+ *    compares it and never projects it.
  */
 export const SELECT_GRANTS: readonly AiDiagnosticsSelectGrant[] = [
   {
@@ -248,6 +268,28 @@ export const SELECT_GRANTS: readonly AiDiagnosticsSelectGrant[] = [
       // projected — the row's own `id` is the evidence reference.
       "entityId",
       "requestId",
+      "createdAt",
+      // Joined to `Member` by the event-actor lookups to name one recorded actor.
+      // Never projected, and named by no other statement.
+      "actorMemberId",
+    ],
+  },
+  {
+    schema: "public",
+    relation: "EmailLog",
+    columns: [
+      // A tiebreaker in the order. Never projected.
+      "id",
+      // The two record filters. Compared, never projected.
+      "bookingId",
+      "bookingRecipientMemberId",
+      "templateName",
+      "status",
+      "deliveryBlockReason",
+      "handoverState",
+      "attempts",
+      "lastAttemptAt",
+      "sentAt",
       "createdAt",
     ],
   },

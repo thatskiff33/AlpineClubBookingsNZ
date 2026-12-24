@@ -53,6 +53,38 @@ function makeActivityData(): XeroRecordActivityData {
   };
 }
 
+const failedOperation: XeroRecordActivityData["operations"][number] = {
+  id: "op-1",
+  direction: "OUTBOUND",
+  entityType: "INVOICE",
+  operationType: "CREATE",
+  localModel: "Payment",
+  localId: "pay_1",
+  localUrl: null,
+  localLabel: null,
+  status: "FAILED",
+  idempotencyKey: null,
+  correlationKey: null,
+  attemptCount: 1,
+  replayable: false,
+  lastErrorCode: "429",
+  lastErrorMessage: "Xero daily API limit reached. Retry after 4140 seconds.",
+  requestPayload: null,
+  responsePayload: null,
+  xeroObjectType: null,
+  xeroObjectId: null,
+  xeroObjectNumber: null,
+  xeroObjectUrl: null,
+  createdByMemberId: null,
+  startedAt: null,
+  completedAt: null,
+  createdAt: "2026-07-06T00:00:00.000Z",
+  updatedAt: "2026-07-06T00:00:00.000Z",
+  supported: false,
+  reason: null,
+  awaitsRefundNoteAnswer: false,
+};
+
 describe("XeroRecordActivityPanel", () => {
   it("renders partial operation summary counts", () => {
     render(
@@ -69,38 +101,7 @@ describe("XeroRecordActivityPanel", () => {
 
   it("explains a failed operation in plain English, with the stored text behind a disclosure (#4278)", () => {
     const data = makeActivityData();
-    data.operations = [
-      {
-        id: "op-1",
-        direction: "OUTBOUND",
-        entityType: "INVOICE",
-        operationType: "CREATE",
-        localModel: "Payment",
-        localId: "pay_1",
-        localUrl: null,
-        localLabel: null,
-        status: "FAILED",
-        idempotencyKey: null,
-        correlationKey: null,
-        attemptCount: 1,
-        replayable: false,
-        lastErrorCode: "429",
-        lastErrorMessage: "Xero daily API limit reached. Retry after 4140 seconds.",
-        requestPayload: null,
-        responsePayload: null,
-        xeroObjectType: null,
-        xeroObjectId: null,
-        xeroObjectNumber: null,
-        xeroObjectUrl: null,
-        createdByMemberId: null,
-        startedAt: null,
-        completedAt: null,
-        createdAt: "2026-07-06T00:00:00.000Z",
-        updatedAt: "2026-07-06T00:00:00.000Z",
-        supported: false,
-        reason: null,
-      },
-    ];
+    data.operations = [failedOperation];
 
     const { container } = render(
       <XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />,
@@ -110,5 +111,16 @@ describe("XeroRecordActivityPanel", () => {
     expect(screen.getByText(/about 69 minutes/)).toBeTruthy();
     expect(container.querySelector("[data-xero-failure-kind='DAILY_LIMIT']")).not.toBeNull();
     expect(container.querySelector("details")?.textContent).toContain("Retry after 4140 seconds");
+  });
+
+  // #6010 (`INV-ADDPAY-069`): a card note held back by a voided note reads as waiting, with the reason.
+  it.each([[true, 1], [false, 0]])("a cancelled card note that waits for an officer (%s) says so", (awaitsRefundNoteAnswer, labels) => {
+    const data = makeActivityData();
+    data.operations = [{ ...failedOperation, id: "op-held", entityType: "CREDIT_NOTE", status: "CANCELLED", lastErrorCode: null, lastErrorMessage: null, reason: "Not sent: the app asks an officer.", awaitsRefundNoteAnswer }];
+
+    render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
+
+    expect(screen.queryAllByText("Waiting for an officer")).toHaveLength(labels);
+    expect(screen.queryAllByText(/Not sent: the app asks an officer\./)).toHaveLength(labels);
   });
 });

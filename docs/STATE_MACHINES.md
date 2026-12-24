@@ -5659,6 +5659,10 @@ RUNNING payment refund-note create -> Xero returns its note -> the record
   kept out, or already records, closes it CANCELLED (`resolved-in-xero-after-run`);
   never SUCCEEDED. A record that committed but answered P2028 finishes as
   recorded
+card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
+  finds all it would raise held by a voided or retired note (#6010,
+  `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
+  officer". Held in part, it raises the rest and ends as usual
 RUNNING -> Reset stale running -> FAILED, then the organiser adjustment's
   stalled create answers (#4655, `INV-INT-034`): its note is written on the row
   before any allocation only where no other note is recorded and the row is

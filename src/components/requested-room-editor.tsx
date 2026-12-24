@@ -15,9 +15,8 @@ import { sendWrite } from "@/hooks/refused-write";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import {
   ROOM_OPTIONS_LOAD_FAILED,
-  ROOM_REQUEST_WRITE,
   readRoomOptions,
-  roomRequestRefusalMessage,
+  roomRequestWrite,
   type RoomRequestAudience,
 } from "@/components/requested-room-refusals";
 
@@ -215,10 +214,10 @@ export function RequestedRoomEditor({
               // sent. So DELETE keeps its plain meaning — remove the room this
               // booking is holding.
               fetch(writePath, { method: "DELETE" }),
-        ROOM_REQUEST_WRITE,
+        roomRequestWrite(audience),
       );
       if (!reply.ok) {
-        setError(roomRequestRefusalMessage(audience, reply));
+        setError(reply.message);
         return;
       }
 

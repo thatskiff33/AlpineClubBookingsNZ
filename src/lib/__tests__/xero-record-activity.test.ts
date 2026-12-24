@@ -20,9 +20,11 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: {
       findUnique: mocks.findUniqueMember,
+      findMany: async () => [], // a failed row's repaired state
     },
     payment: {
       findUnique: mocks.findUniquePayment,
+      findMany: async () => [], // a failed row's repaired state
     },
     booking: {
       findUnique: mocks.findUniqueBooking,
@@ -54,7 +56,8 @@ vi.mock("@/lib/prisma", () => ({
 // URL builder stays a recognisable stub. The organisation short code #2314
 // applies to these same links is pinned against the real builders in
 // `xero-server-deep-links.test.ts`; here it is stubbed out of the way.
-vi.mock("@/lib/xero-links", () => ({
+vi.mock("@/lib/xero-links", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-links")),
   buildXeroObjectUrl: (objectType: string, objectId: string) => `https://xero.test/${objectType}/${objectId}`,
   applyXeroOrgShortCode: (url: string | null) => url,
 }));

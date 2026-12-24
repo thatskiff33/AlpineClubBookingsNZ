@@ -97,6 +97,8 @@ admission, AND across cross-area tools, fail-closed) in
 | Tool pack / child | Required (fresh) permission |
 | --- | --- |
 | Config/readiness + sanitized correlation (AID-6A, #2375) | `support:view` |
+| Naming the member an audit event was recorded against (ALP-946) | that event's correlation permission: `support:view`, **and** the domain's own area for booking, membership, finance and lodge events; plus the personal-details tick |
+| Whether a booking's emails were sent (ALP-946) | `support:view`, `bookings:view` **and** `membership:view` |
 | Booking search, booking summary/link/party/request/audit evidence, per-night capacity (AID-6B, #2376) | `bookings:view` |
 | Booking bed-allocation and double-bed-sharing state (AID-6B, #2376) | `bookings:view` **and** `membership:view` |
 | Member search, per-member evidence, member eligibility (AID-6B, #2376) | `membership:view` |
@@ -556,9 +558,10 @@ application's own authoritative calculations.** Sixteen entries. Full reference:
   a reader instead, and the pack passes a strict one bound to its transaction. The
   pack doc records why an unthreaded settings read is not a small caveat but a
   fabricated finding about a named member.
-- **Thirteen more relation grants, plus the widened `Member`.** The allowlist now
-  names **twenty-six** relations, all by column. `Member` goes from two columns to
-  twenty-three — the most scrutinised change the allowlist has had — while the birth
+- **Thirteen more relation grants, plus the widened `Member`.** They took the
+  allowlist to twenty-six relations, all by column (ALP-946 has since added `EmailLog`,
+  making **twenty-seven**). `Member` went from two columns to
+  twenty-four — the most scrutinised change the allowlist has had — while the birth
   date, the address, the credentials, the two-factor state and every free-text
   column stay refused by PostgreSQL itself. The runtime refuses missing declared
   grants as under-provisioned and rejects table-wide SELECT on every column
@@ -582,9 +585,10 @@ application's own authoritative calculations.** Sixteen entries. Full reference:
 This section previously recorded the gap: `surfacesPersonalData` was declared
 truthfully across the packs and gated nothing. AID-7a closed it.
 
-An entry that surfaces personal data now either names the record it reads or
-declares itself a record **search**, and `defineDiagnosticsTool` refuses to define
-one that does neither — the registry does not build. The executor then refuses a
+An entry that surfaces personal data now names the record it reads, declares itself a
+record **search**, or holds the one closed exemption for an audit event's recorded member
+(`personalReadExemption`, five entries, ALP-946). `defineDiagnosticsTool` refuses to define
+one that does none of these — the registry does not build. The executor then refuses a
 per-record read of a record outside the investigation (`record_not_included`),
 refuses an entry whose rows name people when the personal-details tick is off
 (`sensitive_consent_required`), and refuses a model-invoked search on a request with
@@ -609,6 +613,13 @@ hop from them (the lane's reading of the owner's "GO broader"). A refused read n
 class table is in [`tools.md`](tools.md#the-personal-details-class); what is still
 refused, and why, is in
 [ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#still-refused-and-why).
+
+**Relaxed again the same day (Sekreton ALP-946).** The personal-details tick also lets
+the assistant name the member recorded against up to **three audit events a question**,
+who need not be in a selected record. The limit, the tick and the area rule are the
+lane's bounds on the owner's decision. See
+[`tools.md`](tools.md#the-one-read-that-names-no-record) and
+[ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#who-an-audit-event-was-recorded-against-owner-decision-18-december-2026).
 
 Everything that bounded the packs before still runs first: the fresh AND-ed area
 check, the exact-identifier argument shapes, the fixed projections, the column

@@ -14,6 +14,7 @@ import type { CalendarDate } from "@/lib/club-time";
 import { groupEventsByDay, monthGridRange } from "@/lib/calendar-client";
 import { MonthCalendar } from "./month-calendar";
 import { EventDialog } from "./event-dialog";
+import type { RefusalAudience } from "@/hooks/refused-write";
 import type { CalendarWorkPartyLink } from "./event-details-view";
 import { DayEventsDialog } from "./day-events-dialog";
 
@@ -26,6 +27,8 @@ interface CalendarViewProps {
    * create-and-view only; /admin/calendar leaves it true for full editing.
    */
   allowEditExisting?: boolean;
+  /** Whose calendar this is, which decides how a refusal reads (#5347); see EventDialog. */
+  audience: RefusalAudience;
   /** Where a work party's entry links to (#5148); see EventDialog. */
   workPartyLink?: CalendarWorkPartyLink;
 }
@@ -33,6 +36,7 @@ interface CalendarViewProps {
 export function CalendarView({
   canManage,
   allowEditExisting = true,
+  audience,
   workPartyLink = null,
 }: CalendarViewProps) {
   const canCreate = canManage;
@@ -223,6 +227,7 @@ export function CalendarView({
         canCreate={canCreate}
         canManage={canManage}
         canEditExisting={canEditExisting}
+        audience={audience}
         workPartyLink={workPartyLink}
         onSaved={fetchEvents}
       />

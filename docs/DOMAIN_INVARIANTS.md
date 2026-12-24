@@ -814,6 +814,7 @@ Prefix `INV-ADDPAY`.
 | `INV-ADDPAY-068` | Hand-back race is detected and alerted — orchestrator decision; owner has not ruled |
 | `INV-ADDPAY-040` | An unpaid review-raised request can be withdrawn; withdrawal retires every instrument, durably |
 | `INV-ADDPAY-041` | A voided refund note is never re-adopted or replayed by Xero |
+| `INV-ADDPAY-069` | A card refund's voided note waits for an officer, never re-raised |
 | `INV-ADDPAY-042` | A voided bank-transfer refund note is undone once, then asked once |
 | `INV-ADDPAY-043` | A later bank-transfer hand-back gets its own note, sized on its task |
 | `INV-ADDPAY-044` | An edit's after-commit mint leaves no live ask on an ended booking |

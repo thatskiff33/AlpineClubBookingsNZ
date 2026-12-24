@@ -7,6 +7,9 @@
  * "Password change required") keeps it; these are only for the bare one.
  */
 
+/** What a member can do about an access refusal no role would fix. */
+const SIGN_IN_AGAIN = "Sign out and back in, or contact the club if this keeps happening.";
+
 /**
  * The profile's Account Activity timeline. `GET /api/member/audit-log` answers
  * the signed-in member's own rows only and sends a worded 403 for every refusal
@@ -14,7 +17,7 @@
  * cannot fix it by asking for a role.
  */
 export const MEMBER_ACTIVITY_VIEW_FORBIDDEN =
-  "Your account activity could not be shown because access was refused. Sign out and back in, or contact the club if this keeps happening.";
+  `Your account activity could not be shown because access was refused. ${SIGN_IN_AGAIN}`;
 
 /**
  * The rooms to choose from, refused with a bare 403. The member route answers
@@ -22,7 +25,7 @@ export const MEMBER_ACTIVITY_VIEW_FORBIDDEN =
  * picker already checked the owner, so a signed-in session has changed since.
  */
 export const MEMBER_ROOM_OPTIONS_FORBIDDEN =
-  "The rooms to choose from could not be shown because access was refused. Sign out and back in, or contact the club if this keeps happening.";
+  `The rooms to choose from could not be shown because access was refused. ${SIGN_IN_AGAIN}`;
 
 /**
  * A room request the server refused as not the member's to change. The member
@@ -32,3 +35,37 @@ export const MEMBER_ROOM_OPTIONS_FORBIDDEN =
  */
 export const MEMBER_ROOM_REQUEST_NOT_YOURS =
   "Your room request was not saved. Only the member who made this booking can change its room request.";
+
+/**
+ * A calendar event refused with a bare 403 on the member calendar, which only
+ * adds events. `POST /api/calendar/events` lets in active committee members and
+ * officers with Lodge edit (`canManageCalendarEvents`), and the page checked
+ * that when it opened, so the committee role or access has changed since.
+ */
+export const MEMBER_CALENDAR_CHANGE_FORBIDDEN =
+  "The calendar was not changed. Only committee members and lodge officers can add events to it.";
+
+/** The meeting link, which `POST /api/calendar/events/[id]/join` gives the same people. */
+export const MEMBER_MEETING_JOIN_FORBIDDEN =
+  "The meeting was not opened. Only committee members and lodge officers can open a meeting from the calendar.";
+
+/**
+ * The member's own profile photo. `POST` and `DELETE /api/members/[id]/photo`
+ * let a member change their own, so a bare 403 on it is a proxy's, or the
+ * sign-in has changed to somebody else since the page opened.
+ */
+export const MEMBER_PHOTO_CHANGE_FORBIDDEN =
+  `Your photo was not changed because access was refused. ${SIGN_IN_AGAIN}`;
+
+/**
+ * A change to the member's own booking: its notes, arrival time, cancellation or
+ * draft confirmation. Those routes answer a bare 403 only to somebody who does
+ * not own the booking, and the page checked the owner when it opened, so the
+ * sign-in has changed since.
+ */
+export const MEMBER_BOOKING_CHANGE_FORBIDDEN =
+  `Your booking was not changed because access was refused. ${SIGN_IN_AGAIN}`;
+
+/** The refund figures shown before a member cancels, refused the same way. */
+export const MEMBER_CANCEL_PREVIEW_FORBIDDEN =
+  `The cancellation details could not be shown because access was refused. ${SIGN_IN_AGAIN}`;

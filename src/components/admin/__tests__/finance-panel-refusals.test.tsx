@@ -285,6 +285,9 @@ describe("opening credit import, lost replies", () => {
       target: { files: [new File(["Email,Amount\na@b.example,25"], "credits.csv", { type: "text/csv" })] },
     });
   const post = async () => fireEvent.click(await screen.findByRole("button", { name: /^Post \$/ }));
+  // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
+  // Safari stays silent when the file it still holds is chosen again.
+  const watchPicker = () => vi.spyOn(screen.getByLabelText<HTMLInputElement>("CSV file"), "value", "set");
 
   it.each<[string, Answer]>([
     ["a dropped connection", dropped],
@@ -295,9 +298,7 @@ describe("opening credit import, lost replies", () => {
     let previews = 0;
     stub([["/preview", () => (previews++ === 0 ? answer() : Response.json(PREVIEW))]]);
     render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={async () => {}} when={(iso) => iso} />);
-    // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
-    // a browser stays silent when the file it still holds is chosen again.
-    const emptied = vi.spyOn(screen.getByLabelText<HTMLInputElement>("CSV file"), "value", "set");
+    const emptied = watchPicker();
     pick();
     expect(await screen.findByRole("alert")).toHaveTextContent(/^The file could not be previewed$/);
     expect(emptied).toHaveBeenCalledWith("");
@@ -306,6 +307,29 @@ describe("opening credit import, lost replies", () => {
     pick();
     expect(await screen.findByRole("button", { name: /^Post \$/ })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // ALP-1071. MUTATION PROOF. Empty the picker only when a preview is refused and this goes red.
+  it("previewing: rows to fix keep the file's name, and the corrected file can be chosen again", async () => {
+    const unmatched = {
+      ...PREVIEW, batchKey: null, totalCents: 0, matchedCount: 0, errorCount: 1,
+      rows: [{
+        lineNumber: 2, memberId: null, memberName: null, memberEmail: null, amountCents: 2500, description: "",
+        errors: ["no member matches"],
+      }],
+    };
+    let previews = 0;
+    stub([["/preview", () => Response.json(previews++ === 0 ? unmatched : PREVIEW)]]);
+    render(<OpeningCreditImportDialog open onOpenChange={vi.fn()} onPosted={async () => {}} when={(iso) => iso} />);
+    const emptied = watchPicker();
+    pick();
+    expect(await screen.findByText("Unmatched")).toBeInTheDocument();
+    expect(emptied).toHaveBeenCalledWith("");
+    expect(screen.getByText("credits.csv")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("CSV file")).toBeEnabled());
+    pick();
+    expect(await screen.findByRole("button", { name: /^Post \$/ })).toBeEnabled();
+    expect(screen.queryByText("Unmatched")).toBeNull();
   });
 
   it("posting: a dropped connection never says it failed, and refreshes the batches list", async () => {
