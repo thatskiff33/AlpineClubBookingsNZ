@@ -7,17 +7,18 @@
  * A load (the work party list, the removal rule) and a preview write nothing: a
  * bare 403 says the admin role cannot view or check, and names Bookings. The
  * apply does write: a bare 403 shows the shared save reason, and a 4xx shows the
- * route's sentence. The route's 500 means it rolled back ("Nothing was changed"),
- * so only that exact sentence is kept; any other server fault may follow a commit,
- * and a dropped connection or an unreadable success may too, so they say the
- * result could not be confirmed. The worded 503 (the Xero lock-date check) and the
- * figures-changed 409 (by its code) are kept.
+ * route's sentence. Every server fault, including the route's own 500 ("Nothing
+ * was changed"), may follow a commit, because a connection lost at commit reaches
+ * that 500 too; so do a dropped connection and an unreadable success, and all say
+ * the result could not be confirmed. A failed preview says the total could not be
+ * checked. The worded 503 (the Xero lock-date check) and the figures-changed 409
+ * (by its code) are kept.
  *
- * MUTATION PROOF. Remove `rolledBack` or `worded` from `workPartyRefusalSentence`,
+ * MUTATION PROOF. Remove `worded` from `workPartyRefusalSentence`, or its preview
+ * fallback,
  * or put the old `data.error || "..."` back in either dialog, and the cases fail.
  */
 import "@testing-library/jest-dom/vitest";
-import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,13 +36,11 @@ import {
   BOOKING_WORK_PARTY_LOAD_FAILED,
   BOOKING_WORK_PARTY_VIEW_FORBIDDEN,
   WORK_PARTIES_VIEW_FORBIDDEN,
-  WORK_PARTY_ADD_ROLLED_BACK,
   WORK_PARTY_ADD_SERVER_UNCONFIRMED,
   WORK_PARTY_ADD_UNCONFIRMED,
   WORK_PARTY_LOAD_FAILED,
   WORK_PARTY_PREVIEW_FAILED,
   WORK_PARTY_PREVIEW_FORBIDDEN,
-  WORK_PARTY_REMOVE_ROLLED_BACK,
   WORK_PARTY_REMOVE_SERVER_UNCONFIRMED,
   WORK_PARTY_REMOVE_UNCONFIRMED,
 } from "@/components/admin/booking-desk-refusals";
@@ -127,13 +126,9 @@ describe("add to work party: the load", () => {
   });
 });
 
-// A preview writes nothing, so a server fault says the dialog's own "could not be
-// added" sentence; WORK_PARTY_PREVIEW_FAILED is for a reply it could not read.
-const ADD_FAILED = "The booking could not be added to the work party.";
-const REMOVE_FAILED = "The booking could not be removed from the work party.";
 
 describe("add to work party: the preview", () => {
-  it.each(loadRefusalCases(ADD_FAILED, WORK_PARTY_PREVIEW_FORBIDDEN))("%s", async (_name, answer, expected) => {
+  it.each(loadRefusalCases(WORK_PARTY_PREVIEW_FAILED, WORK_PARTY_PREVIEW_FORBIDDEN))("%s", async (_name, answer, expected) => {
     serve({ preview: answer });
     await previewAdd();
     await says(expected);
@@ -162,20 +157,14 @@ describe("add to work party: the apply", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it("keeps the route's own 500, which means it rolled back and changed nothing", async () => {
-    serve({ apply: () => reply(500, { error: WORK_PARTY_ADD_ROLLED_BACK }) });
-    await applyAdd();
-    await says(WORK_PARTY_ADD_ROLLED_BACK);
-  });
-
   it("keeps the route's worded Xero 503", async () => {
     serve({ apply: () => reply(503, { error: XERO_503, code: "XERO_LOCK_DATE_CHECK_FAILED" }) });
     await applyAdd();
     await says(XERO_503);
   });
 
-  it("does not say a 500 from a different step rolled back", async () => {
-    serve({ apply: () => reply(500, { error: "Something else" }) });
+  it("says the route's own 500 could not be confirmed, because a connection lost at commit reaches it too", async () => {
+    serve({ apply: () => reply(500, { error: "The booking could not be added to the work party. Nothing was changed." }) });
     await applyAdd();
     await says(WORK_PARTY_ADD_SERVER_UNCONFIRMED);
     expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was changed");
@@ -229,7 +218,7 @@ describe("remove from work party: the load and the preview", () => {
     await says(expected);
   });
 
-  it.each(loadRefusalCases(REMOVE_FAILED, WORK_PARTY_PREVIEW_FORBIDDEN))("preview: %s", async (_name, answer, expected) => {
+  it.each(loadRefusalCases(WORK_PARTY_PREVIEW_FAILED, WORK_PARTY_PREVIEW_FORBIDDEN))("preview: %s", async (_name, answer, expected) => {
     serve({ preview: answer });
     await openRemove();
     await says(expected);
@@ -263,10 +252,11 @@ describe("remove from work party: the apply", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it("keeps the route's own 500, which means it rolled back and changed nothing", async () => {
-    serve({ apply: () => reply(500, { error: WORK_PARTY_REMOVE_ROLLED_BACK }) });
+  it("says the route's own 500 could not be confirmed, because a connection lost at commit reaches it too", async () => {
+    serve({ apply: () => reply(500, { error: "The booking could not be removed from the work party. Nothing was changed." }) });
     await applyRemove();
-    await says(WORK_PARTY_REMOVE_ROLLED_BACK);
+    await says(WORK_PARTY_REMOVE_SERVER_UNCONFIRMED);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was changed");
   });
 
   it("keeps the route's worded Xero 503", async () => {
@@ -303,13 +293,3 @@ describe("remove from work party: the apply", () => {
   });
 });
 
-// The sentences the screens treat as "the route rolled back" are the route's own
-// 500 texts; pinned against its source so a reworded route cannot silently turn
-// them into "could not be confirmed".
-describe("the route's rolled-back sentences", () => {
-  it("are the ones the screens keep", () => {
-    const route = readFileSync("src/app/api/admin/bookings/[id]/work-party/route.ts", "utf8");
-    expect(route).toContain(WORK_PARTY_ADD_ROLLED_BACK);
-    expect(route).toContain(WORK_PARTY_REMOVE_ROLLED_BACK);
-  });
-});

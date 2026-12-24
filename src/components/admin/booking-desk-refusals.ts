@@ -1,5 +1,5 @@
 import { keptWordedSentence, writeOutcomeSentence } from "@/hooks/refused-write";
-import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 

@@ -13,7 +13,7 @@
  *
  * MUTATION PROOF. Put `data.error || "<fallback>"` (or the old `err.message`)
  * back in a component, or take `contended` or a `worded` status out of its
- * `deskWriteSentence` call, and the cases for that site fail.
+ * `writeOutcomeSentence` call, and the cases for that site fail.
  */
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
@@ -45,11 +45,10 @@ import { BookingNoEmailsControls } from "@/components/admin/booking-no-emails-co
 import { ResendAdditionalPaymentButton } from "@/components/admin/resend-additional-payment-button";
 import { WithdrawAdditionalPaymentButton } from "@/components/admin/withdraw-additional-payment-button";
 import {
-  deskWriteSentence,
   FRESH_COPY_FAILED,
   FRESH_COPY_SERVER_UNCONFIRMED,
   FRESH_COPY_UNCONFIRMED,
-  MANUAL_PAYMENT_FAILED,
+  manualPaymentFailed,
   manualPaymentUnconfirmed,
   NO_EMAILS_FAILED,
   NO_EMAILS_SERVER_UNCONFIRMED,
@@ -61,6 +60,7 @@ import {
   WITHDRAW_SERVER_UNCONFIRMED,
   WITHDRAW_UNCONFIRMED,
 } from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { contendedRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import {
   TRANSACTION_CONTENDED_CODE,
@@ -89,7 +89,7 @@ const readRoute = (path: string) => readFileSync(path, "utf8");
 const NOT_SENT =
   "Nothing was sent, and this email is never retried automatically because it carries a door code or payment link. Fix the cause, then send a fresh copy again.";
 const CARD_NOT_CANCELLED =
-  "The card provider would not cancel this request just now (a payment may be in progress). Nothing was changed - try again shortly.";
+  "The card provider did not confirm the cancellation (a payment may be in progress). What the member owes was not changed - try again shortly.";
 const RESEND_NOT_SENT = "We could not send the payment request email. Please try again.";
 const RESEND_UNREADABLE_SWITCH = "We could not check this booking's email settings, so nothing was sent. Please try again.";
 
@@ -103,7 +103,7 @@ describe("the routes' worded replies are the ones these screens keep", () => {
     expect(readRoute("src/app/api/admin/bookings/[id]/fresh-email-copy/route.ts")).toContain("{ status: 500 }");
   });
 
-  it("additional payment resend: its 502 and 503 say nothing was sent", () => {
+  it("additional payment resend: its 502 and 503 are worded for the officer", () => {
     const lib = readRoute("src/lib/additional-payment-resend-service.ts");
     expect(lib).toContain(RESEND_NOT_SENT);
     expect(lib).toContain(RESEND_UNREADABLE_SWITCH);
@@ -111,7 +111,7 @@ describe("the routes' worded replies are the ones these screens keep", () => {
     expect(lib.indexOf("await createAuditLog")).toBeGreaterThan(lib.indexOf("sendAdditionalPaymentReminderEmail({"));
   });
 
-  it("withdraw: its 502 says nothing was changed and its busy 503 says to check first", () => {
+  it("withdraw: its 502 says what the member owes was not changed and its busy 503 says to check first", () => {
     const route = readRoute("src/app/api/admin/bookings/[id]/additional-payment/withdraw/route.ts");
     expect(route).toContain("TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE");
     expect(readRoute("src/lib/additional-payment-withdraw.ts")).toContain(CARD_NOT_CANCELLED);
@@ -122,33 +122,23 @@ describe("the routes' worded replies are the ones these screens keep", () => {
     expect(route).toContain("transactionContendedResponse(");
     expect(route.indexOf("revalidateAdminPage(")).toBeGreaterThan(route.indexOf("applyManualBookingPayment("));
   });
-
-  it("the No emails route sends one 500 sentence, the screen's own", () => {
-    expect(readRoute("src/app/api/admin/bookings/[id]/no-emails/route.ts")).toContain(`"${NO_EMAILS_FAILED}"`);
-  });
 });
 
-describe("deskWriteSentence", () => {
+describe("writeOutcomeSentence", () => {
   const write = { failed: "failed", unconfirmed: "unconfirmed" };
   it("keeps a worded status only where the screen lists it", () => {
     const body = { error: "Nothing was sent." };
-    expect(deskWriteSentence(502, body, { ...write, worded: [502] })).toBe("Nothing was sent.");
-    expect(deskWriteSentence(502, body, write)).toBe("unconfirmed");
-    expect(deskWriteSentence(502, "<html>", { ...write, worded: [502] })).toBe("unconfirmed");
+    expect(writeOutcomeSentence(502, body, { ...write, worded: [502] })).toBe("Nothing was sent.");
+    expect(writeOutcomeSentence(502, body, write)).toBe("unconfirmed");
+    expect(writeOutcomeSentence(502, "<html>", { ...write, worded: [502] })).toBe("unconfirmed");
   });
 
   it("keeps the busy 503 only for a route that sends it", () => {
     const body = { error: TRANSACTION_CONTENDED_MESSAGE };
-    expect(deskWriteSentence(503, body, { ...write, contended: true })).toBe(TRANSACTION_CONTENDED_MESSAGE);
-    expect(deskWriteSentence(503, body, write)).toBe("unconfirmed");
+    expect(writeOutcomeSentence(503, body, { ...write, contended: true })).toBe(TRANSACTION_CONTENDED_MESSAGE);
+    expect(writeOutcomeSentence(503, body, write)).toBe("unconfirmed");
   });
 
-  it("keeps a route's rolled-back 500 only when the body is exactly its sentence", () => {
-    const rolledBack = "Nothing was changed.";
-    expect(deskWriteSentence(500, { error: rolledBack }, { ...write, rolledBack })).toBe(rolledBack);
-    expect(deskWriteSentence(500, { error: "boom" }, { ...write, rolledBack })).toBe("unconfirmed");
-    expect(deskWriteSentence(502, { error: rolledBack }, { ...write, rolledBack })).toBe("unconfirmed");
-  });
 });
 
 describe("fresh email copies", () => {
@@ -194,6 +184,13 @@ describe("fresh email copies", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
+  it("tells the officer what they can do: ask the owner, and reload to see whether the copy is listed as failed", async () => {
+    stubFetch(dropped);
+    await send();
+    await says("The owner may already have it, so ask them first. Reload the page to see whether this copy is listed as failed.");
+    expect(document.body).not.toHaveTextContent("delivery log");
+  });
+
   it("gives a 4xx with no sentence the screen's own message", async () => {
     stubFetch(() => reply(409, {}));
     await send();
@@ -216,18 +213,26 @@ describe("the No emails switch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes — I will tell the member myself" }));
   };
 
-  it("keeps the route's own 500, sent only when nothing was changed", async () => {
-    stubFetch(() => reply(500, { error: NO_EMAILS_FAILED }));
-    await press();
-    expect(await screen.findByRole("alert")).toHaveTextContent(NO_EMAILS_FAILED);
-  });
-
   it.each(refusalCases(NO_EMAILS_SERVER_UNCONFIRMED))("%s", async (_name, answer, expected) => {
     stubFetch(answer);
     await press();
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
     expect(mocks.toastError).toHaveBeenCalledWith(expected);
     expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
+  it("says the route's own 500 could not be confirmed: a connection lost at commit reaches it too", async () => {
+    stubFetch(() => reply(500, { error: NO_EMAILS_FAILED }));
+    await press();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(NO_EMAILS_SERVER_UNCONFIRMED);
+    expect(alert).not.toHaveTextContent(NO_EMAILS_FAILED);
+  });
+
+  it("gives a 4xx with no sentence the screen's own message", async () => {
+    stubFetch(() => reply(422, {}));
+    await press();
+    expect(await screen.findByRole("alert")).toHaveTextContent(NO_EMAILS_FAILED);
   });
 
   it("says a dropped connection could not be confirmed, with the dialog still open", async () => {
@@ -313,7 +318,7 @@ describe("manual payment", () => {
     stubFetch(answer);
     record();
     await alertSays(PAID_SERVER_FAULT);
-    expect(screen.getByRole("alert")).not.toHaveTextContent(MANUAL_PAYMENT_FAILED);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(manualPaymentFailed("paid"));
     expect(mocks.toastError).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Record and email member" })).toBeDisabled();
   });
@@ -323,6 +328,19 @@ describe("manual payment", () => {
     record();
     await alertSays(manualPaymentUnconfirmed("paid", false));
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("words a 4xx with no sentence by direction: a reversal is not 'could not record'", async () => {
+    stubFetch(() => reply(409, {}));
+    reverse();
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(manualPaymentFailed("unpaid")));
+    expect(manualPaymentFailed("unpaid")).toBe("Could not reverse this manual payment.");
+    cleanup();
+    vi.clearAllMocks();
+    stubFetch(() => reply(409, {}));
+    record();
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(manualPaymentFailed("paid")));
+    expect(manualPaymentFailed("paid")).toBe("Could not record this payment.");
   });
 
   it("names the reversal, not a recording, when a reversal cannot be confirmed", async () => {
@@ -358,7 +376,7 @@ describe("resend payment request", () => {
   it.each([
     ["502, the mail transport failed", 502, RESEND_NOT_SENT],
     ["503, the No emails switch could not be read", 503, RESEND_UNREADABLE_SWITCH],
-  ])("keeps the route's own %s sentence: nothing was sent", async (_name, status, sentence) => {
+  ])("keeps the route's own %s sentence", async (_name, status, sentence) => {
     stubFetch(() => reply(status, { error: sentence }));
     press();
     expect(await screen.findByText(sentence)).toBeInTheDocument();
@@ -409,7 +427,7 @@ describe("withdraw payment request", () => {
     expect(await screen.findByText(TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE)).toBeInTheDocument();
   });
 
-  it("keeps the route's 502, which says the card request was not cancelled and nothing changed", async () => {
+  it("keeps the route's 502, which says the provider did not confirm the cancellation and what the member owes was not changed", async () => {
     stubFetch(() => reply(502, { error: CARD_NOT_CANCELLED }));
     press();
     expect(await screen.findByText(CARD_NOT_CANCELLED)).toBeInTheDocument();

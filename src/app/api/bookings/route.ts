@@ -1614,14 +1614,9 @@ export async function POST(request: NextRequest) {
       if (contended) return contended;
       // #1888 — unexpected (non-typed) errors must not leak their message to
       // the client; the raw error stays in the log only.
-      // A 500, not a 400: an unexpected fault can follow the commit (the service
-      // reads the member after it) or be a connection lost at commit, so the
-      // screen must not read it as "your request was wrong, send it again".
+      // 500, not 400: the fault can follow the commit or be a connection lost at it.
       logger.error({ err }, "Failed to create draft booking");
-      return NextResponse.json(
-        { error: "Failed to create draft booking" },
-        { status: 500 }
-      );
+      return NextResponse.json({ error: "Failed to create draft booking" }, { status: 500 });
     }
   }
 
@@ -1869,13 +1864,8 @@ export async function POST(request: NextRequest) {
     if (contended) return contended;
     // #1888 — unexpected (non-typed) errors must not leak their message to
     // the client; the raw error stays in the log only.
-    // A 500, not a 400: an unexpected fault can follow the commit (the service
-    // reads the member after it) or be a connection lost at commit, so the screen
-    // must not read it as "your request was wrong, send it again".
+    // 500, not 400: the fault can follow the commit or be a connection lost at it.
     logger.error({ err }, "Failed to create booking");
-    return NextResponse.json(
-      { error: "Failed to create booking" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to create booking" }, { status: 500 });
   }
 }

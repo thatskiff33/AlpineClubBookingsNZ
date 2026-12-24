@@ -15,6 +15,7 @@
 */
 
 import "@testing-library/jest-dom/vitest"
+import { readFileSync } from "node:fs"
 import { useEffect } from "react"
 import {
   cleanup,
@@ -265,6 +266,15 @@ describe("creating a booking", () => {
     await alertSays(CREATE_UNCONFIRMED)
   })
 
+  it("says the route's own unexpected-fault reply could not be confirmed, never failed", async () => {
+    // The route's last catch: a fault that can follow the commit or a lost connection at commit.
+    createAnswer = () => response({ error: "Failed to create booking" }, { status: 500 })
+    await reachReviewStep()
+    await create()
+    await alertSays(CREATE_SERVER_UNCONFIRMED)
+    expect(alertElement()).not.toHaveTextContent(CREATE_FAILED)
+  })
+
   it("gives a 4xx with no sentence the screen's own message", async () => {
     createAnswer = () => response({}, { status: 400 })
     await reachReviewStep()
@@ -317,10 +327,28 @@ describe("saving a draft", () => {
     await alertSays(DRAFT_UNCONFIRMED)
   })
 
+  it("says the route's own unexpected-fault reply could not be confirmed, never failed", async () => {
+    createAnswer = () => response({ error: "Failed to create draft booking" }, { status: 500 })
+    await reachReviewStep()
+    await draft()
+    await alertSays(DRAFT_SERVER_UNCONFIRMED)
+    expect(alertElement()).not.toHaveTextContent(DRAFT_FAILED)
+  })
+
   it("gives a 4xx with no sentence the screen's own message", async () => {
     createAnswer = () => response({}, { status: 400 })
     await reachReviewStep()
     await draft()
     await alertSays(DRAFT_FAILED)
+  })
+})
+
+// The screens read these two replies as "outcome unknown" only because the route
+// answers 500, not 400, for an unexpected fault; pinned against its source.
+describe("the route's unexpected-fault replies", () => {
+  it("are 500, because they can follow the commit", () => {
+    const route = readFileSync("src/app/api/bookings/route.ts", "utf8")
+    expect(route).toMatch(/\{ error: "Failed to create booking" \},\s*\{ status: 500 \}/)
+    expect(route).toMatch(/\{ error: "Failed to create draft booking" \},\s*\{ status: 500 \}/)
   })
 })
