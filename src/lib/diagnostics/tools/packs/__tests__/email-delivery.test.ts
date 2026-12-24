@@ -499,10 +499,12 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     expect(tool.evidenceScope).toContain(
       "invoice emails Xero sends are recorded only when they were withheld",
     );
-    // `admin-roster-service.ts` records the member whose address was used.
+    // `admin-roster-service.ts` records the member whose address was used, and
+    // `resolveNotificationRecipients` the family adults told for a member with no login.
     expect(tool.evidenceScope).toContain(
-      "chore roster for a dependant who uses a parent's address is recorded against the parent",
+      "An email about a dependant that went to a family adult (a chore roster, a guest-consent request, a notice that they were added) is recorded against that adult",
     );
+    expect(tool.evidenceScope).toContain("from the booking's own page, when that page offers it");
     expect(tool.evidenceScope).toContain("older emails are deleted");
     expect(tool.evidenceScope).toContain("merged");
   });
@@ -521,6 +523,10 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     // Two writers record the same status, and the columns cannot tell them apart.
     expect(tool.description).toContain('"No emails" switch');
     expect(tool.description).toContain("whoever created the booking");
+    // Withheld on a retry, after a first send that nobody can account for.
+    expect(tool.description).toContain(
+      "an earlier send that was cut off may still have arrived",
+    );
   });
 
   it("reports a missing time as null, not as an empty value", () => {

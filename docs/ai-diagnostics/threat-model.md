@@ -247,7 +247,8 @@ flowchart TD
   With the search tick off none of this is reachable: the assistant can read only
   what the operator chose and, one step only, what is directly linked to it — the
   linked records' state with no tick, their names only with the personal-details
-  tick.
+  tick. The exceptions are audit events, which are not records an operator chooses, and
+  the member one was recorded against (AC11).
 
 - **AC11 — Naming people through the audit trail (accepted, bounded).** Text somebody
   else wrote steers the assistant, or a curious admin asks it, to name the members
@@ -280,7 +281,10 @@ flowchart TD
   bypasses the tick and the limit, and could list each named person's recorded activity
   for as long as audit rows are kept
   ([ADR-007](decisions/ADR-007-least-privilege-select-only-database-credential.md#addendum-18-dec-2026-the-audit-actor-and-email-delivery)).
-  The summary, details, metadata and network fields stay out of its reach.
+  The summary, details, metadata and network fields stay out of its reach. It also reads
+  the kind and time of every email the site records, and who a booking email was for. Who
+  sign-in, account and other mail was for can often be inferred; the same section of
+  ADR-007 accepts that.
 
 ## Fail-closed control matrix
 

@@ -449,8 +449,10 @@ about the booking.
 **Two kinds of booking mail are recorded differently.** The invoice emails Xero sends for
 the club are recorded only when they were withheld: by the booking's "No emails" switch
 or, for a booking's own invoice, by the choice not to email the member. So having no row
-for one says nothing about whether it was sent. And a chore roster for a dependant who
-uses a parent's address is recorded against the parent, not the dependant.
+for one says nothing about whether it was sent. And an email about a dependant that went
+to a family adult is recorded against that adult, not the dependant: a chore roster sent to
+a parent's address, or a guest-consent or guest-added notice for a member with no login.
+For those, ask about the booking.
 
 | `outcome` | What happened |
 | --- | --- |
@@ -465,7 +467,7 @@ uses a parent's address is recorded against the parent, not the dependant.
 | `bounced_after_sending` | It was sent and came back |
 | `address_blocked_before_sending` | The address was already blocked, so it was not sent |
 | `bounced_or_address_blocked` | One of the last two; the row does not say which |
-| `withheld_by_choice` | The booking's "No emails" switch was on, or whoever created the booking chose not to email the member. The row does not say which |
+| `withheld_by_choice` | The booking's "No emails" switch was on, or whoever created the booking chose not to email the member. The row does not say which. An earlier send that was cut off may still have arrived |
 | `withheld_test_site` | This is a test site, which sends no mail |
 | `unrecognised_state` | A stored value this release does not know |
 
@@ -481,7 +483,7 @@ is finance evidence. A name this release does not know reads `unrecognised_templ
 `lastAttemptAt` is returned only beside `accepted_by_mail_server` and
 `bounced_after_sending`. On any other row the column does not mean "last tried": it is
 also set when the row is written, by the job that gives up on an email nobody sent, and
-when an officer retires a row or presses **Try again**.
+when the app retires a row, and it is back-dated when an officer presses **Try again**.
 
 The outcome is not `keyedEmailRowState` (`src/lib/email/keyed-email-state.ts`), which
 decides whether a member counts as told. That rule needs the stored bodies, which this
@@ -491,7 +493,7 @@ role cannot read.
 **Admin → Help & system → Email Deliverability** lists a failed email only once it has no
 retries left, so it does not show `failed_below_retry_ceiling` or
 `failed_no_copy_to_resend`. A booking confirmation, a pre-arrival reminder or a guest
-payment link can be sent afresh from the booking's own page
+payment link can be sent afresh from the booking's own page, when that page offers it
 ([email-deliverability.md](../guides/email-deliverability.md#send-a-fresh-copy-of-a-booking-email)).
 
 ## Evidence sources

@@ -136,18 +136,14 @@ const NO_RECORD_CHOSEN_REMEDIES = {
  * AN EVENT LOOKUP NEEDS NO RECORD (ALP-946), so "no record's data was read" stops being
  * true the moment one returns an event: that is an event's data, and usually a member's
  * name. The exception is then stated in the same sentence, whether or not the event
- * named anybody.
+ * named anybody. It gives no number: other tools list audit events too, so the lookups
+ * are not the total read. Who was named has its own caveat, and that one is counted.
  */
 function noRecordChosenCaveat(
   remedy: keyof typeof NO_RECORD_CHOSEN_REMEDIES,
   eventsFound: number,
 ): string {
-  const beyond =
-    eventsFound === 0
-      ? ""
-      : eventsFound === 1
-        ? " beyond 1 audit event and who it was recorded against"
-        : ` beyond ${eventsFound} audit events and who they were recorded against`;
+  const beyond = eventsFound === 0 ? "" : " beyond audit events";
   return `no record was chosen, so no record's data was read${beyond} — ${NO_RECORD_CHOSEN_REMEDIES[remedy]}`;
 }
 
@@ -160,9 +156,10 @@ export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
   /**
    * The same refusal with the box ALREADY ticked, on a page older than the wording it
-   * now carries (ALP-946). "Tick it" would send the operator to a box that is ticked.
+   * now carries (ALP-946). "Tick it" would send the operator to a box that is ticked, and
+   * that page shows it under its old label, so the label is not quoted.
    */
-  personalDetailsWordingOutdated: `who an audit event was recorded against was not read — this page was opened before the wording beside “${DIAGNOSTICS_CONSENT_COPY.record.label}” changed, so open this page again in a new tab and tick it there`,
+  personalDetailsWordingOutdated: `who an audit event was recorded against was not read — this page was opened before the wording beside the personal-details box changed, so open this page again in a new tab and tick it there`,
   /** A record outside the question was refused, on a page whose rows have record buttons. */
   recordNotIncluded: `a record that is not part of this question was not read — choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   /** The same refusal, asked from a page with no record button to send the operator to. */

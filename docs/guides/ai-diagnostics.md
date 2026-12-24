@@ -98,11 +98,12 @@ said.
 
 - An invoice email Xero sends is recorded only when it was withheld, so "nothing
   recorded" does not mean the invoice was not sent.
-- A chore roster for a child who uses a parent's address is listed under the parent.
+- An email about a child that went to a parent, such as a chore roster or a request to be
+  added as a guest, is listed under the parent. Ask about the booking instead.
 - **Diagnostics cannot resend an email.** To send a booking confirmation, pre-arrival
   reminder or guest payment link again, use
   [Send a fresh copy of a booking email](email-deliverability.md#send-a-fresh-copy-of-a-booking-email)
-  on the booking's own page. **Admin → Help & system → Email Deliverability** lists a
+  on the booking's own page, when it is offered there. **Admin → Help & system → Email Deliverability** lists a
   failed email only once the site has stopped retrying it.
 
 ## Cost per question

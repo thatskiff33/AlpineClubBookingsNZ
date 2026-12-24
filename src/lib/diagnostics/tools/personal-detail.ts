@@ -333,9 +333,9 @@ export function requiresPersonalDetailsTick(
  * An audit event is not a record an operator can select, so the ledger has nothing to
  * say and two other bounds stand in, in this order. THE TICK first, so a refused lookup
  * costs nothing — and it must have been made under wording that says it covers people
- * outside the selected records, which is what `unselectedPersonalReadsGranted` means. THEN THE COUNT, claimed before the read and spent whatever the read
- * does: a claim handed back on failure would let a caller retry its way to a fourth
- * name.
+ * outside the selected records, which is what `unselectedPersonalReadsGranted` means. THEN
+ * THE COUNT, claimed before the read and spent whatever the read does: a claim handed
+ * back on failure would let a caller retry its way to a fourth name.
  */
 export function exemptPersonalReadRefusal(
   tool: Parameters<typeof requiresPersonalDetailsTick>[0],

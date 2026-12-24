@@ -23,7 +23,7 @@ reason: the same growth as the file's; the gate order is the contract the
   executor's tests pin, and the decision itself was moved out.
 
 file: src/lib/diagnostics/tools/provision-role.ts
-lines: 1264
+lines: 1266
 reason: the allowlist is one reviewed list, and each grant is argued for in the
   paragraph above it; a second file would split the list from its reasons.
 

@@ -173,8 +173,9 @@ addendum describes: on the next deploy, with no migration and no second path.
   recipient column is readable for it, but that does not hide the person. Many of these
   emails are sent in the same moment as an audited action, and the audit row gives that
   action, its record id and its recorded member. Matching the two on kind and time names
-  the likely recipient. It is an inference, not a stored fact: it is weaker where several
-  people did the same thing at once, and fails where the action is not audited.
+  the likely recipient. It is an inference, not a stored fact, and weaker where several
+  people did the same thing at once. An unaudited action is no protection either: other
+  readable times, such as when a member record was created, can be matched the same way.
 - **The old version during a switch** reads the wider role as `over_privileged` and
   refuses its record lookups until cutover
   ([deployment.md](../deployment.md#adding-a-relation-grant-later)).

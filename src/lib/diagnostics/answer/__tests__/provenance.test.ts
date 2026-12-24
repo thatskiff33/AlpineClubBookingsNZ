@@ -620,14 +620,17 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
       const named = line({ found: 1, named: 1 });
       expect(named).not.toContain("so no record's data was read —");
       expect(named).toContain(
-        `no record was chosen, so no record's data was read beyond 1 audit event and who it was recorded against — ${remedy.replace(/\.$/, "")}; the member recorded against 1 audit event was named.`,
+        `no record was chosen, so no record's data was read beyond audit events — ${remedy.replace(/\.$/, "")}; the member recorded against 1 audit event was named.`,
       );
       // An event was read even when it names nobody.
       const nobody = line({ found: 2, named: 0 });
       expect(nobody).toContain(
-        "was read beyond 2 audit events and who they were recorded against —",
+        "was read beyond audit events —",
       );
       expect(nobody).not.toContain("named");
+      // The lookups are not every event read: a search of recent events lists many more,
+      // so the sentence gives no total.
+      expect(nobody).not.toMatch(/\d+ audit event/);
     }
   });
 
@@ -647,7 +650,9 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     expect(outdated).not.toContain(
       DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
     );
-    expect(outdated).toContain(DIAGNOSTICS_CONSENT_COPY.record.label);
+    // That page shows the box under its OLD label, so quoting this one would not find it.
+    expect(outdated).not.toContain(DIAGNOSTICS_CONSENT_COPY.record.label);
+    expect(outdated).toContain("the personal-details box");
     expect(outdated).toContain("open this page again in a new tab");
     // The ordinary refusal keeps its remedy, and a stale tab that lost nothing is told nothing.
     expect(line(false, "personal_details_required")).toContain(

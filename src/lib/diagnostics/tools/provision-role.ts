@@ -245,11 +245,13 @@ export interface AiDiagnosticsSelectGrant {
  *    the tool's and is accepted in the threat model (AC11): this column joined to the
  *    `Member` names already granted lists each person's recorded activity.
  *  - `EmailLog`, for `diagnostics.email_delivery_state` (`packs/email-delivery.ts`):
- *    delivery state and nothing about the message. Every column that says who it went
- *    to or what it said is withheld, INCLUDING FROM A PRESENCE TEST, for the reason
+ *    delivery state and nothing about the message. Every column that holds an address
+ *    or what it said is withheld, INCLUDING FROM A PRESENCE TEST, for the reason
  *    above — `"to"`, `"subject"`, `"htmlBody"`, `"bookingRetryHtmlBody"`,
  *    `"errorMessage"`, `"messageId"` and `"providerMessageId"` — and so is the whole
- *    of `EmailSuppression`, which is a list of addresses.
+ *    of `EmailSuppression`, which is a list of addresses. A booking email's recipient
+ *    IS readable by a direct connection, as `"bookingRecipientMemberId"`; the tool only
+ *    compares it and never projects it.
  */
 export const SELECT_GRANTS: readonly AiDiagnosticsSelectGrant[] = [
   {

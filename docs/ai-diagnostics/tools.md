@@ -297,7 +297,9 @@ sends `consentWordingVersion` with the tick, and `ask/route.ts` grants
 `DIAGNOSTICS_CONSENT_WORDING_VERSION` (`consent-copy.ts`). A tab opened before a change
 sends an old version or none: its question is answered and its tick still covers the
 selected records, but an event-actor lookup is refused before it spends one of the three.
-Change the label or description and `consent.test.ts` fails until the version is raised.
+Change the label or description and `consent.test.ts` fails until somebody updates the
+wording it pins. Raise the version with it whenever the new words widen what the tick
+allows; the test cannot judge that.
 
 After a successful read, `noteExemptPersonalRead` tells the session how many events were
 found and how many named somebody. Those two counts are what the line under the answer

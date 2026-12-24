@@ -165,7 +165,7 @@ export const DIAGNOSTICS_CONSENT_WORDING_VERSION = 1;
  * loading the page again in this one would lose the conversation.
  */
 export const DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT =
-  "If it is already ticked, this page was opened before the wording beside it changed: open this page again in a new tab and tick it there.";
+  "If the personal-details box is already ticked, this page was opened before the wording beside that box changed: open this page again in a new tab and tick it there.";
 
 /**
  * Operator-facing copy for the two conversation ticks (ADR-004 §1).
@@ -220,7 +220,7 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      * It also says the two bounds: the count, and that a found record follows no
      * links.
      */
-    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, and may look one up from a list or from a record it already found, but at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question.`,
+    description: `Off by default, and once ticked it stays on for this conversation until you clear it. Leave it off and you choose every record yourself; the assistant can then only read the ones you picked and what is directly linked to them, apart from audit events, and who one was recorded against if the box above is ticked. Tick it and the assistant may also run searches that return lists of members, bookings and payments — and those lists carry names, so this is a separate way for personal details to reach the answer even with the box above unticked. A record it finds by an exact reference, id or email address can then be read too: the assistant decides which, and may look one up from a list or from a record it already found, but at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question.`,
     badge: "Search: on for this conversation",
     clearLabel: "Clear search for this conversation",
   },

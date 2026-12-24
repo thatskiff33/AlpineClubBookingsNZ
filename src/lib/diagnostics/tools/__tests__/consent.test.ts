@@ -898,6 +898,10 @@ describe("consent ledger — contracts with the rest of the substrate (#2785)", 
     // checkbox says it — with the same number the ledger enforces.
     const search = DIAGNOSTICS_CONSENT_COPY.search;
     expect(search.description).toContain("the assistant decides which");
+    // With search off the other tick still names people nobody chose (ALP-946).
+    expect(search.description).toContain(
+      "apart from audit events, and who one was recorded against if the box above is ticked",
+    );
     expect(search.description).toContain(
       `at most ${DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX} join one question`,
     );

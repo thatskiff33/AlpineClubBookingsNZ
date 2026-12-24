@@ -218,8 +218,9 @@ the control's own label:
 | the member recorded against an audit event was named | "the member recorded against 1 audit event was named" ("the members recorded against N audit events were named"). It counts events, not lookups, and never says who |
 
 **An event lookup needs no record, so the no-record sentence makes an exception for it.**
-Once one returns an event, the sentence says no record's data was read "beyond 1 audit
-event and who it was recorded against", whether or not the event named anybody.
+Once one returns an event, the sentence says no record's data was read "beyond audit
+events", whether or not the event named anybody. It gives no number, because other tools
+list audit events too.
 
 The no-record sentence and the two counts are information, not a failure: none of them
 marks the line as carrying a caveat.
