@@ -453,7 +453,7 @@ describe("the feedback live regions are registered before they have content (#21
     [
       "MinimumNightStaySection",
       () => <MinimumNightStaySection />,
-      /Failed to fetch minimum stay policies/i,
+      /Could not load the minimum stay policies/i,
     ],
   ];
 
