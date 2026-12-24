@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import {
   formatRedactedJson,
   redactSensitiveJson,
@@ -396,6 +397,7 @@ describe("redact-sensitive-json", () => {
       ["a URL-encoded address", "/members?q=jane%40example.test&page=2"],
       ["a phone number", "0211234567"],
       ["a phone number with a prefix", "021-12345678"],
+      ["a phone number after an @", "@0211234567"],
     ])("hides the whole word holding %s and keeps the sentence", (_what, word) => {
       const stored = redactSensitiveText(`Contact ${word} was rejected {"status":400}`);
       expect(stored).toBe('Contact [REDACTED] was rejected {"status":400}');
@@ -403,6 +405,32 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(stored)).toBe(stored);
       // Without the JSON, the whole text still goes.
       expect(redactSensitiveText(`Contact ${word} was rejected`)).toBe("[REDACTED]");
+    });
+
+    // The first pass leaves `[REDACTED]` in the sentence. Read as the start of
+    // JSON, that bracket would send the whole line down the text rules, which
+    // blank all of it for one long number and take seconds over long JSON.
+    it("keeps the sentence when a redacted line is redacted again", () => {
+      const line = 'Contact jane@example.test was rejected {"ErrorNumber":10,"at":1782864000000}';
+      expect(redactSensitiveText(redactSensitiveText(line))).toBe(
+        "Contact [REDACTED] was rejected [REDACTED]",
+      );
+      // What a second pass hid before still goes: a number, a key, a named token.
+      expect(redactSensitiveText("/pay/[REDACTED] failed [1782864000000]")).toBe(
+        "/pay/[REDACTED] failed [REDACTED]",
+      );
+      expect(redactSensitiveText('/pay/[REDACTED] failed {"jane@example.test":1}')).toBe(
+        "/pay/[REDACTED] failed [REDACTED]",
+      );
+      expect(redactSensitiveText(`/pay/[REDACTED] token=["${TOKEN}"]`)).not.toContain(TOKEN);
+    });
+
+    it("redacts a line with long JSON again without stalling", () => {
+      const json = JSON.stringify(Array(4000).fill({ id: 1, ok: true, c: "abc" }));
+      const once = redactSensitiveText(`Bearer ${TOKEN} ${json}`);
+      const started = process.hrtime.bigint();
+      expect(redactSensitiveText(once)).toBe(once);
+      expect(realElapsedMs(started)).toBeLessThan(2_000);
     });
 
     it("leaves ordinary words and ids before JSON alone", () => {

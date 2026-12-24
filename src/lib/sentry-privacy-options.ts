@@ -192,7 +192,7 @@ export function redactTokensInText(text: string): string {
 /**
  * `redactSensitiveJson`, with `redactTokensInText` on every string it kept. That
  * second pass judges what the first one made into text: a bigint's digits, an
- * error's name, and the numbers in JSON that follows a redacted address.
+ * error's name, and the numbers in JSON that follows redacted text.
  */
 export function redactTokensInJson(value: unknown): unknown {
   const redactStrings = (node: unknown): unknown => {

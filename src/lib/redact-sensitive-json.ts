@@ -467,7 +467,8 @@ function redactJsonStringCandidate(
   ctx: RedactionContext
 ): string | null {
   const trimmed = value.trim();
-  const firstBraceIndex = trimmed.search(/[{[]/);
+  // `[REDACTED]` is this redactor's own mark, not the start of JSON.
+  const firstBraceIndex = trimmed.search(/\[(?!REDACTED\])|\{/);
 
   if (firstBraceIndex === -1) {
     return null;
@@ -511,8 +512,13 @@ function redactJsonStringCandidate(
   const outerRendered = ctx.rendered;
   ctx.rendered = new Map<object, Map<number, MemoisedSubtree>>();
   try {
+    const before = trimmed.slice(0, firstBraceIndex);
     const json = JSON.stringify(redactSensitiveJsonValue(parsed, 0, ctx));
-    return `${redactTextBeforeJson(trimmed.slice(0, firstBraceIndex), ctx)}${json}`;
+    // The mark says this line was redacted before. Its JSON is then judged as
+    // text too, which also hides a phone-like number or a key holding an address.
+    return before.includes(REDACTED_SECRET)
+      ? redactTextWordByWord(before + json, ctx)
+      : redactTextWordByWord(before, ctx) + json;
   } catch {
     return null;
   } finally {
@@ -552,7 +558,7 @@ function redactSecretsInText(value: string): string {
  * blank a whole value differ: here an email address or a phone-like number
  * costs the word holding it, or everything under `blankTextBeforeJson`.
  */
-function redactTextBeforeJson(text: string, ctx: RedactionContext): string {
+function redactTextWordByWord(text: string, ctx: RedactionContext): string {
   const redacted = redactSecretsInText(text);
   const kept = redacted.replace(/\S+/g, (word) =>
     isSensitiveWord(word) ? REDACTED_SECRET : word

@@ -1427,8 +1427,9 @@ Text that ends in JSON gets the same rules on both halves. The two rules that
 otherwise blank a whole value, for an email address and for a phone-like number,
 act differently on the text before the JSON. In the log and in stored messages,
 only the word holding it is replaced: an officer reads a stored Xero failure for
-the sentence around it. Sentry gets none of that text, since the words around an
-address can name its owner.
+the sentence around it. Sentry gets none of the text before the JSON when it
+holds one, since the words around an address can name its owner. A line that was
+redacted before has its JSON judged as text too.
 
 ### Operator checklist
 
