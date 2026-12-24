@@ -3,11 +3,9 @@ import "server-only";
 import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Prisma } from "@prisma/client";
 
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { postPaidAnotherWayClose, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
-import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
-import { buildCardRefundStillOwedRecoveryKey, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
-import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
+import { buildCardRefundStillOwedRecoveryKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /**
@@ -107,7 +105,7 @@ export function paidAnotherWayOutcome(paidBack: PaidBackChoice, rest: PaidBackRe
  */
 export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   operation: { id: string; type: string; idempotencyKey: string; bookingId: string; paymentId: string; paymentIntentId: string; amountCents: number;
-    stripeKeyPrefix: string | null; allocationPlan: unknown };
+    stripeKeyPrefix: string | null; allocationPlan: Prisma.JsonValue };
   recordId: string; amountCents: number; owedCents: number; paidBack: PaidBackChoice; rest: PaidBackRestChoice | null;
   unsent: ReadonlyArray<{ paymentTransactionId: string; amountCents: number }>; unsentTransactionIds: readonly string[]; closedAt: Date; actingMemberId: string;
 }): Promise<{ restCents: number; stillOwedOperationId: string | null }> {
@@ -116,12 +114,10 @@ export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, jour
   const stillOwedOperationId = input.rest === "still-owed" && restCents > 0
     ? await carryStillOwedRest(tx, { operation, recordId: input.recordId, restCents, slices: stillOwedRestSlices(input.unsent, input.amountCents, restCents), closedAt: input.closedAt })
     : null;
-  const prefix = cardRefundOperationStripeKeyPrefix(operation);
   await postPaidAnotherWayClose(tx, journal, { bookingId: operation.bookingId, obligation: await resolveCardRefundObligation(tx, operation), recordId: input.recordId,
     amountCents: input.amountCents, restCents, rest: input.paidBack === "full" ? null : input.rest,
     // #4516 review L2: a slice already made answers its own reservation when its refund is recorded; never closed here.
-    attemptKeys: [operation.idempotencyKey, ...(parseRefundAllocationPlan(operation.allocationPlan) ?? [])
-      .filter((slice) => !slice.madeRefundId).map((slice) => refundSliceStripeIdempotencyKey(prefix, slice))],
+    attemptKeys: [operation.idempotencyKey, ...recoveryRowSlices(operation).slices.filter(({ slice }) => !slice.madeRefundId).map(({ attemptKey }) => attemptKey)],
     transactionIds: input.unsentTransactionIds, closedAt: input.closedAt, actorMemberId: input.actingMemberId });
   return { restCents, stillOwedOperationId };
 }

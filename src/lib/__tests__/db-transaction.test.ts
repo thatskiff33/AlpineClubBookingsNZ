@@ -88,11 +88,18 @@ describe("withStoreTransaction", () => {
     const result = await withStoreTransaction(client as never, async (tx) => `ran-with:${String(tx)}`);
     expect(client.$transaction).toHaveBeenCalledTimes(1);
     expect(result).toBe("ran-with:OWN_TX");
+    expect(client.$transaction.mock.calls[0]).toHaveLength(1); // no options given: Prisma's own default
+  });
+
+  it("opens its own transaction with the caller's options", async () => {
+    const client = root();
+    await withStoreTransaction(client as never, async () => undefined, { maxWait: 10_000, timeout: 30_000 });
+    expect(client.$transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
   });
 
   it("joins a transaction client and opens nothing", async () => {
     const tx = txClient();
-    const result = await withStoreTransaction(tx as never, async (joined) => joined);
+    const result = await withStoreTransaction(tx as never, async (joined) => joined, { timeout: 30_000 });
     expect(result).toBe(tx);
     expect(tx.$transaction).not.toHaveBeenCalled();
   });
