@@ -16,6 +16,7 @@ import {
   withoutDatasetQueryKeys,
 } from "@/lib/admin-dataset-reset-state";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
 import { financeLoadSentence, financeWriteSentence, SUBSCRIPTIONS_VIEW_FORBIDDEN } from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import { getAgeTierLabel, useAgeTierOptions } from "@/lib/use-age-tier-options";
@@ -284,6 +285,7 @@ export default function SubscriptionsPage() {
   const syncActionInFlight = useRef(false);
   const [syncMessage, setSyncMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [xeroContactGroupsList, setXeroContactGroupsList] = useState<XeroContactGroup[]>([]);
+  const [xeroContactGroupsError, setXeroContactGroupsError] = useState("");
   const [xeroContactGroupsLoaded, setXeroContactGroupsLoaded] = useState(true);
 
   async function handleSync(mode: MembershipSyncMode) {
@@ -406,7 +408,9 @@ export default function SubscriptionsPage() {
   useEffect(() => {
     loadAdminXeroContactGroups()
       .then((result) => setXeroContactGroupsList(result.groups))
-      .catch(() => setXeroContactGroupsList([]));
+      .catch((error: unknown) =>
+        setXeroContactGroupsError(refusalMessageOr(error, "Failed to load Xero contact groups")),
+      );
   }, []);
 
   const buildSubscriptionsSearchParams = useCallback(() => {
@@ -646,6 +650,12 @@ export default function SubscriptionsPage() {
                   </SelectContent>
                 </Select>
               </div>
+            )}
+            {/* The filter is missing because its groups did not load, not because there are none. */}
+            {xeroContactGroupsError && (
+              <p role="alert" className="max-w-xs self-end text-xs text-destructive">
+                The Xero contact group filter is not available. {xeroContactGroupsError}
+              </p>
             )}
           </>
         }
