@@ -63,8 +63,9 @@
  *     `Payment."manuallyMarkedPaidByMemberId"`, `ManualRefundTask.`
  *     `"completedByMemberId"`, `RefundRequest."memberId"`/`"reviewedBy"`,
  *     `XeroSyncOperation."createdByMemberId"`/`"manuallyResolvedById"` and
- *     `AuditLog."actorMemberId"`/`"subjectMemberId"`/`"memberId"` are all
- *     ungranted.
+ *     `AuditLog."subjectMemberId"`/`"memberId"` are all ungranted.
+ *     `AuditLog."actorMemberId"` is granted (ALP-946) but read only by
+ *     `packs/audit-actor.ts`, never here.
  *
  * ONE COLUMN IS GRANTED SO THAT IT NEVER HAS TO BE PROJECTED, and it is worth
  * calling out because it is the pattern #2377 asks for by name.
@@ -1068,12 +1069,13 @@ const FINANCE_AUDIT_ROW_LIMIT = 18;
  * reference, and echoing the caller's own argument back on every row would only
  * spend the entry's byte ceiling.
  *
- * The three member-identifying columns (`memberId`, `actorMemberId`,
- * `subjectMemberId`), the free text (`summary`, `details`), the arbitrary
- * `metadata` JSON, and `ipAddress`/`userAgent` all remain ungranted, exactly as
- * AID-6A left them. So this entry can say that a refund event occurred on this
- * payment, at this instant, with this outcome — and cannot say who did it, from
- * where, or what they typed.
+ * `memberId` and `subjectMemberId`, the free text (`summary`, `details`), the
+ * arbitrary `metadata` JSON, and `ipAddress`/`userAgent` all remain ungranted,
+ * exactly as AID-6A left them. `actorMemberId` is granted since ALP-946 and is still
+ * not read here: only `packs/audit-actor.ts` reads it, behind the personal-details
+ * tick. So this entry can say that a refund event occurred on this payment, at this
+ * instant, with this outcome — and cannot say who did it, from where, or what they
+ * typed.
  *
  * THE CATEGORY FILTER IS THE PERMISSION BOUNDARY, and it carries AID-6A's
  * disclosure with it: an audit row written with NO category is matched by nothing

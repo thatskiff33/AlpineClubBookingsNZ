@@ -114,8 +114,8 @@
  *   holdExpiresAt, reviewedAt, cancelledAt,
  *   supersededByRequestId, linkedModificationId, createdAt, updatedAt.
  *  NOT READ, NOT GRANTED: `reviewedByMemberId` — it names the OFFICER who
- *  decided, and AID-6C's grant policy refuses every actor id on every relation it
- *  reads for exactly that reason; `reviewedAt` already carries the fact that a
+ *  decided, and no officer id on a request is granted for exactly that reason (the one
+ *  actor id the role may read is `AuditLog."actorMemberId"`, in `packs/audit-actor.ts`); `reviewedAt` already carries the fact that a
  *  decision was made, which is the half an operator can act on, and the officer
  *  queue shows who. Also `requestedChanges`, `proposalSnapshot` and
  *  `frozenEvidence` (raw Json); `reason`, `adminNotes`, `internalNotes`,
@@ -133,12 +133,12 @@
  * `public."AuditLog"` — booking_record_audit_history:
  *   entityType (predicate + projected), entityId (predicate), category
  *   (predicate + projected), id, action, severity, outcome, createdAt.
- *  NOT READ, NOT GRANTED: `memberId`, `actorMemberId`, `subjectMemberId`,
+ *  NOT READ, NOT GRANTED: `memberId`, `subjectMemberId`,
  *  `targetId` (all name people), `summary`, `details` (free text), `metadata`
  *  (arbitrary Json), `ipAddress`, `userAgent`, `retentionClass`, `expiresAt`,
  *  `archivedAt`, `incidentPreserved`.
- *  NOT READ, BUT GRANTED — one column, named separately because it is the single
- *  place on this relation where those two answers differ, and because an earlier
+ *  NOT READ, BUT GRANTED — named separately because those two answers differ on this
+ *  relation, and because an earlier
  *  revision of this paragraph listed it above and then contradicted itself in its
  *  own closing sentence: `requestId`. AID-6A granted it for the five correlation
  *  entries, which project it as their correlation key; these two record-audit
@@ -148,8 +148,9 @@
  *  identifies `requestId` as verbatim client header text, i.e. attacker-chosen
  *  free text, which is why the substrate had to add value quoting at all. Anyone
  *  tightening this allowlist must treat it as reach the role already has.
- *  So the AuditLog grant is NINE columns — AID-6A's eight plus `entityId`, which
- *  AID-6C added for the same purpose — and these two entries read eight of them.
+ *  ALP-946 granted a second, `actorMemberId`, for `packs/audit-actor.ts` alone.
+ *  So the AuditLog grant is TEN columns — AID-6A's eight, `entityId`, which AID-6C
+ *  added for the same purpose, and the actor — and these two entries read eight.
  *  `membership-records.ts` states the same accounting for its own audit entry.
  *
  * THE PRESENCE-BOOLEAN TRAP, and it is the most important finding in this
@@ -1246,8 +1247,8 @@ export const BOOKING_CHANGE_REQUEST_KIND_MEANINGS: Record<
  * than a size one. `hasLastConflictReason` and `hasProposalSnapshot` would each
  * need the SELECT privilege on a free-text or raw-Json column just to test it for
  * null (see "the presence-boolean trap" in the module docblock);
- * `reviewedByMemberRef` names the OFFICER who decided, and no actor id on any
- * relation is granted anywhere in this pack. `reviewedAtUtc` carries the half an
+ * `reviewedByMemberRef` names the OFFICER who decided, and no entry in this pack
+ * reads an actor id. `reviewedAtUtc` carries the half an
  * operator can act on — that a decision was made, and when — and the officer
  * queue shows who made it. `proposalHash` is a 64-hex drift token no operator can
  * act on which cost eighty bytes on every row, and `version` is an

@@ -1,0 +1,328 @@
+/**
+ * AI Diagnostics — WAS THE BOOKING EMAIL SENT (owner decision, 18 Dec 2026, Sekreton
+ * ALP-946).
+ *
+ *   diagnostics.email_delivery_state     support + bookings + membership
+ *
+ * Reads the delivery outcome of the booking emails recorded for ONE selected booking,
+ * or for ONE selected member over the last 180 days, from the columns of `EmailLog`
+ * that say what happened to a message and nothing about what it said.
+ *
+ * WHAT THE ROLE CANNOT READ, and so nothing here can return: a body (`htmlBody`,
+ * `bookingRetryHtmlBody`), an address (`to`), a subject line, the stored error text, or
+ * either message id. `EmailSuppression`, which is keyed by address, is not granted at
+ * all. There is no emptiness test on a withheld column either: "is a body still kept?"
+ * would need the grant that reads it.
+ *
+ * NO IDENTIFIER IN A ROW. `EmailLog.id` only breaks ties in the order, and
+ * `bookingId`/`bookingRecipientMemberId` are only compared. So a row never becomes a
+ * related record the assistant can go on to open, and never says WHICH other member an
+ * email went to: only that it was not the booking's owner.
+ *
+ * THE TEMPLATE NAME IS EVIDENCE TOO. Some names state something about a member the
+ * operator did not ask about ("saved-card-charge-failed" says a card was declined), and
+ * the booking areas are not the finance area. So names come from an allowlist of plain
+ * booking notices, and every other registered template is `other_notice`: the operator
+ * learns an email exists and how it fared, not what it was about.
+ */
+
+import "server-only";
+
+import type {
+  EmailDeliveryBlockReason,
+  EmailHandoverState,
+  EmailLogStatus,
+} from "@prisma/client";
+import { z } from "zod";
+
+import { adminMenuPath } from "@/lib/admin-menu-path";
+import {
+  EMAIL_AUDIT_DEFAULTS,
+  type EmailAuditTemplateName,
+} from "@/lib/email-message-audit-defaults";
+import {
+  EMAIL_RETRY_MAX_ATTEMPTS,
+  FIRST_EMAIL_ATTEMPT,
+  isUnconfirmedDeliveryAwaitingOfficer,
+} from "@/lib/email/retry-selection";
+
+import { defineDiagnosticsTool, type DiagnosticsToolEntry } from "../define";
+import {
+  AID6B_BYTE_LIMIT,
+  AID6B_HISTORY_ROW_LIMIT,
+  countOrNull,
+} from "./booking-shared";
+import { instantOrNull, NOW_UTC, RECORD_ID, utcInstant } from "./finance-shared";
+
+export const DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID =
+  "diagnostics.email_delivery_state";
+
+const EMAIL_DELIVERY_SUBJECT_KEYS = ["booking", "member"] as const;
+
+/** How far back the member subject looks. A booking's own emails are not windowed. */
+const MEMBER_EMAIL_WINDOW_DAYS = 180;
+
+/** The value reported for a stored state this file does not know how to read. */
+const UNRECOGNISED_STATE = "unrecognised_state";
+
+/**
+ * The template names that may be returned: notices about a booking, its guests, its
+ * waitlist place or the stay itself. Adding one is a disclosure decision, so the list
+ * is written out and `other_notice` is the default for everything else.
+ */
+const NAMED_TEMPLATES: ReadonlySet<string> = new Set<EmailAuditTemplateName>([
+  "booking-confirmed",
+  "booking-pending",
+  "booking-bumped",
+  "booking-guests-cancelled",
+  "booking-cancelled",
+  "booking-modified",
+  "booking-policy-exception-approved",
+  "booking-policy-exception-refused",
+  "booking-review-approved",
+  "booking-review-rejected",
+  "booking-request-verification",
+  "booking-request-approved",
+  "booking-request-declined",
+  "policy-exception-request-expired",
+  "hosting-coverage-lost",
+  "checkin-reminder",
+  "pre-arrival-reminder",
+  "chore-roster",
+  "whole-lodge-guest-names-reminder",
+  "school-attendee-confirmation",
+  "family-member-added",
+  "group-booking-join-verification",
+  "waitlist-confirmation",
+  "waitlist-offer",
+  "waitlist-offer-expired",
+  "waitlist-place-restored",
+  "member-guest-added",
+  "member-guest-consent-request",
+  "member-guest-consent-outcome",
+  "member-guest-consent-answered",
+  "member-guest-consent-expired",
+  "member-guest-request-withdrawn",
+]);
+
+function projectTemplate(value: unknown): string {
+  const name = String(value ?? "");
+  if (NAMED_TEMPLATES.has(name)) return name;
+  return Object.hasOwn(EMAIL_AUDIT_DEFAULTS, name)
+    ? "other_notice"
+    : "unrecognised_template";
+}
+
+/** Exhaustive over the enum, so a new reason fails to compile until it is read here. */
+const BLOCK_REASONS: Record<EmailDeliveryBlockReason, true> = {
+  ENVIRONMENT_DECLARATION_MISSING: true,
+  ENVIRONMENT_DECLARATION_INVALID: true,
+  ENVIRONMENT_OVERRIDE_UNREADABLE: true,
+  CAPTURE_TRANSPORT_IN_PRODUCTION: true,
+  CAPTURE_TRANSPORT_PUBLIC_HOST: true,
+};
+
+const HANDOVER_STATES: Record<EmailHandoverState, true> = {
+  PENDING: true,
+  STARTED: true,
+  UNCONFIRMED: true,
+};
+
+/** The delivery facts of one row, as the granted columns hold them. */
+type DeliveryFacts = {
+  attempts: number;
+  blocked: boolean;
+  handoverState: EmailHandoverState | null;
+  sent: boolean;
+};
+
+/**
+ * What one row says happened, by status.
+ *
+ * NOT `keyedEmailRowState` (`src/lib/email/keyed-email-state.ts`), and deliberately so.
+ * That rule decides whether a member counts as TOLD, for a caller about to act on it,
+ * and it reads the stored bodies and the replay window to do it. This role is granted
+ * neither body, so whether the retry job will replay a failed row is not something it
+ * can know; it reports only what the granted columns show, and the scope line says
+ * where to look for the rest. What the two do share, the ceiling, the first attempt and
+ * the unconfirmed-delivery rule, comes from `retry-selection.ts`.
+ *
+ * Exhaustive over the enum, so a new status fails to compile until it is worded here.
+ */
+const OUTCOME_BY_STATUS: Record<
+  EmailLogStatus,
+  (facts: DeliveryFacts) => string
+> = {
+  SENT: () => "accepted_by_mail_server",
+  QUEUED: ({ attempts, handoverState }) =>
+    handoverState === "PENDING" && attempts === FIRST_EMAIL_ATTEMPT
+      ? "waiting_to_send"
+      : "handed_over_unconfirmed",
+  FAILED: ({ attempts, blocked, handoverState }) => {
+    if (blocked) return "held_by_environment_settings";
+    if (isUnconfirmedDeliveryAwaitingOfficer({ attempts, handoverState })) {
+      return "may_have_been_sent_unconfirmed";
+    }
+    return attempts >= EMAIL_RETRY_MAX_ATTEMPTS
+      ? "failed_no_more_retries"
+      : "failed_below_retry_ceiling";
+  },
+  BOUNCED: ({ handoverState, sent }) => {
+    if (sent) return "bounced_after_sending";
+    return handoverState === "PENDING"
+      ? "address_blocked_before_sending"
+      : "bounced_or_address_blocked";
+  },
+  SKIPPED_NO_EMAILS: () => "withheld_no_emails_switch",
+  SKIPPED_NON_PRODUCTION: () => "withheld_test_site",
+};
+
+function isKeyOf<K extends string>(
+  record: Record<K, unknown>,
+  value: string,
+): value is K {
+  return Object.hasOwn(record, value);
+}
+
+/** The two fields that read the delivery columns, decided together. */
+function projectDelivery(row: Record<string, unknown>): {
+  outcome: string;
+  blockReason: string | null;
+} {
+  const status = String(row.delivery_status ?? "");
+  const block =
+    row.block_reason == null ? null : String(row.block_reason);
+  const handover =
+    row.handover_state == null ? null : String(row.handover_state);
+  const attempts = countOrNull(row.attempts);
+
+  const blockKnown = block === null || isKeyOf(BLOCK_REASONS, block);
+  const blockReason = blockKnown ? block : UNRECOGNISED_STATE;
+  if (
+    !isKeyOf(OUTCOME_BY_STATUS, status) ||
+    !blockKnown ||
+    !(handover === null || isKeyOf(HANDOVER_STATES, handover)) ||
+    attempts === null
+  ) {
+    return { outcome: UNRECOGNISED_STATE, blockReason };
+  }
+  return {
+    outcome: OUTCOME_BY_STATUS[status]({
+      attempts,
+      blocked: block !== null,
+      handoverState: handover,
+      sent: instantOrNull(row.sent_at) !== null,
+    }),
+    blockReason,
+  };
+}
+
+const RECIPIENTS: ReadonlySet<string> = new Set([
+  "booking_owner",
+  "another_member",
+  "no_member_recorded",
+]);
+
+function projectRecipient(value: unknown): string {
+  const recipient = String(value ?? "");
+  return RECIPIENTS.has(recipient) ? recipient : UNRECOGNISED_STATE;
+}
+
+const emailDeliveryArgsSchema = z
+  .object({
+    subject: z.enum(EMAIL_DELIVERY_SUBJECT_KEYS),
+    recordId: RECORD_ID,
+  })
+  .strict();
+
+type EmailDeliveryArgs = z.infer<typeof emailDeliveryArgsSchema>;
+
+/**
+ * One statement for both subjects: the one that was not asked for is bound NULL, and
+ * `= NULL` matches nothing. The window applies to the member arm only, because that arm
+ * has no index of its own and `createdAt` is what keeps its read cheap; a booking's
+ * emails are found by the `bookingId` index however old they are.
+ *
+ * `recipient` is relative to the BOOKING, so for a member subject `another_member` means
+ * the selected member received it without owning the booking.
+ */
+const EMAIL_DELIVERY_SQL = `SELECT
+  e."templateName" AS template_name,
+  e."status"::text AS delivery_status,
+  e."deliveryBlockReason"::text AS block_reason,
+  e."handoverState"::text AS handover_state,
+  e."attempts" AS attempts,
+  CASE
+    WHEN e."bookingRecipientMemberId" IS NULL THEN 'no_member_recorded'
+    WHEN b."id" IS NULL THEN '${UNRECOGNISED_STATE}'
+    WHEN b."memberId" = e."bookingRecipientMemberId" THEN 'booking_owner'
+    ELSE 'another_member'
+  END AS recipient,
+  ${utcInstant('e."createdAt"')} AS created_at,
+  ${utcInstant('e."lastAttemptAt"')} AS last_attempt_at,
+  ${utcInstant('e."sentAt"')} AS sent_at
+FROM public."EmailLog" e
+LEFT JOIN public."Booking" b ON b."id" = e."bookingId"
+WHERE e."bookingId" = $1::text
+  OR (
+    e."bookingRecipientMemberId" = $2::text
+    AND e."createdAt" >= ${NOW_UTC} - (($3)::int * INTERVAL '1 day')
+  )
+ORDER BY e."createdAt" DESC, e."id" ASC`;
+
+const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
+  id: DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
+  source: "select_only_sql",
+  label: "Whether booking emails were sent",
+  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it went to (booking_owner, another_member meaning somebody other than the booking's owner, or no_member_recorded), how many attempts were made, and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "failed_below_retry_ceiling" can include an email not yet tried, and this tool cannot tell whether the retry job will send it again. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
+  requiredAreas: ["support", "bookings", "membership"],
+  evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet, and whether the retry job will send it again is shown on ${adminMenuPath("email-deliverability")}, not here.`,
+  argsSchema: emailDeliveryArgsSchema,
+  inputSchema: {
+    type: "object",
+    properties: {
+      subject: {
+        type: "string",
+        enum: [...EMAIL_DELIVERY_SUBJECT_KEYS],
+        description: "Which kind of selected record the id belongs to.",
+      },
+      recordId: {
+        type: "string",
+        description: "The EXACT id of that booking or member.",
+      },
+    },
+    required: ["subject", "recordId"],
+    additionalProperties: false,
+  },
+  sql: EMAIL_DELIVERY_SQL,
+  // Three parameters, always: the booking or null, the member or null, and the
+  // member arm's window in days (a module constant, never an argument).
+  bind: (args) => [
+    args.subject === "booking" ? args.recordId : null,
+    args.subject === "member" ? args.recordId : null,
+    MEMBER_EMAIL_WINDOW_DAYS,
+  ],
+  project: (row) => ({
+    template: projectTemplate(row.template_name),
+    ...projectDelivery(row),
+    recipient: projectRecipient(row.recipient),
+    attempts: countOrNull(row.attempts),
+    createdAt: instantOrNull(row.created_at) ?? "",
+    lastAttemptAt: instantOrNull(row.last_attempt_at) ?? "",
+    sentAt: instantOrNull(row.sent_at),
+  }),
+  rowLimit: AID6B_HISTORY_ROW_LIMIT,
+  byteLimit: AID6B_BYTE_LIMIT,
+  // Which emails one person was sent is about that person, though no row names them.
+  surfacesPersonalData: true,
+  personalDetail: "identifiers_only",
+  consentRecordArgKey: "recordId",
+  consentRecordKindByArg: {
+    argKey: "subject",
+    kinds: { booking: "booking", member: "member" },
+  },
+});
+
+export const DIAGNOSTICS_EMAIL_DELIVERY_TOOLS: readonly DiagnosticsToolEntry[] = [
+  emailDeliveryState,
+];
