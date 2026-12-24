@@ -1129,9 +1129,8 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **A bounce** marks that row `BOUNCED`. **A complaint** marks nothing;
   officers get `admin-email-complaint` once per report for each address it
   names (D6), through `sendReplayableAdminAlertOnceEver`
-  keyed on suppression row, report and lifts, never the address. Unstored and
-  unsent, it throws for redelivery. **"Not spam"** changes
-  nothing (D5).
+  keyed on suppression row, report and lifts, never address. Unstored and
+  unsent, it throws. **"Not spam"** changes nothing (D5).
 - **A lifted block withdraws every copy**, replays included
   (`findStandingEmailBlock`, #5568); a later block revives none.
 - **Suppression is unchanged**, decided by the event's kind, and stops
