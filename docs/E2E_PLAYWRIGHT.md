@@ -803,10 +803,10 @@ Four rules follow, and a new spec must satisfy all four:
   **A per-member daily BUDGET is state that no reset gives back.** A member may
   send five booking-policy exception requests in 24 hours, refused sends
   included, and one full run of `member-policy-exception-requests.spec.ts` sends
-  all five. A retry signed in as the same member therefore ran out part way and
-  was refused with a 429, whatever had failed first (ALP-1097). Seed one member per attempt and pick it with
-  `testInfo.retry`, as that spec does with `EXCEPTION_REQUESTERS`; never raise
-  or bypass the product's limit.
+  all five. A retry signed in as the same member is therefore refused with a 429
+  part way, once an earlier attempt has sent anything (ALP-1097). Seed one member
+  per attempt and pick it with `testInfo.retry`, as that spec does with
+  `EXCEPTION_REQUESTERS`; never raise or bypass the product's limit.
 
   **Configuration a spec stands up counts as state too.** A spec that creates a
   booking rule in order to break it must take that rule back down, or its own
