@@ -507,6 +507,24 @@ async function closeHandBackTask(cents: number): Promise<void> {
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
     });
 
+    it("MUTATION FULL, SUPERSEDED CHARGE: a card charge waiting for its own automatic refund takes none of the correction", async () => {
+      await bookInvoicedAndCutTo(20_000);
+      // $300 by transfer with $280 on its row, and a $50 superseded charge: only $20 of what no row shows has room on the transfer.
+      await paymentAs({ status: "REFUNDED", amountCents: 35_000, refundedAmountCents: 35_000 }, { status: "PARTIALLY_REFUNDED", refundedAmountCents: 28_000 });
+      const charge = await prisma.paymentTransaction.create({
+        data: { paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: "pi_race_1068_superseded", amountCents: 5_000, status: "SUCCEEDED", reason: "race_1068_superseded" },
+      });
+      await prisma.paymentRecoveryOperation.create({
+        data: {
+          type: "REFUND_SUPERSEDED_PAYMENT", status: "PENDING", bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentTransactionId: charge.id,
+          paymentIntentId: "pi_race_1068_superseded", amountCents: 5_000, idempotencyKey: "refund-superseded-payment:race-1068",
+        },
+      });
+      await expectCancelCredits(0);
+      expect(await rowsRefundedCents()).toBe(30_000);
+      expect(await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: charge.id }, select: { refundedAmountCents: true } })).toEqual({ refundedAmountCents: 0 });
+    });
+
     it("FULL, NEVER CAPTURED: a transfer that never arrived, its clearing note folded onto the payment, keeps empty rows and is marked failed", async () => {
       await bookInvoicedAndCutTo(20_000);
       await paymentAs({ status: "REFUNDED", refundedAmountCents: 30_000 }, {});
@@ -605,6 +623,37 @@ async function closeHandBackTask(cents: number): Promise<void> {
       expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 20_000 });
       // Now it looks like any other cancelled payment: nothing can tell it apart.
       expect(await audited("aboveRecount")).toEqual([]);
+    });
+
+    it("MUTATION AUDIT REACH: the audit's one read of the live links answers as the recount's own read does, whichever link is the live one", async () => {
+      const { hasLiveNoteLink, loadLiveNoteLinkReach } = await import("@/lib/xero-inbound/live-note-link");
+      await keptThenRaised();
+      const mine = { localId: { in: [PAYMENT_ID, BOOKING_ID, CORRECTION.modificationId] } };
+      const allocation = await prisma.xeroObjectLink.findFirstOrThrow({ where: { ...mine, xeroObjectType: "ALLOCATION", active: true } });
+      const payment = { id: PAYMENT_ID, bookingId: BOOKING_ID, xeroInvoiceId: INVOICE_ID as string | null };
+      const unstamped = { ...payment, xeroInvoiceId: null };
+      const both = async (asked: typeof payment) => [await hasLiveNoteLink(prisma, asked), (await loadLiveNoteLinkReach(prisma))(asked)];
+      const onlyLive = async (where: Parameters<PrismaClient["xeroObjectLink"]["updateMany"]>[0]["where"]) => {
+        await prisma.xeroObjectLink.updateMany({ where: mine, data: { active: false } });
+        await prisma.xeroObjectLink.updateMany({ where: { AND: [mine, where ?? {}] }, data: { active: true } });
+      };
+      // The note on its edit, then on the booking itself.
+      await onlyLive({ xeroObjectType: "CREDIT_NOTE" });
+      expect(await both(unstamped)).toEqual([true, true]);
+      await prisma.xeroObjectLink.updateMany({ where: { ...mine, xeroObjectType: "CREDIT_NOTE" }, data: { localModel: "Booking", localId: BOOKING_ID } });
+      expect(await both(unstamped)).toEqual([true, true]);
+      // The allocation: on the payment's stamped invoice, then only on one it is linked to, then on no invoice of its own.
+      await onlyLive({ id: allocation.id });
+      expect(await both(payment)).toEqual([true, true]);
+      expect(await both(unstamped)).toEqual([false, false]);
+      await onlyLive({ OR: [{ id: allocation.id }, { xeroObjectType: "INVOICE" }] });
+      expect(await both(unstamped)).toEqual([true, true]);
+      // The allocation on the payment itself, naming no invoice.
+      await onlyLive({ id: allocation.id });
+      await prisma.xeroObjectLink.update({ where: { id: allocation.id }, data: { localModel: "Payment", localId: PAYMENT_ID, metadata: {} } });
+      expect(await both(unstamped)).toEqual([true, true]);
+      await onlyLive({ xeroObjectType: "INVOICE" });
+      expect(await both(payment)).toEqual([false, false]);
     });
 
     it("AUDIT, CANCELLED RIGHT: a cancel that counted the correction once is not listed", async () => {
