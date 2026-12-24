@@ -39,6 +39,12 @@
  * documents), stalls one writer on a row a holder transaction keeps locked,
  * queues the others behind it (`pg_blocking_pids`), then lets them run.
  *
+ * #5251: where the settle goes first, its commit frees the correction's change
+ * (queued on the Payment row) and a cancel (queued on `lock(1)`) together, and
+ * PostgreSQL does not promise which runs next. Those cases
+ * (`changeQueuedBehindSettle`) hold for either; CANCEL FIRST proves what
+ * becomes of the money, and who is told, when the cancel is the one that wins.
+ *
  * Nothing is mocked. Ordinary Vitest runs skip the whole file. It reuses the
  * guarded, disposable loopback PostgreSQL `concurrency-lock-races.realdb.test.ts`
  * provisions (#1881), which imports this file so CI reaches it; it cleans its
@@ -52,7 +58,7 @@ import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
-import { IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -72,6 +78,8 @@ const CORRECTION = { noteId: "race-4449-correction", modificationId: "race-4449-
 const REFUND = { noteId: "race-4449-refund", modificationId: "race-4449-modification-refund" };
 // #5289 C: a correction allocated to the older invoice.
 const OLD_CORRECTION = { noteId: "race-4449-old-correction", modificationId: "race-4449-modification-old" };
+// The Xero note of the account credit a cancel gives back.
+const ACCOUNT_NOTE_ID = "race-4449-account-note";
 // #5561: a later price rise, billed on its own supplementary invoice.
 const RISE_MODIFICATION_ID = "race-4449-modification-rise";
 // #5561: another booking, on whose invoice part of a split correction sits.
@@ -121,7 +129,7 @@ async function clean(): Promise<void> {
     where: {
       OR: [
         { localId: { in: [PAYMENT_ID, BOOKING_ID, ...modificationIds] } },
-        { xeroObjectId: { in: [INVOICE_ID, OLD_INVOICE_ID, CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId] } },
+        { xeroObjectId: { in: [INVOICE_ID, OLD_INVOICE_ID, CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID] } },
       ],
     },
   });
@@ -131,7 +139,7 @@ async function clean(): Promise<void> {
       OR: [
         { entityId: { in: [BOOKING_ID, PAYMENT_ID] } },
         { targetId: BOOKING_ID },
-        ...[CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId].map((noteId) => ({ metadata: { path: ["creditNoteId"], equals: noteId } })),
+        ...[CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID].map((noteId) => ({ metadata: { path: ["creditNoteId"], equals: noteId } })),
       ],
     },
   });
@@ -407,18 +415,32 @@ function settleKept(appliedNotes: Array<{ id: string; cents: number }>) {
  * row, before the recount after the commit (`recountCorrectionsAfterKeptSettle`)
  * can run.
  */
-function readQueuedOnCancelLocks(): Promise<number> {
+async function readQueuedOnCancelLocks(): Promise<number> {
+  return (await readCorrectionQueuedOnCancelLocks()).refundedAmountCents;
+}
+
+/** As `readQueuedOnCancelLocks`, with whether the correction counts as committed when the total was read. */
+function readCorrectionQueuedOnCancelLocks(): Promise<{ correctionCounts: boolean; refundedAmountCents: number }> {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
-      return (
-        await tx.$queryRaw<Array<{ refundedAmountCents: number }>>`
-          SELECT "refundedAmountCents" FROM "Payment" WHERE id = ${PAYMENT_ID} FOR NO KEY UPDATE
-        `
-      )[0].refundedAmountCents;
+      const [{ refundedAmountCents }] = await tx.$queryRaw<Array<{ refundedAmountCents: number }>>`
+        SELECT "refundedAmountCents" FROM "Payment" WHERE id = ${PAYMENT_ID} FOR NO KEY UPDATE
+      `;
+      return { correctionCounts: await correctionCounts(tx), refundedAmountCents };
     },
     { maxWait: 10_000, timeout: 60_000 },
   );
+}
+
+/** Whether the committed links count the $100 correction as refunded: its allocation is on, and its note is not voided. */
+async function correctionCounts(db: Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0] = prisma): Promise<boolean> {
+  const allocation = allocationLink(CORRECTION, 10_000);
+  const allocated = await db.xeroObjectLink.count({
+    where: { localId: allocation.localId, xeroObjectType: allocation.xeroObjectType, xeroObjectId: allocation.xeroObjectId, role: allocation.role, active: true },
+  });
+  const note = await db.xeroObjectLink.findFirst({ where: { ...noteLinkWhere(CORRECTION), active: true }, select: { metadata: true } });
+  return allocated === 1 && note !== null && (note.metadata as Record<string, unknown> | null)?.status !== "VOIDED";
 }
 
 /** The REAL cancel once every writer has finished: everything back, so its credit is the payment's net. */
@@ -593,6 +615,125 @@ function holdReceiptRow() {
   return holdLocks((tx) => tx.$queryRaw`SELECT id FROM "PaymentTransaction" WHERE id = ${PRIMARY_ID} FOR UPDATE`);
 }
 
+/**
+ * Park what decides the refunded total again after a change's own commit, and
+ * would hide a change that did not decide it: the settle's recount after its
+ * commit, and the rest of the note's sync after its `change`. `reached` says
+ * both commits are in. The app's own completion has no such rest.
+ */
+async function parkLaterRepairs(change: "status write" | "allocation write" | "removal" | "completion") {
+  const recount = await import("@/lib/xero-inbound/kept-settle-correction-recount");
+  const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
+  const repairs = await import("@/lib/xero-inbound/credit-note-repairs");
+  const { afterKeptSettleCommits } = recount;
+  const { writeCurrentCreditNoteAllocations, retireUnlistedCreditNoteAllocations } = retire;
+  const { repairRefundedPaymentBusinessState } = repairs;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const parked = { settle: false, change: false };
+  const park =
+    <Args extends unknown[], Result>(who: keyof typeof parked, run: (...args: Args) => Promise<Result>) =>
+    async (...args: Args): Promise<Result> => {
+      parked[who] = true;
+      await released;
+      return run(...args);
+    };
+  const spies: Array<{ mockRestore: () => unknown }> = [vi.spyOn(recount, "afterKeptSettleCommits").mockImplementation(park("settle", afterKeptSettleCommits))];
+  if (change === "status write") spies.push(vi.spyOn(retire, "writeCurrentCreditNoteAllocations").mockImplementation(park("change", writeCurrentCreditNoteAllocations)));
+  if (change === "allocation write") spies.push(vi.spyOn(retire, "retireUnlistedCreditNoteAllocations").mockImplementation(park("change", retireUnlistedCreditNoteAllocations)));
+  if (change === "removal") spies.push(vi.spyOn(repairs, "repairRefundedPaymentBusinessState").mockImplementation(park("change", repairRefundedPaymentBusinessState)));
+  return {
+    changeCommitted: () => parked.change,
+    settleCommitted: () => parked.settle,
+    release,
+    restore: () => {
+      for (const spy of spies) spy.mockRestore();
+    },
+  };
+}
+
+/**
+ * The settle holds `lock(1)` and the Payment row while the correction's
+ * `write` queues on the row and a cancel's locks queue on `lock(1)`; then all
+ * run. The settle's commit frees both at once, and PostgreSQL does not promise
+ * which goes next, so neither does this: whichever does, the reader finds the
+ * total and the links that decide it in agreement, because the write commits
+ * its links and the total together under the row. Reverted, the write takes no
+ * row: its links commit while the settle runs, and the reader finds a total
+ * that disagrees with them.
+ *
+ * - The write first: the reader has the total it decided.
+ * - The reader first: it has the settle's total, and links that agree with it.
+ *   The cancel is then one made before the correction changed, and the CANCEL
+ *   FIRST cases show what it credits and what tells an officer.
+ */
+async function changeQueuedBehindSettle(
+  change: Parameters<typeof parkLaterRepairs>[0],
+  write: () => Promise<unknown>,
+  { countsAfter }: { countsAfter: boolean },
+): Promise<void> {
+  const repairs = await parkLaterRepairs(change);
+  const receipt = await holdReceiptRow();
+  const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+  let writing: Promise<unknown> | null = null;
+  let reading: ReturnType<typeof readCorrectionQueuedOnCancelLocks> | null = null;
+  try {
+    // The settle has read the links, and holds its locks until the receipt row is free.
+    const [settlePid] = await untilQueuedBehind(receipt.pid);
+    let finished = false;
+    writing = write().finally(() => {
+      finished = true;
+    });
+    const committed = () => finished || repairs.changeCommitted();
+    await untilQueuedBehind(settlePid, { unless: committed });
+    // Soft, so a reverted fix also shows the reader's money below.
+    expect.soft(await correctionCounts(), "the correction's change waits for the settle").toBe(!countsAfter);
+    reading = readCorrectionQueuedOnCancelLocks();
+    await untilQueuedBehind(settlePid, { count: committed() ? 1 : 2 });
+    receipt.release();
+    const read = await reading;
+    expect.soft(read.refundedAmountCents, `read with the correction ${read.correctionCounts ? "counting" : "not counting"}`).toBe(read.correctionCounts ? 10_000 : 0);
+    // Both commits in, neither repair run: the write itself decided the total.
+    await until(() => committed() && repairs.settleCommitted());
+    expect(await correctionCounts()).toBe(countsAfter);
+    expect(await paymentFigures()).toMatchObject(countsAfter ? { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } : { refundedAmountCents: 0, status: "SUCCEEDED" });
+  } finally {
+    repairs.release();
+    receipt.release();
+    await receipt.done;
+    await settling;
+    await writing?.catch(() => undefined);
+    await reading?.catch(() => undefined);
+    repairs.restore();
+  }
+}
+
+/** The Xero note of a cancel's account credit: created and recorded by the app, then read back by the inbound sync. */
+async function accountCreditNoteLands(cents: number): Promise<void> {
+  const operation = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "ACCOUNT_CREDIT_NOTE" } });
+  const startedAt = new Date("2026-06-30T13:00:00.000Z");
+  await prisma.xeroSyncOperation.update({ where: { id: operation.id }, data: { status: "RUNNING", startedAt } });
+  const xeroSync = await import("@/lib/xero-sync");
+  const note = { xeroObjectType: "CREDIT_NOTE", xeroObjectId: ACCOUNT_NOTE_ID, xeroObjectNumber: `CN-${ACCOUNT_NOTE_ID}` };
+  await xeroSync.completeXeroSyncOperation(
+    { id: operation.id, startedAt },
+    { responsePayload: { creditNote: { creditNoteID: ACCOUNT_NOTE_ID } }, ...note, extraLinks: [{ localModel: "Payment", localId: PAYMENT_ID, ...note, role: "ACCOUNT_CREDIT_NOTE" }] },
+  );
+  await syncFakeXeroCreditNote({
+    creditNoteID: ACCOUNT_NOTE_ID,
+    creditNoteNumber: note.xeroObjectNumber,
+    status: "AUTHORISED",
+    total: cents / 100,
+    appliedAmount: 0,
+    remainingCredit: cents / 100,
+    updatedDateUTC: new Date("2026-06-30T13:00:00.000Z"),
+    allocations: [],
+    payments: [],
+  });
+}
+
 async function paymentFigures() {
   return prisma.payment.findUniqueOrThrow({
     where: { id: PAYMENT_ID },
@@ -664,36 +805,11 @@ async function paymentFigures() {
     await expectCancelCredits(15_000);
   }, 60_000);
 
-  it("CASE 1, SETTLE FIRST: the correction's allocation written while the settle holds its locks waits on the Payment row and counts it at the settle's commit, before a writer queued on lock(1) reads it", async () => {
+  it("CASE 1, SETTLE FIRST: the correction's allocation written while the settle holds its locks waits on the Payment row and counts it as it commits, so a writer queued on lock(1) never reads the allocation without its $100", async () => {
     await bookInvoicedAndCutTo(20_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
-
-    const receipt = await holdReceiptRow();
-    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
-    let syncing: Promise<void> | null = null;
-    let reading: Promise<number> | null = null;
-    try {
-      const [settlePid] = await untilQueuedBehind(receipt.pid);
-      // The settle has read the links; the note's sync starts now, and its
-      // allocation write queues on the settle's Payment row (before #4449 it
-      // committed at once, and its recount read the receipt as uncaptured).
-      let synced = false;
-      syncing = syncNote(CORRECTION, 10_000).finally(() => {
-        synced = true;
-      });
-      await untilQueuedBehind(settlePid, { unless: () => synced });
-      reading = readQueuedOnCancelLocks();
-      await untilQueuedBehind(settlePid, { count: synced ? 1 : 2 });
-      receipt.release();
-      expect(await reading).toBe(10_000);
-    } finally {
-      receipt.release();
-      await receipt.done;
-      await settling;
-      await syncing?.catch(() => undefined);
-      await reading?.catch(() => undefined);
-    }
-
+    // The settle has read the links without it. Before #4449 the write committed at once, and its recount read the receipt as uncaptured.
+    await changeQueuedBehindSettle("allocation write", () => syncNote(CORRECTION, 10_000), { countsAfter: true });
     await expectCancelCredits(20_000);
   }, 60_000);
 
@@ -733,37 +849,13 @@ async function paymentFigures() {
     await expectCancelCredits(20_000);
   }, 60_000);
 
-  it("REMOVAL, SETTLE FIRST: the correction's allocation removed while the settle holds its locks waits on the Payment row, and its total, decided second, is what a writer queued on lock(1) reads", async () => {
+  it("REMOVAL, SETTLE FIRST: the correction's allocation removed while the settle holds its locks waits on the Payment row and takes its $100 back off as it commits, so a writer queued on lock(1) never reads one without the other", async () => {
     await bookInvoicedAndCutTo(20_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await syncNote(CORRECTION, 10_000);
-
-    const receipt = await holdReceiptRow();
-    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
-    let removing: Promise<void> | null = null;
-    let reading: Promise<number> | null = null;
-    try {
-      const [settlePid] = await untilQueuedBehind(receipt.pid);
-      // The settle has counted the correction; the newer reading removes its allocation now.
-      let removed = false;
-      removing = removeAllocation(CORRECTION, 10_000).finally(() => {
-        removed = true;
-      });
-      await untilQueuedBehind(settlePid, { unless: () => removed });
-      reading = readQueuedOnCancelLocks();
-      await untilQueuedBehind(settlePid, { count: removed ? 1 : 2 });
-      receipt.release();
-      // The settle committed $100; the removal, second on the Payment row, set nothing refunded.
-      expect(await reading).toBe(0);
-      await removing;
-      expect(await allocationActive(CORRECTION, 10_000)).toBe(false);
-    } finally {
-      receipt.release();
-      await receipt.done;
-      await settling;
-      await removing?.catch(() => undefined);
-      await reading?.catch(() => undefined);
-    }
+    // The settle has counted the correction; the newer reading removes its allocation now.
+    await changeQueuedBehindSettle("removal", () => removeAllocation(CORRECTION, 10_000), { countsAfter: false });
+    expect(await allocationActive(CORRECTION, 10_000)).toBe(false);
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
   }, 60_000);
 
@@ -804,51 +896,14 @@ async function paymentFigures() {
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
   }, 60_000);
 
-  it("MUTATION (#5251) VOID DURING THE SETTLE: the note voided in Xero while the settle holds the Payment row writes its status only once it has the row, after the settle, and decides the total under it, before a writer queued on lock(1) reads it", async () => {
+  it("MUTATION (#5251) VOID DURING THE SETTLE: the note voided in Xero while the settle holds the Payment row writes its status only once it has the row, after the settle, and decides the total under it, so a writer queued on lock(1) never reads the note voided with its $100 still counted", async () => {
     await bookInvoicedAndCutTo(20_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await syncNote(CORRECTION, 10_000);
-    // Stop the sync after its status write, before its allocation removal (#5289 A) could decide the total instead.
-    const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
-    const original = retire.writeCurrentCreditNoteAllocations;
-    let paused = false;
-    let resume!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-    const pause = vi.spyOn(retire, "writeCurrentCreditNoteAllocations").mockImplementation((async (...args: Parameters<typeof original>) => {
-      paused = true;
-      await gate;
-      return original(...args);
-    }) as typeof original);
-
-    const receipt = await holdReceiptRow();
-    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
-    let voiding: Promise<void> | null = null;
-    let reading: Promise<number> | null = null;
-    try {
-      const [settlePid] = await untilQueuedBehind(receipt.pid);
-      // The settle has read the note live and counts it; the treasurer voids it in Xero now.
-      voiding = voidNote(CORRECTION, 10_000);
-      await untilQueuedBehind(settlePid, { unless: () => paused });
-      expect(await noteLinkStatus(CORRECTION)).toBe("AUTHORISED");
-      reading = readQueuedOnCancelLocks();
-      await untilQueuedBehind(settlePid, { count: paused ? 1 : 2 });
-      receipt.release();
-      // The settle committed $100; the status write, next on the Payment row, took it back off.
-      expect(await reading).toBe(0);
-      resume();
-      await voiding;
-      expect(await noteLinkStatus(CORRECTION)).toBe("VOIDED");
-    } finally {
-      resume();
-      receipt.release();
-      await receipt.done;
-      await settling;
-      await voiding?.catch(() => undefined);
-      await reading?.catch(() => undefined);
-      pause.mockRestore();
-    }
+    // The settle has read the note live and counts it; the treasurer voids it in Xero now. The sync's
+    // allocation removal (#5289 A), which could decide the total instead of the status write, stays parked.
+    await changeQueuedBehindSettle("status write", () => voidNote(CORRECTION, 10_000), { countsAfter: false });
+    expect(await noteLinkStatus(CORRECTION)).toBe("VOIDED");
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
   }, 60_000);
 
@@ -897,28 +952,8 @@ async function paymentFigures() {
     await bookInvoicedAndCutTo(30_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await syncNote(CORRECTION, 10_000);
-    // Both later repairs decide the total from the links again, and would hide a status write that did not:
-    // the void's allocation removal, and the settle's recount after its commit. Each waits until the cancel is done.
-    let resume!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-    let statusWritten = false;
-    const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
-    const removal = retire.writeCurrentCreditNoteAllocations;
-    const pauseRemoval = vi.spyOn(retire, "writeCurrentCreditNoteAllocations").mockImplementation((async (...args: Parameters<typeof removal>) => {
-      statusWritten = true;
-      await gate;
-      return removal(...args);
-    }) as typeof removal);
-    const recount = await import("@/lib/xero-inbound/kept-settle-correction-recount");
-    const afterCommit = recount.afterKeptSettleCommits;
-    let recountPaused = false;
-    const pauseRecount = vi.spyOn(recount, "afterKeptSettleCommits").mockImplementation((async (...args: Parameters<typeof afterCommit>) => {
-      recountPaused = true;
-      await gate;
-      return afterCommit(...args);
-    }) as typeof afterCommit);
+    // The void's allocation removal and the settle's recount after its commit wait until the cancel is done.
+    const repairs = await parkLaterRepairs("status write");
 
     const receipt = await holdReceiptRow();
     const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
@@ -927,25 +962,74 @@ async function paymentFigures() {
       const [settlePid] = await untilQueuedBehind(receipt.pid);
       // The settle has read the note live and counts it; the treasurer voids it in Xero now.
       voiding = voidNote(CORRECTION, 10_000);
-      await untilQueuedBehind(settlePid, { unless: () => statusWritten });
+      await untilQueuedBehind(settlePid, { unless: repairs.changeCommitted });
       receipt.release();
       // A cancel pressed before the settle commits plans for an unpaid booking and is refused under the lock
       // (409, press it again), so the one that pays is this one: both commits in, neither repair run.
-      await until(() => statusWritten && recountPaused);
+      await until(() => repairs.changeCommitted() && repairs.settleCommitted());
       expect(await noteLinkStatus(CORRECTION)).toBe("VOIDED");
       expect(await allocationActive(CORRECTION, 10_000)).toBe(true);
       await expectCancelCredits(30_000);
     } finally {
-      resume();
+      repairs.release();
       receipt.release();
       await receipt.done;
       await settling;
       await voiding?.catch(() => undefined);
-      pauseRemoval.mockRestore();
-      pauseRecount.mockRestore();
+      repairs.restore();
     }
     // The repairs, running after the cancel, leave its credit as the whole refund.
     expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
+  }, 60_000);
+
+  it.each([
+    ["VOIDED", voidNote],
+    ["REMOVED FROM THE INVOICE", removeAllocation],
+  ] as const)("CANCEL FIRST, THEN %s: a cancel that takes the locks ahead of a correction's change queued behind the settle credits $200, as one made before the change does, and once its credit's own note is in Xero the floor's alert tells an officer the recorded refunds are $100 more", async (_label, change) => {
+    // At the whole receipt's price, so only the correction holds the credit to $200.
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    // The settle has already asked an officer to check the figure it kept.
+    expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON } })).toBe(1);
+    await expectCancelCredits(20_000);
+
+    const xeroErrors = vi.spyOn(await import("@/lib/xero-error-alert"), "notifyXeroSyncError").mockResolvedValue(undefined);
+    try {
+      await change(CORRECTION, 10_000);
+      // The cancel recorded the whole receipt refunded, and the change never lowers that. While the credit's
+      // own note is still queued for Xero, Xero is behind by design (#5289 D), so nobody is told yet.
+      expect(await correctionCounts()).toBe(false);
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 30_000, status: "REFUNDED" });
+      expect(xeroErrors).not.toHaveBeenCalled();
+
+      await accountCreditNoteLands(20_000);
+      expect(xeroErrors).toHaveBeenCalledTimes(1);
+      expect(xeroErrors).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/race-4449-payment.*add up to \$200\.00, less than the refunds the club recorded on it \(\$300\.00\)/) }));
+    } finally {
+      xeroErrors.mockRestore();
+    }
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 30_000, status: "REFUNDED" });
+  }, 60_000);
+
+  it.each([
+    ["THE INBOUND SYNC", () => Promise.resolve(), () => syncNote(CORRECTION, 10_000)],
+    ["THE APP'S OWN COMPLETION", () => claimOutboundNote(CORRECTION), () => completeOutboundNote(CORRECTION, 10_000)],
+  ] as const)("CANCEL FIRST, THEN COUNTED BY %s: a cancel that takes the locks ahead of a correction's allocation queued behind the settle credits the $200 the cut price allows, the same as after it, and the settle's own alert covers the figure it kept", async (_label, prepare, write) => {
+    await bookInvoicedAndCutTo(20_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await prepare();
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+    expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON } })).toBe(1);
+    await expectCancelCredits(20_000);
+
+    await write();
+    expect(await correctionCounts()).toBe(true);
+    // With the credit's note in Xero, the $200 credited and the $100 correction are the whole $300 recorded.
+    await accountCreditNoteLands(20_000);
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 30_000, status: "REFUNDED" });
   }, 60_000);
 
   it("MUTATION (#5561) EXCESS ALERT: a correction voided after a kept settle leaves $100 above the booking's $200 price, which the cancel keeps, so the void records one alert and the inbound cron sends it once", async () => {
@@ -1257,34 +1341,11 @@ async function paymentFigures() {
     await expectCancelCredits(20_000);
   }, 60_000);
   // #5289 C: the allocation write locks and decides the payment the settle finds, one named only by its invoice link included.
-  it("LINK-ONLY, SETTLE FIRST: a payment with no invoice id stamped, found by its invoice link: the correction's allocation waits on the settle's Payment row and counts it before a writer queued on lock(1) reads it", async () => {
+  it("LINK-ONLY, SETTLE FIRST: a payment with no invoice id stamped, found by its invoice link: the correction's allocation waits on the settle's Payment row and counts it as it commits, so a writer queued on lock(1) never reads the allocation without its $100", async () => {
     await bookInvoicedAndCutTo(20_000, { stamped: false });
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
-
-    const receipt = await holdReceiptRow();
-    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
-    let syncing: Promise<void> | null = null;
-    let reading: Promise<number> | null = null;
-    try {
-      const [settlePid] = await untilQueuedBehind(receipt.pid);
-      let synced = false;
-      syncing = syncNote(CORRECTION, 10_000).finally(() => {
-        synced = true;
-      });
-      // Before #5289 the write found no payment by the invoice id and took no lock, so this never queued.
-      await untilQueuedBehind(settlePid, { unless: () => synced });
-      reading = readQueuedOnCancelLocks();
-      await untilQueuedBehind(settlePid, { count: synced ? 1 : 2 });
-      receipt.release();
-      expect(await reading).toBe(10_000);
-    } finally {
-      receipt.release();
-      await receipt.done;
-      await settling;
-      await syncing?.catch(() => undefined);
-      await reading?.catch(() => undefined);
-    }
-
+    // Before #5289 the write found no payment by the invoice id and took no lock, so this never queued.
+    await changeQueuedBehindSettle("allocation write", () => syncNote(CORRECTION, 10_000), { countsAfter: true });
     await expectCancelCredits(20_000);
   }, 60_000);
 
@@ -1341,35 +1402,12 @@ async function paymentFigures() {
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" });
   }, 60_000);
   // #5289 B: the app's own allocation of an edit's note takes the Payment row first and decides the whole total.
-  it("OUTBOUND, SETTLE FIRST: the app's own completion of the correction's allocation waits on the settle's Payment row and counts it, before a writer queued on lock(1) reads it", async () => {
+  it("OUTBOUND, SETTLE FIRST: the app's own completion of the correction's allocation waits on the settle's Payment row and counts it as it commits, so a writer queued on lock(1) never reads the allocation without its $100", async () => {
     await bookInvoicedAndCutTo(20_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await claimOutboundNote(CORRECTION);
-
-    const receipt = await holdReceiptRow();
-    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
-    let completing: ReturnType<typeof completeOutboundNote> | null = null;
-    let reading: Promise<number> | null = null;
-    try {
-      const [settlePid] = await untilQueuedBehind(receipt.pid);
-      let completed = false;
-      completing = completeOutboundNote(CORRECTION, 10_000).finally(() => {
-        completed = true;
-      });
-      // Before #5289 the completion took no Payment row and committed at once.
-      await untilQueuedBehind(settlePid, { unless: () => completed });
-      reading = readQueuedOnCancelLocks();
-      await untilQueuedBehind(settlePid, { count: completed ? 1 : 2 });
-      receipt.release();
-      expect(await reading).toBe(10_000);
-    } finally {
-      receipt.release();
-      await receipt.done;
-      await settling;
-      await completing?.catch(() => undefined);
-      await reading?.catch(() => undefined);
-    }
-
+    // Before #5289 the completion took no Payment row and committed at once.
+    await changeQueuedBehindSettle("completion", () => completeOutboundNote(CORRECTION, 10_000), { countsAfter: true });
     await expectCancelCredits(20_000);
   }, 60_000);
 

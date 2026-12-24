@@ -30,6 +30,8 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     // #5289 B, C, G: the outbound completion and link-only races, on the real sync.
     expect(suite).toContain("LINK-ONLY, SETTLE FIRST:");
     expect(suite).toContain("OUTBOUND FIRST:");
+    // ALP-1074: a cancel that beats the correction's change to the locks: its credit, and what tells an officer.
+    expect(suite).toContain("CANCEL FIRST, THEN ");
     // #5561: the one case whose cancel credit the booking price does not cap.
     expect(suite).toContain("CANCEL AFTER A VOID, PRICE UNCAPPED:");
     // #5561 (INV-PAY-180): what a note that stops counting leaves above the booking is an officer's alert.
