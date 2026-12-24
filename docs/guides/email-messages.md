@@ -233,6 +233,23 @@ withholds it. It is not sent for a change asked of a card, a group joiner's
 place the organiser pays for (they get **Group Organiser Extra Invoice**), or a
 booking cancelled before the invoice was raised.
 
+**Payment Needed for Your Booking Change** (`booking-change-payment-request`)
+goes to the member when a change left money owing by internet banking and they
+were not sent **Booking Modified**: an officer chose **Save without emailing**,
+or a guest's approval request was declined or ran out. It covers a booking that
+account credit had paid in full and that has no invoice yet. Other increases are
+asked for by the message above or by Xero's own invoice email, with the
+exceptions listed in
+[Save a change without emailing the member](bookings.md#save-a-change-without-emailing-the-member).
+`{{additionalAmount}}` is what is due now, after the credit, and
+`{{paymentNote}}` how to pay it, with the bank reference. It says nothing
+else about the change. It goes as soon as the change is saved. If that send
+fails it is tried again, usually 15 to 45 minutes later, and checked first: if
+the booking has since been paid or cancelled, or a later change altered what is
+owing, it is not sent and is listed with the reason on
+**Admin → Help & system → Email Deliverability**. The booking's **No emails**
+switch withholds it.
+
 **Payment Refunded** (`superseded-payment-refunded`, #3340) tells a member that
 a charge on a payment request the club had already replaced was refunded, with
 `{{refundedAmount}}` and `{{owingSentence}}` saying what came back and what is

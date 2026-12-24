@@ -4735,8 +4735,8 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
 - **An unlinked Internet Banking increase is asked for and billed on the
   primary invoice** (#5288; owner, 20 and 28 Nov 2026): a paid Internet
   Banking booking that credit paid in full, no primary invoice linked.
-- **Doors.** Every edit door reads `xeroBilledIncrease`, guest add
-  included (#5529).
+- **Doors.** Every edit door reads `xeroBilledIncrease` (guest
+  add: #5529).
 - **Who.** `mayBillIncreaseOnNewPrimaryInvoice`
   (`primary-invoice-bills-increase.ts`): an increase, no card ask, settled
   status, captured payment status, Internet Banking source, no invoice link,
@@ -4744,15 +4744,17 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   place. Bank cash stays `unasked`, for the treasurer: the invoice would
   re-bill it.
 - **The ask.** `primaryInvoiceDueCents`: what that invoice will show as due,
-  price plus every recorded fee less the applied credit the allocation engine
-  allocates (`unallocatedAppliedCents`), never one edit's increase. Nothing
-  due: no ask, no invoice. The "Booking Modified" email names it as the
-  amount now due (`internetBankingAskNote`), with the payment reference;
-  a linked booking's edit keeps "additional" (`INV-PAY-170`). Nothing is minted.
+  price plus every recorded fee less the applied credit the engine allocates
+  (`unallocatedAppliedCents`), never one edit's increase. Nothing
+  due: no ask, no invoice. "Booking Modified" names it as the amount now due
+  (`internetBankingAskNote`), with the reference; unsent,
+  `sendSilentEditPaymentRequest` asks instead, at once
+  (`INV-LOCKOUT-073`). A linked edit keeps "additional" (`INV-PAY-170`).
+  Nothing is minted.
 - **The bill.** The edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
   showing the gross; an earlier `PENDING`/`RUNNING`/`FAILED` create takes it,
-  unless one was resolved by hand, #5603), then, behind it only, the
+  unless resolved by hand, #5603), then, behind it only, the
   applied-credit allocation. Never a supplementary invoice without a link. Xero
   off: nothing queued/marked, F20's $0 invoice too; the email goes
   (`INV-INT-040`).

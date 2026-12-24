@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 
+import type { EmailSendOutcome } from "@/lib/email/core";
 import { NO_ADDITIONAL_ASK } from "@/lib/additional-payment-ask";
 import { NextRequest } from "next/server";
 
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   recoveryUpdateMany: vi.fn(),
   logAudit: vi.fn(),
   sendBookingModifiedEmail: vi.fn(),
+  sendPaymentRequest: vi.fn(),
   queueXeroBookingEditSettlement: vi.fn(),
   recoveryFindUnique: vi.fn(),
   runPaymentRecoveryOperationNow: vi.fn(),
@@ -72,6 +74,7 @@ vi.mock("@/lib/payment-recovery", () => ({
 vi.mock("@/lib/audit", () => ({ logAudit: mocks.logAudit }));
 vi.mock("@/lib/payment-recovery-alert", () => ({ alertPaymentRecoveryOfficers: mocks.alertPaymentRecoveryOfficers }));
 vi.mock("@/lib/email", () => ({ sendBookingModifiedEmail: mocks.sendBookingModifiedEmail }));
+vi.mock("@/lib/email/booking-change-invoice", () => ({ sendBookingChangePaymentRequestEmail: mocks.sendPaymentRequest }));
 vi.mock("@/lib/xero-booking-edit-settlement", () => ({
   queueXeroBookingEditSettlement: mocks.queueXeroBookingEditSettlement,
 }));
@@ -91,9 +94,10 @@ import {
 
 const params = Promise.resolve({ id: "b1", guestId: "g1" });
 
-function makeRequest() {
+function makeRequest(body?: Record<string, unknown>) {
   return new NextRequest("https://example.test/api/bookings/b1/guests/g1", {
     method: "DELETE",
+    ...(body ? { body: JSON.stringify(body), headers: { "content-type": "application/json" } } : {}),
   });
 }
 
@@ -221,14 +225,16 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
     expect(mocks.markBookingModificationRefundRecoverySucceeded).toHaveBeenCalled();
   });
 
+  /** A removal that released a promotion, so the price rose $20, billed on the primary invoice raised now (#5288). */
+  const releasedPromotion = () =>
+    makeResult({
+      booking: { ...makeResult().booking, payment: { source: "INTERNET_BANKING", reference: "REF-5288" } },
+      priceDiffCents: 2000, refundAmountCents: 0, pendingRefundAmountCents: 0, additionalAmountCents: 2000,
+      hasSucceededPayment: false, settlementMethod: null, primaryInvoiceBillsIncrease: true,
+    });
+
   it("MUTATION (#5288): a released promotion billed on the new primary invoice asks the amount now due, with the payment reference", async () => {
-    mocks.removeBookingGuestInTransaction.mockResolvedValue(
-      makeResult({
-        booking: { ...makeResult().booking, payment: { source: "INTERNET_BANKING", reference: "REF-5288" } },
-        priceDiffCents: 2000, refundAmountCents: 0, pendingRefundAmountCents: 0, additionalAmountCents: 2000,
-        hasSucceededPayment: false, settlementMethod: null, primaryInvoiceBillsIncrease: true,
-      }),
-    );
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(releasedPromotion());
 
     await DELETE(makeRequest(), { params });
 
@@ -238,6 +244,22 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
       }),
       expect.anything(),
     );
+    expect(mocks.sendPaymentRequest).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION (ALP-1069): an officer who removes that guest without emailing still has the member asked, once, for the amount now due", async () => {
+    mocks.auth.mockResolvedValue({ user: { id: "officer", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } });
+    mocks.sendPaymentRequest.mockResolvedValue({ status: "queued", emailLogId: "log-1" } satisfies EmailSendOutcome);
+    mocks.removeBookingGuestInTransaction.mockResolvedValue(releasedPromotion());
+
+    expect((await DELETE(makeRequest({ notifyMember: false }), { params })).status).toBe(200);
+
+    expect(mocks.sendBookingModifiedEmail).not.toHaveBeenCalled();
+    expect(mocks.sendPaymentRequest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ bookingId: "b1", amountCents: 2000, paymentReference: "REF-5288", idempotencyKey: "mod_1:2000", email: "m@example.com" }),
+      expect.anything(),
+    );
+    expect(mocks.queueXeroBookingEditSettlement).toHaveBeenCalledWith(expect.objectContaining({ primaryInvoiceBillsIncrease: true }));
   });
 
   it("does not refund or enqueue recovery when there is nothing to refund", async () => {

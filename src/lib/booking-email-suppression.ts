@@ -101,6 +101,8 @@ export const ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES: ReadonlySet<string> =
     "booking-modified",
     // #5528: the number of the supplementary invoice a change is billed on.
     "booking-change-invoice",
+    // The payment request for an edit saved without emailing (`INV-LOCKOUT-073`).
+    "booking-change-payment-request",
     "setup-intent-failed",
     // #3268: sibling of setup-intent-failed, sent by the auto-charge cron once
     // it has retired an unusable saved card. Same sender module, same
