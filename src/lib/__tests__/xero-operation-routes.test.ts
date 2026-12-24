@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   xeroOperationUpdate: vi.fn(),
   xeroOperationUpdateMany: vi.fn(),
   xeroObjectLinkFindMany: vi.fn(),
+  readRefundCreditNoteGap: vi.fn(),
   resolveFailedXeroOperationStates: vi.fn(),
   enqueueXeroSyncOperationRetry: vi.fn(),
   processQueuedXeroOperationRetries: vi.fn(),
@@ -103,8 +104,12 @@ vi.mock("@/lib/prisma", () => ({
     },
     // #6010: the listing asks which payments have a voided refund note; none do unless a test says so.
     xeroObjectLink: { findMany: mocks.xeroObjectLinkFindMany },
+    payment: { findUnique: async ({ where }: { where: { id: string } }) => ({ id: where.id, bookingId: "booking_1", refundedAmountCents: 5_000 }) },
   },
 }));
+
+// #6010: measured over PostgreSQL in `card-refund-void-hold.realdb.test.ts`; the listing here reads its answer.
+vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: mocks.readRefundCreditNoteGap }));
 
 // Partial, not wholesale (#3001): only the threshold-dependent filter is pinned
 // here, so that a constant the route later reads from this module — it now takes
@@ -333,6 +338,41 @@ describe("Xero operation admin retry routes", () => {
       ["op_request", false, null, null],
       ["op_unreadable", false, null, expect.stringContaining("Mark non-replayable")],
       ["op_retried", false, null, expect.stringContaining("A later run of this refund credit note already made its note")],
+    ]);
+  });
+
+  it("tells the panel which card notes a voided note holds back, apart from finished and failed ones (#6010)", async () => {
+    const createdAt = new Date("2026-04-14T09:00:00Z");
+    const note = (id: string, localId: string, overrides: Record<string, unknown> = {}) => ({
+      id, localId, direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", status: "FAILED", queueType: "REFUND_CREDIT_NOTE",
+      correlationKey: null, idempotencyKey: null, requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000 }, responsePayload: null,
+      xeroObjectType: null, xeroObjectId: null, xeroObjectUrl: null, startedAt: null, completedAt: null, createdAt, updatedAt: createdAt, ...overrides,
+    });
+    mocks.xeroOperationFindMany.mockImplementation(async (args: { where: { operationType?: string } }) =>
+      args.where.operationType ? [] : [
+        note("op_failed", "pay_held"),
+        note("op_closed_held", "pay_held", { status: "CANCELLED", responsePayload: { skippedAwaitingOfficer: true } }),
+        note("op_closed_other", "pay_held", { status: "CANCELLED" }),
+        note("op_partly_raisable", "pay_mixed"),
+        note("op_no_void", "pay_plain"),
+      ]);
+    mocks.xeroOperationCount.mockResolvedValue(5);
+    mocks.xeroObjectLinkFindMany.mockResolvedValue(["pay_held", "pay_mixed"].map((localId) => ({ localId, metadata: { status: "VOIDED" } })));
+    mocks.readRefundCreditNoteGap.mockImplementation(async ({ id }: { id: string }) => ({
+      uncoveredCents: 8_000, paidAnotherWayUncoveredCents: 0, cardNoteRaisableCents: id === "pay_held" ? 0 : 3_000, cardHold: { awaitingOfficerCents: 5_000, noneNeededCents: 0 },
+    }));
+
+    const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations"));
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const waits = [false, expect.stringContaining("asks an officer before making another"), true];
+    expect(body.data.map((row: { id: string; supported: boolean; reason: string | null; awaitsRefundNoteAnswer: boolean }) => [row.id, row.supported, row.reason, row.awaitsRefundNoteAnswer])).toEqual([
+      ["op_failed", ...waits],
+      ["op_closed_held", ...waits],
+      ["op_closed_other", true, null, false],
+      ["op_partly_raisable", true, null, false],
+      ["op_no_void", true, null, false],
     ]);
   });
 

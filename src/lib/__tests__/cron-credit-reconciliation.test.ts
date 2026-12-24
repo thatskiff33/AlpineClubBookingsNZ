@@ -52,7 +52,7 @@ vi.mock("@/lib/xero-refund-credit-note-gap", () => ({
   readRefundCreditNoteGap: mocks.readRefundCreditNoteGap,
 }));
 
-// #6010: the voided card notes, tested over PostgreSQL in `card-refund-void-scan.realdb.test.ts`.
+// #6010: the voided card notes, tested over PostgreSQL in `card-refund-void-hold.realdb.test.ts`.
 vi.mock("@/lib/card-refund-void-scan", () => ({
   markSpareCardRefundVoids: mocks.markSpareCardRefundVoids,
   listCardRefundVoidsToAnswer: mocks.listCardRefundVoidsToAnswer,
