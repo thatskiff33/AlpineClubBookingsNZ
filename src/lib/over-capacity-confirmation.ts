@@ -1,6 +1,7 @@
 import { ApiError } from "@/lib/api-error";
 import type { NightAvailability } from "@/lib/capacity";
 import { formatDateOnly } from "@/lib/date-only";
+import { WHOLE_LODGE_HOLD_BLOCKED_CODE, WHOLE_LODGE_HOLD_BLOCKED_MESSAGE } from "@/lib/whole-lodge-hold-refusal";
 
 // Lives in its own module, NOT in @/lib/capacity: a dozen-plus test files
 // blanket-mock "@/lib/capacity" with non-spreading factories, and the routes'
@@ -113,12 +114,9 @@ export class InsufficientCapacityError extends ApiError {
  * for admin surfacing (issue #119).
  */
 export class WholeLodgeHoldBlockedError extends ApiError {
-  readonly code = "WHOLE_LODGE_HOLD_BLOCKED";
+  readonly code = WHOLE_LODGE_HOLD_BLOCKED_CODE;
   constructor(public blockedNights: string[]) {
-    super(
-      "One or more nights are exclusively held for another booking and cannot be overbooked.",
-      409,
-    );
+    super(WHOLE_LODGE_HOLD_BLOCKED_MESSAGE, 409);
     this.name = "WholeLodgeHoldBlockedError";
   }
 }
