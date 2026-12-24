@@ -18,7 +18,8 @@ None
   listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds the
   debts on a charge a dashboard refund left without paying one (its match undone, or recorded as paying none), and what a part close leaves of them, on other charges where that one is spent: a read under the locks its callers already hold. A "Paid another way" close now makes that same read under its `lock(1)` and Payment row, so it takes no cash another open card refund owes. The
   failed-later writer takes the Payment row as before and reads the payment's answers, and where an Undo or a part close has moved the
-  refund's debt, under it (`whereMovedDebtIs`). The refund recorder (`recordStripeRefundsAgainstTransaction`) takes the
+  refund's debt, under it (`whereMovedDebtIs`). The resend preflight also reads there which row an Undo or a part close took a debt off
+  (`readCardRefundCarriedFrom`), so the app's own earlier refund still holds that debt. The refund recorder (`recordStripeRefundsAgainstTransaction`) takes the
   Payment row as before; under it, a refund the closed row sent that is first recorded after an Undo is marked on the
   row the debt moved to, open or since closed as paid another way, by compare-and-set (`markOwnRefundsOnMovedDebts`). The Undo also counts, under its locks, the
   late charges' refunds reserved but on no row (`readUnrowedReservedCentsByPayment`); a reservation is written under the
@@ -38,12 +39,14 @@ None
   the read after an Undo waits on that row (the lost claim is real, and the second try leaves a question); and matching the refund to the new
   row beside "Paid another way" on that row, in both orders. A member merge is run first and the Undo after it, in
   sequence.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6046, #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6045, #6046, #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
   #5793 built the answers and their locks, and #6027 made the journal follow them; this change keeps both orders and
   adds the closed case. #6039 changed how a stored alert is withdrawn, which the new email reuses (`ALERT_WITHDRAWN`).
+  #6045 (merged into this branch) made the preflight take the Payment row, refuses a refund marked on any row and has Nothing left owed write a mark;
+  all three are kept, an undone match leaves no mark behind, and the list and email read answers, never marks.
   #5949, #5953, #5975, #5982 and #5986 hold back card cash still owed, and #5939, #5978 and #5981 read the owed figure:
   they read a debt owed again as they read any dead card refund. #6033 marks voided card refund notes under the same two
-  locks and touches no recovery row. Open work beside it: ALP-1085 edits the same preflight file, and ALP-971 removes
+  locks and touches no recovery row. Open work beside it: ALP-971 removes
   the amount-and-time match that this change narrows. Counterpart writers: "Paid another way" and cancel queue on
   `lock(1)`; the automatic match and the failed-later writer queue on the Payment row; the runner claims a row by status,
   and a row it holds is refused. A member merge takes neither lock: it meets an Undo only on the answer's row and the

@@ -9407,6 +9407,8 @@ and its slice can be refunded again.
 That transaction also decides whether the row is HELD (#5535,
 `card-refund-earlier-key-refund.ts`). A refund the app made under an EARLIER key
 of the debt, before the debt moved to its present key (`earlierKeyRefundsToHold`),
+or of the row an Undo or a part close took the debt off
+(`readCardRefundCarriedFrom`, a plain read under the same Payment row),
 is never taken to pay the slice. It counted as money sent back from the moment it
 was recorded, and many writers size or close money on that total: a cancellation,
 a price change, a refund request, a credit, a bank hand-back, another row's
@@ -9499,7 +9501,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   close that commits first is still seen, and the new row is raised held. A
   read only - no new key, no new order. The read also covers the rows raised for
   an earlier failure of the same debts (`rowsRaisedFor`, by `madeByOperationId`,
-  #5535), from the rows already read under the lock. The app's own refund and the
+  #5535) and each row an Undo or a part close then moved such a debt to
+  (`cardRefundCarriedTo`, a plain read under the same row), so a close on any of
+  them counts. The app's own refund and the
   dashboard refund that answered it can both fail, and an officer may have paid
   the first failure's row by bank. Limit: if the second failure is recorded while
   that row is still open, it is raised to send, and one debt then has two rows
