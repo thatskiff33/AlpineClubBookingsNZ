@@ -34,6 +34,11 @@ import {
   saveRefusalFromResponse,
   useSectionEditState,
 } from "@/hooks/use-section-edit-state";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
+import {
+  videoMeetingRefusalSentence,
+  videoMeetingUnconfirmed,
+} from "./video-meetings-refusals";
 // `mirotalk-settings-shared`, never `mirotalk-config`: the latter is
 // `server-only`, and importing a VALUE from it here fails `pnpm run build` with
 // "'server-only' cannot be imported from a Client Component module". See that
@@ -192,11 +197,17 @@ export function VideoMeetingsSetup({
   } | null>(null);
 
   const refreshStatus = useCallback(async () => {
-    const res = await fetch(SETTINGS_ENDPOINT);
-    if (!res.ok) return;
-    const data = (await res.json()) as SettingsPayload;
-    setStatus(data.status);
-    setSettingsUpdatedAt(data.settingsUpdatedAt);
+    // Read-only, run after a write that has already been worded: a status that
+    // cannot be read leaves the badges as they were and never replaces it.
+    try {
+      const res = await fetch(SETTINGS_ENDPOINT);
+      if (!res.ok) return;
+      const data = (await res.json()) as SettingsPayload;
+      setStatus(data.status);
+      setSettingsUpdatedAt(data.settingsUpdatedAt);
+    } catch {
+      // Nothing to show: the write's own message stands.
+    }
   }, []);
 
   const section = useSectionEditState<MirotalkSettingsDraft>({
@@ -269,32 +280,41 @@ export function VideoMeetingsSetup({
     setBusySecret(key);
     setSecretMessage(null);
     try {
-      const res = await fetchWithRecentAuth(CREDENTIALS_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          key,
-          value,
-          // What this screen was told is stored. The server turns it into the
-          // write expectation, so a second administrator who saved in between
-          // makes this lose rather than silently overwriting them.
-          version: stored?.version ?? null,
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? "Could not store that value.");
+      let res: Response;
+      try {
+        res = await fetchWithRecentAuth(CREDENTIALS_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            key,
+            value,
+            // What this screen was told is stored. The server turns it into the
+            // write expectation, so a second administrator who saved in between
+            // makes this lose rather than silently overwriting them.
+            version: stored?.version ?? null,
+          }),
+        });
+      } catch {
+        // The request may have reached the route before the connection dropped.
+        setSecretMessage({ kind: "err", text: videoMeetingUnconfirmed(key, "store") });
+        return;
+      }
+      const body = await readApiErrorBody(res);
+      if (!res.ok) {
+        setSecretMessage({
+          kind: "err",
+          text: videoMeetingRefusalSentence(key, "store", res.status, body),
+        });
+        return;
+      }
+      const warning = jsonObjectOrNull(body)?.warning;
       setSecretDrafts((current) => ({ ...current, [key]: "" }));
       setSecretMessage(
-        data?.warning
-          ? { kind: "warn", text: data.warning }
+        typeof warning === "string" && warning
+          ? { kind: "warn", text: warning }
           : { kind: "ok", text: `${MIROTALK_CREDENTIAL_LABELS[key]} stored.` },
       );
       await refreshStatus();
-    } catch (error) {
-      setSecretMessage({
-        kind: "err",
-        text: error instanceof Error ? error.message : "Could not store that value.",
-      });
     } finally {
       setBusySecret(null);
     }
@@ -306,22 +326,29 @@ export function VideoMeetingsSetup({
     setBusySecret(key);
     setSecretMessage(null);
     try {
-      const res = await fetchWithRecentAuth(
-        `${CREDENTIALS_ENDPOINT}?key=${encodeURIComponent(key)}&version=${encodeURIComponent(stored.version)}`,
-        { method: "DELETE" },
-      );
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? "Could not clear that value.");
+      let res: Response;
+      try {
+        res = await fetchWithRecentAuth(
+          `${CREDENTIALS_ENDPOINT}?key=${encodeURIComponent(key)}&version=${encodeURIComponent(stored.version)}`,
+          { method: "DELETE" },
+        );
+      } catch {
+        // The request may have reached the route before the connection dropped.
+        setSecretMessage({ kind: "err", text: videoMeetingUnconfirmed(key, "clear") });
+        return;
+      }
+      if (!res.ok) {
+        setSecretMessage({
+          kind: "err",
+          text: videoMeetingRefusalSentence(key, "clear", res.status, await readApiErrorBody(res)),
+        });
+        return;
+      }
       setSecretMessage({
         kind: "ok",
         text: `${MIROTALK_CREDENTIAL_LABELS[key]} cleared.`,
       });
       await refreshStatus();
-    } catch (error) {
-      setSecretMessage({
-        kind: "err",
-        text: error instanceof Error ? error.message : "Could not clear that value.",
-      });
     } finally {
       setBusySecret(null);
     }

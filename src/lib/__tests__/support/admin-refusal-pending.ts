@@ -12,10 +12,6 @@
  */
 export const pending: Record<string, readonly string[]> = {
   // One-off writes
-  "src/app/(admin)/admin/settings/video-meetings/setup/video-meetings-setup.tsx": [
-    "raw: data?.error ?? \"Could not store that value.\"",
-    "raw: data?.error ?? \"Could not clear that value.\"",
-  ],
   "src/components/admin/booking-policies/minimum-night-stay-section.tsx": [
     "generic: apiErrorMessageFromResponse(res, \"Failed to deactivate\")",
     "generic: apiErrorMessageFromResponse(res, \"Failed to update\")",
