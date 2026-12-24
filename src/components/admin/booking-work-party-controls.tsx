@@ -261,7 +261,7 @@ function BookingWorkPartyAddControls({
             </DialogDescription>
           </DialogHeader>
           {/* min-w-0: a long work party name shortens in the select instead of
-              widening the dialog past the screen. */}
+              widening the dialog's content past its edge. */}
           <div className="min-w-0 space-y-3 text-sm">
             {loading && <p className="text-muted-foreground">Loading…</p>}
             {current && (
@@ -288,7 +288,7 @@ function BookingWorkPartyAddControls({
                 >
                   <SelectTrigger
                     id={`work-party-${bookingId}`}
-                    className="w-full"
+                    className="w-full [&>svg]:shrink-0"
                     aria-describedby={`work-party-reasons-${bookingId}`}
                   >
                     <SelectValue placeholder="Choose a work party…" />
