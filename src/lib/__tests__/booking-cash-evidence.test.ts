@@ -550,7 +550,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
       {
         club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
         events: [],
-        paymentTaken: { amountCents: 50_000 },
+        paymentTaken: { amountCents: 50_000, manuallyMarkedPaidAt: null },
         cancellationDetailsShown: true,
         cancellationRestoredCreditCents: 0,
         cashCover,

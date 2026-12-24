@@ -97,14 +97,14 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
       for (const [name, cover] of Object.entries(covers) as Array<[keyof typeof covers, BookingCashCover | null]>) {
         it(`${status} with ${name} reads ${table[status][name]}`, () => {
           // A payment was taken in every case the status could claim: the cover still decides.
-          expect(narrate(status, cover, { paymentTaken: { amountCents: PRICE }, events: [PAID_EVENT] }).state).toBe(table[status][name]);
+          expect(narrate(status, cover, { paymentTaken: { amountCents: PRICE, manuallyMarkedPaidAt: null }, events: [PAID_EVENT] }).state).toBe(table[status][name]);
         });
       }
     }
   });
 
   it("CONFIRMED and covered by a capture before the PAID flip says the payment was received", () => {
-    const result = narrate("CONFIRMED", COVERED, { paymentTaken: { amountCents: PRICE }, events: [PAID_EVENT] });
+    const result = narrate("CONFIRMED", COVERED, { paymentTaken: { amountCents: PRICE, manuallyMarkedPaidAt: null }, events: [PAID_EVENT] });
     expect(result).toMatchObject({ state: "paid", headline: "Payment received" });
     expect(result.message).toContain("$120.00");
   });
@@ -138,7 +138,7 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
   it("PAID, reduced and partly refunded by card, is covered at the lower price and reads paid", () => {
     const result = narrate("PAID", COVERED, {
       booking: { finalPriceCents: 6_000, amountOwed: { owedCents: 6_000, dueCents: 6_000, appliedCreditCents: 0 } },
-      paymentTaken: { amountCents: PRICE },
+      paymentTaken: { amountCents: PRICE, manuallyMarkedPaidAt: null },
       events: [PAID_EVENT],
     });
     expect(result.state).toBe("paid");
@@ -147,7 +147,7 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
 
   it("cash already taken is never asked for again: the balance quotes the cover's figure, not the price", () => {
     for (const status of LIVE_STATUSES) {
-      const result = narrate(status, OWES_PART, { paymentTaken: { amountCents: 7_500 }, events: [PAID_EVENT] });
+      const result = narrate(status, OWES_PART, { paymentTaken: { amountCents: 7_500, manuallyMarkedPaidAt: null }, events: [PAID_EVENT] });
       expect(result.state, status).toBe("balance_owing");
       expect(result.message, status).toContain("$45.00");
       expect(text(result), status).not.toContain("$120.00");
@@ -176,7 +176,7 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
   it("unknown, or no answer at all, names no amount and never says paid", () => {
     for (const status of LIVE_STATUSES) {
       for (const cover of [UNKNOWN, null]) {
-        const result = narrate(status, cover, { paymentTaken: { amountCents: PRICE }, events: [PAID_EVENT] });
+        const result = narrate(status, cover, { paymentTaken: { amountCents: PRICE, manuallyMarkedPaidAt: null }, events: [PAID_EVENT] });
         expect(text(result), status).not.toMatch(/\$|\bpaid\b|payment received|nothing to pay|is due/i);
         expect(result.nextStep).toMatch(/contact the club/i);
       }
@@ -185,7 +185,7 @@ describe("the booking narrative reads the cash cover, never the status (#4069 st
 
   it("organiser pays never asks the member for money and names no amount", () => {
     for (const status of LIVE_STATUSES) {
-      const result = narrate(status, ORGANISER_PAYS, { paymentTaken: { amountCents: PRICE }, events: [PAID_EVENT] });
+      const result = narrate(status, ORGANISER_PAYS, { paymentTaken: { amountCents: PRICE, manuallyMarkedPaidAt: null }, events: [PAID_EVENT] });
       expect(result.message, status).toMatch(/group organiser pays/);
       expect(text(result), status).not.toMatch(/\$|\bpaid\b|pay by|is due|still to pay/i);
     }
