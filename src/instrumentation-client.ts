@@ -5,6 +5,7 @@ import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactSentSegmentNames,
+  redactTokensInHeaders,
   redactTokensInJson,
   redactTokensInText,
   scrubBreachedPasswordRangeDeep,
@@ -73,9 +74,7 @@ void initializeBrowserSentry(dsn => {
 
       // #5954: the address of the page before, among them.
       if (event.request?.headers) {
-        event.request.headers = redactTokensInJson(
-          event.request.headers
-        ) as typeof event.request.headers;
+        event.request.headers = redactTokensInHeaders(event.request.headers);
       }
 
       if (event.request?.data) {

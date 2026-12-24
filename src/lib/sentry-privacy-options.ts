@@ -178,6 +178,9 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
   return span;
 }
 
+/** The browser's own name, as a request header or a span attribute. */
+const USER_AGENT_KEY = /user[-_]agent/i;
+
 /**
  * `text` with every secret the log redactor knows blanked out. When the text
  * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
@@ -206,17 +209,28 @@ export function redactTokensInJson(value: unknown): unknown {
 }
 
 /**
+ * `redactTokensInJson` for an event's request headers, except the browser's own
+ * name: the redactor reads the date in Firefox's as a phone number.
+ */
+export function redactTokensInHeaders(headers: Record<string, string>): Record<string, string> {
+  const redacted = redactTokensInJson(headers) as Record<string, string>;
+  for (const [key, value] of Object.entries(headers)) {
+    if (USER_AGENT_KEY.test(key)) redacted[key] = value;
+  }
+  return redacted;
+}
+
+/**
  * The shared `beforeSendSpan`. Spans never pass through `beforeSend`, and
  * Next's root span carries the raw request URL, so an emailed link's token,
  * live until its button is pressed (`INV-AUTH-017`), is blanked out here. The
- * browser's own name is left alone: the redactor reads the date in Firefox's as
- * a phone number.
+ * browser's own name is left alone, as in `redactTokensInHeaders`.
  */
 function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
   const scrubbed = scrubBreachedPasswordRangeSpan(span);
   scrubbed.name = redactTokensInText(scrubbed.name);
   for (const [key, value] of Object.entries(scrubbed.attributes ?? {})) {
-    if (key.includes("user_agent")) continue;
+    if (USER_AGENT_KEY.test(key)) continue;
     if (typeof value === "string") {
       scrubbed.attributes[key] = redactTokensInText(value);
     } else if (Array.isArray(value)) {

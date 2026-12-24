@@ -4,6 +4,7 @@ import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactSentSegmentNames,
+  redactTokensInHeaders,
   redactTokensInJson,
   redactTokensInText,
   scrubBreachedPasswordRangeDeep,
@@ -42,9 +43,7 @@ Sentry.init({
     }
 
     if (event.request?.headers) {
-      event.request.headers = redactTokensInJson(
-        event.request.headers
-      ) as typeof event.request.headers;
+      event.request.headers = redactTokensInHeaders(event.request.headers);
     }
 
     if (event.request?.data) {

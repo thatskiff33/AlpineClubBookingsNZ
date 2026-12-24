@@ -20,6 +20,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The log redactor reads the date in this as a phone number.
+const FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+
 async function runInit(file: (typeof SENTRY_INIT_FILES)[number]) {
   vi.resetModules();
   vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.sentry.io/1");
@@ -49,7 +52,7 @@ describe.each(SENTRY_INIT_FILES)("%s (INV-AUTH-017)", (file) => {
     const sent = beforeSend({
       message: url,
       transaction: url,
-      request: { url, query_string: `token=${TOKEN}&x=[1]`, headers: { Referer: url }, data: { note: url } },
+      request: { url, query_string: `token=${TOKEN}&x=[1]`, headers: { Referer: url, "User-Agent": FIREFOX }, data: { note: url } },
       extra: { path: url, list: [url, 1, null] },
       breadcrumbs: [{ category: "navigation", data: { from: url, to: "/login" } }],
       exception: { values: [{ type: "Error", value: url, stacktrace: { frames: [{ filename: url, lineno: 7 }] } }] },
@@ -57,7 +60,7 @@ describe.each(SENTRY_INIT_FILES)("%s (INV-AUTH-017)", (file) => {
     expect(sent).toEqual({
       message: redacted,
       transaction: redacted,
-      request: { url: redacted, query_string: "token=[REDACTED]&x=[1]", headers: { Referer: redacted }, data: { note: redacted } },
+      request: { url: redacted, query_string: "token=[REDACTED]&x=[1]", headers: { Referer: redacted, "User-Agent": FIREFOX }, data: { note: redacted } },
       extra: { path: redacted, list: [redacted, 1, null] },
       breadcrumbs: [{ category: "navigation", data: { from: redacted, to: "/login" } }],
       exception: {
