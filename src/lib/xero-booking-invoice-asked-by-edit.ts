@@ -227,8 +227,8 @@ async function markWaitingCreate(live: LiveCreate): Promise<boolean> {
  * Run once more when it marked any. While it waited, that same write can have
  * let another caller insert a create, which this statement's snapshot is too old
  * to see, and whose own look for an edit's ask (`markCreateAnEditOvertook`) can
- * have come before the mark committed. A create committed before the second
- * statement began is marked by it; one committed after sees the first's mark.
+ * have come before the mark committed. A create committed before the rerun
+ * began is marked by it; the caller of one committed after sees the first mark.
  */
 async function markCreatesThatCanRun(bookingId: string, paymentId: string, live: LiveCreate | null) {
   let creates = await markEveryCreateNow(bookingId, paymentId);

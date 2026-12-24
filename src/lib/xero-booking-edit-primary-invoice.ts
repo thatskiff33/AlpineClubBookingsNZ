@@ -28,7 +28,8 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * the officer saves the edit without notifying the member, neither email goes,
  * so the member may be sent no payment request. `INV-LOCKOUT-073` (#1705) says
  * Internet Banking payment instructions are always sent. #5603 extends the gap to
- * a create already running at the edit, which it marks too. It is not absolute:
+ * a create already running at the edit, which it marks too, and to one another
+ * caller queues around it (`markCreateAnEditOvertook`). It is not absolute:
  * if that run had built the invoice before the edit and it succeeds, the gap
  * invoice for the increase still sends its own notice. Sekreton ALP-1069.
  *

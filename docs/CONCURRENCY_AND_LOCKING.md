@@ -830,11 +830,11 @@ and no site to register (`INV-LOCK-003`). No status, claim or money moves.
 
 | Counterpart writer | Its write | Why the mark holds |
 | --- | --- | --- |
-| Outbox claim | PENDING -> RUNNING | The mark's compare-and-set on PENDING lands before the claim, or misses and the second statement marks the row as it runs |
+| Outbox claim | PENDING -> RUNNING | The mark's compare-and-set on PENDING lands before the claim, or misses and the every-create statement (`markCreatesThatCanRun`) marks the row as it runs |
 | The run's failure, or its give-back | RUNNING -> FAILED or PENDING | One statement covers PENDING, RUNNING and FAILED. If the mark waits on that write, PostgreSQL re-checks its guard on the row as written. If the mark lands first, the outcome never writes the column |
-| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. The failed creates are marked first, by a statement guarded on FAILED, so a Retry runs unemailed or has claimed already. If it has, the second statement marks it as it runs: that statement matches every create of the invoice, not only the one the edit found. A Retry that claims later still makes the edit's own insert lose, or claims once the edit's own create has failed; the marking runs again after the insert, over every create of the invoice, whatever row the insert was handed |
+| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. The failed creates are marked first, by a statement guarded on FAILED, so a Retry runs unemailed or has claimed already. If it has, the every-create statement marks it as it runs: it matches every create of the invoice, not only the one the edit found. A Retry that claims later still makes the edit's own insert lose, or claims once the edit's own create has failed; the marking runs again after the insert, over every create of the invoice, whatever row the insert was handed |
 | An insert by any caller but an edit (the missing-invoices tool, booking creation) | a new row, on the instruction it was given or inherited before the insert | The edit's create can be queued and fail in between, so the new row holds an instruction from before the edit. After its insert the caller asks whether any other create of the invoice records an edit's ask, not only the newest, and marks its own row, by id, in a status-guarded statement (`markCreateAnEditOvertook`). Only one create may be active, so where the ask is on the edit's own create, that one had ended before this insert and the read sees it |
-| The same insert, where the edit reused a create or was handed another caller's | the same | The ask is then only a mark on that create, and may not have committed when the caller reads: the insert and the mark can both be waiting on that create's failure. So a statement over every create that marks any is run once more (`markCreatesThatCanRun`). An insert committed before the second statement began is marked by it; one committed after comes after the first mark, so the caller's read sees that |
+| The same insert, where the edit reused a create or was handed another caller's | the same | The ask is then only a mark on that create, and may not have committed when the caller reads: the insert and the mark can both be waiting on that create's failure. So the every-create statement is run once more when it marked any. An insert committed before that rerun began is marked by it; one committed after comes after the first mark, so the caller's read sees that |
 | The run itself | reads the column when it starts, before it decides the email, and again just before it asks Xero to send it | A mark committed before the last read withholds the email |
 
 Limits. The first three favour the email:
@@ -854,8 +854,8 @@ Limits. The first three favour the email:
   unmarked and Xero may email it, on that run or a retry. The log gives the row
   the caller was handed, its status and instruction, and the key all the
   invoice's creates share, and tells the officer to check Xero and give the
-  member the net amount. Where only the first statement fails, nothing is lost:
-  the last one covers the same creates and still runs.
+  member the net amount. Where only the statement over the failed creates fails,
+  nothing is lost: the every-create statement covers them and still runs.
 - A marking that fails with no live create is thrown, and the edit queues
   neither a create nor an allocation, as before this change.
 - If the process dies between the edit's commit and the mark, there is no mark,
@@ -872,7 +872,9 @@ beside a running create. Not every counterpart is the production writer there. I
 the being-written case, both older-failed-create cases and the last four, the test
 writes by hand whichever of the worker's claim, the run's outcome and the Retry's
 claim the case needs. In the inserted-while-waiting case it also holds the edit's
-first mark uncommitted until the other caller has looked.
+first mark uncommitted until the other caller has looked. In the
+hidden-instruction case it also puts back the instruction on the newer create, as
+a mark that failed would have left it.
 
 ### Two callers on one Xero operation row: guarded outcomes (#4356)
 
