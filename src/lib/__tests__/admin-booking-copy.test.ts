@@ -337,7 +337,7 @@ describe("copyBookingToDraft", () => {
       409,
       /./,
     ],
-    ["a guest refusal", new BookingGuestValidationError("Not that guest.", 403), 403, /^Not that guest\.$/],
+    ["a guest who may not be booked", new BookingGuestValidationError("Not that guest.", 403), 403, /^Not that guest\.$/],
     [
       "a lodge the member may not book",
       new LodgeBookingEligibilityError(),
@@ -347,12 +347,12 @@ describe("copyBookingToDraft", () => {
     ["a closed lodge", new BookingLodgeError("Unknown or inactive lodgeId"), 400, /^Unknown or inactive lodgeId$/],
     ["a membership type that may not book", new MembershipTypeBookingPolicyError([]), 403, /./],
     [
-      "a night with no rate, without the pricing engine's own words",
+      "a night with no rate, not in the pricing engine's own words",
       new MissingNightlyRateError("No rate found for ADULT (rate type: type-1) on 2026-09-10"),
       400,
       /^This booking cannot be copied to those dates, because a guest has no nightly rate/,
     ],
-  ])("refuses %s in words, as the refusal it is", async (_name, refusal, status, words) => {
+  ])("keeps the refusal of %s", async (_name, refusal, status, words) => {
     mocks.bookingFindUnique.mockResolvedValue(makeSourceBooking());
     mocks.createDraftBooking.mockRejectedValue(refusal);
 
