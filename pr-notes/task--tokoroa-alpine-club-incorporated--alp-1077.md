@@ -12,15 +12,15 @@ None
       cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: Three existing writers do more; none is new and there is no new lock key. An officer's Undo (`undoDashboardRefundAnswer`, `src/lib/card-refund-dashboard-answer-officer.ts`) stays in the global cohort (`INV-LOCK-001`): `pg_advisory_xact_lock(1)`, then the Payment row (`lockPaymentForRefundedTotal`), then guarded writes (`INV-LOCK-002`).
   On a closed card refund it now also clears the closed row's mark, raises the debt on a row of its own and moves the
-  journal, all in that one transaction. On an open one it writes what it wrote before. The journal context is read before the transaction
+  journal, all in that one transaction. On an open one it writes what it wrote before, except that where another refund looks to have paid the same debt it is marked with that one (`openPlanOnceUndone`). The journal context is read before the transaction
   (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
   its email as owed in that same transaction and reads each listed refund's stored status under that row, so an old
   listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds the
-  debts on a charge a dashboard refund left without paying one (its match undone, or recorded as paying none), and what a part close leaves of them, on other charges where that one is spent: a read under the locks its callers already hold. The
+  debts on a charge a dashboard refund left without paying one (its match undone, or recorded as paying none), and what a part close leaves of them, on other charges where that one is spent: a read under the locks its callers already hold. A "Paid another way" close now makes that same read under its `lock(1)` and Payment row, so it takes no cash another open card refund owes. The
   failed-later writer takes the Payment row as before and reads the payment's answers, and where an Undo or a part close has moved the
   refund's debt, under it (`whereMovedDebtIs`). The refund recorder (`recordStripeRefundsAgainstTransaction`) takes the
   Payment row as before; under it, a refund the closed row sent that is first recorded after an Undo is marked on the
-  row the debt moved to, by compare-and-set (`markOwnRefundsOnMovedDebts`). The Undo also counts, under its locks, the
+  row the debt moved to, open or since closed as paid another way, by compare-and-set (`markOwnRefundsOnMovedDebts`). The Undo also counts, under its locks, the
   late charges' refunds reserved but on no row (`readUnrowedReservedCentsByPayment`); a reservation is written under the
   same Payment row. No lock site is added or moved, so the inventory (`INV-LOCK-003`) has the same sites; the Undo's
   reason in `advisory-lock-guard.test.ts` and the locking guide now cover closed rows, the new row and the Stripe read after commit.

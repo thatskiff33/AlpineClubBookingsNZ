@@ -9064,8 +9064,9 @@ Stripe call:
   officer review screens; its module stays only for the realdb tests' money
   cross-checks until wave C3 removes the completion machinery. It holds no
   `lock(1)`, takes neither and reads in its rolled-back snapshot. A
-  "Paid another way" close reads it under the Payment row it already holds,
-  after its claim. No new advisory key and no new lock order.
+  "Paid another way" close reads it, and since ALP-1077 what every other open
+  card refund owes (`readCardPlanHeldBack`), under the `lock(1)` and Payment row
+  it already holds, after its claim. No new advisory key and no new lock order.
   After commit the edit sends that plan, closes the row on that plan once
   every slice is made, and otherwise leaves it owed: refusals moved, made
   slices marked, unanswered slices on their original key. The
@@ -9292,7 +9293,10 @@ row under a unique key made from the undone answer
 `undoneAt` null. It also reads, under those locks, the open late-capture
 reservations no recovery row says (`readUnrowedReservedCentsByPayment`): they take
 part of what the payment holds. A late capture's refund is reserved under the
-Payment row, so it is read before the undo or waits for it.
+Payment row, so it is read before the undo or waits for it. A refund recorded
+while another stood on the row, for the debt an earlier undo had moved there, is
+read the same way (`matchedDebtAlsoPaidBy`): it refuses the undo of a closed row
+and takes the undone one's place on an open one.
 A lost guard rolls all of it back. No new key, tier or order
 (`INV-LOCK-001`, `INV-LOCK-002`); the site is the undo's, already registered
 (`INV-LOCK-003`). Its counterparts:
@@ -9314,7 +9318,8 @@ A lost guard rolls all of it back. No new key, tier or order
   listing older than the failure matches nothing.
 - **The refund recorder** takes the Payment row alone. A refund the closed row
   sent, its reply lost, may be recorded after the undo: `markOwnRefundsOnMovedDebts`
-  then marks the row the debt moved to, by the same compare-and-set. A lost one
+  then marks the row the debt moved to, open or paid another way, by the same
+  compare-and-set. A lost one
   marks nothing and the next delivery tries again. A row being sent is left alone.
 - **Paid another way, Nothing left owed and Try the card again** queue on
   `lock(1)`, so each reads the debt before the undo or after it.

@@ -4213,14 +4213,14 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   rows owe again after a later Stripe failure. Capped at the charge.
 - **Read under the Payment row** with the plan or allocation, and off any paid
   figure with the open hand-backs. No card plan, credit, mirror fold or hand-back
-  takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
+  takes it. An empty reading changes nothing. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
   skip cash open refunds owe** (ALP-1033, ALP-1035, ALP-1047,
   ALP-1048, ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
   duplicate capture's (#5955). Debt beside a set-aside refund (`INV-PAY-176`)
-  spills onto other charges. Caps keep the superseded figure; short edit-review
+  spills where its bank close lands (`chargesForDebtPaidAnotherWay`). Caps keep the superseded figure; short edit-review
   and late-capture plans refuse.
 - **Doors:** cancellation, its preview; an edit's own-card plan, an edit
   review's; a refund request and its ceilings; a
@@ -5116,13 +5116,13 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   (`card_refund_still_owed_answer-<answer>`), dated from its first raising
   (`owedSince`); refused unless the payment owes exactly the slice more and
   INV-PAY-122 could close it.
-- A moved debt is owed once: the old row's late-recorded refund marks the new
-  row; if it failed, see `whereMovedDebtIs`.
+- A moved debt is owed once: the old row's late refund marks the new row,
+  even bank-closed; if it failed, see `whereMovedDebtIs`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
   owed on its own row (INV-PAY-142). A canceled one's mark clears unless
-  another row owes it.
+  owed elsewhere.
 - The journal follows in-transaction: `refund-answer:<id>` pays the
   debt through its slice's reservation; Undo reverses both once.
 - The automatic writer locks the Payment row, an officer's `lock(1)` first.

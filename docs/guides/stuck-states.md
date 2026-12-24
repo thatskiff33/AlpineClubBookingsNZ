@@ -431,6 +431,8 @@ and still counts in **Refunds owed**:
     **Refunds owed** shows only what is left. Settle the amount shown on the row.
     If the member is owed more than that, pay the rest another way and record it
     in your accounts: the app will not record the rest.
+  - Where another Stripe refund looks to have paid the same card refund, the dialog
+    names it. Nobody needs paying: close the row with **Nothing left owed**.
   - Where a refund that Stripe failed later is on the payment, the dialog says the
     row will offer neither **Try the card again** nor **Paid another way**. Tell
     whoever looks after the site before you pay that debt.
@@ -440,6 +442,11 @@ An undone match can't be put back on this list. If you undid the wrong one, use
 refund paid it after all. Do it before any of that row is paid back: once part of
 it has been, the refund no longer fits it. Then close the row with **Nothing left
 owed**. That is then your own record.
+
+If you recorded **This refund paid none of these debts** by mistake, undo that
+record before any of the debt is paid back. If part of it was paid another way
+first, the rest stays listed and can't be closed with **Nothing left owed**. Do
+not pay it. Tell whoever looks after the site.
 
 #### Two card refunds of the same amount
 
@@ -464,8 +471,8 @@ refund has closed can't be undone when:
 - **A refund that Stripe failed later is on this payment**, whether it is still
   owed or has been sent again. The app could not let you close the debt again.
 - **Another Stripe refund already paid this card refund as well.** The row names
-  it. It was made before the card refund closed, for the same amount on the same
-  card payment, and looks to have paid the debt too, so undoing the match would
+  it. It was made before the card refund closed, or before an earlier **Undo
+  match** moved the debt, for the same amount on the same card payment, and looks to have paid the debt too, so undoing the match would
   leave nothing owed.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer

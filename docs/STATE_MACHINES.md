@@ -6453,8 +6453,11 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        first raised (owedSince); INV-PAY-176)
 PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
                        first recorded after that undo: the open row the debt
-                       moved to is marked with it, by its slice key, compare-
-                       and-set; an officer closes it with Nothing left owed.
+                       moved to is marked with it, compare-and-set: by its
+                       slice key, or with none by its metadata where that can
+                       only mean this debt; an officer closes it with Nothing
+                       left owed. A row closed "Paid another way" is marked
+                       too, which lists it as paid twice.
                        If it fails instead, nothing is raised while a row the
                        debt moved to is open or was settled on the card; one
                        closed "Paid another way", or two debts that could each
