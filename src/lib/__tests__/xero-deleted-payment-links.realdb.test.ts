@@ -169,6 +169,28 @@ let invoicePayload: Record<string, unknown>;
     });
   });
 
+  it("MUTATION (#5561, INV-PAY-180): a voided supplementary invoice's link says so, and stays active with the rest of what it recorded", async () => {
+    const { reconcileXeroInvoice } = await import("@/lib/xero-inbound/invoice");
+    const { isInvoiceLinkCancelledInXero } = await import("@/lib/xero-cancelled-invoice-status");
+    const SUPPLEMENTARY = `${P}-supplementary-invoice`;
+    await db.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: LOCAL_PAYMENT, xeroObjectType: "INVOICE", xeroObjectId: SUPPLEMENTARY, role: "SUPPLEMENTARY_INVOICE", active: true, metadata: { recordedAt: "issue" } },
+    });
+    const link = () => db.xeroObjectLink.findFirstOrThrow({ where: { localId: LOCAL_PAYMENT, xeroObjectId: SUPPLEMENTARY }, select: { active: true, metadata: true } });
+    const read = async (status: string) => {
+      invoicePayload = { invoiceID: SUPPLEMENTARY, invoiceNumber: "RACE-4531-S", status, total: 100, amountDue: 0, amountPaid: 0 };
+      await reconcileXeroInvoice(SUPPLEMENTARY, CLUB_FORMAT_TEST, { skipSubscriptionRefresh: true });
+      return link();
+    };
+
+    const live = await read("AUTHORISED");
+    expect(live).toMatchObject({ active: true, metadata: { recordedAt: "issue" } });
+    expect(isInvoiceLinkCancelledInXero(live.metadata)).toBe(false);
+    const voided = await read("VOIDED");
+    expect(voided).toMatchObject({ active: true, metadata: { recordedAt: "issue", status: "VOIDED" } });
+    expect(isInvoiceLinkCancelledInXero(voided.metadata)).toBe(true);
+  });
+
   it("the guarded write keeps a concurrent writer's metadata", async () => {
     const { retireDeletedXeroPaymentLink } = await import("@/lib/xero-inbound/deleted-payment-links");
     const stale = await db.xeroObjectLink.findFirstOrThrow({

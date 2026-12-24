@@ -114,10 +114,13 @@ mkdir -p "${WORK}/planted"
   printf 'GITHUB_TOKEN=ghp_%s\n' "$(rand 36 'A-Za-z0-9')"
   printf 'DATABASE_URL=postgresql://appuser:%s@db.example.com:5432/app\n' "$(rand 32 'a-f0-9')"
   printf 'REDIS_URL=redis://default:%s@cache.example.net:6379\n' "$(rand 28 'A-Za-z0-9')"
+  # `.gitleaks.toml` adds an allowlist to this default rule. A hash, because a
+  # random value could hold one of the words the rule itself ignores.
+  printf 'PARTNER_API_KEY=%s\n' "$(printf 'gitleaks self-test' | sha256sum | cut -c1-40)"
 } >"${WORK}/planted/planted.env"
 
 planted_report="$(scan_dir "${WORK}/planted" planted)"
-for rule in stripe-access-token github-pat acb-connection-string-password; do
+for rule in stripe-access-token github-pat generic-api-key acb-connection-string-password; do
   if printf '%s' "$planted_report" | grep -q "\"RuleID\": *\"${rule}\""; then
     pass "${rule} fired on its planted sample"
   else
@@ -125,13 +128,13 @@ for rule in stripe-access-token github-pat acb-connection-string-password; do
   fi
 done
 # The AWS pair and any high-entropy generic value are covered together: at least
-# one finding beyond the three named rules must come back, or the entropy-based
+# one finding beyond the four named rules must come back, or the entropy-based
 # half of the default rule set has stopped working.
 planted_count="$(printf '%s' "$planted_report" | grep -c '"RuleID"' || true)"
-if [ "${planted_count:-0}" -ge 4 ]; then
+if [ "${planted_count:-0}" -ge 5 ]; then
   pass "planted sample produced ${planted_count} findings"
 else
-  fail "planted sample produced only ${planted_count:-0} findings; expected at least 4"
+  fail "planted sample produced only ${planted_count:-0} findings; expected at least 5"
 fi
 
 # ---------------------------------------------------------------------------

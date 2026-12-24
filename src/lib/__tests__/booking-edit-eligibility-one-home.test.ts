@@ -489,13 +489,11 @@ const PERMITTED_STATUS_SETS: Record<string, { reason: string; expressions: strin
   },
   "src/lib/booking-cancel.ts": {
     reason:
-      "the cancel service's no-money subset of the cancellable set, and its " +
-      "paid-path statuses. 'Can this be cancelled?' itself has ONE home since " +
+      "the cancel service's paid-path statuses. 'Can this be cancelled?' itself has ONE home since " +
       "#3497 — booking-cancel-eligibility.ts, a leaf outside this population " +
       "that the service and every member-facing door import; the cancel-preview " +
       "and notes routes no longer hold a list of their own.",
     expressions: [
-      '[ "WAITLISTED", "WAITLIST_OFFERED", "AWAITING_REVIEW", ]',
       '["PAYMENT_PENDING", "CONFIRMED", "PAID"]',
       "[ BookingStatus.PAYMENT_PENDING, BookingStatus.CONFIRMED, BookingStatus.PAID, ]",
     ],

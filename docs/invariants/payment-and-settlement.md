@@ -4065,7 +4065,8 @@ _Split from `INV-PAY-057` (#3220)._
 
 ## INV-PAY-125
 
-**Related: `INV-PAY-119`** (what is owed), **`INV-PAY-126`** (corrections).
+**Related: `INV-PAY-119`** (what is owed), **`INV-PAY-126`** (corrections),
+**`INV-PAY-180`** (a note that stops counting).
 
 - **A bank transfer settles at the cash its invoice collected** (#3979; owner
   decision 13 Oct 2026,
@@ -5204,3 +5205,39 @@ One live answer per Stripe dashboard refund.
   `late-capture-free-cash.test.ts`,
   `late-capture-refund-hold.test.ts` and
   `late-capture-own-charge-refund-dispute.test.ts`.
+
+## INV-PAY-180
+
+**Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
+
+- **An invoice correction voided, unapplied or cut, leaving a bank transfer
+  above its booking, goes to an officer** (#5561).
+- **It moves nothing**: the app cannot tell if the member paid or had it back.
+- **Asked about** (`recordUncountedNoteExcess`): what the payment keeps beyond
+  the amount owed (`INV-PAY-119`) and open hand-backs, capped at what the change
+  uncovered. Extra payments still asked for and supplementary invoices come off
+  the amount owed: neither is on this receipt.
+- **A paid cancel** (`recordCancelKeptNoteExcess`) cuts unsent asks to what it
+  keeps above the price, then asks about unreported cents. Its own ask
+  carries that total (`keptAboveCents`): policy-kept money comes off it, not
+  the ask.
+- **A later cancel may return some or all of it**: its cap, price plus change
+  fee, ignores extra payments, supplementary invoices and applied credit. Record
+  a refund made outside the app first
+  ([how](../MAINTENANCE.md#record-a-refund-made-outside-the-app-on-a-bank-transfer-5561)).
+- **The ask** is `INV-PAY-125`'s marker and alert, under the `Payment` row
+  (`INV-LOCK-001`). The cron rechecks under it, capped at what a named note
+  leaves (a split one: uncapped), then sends or closes.
+- **Not asked:** the payment's own refund or account-credit note
+  (`INV-ADDPAY-042`), no proof of capture (`INV-PAY-126` alerts), an
+  organiser-settled joiner.
+- **Limits.** A ledger recount drops a counted correction (ALP-1068). A card
+  request in recovery reads as paid. A supplementary void bills until a sync
+  stamps its link (always, if made by hand). It can err if one invoice bills
+  several edits (ALP-1070), requests folded, or the primary invoice took in the
+  rise. A cancel reads a correction split over two bookings' invoices on its own
+  only, and can close its waiting ask. Money kept under the cap is never asked
+  about, whatever credit was applied.
+- Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
+  `cash-settlement-alert-retry.test.ts` and
+  `kept-settle-queued-cancel.realdb.test.ts`.

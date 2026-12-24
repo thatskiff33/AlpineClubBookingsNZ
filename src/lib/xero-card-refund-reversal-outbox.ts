@@ -7,6 +7,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { isCalendarDate } from "@/lib/club-time";
+import { cancelledInvoiceStatus, isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 
 // Anchored on the Payment; the close record is in the payload and the
@@ -34,8 +35,6 @@ export const NOT_CARD_REFUND_REVERSAL_INVOICE_LINK = {
   NOT: { role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
 } as const;
 
-const CANCELLED_CARD_REFUND_REVERSAL_STATUSES = new Set(["VOIDED", "DELETED"]);
-
 /**
  * Cents a live reversal invoice still takes off refund-note coverage. A voided
  * or deleted one, or one with no recorded amount, takes off nothing
@@ -43,9 +42,7 @@ const CANCELLED_CARD_REFUND_REVERSAL_STATUSES = new Set(["VOIDED", "DELETED"]);
  * not passed here.
  */
 export function liveCardRefundReversalCents(metadata: unknown): number {
-  const record = asRecord(metadata);
-  const status = typeof record?.status === "string" ? record.status : "";
-  return CANCELLED_CARD_REFUND_REVERSAL_STATUSES.has(status) ? 0 : raisedCardRefundReversalCents(metadata);
+  return isInvoiceLinkCancelledInXero(metadata) ? 0 : raisedCardRefundReversalCents(metadata);
 }
 
 /**
@@ -108,8 +105,8 @@ export function retiredCardRefundReversalLink(
   invoiceStatus: unknown,
 ): { active: false; metadata: { status: string }; mergeMetadata: true } | null {
   if (role !== CARD_REFUND_REVERSAL_INVOICE_ROLE) return null;
-  const status = typeof invoiceStatus === "string" ? invoiceStatus.toUpperCase() : "";
-  if (!CANCELLED_CARD_REFUND_REVERSAL_STATUSES.has(status)) return null;
+  const status = cancelledInvoiceStatus(invoiceStatus);
+  if (!status) return null;
   return { active: false, metadata: { status }, mergeMetadata: true };
 }
 

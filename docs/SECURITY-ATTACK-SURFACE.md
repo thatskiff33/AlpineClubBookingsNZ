@@ -1247,10 +1247,10 @@ Hardening applied in #615:
   assignments, member email can be used server-side only when no role email is
   configured, member phone is returned only when show-phone is enabled, and
   committee-routed contact EmailLog rows use opaque recipient markers.
-- Log redaction covers token-bearing `/membership-cancellation/`, `/chores/`,
-  `/nominations/`, `/pay/`, `/booking-requests/verify/`, and
-  `/group-bookings/join/verify/` paths, including URL-encoded `callbackUrl`
-  values from login redirects.
+- Log redaction covers the path of every `[token]` page and API route
+  (`TOKEN_PATH_PREFIXES` in `src/lib/token-bearing-url.ts`), including
+  URL-encoded `callbackUrl` values from login redirects. A test reads the routes
+  from disk and fails on one it does not know.
 - The group-booking join-request mutation endpoint returns the same neutral
   success response for account-state and group-state lookup failures; the public
   group summary endpoint remains the intentional limited join-code lookup

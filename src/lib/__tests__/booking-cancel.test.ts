@@ -423,7 +423,7 @@ describe("cancelBooking credit refunds", () => {
           );
           const mockTx = {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-            bookingEvent: { create: mocks.txBookingEventCreate },
+            bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             bookingModification: { findFirst: mocks.txBookingModificationFindFirst, findMany: vi.fn(async () => []) },
             $executeRaw: mocks.txExecuteRaw,
             promoRedemption: { findFirst: mocks.promoRedemptionFindFirst },
@@ -4872,7 +4872,7 @@ describe("cancelBooking detaches the held booking-request pointer (issue #1254)"
           );
           const mockTx = {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-            bookingEvent: { create: mocks.txBookingEventCreate },
+            bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             // #3835: the reviews settled before the cancel, frozen on its event.
             manualRefundTask: { findMany: vi.fn().mockResolvedValue([]) },
             bookingModification: { findFirst: mocks.txBookingModificationFindFirst, findMany: vi.fn(async () => []) },
@@ -5041,7 +5041,7 @@ describe("cancelBooking no-payment claim-first (issue #1311)", () => {
           );
           const mockTx = {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-            bookingEvent: { create: mocks.txBookingEventCreate },
+            bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             // #3835: the reviews settled before the cancel, frozen on its event.
             manualRefundTask: { findMany: vi.fn().mockResolvedValue([]) },
             bookingModification: { findFirst: mocks.txBookingModificationFindFirst, findMany: vi.fn(async () => []) },
@@ -5337,7 +5337,7 @@ describe("cancelBooking requireRequestHold guard (issue #1406)", () => {
           );
           const mockTx = {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-            bookingEvent: { create: mocks.txBookingEventCreate },
+            bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             // #3835: the reviews settled before the cancel, frozen on its event.
             manualRefundTask: {
               findMany: vi.fn().mockResolvedValue([]),

@@ -2366,7 +2366,7 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     expect(sync).toContain("return isRefundNoteLinkOf(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);");
     const repairs = text("src/lib/xero-inbound/credit-note-repairs.ts");
     // The re-read of the note's rows is one closure (`noteStoppedCounting`), run only under a Payment row lock by both transactions that take it.
-    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (await noteStoppedCounting(tx)) return \"recount\" as const;"]);
+    inOrder(repairs, ["readCountedNoteRows(input.creditNoteId, [payment.id], tx)", "await lockPaymentForRefundedTotal(tx, payment.id);", "if (hasNoteRows && (await noteStoppedCounting(tx))) return \"recount\" as const;", "tx.payment.updateMany({ where: asRead, data: updates })).count !== 1) return \"lost\" as const;", "if (mayLeaveExcess) await recordUncountedNoteExcess(tx, {"]);
     expect(repairs.match(/noteStoppedCounting\(tx\)/g)).toHaveLength(1);
     // #3911: the un-refund with no proof of capture takes lock(1), then the Payment row, and only then re-reads the note's rows,
     // the payment (the claim), the capture rule and the organiser's settlement, before its one guarded write.
@@ -2468,7 +2468,25 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
       "decideXeroRefundedColumns(tx,",
       "tx.payment.updateMany(",
       "claimed.count !== 1",
+      // #5561: the officer's marker, only for a total this transaction wrote.
+      "await recordUncountedNoteExcess(tx, {",
     ]);
+    const excess = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-excess.ts")?.text ?? "");
+    expect(excess).toContain("tx.bookingEvent.create(");
+    const recheckAt = excess.indexOf("export async function recheckUncountedNoteExcess(");
+    expect(recheckAt).toBeGreaterThan(0);
+    expect(excess.slice(0, recheckAt), "it reads and writes on the caller's transaction, takes no lock and sends nothing").not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal\(|sendAdmin|raiseCashSettlementAlert/);
+    // Its recheck at the send takes the Payment row first and alone, reads under it, and writes only the marker, by a guarded claim.
+    const recheck = excess.slice(recheckAt);
+    inOrder(recheck, ["prisma.$transaction(", "lockPaymentForRefundedTotal(tx, payment.id)", "readPaymentFacts(tx,", "readAboveBooking(tx,", "readStoppedNoteCapCents(tx,", "tx.bookingEvent.updateMany(", "PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS"]);
+    expect(recheck).not.toMatch(/pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|\.payment\.update|sendAdmin/);
+    // The paid cancel's ask runs on the claim's own client, after the claim is won.
+    const cancelAsk = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-cancel.ts")?.text ?? "");
+    expect(cancelAsk).toContain("writeUncountedNoteMarker(tx, {");
+    // Its one update settles an ask not yet emailed, guarded by what it read: the sender stamps a sent alert without the row lock.
+    expect(cancelAsk.match(/\.(?:update|upsert|delete|create)\w*\(/g)).toEqual([".updateMany("]);
+    inOrder(cancelAsk, ["await tx.bookingEvent.updateMany({", "where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },", "settled.count !== 1"]);
+    expect(cancelAsk).not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal|sendAdmin/);
     expect(decide).toContain("status: payment.status, refundedAmountCents: payment.refundedAmountCents, updatedAt: payment.updatedAt");
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.
