@@ -26,26 +26,43 @@
 #
 #   1. Bearer tokens carried as a PATH SEGMENT — `/pay/<token>`,
 #      `/lodge-maintenance/<token>` and the rest. Holding one IS holding the
-#      credential.
+#      credential. The URL-encoded spelling counts too: a signed-out visitor to
+#      `/nominations/<token>` is redirected to `/login?callbackUrl=%2Fnominations%2F…`.
 #   2. Secrets carried as a QUERY PARAMETER — an OAuth `code`/`state`, a Stripe
 #      client secret, an access or refresh token.
 #
-# The expression below is that module's two expressions combined into the one
-# expression Caddy allows per field; each alternative captures its own prefix, so
-# `${1}${2}` re-emits whichever matched and the other expands to nothing. KEEP THE
-# TWO IN STEP: a new token-bearing prefix added there is added here in the same
-# change. A divergence is how a path ends up redacted in one log and printed in
-# the other.
+# The expression below is that module's three expressions (literal path, encoded
+# path, query) combined into the one expression Caddy allows per field; each
+# alternative captures its own prefix, so `${1}${2}${3}` re-emits whichever
+# matched and the others expand to nothing. KEEP THE TWO IN STEP: a new
+# token-bearing prefix added there is added here in the same change, in both
+# spellings. A divergence is how a path ends up redacted in one log and printed
+# in the other.
 #
 # `Referer` gets the same treatment as the URI, and that is not belt and braces:
 # every request a browser makes from a `/pay/<token>` page carries that token in
 # its `Referer`, so redacting only the URI would leave the credential in the log
 # one line further down. Measured on the same run.
 #
+# `Location` on the RESPONSE gets it too: opening `/api/auth/verify-email` or
+# `/api/auth/confirm-email-change` answers with a redirect to the page that holds
+# the button, and that address carries the still-unspent token (#5954). Measured:
+# without the rule the access entry printed it under `resp_headers`.
+#
+# `Next-Url` and `Next-Router-State-Tree` are dropped whole. Next's router sends
+# the current page's address in them when a link prefetches or is followed, so
+# `/booking-requests/verify/<token>` printed its unspent token there while the
+# person was still reading (#5954). The state tree holds the token as JSON, which
+# the expression cannot match, and neither header says anything the URI and
+# `Referer` do not. Measured on Caddy 2.11.9.
+#
 # `Cookie`, `Set-Cookie` and `Authorization` need no rule: Caddy withholds
 # credential headers from logs unless the global `log_credentials` is set, and it
 # is not set anywhere in this repository.
 fields {
-	request>uri regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}REDACTED"
-	request>headers>Referer regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}REDACTED"
+	request>uri regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	request>headers>Referer regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	request>headers>Next-Url delete
+	request>headers>Next-Router-State-Tree delete
+	resp_headers>Location regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
 }

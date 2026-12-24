@@ -1691,8 +1691,10 @@ Every requester transition (accept, cancel, modification request, question) is
 written to AuditLog with `actor: "requester"`. Acceptance holds no new beds: the
 quote's `AWAITING_REVIEW` hold already holds them, so it has no capacity revert. The
 parent `BookingRequest` moves NEW -> VERIFIED -> QUOTED -> QUOTE_SENT -> ACCEPTED
-(requester accept), then APPROVED/CONVERTED only after officer review; it may instead move to
-CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. When an admin
+(requester accept), then APPROVED/CONVERTED only after officer review. It may instead
+move to CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. NEW -> VERIFIED
+happens only when the requester presses "Confirm my email" on the page the emailed link
+opens; opening the link changes nothing (`INV-AUTH-017`). When an admin
 sends a quote, the email-delivery result is recorded so the team can tell whether the
 requester actually received the link.
 
@@ -3802,7 +3804,8 @@ replayed once its offer is over. The email retry job asks before it claims a
 only while the booking is `WAITLIST_OFFERED` with the very offer the row is
 for (`waitlistOfferMovedOn`, the rule the owed notices' sweep uses too), which
 covers a confirm, a decline, a cancel, an admin force-confirm or return to the
-waitlist and a re-offer alike; otherwise it retires the row
+waitlist and a re-offer alike (the complaint alert's rows are asked their own
+question at the same place, #5568); otherwise it retires the row
 (`retireReplayableEmailRow`, which moves it to the email-failure review queue)
 and sends nothing. A row without this release's key, written by the release
 before #5433, has no offer time in its id: it is replayed while it could be
@@ -4767,19 +4770,46 @@ sweep until an officer has it (`sendReplayableAdminAlertOnceEver`,
 `INV-INT-042`); only a muted template or nobody on that preference sends
 nothing at the start, and a block lifted before the alert goes withdraws it
 for good (its claim is kept, so a later block of the address does not bring
-it back). If the alert can neither be stored nor sent, the webhook answers
-with an error and SNS delivers the report again. A "not spam" report (SES's `not-spam` complaint type, the recipient
-moving a club email out of spam) changes nothing: no block, no mark, no alert
-(D5). A complaint whose type is missing or not recognised is a complaint,
+it back). The same holds for a copy the email retry job replays, after a
+failed send or a hand-over the stranded-email sweep gave back (#5568): each
+copy's row names the block it reports (`EmailLog.reportedSuppressionId` and
+`reportedBlockLiftCount`), the job asks `complaintAlertStillWanted` before it
+claims the row, and a copy whose block was lifted is retired to the
+email-failure review queue instead of sent. First send, sweep and replay ask
+one rule, `findStandingEmailBlock`: the block is active and has not been
+lifted since the alert read it (`EmailSuppression.liftCount`, which each lift
+raises by one and a later block of the address keeps), so a new block never
+revives an old alert; a new complaint raises its own, and a bounce raises
+none. A redelivered report can block the address again after a lift (it is
+counted as new when it names no message, or when another report for the
+address was recorded in between); that is another block, so it raises its own
+alert, whatever became of the first one (the once-only key counts the lifts).
+If another complaint had already blocked it again, officers hear of that block
+from both. An officer's **Try again** puts the row back to the retry job and
+so is asked too. A copy written by the release before #5568 names no block and
+is replayed unasked, and an owed alert that release stored carries no lift
+count, so a lift undone by a new block goes unnoticed for it and it is sent. A
+lift made on the old release during a switchover is not counted: an alert can
+go after such a lift and a new block, and a redelivered report that blocks the
+address again then shares the first block's claim, so officers may not hear of
+the second block. **Stated limit:** a lift that commits between that check and
+the send misses the copy being sent, as for a waitlist offer. If the alert can
+neither be stored nor sent, the webhook answers with an error and SNS delivers
+the report again. A "not spam" report (SES's `not-spam` complaint type, the
+recipient moving a club email out of spam) changes nothing: no block, no mark,
+no alert (D5). A complaint whose type is missing or not recognised is a complaint,
 and the alert says which of the two. Every other
 row to the address keeps its status. Nothing more of this site's own email is
 sent to a suppressed address because the email core and the retry cron check
 the suppression record before every send and write the refused send's row
 `BOUNCED`, its body dropped; no other row needs rewriting to stop it.
 Invoices that Xero emails at the app's request do not consult the block (D7).
-If the retry cron cannot read the suppression record, it skips the row and
-leaves it for its next run, counted as `skipped` in the run's result and
-warned about; the email core, for a new send, still proceeds
+If the retry cron cannot read whether the recipient's own address is blocked,
+it skips the row and leaves it for its next run, counted as `skipped` in the
+run's result and warned about. If it cannot read the block a complaint alert
+reports (`replayStillWanted`), it also leaves the row as found for its next
+run, but logs an error only: that row is not counted as `skipped`. The email
+core, for a new send, still proceeds
 on a failed read (**stated limit**, as before #5469). A repeat of the same
 report matches no row (the named one is already `BOUNCED`), is not counted
 again toward suppression, and finds the alert's claim kept (`INV-INT-039`).
@@ -4819,12 +4849,6 @@ is documented to be).
   is stored. The row stays `QUEUED` until that sweep flags it `UNCONFIRMED`
   at the retry ceiling, a later bounce cannot match it, and the "was the
   member told" rule reads it as sent.
-- A copy of the complaint alert that the retry job replays (after a failed
-  send, or a hand-over the stranded-email sweep gave back) goes out as it was
-  written. The check that withdraws the alert when the block has been lifted
-  runs when the alert is first sent and on each re-send by the alert sweep,
-  not on a replay, so an officer who lifts a block within that time can still
-  receive a copy saying the address is blocked (tracked in #5568).
 - After a single temporary bounce the address is not yet blocked, so its
   pending `FAILED` rows are retried until a second temporary bounce blocks
   it; each row gets at most one more accepted send before that.
@@ -6959,7 +6983,8 @@ member requests link (POST /api/auth/magic-link) -> ALWAYS {success:true} (enume
   over the per-account request limit (#4613, INV-AUTH-005) -> silent no-op, zero email, decided before the module flag or any Member read
   module off, unknown, canLogin=false, inactive, or unverified -> silent no-op, zero email
   module on + active + verified -> old tokens deleted, one fresh token minted, link emailed (magic-link-login, sensitive-log redacted)
-click /login/magic?token=… -> signIn("magic-link") verify provider:
+open /login/magic?token=… -> page with a "Sign me in" button, nothing spent (INV-AUTH-017)
+press "Sign me in" -> signIn("magic-link") verify provider:
   bad format / missing / used / expired token -> rejected (generic failure)
   conditional claim updateMany({id, used:false}) count===1 -> claimed (two concurrent clicks -> at most one session)
   member gate: canLogin && active (else reject); unverified -> EMAIL_NOT_VERIFIED; forcePasswordChange -> refuse, point to Forgot password

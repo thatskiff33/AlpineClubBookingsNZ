@@ -49,9 +49,10 @@ set a password, never at login.
 
 In the **Change Email** section, enter your **New email** and click **Request
 Email Change**. A verification link is sent to the **new** address; the change
-only takes effect after you click that link. Your current email keeps working
-until then. While the link is waiting to be clicked, the section names the new
-address and when the link expires; requesting another change replaces it.
+only takes effect after you open that link and press **Confirm my new email**.
+Your current email keeps working until then. While the change is waiting to be
+confirmed, the section names the new address and when the link expires;
+requesting another change replaces it.
 
 ### Two-factor authentication (2FA)
 
@@ -90,7 +91,7 @@ They appear on the sign-in page (`/login`) only when the club has turned them on
 so you may not see them:
 
 - **Email me a sign-in link (magic link):** requests a single-use link emailed to
-  you that signs you in at `/login/magic`. It is additive to password login, only
+  you. Open it and press **Sign me in** to finish. It is additive to password login, only
   works for active verified members, and still challenges 2FA. See the
   [magic-link lifecycle](../STATE_MACHINES.md#magic-link-sign-in-lifecycle).
 - **Continue with Google:** signs you in with a Google account **you have
@@ -152,7 +153,7 @@ The **Privacy & Data** section gives you two rights:
 | Action | What to expect |
 | --- | --- |
 | Change password | Applies immediately; must meet the club's live password policy |
-| Change email | Verification link sent to the **new** address; effective only after you click it |
+| Change email | Verification link sent to the **new** address; effective only after you open it and press **Confirm my new email** |
 | Enrol in 2FA | You save recovery codes; regenerating them invalidates the old set |
 | Magic link / Google | Only shown when the club enables them; both still respect 2FA |
 | Notification preferences | Optional emails toggle; booking/cancellation emails are not affected by it. Rarely, the club arranges a particular booking with you directly rather than by email — if you expected a message about a booking and nothing arrived, contact us |
@@ -165,7 +166,7 @@ The **Privacy & Data** section gives you two rights:
 | --- | --- | --- |
 | Your new password is rejected | It does not meet the club's password policy | Read the live hints on the change form and try a stronger password |
 | Your new password is rejected as found in a data breach | That exact password is on a public list of leaked passwords, so attackers are likely to try it | Choose a different password you have not used on another site |
-| Your email change did not take effect | You have not clicked the verification link on the **new** address | Check the new inbox (and spam) and click the link |
+| Your email change did not take effect | You have not confirmed it from the **new** address | Check the new inbox (and spam), open the link and press **Confirm my new email** |
 | You lost your authenticator app | 2FA cannot generate a code | Use a saved **recovery code** to sign in, then regenerate codes; if you have none, contact the club office |
 | A correct authenticator code is refused | Each code works once, and you already used this one (for example, signing in twice within half a minute) | Wait for your app to show the next code and enter that one |
 | You do not see "Email me a sign-in link" or "Continue with Google" | Your club has not enabled that method | Sign in with your password; ask the club if you expected it |

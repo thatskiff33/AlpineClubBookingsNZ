@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appRouteFiles } from "@/lib/__tests__/support/app-route-files";
@@ -16,8 +17,9 @@ import robots, { dynamic } from "../robots";
 
 /**
  * Every `Disallow:` line, in order. These are the lines of the static
- * `public/robots.txt` this route replaced, less `/register`, `/chores` and
- * `/reset-password`: a disallowed crawler never sees their `noindex`.
+ * `public/robots.txt` this route replaced, less `/register`, `/chores`,
+ * `/reset-password`, `/verify-email` and `/confirm-email-change`: a disallowed
+ * crawler never sees their `noindex`.
  */
 const EXPECTED_DISALLOW = [
   "/admin/",
@@ -33,8 +35,6 @@ const EXPECTED_DISALLOW = [
   "/login",
   "/forgot-password",
   "/change-password",
-  "/verify-email",
-  "/confirm-email-change",
 ];
 
 /** Signed-in pages that say `noindex` too; robots.txt may disallow them. */
@@ -47,28 +47,17 @@ const PRIVATE_NOINDEX_ROUTES = new Set([
 
 /**
  * The noindex pages robots.txt must keep disallowed, because loading one
- * spends the token in its address through `/api/auth/` without a click. A
- * crawler that runs scripts and was let in to read the `noindex` would be one
- * rule (`Disallow: /api/`) away from spending a member's token, so these stay
- * out of reach and their `noindex` goes unseen by a crawler that obeys
- * robots.txt.
+ * spends the token in its address without a click. None does today: every
+ * emailed link waits for a button (`INV-AUTH-017`), and
+ * `email-link-click-to-spend.test.tsx` holds the four that once did not.
  *
- * This list is the record, and a person keeps it. Take a page off it, and its
- * rule out of `robots.ts`, only after reading what the page and everything it
- * imports do on load, once a button spends its token instead (Sekreton
- * ALP-1041). A page that still spends on load in a way `NAVIGATES_TO_API`
- * cannot see belongs here just the same.
- *
- * Not on the list, and fetchable since ALP-1031: `/booking-requests/verify/`,
- * where a component the page imports calls `fetch` on a GET under `/api/` that
- * marks the request verified. It changes no sign-in detail, and ALP-1041
- * covers it too.
+ * This list is the record, and a person keeps it. A page that must spend on
+ * load goes on it, with its rule in `robots.ts`, because `Disallow: /api/`
+ * would otherwise be all that stands between a crawler that runs scripts and a
+ * member's token. That holds even if `NAVIGATES_TO_API` cannot see how the
+ * page spends.
  */
-const SPENDS_TOKEN_ON_LOAD = [
-  "/confirm-email-change",
-  "/verify-email",
-  "/login/magic", // signIn("magic-link") is invisible to NAVIGATES_TO_API.
-];
+const SPENDS_TOKEN_ON_LOAD: string[] = [];
 
 /**
  * A script that sends the browser to an address under `/api/`: by setting
@@ -94,6 +83,13 @@ function codeMatches(pattern: RegExp, source: string): boolean {
   return pattern.test(source) && pattern.test(stripComments(source));
 }
 
+/** Whether the page beside `file` navigates to `/api/`; null if `file` does not say noindex. */
+function noindexPageNavigatesToApi(file: string): boolean | null {
+  if (!codeMatches(SAYS_NOINDEX, readFileSync(file, "utf8"))) return null;
+  const page = join(dirname(file), "page.tsx");
+  return existsSync(page) && codeMatches(NAVIGATES_TO_API, readFileSync(page, "utf8"));
+}
+
 /**
  * Every page or layout under `src/app` whose metadata says `noindex`: its
  * address, with route groups dropped and each dynamic segment filled in, and
@@ -102,12 +98,8 @@ function codeMatches(pattern: RegExp, source: string): boolean {
 function noindexRoutes(): Array<{ route: string; navigatesToApi: boolean }> {
   const routes = new Map<string, boolean>();
   for (const { file, route } of appRouteFiles()) {
-    if (!codeMatches(SAYS_NOINDEX, readFileSync(file, "utf8"))) continue;
-    const page = join(dirname(file), "page.tsx");
-    routes.set(
-      route,
-      existsSync(page) && codeMatches(NAVIGATES_TO_API, readFileSync(page, "utf8")),
-    );
+    const navigatesToApi = noindexPageNavigatesToApi(file);
+    if (navigatesToApi !== null) routes.set(route, navigatesToApi);
   }
   return [...routes]
     .filter(([route]) => !PRIVATE_NOINDEX_ROUTES.has(route))
@@ -178,6 +170,10 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
         "/lodge-maintenance/a-token",
         "/register",
         "/reset-password",
+        "/verify-email",
+        "/confirm-email-change",
+        "/login/magic",
+        "/booking-requests/verify/a-token",
       ]),
     );
   });
@@ -197,20 +193,23 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     expect(noindexRoutes().map(({ route }) => route)).toEqual(expect.arrayContaining(SPENDS_TOKEN_ON_LOAD));
   });
 
-  // Proof that the tripwire still reads the real pages, so the test above
-  // cannot pass because it went blind. If this fails while a page still spends
-  // its token on load (its script moved to another file, say), teach the
-  // pattern or change this expectation; leave the page on
-  // `SPENDS_TOKEN_ON_LOAD`. It comes off both only once a button spends the
-  // token (Sekreton ALP-1041).
-  it("still finds the two auth link pages that go to /api/ on load", () => {
-    const found = noindexRoutes()
-      .filter(({ navigatesToApi }) => navigatesToApi)
-      .map(({ route }) => route);
-    expect(found).toEqual(expect.arrayContaining(["/confirm-email-change", "/verify-email"]));
+  // No real page trips the wire today, so this fixture and the cases below are
+  // what prove it works.
+  it("reads the page beside a noindex layout", () => {
+    const dir = mkdtempSync(join(tmpdir(), "robots-noindex-"));
+    try {
+      const layout = join(dir, "layout.tsx");
+      const page = join(dir, "page.tsx");
+      writeFileSync(layout, "export const metadata = { robots: { index: false } };");
+      expect(noindexPageNavigatesToApi(layout)).toBe(false);
+      writeFileSync(page, "location.href = `/api/auth/x?token=${token}`;");
+      expect(noindexPageNavigatesToApi(layout)).toBe(true);
+      expect(noindexPageNavigatesToApi(page)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
-  // The pattern is checked on its own as well.
   it.each([
     "window.location.href = `/api/auth/verify-email?token=${token}`;",
     'window.location.href="/api/auth/confirm-email-change?token=" + token;',
@@ -256,10 +255,16 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     expect(crawlerMayFetch(`${path}?token=a-token`)).toBe(false);
   });
 
-  // The emailed link is the address that gets shared, so the query form is the
-  // one that must be fetchable.
-  it("lets a crawler fetch a password reset link, so it sees the noindex", () => {
-    expect(crawlerMayFetch("/reset-password?token=a-token")).toBe(true);
+  // The emailed link is the address that gets shared, so the form with the
+  // token is the one that must be fetchable.
+  it.each([
+    "/reset-password?token=a-token",
+    "/verify-email?token=a-token",
+    "/confirm-email-change?token=a-token",
+    "/login/magic?token=a-token",
+    "/booking-requests/verify/a-token",
+  ])("lets a crawler fetch the emailed link %s, so it sees the noindex", (link) => {
+    expect(crawlerMayFetch(link)).toBe(true);
   });
 
   // The allow rules that reopen those pages must not reopen their neighbours.
@@ -276,13 +281,14 @@ describe("robots.txt", { timeout: CENSUS_TIMEOUT_MS }, () => {
     "/api/booking-requests/verify/a-token",
     "/api/booking-requests/respond/a-token",
     "/api/lodge-maintenance/a-token",
-    // Dropping the `/register` and `/reset-password` rules must not open the
-    // routes that spend an auth token, nor the other auth screens.
+    // Opening the emailed pages must not open the routes that spend their
+    // tokens, nor the other auth screens.
     "/api/auth/reset-password",
     "/api/auth/verify-email?token=a-token",
     "/api/auth/confirm-email-change?token=a-token",
     "/login",
-    "/login/magic?token=a-token",
+    "/login?callbackUrl=%2Fdashboard",
+    "/login/verify",
     "/membership-cancellation/a-token",
     "/nominations/a-token",
     "/forgot-password",

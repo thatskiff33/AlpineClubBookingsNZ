@@ -34,7 +34,7 @@ describe("ChangeEmailForm", () => {
     );
 
     expect(screen.getByRole("status").textContent).toBe(
-      "A change to new@example.test is waiting for you to click the link we sent. The link expires 1 Jul 2026, 12:30 pm. Requesting again replaces it.",
+      "A change to new@example.test is waiting for you to open the link we sent and press Confirm my new email. The link expires 1 Jul 2026, 12:30 pm. Requesting again replaces it.",
     );
   });
 

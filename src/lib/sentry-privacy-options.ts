@@ -1,12 +1,20 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
+import { redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
 type SentryStreamedSpan = Parameters<NonNullable<SentryInitOptions["beforeSendSpan"]>>[0];
+type SentryClient = NonNullable<ReturnType<typeof Sentry.getClient>>;
 
 const DENIED_KEY_PARTS = ["forwarded", "-ip", "remote-", "via", "-user"];
+/**
+ * Next's client router repeats the page's own address in these request headers,
+ * token and all (#5954). `deploy/caddy/log-redaction.caddy` drops the same two,
+ * and `sentry-privacy-options.test.ts` checks that it does.
+ */
+export const ROUTER_ADDRESS_HEADERS = ["next-url", "next-router-state-tree"];
 
 // The breached-password range path (#4610, INV-AUTH-006). Sentry instruments
 // native fetch, so its outgoing-request span and fetch breadcrumb would carry
@@ -170,6 +178,98 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
   return span;
 }
 
+/** The browser's own name, as a request header or a span attribute. */
+const USER_AGENT_KEY = /user[-_]agent/i;
+
+/**
+ * `text` with every secret the log redactor knows blanked out. When the text
+ * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
+ * that part, so what it left alone before the bracket gets its own pass. It
+ * also trims the text in that case. A `[REDACTED]` is not such a bracket: a
+ * breadcrumb comes through here twice.
+ */
+export function redactTokensInText(text: string): string {
+  const redacted = redactSensitiveText(text);
+  const bracket = text.search(/\[(?!REDACTED\])|\{/);
+  const before = text.slice(0, Math.max(bracket, 0)).trimStart();
+  return before && redacted.startsWith(before)
+    ? redactSensitiveText(before) + redacted.slice(before.length)
+    : redacted;
+}
+
+/** `redactSensitiveJson`, with `redactTokensInText` on every string it kept. */
+export function redactTokensInJson(value: unknown): unknown {
+  const redactStrings = (node: unknown): unknown => {
+    if (typeof node === "string") return redactTokensInText(node);
+    if (Array.isArray(node)) return node.map(redactStrings);
+    if (node === null || typeof node !== "object") return node;
+    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, redactStrings(item)]));
+  };
+  return redactStrings(redactSensitiveJson(value));
+}
+
+/**
+ * `redactTokensInJson` for an event's request headers, except the browser's own
+ * name: the redactor reads the date in Firefox's as a phone number.
+ */
+export function redactTokensInHeaders(headers: Record<string, string>): Record<string, string> {
+  const redacted = redactTokensInJson(headers) as Record<string, string>;
+  for (const [key, value] of Object.entries(headers)) {
+    if (USER_AGENT_KEY.test(key)) redacted[key] = value;
+  }
+  return redacted;
+}
+
+/**
+ * The shared `beforeSendSpan`. Spans never pass through `beforeSend`, and
+ * Next's root span carries the raw request URL, so an emailed link's token,
+ * live until its button is pressed (`INV-AUTH-017`), is blanked out here. The
+ * browser's own name is left alone, as in `redactTokensInHeaders`.
+ */
+function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
+  const scrubbed = scrubBreachedPasswordRangeSpan(span);
+  scrubbed.name = redactTokensInText(scrubbed.name);
+  for (const [key, value] of Object.entries(scrubbed.attributes ?? {})) {
+    if (USER_AGENT_KEY.test(key)) continue;
+    if (typeof value === "string") {
+      scrubbed.attributes[key] = redactTokensInText(value);
+    } else if (Array.isArray(value)) {
+      scrubbed.attributes[key] = value.map((item: unknown) =>
+        typeof item === "string" ? redactTokensInText(item) : item,
+      );
+    }
+  }
+  return scrubbed;
+}
+
+/**
+ * `beforeSendSpan` is not the last writer. As it flushes a trace, the SDK writes
+ * the root span's current name on the spans it captured earlier and in the
+ * envelope's header, and Next's error page renames the root to
+ * `METHOD <raw address>` as it ends. Each init calls this once, so both are
+ * redacted on the way out.
+ */
+export function redactSentSegmentNames(client: SentryClient | undefined): void {
+  client?.on("beforeEnvelope", ([header, items]) => {
+    const trace = "trace" in header ? (header.trace as { transaction?: unknown } | undefined) : undefined;
+    if (typeof trace?.transaction === "string") {
+      trace.transaction = redactTokensInText(trace.transaction);
+    }
+    for (const [itemHeader, payload] of items) {
+      if (itemHeader.type !== "span") continue;
+      for (const { attributes } of (payload as SentSpans).items) {
+        const segment = attributes?.["sentry.segment.name"];
+        if (typeof segment?.value === "string") segment.value = redactTokensInText(segment.value);
+      }
+    }
+  });
+}
+
+/** The part of a sent span container that `redactSentSegmentNames` reads. */
+interface SentSpans {
+  items: { attributes?: Record<string, { value: unknown }> }[];
+}
+
 /** A span name pattern, or attribute patterns that must all match (Sentry `ignoreSpans`). */
 type RangeIgnoreSpan = RegExp | { attributes: Record<string, RegExp> };
 
@@ -201,7 +301,7 @@ export const SENTRY_PRIVACY_INIT_OPTIONS = {
     userInfo: false,
     cookies: false,
     httpHeaders: {
-      request: { deny: DENIED_KEY_PARTS },
+      request: { deny: [...DENIED_KEY_PARTS, ...ROUTER_ADDRESS_HEADERS] },
       response: { deny: DENIED_KEY_PARTS },
     },
     httpBodies: [],
@@ -214,9 +314,12 @@ export const SENTRY_PRIVACY_INIT_OPTIONS = {
   // v11 turned this on by default; captureMessage call sites would gain
   // synthetic stack traces and new issue groups.
   attachStacktrace: false,
-  // #4610: no span carries the breached-password range prefix. Breadcrumbs and
-  // events are filtered by each init's beforeBreadcrumb and beforeSend, which
-  // call dropBreachedPasswordRangeBreadcrumb and scrubBreachedPasswordRangeDeep.
+  // #4610, #5954: no span carries the breached-password range prefix or a token.
+  // Breadcrumbs and events are filtered for the prefix by each init's
+  // beforeBreadcrumb and beforeSend, which call
+  // dropBreachedPasswordRangeBreadcrumb and scrubBreachedPasswordRangeDeep.
   ignoreSpans: BREACHED_PASSWORD_RANGE_IGNORE_SPANS,
-  beforeSendSpan: scrubBreachedPasswordRangeSpan,
+  beforeSendSpan: scrubSpan,
+  // Set, so SENTRY_TRACE_LIFECYCLE=static cannot make the SDK skip beforeSendSpan.
+  traceLifecycle: "stream",
 } satisfies Partial<SentryInitOptions>;

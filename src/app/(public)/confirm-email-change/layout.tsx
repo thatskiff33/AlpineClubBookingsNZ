@@ -6,10 +6,9 @@ import type { Metadata } from "next";
 // so it never carries a name, an amount or a token.
 //
 // `noindex` because the emailed link carries a single-use token in its query.
-// `src/app/robots.ts` still disallows this page, so a crawler that obeys it
-// never reads this: the page's script spends the token on load, and that
-// matters more than the instruction being seen. It is here for a crawler that
-// fetches the page anyway.
+// `src/app/robots.ts` lets a crawler fetch this page so that it sees the
+// instruction, which is safe because loading the page spends nothing: only its
+// button does (`INV-AUTH-017`).
 export const metadata: Metadata = {
   title: "Confirm your new email",
   robots: { index: false, follow: false },

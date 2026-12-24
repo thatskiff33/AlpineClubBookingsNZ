@@ -20,11 +20,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "email-verification": {
     "defaultSubject": "Verify your email — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Verify Your Email\n\nHi {{firstName}}, thanks for creating your {{CLUB_NAME}} booking account!\n\nPlease verify your email address by clicking the button below.\n\nVerify Email: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not create this account, please ignore this email."
+    "defaultBody": "Verify Your Email\n\nHi {{firstName}}, thanks for creating your {{CLUB_NAME}} booking account!\n\nOpen the page below, then press the button there to verify your email address.\n\nVerify Email: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not create this account, please ignore this email."
   },
   "email-change-verification": {
     "defaultSubject": "Confirm your new email — {{CLUB_BOOKINGS_NAME}}",
-    "defaultBody": "Confirm Your New Email\n\nYou requested to change the email address on your {{CLUB_NAME}} account to {{newEmail}}.\n\nClick the button below to confirm this change.\n\nConfirm Email Change: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not request this change, please ignore this email."
+    "defaultBody": "Confirm Your New Email\n\nYou requested to change the email address on your {{CLUB_NAME}} account to {{newEmail}}.\n\nOpen the page below, then press the button there to confirm this change.\n\nConfirm Email Change: {{verifyUrl}}\n\nThis link expires on {{expiresAt}}. If you did not request this change, please ignore this email."
   },
   "email-change-notification": {
     "defaultSubject": "Email change requested — {{CLUB_BOOKINGS_NAME}}",
@@ -36,7 +36,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "magic-link-login": {
     "defaultSubject": "Your {{CLUB_NAME}} sign-in link",
-    "defaultBody": "Sign In to {{CLUB_NAME}}\n\nYou asked to sign in to your {{CLUB_NAME}} booking account with an email link.\n\nClick the button below to sign in. This link can be used once and expires shortly.\n\nSign In: {{loginUrl}}\n\nIf you didn't request this, you can safely ignore this email — your account stays secure and you can still sign in with your password."
+    "defaultBody": "Sign In to {{CLUB_NAME}}\n\nYou asked to sign in to your {{CLUB_NAME}} booking account with an email link.\n\nOpen the page below, then press the button there to sign in. This link can be used once and expires shortly.\n\nSign In: {{loginUrl}}\n\nIf you didn't request this, you can safely ignore this email — your account stays secure and you can still sign in with your password."
   },
   "booking-confirmed": {
     "defaultSubject": "Booking Confirmed - {{CLUB_LODGE_NAME}}",

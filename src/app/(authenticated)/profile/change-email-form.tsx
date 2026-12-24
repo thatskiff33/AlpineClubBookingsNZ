@@ -75,7 +75,8 @@ export function ChangeEmailForm({
         {pendingChange ? (
           <p role="status" className="text-sm text-muted-foreground">
             A change to <strong>{pendingChange.newEmail}</strong> is waiting for
-            you to click the link we sent. The link expires{" "}
+            you to open the link we sent and press Confirm my new email. The
+            link expires{" "}
             {pendingChange.expiresOn}. Requesting again replaces it.
           </p>
         ) : null}
@@ -93,7 +94,8 @@ export function ChangeEmailForm({
         />
         <FieldHint {...newEmailHint.hintProps}>
           Example: new@example.com. A verification link will be sent to the new
-          email address. The change takes effect only after you click that link.
+          email address. The change takes effect only after you open
+          that link and press Confirm my new email.
         </FieldHint>
       </div>
 

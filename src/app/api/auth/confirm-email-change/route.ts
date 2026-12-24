@@ -1,6 +1,4 @@
-import { getAppBaseUrl } from "@/lib/app-url";
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { isXeroConnected } from "@/lib/xero-token-store";
 import { updateXeroContact } from "@/lib/xero-contacts";
@@ -14,7 +12,13 @@ import {
   shouldRepairXeroContactNameOrder,
 } from "@/lib/xero-contact-sync";
 import logger from "@/lib/logger";
-import { hashActionToken, isActionTokenFormat } from "@/lib/action-tokens";
+import { hashActionToken } from "@/lib/action-tokens";
+import {
+  emailLinkFault,
+  readPressedEmailLinkToken,
+  redirectToEmailLinkPage,
+  refuseEmailLink,
+} from "@/lib/account-email-link";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { isLoginEmailUniqueConflict } from "@/lib/member-email";
 import { reconcileEmailInheritanceForMemberChange } from "@/lib/member-email-inheritance";
@@ -22,10 +26,6 @@ import {
   describeUniqueConstraintTarget,
   isPrismaUniqueConstraintError,
 } from "@/lib/prisma-errors";
-
-const confirmEmailChangeQuerySchema = z.object({
-  token: z.string().trim().refine(isActionTokenFormat),
-});
 
 const XERO_CONTACT_SYNC_SELECT = {
   id: true,
@@ -51,42 +51,39 @@ const XERO_CONTACT_SYNC_SELECT = {
   postalCountry: true,
 } as const;
 
-export async function GET(request: NextRequest) {
+/** Opening the link: hands it to the page with the button and spends nothing. */
+export function GET(request: NextRequest) {
+  return redirectToEmailLinkPage(request, "confirm-email-change");
+}
+
+/**
+ * The button on `/confirm-email-change`: spends the token and changes the
+ * sign-in email. `redirectTo` is the page that shows the outcome.
+ */
+export async function POST(request: NextRequest) {
   const rateLimited = await applyRateLimit(rateLimiters.verificationToken, request);
   if (rateLimited) {
     return rateLimited;
   }
 
-  const baseUrl = getAppBaseUrl();
-  const tokenParam = request.nextUrl.searchParams.get("token");
-  if (!tokenParam) {
-    return NextResponse.redirect(new URL("/profile?emailChangeError=missing", baseUrl));
-  }
-
-  const parsed = confirmEmailChangeQuerySchema.safeParse({
-    token: tokenParam,
-  });
-
-  if (!parsed.success) {
-    return NextResponse.redirect(new URL("/profile?emailChangeError=invalid", baseUrl));
-  }
-  const { token } = parsed.data;
+  const pressed = await readPressedEmailLinkToken(request, "confirm-email-change");
+  if ("response" in pressed) return pressed.response;
 
   try {
     const record = await prisma.emailChangeToken.findUnique({
-      where: { tokenHash: hashActionToken(token) },
+      where: { tokenHash: hashActionToken(pressed.token) },
       include: {
         member: { select: XERO_CONTACT_SYNC_SELECT },
       },
     });
 
     if (!record) {
-      return NextResponse.redirect(new URL("/profile?emailChangeError=invalid", baseUrl));
+      return refuseEmailLink("confirm-email-change", "invalid");
     }
 
     if (record.expiresAt < new Date()) {
       await prisma.emailChangeToken.delete({ where: { id: record.id } });
-      return NextResponse.redirect(new URL("/profile?emailChangeError=expired", baseUrl));
+      return refuseEmailLink("confirm-email-change", "expired");
     }
 
     const oldEmail = record.member.email;
@@ -153,7 +150,7 @@ export async function GET(request: NextRequest) {
       });
     } catch (err) {
       if (err instanceof Error && err.message === "EMAIL_TAKEN") {
-        return NextResponse.redirect(new URL("/profile?emailChangeError=taken", baseUrl));
+        return refuseEmailLink("confirm-email-change", "taken");
       }
       // Backstop for the race the EMAIL_TAKEN pre-check above cannot close: the
       // uniqueness query and the update run in one transaction, but a concurrent
@@ -165,7 +162,7 @@ export async function GET(request: NextRequest) {
       // names as some OTHER constraint is a genuine failure, and telling the
       // member their new address is taken would send them off to change an
       // address that is perfectly fine. It falls through to the outer handler
-      // and the honest `emailChangeError=error`.
+      // and its honest 500.
       //
       // A P2002 that names NOTHING is still read as the address clash, because
       // the email writes are the only unique-bearing statements this transaction
@@ -178,7 +175,7 @@ export async function GET(request: NextRequest) {
       // — including the adapter detail that names the column.
       if (isPrismaUniqueConstraintError(err)) {
         if (isLoginEmailUniqueConflict(err)) {
-          return NextResponse.redirect(new URL("/profile?emailChangeError=taken", baseUrl));
+          return refuseEmailLink("confirm-email-change", "taken");
         }
         logger.error(
           {
@@ -192,13 +189,23 @@ export async function GET(request: NextRequest) {
       throw err;
     }
 
-    const inheritedLinkedMembers = await prisma.member.findMany({
-      where: {
-        inheritEmailFromId: record.memberId,
-        xeroContactId: { not: null },
-      },
-      select: XERO_CONTACT_SYNC_SELECT,
-    });
+    // The change is committed: a failure from here on is logged, never answered
+    // as a fault (`INV-AUTH-017`), and the member's own contact still syncs.
+    const inheritedLinkedMembers = await prisma.member
+      .findMany({
+        where: {
+          inheritEmailFromId: record.memberId,
+          xeroContactId: { not: null },
+        },
+        select: XERO_CONTACT_SYNC_SELECT,
+      })
+      .catch((err: unknown) => {
+        logger.error(
+          { err, memberId: record.memberId },
+          "Failed to read the linked members whose Xero contacts need the new email"
+        );
+        return [];
+      });
     const xeroContactMembers = [
       ...(record.member.xeroContactId
         ? [{ ...record.member, email: record.newEmail }]
@@ -235,9 +242,9 @@ export async function GET(request: NextRequest) {
         });
     }
 
-    return NextResponse.redirect(new URL("/profile?emailChanged=true", baseUrl));
+    return NextResponse.json({ redirectTo: "/profile?emailChanged=true" });
   } catch (err) {
     logger.error({ err }, "Error confirming email change");
-    return NextResponse.redirect(new URL("/profile?emailChangeError=error", baseUrl));
+    return emailLinkFault();
   }
 }

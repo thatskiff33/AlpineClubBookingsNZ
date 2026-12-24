@@ -71,7 +71,7 @@ vi.mock("@/lib/age-tier", () => ({
 
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
-import { GET as confirmEmailChange } from "@/app/api/auth/confirm-email-change/route";
+import { POST as confirmEmailChange } from "@/app/api/auth/confirm-email-change/route";
 import { POST as importMembers } from "@/app/api/admin/members/import/route";
 import { createWorkPartyEventWithPromo } from "@/lib/work-party";
 import {
@@ -107,13 +107,22 @@ describe("confirm-email-change only blames the address for an email clash", () =
 
   const confirm = () =>
     confirmEmailChange(
-      new NextRequest(
-        "http://localhost/api/auth/confirm-email-change?token=abcdef",
-      ),
+      new NextRequest("http://localhost/api/auth/confirm-email-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "abcdef" }),
+      }),
     );
 
   const redirectTarget = async () =>
-    (await confirm()).headers.get("location") ?? "";
+    ((await (await confirm()).json()) as { redirectTo: string }).redirectTo;
+
+  /** An honest failure: it names no page, so no reason is given for it. */
+  const expectUnexplainedFailure = async () => {
+    const response = await confirm();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Internal server error" });
+  };
 
   it("still tells the member the address is taken on a login-email clash", async () => {
     vi.mocked(prisma.$transaction).mockRejectedValue(
@@ -132,9 +141,7 @@ describe("confirm-email-change only blames the address for an email clash", () =
       emailChangeTokenCollisionError(),
     );
 
-    const target = await redirectTarget();
-    expect(target).toContain("emailChangeError=error");
-    expect(target).not.toContain("emailChangeError=taken");
+    await expectUnexplainedFailure();
     expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
       expect.objectContaining({ constraint: "tokenhash", memberId: "m1" }),
       "Email change confirmation hit an unexpected unique constraint",
@@ -151,9 +158,7 @@ describe("confirm-email-change only blames the address for an email clash", () =
       emailChangeTokenIndexNameCollisionError(),
     );
 
-    const target = await redirectTarget();
-    expect(target).toContain("emailChangeError=error");
-    expect(target).not.toContain("emailChangeError=taken");
+    await expectUnexplainedFailure();
     expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
       expect.objectContaining({
         constraint: "emailchangetoken_tokenhash_key",
@@ -166,7 +171,7 @@ describe("confirm-email-change only blames the address for an email clash", () =
   it("does not blame the address for a googleSub clash either", async () => {
     vi.mocked(prisma.$transaction).mockRejectedValue(googleSubCollisionError());
 
-    expect(await redirectTarget()).toContain("emailChangeError=error");
+    await expectUnexplainedFailure();
   });
 
   it("keeps the benefit of the doubt for a P2002 that names nothing", async () => {

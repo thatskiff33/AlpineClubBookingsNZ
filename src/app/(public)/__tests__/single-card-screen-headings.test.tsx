@@ -112,9 +112,9 @@ describe("/reset-password", () => {
 });
 
 describe.each([
-  ["/verify-email", VerifyEmailPage, "Verifying Email..."],
-  ["/confirm-email-change", ConfirmEmailChangePage, "Confirming Email Change..."],
-] as const)("%s", (_route, Page, pending) => {
+  ["/verify-email", VerifyEmailPage, "Verify your email"],
+  ["/confirm-email-change", ConfirmEmailChangePage, "Confirm your new email"],
+] as const)("%s", (_route, Page, ready) => {
   it("loading", () => {
     nav.searchParams = "suspend";
     render(<Page />);
@@ -127,12 +127,9 @@ describe.each([
   });
 
   it("token present", () => {
-    // The page redirects to the API on mount; jsdom cannot navigate, so the
-    // assignment is swallowed and the pending card stays on screen.
-    vi.spyOn(console, "error").mockImplementation(() => {});
     nav.searchParams = new URLSearchParams("token=abc");
     render(<Page />);
-    expectOneLevelOneHeading(pending);
+    expectOneLevelOneHeading(ready);
   });
 });
 
