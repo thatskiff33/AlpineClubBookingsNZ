@@ -21,11 +21,10 @@ import {
   claimEmailHandover,
   handLostHandoversToTheRetryJob,
   senderEmailRow,
-  STRANDED_QUEUED_MAX_AGE_MS,
   strandedQueuedAfterMs,
   sweepStrandedQueuedEmails,
 } from "@/lib/email/handover";
-import { EMAIL_RETRY_MAX_ATTEMPTS, RETAINS_REPLAYABLE_EMAIL_BODY } from "@/lib/email/retry-selection";
+import { EMAIL_RETRY_MAX_ATTEMPTS, RETAINS_REPLAYABLE_EMAIL_BODY, STRANDED_QUEUED_MAX_AGE_MS } from "@/lib/email/retry-selection";
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const STRANDED_AT = new Date(NOW.getTime() - 31 * 60_000);

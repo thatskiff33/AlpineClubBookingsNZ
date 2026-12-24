@@ -162,7 +162,7 @@ describe("event-actor entries (ALP-946)", () => {
     });
   });
 
-  it("returns every action code this release writes, whole and reusable", () => {
+  it("returns every literal action code this release writes, whole and reusable", () => {
     // The code is what the operator reads beside the name, and what `actionCode` takes
     // back. A shorter bound than the correlation entries' blanked 23 of them.
     const codes = Object.values(AUDIT_WRITE_SITES)

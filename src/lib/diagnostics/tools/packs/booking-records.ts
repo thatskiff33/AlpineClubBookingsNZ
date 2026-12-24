@@ -1365,9 +1365,9 @@ const BOOKING_AUDIT_CATEGORIES =
  * reference, and echoing the caller's own argument back on every row would only
  * spend the entry's byte ceiling. `memberId`, `subjectMemberId`, the free text, the
  * arbitrary metadata Json and the network fields all stay ungranted. `actorMemberId` is
- * granted since ALP-946, for `packs/audit-actor.ts` only, and is not read here. So this entry can say that an event of this kind occurred on this booking at
- * this instant with this outcome — and cannot say who did it, from where, or
- * what they typed. That is why it is the one entry here that does not surface
+ * granted since ALP-946, for `packs/audit-actor.ts` only, and is not read here. So this
+ * entry can say that an event of this kind occurred on this booking at this instant with
+ * this outcome — and cannot say who did it, from where, or what they typed. That is why it is the one entry here that does not surface
  * personal data.
  */
 const BOOKING_AUDIT_SQL = `SELECT

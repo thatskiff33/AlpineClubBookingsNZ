@@ -25,8 +25,8 @@
  *  - one name per row and no identifier. The actor's id is joined on and never
  *    projected, so an answer is not a key into any other tool, and nothing joins the
  *    investigation. The NAME can still be searched for, but only where the operator
- *    also ticked people search and holds the membership area, and then under that
- *    search's own cap.
+ *    also ticked people search and holds the membership area; an EXACT search on the
+ *    result can then join that member, as one of the three that search allows.
  *
  * NEVER RETURNED: a member id, `summary`, `details`, `metadata`, an address, a network
  * or device identifier. The role holds no grant on any of those columns.

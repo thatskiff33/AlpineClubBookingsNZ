@@ -178,6 +178,12 @@ const CORRELATION_WINDOW_KEYS = Object.keys(
 const DEFAULT_CORRELATION_WINDOW: CorrelationWindow = "1h";
 
 /**
+ * The longest request id or action code these entries accept or return. Exported
+ * because it is the width the byte-ceiling tests have to measure.
+ */
+export const DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS = 128;
+
+/**
  * An exact request/trace identifier. EXACT, never a pattern: the predicate is `=`,
  * so there is no `LIKE`, no wildcard and nothing to enumerate with, whatever this
  * accepts. The shape is deliberately permissive about WHICH id scheme (cuid, uuid,
@@ -188,7 +194,7 @@ const DEFAULT_CORRELATION_WINDOW: CorrelationWindow = "1h";
 const REQUEST_ID = z
   .string()
   .min(3)
-  .max(128)
+  .max(DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS)
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/);
 
 /**
@@ -308,7 +314,9 @@ ORDER BY a."createdAt" DESC, a."id" ASC`;
  * operator could never have supplied to filter on. The sentinel deliberately contains
  * characters the class forbids, so no real identifier can collide with it.
  */
-const PROJECTABLE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const PROJECTABLE_REQUEST_ID = new RegExp(
+  `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,${DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS - 1}}$`,
+);
 
 /**
  * Exported so the contract test can prove the one property that makes it safe: the
@@ -328,9 +336,8 @@ function projectRequestId(value: unknown): string | null {
 /**
  * A stored action code: whole when `actionCode` would take it back, the same sentinel
  * otherwise. `ACTION_CODE` IS `REQUEST_ID`, so this is that projection under its own
- * name. The event-actor entries (`audit-actor.ts`) use it too, so one event reads the
- * same from both. `stableCodeOrNull` is not a substitute: its 48 characters are shorter
- * than some codes this codebase writes.
+ * name. `audit-actor.ts` uses it too, so one event reads the same from both, and not
+ * `stableCodeOrNull`, whose 48 characters are shorter than some real codes.
  */
 export function projectAuditActionCode(value: unknown): string {
   return projectRequestId(value) ?? "";
@@ -368,10 +375,7 @@ export function projectAuditActionCode(value: unknown): string {
  *    clip in the machine-readable state as well as the prose
  *    (`renderToolResultEvidence`): a cap that reads as a flag is acceptable, a cap that
  *    reads as a complete answer is not.
- *  - `canonicalStringify` is `JSON.stringify(value, null, 2)`, so a projected row
- *    costs ~310 bytes rather than ~230. The ceiling below is the measured cost of
- *    twenty-four rows at the widest values this projection can now produce (a
- *    128-character request id, a 200-character action code), with margin.
+ *  - A projected row costs ~310 bytes, not ~230: see `CORRELATION_BYTE_LIMIT`.
  *
  * The renderer is honest either way now — it drops whole rows and says how many of
  * how many it listed — so this ceiling is about giving an operator a complete answer
@@ -388,12 +392,10 @@ const CORRELATION_ROW_LIMIT = 22;
  *  - 7 302 bytes at typical widths (a 24-character request id, today's real action
  *    codes).
  *  - 9 590 bytes with a request id at the 128-character cap this projection enforces.
- *  - 13 115 bytes at the WIDEST the projection can emit — `action_code` at
- *    `fieldValueMaxChars` (200). Nothing bounds the length of a new audit action code,
+ *  - 11 531 bytes at the WIDEST the projection can emit: the action code at that cap too
+ *    (`projectAuditActionCode`). Nothing bounds the length of a new audit action code,
  *    and real ones already reach 60 characters, so that is the number the ceiling has
- *    to clear; a ceiling of 12 288 clears the first two and fails this one. (The same
- *    three at the old 24-row ceiling were 7 953, 10 449 and 14 307, so the ceiling was
- *    not the binding constraint on the row limit — the rendered block was.)
+ *    to clear.
  *
  * Two contract tests serialise the entry's own projected shape at its own row limit and
  * fail if this is unachievable — the assertion that was missing when 30 rows of

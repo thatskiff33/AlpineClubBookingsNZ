@@ -262,7 +262,8 @@ flowchart TD
     search by person;
   - the member's id is never returned, and a name adds nobody to the question by itself.
     With the **search** tick on as well, and access to Membership, the assistant can
-    search for that name and join the member it finds, as one of AC10's three;
+    search for that name, and an exact search on what it finds can join that member, as
+    one of AC10's three;
   - someone who has deleted their account is never named;
   - the name is reported as the member **recorded against** the event, who may be the
     person it was about, so it cannot be quoted as proof;

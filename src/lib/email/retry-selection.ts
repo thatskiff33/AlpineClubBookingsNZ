@@ -52,6 +52,13 @@ export function emailRetryClaimWhere(row: {
 export const FIRST_EMAIL_ATTEMPT = 1;
 
 /**
+ * How old a stranded `QUEUED` row may be and still be swept up (`handover.ts`).
+ * Older ones are left alone: a week-old email is stale news, and flagging months
+ * of history at the first run would bury the review queue.
+ */
+export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
  * #5298 (INV-INT-043): a `FAILED` row the stranded-email sweep flagged as
  * possibly delivered, still waiting for an officer. An officer's Try again
  * hands it back below the ceiling, and from then on it is an ordinary retry.

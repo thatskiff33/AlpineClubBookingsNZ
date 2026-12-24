@@ -88,7 +88,9 @@ import {
 } from "../packs/booking-evidence";
 import { PERSON_NAME_MAX_CHARS } from "../packs/booking-shared";
 import {
+  DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS,
+  DIAGNOSTICS_UNPARSEABLE_REQUEST_ID,
 } from "../packs/support-correlation";
 import { renderToolResultEvidenceBlock } from "../render";
 import {
@@ -144,10 +146,10 @@ const AREA_KEYS = new Set(ADMIN_PERMISSION_AREAS.map((area) => area.key));
  *
  *  - A field whose width is **open-ended in this system** is set to the projection's
  *    own 200-character cap, because a future feature can make it that wide without
- *    anyone revisiting the ceiling: `action_code` (audit action codes already run to 60
- *    characters and nothing bounds them) and `job_name` (any pull request may register
- *    a longer one). These are the fields that turn a comfortable ceiling into a refused
- *    result later, so they are measured at the cap now.
+ *    anyone revisiting the ceiling: `job_name` (any pull request may register a longer
+ *    one). These are the fields that turn a comfortable ceiling into a refused result
+ *    later, so they are measured at the cap now. An `action_code` is as open-ended, but
+ *    its projections stop sooner, so it is measured at the width THEY stop at.
  *  - A field whose width is **structurally fixed** is set to the widest real value: an
  *    ISO-8601 instant, a cuid, a closed enum, a 40-character commit SHA, the longest
  *    entity-type name in the schema, a request id at the 128-character cap the
@@ -171,13 +173,17 @@ const WIDEST_PROJECTED_NAME = "N".repeat(PERSON_NAME_MAX_CHARS);
 /** Likewise for a room or bed label, which `lodgeLabelOrNull` clips at 24. */
 const WIDEST_PROJECTED_LODGE_LABEL = "L".repeat(24);
 /**
- * Open-ended, so measured at the substrate's own field cap: an audit action code
- * in this repository already runs to 60 characters and nothing bounds a new one,
- * and an email address is member-typed text that RFC 5321 allows to reach 254 —
- * gate 8 caps the projected value at `fieldValueMaxChars`, so that is the widest
- * value either field can actually put in a row.
+ * An action code at the widest `projectAuditActionCode` returns. Any wider and the
+ * projection answers with its short sentinel, so the ceiling would be measured on that.
  */
-const WIDEST_ACTION_CODE = "a".repeat(DIAGNOSTICS_TOOL_BOUNDS.fieldValueMaxChars);
+const WIDEST_ACTION_CODE = "a".repeat(DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS);
+/** Likewise for the per-record histories, whose `stableCodeOrNull` stops at 48. */
+const WIDEST_STABLE_CODE = "a".repeat(48);
+/**
+ * Open-ended, so measured at the substrate's own field cap: an email address is
+ * member-typed text that RFC 5321 allows to reach 254, and gate 8 caps the projected
+ * value at `fieldValueMaxChars`.
+ */
 const WIDEST_PROJECTED_EMAIL = `${"e".repeat(
   DIAGNOSTICS_TOOL_BOUNDS.fieldValueMaxChars - "@example.org".length,
 )}@example.org`;
@@ -388,9 +394,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   ),
   [DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: "clz0000000abcdefghijklmno",
-    // Open-ended, exactly as for the AID-6A correlation entries: real action codes
-    // already reach 60 characters and nothing bounds a new one.
-    action_code: "a".repeat(48),
+    action_code: WIDEST_STABLE_CODE,
     category_code: "payment",
     severity_code: "important",
     outcome_code: "success",
@@ -432,12 +436,11 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
       tool.id,
       {
         event_ref: "clz0000000abcdefghijklmno",
-        // Open-ended, so measured at the projection's 200-character cap. Real action
-        // codes in this repository already reach 60 characters
-        // (`booking_request.member_whole_lodge_approve_idempotent_replay`) and nothing
-        // bounds a new one, so a ceiling that only fits today's codes is a ceiling that
-        // refuses a full result the first time someone writes a longer one.
-        action_code: "a".repeat(200),
+        // Measured at the projection's own cap, not at today's codes: they already reach
+        // 60 characters (`booking_request.member_whole_lodge_approve_idempotent_replay`)
+        // and nothing bounds a new one, so a ceiling that only fits today's is a ceiling
+        // that refuses a full result the first time someone writes a longer one.
+        action_code: WIDEST_ACTION_CODE,
         category: "payment",
         severity: "important",
         outcome: "success",
@@ -463,10 +466,9 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   // than as a number so a future widening of the cap re-measures these ceilings
   // instead of silently passing under them.
   //
-  // The fields still measured at the substrate's 200-character cap are the ones
-  // nothing in this pack bounds: an audit `action_code` (already 60 characters in
-  // this repository and unbounded for a new one) and an email address (a member
-  // types it; RFC 5321 allows 254 and gate 8 caps the projected value at 200).
+  // The field still measured at the substrate's 200-character cap is the one nothing in
+  // this pack bounds: an email address (a member types it; RFC 5321 allows 254 and gate
+  // 8 caps the projected value at 200).
   //
   // The code LISTS are set to every declared code at once — the genuinely widest
   // value each can hold — for the same reason `booking_finance_state` is above:
@@ -638,7 +640,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_ACTION_CODE,
+    action_code: WIDEST_STABLE_CODE,
     category_code: "booking_request",
     severity_code: "important",
     outcome_code: "success",
@@ -718,7 +720,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_ACTION_CODE,
+    action_code: WIDEST_STABLE_CODE,
     category_code: "communication",
     severity_code: "important",
     outcome_code: "success",
@@ -1314,6 +1316,8 @@ describe("diagnostics tool registry contract (#2374)", () => {
       const raw = EXAMPLE_RAW_ROWS[tool.id];
       expect(raw, `${tool.id} has no EXAMPLE_RAW_ROWS entry`).toBeDefined();
       const rows = Array.from({ length: tool.rowLimit }, () => tool.project(raw));
+      // An action code too wide to project measures the short sentinel instead.
+      expect(rows[0].action, tool.id).not.toBe(DIAGNOSTICS_UNPARSEABLE_REQUEST_ID);
       const byteCount = Buffer.byteLength(canonicalStringify(rows), "utf8");
       expect(
         byteCount,

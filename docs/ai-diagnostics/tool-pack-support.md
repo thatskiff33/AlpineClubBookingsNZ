@@ -415,7 +415,8 @@ What bounds it, since an audit event is not a record an operator can select:
   An event with no category is found by none.
 - **A name and nothing else.** The member id is joined on and never returned, so an
   answer adds nobody to the investigation by itself. With the search tick on and access
-  to Membership, the name can be searched for, within that search's own limit.
+  to Membership, the name can be searched for, and an exact search on what that finds can
+  join the member, as one of the three it allows.
 
 What that does **not** bound: the event need not belong to a selected record, and the
 person named need not be one. See abuse case AC11 in the
@@ -441,9 +442,9 @@ about the booking.
 | `waiting_to_send` | Recorded, and no send has started. More than a week after `createdAt` it was never sent, and will not be |
 | `handed_over_unconfirmed` | A send started, or on a row from an older release may have, and no result is recorded |
 | `may_have_been_sent_unconfirmed` | The send was cut off, so it may or may not have gone. An officer decides whether to resend |
-| `failed_below_retry_ceiling` | The last attempt failed and it has attempts left. It may not have been tried yet, and this tool cannot tell whether the retry job will send it |
+| `failed_below_retry_ceiling` | Recorded as failed, with attempts left. It may not have been tried yet, or it may be a cut-off send an officer asked to try again, which may already have arrived. This tool cannot tell whether the retry job will send it |
 | `failed_no_more_retries` | It will not be retried. That is not proof it was tried: an email the app could not send again is put here directly |
-| `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome |
+| `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome except `unrecognised_state` |
 | `bounced_after_sending` | It was sent and came back |
 | `address_blocked_before_sending` | The address was already blocked, so it was not sent |
 | `bounced_or_address_blocked` | One of the last two; the row does not say which |
@@ -456,7 +457,8 @@ owner, never who), `no_member_recorded`, `member_record_missing` (that member re
 merged or removed) or `unrecognised_state`, usually because the booking is gone.
 `retryCounter` is a stored counter, **not how many times the email was tried**: it starts
 at 1 and is also set to its limit to stop retries. `template` is one of 32
-booking notices. Every other registered email reads `other_notice`, because some names
+booking notices. Every other registered email, and the two invoice emails Xero sends,
+reads `other_notice`, because some names
 state a fact on their own: "saved-card-charge-failed" says a card was declined, and that
 is finance evidence. A name this release does not know reads `unrecognised_template`.
 
@@ -612,7 +614,7 @@ ALP-946 added `EmailLog` at eleven columns:
 | Column | Why the email delivery tool needs it |
 | --- | --- |
 | `id` | Breaks ties, so the order is total. Never returned |
-| `bookingId`, `bookingRecipientMemberId` | Compared with the selected record, and with the booking's owner. Never returned |
+| `bookingId`, `bookingRecipientMemberId` | Compared with the selected record, and with the booking's owner; the recipient also with `Member`, to see whether that record still exists. Never returned |
 | `templateName` | Which notice it was, through the allowlist above |
 | `status`, `deliveryBlockReason`, `handoverState`, `attempts`, `sentAt` | Together they are the outcome |
 | `createdAt`, `lastAttemptAt` | When it was recorded and last tried. `createdAt` is also the 180-day window |

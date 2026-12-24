@@ -103,10 +103,11 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
    */
   "provider_check_required",
   /**
-   * The record IS part of this question, but the evidence asked for can carry a name,
-   * an email address or typed text and the personal-details box was not ticked, so it
-   * was not retrieved (ADR-004 §1; split out by the owner's decision of 18 Dec 2026,
-   * ALP-945).
+   * The evidence asked for can carry a name, an email address or typed text and the
+   * personal-details box was not ticked, so it was not retrieved (ADR-004 §1; split out
+   * by the owner's decision of 18 Dec 2026, ALP-945). Either the record IS part of this
+   * question, or it was an audit event's recorded member, which is not a record in the
+   * question at all (ALP-946), so the sentence claims neither.
    *
    * ITS OWN STATE, BECAUSE ITS REMEDY IS ONE CONTROL. Until ALP-945 this and
    * `consent_required` were one state with four causes, and its sentence had to name
@@ -115,8 +116,8 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
    * cause and its sentence — and the provenance caveat built from it — names exactly
    * one control, by the label the checkbox itself carries.
    *
-   * Ordered BEFORE `consent_required` because it is the lesser withholding: the record
-   * was readable, and its state was.
+   * Ordered BEFORE `consent_required` because it is the lesser withholding: only the
+   * personal details were held back.
    */
   "personal_details_required",
   /**

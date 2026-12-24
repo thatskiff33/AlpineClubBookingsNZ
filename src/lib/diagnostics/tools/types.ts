@@ -596,7 +596,8 @@ export interface DiagnosticsToolAudit {
    * `consentRecordKind` and `recordConsentTick`:
    *
    *  - kind `null` — the arguments named no record the ledger can hold, so nothing
-   *    was resolved to check;
+   *    was resolved to check. An event-actor lookup is ALWAYS this, and it is refused
+   *    only for the unticked box or the lookup limit, so there read `failureReason`;
    *  - a kind with origin `null` — a real record this investigation does NOT cover.
    *    On a `model_tool_use` row this is the pivot the ledger exists to catch: the
    *    model asked about a record the operator never included;

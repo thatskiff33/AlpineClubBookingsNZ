@@ -27,7 +27,7 @@ reason: the allowlist is one reviewed list, and each grant is argued for in the
   paragraph above it; a second file would split the list from its reasons.
 
 file: src/lib/diagnostics/tools/types.ts
-lines: 776
+lines: 777
 reason: one new member of the closed refusal list, its operator sentence, and
   the audit row's field comments, all beside the values they document.
 

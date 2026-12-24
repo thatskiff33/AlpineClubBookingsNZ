@@ -22,8 +22,9 @@
  * THE TEMPLATE NAME IS EVIDENCE TOO. Some names state something about a member the
  * operator did not ask about ("saved-card-charge-failed" says a card was declined), and
  * the booking areas are not the finance area. So names come from an allowlist of plain
- * booking notices, and every other registered template is `other_notice`: the operator
- * learns an email exists and how it fared, not what it was about.
+ * booking notices, and every other registered template, and the two invoice
+ * emails Xero sends, is `other_notice`: the operator learns an email exists and how it fared,
+ * not what it was about.
  */
 
 import "server-only";
@@ -47,6 +48,7 @@ import {
 import {
   EMAIL_RETRY_MAX_ATTEMPTS,
   FIRST_EMAIL_ATTEMPT,
+  STRANDED_QUEUED_MAX_AGE_MS,
   isUnconfirmedDeliveryAwaitingOfficer,
 } from "@/lib/email/retry-selection";
 
@@ -65,6 +67,9 @@ const EMAIL_DELIVERY_SUBJECT_KEYS = ["booking", "member"] as const;
 
 /** How far back the member subject looks. A booking's own emails are not windowed. */
 const MEMBER_EMAIL_WINDOW_DAYS = 180;
+
+/** Past this, nothing picks up an email still waiting for its first send. */
+const NEVER_SENT_AFTER_DAYS = STRANDED_QUEUED_MAX_AGE_MS / (24 * 60 * 60 * 1000);
 
 /** The value reported for a stored state this file does not know how to read. */
 const UNRECOGNISED_STATE = "unrecognised_state";
@@ -302,7 +307,7 @@ const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
   id: DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   source: "select_only_sql",
   label: "Whether booking emails were sent",
-  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it was for (booking_owner; another_member, somebody other than the booking's owner; no_member_recorded; member_record_missing, a member record since merged or removed; or unrecognised_state, usually because the booking itself is gone), and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "handed_over_unconfirmed" means a send started, or may have, and no result is recorded. "waiting_to_send" on an email recorded more than a week ago means it was never sent. "failed_below_retry_ceiling" can include an email not yet tried, and this tool cannot tell whether the retry job will send it again; "failed_no_more_retries" may never have been tried either. "withheld_by_choice" means the booking's "No emails" switch was on, or whoever created the booking chose not to email the member: this tool cannot tell which. retryCounter is a stored counter that is also set to its limit to stop retries: never report it as how many times an email was sent or tried. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
+  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it was for (booking_owner; another_member, somebody other than the booking's owner; no_member_recorded; member_record_missing, a member record since merged or removed; or unrecognised_state, usually because the booking itself is gone), and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "handed_over_unconfirmed" means a send started, or may have, and no result is recorded. "waiting_to_send" on an email recorded more than ${NEVER_SENT_AFTER_DAYS} days ago means it was never sent. "failed_below_retry_ceiling" can include an email not yet tried, or one whose earlier send was cut off and may have arrived, and this tool cannot tell whether the retry job will send it again; "failed_no_more_retries" may never have been tried either. "withheld_by_choice" means the booking's "No emails" switch was on, or whoever created the booking chose not to email the member: this tool cannot tell which. retryCounter is a stored counter that is also set to its limit to stop retries: never report it as how many times an email was sent or tried. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
   requiredAreas: ["support", "bookings", "membership"],
   evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family-group and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member, older emails are deleted under the club's retention setting, and emails to a member record since merged into this one are listed only under their booking. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet, and whether the retry job will send it again is shown on ${adminMenuPath("email-deliverability")}, not here.`,
   argsSchema: emailDeliveryArgsSchema,

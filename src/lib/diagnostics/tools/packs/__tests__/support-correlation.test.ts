@@ -47,6 +47,7 @@ import {
 } from "../../types";
 import {
   DIAGNOSTICS_BOOKING_CORRELATION_TOOL_ID,
+  DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   DIAGNOSTICS_CORRELATION_CATEGORY_SETS,
   DIAGNOSTICS_FINANCE_CORRELATION_TOOL_ID,
   DIAGNOSTICS_LODGE_CORRELATION_TOOL_ID,
@@ -105,10 +106,10 @@ const KNOWN_AUDIT_CATEGORIES = AUDIT_CATEGORIES;
  *  - TYPICAL, for "does the whole row ceiling RENDER whole" — the answer an operator
  *    gets on an ordinary day, which is what the row ceiling is chosen for.
  *  - WIDEST PROJECTABLE, for "is the byte ceiling ACHIEVABLE" — where `action_code` is
- *    set to the projection's own 200-character cap rather than to today's longest real
- *    code. That distinction is load-bearing: with a 60-character code the byte
- *    assertion still passed at a ceiling of 12 288, so it would not have caught a
- *    ceiling too tight for a longer code someone adds later. At the cap it fails.
+ *    set to the projection's own cap rather than to today's longest real code, so a
+ *    ceiling too tight for a longer code someone adds later is caught now. Never WIDER
+ *    than the cap: past it the projection answers with a 13-character sentinel, and the
+ *    ceiling would be measured on that.
  */
 const REAL_ACTION_CODES = [
   "booking_request.member_whole_lodge_approve_idempotent_replay",
@@ -130,9 +131,9 @@ const TYPICAL_FIELDS: SampleWidths = {
 };
 
 const WIDEST_FIELDS: SampleWidths = {
-  requestIdLength: 128,
+  requestIdLength: DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   entityType: "SeasonalMembershipAssignment",
-  actionCodeLength: 200,
+  actionCodeLength: DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
 };
 
 function sampleRows(
@@ -902,10 +903,14 @@ describe("AID-6A correlation SQL shape (#2375)", () => {
     // every full result into `result_too_large`, which is what happened to
     // `background_job_health`. Measured here at the widest values this projection can
     // now emit.
-    const widest = Buffer.byteLength(
-      canonicalStringify(sampleRows(sql, sql.rowLimit, WIDEST_FIELDS)),
-      "utf8",
-    );
+    const rows = sampleRows(sql, sql.rowLimit, WIDEST_FIELDS);
+    // The sample really is the widest, not the sentinel a wider one would become.
+    for (const field of ["action", "requestId"]) {
+      expect(String(rows[0][field])).toHaveLength(
+        DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
+      );
+    }
+    const widest = Buffer.byteLength(canonicalStringify(rows), "utf8");
     expect(widest).toBeLessThanOrEqual(sql.byteLimit);
     expect(sql.byteLimit).toBeLessThanOrEqual(
       DIAGNOSTICS_TOOL_BOUNDS.maxResultBytes,
