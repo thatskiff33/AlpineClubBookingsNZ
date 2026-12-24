@@ -13,6 +13,7 @@
  * and never on the domain code that answers (the waitlist, here).
  */
 
+import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import logger from "@/lib/logger";
@@ -30,6 +31,7 @@ export type EmailStillWantedCheck = (row: RetryCandidate) => Promise<true | stri
 // A Map, not an object literal: a template name such as "constructor" must find nothing.
 const STILL_WANTED_CHECKS: ReadonlyMap<string, () => Promise<EmailStillWantedCheck>> = new Map<string, () => Promise<EmailStillWantedCheck>>([
   [WAITLIST_OFFER_TEMPLATE_NAME, async () => (await import("@/lib/waitlist-offer-email-state")).waitlistOfferEmailStillWanted],
+  [BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, async () => (await import("@/lib/silent-edit-payment-request")).silentEditPaymentRequestStillWanted],
 ]);
 
 /** The templates that register a check. */

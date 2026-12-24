@@ -81,6 +81,7 @@ import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
@@ -1331,6 +1332,9 @@ export async function POST(
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
+    } else {
+      // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
+      void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId: session.user.id, ipAddress }, format);
     }
 
     return NextResponse.json({

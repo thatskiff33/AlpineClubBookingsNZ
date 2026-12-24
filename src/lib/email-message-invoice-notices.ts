@@ -1,17 +1,25 @@
 /**
- * The email-registry entries of the two notices that send a supplementary
- * invoice's number once Xero has raised it: the group organiser's extra invoice
- * (#4299, `INV-PAY-148`) and an Internet Banking member's booking change
- * invoice (#5528, `INV-PAY-170`). Defined here, beside each other, so
- * `email-message-registry.ts`, past its size budget, spreads each kind once
- * (the `email-message-external-alerts.ts` pattern).
+ * The email-registry entries of the notices that bill a booking change by
+ * Internet Banking. Two send a supplementary invoice's number once Xero has
+ * raised it: the group organiser's extra invoice (#4299, `INV-PAY-148`) and an
+ * Internet Banking member's booking change invoice (#5528, `INV-PAY-170`). The
+ * third asks for what a change saved without emailing the member left owing,
+ * where the primary invoice bills it (`INV-LOCKOUT-073`). Defined here, beside
+ * each other, so `email-message-registry.ts`, past its size budget, spreads
+ * each kind once (the `email-message-external-alerts.ts` pattern).
  */
+import { internetBankingAskNote } from "@/lib/booking-modified-email-copy";
 import { bookingModificationTypeLabel } from "@/lib/booking-money-lines";
 
-/** Tokens an edited body must keep: the invoice number IS the message; the amount (and reference) are how it is paid. */
+/**
+ * Tokens an edited body must keep: the invoice number IS the message; the
+ * amount (and reference) are how it is paid. The payment request has no invoice
+ * number yet, and its `paymentNote` carries the reference.
+ */
 export const INVOICE_NOTICE_REQUIRED_TOKENS = {
   "group-organiser-extra-invoice": ["joinerName", "changeSummary", "additionalAmount", "xeroInvoiceNumber"],
   "booking-change-invoice": ["additionalAmount", "xeroInvoiceNumber", "paymentReference"],
+  "booking-change-payment-request": ["additionalAmount", "paymentNote"],
 };
 
 /** When each notice goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -26,6 +34,12 @@ export const INVOICE_NOTICE_TRIGGERS = {
       "A change raised what an Internet Banking booking costs and Xero has created the supplementary invoice billing it; the member is sent its number (#5528)",
     frequency:
       "Once per supplementary invoice, usually after the Booking Modified email said it would follow (not while Xero is switched off); not withheld by the officer's notify choice, as it is the member's payment instruction",
+  },
+  "booking-change-payment-request": {
+    triggerSummary:
+      "A booking change saved without emailing the member left an amount owing by Internet Banking on a booking with no Xero invoice yet; the member is asked for that amount",
+    frequency:
+      "At most once per change, instead of the Booking Modified email; not withheld by the officer's notify choice, as it is the member's payment instruction. Not sent once the booking is paid, cancelled or changed again",
   },
 };
 
@@ -42,5 +56,10 @@ export const INVOICE_NOTICE_SAMPLES = {
     additionalAmount: "$50.00",
     xeroInvoiceNumber: "INV-0042",
     paymentReference: "BOOKING-AB12CD34",
+  },
+  "booking-change-payment-request": {
+    additionalAmount: "$50.00",
+    // The sender's own wording of the ask.
+    paymentNote: internetBankingAskNote({ amount: "$50.00", asksAmountNowDue: true, paymentReference: "BOOKING-AB12CD34", changeInvoiceFollows: false }),
   },
 };

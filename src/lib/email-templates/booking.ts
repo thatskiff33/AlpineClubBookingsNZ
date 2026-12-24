@@ -611,6 +611,34 @@ export function bookingChangeInvoiceTemplate(data: {
   `);
 }
 
+/**
+ * `INV-LOCKOUT-073` (#1705): what a booking owes after an edit the member was
+ * not otherwise emailed about, and how to pay it by Internet Banking. The note
+ * is the "Booking Modified" email's own (`internetBankingAskNote`).
+ */
+export function bookingChangePaymentRequestTemplate(data: {
+  firstName: string;
+  checkIn: Date;
+  checkOut: Date;
+  amountCents: number;
+  paymentNote: string;
+},
+  format: ClubFormat,
+): string {
+  return layout(`
+    ${heading("Payment Needed")}
+    ${paragraph(`Hi ${escapeHtml(data.firstName)}, there is an amount to pay on your lodge booking.`)}
+    ${infoTable([
+      { label: "Check-in", value: emailCalendarDay(data.checkIn) },
+      { label: "Check-out", value: emailCalendarDay(data.checkOut) },
+      { label: "Amount to pay", value: formatCents(data.amountCents, format) },
+    ])}
+    ${alertBox(escapeHtml(data.paymentNote), "warning")}
+    ${supportContactSentence("If you need the club's bank details, contact the club at ")}
+    ${button("View Booking", BASE_URL + "/bookings")}
+  `);
+}
+
 export function setupIntentFailedTemplate(data: { firstName: string; checkIn: Date; checkOut: Date }): string {
   // #2256: these had the right locale but no `timeZone`, so they rendered in
   // whatever zone the sending process happened to run in — a 2026-04-15T23:30Z

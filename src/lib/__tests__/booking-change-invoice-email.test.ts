@@ -2,19 +2,20 @@
  * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"): the
  * member's email carrying the number of the supplementary invoice an Internet
  * Banking change is billed on. The "Booking Modified" email said it would
- * follow; this is the message that keeps that promise.
+ * follow; this is the message that keeps that promise. Below it, its sibling:
+ * the payment request for an edit saved without emailing (`INV-LOCKOUT-073`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const sendEmail = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/core", () => ({ sendEmail }));
 
-import { sendBookingChangeInvoiceEmail } from "@/lib/email/booking-change-invoice";
+import { sendBookingChangeInvoiceEmail, sendBookingChangePaymentRequestEmail } from "@/lib/email/booking-change-invoice";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 import { ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES } from "@/lib/booking-email-suppression";
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
 import { renderTemplateString } from "@/lib/email-message-renderer";
-import { CHANGE_INVOICE_ALREADY_PAID_SENTENCE } from "@/lib/booking-modified-email-copy";
+import { CHANGE_INVOICE_ALREADY_PAID_SENTENCE, internetBankingAskNote } from "@/lib/booking-modified-email-copy";
 import { CLUB_FORMAT_TEST, CLUB_FORMAT_TEST_OTHER } from "./support/club-format-fixture";
 
 const params = {
@@ -112,6 +113,67 @@ describe("the booking change invoice email (#5528)", () => {
     expect(definition?.requiredTokens).toEqual(["additionalAmount", "xeroInvoiceNumber", "paymentReference"]);
     expect(ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has("booking-change-invoice")).toBe(true);
     expect(BOOKING_URL_TEMPLATE_NAMES.has("booking-change-invoice")).toBe(true);
+    expect(definition?.defaultBody).toContain("{{bookingUrl}}");
+  });
+});
+
+describe("the payment request for an edit saved without emailing (`INV-LOCKOUT-073`)", () => {
+  const requestParams = {
+    bookingId: "booking-1",
+    recipientMemberId: "member-1",
+    email: "member@example.org",
+    firstName: "Sam",
+    checkIn: params.checkIn,
+    checkOut: params.checkOut,
+    amountCents: 5000,
+    paymentReference: "BOOKING-AB12CD34",
+    idempotencyKey: "modification-1:5000",
+  };
+  const NOTE = internetBankingAskNote({ amount: "$50.00", asksAmountNowDue: true, paymentReference: "BOOKING-AB12CD34", changeInvoiceFollows: false });
+  const request = (overrides: Partial<Parameters<typeof sendBookingChangePaymentRequestEmail>[0]> = {}, format = CLUB_FORMAT_TEST) =>
+    sendBookingChangePaymentRequestEmail({ ...requestParams, ...overrides }, format);
+
+  it("asks for the amount now due, in the Booking Modified email's own words, and says nothing of the change", async () => {
+    await request();
+    expect(lastCall()).toMatchObject({
+      to: "member@example.org",
+      subject: expect.stringContaining("Payment needed for your booking change"),
+      templateName: "booking-change-payment-request",
+      templateData: { firstName: "Sam", additionalAmount: "$50.00", paymentNote: NOTE },
+      bookingContext: { bookingId: "booking-1", recipient: { kind: "member", memberId: "member-1" } },
+      idempotencyKey: "modification-1:5000",
+      deferDelivery: true,
+    });
+    expect(lastCall().html).toContain("Payment Needed");
+    expect(lastCall().html).toContain(NOTE);
+    expect(lastCall().html).not.toContain("Booking Modified");
+  });
+
+  it("the HTML and the editable body say the same thing, and the HTML escapes what it is given", async () => {
+    await request({ firstName: "Sam <b>", paymentReference: "REF&1" });
+    const definition = getEmailTemplateDefinition("booking-change-payment-request");
+    if (!definition) throw new Error("missing booking-change-payment-request");
+    const flat = renderTemplateString(definition.defaultBody, lastCall().templateData);
+    for (const line of ["Hi Sam <b>, there is an amount to pay on your lodge booking.", "Amount to pay: $50.00", "Payment reference: REF&1.", "If you need the club's bank details, contact the club at"]) {
+      expect(flat).toContain(line);
+    }
+    expect(lastCall().html).toContain("Sam &lt;b&gt;");
+    expect(lastCall().html).toContain("Payment reference: REF&amp;1.");
+  });
+
+  it("goes to an organisation's public contact, names no reference where there is none, and uses the club's format", async () => {
+    await request({ recipientMemberId: null, paymentReference: null }, CLUB_FORMAT_TEST_OTHER);
+    expect(lastCall().bookingContext).toEqual({ bookingId: "booking-1", recipient: { kind: "non-login-public-contact" } });
+    expect(lastCall().templateData.paymentNote).not.toContain("Payment reference:");
+    expect(lastCall().templateData.additionalAmount).toContain("CHF");
+  });
+
+  it("registers the amount and how to pay as required, booking-scoped for the No emails switch, with the booking link", () => {
+    const definition = getEmailTemplateDefinition("booking-change-payment-request");
+    expect(definition?.audience).toBe("member");
+    expect(definition?.requiredTokens).toEqual(["additionalAmount", "paymentNote"]);
+    expect(ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has("booking-change-payment-request")).toBe(true);
+    expect(BOOKING_URL_TEMPLATE_NAMES.has("booking-change-payment-request")).toBe(true);
     expect(definition?.defaultBody).toContain("{{bookingUrl}}");
   });
 });

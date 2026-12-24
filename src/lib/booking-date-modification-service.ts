@@ -103,6 +103,7 @@ import {
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
+import { sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { sendBookingModifiedEmail } from "@/lib/email";
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
@@ -1538,6 +1539,9 @@ async function dispatchDatePostTransactionSideEffects({
     }, format).catch((err) =>
       logger.error({ err, bookingId }, "Failed to send booking modified email"),
     );
+  } else {
+    // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
+    void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId, ipAddress }, format);
   }
 
   if (

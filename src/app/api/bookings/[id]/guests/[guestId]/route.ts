@@ -27,6 +27,7 @@ import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/l
 import logger from "@/lib/logger";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { guestRemovalPaymentRequestEdit, sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import {
   BookingGuestRemovalError,
   removeBookingGuestInTransaction,
@@ -376,6 +377,9 @@ export async function DELETE(
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
+    } else {
+      // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
+      void sendSilentEditPaymentRequest({ edit: guestRemovalPaymentRequestEdit(result), additionalMint, actorMemberId: session.user.id, ipAddress }, format);
     }
 
     // #1372: removing the last adult from a paid booking blocks its lodge

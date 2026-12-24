@@ -103,6 +103,7 @@ import {
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
 import { prisma } from "@/lib/prisma";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET, type PrismaTransactionClient, withOptionalTransaction } from "@/lib/db-transaction";
+import { sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import { queueXeroBookingEditSettlement } from "@/lib/xero-booking-edit-settlement";
 import {
   assertProposedCheckInClearsXeroLockDate,
@@ -2420,8 +2421,10 @@ async function dispatchBatchPostTransactionSideEffects({
   }
 
   // Owner decision (#1668 review): an override admin may choose not to email
-  // the member; the choice is recorded in the audit fields above.
+  // the member; the choice is recorded in the audit fields above. What an
+  // Internet Banking change left owing is still asked for (`INV-LOCKOUT-073`).
   if (!result.notifyMember) {
+    void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId, ipAddress }, format);
     return;
   }
 
