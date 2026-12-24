@@ -12,6 +12,10 @@ import { Badge } from "@/components/ui/badge";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { Button } from "@/components/ui/button";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import {
+  ROOM_REQUEST_RELOAD_TO_CHECK,
+  roomRequestRefusalSentence,
+} from "@/components/requested-room-refusals";
 
 interface RoomOption {
   id: string;
@@ -102,6 +106,8 @@ export function RequestedRoomEditor({
 }: RequestedRoomEditorProps) {
   const basePath =
     endpoint ?? `/api/admin/bookings/${bookingId}/requested-room`;
+  // The admin route is the default; members pass their own (see `endpoint`).
+  const audience = endpoint ? "member" : "admin";
   // `savedRoom` is what the server last confirmed; `room` is what the member is
   // currently proposing. Keeping them apart is the whole point: a failed save
   // must leave the confirmed value untouched, and the Save button must know
@@ -203,26 +209,13 @@ export function RequestedRoomEditor({
           await fetch(basePath, { method: "DELETE" });
 
       if (!response.ok) {
-        // Prefer the server's own words. It is the one that knows whether this
-        // was an unknown room, a room in another lodge, a cancelled booking, a
-        // booking whose beds are already allocated, or a missing permission.
-        let message = "Could not save your room request. Please try again.";
-        try {
-          const body: unknown = await response.json();
-          if (
-            body &&
-            typeof body === "object" &&
-            "error" in body &&
-            typeof (body as { error?: unknown }).error === "string"
-          ) {
-            message = (body as { error: string }).error;
-          }
-        } catch {
-          // A non-JSON error body is not worth surfacing raw; keep the default.
-        }
+        // The sentence follows who is saving and what the route said (see
+        // `roomRequestRefusalSentence`): a non-JSON error body is not worth
+        // surfacing raw, so it reads as no sentence at all.
+        const body: unknown = await response.json().catch(() => null);
         // The staged pick stays on screen so the member can retry or correct
         // it; only `savedRoom` is authoritative, and it has not moved.
-        setError(message);
+        setError(roomRequestRefusalSentence(audience, response.status, body));
         return;
       }
 
@@ -257,7 +250,7 @@ export function RequestedRoomEditor({
       setError(
         unverifiedWriteMessage(
           "your room request was saved",
-          "Reload the page to see what the club's records hold before trying again.",
+          ROOM_REQUEST_RELOAD_TO_CHECK,
         ),
       );
     } finally {
