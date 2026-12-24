@@ -2388,7 +2388,7 @@ Nor does `reconcilePaymentAggregates` (ALP-1068): no row carries the correction,
 so on a paid bank transfer it adds the corrections the links count to the rows'
 refunds, up to the payment's amount. A card ask, a card payment, a bank
 hand-back or an undone refund note therefore changes the total by its own amount
-only. Once the booking is CANCELLED it stores the rows alone, because the cancel
+only. Once the booking is CANCELLED it adds nothing to the rows, because the cancel
 put the correction on them first (`foldMirrorRefundIntoLedger`). No other status
 does that, COMPLETED and BUMPED included (`ROWS_CARRY_THE_CORRECTION`, which a
 new booking status must be added to).

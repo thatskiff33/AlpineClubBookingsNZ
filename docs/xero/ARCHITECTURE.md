@@ -2741,9 +2741,9 @@ on whether a row writer or a note's sync ran last.
 | Split over two bookings' invoices | All of it on its edit's payment. The other payment holds only a leftover, which moves at its own next recount or note sync. |
 
 A card payment, and a transfer not yet paid, keep the sum of the rows and read no
-link. So does a cancelled booking's payment, because its cancel put the correction
-on the rows. A payment with no live note link makes one read
-and stops. The recount sends no floor alert and writes no officer marker: the
+link. A cancelled booking's payment adds no correction to its rows, because its
+cancel already put it there; its total is the rows, or what its links count if
+that is more. A payment with no live note link makes one read and stops. The recount sends no floor alert and writes no officer marker: the
 note's own sync does both.
 
 Payments an earlier release left short are put right by their next recount or

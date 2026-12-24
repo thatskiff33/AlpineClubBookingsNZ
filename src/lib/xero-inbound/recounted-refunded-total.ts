@@ -39,7 +39,8 @@ type RecountedPayment = {
  * cancel's child refund fold what is only on `Payment.refundedAmountCents` onto
  * the rows (`foldMirrorRefundIntoLedger`), and both leave the booking
  * CANCELLED, from which nothing returns. Adding the correction beside the rows
- * there would count it twice.
+ * there would count it twice. A cancel with nothing to refund folds nothing; the
+ * links' own figure, which the total never goes below, still counts it there.
  *
  * Nothing else calls that fold, so in every other status, however the booking
  * got there, the correction is still beside the rows:

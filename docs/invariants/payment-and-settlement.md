@@ -4122,7 +4122,7 @@ _Split from `INV-PAY-057` (#3220)._
   a retried backstop (#4095).
 - **A recount of the rows keeps that correction** (ALP-1068,
   `readRecountedRefundedTotal`): a paid transfer's total is its rows' refunds
-  plus the correction, capped at its amount; the rows alone once CANCELLED,
+  plus the correction, capped at its amount; never added once CANCELLED,
   whose cancel folded it in.
 - **The refunded-total repair claims the row it read** (status, totals,
   `updatedAt`), re-running once when lost. A total reaching nothing becomes

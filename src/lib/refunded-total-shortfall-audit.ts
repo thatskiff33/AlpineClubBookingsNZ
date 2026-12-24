@@ -58,7 +58,8 @@
  * without them, so a payment's #3640 figure is what it was before.
  *
  * REPORT ONLY - IT NEVER WRITES AND NEVER REPAIRS. It issues typed SELECTs
- * through Prisma (`INV-OPS-001`), and calls no provider. #4280: in ONE
+ * through Prisma (`INV-OPS-001`), and the recount's one raw SELECT per paid bank
+ * transfer (ALP-1068), and calls no provider. #4280: in ONE
  * read-only snapshot (`withReadOnlySnapshot`), so a refund, credit or close
  * committing between its reads cannot pair a stored total from before it with
  * evidence from after it and report a shortfall that never was.
