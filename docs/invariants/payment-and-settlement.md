@@ -5216,8 +5216,8 @@ One live answer per Stripe dashboard refund.
   the amount owed: neither is on this receipt.
 - **A paid cancel** (`recordCancelKeptNoteExcess`) cuts unsent asks to what it
   keeps above the price, then asks about unreported cents. Its own ask
-  (`askedByCancel`) can hold policy-kept money, not owed back: its email says
-  so.
+  carries that total (`keptAboveCents`): policy-kept money comes off the total,
+  not the ask.
 - **A later cancel may return some or all of it**: its cap, price plus change
   fee, ignores extra payments, supplementary invoices and applied credit. Record
   a refund made outside the app first

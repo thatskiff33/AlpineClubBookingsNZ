@@ -234,7 +234,7 @@ export async function recheckUncountedNoteExcess(marker: {
     await lockPaymentForRefundedTotal(tx, payment.id);
     const facts = await readPaymentFacts(tx, payment.id);
     const above = await readAboveBooking(tx, facts);
-    const { creditNoteId, excessCents } = snapshot.uncountedNote;
+    const { creditNoteId, excessCents, keptAboveCents } = snapshot.uncountedNote;
     const noteCents = (creditNoteId === null ? null : await readStoppedNoteCapCents(tx, facts, creditNoteId)) ?? excessCents;
     const leftCents = Math.min(excessCents, noteCents, above.aboveCents);
     if (leftCents <= 0) {
@@ -249,7 +249,12 @@ export async function recheckUncountedNoteExcess(marker: {
       recordedCents: facts.amountCents,
       owedCents: above.owedCents,
       hasSupplementaryInvoice: above.hasSupplementaryInvoice,
-      uncountedNote: { ...snapshot.uncountedNote, excessCents: leftCents },
+      uncountedNote: {
+        ...snapshot.uncountedNote,
+        excessCents: leftCents,
+        // Money given back since the cancel is off its total too.
+        ...(keptAboveCents === undefined ? {} : { keptAboveCents: Math.min(keptAboveCents, above.aboveCents) }),
+      },
     };
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }

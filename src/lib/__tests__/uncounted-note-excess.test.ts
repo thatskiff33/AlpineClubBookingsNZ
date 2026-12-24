@@ -323,7 +323,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       uncountedNote: { creditNoteId: "cn-1", stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null },
       alertSentAt: null,
     } as IbUncountedNoteSnapshot;
-    const recheck = (now: { refundedAmountCents?: number; status?: string; creditNoteId?: null } = {}) => {
+    const recheck = (now: { refundedAmountCents?: number; status?: string; creditNoteId?: null; keptAboveCents?: number } = {}) => {
       findUniqueOrThrow.mockResolvedValue({
         ...facts,
         amountCents: 30_000,
@@ -333,7 +333,14 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       return recheckUncountedNoteExcess({
         id: "marker",
         bookingId: "booking-1",
-        snapshot: now.creditNoteId === null ? { ...snapshot, uncountedNote: { ...snapshot.uncountedNote, creditNoteId: null } } : snapshot,
+        snapshot: {
+          ...snapshot,
+          uncountedNote: {
+            ...snapshot.uncountedNote,
+            ...(now.creditNoteId === null ? { creditNoteId: null } : {}),
+            ...(now.keptAboveCents === undefined ? {} : { keptAboveCents: now.keptAboveCents }),
+          },
+        },
       });
     };
     beforeEach(() => {
@@ -378,6 +385,14 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
 
     it("MUTATION: a cancel since that refunded only the price keeps the excess, so it is still sent", async () => {
       expect(await recheck({ refundedAmountCents: 20_000, status: "CANCELLED" })).toMatchObject({ owedCents: 0, uncountedNote: { excessCents: 10_000 } });
+    });
+
+    it("MUTATION: money given back since the cancel is off all it kept above the price too, and otherwise that total stands", async () => {
+      // $300 recorded at a $100 price the cancel gave back, $50 given back before it: $150 kept, of which $100 is refunded since.
+      const asked = { status: "CANCELLED", keptAboveCents: 15_000 };
+      expect(await recheck({ ...asked, refundedAmountCents: 15_000 })).toMatchObject({ uncountedNote: { excessCents: 10_000, keptAboveCents: 15_000 } });
+      expect(await recheck({ ...asked, refundedAmountCents: 25_000 })).toMatchObject({ uncountedNote: { excessCents: 5_000, keptAboveCents: 5_000 } });
+      expect(await recheck({ ...asked, refundedAmountCents: 10_000 })).toMatchObject({ uncountedNote: { excessCents: 10_000, keptAboveCents: 15_000 } });
     });
 
     it("MUTATION: a cancel since that refunded everything recorded closes the marker", async () => {

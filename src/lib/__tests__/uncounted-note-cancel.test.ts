@@ -37,12 +37,14 @@ const standingAsk = (creditNoteId: string | null, excessCents: number, options: 
     uncountedNote: { creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: null },
   },
 });
-/** What a live void's ask holds after the cancel settles it: no mark of the cancel's. */
+/** What a live void's ask holds after the cancel settles it: no total of the cancel's. */
 const voidsNote = (creditNoteId: string | null, excessCents: number, options: { stoppedCents?: number; withEarlierAlertsCents?: number } = {}) => ({
   creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: options.withEarlierAlertsCents ?? null,
 });
-/** What an ask the cancel wrote itself holds. */
-const note = (...ask: Parameters<typeof voidsNote>) => ({ ...voidsNote(...ask), askedByCancel: true });
+/** What an ask the cancel wrote itself holds, with all it kept above the price: `record`'s own by default. */
+const note = (creditNoteId: string | null, excessCents: number, options: { stoppedCents?: number; withEarlierAlertsCents?: number; keptAboveCents?: number } = {}) => ({
+  ...voidsNote(creditNoteId, excessCents, options), keptAboveCents: options.keptAboveCents ?? 10_000,
+});
 const record = (input: { payment?: Partial<Payment>; organiserSettled?: boolean; paidAboveRefundableCents?: number } = {}) =>
   recordCancelKeptNoteExcess(tx, {
     payment: { ...payment, ...input.payment },
@@ -76,7 +78,12 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
 
   it("MUTATION: never more than the cancel keeps above the price", async () => {
     await record({ paidAboveRefundableCents: 2_500 });
-    expect(recorded()).toEqual([note("cn-1", 2_500, { stoppedCents: 10_000 })]);
+    expect(recorded()).toEqual([note("cn-1", 2_500, { stoppedCents: 10_000, keptAboveCents: 2_500 })]);
+  });
+
+  it("MUTATION: an ask for less than the cancel keeps above the price carries the whole of it, for the officer to take a policy's money off", async () => {
+    await record({ paidAboveRefundableCents: 15_000 });
+    expect(recorded()).toEqual([note("cn-1", 10_000, { keptAboveCents: 15_000 })]);
   });
 
   it("MUTATION: a voided note takes nothing off, even while its allocation is still on", async () => {
@@ -126,7 +133,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 5_000 });
-    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000 })]);
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000, keptAboveCents: 5_000 })]);
   });
 
   it("MUTATION: a note cut before the alert and voided after it is asked about for the cents only the cut took", async () => {
@@ -141,7 +148,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 12_000 });
     await record({ paidAboveRefundableCents: 15_000 });
-    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 12_000 }), note("cn-2", 5_000)]);
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 12_000, keptAboveCents: 12_000 }), note("cn-2", 5_000, { keptAboveCents: 15_000 })]);
   });
 
   it("MUTATION: an emailed ask that named no note never silences another note's money", async () => {
@@ -150,7 +157,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true }), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 5_000 });
-    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000 })]);
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000, keptAboveCents: 5_000 })]);
     // It may ask about the same note again; the email says to look for money an earlier alert gave back (`settle-from-cash.test.ts`).
     mocks.allocations.mockResolvedValue([allocation("cn-1", 5_000)]);
     asks.mockResolvedValue([standingAsk(null, 5_000)]);
@@ -211,7 +218,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true }), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 5_000 });
     expect(update).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "ask-cn-1" }), data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null } });
-    expect(recorded()).toEqual([note("cn-2", 5_000)]);
+    expect(recorded()).toEqual([note("cn-2", 5_000, { keptAboveCents: 5_000 })]);
   });
 
   it("MUTATION: an ask not yet emailed is cut to what its note, part put back, still leaves", async () => {
@@ -243,7 +250,7 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 12_000 });
     expect(update).not.toHaveBeenCalled();
-    expect(recorded()).toEqual([note("cn-2", 2_000, { stoppedCents: 5_000 })]);
+    expect(recorded()).toEqual([note("cn-2", 2_000, { stoppedCents: 5_000, keptAboveCents: 12_000 })]);
   });
 
   it.each([

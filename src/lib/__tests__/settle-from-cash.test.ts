@@ -352,16 +352,19 @@ describe("the alert's words (#3979)", () => {
     expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that $120.00: what is left is the most this alert can still be about, and never more than $100.00.");
   });
 
-  it("MUTATION #5561 (INV-PAY-180): a cancel's ask says it can include money a policy kept, and a live void's never does", () => {
-    const uncounted = (uncountedAskedByCancel?: boolean) =>
-      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$50.00", uncountedAskedByCancel });
+  it("MUTATION #5561 (INV-PAY-180): a cancel's ask gives all that was kept above the price to take a policy's money off, and a live void's never does", () => {
+    const uncounted = (uncountedKeptAbove?: string | null, uncountedWithEarlierAlerts?: string) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00", uncountedKeptAbove, uncountedWithEarlierAlerts });
     const onlyThisChange = "It covers only this change: money an earlier change left above the booking is not in it.";
-    const mayIncludeKept = "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back. Before refunding anything, look in the booking's history for an earlier change that lowered the price, and compare that drop with what was given back for it: the difference may be money the policy kept. Leave out the change this credit note was for: it only lowered the invoice, so that drop is not money a policy kept.";
-    // An ask from before the mark reads as a live void's.
-    expect(uncounted()).toBe(uncounted(false));
-    expect(uncounted(false)).toContain(onlyThisChange);
+    const ofTheTotal = "The app worked it out when the booking was cancelled. In all, $150.00 was kept above the booking's price and any change fee, and that can include money the club's own policy kept on an earlier change, which is not owed back. Before refunding anything, take what a policy kept off that $150.00: what is left, up to $100.00, is the most this email can be about. To find what a policy kept, look in the booking's history for any earlier change that lowered the price, and compare that drop, less any change fee, with what was given back for it: the difference may be money the policy kept. The history does not show what was given back, so look at the member's account credit, or at the credit notes in Xero. Leave out the change this credit note was for: it only lowered the invoice, so that drop is not money a policy kept.";
+    // An ask with no total reads as a live void's.
+    expect(uncounted()).toBe(uncounted(null));
+    expect(uncounted(null)).toContain(onlyThisChange);
     // The one sentence is all that differs.
-    expect(uncounted(true)).toBe(uncounted(false).replace(onlyThisChange, mayIncludeKept));
+    expect(uncounted("$150.00")).toBe(uncounted(null).replace(onlyThisChange, () => ofTheTotal));
+    // Beside an earlier alert, both come off the same total.
+    expect(uncounted("$150.00", "$150.00")).toContain("take it off that $150.00 as well as what a policy kept: what is left");
+    expect(uncounted(null, "$150.00")).toContain("take it off that $150.00: what is left");
   });
 
   it("renders the figures through the club's format", () => {
@@ -377,7 +380,7 @@ describe("the alert's words (#3979)", () => {
         recordedCents: 30_000,
         cashCents: 20_000,
         owedCents: null,
-        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null, uncountedAskedByCancel: false,
+        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null, uncountedKeptAboveCents: null,
         xeroInvoiceNumber: "INV-1",
         xeroInvoiceUrl: null,
         bookingUrl: "https://club.test/bookings/b-1",

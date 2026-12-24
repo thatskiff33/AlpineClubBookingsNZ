@@ -129,18 +129,28 @@ two can be about together: never give back more than that for both.
 **When the email follows a cancelled booking.** Cancelling a booking also reports
 a credit note that stopped counting earlier and was never asked about: one
 cancelled before the app had this check, or while the booking's price still
-covered the money. That figure can include money the club's own policy kept. For
-example, $300 is recorded and a $100 correction is cancelled while the booking is
-$300, so no email goes. The booking is then cut to $200, and a 50% policy gives
-back $50 and keeps $50. When the booking is cancelled, the email asks about that
-$50, which the club was right to keep. Money kept by policy is not owed back, but
-the booking's history does not show the amount kept. Work it out before refunding
-anything: find the earlier change that lowered the price, and compare that drop
-with what was given back for it. Here the later cut lowered the price by $100 and
-$50 was given back, so the other $50 is what the policy kept and is not owed.
-Leave out the change the cancelled credit note was for. It lowered an invoice
-that was not yet paid, so nothing was given back for it, and its drop is not
-money a policy kept: step 2 above settles that one.
+covered the money. The booking may also hold money the club's own policy kept on
+an earlier change. That money is not owed back, so the email also gives the total
+kept above the booking's price. Before refunding anything:
+
+1. Find what the policy kept. In the booking's history, find any earlier change
+   that lowered the price, and compare that drop, less any change fee, with what
+   was given back for it. The history does not show what was given back. Look at
+   **Account Credit** on the member's page, or at the credit notes in Xero.
+2. Leave out the change the cancelled credit note was for. It lowered an invoice
+   that was not yet paid, so nothing was given back for it, and its drop is not
+   money a policy kept.
+3. Take what the policy kept off the total. What is left, up to the amount the
+   email asks about, is the most that can be owed. Then check it as above.
+
+Two examples, each with $300 recorded and a $100 correction that is cancelled:
+
+- The correction took the price to $200. A later cut to $100 gave back $50 and
+  the policy kept $50. The email asks about $100 and the total is $150. Take off
+  $50 and $100 is left, so all $100 may be owed.
+- The price was still $300 when the correction was cancelled. A later cut to $200
+  gave back $50 and the policy kept $50. The email asks about $50 and the total is
+  $50. Take off $50 and nothing is left, so nothing is owed.
 
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to

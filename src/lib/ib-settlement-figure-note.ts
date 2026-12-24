@@ -47,16 +47,16 @@ export function ibSettlementFigureParagraph(input: {
   uncountedExcess?: string | null;
   /** #5561: the most this and an alert already emailed can be about together, already formatted, where they may share money. */
   uncountedWithEarlierAlerts?: string | null;
-  /** #5561: the paid cancel wrote the ask, so its money can include what a policy kept on an earlier edit. */
-  uncountedAskedByCancel?: boolean;
+  /** #5561: all the paid cancel kept above the price, already formatted, on an ask it wrote: that can include what a policy kept on an earlier edit. */
+  uncountedKeptAbove?: string | null;
 }): string {
   const parts: string[] = [];
   if (input.uncountedExcess) {
     parts.push(
       `A Xero credit note that was taking money off this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
       "Those refunds are already taken off, so do not work the figure out again from the amounts below.",
-      input.uncountedAskedByCancel
-        ? "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back. Before refunding anything, look in the booking's history for an earlier change that lowered the price, and compare that drop with what was given back for it: the difference may be money the policy kept. Leave out the change this credit note was for: it only lowered the invoice, so that drop is not money a policy kept."
+      input.uncountedKeptAbove
+        ? `The app worked it out when the booking was cancelled. In all, ${input.uncountedKeptAbove} was kept above the booking's price and any change fee, and that can include money the club's own policy kept on an earlier change, which is not owed back. Before refunding anything, take what a policy kept off that ${input.uncountedKeptAbove}: what is left, up to ${input.uncountedExcess}, is the most this email can be about. To find what a policy kept, look in the booking's history for any earlier change that lowered the price, and compare that drop, less any change fee, with what was given back for it: the difference may be money the policy kept. The history does not show what was given back, so look at the member's account credit, or at the credit notes in Xero. Leave out the change this credit note was for: it only lowered the invoice, so that drop is not money a policy kept.`
         : "It covers only this change: money an earlier change left above the booking is not in it.",
       "An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.",
     );
@@ -67,7 +67,7 @@ export function ibSettlementFigureParagraph(input: {
     }
     if (input.uncountedWithEarlierAlerts) {
       parts.push(
-        `An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than ${input.uncountedWithEarlierAlerts}. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that ${input.uncountedWithEarlierAlerts}: what is left is the most this alert can still be about, and never more than ${input.uncountedExcess}.`,
+        `An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than ${input.uncountedWithEarlierAlerts}. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that ${input.uncountedWithEarlierAlerts}${input.uncountedKeptAbove ? " as well as what a policy kept" : ""}: what is left is the most this alert can still be about, and never more than ${input.uncountedExcess}.`,
       );
     }
     parts.push(

@@ -16,8 +16,9 @@
  * WHAT IT CANNOT TELL APART. A void the price covered at the time reported
  * nothing, and an edit since can have kept money above a lower price under the
  * club's policy: the cancel sees both as money above the price and a note that
- * stopped counting. So its ask is marked as the cancel's (`askedByCancel`), and
- * the email says the amount can include such money, which is not owed back.
+ * stopped counting. So its ask, and no other, carries all the cancel keeps above
+ * the price (`keptAboveCents`): the email gives that total to take such money
+ * off, because it is not owed back and the ask itself may hold none of it.
  *
  * THE ASKS ALREADY ON THE BOOKING. One not yet emailed is cut to what the cancel
  * keeps above the price, and closed at nothing: the rest was under the price, so
@@ -99,7 +100,7 @@ function planAsks(asks: StandingAsk[], stopped: Map<string, number>, keptAboveCe
   const toEmailCents = keptAboveCents - leftCents + excessCents;
   const withEarlierAlertsCents = emailedCents > 0 && emailedCents + toEmailCents > keptAboveCents ? keptAboveCents : null;
   const ask: UncountedNote | null =
-    excessCents > 0 ? { creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null, stoppedCents, excessCents, withEarlierAlertsCents, askedByCancel: true } : null;
+    excessCents > 0 ? { creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null, stoppedCents, excessCents, withEarlierAlertsCents, keptAboveCents } : null;
   return { unsent: unsent.map((each) => ({ ...each, withEarlierAlertsCents })), ask };
 }
 

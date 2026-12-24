@@ -257,11 +257,11 @@ export interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshot
    * The note that stopped counting, when one was named; the cents it stopped
    * counting for; how many of them it left above the booking; and, where an
    * alert already emailed may be about some of the same money, the most the two
-   * can be about together (a cancel's ask only). `askedByCancel` marks an ask
-   * the paid cancel wrote, whose cents can include money a policy kept on an
-   * earlier edit; one a live void wrote has none.
+   * can be about together (a cancel's ask only). `keptAboveCents` is on an ask
+   * the paid cancel wrote and on no other: all it kept above the price, which
+   * can include money a policy kept on an earlier edit.
    */
-  uncountedNote: { creditNoteId: string | null; stoppedCents: number; excessCents: number; withEarlierAlertsCents: number | null; askedByCancel?: true };
+  uncountedNote: { creditNoteId: string | null; stoppedCents: number; excessCents: number; withEarlierAlertsCents: number | null; keptAboveCents?: number };
 }
 
 export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;

@@ -121,7 +121,7 @@ it.each([["invoice"], [null]])("MUTATION (#5561): the sweep is what sends an unc
   await cron();
   expect(mocks.send).toHaveBeenCalledTimes(1);
   expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
-    keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: null, uncountedAskedByCancel: false,
+    keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: null, uncountedKeptAboveCents: null,
     xeroInvoiceUrl: invoiceId ? expect.stringContaining(invoiceId) : null,
   });
   expect(snapshot.alertSentAt).toBe("2026-07-01T00:00:00.000Z");
@@ -167,17 +167,17 @@ it("MUTATION (#5561): the total an earlier alert may share reaches the email", a
   expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({ uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: 12000 });
 });
 
-it("MUTATION (#5561): an ask the cancel wrote says so in the email, and a settle's own marker never does", async () => {
+it("MUTATION (#5561): all the cancel kept above the price reaches the email of an ask it wrote, and a settle's own marker has none", async () => {
   const live = uncountedNoteSnapshot("invoice");
   const settles = snapshot;
-  snapshot = { ...live, uncountedNote: { ...live.uncountedNote!, askedByCancel: true } } as IbSettlementFigureCheckEventSnapshot;
+  snapshot = { ...live, uncountedNote: { ...live.uncountedNote!, keptAboveCents: 15000 } } as IbSettlementFigureCheckEventSnapshot;
   await cron();
-  expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({ uncountedExcessCents: 10000, uncountedAskedByCancel: true });
+  expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({ uncountedExcessCents: 10000, uncountedKeptAboveCents: 15000 });
   snapshot = settles;
   // Past the cooldown the first send took on the marker's id.
   vi.setSystemTime(new Date("2026-07-01T00:11:00Z"));
   await cron();
-  expect(mocks.send.mock.lastCall?.[0]).toMatchObject({ uncountedExcessCents: null, uncountedAskedByCancel: false });
+  expect(mocks.send.mock.lastCall?.[0]).toMatchObject({ uncountedExcessCents: null, uncountedKeptAboveCents: null });
 });
 
 it("MUTATION (#5561): a settle's own marker is never rechecked, nor its recorded amount rewritten", async () => {

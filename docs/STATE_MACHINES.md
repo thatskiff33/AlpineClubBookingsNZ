@@ -2345,7 +2345,7 @@ paid cancel, in its transaction
   -> marker still unsent -> cut to what the cancel keeps above the price and its note still leaves on
      this booking's own invoice, or closed at nothing (terminal)
   -> money kept above the price for note cents no marker reported (voided before #5561,
-     or while the price covered it) -> marker, marked as the cancel's (alertSentAt null)
+     or while the price covered it) -> marker with all the cancel keeps above the price (alertSentAt null)
 marker over 10 minutes old, unsent -> inbound cron rechecks it under the Payment row
   -> money still above the booking and still left by the note (no such limit for a note split
      over another invoice) -> alert at that figure -> alertSentAt set (terminal)

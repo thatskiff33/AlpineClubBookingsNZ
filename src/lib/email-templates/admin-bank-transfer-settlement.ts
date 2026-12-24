@@ -39,8 +39,8 @@ export function adminBankTransferSettlementFigureTemplate(data: {
   uncountedExcessCents: number | null;
   /** #5561: the most this and an alert already emailed can be about together, where they may share money. */
   uncountedWithEarlierAlertsCents: number | null;
-  /** #5561: whether the paid cancel wrote the ask, so its money can include what a policy kept on an earlier edit. */
-  uncountedAskedByCancel: boolean;
+  /** #5561: all the paid cancel kept above the price, on an ask it wrote: that can include what a policy kept on an earlier edit. */
+  uncountedKeptAboveCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
   bookingUrl: string;
@@ -63,7 +63,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
           hasSupplementaryInvoice: data.hasSupplementaryInvoice,
           uncountedExcess: data.uncountedExcessCents ? formatCents(data.uncountedExcessCents, format) : null,
           uncountedWithEarlierAlerts: data.uncountedWithEarlierAlertsCents ? formatCents(data.uncountedWithEarlierAlertsCents, format) : null,
-          uncountedAskedByCancel: data.uncountedAskedByCancel,
+          uncountedKeptAbove: data.uncountedKeptAboveCents ? formatCents(data.uncountedKeptAboveCents, format) : null,
         }),
       )
     }

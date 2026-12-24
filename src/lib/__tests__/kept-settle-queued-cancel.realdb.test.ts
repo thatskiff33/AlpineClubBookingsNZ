@@ -512,6 +512,26 @@ async function sweptAlerts() {
   }
 }
 
+/** An edit under a 50% policy as it leaves the rows: the price cut by $100 to `priceCents`, $50 of it given back on the payment and its bank-transfer record. */
+async function cutKeepingHalf(priceCents: number): Promise<void> {
+  const refunded = { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" as const };
+  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: priceCents, totalPriceCents: priceCents } });
+  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: refunded });
+  await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: refunded });
+}
+
+/** The one email the sweep sends for the cancel's ask, rendered: the money it asks about, and all the cancel kept to take a policy's money off. */
+async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAbove: string }): Promise<void> {
+  const alerts = await sweptAlerts();
+  expect(alerts).toHaveLength(1);
+  const { adminBankTransferSettlementFigureTemplate } = await import("@/lib/email-templates/admin-bank-transfer-settlement");
+  const html = adminBankTransferSettlementFigureTemplate({ ...alerts[0]!, bookingUrl: "https://club.test/booking", reviewUrl: "https://club.test/payments" }, CLUB_FORMAT_TEST);
+  expect(html).toContain(`that leaves ${excess} of the amount recorded above what the booking accounts for`);
+  expect(html).toContain(`In all, ${keptAbove} was kept above the booking's price`);
+  expect(html).toContain(`take what a policy kept off that ${keptAbove}: what is left, up to ${excess}, is the most this email can be about`);
+  expect(html).not.toContain("It covers only this change");
+}
+
 /** Wait until `done` holds, polled on the real clock. */
 async function until(done: () => boolean): Promise<void> {
   const startedAt = process.hrtime.bigint();
@@ -1106,26 +1126,31 @@ async function paymentFigures() {
     // As a release before this alert left it: the total lowered and no marker.
     await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
     await expectCancelCredits(20_000);
-    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { invoiceId: INVOICE_ID, recordedCents: 30_000, owedCents: 0, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: cents, excessCents: cents, withEarlierAlertsCents: null, askedByCancel: true } } }]);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { invoiceId: INVOICE_ID, recordedCents: 30_000, owedCents: 0, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: cents, excessCents: cents, withEarlierAlertsCents: null, keptAboveCents: cents } } }]);
     expect(await sweptExcesses()).toEqual([cents]);
   }, 60_000);
 
-  it("MUTATION (#5561) EXCESS AT THE CANCEL, KEPT BY A POLICY: a correction voided at a price that covers it asks nothing, a later cut to $200 gives back half of its $100, and the cancel asks about the $50 kept, its email saying a policy may have kept it", async () => {
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, KEPT BY A POLICY: a correction voided at a price that covers it asks nothing, a later cut to $200 gives back half of its $100, and the cancel asks about the $50 kept, all of it the policy's", async () => {
     await keptWithCorrection(30_000);
     await voidNote(CORRECTION, 10_000);
     expect(await excessMarkers()).toEqual([]);
-    // The edit as it leaves the rows: the price cut by $100, $50 of it given back on the payment and its bank-transfer record.
-    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: 20_000, totalPriceCents: 20_000 } });
-    await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" } });
-    await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" } });
+    await cutKeepingHalf(20_000);
     await expectCancelCredits(20_000);
-    expect(await excessMarkers()).toMatchObject([{ amountCents: 5_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 5_000, askedByCancel: true } } }]);
-    const alerts = await sweptAlerts();
-    expect(alerts).toMatchObject([{ uncountedExcessCents: 5_000, uncountedAskedByCancel: true }]);
-    const { ibSettlementFigureParagraph } = await import("@/lib/ib-settlement-figure-note");
-    const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$50.00", uncountedAskedByCancel: alerts[0]!.uncountedAskedByCancel });
-    expect(text).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back");
-    expect(text).not.toContain("is not in it");
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 5_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 5_000, keptAboveCents: 5_000 } } }]);
+    // $50 less the $50 a policy kept leaves nothing owed.
+    await expectCancelEmail({ excess: "$50.00", keptAbove: "$50.00" });
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, BESIDE A POLICY'S MONEY: a correction that took the price to $200 and was voided unreported, then a cut to $100 that gives back half, and the cancel asks about the note's $100 of the $150 it keeps", async () => {
+    await keptWithCorrection(20_000);
+    await voidNote(CORRECTION, 10_000);
+    // As a release before this alert left it: the total lowered and no marker.
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
+    await cutKeepingHalf(10_000);
+    await expectCancelCredits(10_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 10_000, keptAboveCents: 15_000 } } }]);
+    // $150 less the $50 a policy kept leaves $100: all the email asks about may be owed.
+    await expectCancelEmail({ excess: "$100.00", keptAbove: "$150.00" });
   }, 60_000);
 
   it("MUTATION (#5561) EXCESS ALERT, PUT BACK WITH A POLICY'S MONEY LEFT: with the note back on the invoice before the send, the $100 an edit's policy kept is not emailed in its place", async () => {

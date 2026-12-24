@@ -450,7 +450,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       owedCents: null,
       uncountedExcessCents: null,
       uncountedWithEarlierAlertsCents: null,
-      uncountedAskedByCancel: false,
+      uncountedKeptAboveCents: null,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -496,11 +496,12 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(excessRendered).toContain("It covers only this change");
     mocks.sendUnmuteableAdminAlert.mockClear();
     await sendAdminBankTransferSettlementFigureAlert(
-      { ...alert, keptReason: null, cashCents: null, owedCents: 0, uncountedExcessCents: 5000, uncountedAskedByCancel: true },
+      { ...alert, keptReason: null, cashCents: null, owedCents: 0, uncountedExcessCents: 10000, uncountedKeptAboveCents: 15000 },
       CLUB_FORMAT_TEST,
     );
     const cancelRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
-    expect(cancelRendered).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back");
+    expect(cancelRendered).toContain("In all, $150.00 was kept above the booking's price and any change fee");
+    expect(cancelRendered).toContain("what is left, up to $100.00, is the most this email can be about");
     expect(cancelRendered).not.toContain("It covers only this change");
   });
 
