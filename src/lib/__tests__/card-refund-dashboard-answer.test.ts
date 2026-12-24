@@ -203,34 +203,42 @@ describe("an answered refund does not contest another", () => {
 
 // #5535: the row an Undo raises after the old one closed is newer than the refund it undid.
 describe("a debt an Undo owes again", () => {
-  const later = (undoneRefundId?: string) =>
-    debt({ operationId: "op-again", raisedAtMs: RAISED + 86_400_000, slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: CHARGE, ...(undoneRefundId ? { undoneRefundId } : {}) }] });
+  const later = (owedSinceMs?: number) =>
+    debt({ operationId: "op-again", raisedAtMs: RAISED + 86_400_000, slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: CHARGE, ...(owedSinceMs === undefined ? {} : { owedSinceMs }) }] });
 
-  it("MUTATION: can be answered with the refund that was undone, and with no other older one", () => {
-    expect(debtCouldBePaidBy(later("re_dash"), refund())).toBe(true);
-    expect(debtCouldBePaidBy(later("re_other"), refund())).toBe(false);
+  it("MUTATION: can be answered with a refund made since it was first raised, though its row is newer, and with none made before", () => {
+    for (const made of [refund(), refund({ id: "re_other" })]) {
+      expect(debtCouldBePaidBy(later(RAISED), made)).toBe(true);
+      expect(dashboardRefundCandidates(made, [later(RAISED)], CHARGE)).toEqual([{ operationId: "op-again", sliceIndex: 0 }]);
+    }
     expect(debtCouldBePaidBy(later(), refund())).toBe(false);
-    expect(dashboardRefundCandidates(refund(), [later("re_dash")], CHARGE)).toEqual([{ operationId: "op-again", sliceIndex: 0 }]);
-    expect(dashboardRefundCandidates(refund(), [later("re_other"), later()], CHARGE)).toEqual([]);
+    const afterRefund = (SECOND + 60) * 1000;
+    expect(debtCouldBePaidBy(later(afterRefund), refund())).toBe(false);
+    expect(dashboardRefundCandidates(refund(), [later(afterRefund), later()], CHARGE)).toEqual([]);
+  });
+
+  it("MUTATION: another refund of that amount is asked about while the undone one's question is open, never matched by itself", () => {
+    const question = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }] as unknown as LiveDashboardAnswer[];
+    expect(decide([refund(), refund({ id: "re_other" })], [later(RAISED)], question).get("re_other")).toEqual({ kind: "ask" });
   });
 
   it("MUTATION: what a part close left of that debt is not the refund's, so its question is not asked there", () => {
-    const rest = debt({ ...later("re_dash"), slices: [{ index: 0, amountCents: 1_500, paymentTransactionId: CHARGE, undoneRefundId: "re_dash" }] });
+    const rest = debt({ ...later(RAISED), slices: [{ index: 0, amountCents: 1_500, paymentTransactionId: CHARGE, owedSinceMs: RAISED }] });
     expect(debtCouldBePaidBy(rest, refund())).toBe(false);
   });
 
   it("MUTATION: only the slice the Undo owes again is a candidate on a newer debt", () => {
     const two = debt({ raisedAtMs: RAISED + 86_400_000, slices: [
       { index: 0, amountCents: 4_000, paymentTransactionId: CHARGE },
-      { index: 1, amountCents: 4_000, paymentTransactionId: CHARGE, undoneRefundId: "re_dash" },
+      { index: 1, amountCents: 4_000, paymentTransactionId: CHARGE, owedSinceMs: RAISED },
     ] });
     expect(dashboardRefundCandidates(refund(), [two], CHARGE)).toEqual([{ operationId: "op-1", sliceIndex: 1 }]);
   });
 
   it("MUTATION: its open question stays a question, so the app never matches it by itself again, and holds the debt", () => {
     const question = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }] as unknown as LiveDashboardAnswer[];
-    const decisions = decide([refund()], [later("re_dash")], question);
+    const decisions = decide([refund()], [later(RAISED)], question);
     expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
-    expect(dashboardRefundsHolding([refund()], [later("re_dash")], decisions).get("op-again")).toEqual(["re_dash"]);
+    expect(dashboardRefundsHolding([refund()], [later(RAISED)], decisions).get("op-again")).toEqual(["re_dash"]);
   });
 });

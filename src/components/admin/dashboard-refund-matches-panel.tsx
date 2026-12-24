@@ -25,6 +25,7 @@ import {
   DASHBOARD_REFUND_BEING_SENT,
   DASHBOARD_REFUND_MATCH_DAYS,
   DASHBOARD_REFUND_MATCHES_TITLE,
+  DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE,
 } from "@/lib/dashboard-refund-match-note";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
@@ -68,9 +69,10 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
     const ok = await action.post(`/api/admin/payments/card-refunds/${target.operationId}/dashboard-answer`, {
       stripeRefundId: target.stripeRefundId,
       answer: "undo",
+      answerId: target.answerId,
     });
     if (!ok) return;
-    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.`;
+    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.${target.holdsLess ? " Refunds owed shows only what this payment still holds." : ""}`;
     toast.success(done);
     setListNotice(done);
     setTargetId(null);
@@ -84,7 +86,8 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
         <p className="text-sm text-muted-foreground">
           The app decided by itself that these refunds, made in the Stripe dashboard, paid back a card refund a member
           was owed. If one is wrong, undo it: the member is then owed the money again. Undo never sends money. Showing
-          the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first.
+          the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first. Once a match leaves this list, it can&apos;t be
+          undone if its card refund has closed.
         </p>
         <p
           ref={listNoticeRef}
@@ -99,7 +102,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
         ) : null}
         <ul className="space-y-2" aria-label={DASHBOARD_REFUND_MATCHES_TITLE}>
           {rows.map((row) => {
-            const blocked = row.undoRefusal !== null ? `Can't be undone: ${row.undoRefusal}` : row.sending ? DASHBOARD_REFUND_BEING_SENT : null;
+            const blocked = row.undoRefusal !== null ? `Can't be undone: ${row.undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}` : row.sending ? DASHBOARD_REFUND_BEING_SENT : null;
             return (
               <li
                 key={row.answerId}
@@ -161,7 +164,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
             <p className="text-sm text-muted-foreground">
               {target?.closed === false
                 ? "Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it."
-                : `It will be listed under ${DEAD_CARD_REFUNDS_TITLE}, for you to settle there.`}{" "}
+                : `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund. Otherwise pay the member back yourself, then close it there with Paid another way.`}{" "}
               {target?.holdsLess
                 ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. If the member is still out of pocket, that is a payment to make and record outside this list. "
                 : null}
@@ -170,6 +173,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
             <p className="text-sm text-muted-foreground">
               You can&apos;t put the match back on this list. If you undo the wrong one, open Record the Stripe refund on
               its row under {DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it.
+              {target?.closed === false ? " Its row is listed there only once the app has stopped retrying this card refund." : null}
             </p>
             <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />
             <DialogFooter className="flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">

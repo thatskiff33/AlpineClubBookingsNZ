@@ -14,14 +14,16 @@ None
   On a closed card refund it now also clears the closed row's mark, raises the debt on a row of its own and moves the
   journal, all in that one transaction. On an open one it writes what it wrote before. The journal context is read before the transaction
   (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
-  its email as owed in that same transaction. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds an
+  its email as owed in that same transaction and reads each listed refund's stored status under that row, so an old
+  listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds an
   undone match's debt, and what a part close leaves of it, on other charges where its own is spent: a read under the locks its callers already hold. The
   failed-later writer takes the Payment row as before and reads the payment's answers
   under it. No lock site is added or moved, so the inventory (`INV-LOCK-003`) and `advisory-lock-guard.test.ts` are
   unchanged.
 - Immutable pre-lock key source and mutable under-lock re-read: The Undo is handed the refund's Stripe id and the card refund's id, and both are immutable. The live answer is read after `lock(1)`; the card refund, its payment, every recovery row and every answer are read again after the Payment row lock.
   Whether the match can be undone (`closedMatchUndo`) is decided only from those locked reads. The list and the email
-  read without a lock and only advise: the Undo decides again.
+  read without a lock and only advise: the Undo decides again. An Undo names the answer its screen showed; any other live
+  answer about that refund is refused.
 - Status-guarded claim and proof that a lost claim runs no side effect: The closed row's plan is written by compare-and-set on its status, attempts and plan (`writeAnsweredPlan`), the answer is closed by `updateMany` guarded on `undoneAt: null`, and the new row's key is unique to the undone answer. Any lost claim throws, so the whole transaction rolls back.
   Nothing is sent by an Undo. The new row is born with its attempts spent, so the runner never claims it. The match's
   email is stored as owed in the match's transaction and sent only after it commits: by the refund webhook once its Xero
@@ -30,7 +32,7 @@ None
   an Undo and the runner, and an Undo and a refund failing later, each in both orders; and matching the refund to the new
   row beside "Paid another way" on that row, in both orders. A member merge is run first and the Undo after it, in
   sequence.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
   #5793 built the answers and their locks, and #6027 made the journal follow them; this change keeps both orders and
   adds the closed case. #6039 changed how a stored alert is withdrawn, which the new email reuses (`ALERT_WITHDRAWN`).
   #5949, #5953, #5975, #5982 and #5986 hold back card cash still owed, and #5939, #5978 and #5981 read the owed figure:
@@ -45,4 +47,6 @@ None
   started, nobody was eligible, or the runner made it and the sweep was to send it. Each still shows in the list. An
   older worker that closes a debt an Undo raised would leave that close unmatched in the journal, so the deploy note asks
   officers not to use Undo until only the new release runs, and not to close such a debt after a rollback. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
-- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None. After an Undo of a closed card refund commits, the
+  charge's Stripe refunds are read once with no transaction open, then handed to the automatic match's own transaction.
+  That read failing is logged and leaves the Undo standing.

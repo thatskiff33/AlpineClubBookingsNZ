@@ -225,7 +225,7 @@ vi.mock("@/lib/prisma", () => {
       manualRefundTask: { findMany: mocks.listRecords, findUnique: (...args: unknown[]) => mocks.findApprovalTask(...args) },
       paymentTransaction: { findFirst: (...args: unknown[]) => mocks.findCapture(...args), findMany: async () => [] },
       // #5535: an undone match's row reads the row it came off through its answer; none is on file here.
-      cardRefundDashboardAnswer: { findUnique: async () => null },
+      cardRefundDashboardAnswer: { findMany: async () => [] },
     },
   };
 });

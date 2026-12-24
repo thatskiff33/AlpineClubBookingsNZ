@@ -72,6 +72,7 @@ import { createAuditLog } from "@/lib/audit";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
+import { undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import logger from "@/lib/logger";
@@ -247,9 +248,10 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * records (`madeBy`), the row whose slice it fills (`filledBy`) and (#4210
  * review, F1) every row whose runner metadata it carries (`senderIds`) - two
  * edits of one reason send the same, and neither may fill a slice for a refund
- * made before it was raised, so `madeBy` alone can name none of them.
+ * made before it was raised, so `madeBy` alone can name none of them. #5535: where the paying row owed an undone
+ * match's debt again, the rows that debt came off (`undoneFrom`), which may hold the close.
  */
-type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; answered: boolean };
+type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; answered: boolean; undoneFrom: string[] };
 
 /**
  * The open row that counted this refund as made, or "owed" when one already
@@ -296,8 +298,11 @@ async function findOwner(
     // INV-PAY-176: a dashboard refund an undone answer said paid a debt now
     // closed was made for that debt, whatever its metadata says.
     const answeredBy = rows.find((each) => answeredDebtIds.includes(each.id) && !isOpenCardRefundOperationStatus(each.status));
-    if (answeredBy) return { madeBy: answeredBy.id, filledBy: answeredBy.id, senderIds, answered: true };
-    return { madeBy: madeByRow(senderIds, filled), filledBy: filled?.operation.id ?? null, senderIds, answered: false };
+    if (answeredBy) {
+      return { madeBy: answeredBy.id, filledBy: answeredBy.id, senderIds, answered: true, undoneFrom: await undoneMatchRowIds(tx, rows, answeredBy.id) };
+    }
+    const filledBy = filled?.operation.id ?? null;
+    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, answered: false, undoneFrom: filledBy ? await undoneMatchRowIds(tx, rows, filledBy) : [] };
   }
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null };
 }
@@ -435,8 +440,8 @@ export async function keepFailedLaterCardRefundOwed(
   }
   // #4210 (`INV-PAY-142`): a refund a "Paid another way" close may already have paid back is held first -
   // a close on any row that may have made it (review F1: every sender, not only the one `madeBy` names,
-  // which is always one of these two).
-  const outcome: FailedLaterCardRefundDebt["outcome"] = (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds]))
+  // which is always one of these two; #5535: nor only the row an Undo moved the debt to).
+  const outcome: FailedLaterCardRefundDebt["outcome"] = (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds, ...owner.undoneFrom]))
     ? "raised-after-paid-another-way"
     : refund.metadata?.reason === CARD_REFUND_FAILED_LATER_REASON
       ? "raised-dead"

@@ -121,7 +121,11 @@ const owed = async (debt: Debt) =>
   deadRow.deadCardRefundStillOwed(await db.payment.findUniqueOrThrow({ where: { id: debt.paymentId }, select: deadRow.DEAD_CARD_REFUND_PAYMENT_SELECT }), debt.operationId).owedCents;
 const officerAnswers = async (debt: Debt, paysNone = false) =>
   officer.answerDashboardRefund({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId, expectedOwedCents: await owed(debt), paysNone });
-const undo = (debt: Debt) => officer.undoDashboardRefundAnswer({ operationId: debt.operationId, stripeRefundId: debt.refundId, actingMemberId: names.officerId });
+/** The officer's Undo of the answer their screen shows: the live one, unless a case holds an older screen. */
+const undo = async (debt: Debt, shown?: string) => {
+  const live = await db.cardRefundDashboardAnswer.findFirst({ where: { stripeRefundId: debt.refundId, answered: true, undoneAt: null }, select: { id: true } });
+  return officer.undoDashboardRefundAnswer({ operationId: debt.operationId, stripeRefundId: debt.refundId, answerId: shown ?? live?.id ?? "none", actingMemberId: names.officerId });
+};
 
 const census = async (debt: Debt) => (await db.$transaction((tx) => readBookingRefundCensus(tx, debt.paymentId))).map((finding) => finding.kind);
 /** The refund's answers, first to last: a later one's key extends the first's, and the frozen clock ties `recordedAt`. */
@@ -547,7 +551,7 @@ const unanswered = async (debt: Debt) => {
       expect(await row(debt.operationId)).toMatchObject({ status: "SUCCEEDED", allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, owedAgain: true }] });
       const owing = await again(debt);
       expect(await row(owing.operationId)).toMatchObject({ status: "PENDING", attempts: 5, nextRetryAt: null, amountCents: OWED, idempotencyKey: `card_refund_still_owed_answer-${match!.id}`,
-        allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, undoneRefundId: debt.refundId }] });
+        allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, undoneRefundId: debt.refundId, owedSince: RAISED_AT.toISOString() }] });
       expect(await owed(owing)).toBe(OWED);
       expect(await db.auditLog.count({ where: { targetId: debt.id, action: "booking-payment.card-refund.dashboard-answer-undo", entityId: match!.id } })).toBe(1);
 
@@ -632,10 +636,14 @@ const unanswered = async (debt: Debt) => {
 
     it("a mistaken Undo is put right by matching the refund to the new row, which can be undone again, before and after that row closes", async () => {
       const { debt } = await closedMatch();
+      const matched = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: debt.refundId, undoneAt: null } });
       await undo(debt);
       const owing = await again(debt);
       await officerAnswers(owing);
       expect(await appOwes(debt)).toBe(0);
+      await answered(debt);
+      // A screen opened before all that still shows the automatic match: it cannot undo the officer's own record.
+      await expect(undo(owing, matched.id)).rejects.toMatchObject({ status: 409 });
       await answered(debt);
 
       await undo(owing); // the new row is open, so it owes the debt itself again
@@ -682,6 +690,76 @@ const unanswered = async (debt: Debt) => {
       expect(queued).toMatchObject([{ queueType: "REFUND_CREDIT_NOTE", requestPayload: { refundMethod: "internet-banking", refundAmountCents: OWED } }]);
       expect(await db.xeroSyncOperation.findUniqueOrThrow({ where: { id: cardNote! } })).toMatchObject({ status: "SUCCEEDED" });
       expect(await appOwes(debt)).toBe(0);
+    });
+
+    it("asks about a dashboard refund made after the close, on the new row; recording it there means the member is not owed twice", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const other = { ...debt, refundId: `re_${debt.id}_real` };
+      const later = { ...listed(other), created: refundCreatedSeconds + 60 };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [later] });
+      await store.settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt), later] });
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: other.refundId } })).toBe(0); // nothing was open for it to pay
+      stripeRaceHooks.listRefunds = async () => [listed(debt), later];
+      // The Undo comes after both refunds: Stripe's times here follow the database's clock, which is ahead of the frozen one.
+      const frozenNow = new Date();
+      try {
+        vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
+        await undo(debt);
+      } finally {
+        vi.setSystemTime(frozenNow);
+      }
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { paymentId: debt.paymentId, undoneAt: null }, orderBy: { stripeRefundId: "asc" } }))
+        .toMatchObject([{ stripeRefundId: debt.refundId, answered: false }, { stripeRefundId: other.refundId, answered: false }]);
+      expect(await appOwes(debt)).toBe(OWED); // asked, never matched by itself
+      const owing = await again(debt);
+      await officerAnswers({ ...owing, refundId: other.refundId });
+      expect(await appOwes(debt)).toBe(0);
+      expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+      expect(await owedAgain(debt)).toHaveLength(1);
+    });
+
+    it("stands when Stripe can't be read afterwards", async () => {
+      const { debt } = await closedMatch();
+      stripeRaceHooks.listRefunds = async () => { throw new Error("Stripe is unreachable"); };
+      await undo(debt);
+      expect(await appOwes(debt)).toBe(OWED);
+      expect(await owedAgain(debt)).toHaveLength(1);
+    });
+
+    it("is refused, changing nothing, when the app's own refund, its reply lost, turned up before the row closed", async () => {
+      const debt = await owedCardRefund({ status: "FAILED", attempts: 1, paidCents: 40_000 });
+      await send(debt);
+      await record(debt);
+      await settle(debt);
+      await recordLate(debt);
+      await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000), nextRetryAt: null } });
+      const posted = await events(debt);
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own already paid this card refund as well, so it isn't owed again.` });
+      expect([await appOwes(debt), await events(debt), (await owedAgain(debt)).length]).toEqual([0, posted, 0]);
+    });
+
+    it("a listing read before Stripe failed the refund matches nothing once the failure is recorded", async () => {
+      const debt = await owedCardRefund({ status: "FAILED", attempts: 5, paidCents: 20_000 });
+      await record(debt, "failed");
+      await settle(debt); // the older listing still says it was made
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: debt.refundId } })).toBe(0);
+      expect(await appOwes(debt)).toBe(OWED);
+    });
+
+    it("a refund recorded on the new row, failing after the old row's other half was paid another way, waits for a person", async () => {
+      // One card refund of $80.00 and $50.00: the app matched the $80.00, an officer paid the $50.00 by bank and that closed the row.
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const paid = { paymentTransactionId: debt.row.id, amountCents: 5_000 };
+      await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { amountCents: OWED + 5_000, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, madeRefundId: debt.refundId }, paid] } });
+      await db.manualRefundTask.create({ data: { bookingId: debt.id, paymentId: debt.paymentId, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", amountCents: 5_000, raisedAmountCents: 5_000,
+        occurrenceKey: `card-refund-paid-another-way:${debt.operationId}:no-xero-note`, reason: "Synthetic close" } });
+      await undo(debt);
+      const owing = await again(debt);
+      await officerAnswers(owing);
+      await db.paymentRecoveryOperation.update({ where: { id: owing.operationId }, data: { status: "SUCCEEDED", succeededAt: RAISED_AT, nextRetryAt: null } });
+      await statusSync.recordRefusedCardRefund(listed(debt, "failed") as never);
+      const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${debt.refundId}` } });
+      expect(raised).toMatchObject({ status: "PENDING", attempts: 5, amountCents: OWED });
     });
 
     it("does not count the undone refund as paying an equal debt beside it", async () => {

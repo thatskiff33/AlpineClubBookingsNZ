@@ -91,8 +91,9 @@ Never a new dashboard refund. A charge-backed row offers:
   debts. Recording it never closes the row: once nothing is left owed, close it
   with **Nothing left owed**. Neither choice sends money or puts the row back in
   the queue. Use **Try the card again** when the member is still owed. **Undo**
-  on this row takes your record back while the row is still on this list. Once
-  the row is closed, your own record can't be undone.
+  takes back any record shown on the row, until the card refund is closed. After
+  that, a record an officer made can't be undone. A match the app made by itself
+  may still be ([below](#undo-a-refund-the-app-matched-by-itself)).
 
 When the app can tell which card refund a Stripe dashboard refund paid, it
 records that itself, emails the finance officers and lists the match under
@@ -391,7 +392,8 @@ yourself sends no email.
 newest first (#5535). You need **Finance view** to see it, and **Finance edit**
 to undo a match. Each row shows the booking, who it belongs to, the amount, the
 Stripe refund with the date it was made, when the app matched it, and whether
-the card refund it paid is still open or has closed.
+the card refund it paid is still open or has closed. Once a match has left the
+list, it can't be undone if its card refund has closed.
 
 If a match is right, there is nothing to do. If the Stripe refund was for
 something else:
@@ -406,8 +408,13 @@ and still counts in **Refunds owed**:
 
 - **If the card refund had closed**, it stays closed. The money is owed on a row
   of its own under **Card refunds Stripe gave up on**, which says which match was
-  undone. Pay the member back and close it with **Paid another way**. The app
-  never tries the card for it.
+  undone. The app never tries the card for it. First check the payment in Stripe
+  for another refund that really paid the debt. If there is one, choose **Record
+  the Stripe refund** on the row and name it, then close the row with **Nothing
+  left owed**. If there is none, pay the member back yourself and close the row
+  with **Paid another way**. The app looks at Stripe once after the undo and asks
+  about any other refund that fits. If it could not reach Stripe, that button may
+  be missing even though there is such a refund.
 - **If the card refund was still open**, it goes on owing the money, and the app
   sends nothing for it until someone says which Stripe refund paid it, with
   **Record the Stripe refund**. That button appears once the refund's retries
@@ -426,12 +433,17 @@ Some rows say why they can't be undone instead of offering the button:
 
 - **Everything this payment took has already gone back to the member**, or what
   it still holds does not cover the amount, and the card refund has closed. The
-  app cannot owe the member money the payment no longer holds. If the member is still out of pocket, that is a
-  payment to make and record outside this list.
+  app cannot owe the member money the payment no longer holds.
+- **Another Stripe refund already paid this card refund as well.** The row names
+  it. It was made before the card refund closed, for the same amount on the same
+  card payment, so undoing the match would leave nothing owed.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.
 - **This card refund is being sent.** Wait until that finishes, then refresh.
+
+Where a match can't be undone and the member is still out of pocket, pay them
+another way and record it outside this list.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,
 or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under
@@ -473,8 +485,9 @@ could pay the member more than they are owed:
 - the card charge of a refund that replaces a superseded payment holds
   nothing more to refund, or another refund has already returned part of it;
 - the app raised the refund for a person to settle, not to send again: a
-  refund Stripe failed later that is not asked for again, or the rest of a
-  part close that is still owed;
+  refund Stripe failed later that is not asked for again, the rest of a part
+  close that is still owed, or a debt owed again because an officer undid its
+  match with a Stripe refund;
 - a refund Stripe failed later is on the same payment, whether it is still
   owed or has since been sent again. The two may be the same money, so **Paid
   another way** is not offered either, and the row says why (#4492). The same

@@ -10,7 +10,7 @@ import { refundSliceWithoutMark } from "@/lib/card-refund-dashboard-answer-relea
 import { deadCardRefundRowKind, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
-import { isOpenCardRefundOperationStatus, isOwedCardRefundOperation, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
@@ -21,9 +21,49 @@ export const CLOSED_MATCH_NOTHING_LEFT =
 export const CLOSED_MATCH_TOO_LITTLE_LEFT =
   "What this payment still holds does not cover this amount beside what it already owes, so the app cannot owe it to the member again.";
 
+export function closedMatchPaidByAnother(stripeRefundId: string): string {
+  return `Stripe refund ${stripeRefundId} already paid this card refund as well, so it isn't owed again.`;
+}
+
 /** What a payment owes back, by the figures' own reading of its rows. */
 function owes(payment: DeadCardRefundPayment): number {
   return refundsOwedOfCashParts(getNetCollectedCashParts(payment));
+}
+
+/** The payment with these rows, and the open question an Undo leaves in place of the match. */
+function onceUndone(
+  payment: DeadCardRefundPayment,
+  stripeRefundId: string,
+  recoveryOperations: DeadCardRefundPayment["recoveryOperations"],
+): DeadCardRefundPayment {
+  return {
+    ...payment,
+    recoveryOperations,
+    dashboardRefundAnswers: [
+      ...payment.dashboardRefundAnswers.filter((answer) => answer.stripeRefundId !== stripeRefundId),
+      { stripeRefundId, answered: false, source: "undo", paymentRecoveryOperationId: null },
+    ],
+  };
+}
+
+/** The payment's rows with one row's plan replaced. */
+function withPlan(payment: DeadCardRefundPayment, operationId: string, plan: readonly RefundAllocationSlice[]): DeadCardRefundPayment["recoveryOperations"] {
+  return payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan: plan as unknown as typeof row.allocationPlan } : row));
+}
+
+/**
+ * The refund that also paid the slice, or null: one Stripe made before the row closed, such as the app's own request
+ * whose reply was lost. It is found as the owed figure finds it: with the match's mark off, the attribution gives the
+ * slice that refund (`operationWindowTakes` leaves out one made after the close). One the app has a question on is not
+ * it: an officer has yet to say what that one paid, and the row raised here is where they say it.
+ */
+function alsoPaidBy(payment: DeadCardRefundPayment, stripeRefundId: string, operationId: string, sliceIndex: number, unmarked: readonly RefundAllocationSlice[]): string | null {
+  const asked = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
+  let paidBy: string | null = null;
+  attributeRecordedRefunds(onceUndone(payment, stripeRefundId, withPlan(payment, operationId, unmarked)), (refund, operation, index) => {
+    if (operation.id === operationId && index === sliceIndex && !asked.has(refund.stripeRefundId)) paidBy = refund.stripeRefundId;
+  });
+  return paidBy;
 }
 
 /**
@@ -36,14 +76,7 @@ function shortfallOnceUndone(
   amountCents: number,
   recoveryOperations: DeadCardRefundPayment["recoveryOperations"],
 ): string | null {
-  const undone: DeadCardRefundPayment = {
-    ...payment,
-    recoveryOperations,
-    dashboardRefundAnswers: [
-      ...payment.dashboardRefundAnswers.filter((answer) => answer.stripeRefundId !== stripeRefundId),
-      { stripeRefundId, answered: false, source: "undo", paymentRecoveryOperationId: null },
-    ],
-  };
+  const undone = onceUndone(payment, stripeRefundId, recoveryOperations);
   if (owes(undone) - owes(payment) === amountCents) return null;
   return getRemainingRefundableCents(payment) === 0 ? CLOSED_MATCH_NOTHING_LEFT : CLOSED_MATCH_TOO_LITTLE_LEFT;
 }
@@ -65,6 +98,7 @@ export type ClosedMatchUndo =
  * `payment` is read with `DEAD_CARD_REFUND_PAYMENT_SELECT`. Allowed only where what the payment owes back rises by
  * exactly the slice, by the figures' own reading of the rows as they will stand: a payment that has given everything
  * back, or whose other debts already take what it holds, would owe the member less than the journal says, so it refuses.
+ * So does a debt another refund of ours paid as well (`alsoPaidBy`), which the journal gives that refund.
  */
 export function closedMatchUndo(
   payment: DeadCardRefundPayment,
@@ -75,15 +109,20 @@ export function closedMatchUndo(
   const plan = operation && deadCardRefundRowKind(operation) === "charge-backed" ? parseRefundAllocationPlan(operation.allocationPlan) : null;
   const slice = plan?.find((each) => each.madeRefundId === match.stripeRefundId);
   if (!operation || !plan || !slice) return { refusal: CLOSED_MATCH_NOT_UNDOABLE };
-  const closedPlan = plan.map((each) => (each === slice ? { ...refundSliceWithoutMark(each, match.stripeRefundId), owedAgain: true as const } : each));
+  const unmarked = plan.map((each) => refundSliceWithoutMark(each, match.stripeRefundId));
+  const sliceIndex = plan.indexOf(slice);
+  const paidBy = alsoPaidBy(payment, match.stripeRefundId, operation.id, sliceIndex, unmarked);
+  if (paidBy !== null) return { refusal: closedMatchPaidByAnother(paidBy) };
+  const closedPlan = unmarked.map((each, index) => (index === sliceIndex ? { ...each, owedAgain: true as const } : each));
   const owedSlice: RefundAllocationSlice = {
     paymentTransactionId: slice.paymentTransactionId,
     amountCents: slice.amountCents,
     undoneRefundId: match.stripeRefundId,
+    owedSince: slice.owedSince ?? operation.createdAt.toISOString(),
   };
   const idempotencyKey = buildCardRefundOwedAfterUndoRecoveryKey(match.answerId);
   const refusal = shortfallOnceUndone(payment, match.stripeRefundId, slice.amountCents, [
-    ...payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, allocationPlan: closedPlan as unknown as typeof row.allocationPlan } : row)),
+    ...withPlan(payment, operation.id, closedPlan),
     {
       ...operation,
       id: idempotencyKey,
@@ -129,7 +168,7 @@ export function dashboardMatchUndoStanding(
     payment,
     match.stripeRefundId,
     slice.amountCents,
-    payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, allocationPlan: unmarked as unknown as typeof row.allocationPlan } : row)),
+    withPlan(payment, operation.id, unmarked),
   );
   return { refusal: null, holdsLess: shortfall !== null };
 }

@@ -656,7 +656,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > It gives the booking, the member, the amount and the Stripe refund, and leads
 > to **Stuck States**, where the match
 > [can be undone](stuck-states.md#undo-a-refund-the-app-matched-by-itself). If
-> it can't be, the email says why. It goes once per match to officers who
+> it can't be, the email says why, and what to do for a member who is still out
+> of pocket. It goes once per match to officers who
 > receive **Payment failures** alerts, and never for a match an officer records.
 > A match the app makes while it retries a card refund is emailed within about 15
 > minutes. Its wording is editable like the others. If it cannot be sent at once, it is

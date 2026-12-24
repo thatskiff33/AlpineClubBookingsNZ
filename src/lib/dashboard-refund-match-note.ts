@@ -12,6 +12,9 @@ export const DASHBOARD_REFUND_MATCHES_TITLE = "Refunds matched automatically";
 /** Why a match waits while the runner holds its card refund: the list says it, and the Undo refuses with it. */
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 
+/** What to do about a match that can't be undone: the list and the email both follow the reason with it. */
+export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "If the member is still out of pocket, pay them another way and record it outside this list.";
+
 /**
  * The email's "if this is wrong" paragraph. It offers Undo only where the app would allow it, and never another refund
  * in Stripe: an Undo leaves the debt for a person to settle in the app, and sends nothing.
@@ -20,6 +23,6 @@ export function dashboardRefundCorrectionNote(undoRefusal: string | null): strin
   const correction =
     undoRefusal === null
       ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The member is then owed the money again, and nothing is sent by itself.`
-      : `If this refund was for something else, the match can't be undone. ${undoRefusal}`;
+      : `If this refund was for something else, the match can't be undone. ${undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`;
   return `${correction} Do not make another refund in Stripe.`;
 }

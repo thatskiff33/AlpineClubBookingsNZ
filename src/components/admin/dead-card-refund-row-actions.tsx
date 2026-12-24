@@ -29,6 +29,8 @@ export interface LaterStripeRefundPanelRow {
 
 /** A Stripe refund made outside the app, as the Stuck States row offers it (INV-PAY-176). */
 export interface DashboardRefundPanelChoice {
+  /** The stored question or answer; an Undo names the one shown here. */
+  answerId: string;
   stripeRefundId: string;
   amountCents: number;
   state: "ask" | "answered" | "pays-none";
@@ -260,6 +262,7 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
       expectedOwedCents: row.owedCents,
       stripeRefundId: choice.stripeRefundId,
       answer,
+      ...(answer === "undo" ? { answerId: choice.answerId } : {}),
     });
     if (!ok) return;
     const done = answer === "undo"
@@ -285,8 +288,8 @@ export function DashboardRefundAnswerDialog({ row, onClose, onDone, focusNotice 
           <DialogTitle>Which Stripe refund paid this debt?</DialogTitle>
           <DialogDescription>
             A refund made in the Stripe dashboard is not matched by time or amount when more than one debt could be it.
-            Recording it here does not send money. You can undo your own record here until this card refund is closed.
-            After that it can&apos;t be undone. A match the app made by itself may still be, under{" "}
+            Recording it here does not send money. Any record shown here can be undone until this card refund is closed.
+            After that, a record an officer made can&apos;t be undone. A match the app made by itself may still be, under{" "}
             {DASHBOARD_REFUND_MATCHES_TITLE}.
           </DialogDescription>
         </DialogHeader>

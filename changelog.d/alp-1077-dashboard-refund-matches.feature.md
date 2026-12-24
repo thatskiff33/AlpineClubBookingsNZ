@@ -4,12 +4,14 @@
   get one email for each such match, naming the booking, the member, the amount and the Stripe refund. A match an
   officer records themselves sends none.
 
-  **Stuck States** has a new list, **Refunds matched automatically**, with the matches of the last 90 days. Each has an
+  **Stuck States** has a new list, **Refunds matched automatically**, with the matches of the last 90 days. Most have an
   **Undo match** button, for officers with Finance edit, that keeps working after the card refund has closed. The money
   is owed again, once. If the card refund had closed, it is listed under **Card refunds Stripe gave up on** for you to
   settle there. If it was still open, it goes on being owed, and the app sends nothing for it until someone records which
   Stripe refund paid it. Undoing never sends money. Where the card refund has closed and the payment has nothing left to
-  owe it from, the row says why it can't be undone.
+  owe it from, or another refund paid it as well, the row says why it can't be undone. An undone match can't be put back
+  on the list, but an officer can still record that the refund paid the debt after all. Once a match is more than 90 days
+  old, it can't be undone if its card refund has closed.
 
   Once a match has been undone, or a dashboard refund is recorded as paying none of the debts, **Refunds owed** and
   **Net Collected** no longer count that refund as paying the debt it happens to fit. Those figures can change for a

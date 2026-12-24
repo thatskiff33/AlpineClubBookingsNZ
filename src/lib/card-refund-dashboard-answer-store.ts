@@ -51,6 +51,8 @@ export type ListedDashboardRefund = {
 };
 
 export type DashboardRefundChoice = {
+  /** The stored question or answer, so an Undo names the very record the officer saw. */
+  answerId: string;
   stripeRefundId: string;
   amountCents: number;
   /** Open, recorded as this row's debt, or recorded as paying none of them. */
@@ -130,7 +132,7 @@ export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "alloca
       amountCents: slice.amountCents,
       paymentTransactionId: slice.paymentTransactionId,
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
-      ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+      ...(slice.owedSince ? { owedSinceMs: Date.parse(slice.owedSince) } : {}),
     })),
   };
 }
@@ -233,15 +235,29 @@ async function auditAnswer(
   );
 }
 
+function isDashboardAnswerClient(client: object): client is DashboardAnswerClient {
+  return dashboardAnswerDelegate(client) !== null && "paymentRecoveryOperation" in client && "paymentTransaction" in client;
+}
+
+/**
+ * The listed refunds the app has already recorded as failed or canceled. A listing is read from Stripe before the Payment
+ * row is taken, so an older one can still show such a refund as made; matching it would tell the officers it paid a debt
+ * that is owed again. Read under the caller's Payment row, which the failure's own writer holds.
+ */
+async function storedRefusedRefundIds(tx: DashboardAnswerClient, refunds: readonly ListedDashboardRefund[]): Promise<string[]> {
+  if (refunds.length === 0) return [];
+  const stored = await tx.paymentRefund.findMany({
+    where: { stripeRefundId: { in: refunds.map((refund) => refund.id) } },
+    select: { stripeRefundId: true, status: true },
+  });
+  return stored.filter((refund) => isRefusedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId);
+}
+
 /**
  * Apply one charge's listing. The caller holds the Payment row. Refused
  * refunds lose any answer first, so a debt closed on a refund Stripe then
  * canceled is open again.
  */
-function isDashboardAnswerClient(client: object): client is DashboardAnswerClient {
-  return dashboardAnswerDelegate(client) !== null && "paymentRecoveryOperation" in client && "paymentTransaction" in client;
-}
-
 export async function applyDashboardRefundAnswers(
   tx: object,
   input: {
@@ -254,11 +270,12 @@ export async function applyDashboardRefundAnswers(
 ): Promise<DashboardSettleResult> {
   const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), matchedAnswerIds: [] };
   if (!isDashboardAnswerClient(tx)) return empty;
-  const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
+  const readAsRefused = new Set([...(input.readAsRefused ?? []), ...(await storedRefusedRefundIds(tx, input.refunds))]);
+  const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || readAsRefused.has(refund.id)).map((refund) => refund.id);
   await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
   const operations = await loadOpen(tx, input.paymentId);
   const existing = await loadAnswers(tx, input.paymentId);
-  const views = refundViews(input.refunds, new Set(input.readAsRefused ?? []));
+  const views = refundViews(input.refunds, readAsRefused);
   const debts = operations.map(debtView);
   const decisions = decideDashboardRefunds({
     chargeId: input.paymentTransactionId,
@@ -511,14 +528,15 @@ export async function dashboardRefundChoicesByOperation(
     // could have paid.
     for (const answer of live.filter((stored) => stored.paymentId === row.paymentId)) {
       const namesThis = answer.paymentRecoveryOperationId === row.operationId;
+      const shown = { answerId: answer.id, stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents };
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { id: answer.stripeRefundId, createdSeconds, amountCents: answer.amountCents });
+      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { createdSeconds, amountCents: answer.amountCents });
       if (!answer.answered) {
-        if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
-      } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });
-      else if (!answer.paymentRecoveryOperationId) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "pays-none" });
+        if (inTime) choices.push({ ...shown, state: "ask" });
+      } else if (namesThis) choices.push({ ...shown, state: "answered" });
+      else if (!answer.paymentRecoveryOperationId) choices.push({ ...shown, state: "pays-none" });
     }
     if (choices.length > 0) result.set(row.operationId, choices);
   }

@@ -6416,14 +6416,16 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        gives up the mark and is marked owedAgain, under the same
                        locks and compare-and-set on the plan. Refused (409)
                        where the payment would not then owe exactly that slice
-                       more: everything it took has gone back, or other debts
-                       take what it still holds; INV-PAY-176)
+                       more: everything it took has gone back, other debts
+                       take what it still holds, or another refund paid the
+                       slice too; INV-PAY-176)
 (none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
                        card_refund_still_owed_answer-<answer>, born dead
                        (PENDING, attempts spent), so nothing sends it; an
                        officer closes it with Paid another way, or, while it is
-                       still for the whole amount, records the refund as
-                       paying it after all; INV-PAY-176)
+                       still for the whole amount, records as paying it this
+                       refund after all, or another made since the debt was
+                       first raised (owedSince); INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
                        writer re-plans that slice on its next key. A debt

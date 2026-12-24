@@ -21,6 +21,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund-matches-panel";
 import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import { servedAdminPathname } from "@/lib/admin-hubs";
+import { DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
 import { CLOSED_MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 
@@ -78,6 +79,11 @@ describe("the refunds matched automatically", () => {
     expect(second).toHaveTextContent("Stripe refund re_two. Matched 20 Jun 2026");
   });
 
+  it("MUTATION: says that a match can't be undone once it has left the list and its card refund has closed", () => {
+    render(<DashboardRefundMatchesPanel rows={[match()]} />);
+    expect(screen.getByText(/last 90 days, newest first\. Once a match leaves this list, it can't be undone if its card refund has closed\./)).toBeInTheDocument();
+  });
+
   it("renders nothing when there has never been a match to show", () => {
     render(<DashboardRefundMatchesPanel rows={[]} />);
     expect(screen.queryByText("Refunds matched automatically")).not.toBeInTheDocument();
@@ -86,7 +92,7 @@ describe("the refunds matched automatically", () => {
   it("MUTATION: says why instead of offering an Undo the app would refuse", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: CLOSED_MATCH_NOTHING_LEFT })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
-    expect(screen.getByText(`Can't be undone: ${CLOSED_MATCH_NOTHING_LEFT}`)).toBeInTheDocument();
+    expect(screen.getByText(`Can't be undone: ${CLOSED_MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`)).toBeInTheDocument();
     cleanup();
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, sending: true })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
@@ -105,7 +111,7 @@ describe("the refunds matched automatically", () => {
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toHaveTextContent("They are then owed $80.00 again.");
-    expect(screen.getByRole("dialog")).toHaveTextContent("It will be listed under Card refunds Stripe gave up on, for you to settle there.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The debt will be listed under Card refunds Stripe gave up on. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund. Otherwise pay the member back yourself, then close it there with Paid another way.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Undoing sends nothing to the member or the card.");
     expect(screen.getByRole("dialog")).toHaveTextContent("You can't put the match back on this list. If you undo the wrong one, open Record the Stripe refund on its row under Card refunds Stripe gave up on, before any of it is paid back, and record that this refund paid it.");
 
@@ -116,7 +122,7 @@ describe("the refunds matched automatically", () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
     expect(mocks.fetch).toHaveBeenCalledWith(
       "/api/admin/payments/card-refunds/op-1/dashboard-answer",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ stripeRefundId: "re_dash", answer: "undo", confirmed: true }) }),
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ stripeRefundId: "re_dash", answer: "undo", answerId: "ans-1", confirmed: true }) }),
     );
     expect(mocks.refresh).toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -128,13 +134,17 @@ describe("the refunds matched automatically", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Its row is listed there only once the app has stopped retrying this card refund.");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("no longer holds that much");
   });
 
-  it("MUTATION: where the payment no longer holds the whole amount, says Refunds owed will show less", () => {
+  it("MUTATION: where the payment no longer holds the whole amount, says Refunds owed will show less, before and after", async () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, holdsLess: true })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(screen.getByRole("dialog")).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds.");
+    respond(200, { success: true });
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/owed \$80\.00 again on booking ABCDEF12\. Refunds owed shows only what this payment still holds\.$/)));
   });
 
   it("keeping the match sends nothing", () => {

@@ -38,7 +38,7 @@ const post = (body: unknown) =>
     new Request("http://localhost/api/admin/payments/card-refunds/op-1/dashboard-answer", { method: "POST", body: JSON.stringify(body) }) as unknown as NextRequest,
     { params: Promise.resolve({ id: "op-1" }) },
   );
-const undo = { stripeRefundId: "re_dash", answer: "undo", confirmed: true };
+const undo = { stripeRefundId: "re_dash", answer: "undo", answerId: "ans-1", confirmed: true };
 const answer = { stripeRefundId: "re_dash", answer: "this-debt", expectedOwedCents: 8_000, confirmed: true };
 
 beforeEach(() => {
@@ -63,7 +63,7 @@ describe("the dashboard answer route", () => {
   it("MUTATION: an Undo needs no owed figure (#5535), and takes the one the row's own dialog sends", async () => {
     for (const body of [undo, { ...undo, expectedOwedCents: 0 }]) {
       expect((await post(body)).status).toBe(200);
-      expect(mocks.undoDashboardRefundAnswer).toHaveBeenLastCalledWith({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "treasurer-1" });
+      expect(mocks.undoDashboardRefundAnswer).toHaveBeenLastCalledWith({ operationId: "op-1", stripeRefundId: "re_dash", answerId: "ans-1", actingMemberId: "treasurer-1" });
     }
     expect(revalidatePath).toHaveBeenCalledWith("/admin/system/stuck-states");
     expect(mocks.answerDashboardRefund).not.toHaveBeenCalled();
@@ -81,6 +81,7 @@ describe("the dashboard answer route", () => {
   it.each([
     ["no confirmation", { ...undo, confirmed: undefined }],
     ["no refund", { ...undo, stripeRefundId: "" }],
+    ["no record of which answer its screen showed", { ...undo, answerId: undefined }],
     ["an answer it does not know", { ...undo, answer: "resend" }],
     ["a field it does not know", { ...undo, amountCents: 100 }],
   ])("refuses an Undo with %s", async (_label, body) => {

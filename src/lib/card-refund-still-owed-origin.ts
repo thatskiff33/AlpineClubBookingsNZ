@@ -25,19 +25,42 @@ export const CARD_REFUND_STILL_OWED_ORIGIN_SELECT = {
 } as const;
 export type CardRefundStillOwedOrigin = Prisma.PaymentRecoveryOperationGetPayload<{ select: typeof CARD_REFUND_STILL_OWED_ORIGIN_SELECT }>;
 
-type OriginStore = Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
+type OriginStore = CardRefundCarriedFromStore & Pick<Prisma.TransactionClient, "paymentRecoveryOperation">;
 
 /** A chain longer than this is not one officers made by hand: refused, never walked forever. */
 const MAX_LINKS = 20;
 
-/** The row one link carries forward: the one its close closed, or the one its undone answer had paid. */
-async function carriedOperationId(store: OriginStore, source: CardRefundStillOwedSource): Promise<string | null> {
-  if (source.kind === "undone-answer") {
-    const answer = await store.cardRefundDashboardAnswer.findUnique({ where: { id: source.answerId }, select: { paymentRecoveryOperationId: true } });
-    return answer?.paymentRecoveryOperationId ?? null;
-  }
-  const record = await store.manualRefundTask.findUnique({ where: { id: source.recordId }, select: { kind: true, occurrenceKey: true } });
-  return record ? paymentRecoveryOperationIdOfPaidAnotherWay(record) : null;
+/** What reads the links: a part close's record, and an undone answer. */
+export type CardRefundCarriedFromStore = Pick<Prisma.TransactionClient, "manualRefundTask" | "cardRefundDashboardAnswer">;
+
+/**
+ * THE ONE READING OF A LINK (`INV-SSOT`): for each still-owed row's key, the id of the row its debt came off - the one its
+ * close closed, or the one its undone answer had paid. A key that names no such row, or whose record is gone, is left out.
+ * One query for the answers and one for the closes, however many keys, and neither when none need it.
+ */
+export async function readCardRefundCarriedFrom(store: CardRefundCarriedFromStore, idempotencyKeys: readonly string[]): Promise<Map<string, string>> {
+  const sources = idempotencyKeys.flatMap((key) => {
+    const source = cardRefundStillOwedSource(key);
+    return source ? [{ key, source }] : [];
+  });
+  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" ? [source.answerId] : []));
+  const recordIds = sources.flatMap(({ source }) => (source.kind === "part-close" ? [source.recordId] : []));
+  const answers = answerIds.length
+    ? await store.cardRefundDashboardAnswer.findMany({ where: { id: { in: answerIds } }, select: { id: true, paymentRecoveryOperationId: true } })
+    : [];
+  const records = recordIds.length
+    ? await store.manualRefundTask.findMany({ where: { id: { in: recordIds } }, select: { id: true, kind: true, occurrenceKey: true } })
+    : [];
+  const fromByLink = new Map([
+    ...answers.map((answer) => [answer.id, answer.paymentRecoveryOperationId] as const),
+    ...records.map((record) => [record.id, paymentRecoveryOperationIdOfPaidAnotherWay(record)] as const),
+  ]);
+  return new Map(
+    sources.flatMap(({ key, source }) => {
+      const from = fromByLink.get(source.kind === "undone-answer" ? source.answerId : source.recordId);
+      return from ? [[key, from] as const] : [];
+    }),
+  );
 }
 
 export async function cardRefundStillOwedOrigin(store: OriginStore, idempotencyKey: string): Promise<CardRefundStillOwedOrigin | null> {
@@ -49,15 +72,33 @@ export async function cardRefundStillOwedChain(
   store: OriginStore,
   idempotencyKey: string,
 ): Promise<{ origin: CardRefundStillOwedOrigin; by: CardRefundStillOwedSource["kind"] } | null> {
-  let source = cardRefundStillOwedSource(idempotencyKey);
+  let key = idempotencyKey;
+  let source = cardRefundStillOwedSource(key);
   for (let links = 0; source !== null && links < MAX_LINKS; links += 1) {
-    const operationId = await carriedOperationId(store, source);
+    const operationId = (await readCardRefundCarriedFrom(store, [key])).get(key);
     if (!operationId) return null;
     const closed = await store.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: CARD_REFUND_STILL_OWED_ORIGIN_SELECT });
     if (!closed) return null;
     const by = source.kind;
-    source = cardRefundStillOwedSource(closed.idempotencyKey);
+    key = closed.idempotencyKey;
+    source = cardRefundStillOwedSource(key);
     if (source === null) return { origin: closed, by };
   }
   return null;
+}
+
+/**
+ * The rows an undone match's debt came off, nearest first, among a payment's rows already read. It stops at a part
+ * close: what that close left owed is a debt no bank transfer paid.
+ */
+export async function undoneMatchRowIds(store: CardRefundCarriedFromStore, rows: ReadonlyArray<{ id: string; idempotencyKey: string }>, rowId: string): Promise<string[]> {
+  const ids: string[] = [];
+  let row = rows.find((each) => each.id === rowId);
+  while (row && cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer" && ids.length < MAX_LINKS) {
+    const from: string | undefined = (await readCardRefundCarriedFrom(store, [row.idempotencyKey])).get(row.idempotencyKey);
+    if (!from) break;
+    ids.push(from);
+    row = rows.find((each) => each.id === from);
+  }
+  return ids;
 }

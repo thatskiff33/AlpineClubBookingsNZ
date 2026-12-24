@@ -16,6 +16,8 @@ export interface RefundAllocationSlice {
   owedAgain?: true;
   /** #5535: on that row of its own, the dashboard refund whose match was undone; an officer may say it paid this debt after all. */
   undoneRefundId?: string;
+  /** #5535: on that row, when its debt was first raised (ISO): a dashboard refund made since then may have paid it, though the row is newer. */
+  owedSince?: string;
 }
 
 /**
@@ -31,7 +33,7 @@ export function parseRefundAllocationPlan(
   const slices: RefundAllocationSlice[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId } =
+    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId, owedSince } =
       entry as Record<string, unknown>;
     if (
       typeof paymentTransactionId !== "string" ||
@@ -45,7 +47,8 @@ export function parseRefundAllocationPlan(
         (!Array.isArray(failedRefundIds) || !failedRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
       (madeByOperationId !== undefined && madeByOperationId !== null && (typeof madeByOperationId !== "string" || !madeByOperationId)) ||
       (owedAgain !== undefined && owedAgain !== true) ||
-      (undoneRefundId !== undefined && (typeof undoneRefundId !== "string" || !undoneRefundId))
+      (undoneRefundId !== undefined && (typeof undoneRefundId !== "string" || !undoneRefundId)) ||
+      (owedSince !== undefined && (typeof owedSince !== "string" || Number.isNaN(Date.parse(owedSince))))
     ) {
       return null;
     }
@@ -58,6 +61,7 @@ export function parseRefundAllocationPlan(
       ...(madeByOperationId === undefined ? {} : { madeByOperationId: madeByOperationId as string | null }),
       ...(owedAgain === undefined ? {} : { owedAgain: true as const }),
       ...(undoneRefundId === undefined ? {} : { undoneRefundId: undoneRefundId as string }),
+      ...(owedSince === undefined ? {} : { owedSince: owedSince as string }),
     });
   }
   return slices;

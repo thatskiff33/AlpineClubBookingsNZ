@@ -11,3 +11,5 @@ If you go back to the old version after an officer has used **Undo match** on a 
 ## How to check it worked
 
 Confirm only the new version is serving requests and running background jobs before telling officers they can use **Undo match** again.
+
+Then look at **Refunds matched automatically** on the same page. A match made while the old version was still running may have sent no email, so read through any made during the switch and tell a finance officer about them.

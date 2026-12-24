@@ -9291,7 +9291,9 @@ row under a unique key made from the undone answer
 (`INV-LOCK-003`). Its counterparts:
 
 - **Two officers:** the second waits on `lock(1)`, finds no live answer, and gets
-  a 409. The unique key is the backstop.
+  a 409. The unique key is the backstop. An undo names the answer its screen
+  showed, so a later answer about the same refund is refused, never undone from
+  an old screen.
 - **The runner** holds no Payment row while it sends. A row it has claimed
   (`PROCESSING`) refuses the undo. A runner that closes the row between the
   undo's read and its write makes the compare-and-set lose, so the officer gets a
@@ -9300,7 +9302,9 @@ row under a unique key made from the undone answer
 - **The automatic match and a failed-later write** queue on the Payment row.
   Stripe failing the refund first undoes the answer itself, so the undo finds
   nothing; the undo first leaves a refund that marks no debt, so its failure
-  raises none. One debt either way.
+  raises none. One debt either way. The match reads its listing before it holds
+  the Payment row, so it also reads the refund's stored status under that row: a
+  listing older than the failure matches nothing.
 - **Paid another way, Nothing left owed and Try the card again** queue on
   `lock(1)`, so each reads the debt before the undo or after it.
 - **A member merge** takes neither lock. It moves the answer's
@@ -9310,6 +9314,12 @@ row under a unique key made from the undone answer
 In `card-refund-dashboard-answer-journal.realdb.test.ts` the two officers, the
 runner, a refund failing later, and a re-match of the new row beside Paid another
 way are overlapped; the merge is run first and the undo after it.
+
+After an undo of a closed row commits, and with no lock held, the undo reads the
+charge's refunds from Stripe once and gives them to the automatic writer above,
+in that writer's own transaction (`askWhichOtherRefundPaid`). A dashboard refund
+made after the old row closed is then asked about on the new row. A failed read
+is logged and changes nothing.
 
 The automatic writer stores the officers' alert as owed
 (`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by

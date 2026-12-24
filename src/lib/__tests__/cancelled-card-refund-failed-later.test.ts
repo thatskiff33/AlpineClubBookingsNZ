@@ -16,13 +16,16 @@ import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants"
  * loses the failed part twice.
  */
 const db = vi.hoisted(() => ({ findMany: vi.fn(), findClose: vi.fn(), payments: vi.fn(), findOp: vi.fn(), findRecord: vi.fn(), findAnswer: vi.fn() }));
+/** One link per id asked for, each from the double that answers for one. */
+const linked = vi.hoisted(() => (one: (args: { where: { id: string } }) => Promise<object>) => async ({ where }: { where: { id: { in: string[] } } }) =>
+  Promise.all(where.id.in.map(async (id) => ({ id, ...(await one({ where: { id } })) }))));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    // #4516: `findUnique`s follow a still-owed rest back to the row it was first owed on.
+    // #4516: `findUnique` follows a still-owed rest back to the row it was first owed on; #5535: its links are read in batches.
     paymentRecoveryOperation: { findMany: db.findMany, findUnique: db.findOp },
-    manualRefundTask: { findFirst: db.findClose, findUnique: db.findRecord },
+    manualRefundTask: { findFirst: db.findClose, findMany: linked(db.findRecord) },
     payment: { findMany: db.payments },
-    cardRefundDashboardAnswer: { findUnique: db.findAnswer },
+    cardRefundDashboardAnswer: { findMany: linked(db.findAnswer) },
   },
 }));
 

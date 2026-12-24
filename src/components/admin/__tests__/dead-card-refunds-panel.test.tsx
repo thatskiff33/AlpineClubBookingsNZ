@@ -967,7 +967,7 @@ describe("#4492: Paid another way is withheld when it would pay the member twice
 });
 
 describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
-  const choice = { stripeRefundId: "re_dash", amountCents: 15_000, state: "ask" as const };
+  const choice = { answerId: "ans-1", stripeRefundId: "re_dash", amountCents: 15_000, state: "ask" as const };
   const recordButton = () => screen.getByRole("button", { name: "Record which Stripe refund paid the card refund on booking BK-0001" });
 
   it("is not offered when the row has nothing to record", () => {
@@ -993,7 +993,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     );
   });
 
-  it("offers Undo once the refund is recorded, and does not offer it again as a question", () => {
+  it("offers Undo once the refund is recorded, and does not offer it again as a question", async () => {
     render(
       <DeadCardRefundsPanel
         rows={[row({ dashboardRefunds: [{ ...choice, state: "answered" }] })]}
@@ -1005,7 +1005,15 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     expect(within(dialog).getByRole("button", { name: "Undo" })).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "This refund paid this debt" })).not.toBeInTheDocument();
     // #5535: this dialog's Undo ends with the close; an automatic match's does not.
-    expect(dialog).toHaveTextContent("You can undo your own record here until this card refund is closed. After that it can't be undone. A match the app made by itself may still be, under Refunds matched automatically.");
+    expect(dialog).toHaveTextContent("Any record shown here can be undone until this card refund is closed. After that, a record an officer made can't be undone. A match the app made by itself may still be, under Refunds matched automatically.");
+    // It names the record on the screen, so a later one is never undone from here.
+    respond(200, { success: true });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    expect(mocks.fetch).toHaveBeenCalledWith(
+      "/api/admin/payments/card-refunds/op-1/dashboard-answer",
+      expect.objectContaining({ body: JSON.stringify({ expectedOwedCents: 15_000, stripeRefundId: "re_dash", answer: "undo", answerId: "ans-1", confirmed: true }) }),
+    );
   });
 
   it("MUTATION: a row an undone match raised says so, instead of when a refund started (#5535)", () => {
@@ -1019,5 +1027,9 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     expect(again).toHaveTextContent("Owed again on 20 Jun 2026: the match with Stripe refund re_dash was undone. Nothing has been sent.");
     expect(again).not.toHaveTextContent("Refund started");
     expect(other).toHaveTextContent("Refund started 20 Jun 2026");
+    expect(screen.getByText(/A row that says Owed again is here because an officer undid its match with a Stripe refund, so the member needs to be paid\./)).toBeInTheDocument();
+    cleanup();
+    render(<DeadCardRefundsPanel rows={[row({ undoneRefundId: "re_dash", owedCents: 0 })]} bankNoteWording={BANK_NOTE_WORDING} />);
+    expect(screen.getByRole("list", { name: "Card refunds Stripe gave up on" })).toHaveTextContent("Raised on 20 Jun 2026, when the match with Stripe refund re_dash was undone. Nothing is owed on it now.");
   });
 });

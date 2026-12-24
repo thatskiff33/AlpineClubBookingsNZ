@@ -216,7 +216,8 @@ function CardRefundRowButtons({
 /** When the row's debt began, and #5535: the undone match that raised it, where one did. */
 function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
   if (!row.undoneRefundId) return `Refund started ${on}`;
-  return `Owed again on ${on}: the match with Stripe refund ${row.undoneRefundId} was undone. Nothing has been sent.`;
+  const undone = `the match with Stripe refund ${row.undoneRefundId} was undone`;
+  return row.owedCents === 0 ? `Raised on ${on}, when ${undone}. Nothing is owed on it now.` : `Owed again on ${on}: ${undone}. Nothing has been sent.`;
 }
 
 export function DeadCardRefundsPanel({
@@ -417,7 +418,8 @@ export function DeadCardRefundsPanel({
         <p className="text-sm text-muted-foreground">
           The app will not ask Stripe for these card refunds again on its own: Stripe stopped retrying them, or
           accepted one and later reported it failed - a retry that failed again, or a refund made before the app
-          could notice such failures, which the member may already have been paid back by hand. Each still
+          could notice such failures, which the member may already have been paid back by hand. A row that says Owed
+          again is here because an officer undid its match with a Stripe refund, so the member needs to be paid. Each still
           counts in Refunds owed and comes off Net Collected until it is settled here. If you paid the member
           back another way, for example by bank transfer, close it with Paid another way. To have the app ask
           the card again, use Try the card again. Once a later Stripe refund covers one, it says nothing is left

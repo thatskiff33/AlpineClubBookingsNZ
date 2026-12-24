@@ -4,10 +4,11 @@
  * Pure. A refund made outside the app carries no `reason`, so the re-send
  * hold (INV-PAY-145) cannot tell it from a debt by metadata. This rule gives
  * each such refund one answer: the single unmarked slice of the same amount,
- * raised at or before the refund's whole second, and not also the only match
- * for another unanswered refund of that amount. A debt whose slices are on
- * other charges is never a candidate. Anything else is a question an officer answers once. Time and id never
- * choose among several.
+ * raised at or before the refund's whole second (a debt an Undo raised again
+ * counts from when it was first raised, `sliceRaisedByRefund`), and not also
+ * the only match for another unanswered refund of that amount. A debt whose
+ * slices are on other charges is never a candidate. Anything else is a
+ * question an officer answers once. Time and id never choose among several.
  *
  * An answer already recorded is kept. This function never says a refund paid
  * nothing: only an officer does that.
@@ -31,8 +32,8 @@ export type DashboardDebtSlice = {
   /** The charge's transaction id. */
   paymentTransactionId: string;
   markedRefundId?: string;
-  /** #5535: this slice's debt came back when an officer undid this refund's match after its row closed. */
-  undoneRefundId?: string;
+  /** #5535: an Undo raised this slice's debt again on a newer row; this is when the debt was first raised. */
+  owedSinceMs?: number;
 };
 
 export type DashboardDebtView = {
@@ -68,19 +69,25 @@ export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: num
 }
 
 /**
- * #5535: whether a refund could be a debt's at all - the one test every reader below asks. The debt was raised in time
- * (`debtRaisedByRefund`), or it is the row of its own an Undo of THIS refund's match raised after the old row closed:
- * newer than the refund, but the same debt, so an Undo made by mistake can be answered "this debt". Not what a part
- * close left of that debt: it is no longer the refund's amount, so no answer could name it.
+ * #5535: whether a refund was made after the debt was raised, slice by slice. A row an Undo raised after the old row
+ * closed is newer than the debt it owes, so its slice is read from when that debt was first raised, for a refund of
+ * exactly its amount: the refund whose match was undone, or another made since that really paid it.
  */
-export function debtCouldBePaidBy(
-  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "undoneRefundId" | "amountCents">[] },
-  refund: Pick<DashboardRefundView, "id" | "createdSeconds" | "amountCents">,
+function sliceRaisedByRefund(
+  debt: Pick<DashboardDebtView, "raisedAtMs">,
+  slice: Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">,
+  refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
 ): boolean {
-  return (
-    debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) ||
-    debt.slices.some((slice) => slice.undoneRefundId === refund.id && slice.amountCents === refund.amountCents)
-  );
+  if (debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) return true;
+  return slice.owedSinceMs !== undefined && slice.amountCents === refund.amountCents && debtRaisedByRefund(slice.owedSinceMs, refund.createdSeconds);
+}
+
+/** Whether a refund could be a debt's at all: the one test every reader below asks. */
+export function debtCouldBePaidBy(
+  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">[] },
+  refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
+): boolean {
+  return debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => sliceRaisedByRefund(debt, slice, refund));
 }
 
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
@@ -103,7 +110,7 @@ function alreadyAnswered(existing: readonly LiveDashboardAnswer[], candidate: Da
   );
 }
 
-/** Unmarked slices on this charge of the refund's amount, raised in time; on a newer debt, only the slice this refund's Undo owes again. */
+/** Unmarked slices on this charge of the refund's amount, raised in time (`sliceRaisedByRefund`). */
 export function dashboardRefundCandidates(
   refund: DashboardRefundView,
   debts: readonly DashboardDebtView[],
@@ -111,12 +118,11 @@ export function dashboardRefundCandidates(
 ): DashboardRefundCandidate[] {
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
-    const inTime = debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds);
     // A plan with no slice on this charge is not guessed: recording it would
     // clear the hold while its slices are still sent.
     for (const slice of debt.slices) {
       if (slice.paymentTransactionId !== chargeId) continue;
-      if (!inTime && slice.undoneRefundId !== refund.id) continue;
+      if (!sliceRaisedByRefund(debt, slice, refund)) continue;
       if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
     }
   }

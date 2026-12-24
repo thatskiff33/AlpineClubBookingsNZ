@@ -13,8 +13,8 @@ import { requireRecentAuth } from "@/lib/require-recent-auth";
 const answerFields = { confirmed: z.literal(true), stripeRefundId: z.string().min(1) };
 const bodySchema = z.discriminatedUnion("answer", [
   z.object({ ...answerFields, answer: z.enum(["this-debt", "pays-none"]), expectedOwedCents: nonNegativeCentsSchema }).strict(),
-  // An Undo needs no owed figure: the list of automatic matches (#5535) shows none.
-  z.object({ ...answerFields, answer: z.literal("undo"), expectedOwedCents: nonNegativeCentsSchema.optional() }).strict(),
+  // An Undo names the record shown, so a later one is never undone from a stale page; it needs no owed figure: the list of automatic matches (#5535) shows none.
+  z.object({ ...answerFields, answer: z.literal("undo"), answerId: z.string().min(1), expectedOwedCents: nonNegativeCentsSchema.optional() }).strict(),
 ]);
 
 /**
@@ -48,6 +48,7 @@ export async function POST(
       await undoDashboardRefundAnswer({
         operationId: id,
         stripeRefundId: parsed.data.stripeRefundId,
+        answerId: parsed.data.answerId,
         actingMemberId: guard.session.user.id,
       });
     } else {

@@ -44,12 +44,11 @@
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
-import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
+import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
   paidAnotherWayUnpaidCents,
-  paymentRecoveryOperationIdOfPaidAnotherWay,
   refundRequestHandBackOccurrenceKey,
 } from "@/lib/manual-refund-task-settlement-rules";
 import {
@@ -107,36 +106,10 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
 
 type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
 
-/** The row each still-owed row's debt came off, by the still-owed row's id: `cardRefundStillOwedChain`'s links, for a page of payments. */
-async function carriedFromByRow(db: OutcomeStore, operations: ReadonlyArray<{ id: string; idempotencyKey: string }>): Promise<Map<string, string>> {
-  const sources = operations.flatMap(({ id, idempotencyKey }) => {
-    const source = cardRefundStillOwedSource(idempotencyKey);
-    return source ? [{ rowId: id, source }] : [];
-  });
-  const answerIds = sources.flatMap(({ source }) => (source.kind === "undone-answer" ? [source.answerId] : []));
-  const recordIds = sources.flatMap(({ source }) => (source.kind === "part-close" ? [source.recordId] : []));
-  const answers = answerIds.length
-    ? await db.cardRefundDashboardAnswer.findMany({ where: { id: { in: answerIds } }, select: { id: true, paymentRecoveryOperationId: true } })
-    : [];
-  const records = recordIds.length
-    ? await db.manualRefundTask.findMany({ where: { id: { in: recordIds } }, select: { id: true, kind: true, occurrenceKey: true } })
-    : [];
-  const fromByLink = new Map([
-    ...answers.map((answer) => [answer.id, answer.paymentRecoveryOperationId] as const),
-    ...records.map((record) => [record.id, paymentRecoveryOperationIdOfPaidAnotherWay(record)] as const),
-  ]);
-  return new Map(
-    sources.flatMap(({ rowId, source }) => {
-      const from = fromByLink.get(source.kind === "undone-answer" ? source.answerId : source.recordId);
-      return from ? [[rowId, from] as const] : [];
-    }),
-  );
-}
-
 /** A row, and every row its debt was carried to, each of which can be carried on in turn. */
-function withStillOwed<T extends { id: string }>(row: T, operations: readonly T[], carriedFrom: ReadonlyMap<string, string>): T[] {
+function withStillOwed<T extends { id: string; idempotencyKey: string }>(row: T, operations: readonly T[], carriedFrom: ReadonlyMap<string, string>): T[] {
   const rows = [row];
-  for (const each of rows) rows.push(...operations.filter((next) => carriedFrom.get(next.id) === each.id));
+  for (const each of rows) rows.push(...operations.filter((next) => carriedFrom.get(next.idempotencyKey) === each.id));
   return rows;
 }
 
@@ -180,7 +153,7 @@ export async function readApprovedAppealOutcomes(
     }),
   ]);
 
-  const carriedFrom = await carriedFromByRow(db, payments.flatMap((payment) => payment.recoveryOperations));
+  const carriedFrom = await readCardRefundCarriedFrom(db, payments.flatMap((payment) => payment.recoveryOperations.map((row) => row.idempotencyKey)));
 
   // #4120: an appeal's card refund closed as paid another way is SUCCEEDED; its close's task says how much.
   const closedRows = new Map<string, { requestId: string; cardAfterCloseCents: number }>();

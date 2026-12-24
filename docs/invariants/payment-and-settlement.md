@@ -5114,7 +5114,9 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   open row is never refused: it is unmarked, a re-queued one held again. A
   closed row stays closed, its debt on a dead row
   (`card_refund_still_owed_answer-<answer>`); refused unless the payment then
-  owes exactly the slice more.
+  owes exactly the slice more. That row's debt counts as raised when first
+  raised (`owedSince`), so a later refund can be named on it. An Undo names the
+  answer shown.
 - **Told:** an automatic match stores its alert in its transaction
   (INV-INT-042), withdrawn if undone first; nothing waits on it.
 - A later failure undoes the answer: an open debt re-plans, a closed one is

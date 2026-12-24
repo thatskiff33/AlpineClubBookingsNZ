@@ -27,7 +27,7 @@ vi.mock("@/lib/capacity-race-refunded-total-correction", () => ({
 }));
 
 import { CARD_SHORTFALL_CARD_STOPPED_MESSAGE, cardShortfallSettlement } from "@/lib/cancel-card-refund-shortfall-settle";
-import { cardRefundStillOwedChain, cardRefundStillOwedOrigin } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundStillOwedChain, cardRefundStillOwedOrigin, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { cancelCardShortfallOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
@@ -39,13 +39,11 @@ const HAND_BACK = "CANCELLED_BOOKING_HAND_BACK";
 function store(operations: Op[], records: Array<{ id: string; occurrenceKey: string; kind?: string }>, answers: Record<string, string | null> = {}) {
   return {
     cardRefundDashboardAnswer: {
-      findUnique: async ({ where }: { where: { id: string } }) => (where.id in answers ? { paymentRecoveryOperationId: answers[where.id] } : null),
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.flatMap((id) => (id in answers ? [{ id, paymentRecoveryOperationId: answers[id] }] : [])),
     },
     manualRefundTask: {
-      findUnique: async ({ where }: { where: { id?: string } }) => {
-        const record = records.find((r) => r.id === where.id);
-        return record ? { kind: record.kind ?? HAND_BACK, occurrenceKey: record.occurrenceKey } : null;
-      },
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        records.filter((r) => where.id.in.includes(r.id)).map((r) => ({ id: r.id, kind: r.kind ?? HAND_BACK, occurrenceKey: r.occurrenceKey })),
     },
     paymentRecoveryOperation: {
       findUnique: async ({ where }: { where: { id: string } }) => operations.find((o) => o.id === where.id) ?? null,
@@ -100,6 +98,23 @@ describe("the row a still-owed rest was first owed on", () => {
     expect(await chain("card_refund_still_owed_answer-none")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-gone")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-")).toBeNull();
+  });
+});
+
+describe("the rows an undone match's debt came off (#5535 review)", () => {
+  it("MUTATION: follows each undone answer and stops at a part close, whose rest no bank transfer paid", async () => {
+    const operations = [
+      op("op-1", "booking_cancel_refund_recovery_b-1"),
+      op("op-2", "card_refund_still_owed_answer-ans1"),
+      op("op-3", "card_refund_still_owed_answer-ans2"),
+      op("op-4", "card_refund_still_owed_rec1"),
+      op("op-5", "card_refund_still_owed_answer-ans3"),
+    ];
+    const db = store(operations, [closed("rec1", "op-1")], { ans1: "op-1", ans2: "op-2", ans3: "op-4" }) as never;
+    expect(await undoneMatchRowIds(db, operations, "op-3")).toEqual(["op-2", "op-1"]);
+    expect(await undoneMatchRowIds(db, operations, "op-5")).toEqual(["op-4"]);
+    expect(await undoneMatchRowIds(db, operations, "op-4")).toEqual([]);
+    expect(await undoneMatchRowIds(db, operations, "op-1")).toEqual([]);
   });
 });
 

@@ -7,13 +7,14 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchUndo, dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchPaidByAnother, closedMatchUndo, dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
 const REFUNDED = new Date("2026-06-20T01:00:00.000Z");
 const CLOSED = new Date("2026-06-20T02:00:00.000Z");
+const LATER = new Date("2026-06-20T03:00:00.000Z");
 const NOW = new Date("2026-06-30T00:00:00.000Z");
 type Row = DeadCardRefundPayment["recoveryOperations"][number];
 
@@ -41,16 +42,17 @@ describe("undoing a match after its card refund closed", () => {
       refusal: null,
       amountCents: 8_000,
       closedPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, owedAgain: true }],
-      owedSlice: { paymentTransactionId: "txn-1", amountCents: 8_000, undoneRefundId: "re_dash" },
+      owedSlice: { paymentTransactionId: "txn-1", amountCents: 8_000, undoneRefundId: "re_dash", owedSince: RAISED.toISOString() },
       idempotencyKey: "card_refund_still_owed_answer-ans1",
     });
   });
 
-  it("MUTATION: keeps both new fields through the plan parser, which refuses a malformed one", () => {
-    const plan = [{ paymentTransactionId: "txn-1", amountCents: 1, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 1, undoneRefundId: "re_dash" }];
+  it("MUTATION: keeps the new fields through the plan parser, which refuses a malformed one", () => {
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 1, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 1, undoneRefundId: "re_dash", owedSince: "2026-06-20T00:00:00.000Z" }];
     expect(parseRefundAllocationPlan(plan)).toEqual(plan);
     expect(parseRefundAllocationPlan([{ ...plan[0], owedAgain: "yes" }])).toBeNull();
     expect(parseRefundAllocationPlan([{ ...plan[1], undoneRefundId: "" }])).toBeNull();
+    expect(parseRefundAllocationPlan([{ ...plan[1], owedSince: "soon" }])).toBeNull();
   });
 
   it("MUTATION: only the matched slice of several moves", () => {
@@ -61,6 +63,23 @@ describe("undoing a match after its card refund closed", () => {
       refunds: [...payment().refunds, { stripeRefundId: "re_app", paymentTransactionId: "txn-1", amountCents: 3_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }],
     });
     expect(undo(two)).toMatchObject({ amountCents: 8_000, closedPlan: [other, { paymentTransactionId: "txn-1", amountCents: 8_000, owedAgain: true }] });
+  });
+
+  it("MUTATION: a debt undone a second time still counts from when it was first raised", () => {
+    const again = row({ createdAt: CLOSED, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash", owedSince: RAISED.toISOString() }] });
+    expect(undo(payment({ recoveryOperations: [again] }))).toMatchObject({ owedSlice: { owedSince: RAISED.toISOString() } });
+  });
+
+  // The app sent its own refund and lost the reply; a dashboard refund was matched; then ours turned up (#5535 review).
+  it("MUTATION: refuses, naming it, when another refund paid the closed row as well; one there is a question about does not", () => {
+    const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };
+    const both = payment({ refundedAmountCents: 16_000, amountCents: 30_000, refunds: [...payment().refunds, own] as DeadCardRefundPayment["refunds"] });
+    expect(undo(both)).toEqual({ refusal: closedMatchPaidByAnother("re_own") });
+    const asked = [...both.dashboardRefundAnswers, { stripeRefundId: "re_own", answered: false, source: "automatic", paymentRecoveryOperationId: null }] as DeadCardRefundPayment["dashboardRefundAnswers"];
+    expect(undo({ ...both, dashboardRefundAnswers: asked })).toMatchObject({ refusal: null, amountCents: 8_000 });
+    // One made after the row closed paid nothing on it: the Undo goes ahead, and that refund is asked about on the new row.
+    const after = { ...own, createdAt: LATER, stripeCreatedAt: LATER };
+    expect(undo({ ...both, refunds: [...payment().refunds, after] as DeadCardRefundPayment["refunds"] })).toMatchObject({ refusal: null, amountCents: 8_000 });
   });
 
   it("MUTATION: refuses, and says why, when the payment has given everything back", () => {
@@ -76,7 +95,7 @@ describe("undoing a match after its card refund closed", () => {
   });
 
   it("MUTATION: an equal later refund cannot settle the row it left, nor pay the new debt by itself", () => {
-    const later = { stripeRefundId: "re_later", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: CLOSED, stripeCreatedAt: REFUNDED };
+    const later = { stripeRefundId: "re_later", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: LATER, stripeCreatedAt: LATER };
     expect(undo(payment({ amountCents: 30_000, refundedAmountCents: 16_000, refunds: [...payment().refunds, later] }))).toMatchObject({ refusal: null, amountCents: 8_000 });
   });
 
