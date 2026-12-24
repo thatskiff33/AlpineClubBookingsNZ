@@ -53,6 +53,12 @@ describe("club opt-in for Sentry Replay", () => {
       await act(async () => { view.rerender(<SentryReplayPolicy enabled />); });
       expect(sentry.replay?.start).toHaveBeenCalledOnce();
     });
+  it.each(["/bookings/cmf3k2x9a0001l208h3v7q2zz", "/admin/bookings?from=2026-07-01&status=PAID", "/login?callbackUrl=%2Fdashboard"])(
+    "still records at an ordinary address: %s", async (address) => {
+      window.history.replaceState(null, "", address);
+      render(<SentryReplayPolicy enabled />);
+      await waitFor(() => expect(sentry.replay?.start).toHaveBeenCalledOnce());
+    });
   it("drops the unsent recording when Back returns to an address with a token", async () => {
     window.history.replaceState(null, "", "/dashboard");
     const view = render(<SentryReplayPolicy enabled />);

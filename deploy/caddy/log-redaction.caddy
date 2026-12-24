@@ -31,13 +31,13 @@
 #   2. Secrets carried as a QUERY PARAMETER — an OAuth `code`/`state`, a Stripe
 #      client secret, an access or refresh token.
 #
-# The expression below is the three expressions in `src/lib/token-bearing-url.ts`
-# (literal path, encoded path, query) combined into the one expression Caddy
-# allows per field; each alternative captures its own prefix, so `${1}${2}${3}`
-# re-emits whichever matched and the others expand to nothing. KEEP THE TWO IN
-# STEP: a new token-bearing prefix added there is added here in the same change,
-# in both spellings. A divergence is how a path ends up redacted in one log and
-# printed in the other.
+# The expression below is that module's three expressions (literal path, encoded
+# path, query) combined into the one expression Caddy allows per field; each
+# alternative captures its own prefix, so `${1}${2}${3}` re-emits whichever
+# matched and the others expand to nothing. KEEP THE TWO IN STEP: a new
+# token-bearing prefix added there is added here in the same change, in both
+# spellings. A divergence is how a path ends up redacted in one log and printed
+# in the other.
 #
 # `Referer` gets the same treatment as the URI, and that is not belt and braces:
 # every request a browser makes from a `/pay/<token>` page carries that token in
