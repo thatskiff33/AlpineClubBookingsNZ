@@ -1,7 +1,6 @@
 import { wordedForbiddenRefusal } from "@/lib/api-error-message";
-import { writeOutcomeSentence } from "@/hooks/refused-write";
+import type { WriteReply, WriteWording } from "@/hooks/refused-write";
 import { MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
-import { unconfirmedServerWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
  * How the requested-room editor words a refused save or clear (#5347). One
@@ -22,27 +21,20 @@ import { unconfirmedServerWriteMessage } from "@/lib/unverified-write-copy";
  */
 export type RoomRequestAudience = "admin" | "member";
 
-export const ROOM_REQUEST_FAILED = "Could not save your room request. Please try again.";
+/** The save and the clear in the editor's own words, for `sendWrite`. */
+export const ROOM_REQUEST_WRITE: WriteWording = {
+  failed: "Could not save your room request. Please try again.",
+  outcome: "your room request was saved",
+  check: "Reload the page to see what the club's records hold before trying again.",
+  contended: true,
+};
 
-export const ROOM_REQUEST_RELOAD_TO_CHECK =
-  "Reload the page to see what the club's records hold before trying again.";
-
-export const ROOM_REQUEST_UNCONFIRMED = unconfirmedServerWriteMessage(
-  "your room request was saved",
-  ROOM_REQUEST_RELOAD_TO_CHECK,
-);
-
-export function roomRequestRefusalSentence(
+/** The sentence for a save that did not come back saved: a member's 403 has its own. */
+export function roomRequestRefusalMessage(
   audience: RoomRequestAudience,
-  status: number,
-  body: unknown,
+  reply: Extract<WriteReply, { ok: false }>,
 ): string {
-  if (audience === "member" && status === 403) {
-    return wordedForbiddenRefusal(body)?.message ?? MEMBER_ROOM_REQUEST_NOT_YOURS;
-  }
-  return writeOutcomeSentence(status, body, {
-    failed: ROOM_REQUEST_FAILED,
-    unconfirmed: ROOM_REQUEST_UNCONFIRMED,
-    contended: true,
-  });
+  return audience === "member" && reply.status === 403
+    ? (wordedForbiddenRefusal(reply.body)?.message ?? MEMBER_ROOM_REQUEST_NOT_YOURS)
+    : reply.message;
 }

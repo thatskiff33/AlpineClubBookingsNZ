@@ -18,13 +18,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type React from "react";
 import { RequestedRoomEditor } from "@/components/requested-room-editor";
-import {
-  ROOM_REQUEST_UNCONFIRMED,
-  roomRequestRefusalSentence,
-} from "@/components/requested-room-refusals";
+import { ROOM_REQUEST_WRITE, type RoomRequestAudience as Audience } from "@/components/requested-room-refusals";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
 import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
+import { unconfirmedServerWriteMessage } from "@/lib/unverified-write-copy";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 
 // Radix Select does not open in jsdom; a native select keeps the binding testable.
@@ -56,11 +54,14 @@ vi.mock("@/components/ui/select", () => ({
 
 const ALPINE = { id: "room-alpine", name: "Alpine", active: true };
 const CEDAR = { id: "room-cedar", name: "Cedar", active: true };
-const MEMBER_ENDPOINT = "/api/bookings/booking-1/requested-room";
+const WRITE_PATHS = {
+  admin: "/api/admin/bookings/booking-1/requested-room",
+  member: "/api/bookings/booking-1/requested-room",
+};
+const ROOM_REQUEST_UNCONFIRMED = unconfirmedServerWriteMessage(ROOM_REQUEST_WRITE.outcome, ROOM_REQUEST_WRITE.check);
 const WORDED_403 = "Password change required";
 const ROUTE_409 = "Your beds have been allocated by the lodge and can no longer be changed here.";
 
-type Audience = "admin" | "member";
 type Answer = () => Response | Promise<Response>;
 
 /** Renders the editor, stages a different room (or no preference) and presses Save. */
@@ -80,7 +81,7 @@ async function save(audience: Audience, answer: Answer, staged: string = CEDAR.i
       bookingId="booking-1"
       initialRoom={ALPINE}
       canEdit
-      endpoint={audience === "member" ? MEMBER_ENDPOINT : undefined}
+      audience={audience}
     />,
   );
   fireEvent.change(await screen.findByLabelText("Preferred room select"), { target: { value: staged } });
@@ -176,9 +177,22 @@ describe("Requested room editor: a connection that drops", () => {
   });
 });
 
-describe("roomRequestRefusalSentence", () => {
-  it("never words an admin's refusal for a member or the reverse", () => {
-    expect(roomRequestRefusalSentence("admin", 403, { error: "Forbidden" })).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
-    expect(roomRequestRefusalSentence("member", 403, { error: "Forbidden" })).toBe(MEMBER_ROOM_REQUEST_NOT_YOURS);
+describe.each<Audience>(["admin", "member"])("Requested room editor: a %s save", (audience) => {
+  it("goes to that audience's own route, for a save and for a clear", async () => {
+    for (const [staged, stored] of [[CEDAR.id, CEDAR], ["none", null]] as const) {
+      await save(audience, () => Response.json({ requestedRoom: stored }), staged);
+      expect(await screen.findByText("Saved")).toBeInTheDocument();
+      const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method);
+      expect(writes.map(([url]) => url)).toEqual([WRITE_PATHS[audience]]);
+      cleanup();
+    }
+  });
+
+  it("is unconfirmed, never Saved, when a 200 is not JSON, and keeps the staged room", async () => {
+    await save(audience, () => htmlErrorPage(200));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/could not verify whether your room request was saved/));
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Preferred room select")).toHaveValue(CEDAR.id);
   });
 });

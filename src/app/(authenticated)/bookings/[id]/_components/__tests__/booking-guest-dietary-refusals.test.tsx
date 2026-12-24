@@ -31,12 +31,9 @@ vi.mock("sonner", () => ({ toast: { error: toastError, success: toastSuccess } }
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 import { BookingGuestDietaryCard } from "@/app/(authenticated)/bookings/[id]/_components/booking-guest-dietary-card";
-import {
-  DIETARY_SAVE_FAILED,
-  DIETARY_SAVE_UNCONFIRMED,
-  DIETARY_SAVE_UNVERIFIED,
-} from "@/app/(authenticated)/bookings/[id]/_components/booking-guest-dietary-refusals";
+import { DIETARY_SAVE } from "@/app/(authenticated)/bookings/[id]/_components/booking-guest-dietary-refusals";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 
 const FAKE_DRAFT = "fake-draft-value-0000";
@@ -117,7 +114,7 @@ describe("Guest dietary card: a refused save", () => {
   it("shows the screen's own message for a 4xx with no sentence", async () => {
     await save(() => Response.json({}, { status: 400 }));
 
-    expect(await told()).toBe(DIETARY_SAVE_FAILED);
+    expect(await told()).toBe(DIETARY_SAVE.failed);
   });
 
   it.each([
@@ -129,7 +126,7 @@ describe("Guest dietary card: a refused save", () => {
     await save(answer);
 
     const shown = await told();
-    expect(shown).toBe(DIETARY_SAVE_UNCONFIRMED);
+    expect(shown).toBe(unconfirmedServerWriteMessage(DIETARY_SAVE.outcome, DIETARY_SAVE.check));
     expect(shown).not.toMatch(/Could not save|ECONNREFUSED/);
   });
 
@@ -144,13 +141,18 @@ describe("Guest dietary card: a refused save", () => {
   });
 });
 
-describe("Guest dietary card: a connection that drops", () => {
-  it("says it could not verify the save, with no browser words and no unhandled rejection", async () => {
-    await save(() => Promise.reject(new TypeError("Failed to fetch")));
+describe("Guest dietary card: an answer that never comes or cannot be read", () => {
+  it.each([
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a 200 that is not JSON", () => htmlErrorPage(200)],
+  ])("says it could not verify the save for %s, and keeps the edit open", async (_name, answer) => {
+    await save(answer);
 
     const shown = await told();
-    expect(shown).toBe(DIETARY_SAVE_UNVERIFIED);
+    expect(shown).toBe(unverifiedWriteMessage(DIETARY_SAVE.outcome, DIETARY_SAVE.check));
     expect(shown).not.toMatch(/Failed to fetch|Could not save/);
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue(FAKE_DRAFT);
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });

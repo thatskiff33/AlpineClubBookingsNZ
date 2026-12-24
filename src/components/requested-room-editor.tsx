@@ -11,10 +11,11 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { Button } from "@/components/ui/button";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { sendWrite } from "@/hooks/refused-write";
 import {
-  ROOM_REQUEST_RELOAD_TO_CHECK,
-  roomRequestRefusalSentence,
+  ROOM_REQUEST_WRITE,
+  roomRequestRefusalMessage,
+  type RoomRequestAudience,
 } from "@/components/requested-room-refusals";
 
 interface RoomOption {
@@ -34,11 +35,10 @@ interface RequestedRoomEditorProps {
   initialRoom: RequestedRoom | null;
   canEdit: boolean;
   /**
-   * API base path for the save/clear calls. Defaults to the admin route so
-   * existing admin usage is unchanged; members pass the member route
-   * (`/api/bookings/[id]/requested-room`). Issue #776.
+   * Who is saving: it decides both the route the save goes to and how a refusal
+   * is worded, so the two can never disagree (#776, #5347).
    */
-  endpoint?: string;
+  audience: RoomRequestAudience;
   /**
    * Read-only explanation shown when editing is locked (e.g. the lodge has
    * confirmed the bed allocation). Only rendered when `canEdit` is false.
@@ -101,13 +101,13 @@ export function RequestedRoomEditor({
   bookingId,
   initialRoom,
   canEdit,
-  endpoint,
+  audience,
   lockedNote,
 }: RequestedRoomEditorProps) {
-  const basePath =
-    endpoint ?? `/api/admin/bookings/${bookingId}/requested-room`;
-  // The admin route is the default; members pass their own (see `endpoint`).
-  const audience = endpoint ? "member" : "admin";
+  const writePath =
+    audience === "admin"
+      ? `/api/admin/bookings/${bookingId}/requested-room`
+      : `/api/bookings/${bookingId}/requested-room`;
   // `savedRoom` is what the server last confirmed; `room` is what the member is
   // currently proposing. Keeping them apart is the whole point: a failed save
   // must leave the confirmed value untouched, and the Save button must know
@@ -184,75 +184,44 @@ export function RequestedRoomEditor({
 
     try {
       /*
-        #2654. This used to `await fetch(...)` and then show "Saved"
-        unconditionally. `fetch` rejects only on a network failure, so a 400
-        from the room validator, a 403 from the ownership check or the 409 the
-        writer raises when the lodge has already allocated the beds all
-        resolved normally — and the member was told their room request was
-        stored when the server had refused it. Check the response, and say what
-        actually happened.
+        #2654, #2668. `fetch` rejects only when no answer comes, so every refusal
+        (the room validator's 400, the ownership check's 403, the 409 once the
+        lodge has allocated the beds) resolves normally, and a lost answer says
+        nothing about the write. `sendWrite` words them all, including a success
+        reply that cannot be read. The staged pick stays put for a retry (the
+        same call again is idempotent) and `savedRoom` does not move.
       */
-      const response = submitted
-        ? await fetch(basePath, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ requestedRoomId: submitted.id }),
-          })
-        : // "No preference" means CLEAR the stored request, which is the
-          // routes' DELETE. In the staged model that can only ever be reached
-          // when there IS something to clear: with nothing saved yet, staging
-          // "No preference" is not a change, `hasChanged` is false, the Save
-          // button stays disabled, and no empty DELETE is sent. So DELETE keeps
-          // its plain meaning — remove the room this booking is holding —
-          // rather than doubling as a no-op write on a booking that never had
-          // a preference.
-          await fetch(basePath, { method: "DELETE" });
-
-      if (!response.ok) {
-        // The sentence follows who is saving and what the route said (see
-        // `roomRequestRefusalSentence`): a non-JSON error body is not worth
-        // surfacing raw, so it reads as no sentence at all.
-        const body: unknown = await response.json().catch(() => null);
-        // The staged pick stays on screen so the member can retry or correct
-        // it; only `savedRoom` is authoritative, and it has not moved.
-        setError(roomRequestRefusalSentence(audience, response.status, body));
+      const reply = await sendWrite(
+        () =>
+          submitted
+            ? fetch(writePath, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ requestedRoomId: submitted.id }),
+              })
+            : // "No preference" means CLEAR the stored request, which is the
+              // routes' DELETE. In the staged model that can only ever be
+              // reached when there IS something to clear: with nothing saved
+              // yet, staging "No preference" is not a change, `hasChanged` is
+              // false, the Save button stays disabled, and no empty DELETE is
+              // sent. So DELETE keeps its plain meaning — remove the room this
+              // booking is holding.
+              fetch(writePath, { method: "DELETE" }),
+        ROOM_REQUEST_WRITE,
+      );
+      if (!reply.ok) {
+        setError(roomRequestRefusalMessage(audience, reply));
         return;
       }
 
       // Take the stored room from the response rather than from the option we
       // sent, so an inactive room the server kept is shown as inactive.
-      let confirmed = submitted;
-      try {
-        const body = (await response.json()) as RequestedRoomWriteResult | null;
-        if (body && typeof body === "object" && "requestedRoom" in body) {
-          confirmed = body.requestedRoom ?? null;
-        }
-      } catch {
-        // Keep what was submitted; the write itself succeeded.
-      }
+      const { requestedRoom } = reply.body as Partial<RequestedRoomWriteResult>;
+      const confirmed = requestedRoom === undefined ? submitted : requestedRoom;
       setRoom(confirmed);
       setSavedRoom(confirmed);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch {
-      /*
-        #2668. This used to say "Your room request was not saved." `fetch`
-        rejects both when the request never reached the server AND when the
-        server processed it and the connection dropped before the response came
-        back, and this side of the wire cannot tell which happened. Claiming the
-        second one did not happen is the same lie as #2654's "Saved", with the
-        sign flipped: the member is sent back to redo something that may already
-        be stored. The staged pick stays put (a re-press sends the same PUT,
-        which is idempotent), and `savedRoom` is left alone rather than being
-        asserted as current — the message points at the page reload, which is
-        the only value here that comes from the server.
-      */
-      setError(
-        unverifiedWriteMessage(
-          "your room request was saved",
-          ROOM_REQUEST_RELOAD_TO_CHECK,
-        ),
-      );
     } finally {
       setSaving(false);
       focusReturn.release();

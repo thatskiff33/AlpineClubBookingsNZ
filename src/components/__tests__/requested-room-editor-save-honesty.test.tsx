@@ -153,7 +153,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -192,7 +192,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -230,7 +230,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -263,7 +263,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -299,7 +299,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -339,7 +339,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -373,7 +373,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -393,7 +393,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -421,7 +421,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 

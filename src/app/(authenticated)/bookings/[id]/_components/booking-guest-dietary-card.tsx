@@ -15,10 +15,8 @@ import {
 import { MemberDietaryRequirementsField } from "@/components/member-dietary-requirements-field";
 import { DIETARY_REQUIREMENTS_LABEL } from "@/lib/member-dietary-field";
 import type { AgeTier } from "@prisma/client";
-import {
-  DIETARY_SAVE_UNVERIFIED,
-  dietarySaveRefusalSentence,
-} from "./booking-guest-dietary-refusals";
+import { sendWrite } from "@/hooks/refused-write";
+import { DIETARY_SAVE } from "./booking-guest-dietary-refusals";
 
 /** One guest row as the page's booking-admin loader hands it over. */
 export type BookingGuestDietaryRow = {
@@ -110,33 +108,33 @@ function GuestDietaryRow({
     focusReturn.capture();
     setSaving(true);
     try {
-      const res = await fetch(`/api/admin/bookings/${bookingId}/guest-dietary`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          guestId: guest.id,
-          // C2: who this row showed; the server refuses if it is somebody else now.
-          occupant: {
-            memberId: guest.memberId,
-            firstName: guest.firstName,
-            lastName: guest.lastName,
-            ageTier: guest.ageTier,
-          },
-          dietaryRequirements: draft,
-        }),
-      });
-      if (!res.ok) {
-        const body: unknown = await res.json().catch(() => null);
-        toast.error(dietarySaveRefusalSentence(res.status, body));
+      const reply = await sendWrite(
+        () =>
+          fetch(`/api/admin/bookings/${bookingId}/guest-dietary`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              guestId: guest.id,
+              // C2: who this row showed; the server refuses if it is somebody else now.
+              occupant: {
+                memberId: guest.memberId,
+                firstName: guest.firstName,
+                lastName: guest.lastName,
+                ageTier: guest.ageTier,
+              },
+              dietaryRequirements: draft,
+            }),
+          }),
+        DIETARY_SAVE,
+      );
+      if (!reply.ok) {
+        // The edit stays open with the typed text, so nothing has to be retyped.
+        toast.error(reply.message);
         return;
       }
       toast.success(`Saved for ${name}.`);
       setEditing(false);
       router.refresh();
-    } catch {
-      // A dropped connection says nothing about the stored value, and the edit
-      // stays open with the typed text so nothing has to be retyped.
-      toast.error(DIETARY_SAVE_UNVERIFIED);
     } finally {
       setSaving(false);
       focusReturn.release();

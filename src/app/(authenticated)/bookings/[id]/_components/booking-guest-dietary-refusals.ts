@@ -1,10 +1,9 @@
-import { writeOutcomeSentence } from "@/hooks/refused-write";
-import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import type { WriteWording } from "@/hooks/refused-write";
 
 /**
  * How the stay's dietary/allergy card words a refused or unconfirmed save
- * (#5347). Nothing here quotes the information: a message, a toast or a log
- * must never carry what an officer typed (`INV-PRIV-022`).
+ * (#5347), for `sendWrite`. Nothing here quotes the information: a message, a
+ * toast or a log must never carry what an officer typed (`INV-PRIV-022`).
  *
  * The route is `PATCH /api/admin/bookings/[id]/guest-dietary`. It is admin
  * only: `requireAdmin` needs Bookings edit and the dietary grant re-reads it
@@ -16,19 +15,8 @@ import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unv
  * can follow a commit and says so; a 4xx keeps the route's sentence (a guest
  * who changed since the page loaded, the field switched off).
  */
-export const DIETARY_SAVE_FAILED = "Could not save the dietary/allergy information.";
-
-const OUTCOME = "the dietary/allergy information was saved";
-const CHECK = "Reload the page to see what is stored for this stay before trying again.";
-
-export const DIETARY_SAVE_UNCONFIRMED = unconfirmedServerWriteMessage(OUTCOME, CHECK);
-
-/** A dropped connection, or a success reply the page could not finish handling. */
-export const DIETARY_SAVE_UNVERIFIED = unverifiedWriteMessage(OUTCOME, CHECK);
-
-export function dietarySaveRefusalSentence(status: number, body: unknown): string {
-  return writeOutcomeSentence(status, body, {
-    failed: DIETARY_SAVE_FAILED,
-    unconfirmed: DIETARY_SAVE_UNCONFIRMED,
-  });
-}
+export const DIETARY_SAVE: WriteWording = {
+  failed: "Could not save the dietary/allergy information.",
+  outcome: "the dietary/allergy information was saved",
+  check: "Reload the page to see what is stored for this stay before trying again.",
+};
