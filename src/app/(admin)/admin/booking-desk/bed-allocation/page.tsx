@@ -45,7 +45,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { BOARD_WRITE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
+import { allocateBedRefusal, boardWriteRefusal, fetchBoardDashboard } from "./_components/board-requests";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 import {
@@ -86,10 +88,7 @@ import {
   type DragData,
   type DropData,
 } from "./_components/types";
-import {
-  BOARD_LODGE_MISMATCH_CODE,
-  BOARD_LODGE_MISMATCH_MESSAGE,
-} from "@/lib/bed-allocation-board-scope";
+import { BOARD_LODGE_MISMATCH_MESSAGE } from "@/lib/bed-allocation-board-scope";
 import { deriveActiveDragDates } from "./_components/active-drag-dates";
 import {
   BED_ALLOCATION_SCREEN_READER_INSTRUCTIONS,
@@ -530,29 +529,7 @@ export default function AdminBedAllocationPage() {
       if (highlightedBookingId) {
         params.set("bookingId", highlightedBookingId);
       }
-      const response = await fetch(`/api/admin/bed-allocation?${params}`, {
-        cache: "no-store",
-        signal,
-      });
-      if (!response.ok) {
-        // #2701: the board-level LODGE_MISMATCH backstop. Read the code, not
-        // the status, so an unrelated future 409 on this route cannot borrow
-        // the explanation. Normalised to the shared message so the alert below
-        // can recognise it without parsing prose.
-        if (response.status === 409) {
-          const body = (await response
-            .json()
-            .catch(() => ({}))) as { code?: string; error?: string };
-          if (body.code === BOARD_LODGE_MISMATCH_CODE) {
-            throw new Error(BOARD_LODGE_MISMATCH_MESSAGE);
-          }
-          throw new Error(body.error ?? "Failed to load bed allocation");
-        }
-        throw new Error(
-          await apiErrorMessageFromResponse(response, "Failed to load bed allocation"),
-        );
-      }
-      return (await response.json()) as DashboardPayload;
+      return fetchBoardDashboard(`/api/admin/bed-allocation?${params}`, signal);
     },
     [fromDate, highlightedBookingId, lodgeId, toDate],
   );
@@ -852,7 +829,7 @@ export default function AdminBedAllocationPage() {
   }
 
   async function mutate(
-    label: string,
+    label: "auto" | "approve",
     request: () => Promise<Response>,
     success: string,
   ) {
@@ -860,12 +837,13 @@ export default function AdminBedAllocationPage() {
     try {
       const response = await request();
       if (!response.ok) {
-        throw new Error(await apiErrorMessageFromResponse(response, "Request failed"));
+        throw new ApiRefusalError(await boardWriteRefusal(response, "Request failed"));
       }
       toast.success(success);
       await loadDashboard();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Request failed");
+      // A dropped connection may have reached the server: say it is unconfirmed.
+      toast.error(refusalMessageOr(error, BOARD_WRITE_UNCONFIRMED[label]));
     } finally {
       setSaving(null);
     }
@@ -948,7 +926,7 @@ export default function AdminBedAllocationPage() {
 
         if (!response.ok) {
           setPayload(snapshot);
-          toast.error(await apiErrorMessageFromResponse(response, "Failed to allocate bed"));
+          toast.error(await allocateBedRefusal(response));
           await loadDashboard();
           return;
         }
@@ -971,7 +949,7 @@ export default function AdminBedAllocationPage() {
         await loadDashboard();
       } catch {
         setPayload(snapshot);
-        toast.error("Failed to allocate bed");
+        toast.error(BOARD_WRITE_UNCONFIRMED.allocate);
         await loadDashboard();
       }
     });
@@ -1022,7 +1000,7 @@ export default function AdminBedAllocationPage() {
               `That bed was just taken for ${stayDate} — refreshing the board`,
             );
           } else {
-            toast.error(await apiErrorMessageFromResponse(response, "Failed to allocate bed"));
+            toast.error(await allocateBedRefusal(response));
           }
           await loadDashboard();
           return;
@@ -1032,7 +1010,7 @@ export default function AdminBedAllocationPage() {
         await loadDashboard();
       } catch {
         setPayload(snapshot);
-        toast.error("Failed to allocate bed");
+        toast.error(BOARD_WRITE_UNCONFIRMED.allocate);
         await loadDashboard();
       }
     });
