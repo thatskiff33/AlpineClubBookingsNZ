@@ -27,7 +27,8 @@
  * rollback or still running during a deploy, can raise a note for that money,
  * or record a refund's failure, without trimming: the answer would then hold
  * back the next refund, and nobody would be asked. So the same nightly run
- * settles every such note (`readOutlivedNoneNeeded`). A new refund that lands
+ * settles every such note (`readOutlivedNoneNeeded`), one a note resolved by
+ * hand has overtaken included. A new refund that lands
  * before that run may be held back until it, or, if it is as large as the
  * answer, for good: the stated limit.
  */

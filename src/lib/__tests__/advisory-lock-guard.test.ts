@@ -563,7 +563,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "markSpareCardRefundVoidsOnPayment#1",
     tier: "GLOBAL",
     reason:
-      "#6010 (owner decision 24 Dec 2026, INV-ADDPAY-069): the nightly marking of a card payment's voided refund notes that its other notes already cover, so they never hold back a later refund. It moves no money, but whether a note is spare is read from the refunded detail, the 'Paid another way' closes and every note on the payment, which global-cohort writers change. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal), then the gap and hold read again under both, then each spare link row last and NOWAIT (writeBankRefundVoidMarker); a busy link rolls back and the next night tries again. Taken only for a payment an unlocked read found a spare on. No provider call, no email, no new advisory key.",
+      "#6010 (owner decision 24 Dec 2026, INV-ADDPAY-069): the nightly marking of a card payment's voided refund notes that its other notes already cover, so they never hold back a later refund. It moves no money, but whether a note is spare is read from the refunded detail, the 'Paid another way' closes and every note on the payment, which global-cohort writers change. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal), then the gap and hold read again under both, then each spare link row last and NOWAIT (writeBankRefundVoidMarker). The same transaction settles the 'none needed' answers that no longer fit (settleOutlivedNoneNeeded), on a payment with no spare too: each becomes a spare or is taken back so the officer is asked again, its link row last and NOWAIT as well (lockVoidedNoteLinks). A busy link rolls back and the next night tries again. Taken only for a payment an unlocked read found a spare or such an answer on. No provider call, no email, no new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -1549,9 +1549,11 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // write, #4161's heal) never wait on it, and a busy link defers the note.
   // #6010's nightly marking of a spare card note goes through it, same order.
   "src/lib/bank-refund-void-follow-up.ts": 1,
-  // #6010: an officer's answer about a voided card refund note, and a card
-  // refund seen to have failed, take the payment's voided link rows in id order,
-  // `FOR UPDATE NOWAIT`, after the Payment row (`lockVoidedNoteLinks`).
+  // #6010: an officer's answer about a voided card refund note, a card refund
+  // seen to have failed, and the nightly run settling "none needed" answers
+  // that no longer fit (`settleOutlivedNoneNeeded`, on payments with no spare
+  // too) take the payment's voided link rows in id order, `FOR UPDATE NOWAIT`,
+  // after the Payment row (`lockVoidedNoteLinks`).
   "src/lib/card-refund-void-settle.ts": 1,
   // #2595 reviewed moves lock every selected/destination/old-bed counterpart
   // tuple after the advisory tiers and before their authoritative re-read.

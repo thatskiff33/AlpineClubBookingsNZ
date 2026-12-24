@@ -3697,7 +3697,10 @@ read, so:
 - a new note, or one already made, first caps every other unanswered note in the
   same pool at what it holds then (`cardRefundVoidShareCents` on its link), or it
   would take the money the new note is for. An answer of none needed caps no other: being
-  asked twice is the safer error;
+  asked twice is the safer error. Stated limit: the cap goes by the refunded
+  total as it stands. With two $50 refunds, both notes voided, and the total $50
+  short (#3640), a new note for one caps the other at $0, and once the total is
+  put right the app raises that $50 without asking;
 - a note answered "none needed" is trimmed to what it still holds, and becomes a
   spare at nothing, before and after every answer about the same money: the
   payment's card refunds, or one close. Left whole, it would swallow the next
@@ -3724,7 +3727,10 @@ read, so:
   rows. That one may hold up to what the answer was about. The run goes by what
   the note holds, so a refund made before it, and at least as large as the
   answer, looks like the refund the answer was about: nothing is settled, and
-  nobody is asked (step 8 of "Rolling back" says what to do).
+  nobody is asked (step 8 of "Rolling back" says what to do). That can follow a
+  rollback, a deploy or a note resolved by hand: on this release alone, a $40
+  refund is answered none needed, the same day a failed row naming a $40 note is
+  resolved by hand, and another $40 is refunded before the run.
 
 **None is needed** is refused while a failed card refund on the payment is still
 to be sent again or closed, or its close's reversal invoice is still to reach
@@ -3745,9 +3751,12 @@ is usually an older release's doing, but a refunded total that falls short, or a
 capture's receipt retired in Xero, does it too. An answer about a close touches
 no card refund's note, so it is taken.
 
-Any answer, about a close too, is refused when it would trim a "none needed",
-the one being given included, within an hour of an officer's resolve on the
-payment: the resolve can still be withdrawn, and the trim cannot.
+Within an hour of an officer's resolve on the payment, which can still be
+withdrawn, an answer that may rest on it is refused: any answer, about a close
+too, that would trim a "none needed", the one being given included; and, where
+another note covers part of what is refunded, a "none needed" about less than
+the note could hold, or another answer that would cap another note below what
+that one could. An answer that leaves nothing out is taken.
 
 Locks:
 [An officer's answer about a voided card refund note](../CONCURRENCY_AND_LOCKING.md#an-officers-answer-about-a-voided-card-refund-note-6010).

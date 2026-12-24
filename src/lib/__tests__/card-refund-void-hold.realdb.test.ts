@@ -689,6 +689,39 @@ let f: CardRefundVoidRaceFixture;
         expect(await outcomeOf(`${P}-n40`)).toBe("spare");
       });
 
+      it("MUTATION: a resolve withdrawn just after the marking counted its note as cover: the answer reads as done with, then as still holding $25, so neither is written until a run that reads one of them twice", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 1_500 });
+        // Another $25 an older release raised: made in Xero, and failed before its link was written.
+        const row = await f.prisma.xeroSyncOperation.create({
+          data: {
+            direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", queueType: "REFUND_CREDIT_NOTE", xeroObjectId: `${P}-made`,
+            requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2_500, watermarkCents: 4_000 },
+          },
+        });
+        const { claimResolvedInXeroMark, withdrawResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        expect(await claimResolvedInXeroMark({ id: row.id, resolvedAt: NOW, reason: "In Xero", resolvedById: `${P}-member` })).toBe(true);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0, noneNeededCents: 0 });
+        const before = await f.linkOf(`${P}-n40`);
+        const gaps = await import("@/lib/xero-refund-credit-note-gap");
+        const realRead = gaps.readRefundCreditNoteGap;
+        const spy = vi.spyOn(gaps, "readRefundCreditNoteGap").mockImplementationOnce(async (...args) => {
+          const counted = await realRead(...args);
+          await withdrawResolvedInXeroMark(row.id, NOW);
+          return counted;
+        });
+        try {
+          expect(await markSpares()).toBe(0);
+          expect(spy).toHaveBeenCalledTimes(2);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+      });
+
       it("the nightly job itself reaches the payment, though its other notes cover it and no list names it", async () => {
         await fortyAnswered(2_000);
         await f.note({ id: `${P}-older`, cents: 4_000 });
