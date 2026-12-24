@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { StatusRegion } from "@/components/status-region";
 
 export interface ContactSuggestion {
   id: string;
@@ -60,8 +61,9 @@ export function BookingRequestContactPicker({
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   // The check made on opening is still running. Said on screen, because silence
-  // reads as "no match" and approving then can make a duplicate (ALP-1087).
-  const [checkingSuggestions, setCheckingSuggestions] = useState(true);
+  // reads as "no match" and approving then can make a duplicate (ALP-1087). It
+  // starts false so the status region mounts empty and a screen reader hears it fill.
+  const [checkingSuggestions, setCheckingSuggestions] = useState(false);
   // Why each check got no answer, or null. Kept apart from an empty list, so a
   // failed search never reads as "no matching contacts" (#5347).
   const [suggestionsRefusal, setSuggestionsRefusal] = useState<string | null>(null);
@@ -127,6 +129,7 @@ export function BookingRequestContactPicker({
 
   const isMap = choice.mode === "map";
   const contactChosen = isMap && choice.memberId !== "";
+  const showChecking = checkingSuggestions && !contactChosen;
 
   return (
     <fieldset
@@ -195,11 +198,9 @@ export function BookingRequestContactPicker({
         </div>
       ) : null}
 
-      {checkingSuggestions && !contactChosen ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          Checking for existing contacts that match this request…
-        </p>
-      ) : null}
+      <StatusRegion visible={showChecking} visibleClassName="text-xs text-muted-foreground">
+        {showChecking ? "Checking for existing contacts that match this request…" : null}
+      </StatusRegion>
 
       {/* Suggestions surfaced from the request's own email/name. Shown until a
           map target is chosen so the admin can spot an obvious duplicate. */}

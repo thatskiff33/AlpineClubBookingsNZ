@@ -8,6 +8,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BookingRequestContactPicker,
@@ -118,6 +119,17 @@ describe("booking request contact picker: the check made on opening", () => {
 
   describe("while it is still running", () => {
     const CHECKING = /Checking for existing contacts that match this request/;
+    it("says so in a region that was already there, so a screen reader hears it", () => {
+      const pending = () => new Promise<Response>(() => {});
+      // The first paint, before the check starts.
+      const firstPaint = renderToString(<Picker start={{ mode: "create" }} />);
+      expect(firstPaint).toContain('role="status"');
+      expect(firstPaint).not.toMatch(CHECKING);
+
+      renderPicker(pending, found, "create");
+      expect(screen.getByRole("status")).toHaveTextContent(CHECKING);
+    });
+
     function renderWaiting() {
       let answer!: (response: Response) => void;
       renderPicker(() => new Promise<Response>((resolve) => { answer = resolve; }), found, "create");
@@ -133,7 +145,7 @@ describe("booking request contact picker: the check made on opening", () => {
       const answer = renderWaiting();
       await answer(await reply());
 
-      expect(screen.queryByText(CHECKING)).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
       expectShown();
     });
 
@@ -143,7 +155,7 @@ describe("booking request contact picker: the check made on opening", () => {
       typeSearch("ridge");
       fireEvent.click(await screen.findByText("Ridge School"));
 
-      expect(screen.queryByText(CHECKING)).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
     });
   });
 
