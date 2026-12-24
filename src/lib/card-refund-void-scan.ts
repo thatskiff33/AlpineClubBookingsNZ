@@ -143,11 +143,12 @@ export async function countCardRefundVoidsToAnswer(): Promise<number> {
  * as one a note filled. The rows are added up here, not taken from the gap's
  * cash, which is never more than the refunded total: that can fall short (#3640).
  *
- * STATED LIMIT: the total also holds account credit and money handed back for
- * an edit, which no card note answers, and a voided note on such a payment may
- * never be marked. Neither is taken off: the booking's credit is over-stated on
- * old bookings (`ACCOUNT_CREDIT_DISPOSITION_WHERE`), and here that would mark a
- * note for good that nothing replaced.
+ * STATED LIMIT: a voided note may never be marked on a payment with a failed
+ * refund, a refund of a capture Xero never received, account credit, or money
+ * handed back for an edit: no live note answers those. None is taken off. The
+ * booking's credit, for one, is over-stated on old bookings
+ * (`ACCOUNT_CREDIT_DISPOSITION_WHERE`), and here that would mark a note for good
+ * that nothing replaced.
  */
 async function liveNotesCoverEveryCardRefund(db: Reader, { payment, gap }: PaymentVoids): Promise<boolean> {
   if (gap.cashRefundCents <= 0) return false;
