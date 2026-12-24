@@ -53,7 +53,9 @@ module is on.
 ### Deactivate or delete
 
 1. Use **Deactivate**/**Activate** on a row to toggle whether a chore is rostered,
-   or **Delete** to remove it (you will be asked to confirm).
+   or **Delete** to remove it (you will be asked to confirm). A chore on any past
+   or current roster cannot be deleted, so that the roster keeps it; use
+   **Deactivate** instead.
 
 ## Settings reference
 
@@ -80,6 +82,7 @@ module is on.
 | Everything is read-only ("… can view chore templates but cannot change them") | Your admin role has lodge view but not edit | Ask a full admin for **lodge edit** access |
 | The page 404s / Chores card is missing | The `chores` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | "No chore templates configured yet" | This lodge has no chores | Click **Add Chore** to create the first one |
+| "This chore is on a past or current roster, so it cannot be deleted" | At least one saved roster includes the chore, even an old one | Click **Deactivate** on its row; it stays off new rosters and past rosters keep it |
 | A chore never appears on the roster | It is inactive, or its age/day rules exclude the staying guests | Check **Active**, the age restriction, and the frequency days against who is staying |
 
 ## Related links
