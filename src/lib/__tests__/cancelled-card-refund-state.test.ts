@@ -16,12 +16,11 @@ const db = vi.hoisted(() => ({
   findClose: vi.fn(),
   tasks: vi.fn(),
   payments: vi.fn(),
-  findRecord: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     paymentRecoveryOperation: { findMany: db.findMany, findUnique: db.findUnique },
-    manualRefundTask: { findFirst: db.findClose, findMany: db.tasks, findUnique: db.findRecord },
+    manualRefundTask: { findFirst: db.findClose, findMany: db.tasks },
     payment: { findMany: db.payments },
   },
 }));
@@ -29,6 +28,9 @@ vi.mock("@/lib/prisma", () => ({
 import { readCancelledCardRefund, readCardShortfallTaskStatuses, readOrganiserChildCancelledCardRefund } from "@/lib/cancel-card-refund-shortfall-status";
 
 const readCancelledCardRefundState = async (bookingId: string) => (await readCancelledCardRefund(bookingId)).cardRefundState;
+
+/** The cancel's shortfall task, still open. */
+const SHORTFALL_TASK = { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "cancel-card-shortfall:booking-1", status: "OPEN" };
 
 type Row = { id: string; idempotencyKey: string; paymentId: string; status: PaymentRecoveryOperationStatus; attempts: number; nextRetryAt: Date | null };
 const row = (overrides: Partial<Row> = {}): Row => ({
@@ -204,7 +206,7 @@ describe("readCardShortfallTaskStatuses reads a dead card part as stalled (#4125
   beforeEach(() => {
     vi.clearAllMocks();
     db.findClose.mockResolvedValue(null);
-    db.tasks.mockResolvedValue([{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "cancel-card-shortfall:booking-1", status: "OPEN" }]);
+    db.tasks.mockResolvedValue([SHORTFALL_TASK]);
   });
 
   it.each([
@@ -283,10 +285,10 @@ describe("a cancel's card refund closed in part, its rest still owed (#4516 roun
       const close = closes.find((each) => where.occurrenceKey.in.some((key) => key.split(":")[1] === each.closes));
       return close ? { amountCents: close.amountCents, raisedAmountCents: close.raisedAmountCents } : null;
     });
-    db.findRecord.mockImplementation(async ({ where }: { where: { id: string } }) => {
-      const close = closes.find((each) => each.id === where.id);
-      return close ? { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${close.closes}` } : null;
-    });
+    db.tasks.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) =>
+      where.id
+        ? closes.filter((each) => where.id!.in.includes(each.id)).map((each) => ({ id: each.id, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${each.closes}` }))
+        : [SHORTFALL_TASK]);
   }
   // $300.00 died; the treasurer paid $100.00 by bank and left $200.00 still owed.
   const cancel = closedRow("op-cancel", CANCEL_KEY, 30_000);
@@ -295,7 +297,7 @@ describe("a cancel's card refund closed in part, its rest still owed (#4516 roun
   beforeEach(() => {
     vi.clearAllMocks();
     db.payments.mockResolvedValue([]);
-    db.tasks.mockResolvedValue([{ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "cancel-card-shortfall:booking-1", status: "OPEN" }]);
+    db.tasks.mockResolvedValue([SHORTFALL_TASK]);
   });
 
   it("MUTATION: while the rest is owed, the cancel reads paid another way with the rest beside the close", async () => {

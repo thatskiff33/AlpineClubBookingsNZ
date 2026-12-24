@@ -35,13 +35,12 @@ vi.mock("@/lib/prisma", () => ({
     lodge: {
       findFirst: vi.fn().mockResolvedValue({ id: "lodge-1" }),
     },
-    // #4097: a cancelled booking's card refund shortfall tasks; none here.
+    // #4097: a cancelled booking's card refund shortfall tasks, and #4516: a still-owed rest's close record; none here.
     manualRefundTask: {
       findMany: vi.fn().mockResolvedValue([]),
       count: vi.fn().mockResolvedValue(0),
-      // #4145, #4516: a card refund row's "Paid another way" close record, and a still-owed rest's.
+      // #4145: a card refund row's "Paid another way" close record.
       findFirst: vi.fn().mockResolvedValue(null),
-      findUnique: vi.fn().mockResolvedValue(null),
     },
     // #4300: the superseded-intent check reads the intent's own ledger row; none by default.
     paymentTransaction: {
@@ -913,14 +912,14 @@ describe("getPaymentLinkContext", () => {
       rows: vi.mocked(prisma.paymentRecoveryOperation.findMany),
       row: vi.mocked(prisma.paymentRecoveryOperation.findUnique),
       closeRecord: vi.mocked(prisma.manualRefundTask.findFirst),
-      record: vi.mocked(prisma.manualRefundTask.findUnique),
+      record: vi.mocked(prisma.manualRefundTask.findMany),
       payments: vi.mocked(prisma.payment.findMany),
     } as unknown as CardRefundReadFakes;
     afterEach(() => {
       fakes.rows.mockResolvedValue([]);
       fakes.row.mockResolvedValue(null);
       fakes.closeRecord.mockResolvedValue(null);
-      fakes.record.mockResolvedValue(null);
+      fakes.record.mockResolvedValue([]);
     });
 
     it.each([

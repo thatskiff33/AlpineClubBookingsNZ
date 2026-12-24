@@ -98,7 +98,10 @@ import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery
 
 const db = {
   payment: { findUnique: vi.fn(async () => ({ id: "p-1", bookingId: "b-1", refundedAmountCents: 0 })) },
-  manualRefundTask: { findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null) },
+  manualRefundTask: {
+    findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null),
+    findMany: vi.fn<(args: unknown) => Promise<unknown[]>>(async () => []),
+  },
   // #4516 review M4: a still-owed rest's origin, through its close's record.
   paymentRecoveryOperation: { findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null) },
 };
@@ -242,7 +245,7 @@ describe("a failed-later row closed as paid another way (#4104, money 2; delta M
     // the notes exceed the cash standing behind them ($100 noted, $30 counted) by exactly the rest.
     mocks.coveredCents.mockResolvedValue(10_000);
     mocks.eligibleCashCents.mockResolvedValue(3_000);
-    db.manualRefundTask.findUnique.mockResolvedValueOnce({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-failed" });
+    db.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-failed" }]);
     db.paymentRecoveryOperation.findUnique.mockResolvedValueOnce({ ...failedLater, id: "op-failed", amountCents: 10_000, allocationPlan: null });
     const rest = { idempotencyKey: "card_refund_still_owed_task-1", paymentIntentId: "pi_1", amountCents: 7_000,
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] };

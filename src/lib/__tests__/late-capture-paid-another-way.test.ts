@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   readLateCaptureXeroReceipt: vi.fn(),
   enqueueXeroRefundCreditNoteOperation: vi.fn(),
   findAskedNote: vi.fn(),
-  findRecord: vi.fn(),
+  findRecords: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -44,13 +44,13 @@ const store = {
     findUnique: (...args: unknown[]) => mocks.findOperation(...args),
     findMany: (...args: unknown[]) => mocks.findOperations(...args),
   },
-  // #4516 (round-2 review A): every close of the capture's refund, oldest first.
+  // #4516 (round-2 review A): every close of the capture's refund, oldest first; by id, the closes that left a rest owed.
   manualRefundTask: {
     findMany: async (...args: unknown[]) => {
+      if ((args[0] as { where: { id?: unknown } }).where.id) return mocks.findRecords(...args);
       const found = (await mocks.findClose(...args)) as unknown;
       return Array.isArray(found) ? found : found ? [found] : [];
     },
-    findUnique: (...args: unknown[]) => mocks.findRecord(...args),
   },
   xeroSyncOperation: { findFirst: (...args: unknown[]) => mocks.findAskedNote(...args) },
 };
@@ -72,7 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.findOperation.mockResolvedValue({ id: "op-dead", idempotencyKey: "late_capture_approval_refund_recovery_pi_late" });
   mocks.findOperations.mockResolvedValue([{ id: "op-dead", idempotencyKey: "late_capture_approval_refund_recovery_pi_late", paymentIntentId: "pi_late" }]);
-  mocks.findRecord.mockResolvedValue(null);
+  mocks.findRecords.mockResolvedValue([]);
   mocks.lateIntents.mockResolvedValue(new Set<string>());
   mocks.findClose.mockResolvedValue(null);
   mocks.readLateCaptureXeroReceipt.mockResolvedValue({ kind: "none" });
@@ -209,7 +209,7 @@ describe("notePaidAnotherWayCloseOnReceipt: the second step, run by the receipt'
       { id: "op-rest", idempotencyKey: "card_refund_still_owed_close-1", paymentIntentId: "pi_late" },
     ]);
     // The rest's origin: its close's record, then the approval row it closed.
-    mocks.findRecord.mockResolvedValue({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-dead", { xeroRefundNote: "after-receipt" }) });
+    mocks.findRecords.mockResolvedValue([{ id: "close-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-dead", { xeroRefundNote: "after-receipt" }) }]);
     mocks.findOperation.mockResolvedValue({ id: "op-dead", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "late_capture_approval_refund_recovery_pi_late", paymentIntentId: "pi_late" });
     mocks.findClose.mockResolvedValue([
       closeRecord("after-receipt", { id: "close-1", amountCents: 10_000 }),
@@ -245,7 +245,7 @@ describe("notePaidAnotherWayCloseOnReceipt: the second step, run by the receipt'
 
   it("a still-owed row whose origin is another capture's refund is not this capture's", async () => {
     mocks.findOperations.mockResolvedValue([{ id: "op-rest", idempotencyKey: "card_refund_still_owed_close-9", paymentIntentId: "pi_late" }]);
-    mocks.findRecord.mockResolvedValue({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-other", { xeroRefundNote: "now" }) });
+    mocks.findRecords.mockResolvedValue([{ id: "close-9", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-other", { xeroRefundNote: "now" }) }]);
     mocks.findOperation.mockResolvedValue({ id: "op-other", type: "REFUND_BOOKING_MODIFICATION", idempotencyKey: "booking_cancel_refund_recovery_b-1", paymentIntentId: "pi_late" });
     await expect(findLateCaptureRefundPaidAnotherWay("pi_late", store as never)).resolves.toBeNull();
     expect(mocks.findClose).not.toHaveBeenCalled();
