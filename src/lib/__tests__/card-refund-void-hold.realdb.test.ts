@@ -249,6 +249,33 @@ let f: CardRefundVoidRaceFixture;
       expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-a50`, heldCents: 2_000 })]);
     });
 
+    it("MUTATION: a voided note for a late capture Xero has no receipt for any more is not marked spare on another refund's cover", async () => {
+      const { CANCELLED_BOOKING_LATE_CAPTURE_REASON } = await import("@/lib/cancellation-settled-money");
+      await f.cardPayment();
+      await f.cardRefund(3_000);
+      await f.note({ id: `${P}-live`, cents: 3_000 });
+      const late = { stripePaymentIntentId: `${f.intentId}_late`, amountCents: 5_000 };
+      const { id } = await f.prisma.paymentTransaction.create({
+        data: { ...late, paymentId: f.paymentId, kind: "ADDITIONAL", source: "STRIPE", status: "REFUNDED", refundedAmountCents: 5_000, reason: CANCELLED_BOOKING_LATE_CAPTURE_REASON },
+      });
+      await f.prisma.paymentRefund.create({ data: { ...late, paymentId: f.paymentId, paymentTransactionId: id, stripeRefundId: `re_${P}_late`, currency: "nzd", status: "succeeded", stripeCreatedAt: new Date("2026-06-01T00:00:00.000Z") } });
+      await f.prisma.payment.update({ where: { id: f.paymentId }, data: { refundedAmountCents: { increment: 5_000 } } });
+      await f.note({ id: `${P}-late`, cents: 5_000, state: "voided" });
+
+      // The $50 is out of what a note may answer, so the gap is closed: but nothing live covers it.
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+      expect(await markSpares()).toBe(0);
+      expect(await outcomeOf(`${P}-late`)).toBeNull();
+    });
+
+    it("MUTATION: a voided note on a payment with no refund left to note is not marked spare: nothing live covers anything", async () => {
+      await f.cardPayment();
+      await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+
+      expect(await markSpares()).toBe(0);
+      expect(await outcomeOf(`${P}-n50`)).toBeNull();
+    });
+
     it("MUTATION: a voided note whose amount cannot be read shares last: the $50 note is asked about for its $50, and the other for what is left", async () => {
       await f.cardPayment();
       await f.cardRefund(5_000);
@@ -273,6 +300,12 @@ let f: CardRefundVoidRaceFixture;
       await f.closeWithVoidedNote(5_000);
       // The card refund is covered; the close is not.
       expect(await markSpares()).toBe(0);
+      // MUTATION: nor is it on the record of a card note that once answered it, which may be void by now.
+      const { paidAnotherWayCardNoteCoverContext } = await import("@/lib/card-refund-paid-another-way-cash");
+      const setCover = (reviewContext: Prisma.InputJsonValue) => f.prisma.manualRefundTask.update({ where: { id: f.taskId }, data: { reviewContext } });
+      await setCover(paidAnotherWayCardNoteCoverContext(5_000)!);
+      expect(await markSpares()).toBe(0);
+      await setCover({});
 
       await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "SUCCEEDED", xeroObjectId: `${P}-close-2`, correlationKey: `${P}-close-2`, idempotencyKey: `${P}-close-2` } });
       await f.note({ id: `${P}-close-2`, cents: 5_000, metadata: { perDelta: true } });
@@ -420,6 +453,12 @@ let f: CardRefundVoidRaceFixture;
       // The repair tool says it waits, never that the note was already raised.
       const { noteLateCaptureRefunds } = await import("@/lib/late-capture-refund-credit-note");
       const noteAgain = () => noteLateCaptureRefunds({ paymentId: f.paymentId, paymentIntentId: f.intentId });
+      expect(await noteAgain()).toBe("awaiting-officer");
+      expect(await f.noteRows()).toHaveLength(1);
+
+      // MUTATION: a second refund whose voided note is known only by its link, so the capture's ask still counts it: the enqueue holds it, and the answer is the same.
+      await f.cardRefund(3_000);
+      await f.note({ id: `${P}-late-2`, cents: 3_000, state: "voided" });
       expect(await noteAgain()).toBe("awaiting-officer");
       expect(await f.noteRows()).toHaveLength(1);
 
