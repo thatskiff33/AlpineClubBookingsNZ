@@ -641,7 +641,8 @@ Whether the member is emailed about an admin edit is a per-action choice:
 The member-facing change-notification email is an explicit per-action admin
 choice on **every** admin edit — not only overrides (#1696). Whenever an admin /
 Booking Officer saves a booking edit (dates, guests, or promo), a dialog asks
-("Save and email member" / "Save without emailing"); the choice is recorded in the audit metadata (`notifyMember`) and an
+("Save and email member" / "Save without emailing"); the choice is recorded in
+the audit metadata (`notifyMember`) and an
 admin/API caller omitting the flag notifies. A member editing
 their own booking always sends the change email, and a non-admin actor can never
 suppress it — the modify / modify-dates routes 403 any `notifyMember` flag from
