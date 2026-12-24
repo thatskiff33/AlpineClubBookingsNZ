@@ -13,7 +13,7 @@ import { afterAll, describe, expect, it } from "vitest";
   prints its arguments and environment instead of running vitest, and answers
   `vitest list` with FAKE_LIST_FILE's lines and FAKE_LIST_STATUS.
 
-  ALP-1073: over 2,000 related test files the job runs only the closest ones.
+  ALP-1073: over 1,000 related test files the job runs only the closest ones.
 */
 
 const SCRIPT = path.resolve(__dirname, "sekreton-related-tests.sh");
@@ -142,7 +142,7 @@ describe("sekreton-related-tests.sh", () => {
     expect(run.stdout).not.toContain("pnpm run");
   });
 
-  describe("over the limit of 2,000 related test files", () => {
+  describe("over the limit of 1,000 related test files", () => {
     /** Files of a repository whose change edits `src/lib/wide.ts`, and the tests around it. */
     const TREE: Record<string, string> = {
       "src/lib/wide.ts": "export const wide = 1;\n",
@@ -189,23 +189,23 @@ describe("sekreton-related-tests.sh", () => {
     const EDIT_WIDE_AND_A_TEST = `${EDIT_WIDE} && echo 'export const edited = 1;' > src/lib/edited.test.ts`;
 
     it("runs every related test at the limit", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), [...DIRECT, ...INDIRECT], 2000);
+      const run = runListing(wideRepo(EDIT_WIDE), [...DIRECT, ...INDIRECT], 1000);
       expect(run.status).toBe(0);
-      expect(run.stdout).toContain("Running the 2000 test files related to this change with 2 workers.");
+      expect(run.stdout).toContain("Running the 1000 test files related to this change with 2 workers.");
       expect(run.stdout).toContain("pnpm run test:related src/lib/wide.ts --passWithNoTests --maxWorkers=2");
       expect(run.stdout).not.toContain("test:named");
       expect(run.stdout).not.toContain("NARROWED");
     });
 
     it("one over, runs only the changed test and the direct importers, and says what it left to PR CI", () => {
-      const run = runListing(wideRepo(EDIT_WIDE_AND_A_TEST), [...DIRECT, ...INDIRECT], 2001);
+      const run = runListing(wideRepo(EDIT_WIDE_AND_A_TEST), [...DIRECT, ...INDIRECT], 1001);
       expect(run.status).toBe(0);
       expect(run.stderr).toContain("pnpm exec vitest list --filesOnly --changed origin/main");
       expect(run.stdout).toContain(`pnpm run test:named ${DIRECT.join(" ")}\n`);
       expect(run.stdout).toContain("VITEST_MAX_WORKERS=2");
       expect(run.stdout).not.toContain("test:related");
-      const over = "NARROWED related-tests: 2001 test files relate to this change, over the limit of 2000.";
-      const rest = "the 7 that changed or import a changed file directly; the other 1994 are left to PR CI, which runs the full suite.";
+      const over = "NARROWED related-tests: 1001 test files relate to this change, over the limit of 1000.";
+      const rest = "the 7 that changed or import a changed file directly; the other 994 are left to PR CI, which runs the full suite.";
       expect(run.stdout).toMatch(new RegExp(`${over} Running ${rest}[\\s\\S]*test:named[\\s\\S]*${over} Ran ${rest}\nRelated tests took \\d+ s\\.`));
     });
 
@@ -214,29 +214,29 @@ describe("sekreton-related-tests.sh", () => {
         `${EDIT_WIDE} && git rm -q src/lib/deleted.test.ts && git mv src/lib/old-name.test.ts src/lib/new-name.test.ts`,
       );
       expect(existsSync(path.join(repo, "src/lib/old-name.test.ts"))).toBe(false);
-      const run = runListing(repo, ["src/lib/new-name.test.ts"], 2001);
+      const run = runListing(repo, ["src/lib/new-name.test.ts"], 1001);
       expect(run.status).toBe(0);
       expect(run.stdout).toContain("pnpm run test:named src/lib/new-name.test.ts\n");
     });
 
     it("keeps the narrowed tests' own status", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), DIRECT, 2001, { FAKE_TEST_STATUS: "3" });
+      const run = runListing(wideRepo(EDIT_WIDE), DIRECT, 1001, { FAKE_TEST_STATUS: "3" });
       expect(run.status).toBe(3);
       expect(run.stdout).toMatch(/^NARROWED related-tests: .* Failed \(exit 3\) running the 6 /m);
       expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
     });
 
     it("skips with the counts when no related test is a direct one", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), INDIRECT, 2001);
+      const run = runListing(wideRepo(EDIT_WIDE), INDIRECT, 1001);
       expect(run.status).toBe(0);
       expect(run.stdout).toMatch(
-        /^SKIPPED related-tests: 2001 test files relate to this change, over the limit of 2000, and none .* All 2001 are left to PR CI/m,
+        /^SKIPPED related-tests: 1001 test files relate to this change, over the limit of 1000, and none .* All 1001 are left to PR CI/m,
       );
       expect(run.stdout).not.toMatch(/test:named|test:related/);
     });
 
     it("fails and runs nothing when the direct tests cannot be worked out", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), ["src/lib/not-there.test.ts"], 2001);
+      const run = runListing(wideRepo(EDIT_WIDE), ["src/lib/not-there.test.ts"], 1001);
       expect(run.status).toBe(1);
       expect(run.stdout).toMatch(/^FAILED related-tests: could not pick out/m);
       expect(run.stdout).not.toMatch(/test:named|test:related/);

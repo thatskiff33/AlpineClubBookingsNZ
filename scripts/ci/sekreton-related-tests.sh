@@ -11,13 +11,13 @@
 # A file nearly everything imports relates to more tests than fit in Sekreton's
 # 30-minute job limit (ALP-1073). Over MAX_FILES test files, only those that
 # changed or import a changed file directly run (`directly-related-tests.mjs`),
-# and the output says how many are left to PR CI. Measured 24 Dec 2026 on an
-# 8 GiB sandbox with two workers: 1,573 files, those related to
-# `src/lib/redact-sensitive-json.ts`, took 798 s, so 2,000 is about 17 minutes;
-# the 10 directly related to it took 22 s. Of the last 80 merged pull requests,
-# 76 related to 1,635 files or fewer and 4 to all 3,947, which is what a change
-# to `package.json` does. The narrowed list has no limit of its own: the
-# most-imported file had 628 direct test importers.
+# and the output says how many are left to PR CI. The limit is sized on the
+# slowest sandbox measured, 24 Dec 2026, two workers: 1,573 files took 1,958 s
+# there, over the job limit, and 798 s on a faster one. At the slower rate, up to
+# 1.3 s a file plus two minutes to generate and list, 1,000 files take about 24
+# minutes. Of the last 80 merged pull requests, 18 relate to more than 1,000
+# files. The narrowed list has no limit of its own: the most-imported file had
+# 628 direct test importers, about 16 minutes at that rate.
 #
 # The memory rule: it skips below 7 GiB, and gives each Node process a heap ceiling of
 # the runner's memory less 3 GiB, unless the caller already chose a heap size
@@ -39,7 +39,7 @@ set -euo pipefail
 MIN_GIB=7
 MIN_KB=$((MIN_GIB * 1024 * 1024))
 WORKERS=2
-MAX_FILES=2000
+MAX_FILES=1000
 # shellcheck source=scripts/ci/sekreton-runner-memory.sh
 source "$(dirname "${BASH_SOURCE[0]}")/sekreton-runner-memory.sh"
 
