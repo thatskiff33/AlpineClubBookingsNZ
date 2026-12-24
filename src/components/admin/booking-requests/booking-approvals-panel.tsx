@@ -2,7 +2,8 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -187,7 +188,7 @@ export function BookingApprovalsPanel({
     setError("");
     try {
       const response = await fetch(`/api/admin/booking-reviews?status=${filter}&page=${page}`);
-      if (!response.ok) throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+      if (!response.ok) throw await refusals.approvalsLoad(response, LOAD_FALLBACK);
       const data = await response.json();
       const rows: BookingReviewData[] = Array.isArray(data?.data) ? data.data : [];
       const pinned = await fetchOffPageQueueRecord("/api/admin/booking-reviews", "bookingId", focusedBookingId, rows);
@@ -289,11 +290,11 @@ export function BookingApprovalsPanel({
           ...(notifyMember !== undefined ? { notifyMember } : {}),
         }),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
         if (
           decision === "REJECTED" &&
-          data.reviewRecorded === true &&
+          data?.reviewRecorded === true &&
           (data.cancellationPending === true ||
             data.cancellationStatusUnconfirmed === true)
         ) {
@@ -321,7 +322,7 @@ export function BookingApprovalsPanel({
           setRecoveryAttentionVersion((version) => version + 1);
           return;
         }
-        throw new Error(data.error || "Failed to record decision");
+        throw refusals.review(response, data);
       }
       setNotesById((prev) => {
         const next = { ...prev };
@@ -351,7 +352,7 @@ export function BookingApprovalsPanel({
       notifyAdminQueueChanged();
       await fetchBookings();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to record decision");
+      showActionError(refusalMessageOr(err, refusals.DECISION_UNCONFIRMED));
     } finally {
       setReviewingId(null);
     }

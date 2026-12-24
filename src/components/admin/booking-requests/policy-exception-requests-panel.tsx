@@ -6,7 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { adminHref } from "@/lib/admin-hubs";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -315,7 +316,7 @@ export function PolicyExceptionRequestsPanel({
       const response = await fetch(
         `/api/admin/booking-exception-requests?status=${filter}&page=${page}`,
       );
-      if (!response.ok) throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+      if (!response.ok) throw await refusals.exceptionsLoad(response, LOAD_FALLBACK);
       const data = await response.json();
       if (!isCurrentRequest()) return false;
       const rows: QueueItem[] = Array.isArray(data?.data) ? data.data : [];
@@ -437,8 +438,8 @@ export function PolicyExceptionRequestsPanel({
           }),
         },
       );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
         const hostingPrompt = readHostingCoverageOverridePrompt(data);
         if (hostingPrompt) {
           setCoverageOverridePrompt({
@@ -447,7 +448,7 @@ export function PolicyExceptionRequestsPanel({
           });
           setCoverageOverrideConfirmed(false);
           setCoverageOverrideReason("");
-          throw new Error(
+          throw new ApiRefusalError(
             "Review the affected bookings and nights, then explicitly confirm the private override.",
           );
         }
@@ -463,11 +464,7 @@ export function PolicyExceptionRequestsPanel({
         // A kept-pending answer is NOT a failure of the officer's intent: the
         // request is still open and can be approved once beds free up. Say that
         // in those words rather than showing a bare error.
-        throw new Error(
-          data?.keptPending
-            ? `${data.error} The request is still pending.`
-            : data.error || "The decision could not be recorded",
-        );
+        throw refusals.exceptionDecision(response, data);
       }
       toast.success(
         action === "approve"
@@ -486,9 +483,7 @@ export function PolicyExceptionRequestsPanel({
       notifyAdminQueueChanged();
       await fetchItems();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "The decision could not be recorded",
-      );
+      setError(refusalMessageOr(err, refusals.DECISION_UNCONFIRMED));
     } finally {
       decisionInFlightRef.current.delete(item.id);
       setDecisionInFlight((current) => {

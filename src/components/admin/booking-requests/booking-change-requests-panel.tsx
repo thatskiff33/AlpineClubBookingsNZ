@@ -2,7 +2,8 @@
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { apiQuestionCodeFromBody, refusalMessageOr } from "@/lib/api-error-message";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -176,7 +177,7 @@ export function BookingChangeRequestsPanel({
     setError("");
     try {
       const response = await fetch(`/api/admin/booking-change-requests?status=${filter}&page=${page}`);
-      if (!response.ok) throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+      if (!response.ok) throw await refusals.changeRequestsLoad(response, LOAD_FALLBACK);
       const data = await response.json();
       const rows: BookingChangeRequestData[] = Array.isArray(data?.data) ? data.data : [];
       const pinned = await fetchOffPageQueueRecord("/api/admin/booking-change-requests", "requestId", requestId, rows);
@@ -251,20 +252,20 @@ export function BookingChangeRequestsPanel({
             : {}),
         }),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
         // #3750 decision 3: over-capacity past nights warn, and the officer
         // confirms on this card before the change is applied.
         // #4030 review C4: the figures moved under the officer; drop the stale
         // ones so Approve stays off until they are checked again.
-        if (data.code === "FIGURES_CHANGED") quotes.clear(request.id);
-        if (data.needsCapacityConfirmation === true) {
+        if (apiQuestionCodeFromBody(response.status, data) === "FIGURES_CHANGED") quotes.clear(request.id);
+        if (data?.needsCapacityConfirmation === true) {
           quotes.needsCapacity(
             request.id,
             Array.isArray(data.nightDetails) ? data.nightDetails : [],
           );
         }
-        throw new Error(data.error || "Failed to review request");
+        throw refusals.changeDecision(response, data);
       }
       quotes.clear(request.id);
 
@@ -284,7 +285,7 @@ export function BookingChangeRequestsPanel({
       notifyAdminQueueChanged();
       await fetchRequests();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to review request");
+      setError(refusalMessageOr(err, refusals.DECISION_UNCONFIRMED));
     } finally {
       decisionInFlightRef.current.delete(request.id);
       setDecisionInFlight((current) => {
