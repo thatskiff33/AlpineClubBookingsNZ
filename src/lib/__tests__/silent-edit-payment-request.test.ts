@@ -156,6 +156,12 @@ describe("silentEditPaymentRequestStillWanted", () => {
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("the booking no longer exists");
   });
 
+  it("MUTATION: retires a request once the booking is marked paid outside the app, which its invoice cannot show", async () => {
+    const booking = await h.bookingFindUnique();
+    h.bookingFindUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, manuallyMarkedPaidAt: AT } });
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("money has since been recorded for the booking");
+  });
+
   // Up $50, down $50, up $50: both increases leave $50 due, and the member is asked once, by the last.
   it("MUTATION: retires a request a later increase has asked for again, though the amount due is the same", async () => {
     changes([-1, 5_000], [1, -5_000], [2, 5_000]);
