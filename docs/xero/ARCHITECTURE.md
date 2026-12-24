@@ -3648,8 +3648,8 @@ no live note answers those, and none is taken off, because a mark made on a
 wrong figure would be for good. Nothing is marked while a card refund's reversal
 is on its way to Xero (`INV-PAY-151`), which takes cover away when it lands, or
 within an hour of an officer's resolve on the payment, which can still be
-withdrawn. Locks: [Marking a voided card refund note
-spare](../CONCURRENCY_AND_LOCKING.md#marking-a-voided-card-refund-note-spare-6010).
+withdrawn. Locks:
+[Marking a voided card refund note spare](../CONCURRENCY_AND_LOCKING.md#marking-a-voided-card-refund-note-spare-6010).
 
 **Who is told.** Stuck States lists every held note, whether or not the booking
 has a Xero invoice, and the nightly credit check alerts
