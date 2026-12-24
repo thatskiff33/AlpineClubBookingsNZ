@@ -74,8 +74,8 @@ let f: CardRefundVoidRaceFixture;
     it("MUTATION: voided between the run's coverage read and its hold read: nothing is made, and the $30 is still listed and raised next", async () => {
       await thirtyQueuedBesideANotedFifty();
       const holdModule = await import("@/lib/card-refund-void-hold");
-      const realRead = holdModule.readCardRefundVoidHold;
-      const spy = vi.spyOn(holdModule, "readCardRefundVoidHold").mockImplementationOnce(async (...args) => {
+      const realRead = holdModule.readUnheldCardRefundGap;
+      const spy = vi.spyOn(holdModule, "readUnheldCardRefundGap").mockImplementationOnce(async (...args) => {
         await f.inboundVoid(NOTED);
         return realRead(...args);
       });

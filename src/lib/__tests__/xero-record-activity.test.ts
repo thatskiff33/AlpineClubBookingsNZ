@@ -55,7 +55,7 @@ vi.mock("@/lib/prisma", () => ({
 // applies to these same links is pinned against the real builders in
 // `xero-server-deep-links.test.ts`; here it is stubbed out of the way.
 vi.mock("@/lib/xero-links", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/xero-links")>()),
+  ...((await importOriginal()) as typeof import("@/lib/xero-links")),
   buildXeroObjectUrl: (objectType: string, objectId: string) => `https://xero.test/${objectType}/${objectId}`,
   applyXeroOrgShortCode: (url: string | null) => url,
 }));

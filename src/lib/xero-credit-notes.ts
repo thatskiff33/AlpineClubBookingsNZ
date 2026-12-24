@@ -40,18 +40,14 @@ import { PaymentSource } from "@prisma/client";
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
-import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import { sizeCardRefundNote } from "@/lib/card-refund-note-size";
 import {
   CardRefundNoteHeldError,
-  cardRefundGapCents,
-  cardRefundVoidHeldMessage,
-  heldShareCents,
   paymentIdsWithVoidedNote,
-  readCloseVoidShares,
-  readCardRefundVoidHold,
+  readUnheldCloseGap,
   SKIPPED_AWAITING_OFFICER_KEY,
 } from "@/lib/card-refund-void-hold";
-import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
+import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
@@ -101,9 +97,6 @@ import { stampBookingModificationCreditXeroNote, stampCancellationCreditXeroNote
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { recordRefundNoteManifest } from "@/lib/member-money/doors";
-
-/** #4104: how often a card note re-reads the closes' figure until it agrees with the cash read between. */
-const STABLE_CLOSE_READ_ATTEMPTS = 3;
 
 export interface CreateXeroRefundCreditNoteOptions
   extends FindOrCreateXeroContactOptions {
@@ -409,8 +402,7 @@ export async function createXeroCreditNote(
     const coveredCents = await sumRefundCreditNoteCoverageCents(paymentId, resolvedCoverage);
     const paidAnotherWayTaskId = options?.paidAnotherWayTaskId ?? null;
     let uncoveredCents: number;
-    // #6010 (`INV-ADDPAY-069`): why, when a voided note holds refund money back.
-    let heldMessage: string | null = null;
+    let heldMessage: string | null = null; // #6010 (`INV-ADDPAY-069`): why, when a voided note holds refund money back.
     let evidenceLog: Record<string, unknown>;
     if (paidAnotherWayTaskId !== null) {
       // #3924 round 8 (money review, `INV-PAY-122`): a "Paid another way"
@@ -425,9 +417,7 @@ export async function createXeroCreditNote(
         );
       }
       // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back, read after its cover.
-      const closeHeld = await readCloseVoidShares(prisma, paymentId, paidAnotherWayTaskId);
-      if (heldShareCents(closeHeld) > 0) heldMessage = cardRefundVoidHeldMessage(closeHeld);
-      uncoveredCents = share.uncoveredCents - heldShareCents(closeHeld);
+      ({ unheldCents: uncoveredCents, heldMessage } = await readUnheldCloseGap(prisma, paymentId, paidAnotherWayTaskId, share.uncoveredCents));
       closeCoveredCents = share.coveredCents;
       evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
     } else if (cardRefundId !== null) {
@@ -438,41 +428,7 @@ export async function createXeroCreditNote(
       cardRefundCoveredCents = share.coveredCents;
       evidenceLog = { cardRefundId, refundAmountCents: share.amountCents, cardRefundCoveredCents: share.coveredCents, answeredCents: share.answeredCents, noteRoomCents: share.roomCents };
     } else {
-      // #3635 round-3 R1: the cash a note may answer, the figure the enqueue
-      // capped against, never refunds of late captures Xero never received.
-      // #4104 (A-F2): less the closes' cash their own notes do not cover yet,
-      // as the self-heal sizes a card note: a card note queued before its
-      // refund failed later never bills a close's cash. The two are read
-      // without a lock, so a close committing between them would count on one
-      // side only: read the closes' figure either side of the cash and size
-      // from a pair that agrees.
-      let closesUncoveredCents = await readPaidAnotherWayUncoveredCents(prisma, paymentId);
-      let eligible = await resolveRefundNoteEligibleCash({
-        id: payment.id,
-        bookingId: payment.bookingId,
-        refundedAmountCents: payment.refundedAmountCents,
-      });
-      for (let attempt = 1; ; attempt += 1) {
-        const after = await readPaidAnotherWayUncoveredCents(prisma, paymentId);
-        if (after === closesUncoveredCents) break;
-        if (attempt >= STABLE_CLOSE_READ_ATTEMPTS) {
-          throw new Error(`A "Paid another way" close on payment ${paymentId} kept changing while its card note was sized; the note will be retried`);
-        }
-        closesUncoveredCents = after;
-        eligible = await resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
-      }
-      const { evidence, eligibleCashCents } = eligible;
-      const cardGapCents = cardRefundGapCents(eligibleCashCents - coveredCents, closesUncoveredCents);
-      // #6010 (`INV-ADDPAY-069`): less what a voided note holds back, so a
-      // replacement queued before the hold existed, or before the void, raises
-      // nothing an officer has not answered for. Read LAST, after coverage: a
-      // void landing in between leaves the money counted covered and held
-      // both, so this run raises too little and never the voided note again.
-      const hold = await readCardRefundVoidHold(prisma, paymentId, cardGapCents);
-      const heldCents = heldShareCents(hold.card);
-      if (heldCents > 0) heldMessage = cardRefundVoidHeldMessage(hold.card);
-      uncoveredCents = cardGapCents - heldCents;
-      evidenceLog = { ...(heldCents > 0 ? { heldAfterVoidCents: heldCents } : {}), cashRefundCents: evidence.cashRefundCents, cashEvidenceSource: evidence.source, paidAnotherWayUncoveredCents: closesUncoveredCents };
+      ({ unheldCents: uncoveredCents, heldMessage, evidenceLog } = await sizeCardRefundNote(payment, coveredCents));
     }
 
     if (uncoveredCents <= 0 && heldMessage !== null) {

@@ -209,22 +209,38 @@ export async function readCloseVoidShares(db: HoldStore, paymentId: string, clos
   };
 }
 
+/** What may still be raised of an ask, and why the rest is held, where a voided note holds any back. */
+export interface UnheldGap {
+  unheldCents: number;
+  /** `cardRefundVoidHeldMessage`, or null when nothing is held. */
+  heldMessage: string | null;
+}
+
+function lessHeld(gapCents: number, shares: CardRefundVoidShares): UnheldGap {
+  const heldCents = heldShareCents(shares);
+  return { unheldCents: gapCents - heldCents, heldMessage: heldCents > 0 ? cardRefundVoidHeldMessage(shares) : null };
+}
+
+/** A "Paid another way" close's uncovered share, less what its own voided notes hold back. */
+export async function readUnheldCloseGap(db: HoldStore, paymentId: string, closeId: string, uncoveredCents: number): Promise<UnheldGap> {
+  return lessHeld(uncoveredCents, await readCloseVoidShares(db, paymentId, closeId));
+}
+
+/** The card gap (`cardRefundGapCents`), less what a voided note holds back. */
+export async function readUnheldCardRefundGap(db: HoldStore, paymentId: string, cardGapCents: number): Promise<UnheldGap> {
+  return lessHeld(cardGapCents, (await readCardRefundVoidHold(db, paymentId, cardGapCents)).card);
+}
+
 /**
- * A payment-wide gap split into what an officer must answer for (or said needs
- * no note) and what a card note may be raised for, for a caller that caps an
- * ask rather than measuring the whole gap (`readRefundCreditNoteGap` does
- * that). With nothing held the gap comes back untouched, closes' cash and all,
- * as such a caller read it before; with something held, the closes' cash is
- * taken off too, so the held refund is never filled from it.
+ * The same of a payment-wide gap, for a caller that caps an ask rather than
+ * measuring the whole gap (`readRefundCreditNoteGap` does that). With nothing
+ * held the gap comes back untouched, closes' cash and all, as such a caller
+ * read it before; with something held, the closes' cash is taken off too, so
+ * the held refund is never filled from it.
  */
-export async function readUnheldCardGap(
-  db: HoldStore,
-  paymentId: string,
-  uncoveredCents: number,
-): Promise<{ unheldCents: number; held: CardRefundVoidShares | null }> {
-  if (uncoveredCents <= 0) return { unheldCents: 0, held: null };
+export async function readUnheldCardGap(db: HoldStore, paymentId: string, uncoveredCents: number): Promise<UnheldGap> {
+  if (uncoveredCents <= 0) return { unheldCents: 0, heldMessage: null };
   const cardGapCents = cardRefundGapCents(uncoveredCents, await readPaidAnotherWayUncoveredCents(db, paymentId));
-  const hold = await readCardRefundVoidHold(db, paymentId, cardGapCents);
-  const heldCents = heldShareCents(hold.card);
-  return heldCents > 0 ? { unheldCents: cardGapCents - heldCents, held: hold.card } : { unheldCents: uncoveredCents, held: null };
+  const gap = await readUnheldCardRefundGap(db, paymentId, cardGapCents);
+  return gap.heldMessage !== null ? gap : { unheldCents: uncoveredCents, heldMessage: null };
 }
