@@ -29,9 +29,9 @@
  * cancelled (`changesWhetherNoteCounts`). A live reading over a live link
  * changes nothing the total reads, and keeps the funnel's own write: the
  * sync's first wait on the Payment row is then its allocation write or
- * removal, so a newer reading that removes an allocation still decides
- * straight after the settle it queued behind, before a cancel queued on
- * `lock(1)` reads the row.
+ * removal, so a newer reading that removes an allocation queues behind the
+ * settle alone. PostgreSQL does not promise whether it or a cancel queued on
+ * `lock(1)` goes next: whichever does reads links and total in agreement.
  *
  * Every other link of the note keeps the funnel's own transaction: a refund
  * note's void takes its Payment row there (#4200). No new advisory key and no
