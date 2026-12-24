@@ -3,6 +3,7 @@ import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { findEarlierKeyRefunds, type EarlierKeyRefunds } from "@/lib/card-refund-earlier-key-refund";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import { recordStripeRefundsAgainstTransaction, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
@@ -41,6 +42,16 @@ export class AnotherRefundSizesSupersededRowError extends UnattributedCardRefund
   }
 }
 
+/** #5535: the hold for the app's own refund under an earlier key of the debt that may, but does not clearly, pay it (`findEarlierKeyRefunds`). */
+export class EarlierKeyRefundBeforeResendError extends UnattributedCardRefundBeforeResendError {
+  constructor(stripeRefundIds: string[]) {
+    super(
+      stripeRefundIds,
+      "A refund the app itself made under an earlier request for this debt may already have paid it, and the app cannot tell for certain (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds leave nothing owed, close it with Nothing left owed in Stuck States.",
+    );
+  }
+}
+
 /**
  * The slice's captured charge, read straight from its ledger row. The row
  * stores no Stripe charge id: an intent has at most one succeeded charge, and
@@ -75,6 +86,7 @@ export async function preflightCardRefundResend({
   let updatedPlan = [...plan];
   // What the row holds now: the stored plan as read, then each plan written here.
   let storedPlan: Parameters<typeof onPlanWhere>[0] = operation.allocationPlan;
+  const hasStoredPlan = parseRefundAllocationPlan(operation.allocationPlan) !== null;
   const unmadeIds = new Set(plan.filter((slice) => !slice.madeRefundId).map((slice) => slice.paymentTransactionId));
   const charges = transactions.filter((row) => unmadeIds.has(row.id));
   if (charges.length !== unmadeIds.size) throw new Error("Refund preflight could not find every planned charge (INV-PAY-145)");
@@ -117,22 +129,29 @@ export async function preflightCardRefundResend({
         storedPlan = answeredPlan;
       }
     }
+    const counted = onCharge.filter((each) => isRecordedRefundStatus(each.status ?? "unknown") && !recorded.readAsRefused.includes(each.id));
     const matched = new Set<string>();
     const marked = updatedPlan.map((slice) => {
       if (slice.madeRefundId) return slice;
       const key = refundSliceStripeIdempotencyKey(stripeKeyPrefix, slice);
-      const refund = onCharge.find((each) =>
-        isRecordedRefundStatus(each.status ?? "unknown") &&
-        !recorded.readAsRefused.includes(each.id) &&
-        each.metadata?.[REFUND_SLICE_KEY_METADATA] === key,
-      );
+      const refund = counted.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
       if (!refund) return slice;
       matched.add(refund.id);
       return { ...slice, madeRefundId: refund.id };
     });
     let markError: Error | undefined;
+    let earlier: EarlierKeyRefunds | undefined;
     try {
-      if (matched.size > 0 && parseRefundAllocationPlan(operation.allocationPlan)) {
+      if (hasStoredPlan) {
+        // #5535: a slice moved to a new key since may have been paid under an
+        // earlier one. A row without a stored plan never moved.
+        earlier = await findEarlierKeyRefunds({ operationId: operation.id, paymentId: operation.paymentId, plan: marked, paymentTransactionId: charge.id, counted });
+        for (const [index, refundId] of earlier.adopt) {
+          marked[index] = { ...marked[index]!, madeRefundId: refundId };
+          matched.add(refundId);
+        }
+      }
+      if (matched.size > 0 && hasStoredPlan) {
         // Same plan guard as card-refund-resend-answer, on the stored plan as
         // read (a later charge's, on the plan written for the one before), and
         // this runner's claim. Provider reads and the Payment-row-locked ledger
@@ -174,6 +193,7 @@ export async function preflightCardRefundResend({
         errorMessage: error instanceof Error ? error.message : String(error),
       }).catch(() => {});
     });
+    if (earlier && earlier.hold.length > 0) throw new EarlierKeyRefundBeforeResendError(earlier.hold);
     const unexpected: string[] = [];
     if (settled) {
       for (const refundId of settled.holdingByOperation.get(operation.id) ?? []) {

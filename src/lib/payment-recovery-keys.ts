@@ -196,7 +196,8 @@ export function buildLegacyModificationRefundStripeKeyPrefix(operationId: string
 // replays the original response for 24 hours, so a refused slice moves to the
 // next generation (`refused1`, `refused2`, ...), a key never sent before.
 // An unanswered slice keeps its key; preflight adopts its refundSliceKey
-// evidence before replay even after expiry (`INV-PAY-147`).
+// evidence before replay even after expiry, and an earlier key's once the
+// slice has moved on (`INV-PAY-147`).
 const REFUSED_REFUND_KEY_SUFFIX = /^refused([1-9][0-9]{0,5})$/;
 
 export const isRefusedRefundKeySuffix = (value: unknown): value is string => typeof value === "string" && REFUSED_REFUND_KEY_SUFFIX.test(value);
@@ -209,6 +210,11 @@ export function nextRefusedRefundKeySuffix(current: string | undefined): string 
 export function refundSliceStripeIdempotencyKey(prefix: string, slice: { paymentTransactionId: string; amountCents: number; stripeKeySuffix?: string }): string {
   const key = `${prefix}_${slice.paymentTransactionId}_${slice.amountCents}`;
   return slice.stripeKeySuffix ? `${key}_${slice.stripeKeySuffix}` : key;
+}
+/** #5535 (`INV-PAY-147`): whether this is a key the builder above gives the slice under this prefix, in any generation. */
+export function isRefundSliceKeyOfAnyGeneration(key: string, prefix: string, slice: { paymentTransactionId: string; amountCents: number }): boolean {
+  const first = refundSliceStripeIdempotencyKey(prefix, { paymentTransactionId: slice.paymentTransactionId, amountCents: slice.amountCents });
+  return key === first || (key.startsWith(`${first}_`) && isRefusedRefundKeySuffix(key.slice(first.length + 1)));
 }
 /** #4516 (`INV-SSOT`): a Stripe key the sender with this prefix built: its one keyed request, or any slice's (above). */
 export function isStripeKeyOfSenderPrefix(key: string, prefix: string): boolean {
