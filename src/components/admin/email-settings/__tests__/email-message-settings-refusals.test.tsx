@@ -16,16 +16,14 @@ import { EmailMessageSettingsPanel } from "@/components/admin/email-settings/ema
 import {
   EMAIL_PREVIEW_FORBIDDEN,
   EMAIL_SETTINGS_VIEW_FORBIDDEN,
+  EMAIL_WRITES,
   LOAD_SETTINGS_FALLBACK,
   LOAD_TEMPLATES_FALLBACK,
   PREVIEW_FALLBACK,
-  emailWriteFailed,
-  emailWriteServerUnconfirmed,
-  emailWriteUnconfirmed,
   type EmailWrite,
 } from "@/components/admin/email-settings/email-settings-refusals";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { loadRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
  * #5347 step 13: the email settings and templates panel reads every refused
@@ -36,8 +34,7 @@ import { loadRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-r
  * show a 4xx's sentence (a template's validation problems listed beside it), and
  * say a server fault, a dropped connection or a success whose reply cannot be read
  * could not be confirmed, because none of the three routes writes in one
- * transaction. A failed write never touches what was typed; a reply the route
- * marked as saved is never called unconfirmed.
+ * transaction. A failed or unconfirmed write never touches what was typed.
  *
  * MUTATION PROOF. Put `throw new Error(apiErrorMessageFromBody(body, "Failed to
  * save email settings"))` back in `saveSettings` and its bare 403, its 5xx and its
@@ -175,7 +172,11 @@ const WRITES: Array<[string, EmailWrite, keyof Routes, () => Promise<void>, stri
 ];
 
 describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
-  it.each(refusalCases(emailWriteServerUnconfirmed(write)))("%s", async (caseName, answer, expected) => {
+  const { failed, outcome, check } = EMAIL_WRITES[write];
+  const unconfirmed = unconfirmedServerWriteMessage(outcome, check);
+  const unread = unverifiedWriteMessage(outcome, check);
+
+  it.each(refusalCases(unconfirmed))("%s", async (caseName, answer, expected) => {
     serve(only(route, answer));
     await act();
     await toastSays(expected);
@@ -191,20 +192,20 @@ describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   it("shows a 4xx with no sentence as the panel's own failure", async () => {
     serve(only(route, () => reply(400, {})));
     await act();
-    await toastSays(emailWriteFailed(write));
+    await toastSays(failed);
   });
 
   it("says the route's own 500 could not be confirmed, because the first of its two writes may have landed", async () => {
     serve(only(route, () => reply(500, { error: "Internal Server Error" })));
     await act();
-    await toastSays(emailWriteServerUnconfirmed(write));
+    await toastSays(unconfirmed);
   });
 
   it("says a dropped connection could not be confirmed, and keeps what was typed", async () => {
     dropWrites();
     await act();
-    await toastSays(emailWriteUnconfirmed(write));
-    expect(mocks.toastError.mock.calls.flat().join(" ")).not.toContain(emailWriteFailed(write));
+    await toastSays(unread);
+    expect(mocks.toastError.mock.calls.flat().join(" ")).not.toContain(failed);
     if (write === "settings") expect(screen.getByLabelText("Club name")).toHaveValue("Typed Club Name");
     if (write === "template") expect(screen.getByLabelText(typedLabel)).toHaveValue("Typed subject");
   });
@@ -212,15 +213,26 @@ describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   it("keeps what was typed after a refused write", async () => {
     const calls = serve(only(route, () => reply(500, {})));
     await act();
-    await toastSays(emailWriteServerUnconfirmed(write));
+    await toastSays(unconfirmed);
     if (write === "settings") expect(screen.getByLabelText("Club name")).toHaveValue("Typed Club Name");
     if (write === "template") expect(screen.getByLabelText("Subject")).toHaveValue("Typed subject");
     // No reload followed the refusal: only the two loads ran.
     expect(calls.mock.calls.filter(([, init]) => (init?.method ?? "GET") === "GET")).toHaveLength(2);
   });
 
-  it("treats a success whose reply cannot be read as saved, never unconfirmed", async () => {
-    serve(only(route, () => html(200)));
+  it("says a success whose reply cannot be read is unconfirmed, never saved, and keeps what was typed", async () => {
+    const calls = serve(only(route, () => html(200)));
+    await act();
+    await toastSays(unread);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    if (write === "settings") expect(screen.getByLabelText("Club name")).toHaveValue("Typed Club Name");
+    if (write === "template") expect(screen.getByLabelText("Subject")).toHaveValue("Typed subject");
+    // Nothing reloaded over what was typed: only the two loads ran.
+    expect(calls.mock.calls.filter(([, init]) => (init?.method ?? "GET") === "GET")).toHaveLength(2);
+  });
+
+  it("says so, without an error, when the route answers that it was saved", async () => {
+    serve();
     await act();
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1));
     expect(mocks.toastError).not.toHaveBeenCalled();
@@ -290,11 +302,11 @@ describe("the preview", () => {
 
 describe("the sentences an officer reads", () => {
   it("say what may have happened, that the typed text is still there, and how to check", () => {
-    expect(emailWriteServerUnconfirmed("settings")).toBe(
+    const sentence = (write: EmailWrite) => unconfirmedServerWriteMessage(EMAIL_WRITES[write].outcome, EMAIL_WRITES[write].check);
+    expect(sentence("settings")).toBe(
       "We could not confirm whether the email settings were saved. What you typed is still in the boxes. Copy it if you need it, then reload the page to see whether it was saved.",
     );
-    expect(emailWriteUnconfirmed("template")).toContain("could not verify whether the email template was saved");
-    expect(emailWriteServerUnconfirmed("reset")).toContain("reset to the built-in wording");
-    expect(ADMIN_FORBIDDEN_SAVE_REASON).toMatch(/not saved/);
+    expect(sentence("template")).toContain("whether the email template was saved. What you typed is still in the editor.");
+    expect(sentence("reset")).toContain("reset to the built-in wording. Your wording is still in the editor.");
   });
 });

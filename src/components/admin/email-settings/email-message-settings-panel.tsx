@@ -31,7 +31,8 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { readApiErrorBody, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import type { WriteReply } from "@/hooks/refused-write";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   EMAIL_SETTINGS_VIEW_FORBIDDEN,
@@ -41,7 +42,6 @@ import {
   emailPreviewRefusal,
   emailPreviewReply,
   sendEmailWrite,
-  type EmailWriteReply,
 } from "@/components/admin/email-settings/email-settings-refusals";
 
 // Lodge identity (lodge name, travel note, door code) is no longer edited here;
@@ -466,10 +466,10 @@ export function EmailMessageSettingsPanel() {
     setShowDiff(false);
   }
 
-  /** A refused write: its sentence as a toast, and a 403 also as the standing notice. */
-  function refuse({ refused }: Extract<EmailWriteReply, { ok: false }>) {
-    if (refused.forbidden) setForbiddenSave(refused.message);
-    toast.error(refused.message);
+  /** A refused or unconfirmed write: its sentence as a toast, and a 403 also as the standing notice. */
+  function refuse(reply: Extract<WriteReply, { ok: false }>) {
+    if (reply.forbidden) setForbiddenSave(reply.message);
+    toast.error(reply.message);
   }
 
   async function saveSettings() {
@@ -491,10 +491,7 @@ export function EmailMessageSettingsPanel() {
         }),
       );
       if (!reply.ok) return refuse(reply);
-      // Saved. A reply that cannot be read leaves the boxes as typed, which is
-      // what was saved.
-      const saved = (await readApiObjectOrNull(reply.response))?.settings;
-      if (saved) setSettings(saved as EmailSettings);
+      if (reply.body.settings) setSettings(reply.body.settings as EmailSettings);
       toast.success("Email settings saved");
     } finally {
       setSavingSettings(false);

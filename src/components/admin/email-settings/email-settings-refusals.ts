@@ -1,7 +1,6 @@
-import { refusedWriteFromBody, type RefusedWrite, type WriteRefusalReader } from "@/hooks/refused-write";
-import { loadRefusalFromBody, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { ApiRefusalError, jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
-import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { sendWrite, type WriteReply, type WriteWording } from "@/hooks/refused-write";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
 
 /**
  * The sentences the email settings and templates panel shows when a request is
@@ -28,37 +27,30 @@ export const EMAIL_PREVIEW_FORBIDDEN = `Your admin role cannot preview email tem
 
 export type EmailWrite = "settings" | "template" | "reset";
 
-/** A refusal with no sentence of its own, as the panel has always worded it. */
-const FAILED: Record<EmailWrite, string> = {
-  settings: "Failed to save email settings",
-  template: "Failed to save email template",
-  reset: "Failed to reset email template",
+export const EMAIL_WRITES: Record<EmailWrite, WriteWording> = {
+  settings: {
+    failed: "Failed to save email settings",
+    outcome: "the email settings were saved",
+    check: "What you typed is still in the boxes. Copy it if you need it, then reload the page to see whether it was saved.",
+  },
+  template: {
+    failed: "Failed to save email template",
+    outcome: "the email template was saved",
+    check: "What you typed is still in the editor. Copy it if you need it, then reload the page to see whether it was saved.",
+  },
+  reset: {
+    failed: "Failed to reset email template",
+    outcome: "the email template was reset to the built-in wording",
+    check: "Your wording is still in the editor. Reload the page to see whether it was replaced by the built-in wording.",
+  },
 };
-const OUTCOME: Record<EmailWrite, string> = {
-  settings: "the email settings were saved",
-  template: "the email template was saved",
-  reset: "the email template was reset to the built-in wording",
-};
-const CHECK: Record<EmailWrite, string> = {
-  settings: "What you typed is still in the boxes. Copy it if you need it, then reload the page to see whether it was saved.",
-  template: "What you typed is still in the editor. Copy it if you need it, then reload the page to see whether it was saved.",
-  reset: "Your wording is still in the editor. Reload the page to see whether it was replaced by the built-in wording.",
-};
-
-export const emailWriteFailed = (write: EmailWrite) => FAILED[write];
-
-/** A dropped connection: the request may have reached the route. */
-export const emailWriteUnconfirmed = (write: EmailWrite) => unverifiedWriteMessage(OUTCOME[write], CHECK[write]);
-
-/** A server fault, which may follow the first of the route's two writes. */
-export const emailWriteServerUnconfirmed = (write: EmailWrite) => unconfirmedServerWriteMessage(OUTCOME[write], CHECK[write]);
 
 /**
  * The validation problems the template routes list beside their generic
  * "Invalid email template", which is what tells an officer what to change
  * (#2267): each distinct message is joined onto the headline.
  */
-export function withTemplateIssues(headline: string, responseBody: unknown): string {
+function withTemplateIssues(headline: string, responseBody: unknown): string {
   const issues = (responseBody as { issues?: Array<{ message?: string }> } | null | undefined)?.issues;
   const details = Array.isArray(issues)
     ? Array.from(
@@ -66,22 +58,6 @@ export function withTemplateIssues(headline: string, responseBody: unknown): str
       )
     : [];
   return details.length > 0 ? `${headline}: ${details.join("; ")}` : headline;
-}
-
-/**
- * The shared save rule with this panel's two extensions: a server fault is
- * unconfirmed, and a 400 carries the template's validation list.
- */
-function writeReader(write: EmailWrite): WriteRefusalReader {
-  return (status, body, failed) => {
-    const refusal = saveRefusalFromBody(status, body, status >= 500 ? emailWriteServerUnconfirmed(write) : failed);
-    return status === 400 && write === "template" ? new ApiRefusalError(withTemplateIssues(refusal.message, body)) : refusal;
-  };
-}
-
-/** A refused write, worded: its sentence, and whether it was a 403 (the persistent notice). */
-export function emailWriteRefusal(write: EmailWrite, status: number, body: unknown): RefusedWrite {
-  return refusedWriteFromBody(status, body, FAILED[write], writeReader(write));
 }
 
 /**
@@ -94,20 +70,12 @@ export function emailPreviewRefusal(status: number, body: unknown): ApiRefusalEr
   return status === 400 ? new ApiRefusalError(withTemplateIssues(refusal.message, body)) : refusal;
 }
 
-/** What sending a write came to: the reply to read, or the refusal to show. */
-export type EmailWriteReply = { ok: true; response: Response } | { ok: false; refused: RefusedWrite };
-
-/** Sends a write and words every way it can fail: no answer, or a refusal (#5347). */
-export async function sendEmailWrite(write: EmailWrite, send: () => Promise<Response>): Promise<EmailWriteReply> {
-  let response: Response;
-  try {
-    response = await send();
-  } catch {
-    // The request may have reached the route before the connection dropped.
-    return { ok: false, refused: { message: emailWriteUnconfirmed(write), forbidden: false } };
-  }
-  if (response.ok) return { ok: true, response };
-  return { ok: false, refused: emailWriteRefusal(write, response.status, await readApiErrorBody(response)) };
+/** {@link sendWrite}, where a refused template save also lists the template's problems beside its 400. */
+export async function sendEmailWrite(write: EmailWrite, send: () => Promise<Response>): Promise<WriteReply> {
+  const reply = await sendWrite(send, EMAIL_WRITES[write]);
+  return !reply.ok && reply.status === 400 && write === "template"
+    ? { ...reply, message: withTemplateIssues(reply.message, reply.body) }
+    : reply;
 }
 
 /** A good preview reply's rendered subject and HTML, or `null` when it holds neither. */

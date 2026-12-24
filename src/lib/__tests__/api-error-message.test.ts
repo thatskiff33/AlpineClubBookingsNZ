@@ -13,7 +13,7 @@ import {
   refusalMessageOr,
   wordedForbiddenRefusal,
 } from "@/lib/api-error-message";
-import { emailPreviewRefusal, emailWriteRefusal } from "@/components/admin/email-settings/email-settings-refusals";
+import { emailPreviewRefusal, sendEmailWrite } from "@/components/admin/email-settings/email-settings-refusals";
 
 const FALLBACK = "Failed to save";
 
@@ -116,15 +116,16 @@ describe("apiErrorMessageFromBody", () => {
  */
 describe("a deliberately different reader stays different, on top of the shared rule", () => {
   const FAILED = "Failed to save email template";
+  const refusedSave = (body: unknown) => sendEmailWrite("template", async () => Response.json(body, { status: 400 }));
 
-  it("prefers the validation issue list the email template panel appends", () => {
-    expect(
-      emailWriteRefusal("template", 400, { error: "Invalid email template", issues: [{ message: "Subject is required" }] }).message,
-    ).toBe("Invalid email template: Subject is required");
-    expect(emailWriteRefusal("template", 400, { error: "", issues: [{ message: "Subject is required" }] }).message).toBe(
-      `${FAILED}: Subject is required`,
-    );
-    expect(emailWriteRefusal("template", 400, { error: { code: 7 }, issues: [] }).message).toBe(FAILED);
+  it("prefers the validation issue list the email template panel appends", async () => {
+    expect(await refusedSave({ error: "Invalid email template", issues: [{ message: "Subject is required" }] })).toMatchObject({
+      message: "Invalid email template: Subject is required",
+    });
+    expect(await refusedSave({ error: "", issues: [{ message: "Subject is required" }] })).toMatchObject({
+      message: `${FAILED}: Subject is required`,
+    });
+    expect(await refusedSave({ error: { code: 7 }, issues: [] })).toMatchObject({ message: FAILED });
     expect(emailPreviewRefusal(400, { error: "Invalid email template", issues: [{ message: "Subject is required" }] }).message).toBe(
       "Invalid email template: Subject is required",
     );
