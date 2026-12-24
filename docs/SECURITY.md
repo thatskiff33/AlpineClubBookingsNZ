@@ -1428,8 +1428,8 @@ otherwise blank a whole value, for an email address and for a phone-like number,
 act differently on the text before the JSON. In the log and in stored messages,
 only the word holding it is replaced: an officer reads a stored Xero failure for
 the sentence around it. Sentry gets none of the text before the JSON when it
-holds one, since the words around an address can name its owner. A line that was
-redacted before has its JSON judged as text too.
+holds one, since the words around an address can name its owner. In a line that was
+redacted before, phone-like numbers and secrets in keys go from the JSON too.
 
 ### Operator checklist
 

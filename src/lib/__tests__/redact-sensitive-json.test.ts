@@ -410,19 +410,35 @@ describe("redact-sensitive-json", () => {
     // The first pass leaves `[REDACTED]` in the sentence. Read as the start of
     // JSON, that bracket would send the whole line down the text rules, which
     // blank all of it for one long number and take seconds over long JSON.
-    it("keeps the sentence when a redacted line is redacted again", () => {
-      const line = 'Contact jane@example.test was rejected {"ErrorNumber":10,"at":1782864000000}';
-      expect(redactSensitiveText(redactSensitiveText(line))).toBe(
-        "Contact [REDACTED] was rejected [REDACTED]",
-      );
-      // What a second pass hid before still goes: a number, a key, a named token.
-      expect(redactSensitiveText("/pay/[REDACTED] failed [1782864000000]")).toBe(
-        "/pay/[REDACTED] failed [REDACTED]",
-      );
-      expect(redactSensitiveText('/pay/[REDACTED] failed {"jane@example.test":1}')).toBe(
-        "/pay/[REDACTED] failed [REDACTED]",
-      );
-      expect(redactSensitiveText(`/pay/[REDACTED] token=["${TOKEN}"]`)).not.toContain(TOKEN);
+    it("keeps the sentence and the JSON when a redacted line is redacted again", () => {
+      const line =
+        'Contact jane@example.test was rejected {"at":1782864000000,"Message":"Due date is required"}';
+      const shown =
+        'Contact [REDACTED] was rejected {"at":"[REDACTED]","Message":"Due date is required"}';
+      expect(redactSensitiveText(redactSensitiveText(line))).toBe(shown);
+      expect(redactSensitiveText(shown)).toBe(shown);
+
+      const path = `Bearer ${TOKEN} failed {"path":"/node_modules/@scope/pkg","ids":[${"1000,".repeat(80)}1]}`;
+      expect(redactSensitiveText(redactSensitiveText(path))).toBe(redactSensitiveText(path));
+      expect(redactSensitiveText(path)).toContain("@scope/pkg");
+    });
+
+    // The text rules hid these before the line was read as text and JSON.
+    it.each([
+      ["a phone-like number", "/pay/[REDACTED] failed [1782864000000]", '/pay/[REDACTED] failed ["[REDACTED]"]'],
+      ["a key holding an address", '/pay/[REDACTED] {"a":{"jane@example.test":1}}', '/pay/[REDACTED] {"a":{"[REDACTED]":1}}'],
+      ["a secret in a key", `/pay/[REDACTED] {"Bearer ${TOKEN}":1}`, '/pay/[REDACTED] {"Bearer [REDACTED]":1}'],
+      ["a number in JSON inside the JSON", '/pay/[REDACTED] {"m":"{\\"n\\":64211234567,\\"at\\":1}"}', '/pay/[REDACTED] {"m":"{\\"n\\":\\"[REDACTED]\\",\\"at\\":1}"}'],
+      ["the JSON a credential names", '/pay/[REDACTED] token=["x"]', '/pay/[REDACTED] token="[REDACTED]"'],
+    ])("hides %s in a line that was redacted before", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("leaves the numbers outside such a line alone", () => {
+      expect(redactSensitiveJson({ line: "[REDACTED] [1]", id: 64211234567 })).toEqual({
+        line: "[REDACTED] [1]",
+        id: 64211234567,
+      });
     });
 
     it("redacts a line with long JSON again without stalling", () => {

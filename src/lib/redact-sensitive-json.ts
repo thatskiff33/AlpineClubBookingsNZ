@@ -400,6 +400,13 @@ type RedactionContext = {
   maxEntries: number;
   /** See `RedactionOptions`. */
   blankTextBeforeJson: boolean;
+  /**
+   * Set inside the JSON of a line that was redacted before. The walk then also
+   * hides what only the text rules did there: phone-like numbers, and secrets
+   * in keys. `hiddenAsText` counts them.
+   */
+  readAsText: boolean;
+  hiddenAsText: number;
   entries: number;
   ancestors: WeakSet<object>;
   rendered: Map<object, Map<number, MemoisedSubtree>>;
@@ -426,6 +433,8 @@ function createContext(
     maxDepth,
     maxEntries,
     blankTextBeforeJson,
+    readAsText: false,
+    hiddenAsText: 0,
     entries: 0,
     ancestors: new WeakSet<object>(),
     rendered: new Map<object, Map<number, MemoisedSubtree>>(),
@@ -510,19 +519,30 @@ function redactJsonStringCandidate(
   // parsed document cannot contain an outer object, so sharing costs nothing and
   // keeps one guard.
   const outerRendered = ctx.rendered;
+  const outerReadAsText = ctx.readAsText;
+  const before = trimmed.slice(0, firstBraceIndex);
   ctx.rendered = new Map<object, Map<number, MemoisedSubtree>>();
+  ctx.readAsText ||= before.includes(REDACTED_SECRET);
   try {
-    const before = trimmed.slice(0, firstBraceIndex);
-    const json = JSON.stringify(redactSensitiveJsonValue(parsed, 0, ctx));
-    // The mark says this line was redacted before. Its JSON is then judged as
-    // text too, which also hides a phone-like number or a key holding an address.
-    return before.includes(REDACTED_SECRET)
-      ? redactTextWordByWord(before + json, ctx)
-      : redactTextWordByWord(before, ctx) + json;
+    const hiddenSoFar = ctx.hiddenAsText;
+    const text = redactSecretsInText(before);
+    const kept = maskSensitiveWords(text);
+    let json = JSON.stringify(redactSensitiveJsonValue(parsed, 0, ctx));
+    // `token=["x"]`: the text rules hide the start of what a credential names.
+    if (ctx.readAsText && redactSecretsInText(`${before}x`) !== `${text}x`) {
+      json = JSON.stringify(REDACTED_SECRET);
+      ctx.hiddenAsText += 1;
+    }
+    if (!ctx.blankTextBeforeJson) return kept + json;
+
+    if (ctx.hiddenAsText !== hiddenSoFar) return REDACTED_SECRET;
+    if (kept === text) return text + json;
+    return ctx.readAsText ? REDACTED_SECRET : REDACTED_SECRET + json;
   } catch {
     return null;
   } finally {
     ctx.rendered = outerRendered;
+    ctx.readAsText = outerReadAsText;
   }
 }
 
@@ -554,16 +574,13 @@ function redactSecretsInText(value: string): string {
 }
 
 /**
- * The text before JSON, by the same rules as any other text. Only the two that
- * blank a whole value differ: here an email address or a phone-like number
- * costs the word holding it, or everything under `blankTextBeforeJson`.
+ * The whole-value rules, for the text before JSON: an email address or a
+ * phone-like number costs the word holding it, not everything.
  */
-function redactTextWordByWord(text: string, ctx: RedactionContext): string {
-  const redacted = redactSecretsInText(text);
-  const kept = redacted.replace(/\S+/g, (word) =>
+function maskSensitiveWords(text: string): string {
+  return text.replace(/\S+/g, (word) =>
     isSensitiveWord(word) ? REDACTED_SECRET : word
   );
-  return ctx.blankTextBeforeJson && kept !== redacted ? REDACTED_SECRET : kept;
 }
 
 function redactSensitiveTextValue(
@@ -714,11 +731,15 @@ function redactPlainObject(
   const normalizedKeys = normalizedKeySet(keys);
   const result: Record<string, unknown> = {};
   for (const key of keys) {
+    const shownKey = ctx.readAsText
+      ? maskSensitiveWords(redactSecretsInText(key))
+      : key;
+    if (shownKey !== key) ctx.hiddenAsText += 1;
     if (
       isSensitiveJsonKey(key) ||
       isNameValuePairSecret(normalizeJsonKey(key), normalizedKeys)
     ) {
-      result[key] = REDACTED_SECRET;
+      result[shownKey] = REDACTED_SECRET;
       continue;
     }
     let entryValue: unknown;
@@ -726,10 +747,10 @@ function redactPlainObject(
       entryValue = (value as Record<string, unknown>)[key];
     } catch {
       // A throwing getter.
-      result[key] = UNREADABLE_VALUE;
+      result[shownKey] = UNREADABLE_VALUE;
       continue;
     }
-    result[key] = redactSensitiveJsonValue(entryValue, depth + 1, ctx);
+    result[shownKey] = redactSensitiveJsonValue(entryValue, depth + 1, ctx);
   }
   return result;
 }
@@ -751,6 +772,15 @@ function redactSensitiveJsonValue(
 
   if (typeof value === "string") {
     return redactSensitiveTextValue(value, ctx);
+  }
+
+  if (
+    ctx.readAsText &&
+    typeof value === "number" &&
+    hasPhoneLikeDigits(String(value))
+  ) {
+    ctx.hiddenAsText += 1;
+    return REDACTED_SECRET;
   }
 
   // Everything that is not an object or array leaves here, so the depth cap

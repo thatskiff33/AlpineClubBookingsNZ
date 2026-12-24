@@ -406,6 +406,15 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     },
   );
 
+  it("sends the rest of a line whose text before JSON held a token", () => {
+    const json = `{"path":"/node_modules/@scope/pkg","ids":[${"1000,".repeat(80)}1]}`;
+    expect(redactTokensInJson({ note: `Bearer ${TOKEN} failed ${json}` })).toEqual({
+      note: `Bearer [REDACTED] failed ${json}`,
+    });
+    // An address beside what an earlier pass redacted still costs the whole line.
+    expect(redactTokensInText('/pay/[REDACTED] jane@example.test {"a":1}')).toBe("[REDACTED]");
+  });
+
   it("redactTokensInJson judges what the first pass turned into text", () => {
     const error = new Error("failed");
     error.name = `Bearer ${TOKEN}`;
