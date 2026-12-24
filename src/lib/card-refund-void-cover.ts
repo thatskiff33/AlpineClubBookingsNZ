@@ -78,6 +78,19 @@ async function refundMoneyMayReturn(db: Reader, { payment, gap }: PaymentVoids):
   return failedCents > 0 || onRefundedTotalCents < onRefundRowsCents;
 }
 
+/**
+ * How long cover rests on an officer's fresh resolve before a note is marked
+ * spare on it: the request that made the mark can still withdraw it and its
+ * note (`withdrawResolveRecordingRefundNote`), and a spare is never unmarked.
+ */
+const RESOLVE_SETTLING_MS = 60 * 60 * 1000;
+
+/** Whether such a resolve was made on the payment. */
+export async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - RESOLVE_SETTLING_MS);
+  return (await db.xeroSyncOperation.count({ where: { localModel: "Payment", localId: paymentId, manuallyResolvedAt: { gt: since } } })) > 0;
+}
+
 /** A card refund's "none needed" note whose answer was about more than the note holds now. */
 export interface OutlivedNoneNeeded {
   note: CardRefundVoidedNote;
@@ -90,7 +103,13 @@ export interface OutlivedNoneNeeded {
 /**
  * The "none needed" answers other cover, or a failure, has overtaken. An answer
  * on this release leaves none (`trimNoneNeededVoids`,
- * `settleNoneNeededAfterFailure`); an older one does.
+ * `settleNoneNeededAfterFailure`), and an older one does. So, on either, does a
+ * refunded total that falls short (#3640), a capture's Xero receipt that is
+ * retired, or a note resolved by hand.
+ *
+ * STATED LIMIT: it goes by what the note holds. A later refund at least as large
+ * as the answer fills that up again before the nightly run looks, and reads as
+ * the refund the answer was about: `docs/xero/ARCHITECTURE.md`, "Rolling back".
  *
  * An answer is cut down only to nothing, never to part. Held to what is left,
  * it could be holding a refund made since, which nobody was asked about; let go

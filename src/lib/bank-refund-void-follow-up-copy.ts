@@ -307,9 +307,9 @@ export function cardRefundVoidQuestionContext(parts: { bookingReference: string;
   return `Booking ${parts.bookingReference}. ${refunded} ${RETIRED_NOTE_NO_NEW_NOTE} If Xero has a different credit note for it, choose "${CARD_REFUND_VOID_ALREADY_MADE_LABEL}".`;
 }
 
-/** Said of a note asked about twice: money an officer said needs none may come back, because a refund on the payment failed or its Xero receipt was voided. */
+/** Said of a note asked about twice: money an officer said needs none may come back, because a refund on the payment failed or its Xero receipt was voided; or a note made for it since leaves a later refund waiting. */
 export function cardRefundVoidAskedAgainMessage(reason: string | null): string {
-  return `An officer said before that no credit note was needed${reason ? ` ("${reason}")` : ""}. Since then a card refund on this payment failed, or its Xero receipt was voided, so check which refunds still stand and answer again.`;
+  return `An officer said before that no credit note was needed${reason ? ` ("${reason}")` : ""}. Since then a card refund on this payment failed, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`;
 }
 
 /** The dialog's line when the amount moves while it is open. */

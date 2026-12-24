@@ -27,8 +27,9 @@
  * rollback or still running during a deploy, can raise a note for that money,
  * or record a refund's failure, without trimming: the answer would then hold
  * back the next refund, and nobody would be asked. So the same nightly run
- * settles every such note (`readOutlivedNoneNeeded`). Until that run, a new
- * refund that lands may be held back: the stated limit.
+ * settles every such note (`readOutlivedNoneNeeded`). A new refund that lands
+ * before that run may be held back until it, or, if it is as large as the
+ * answer, for good: the stated limit.
  */
 import type { Prisma } from "@prisma/client";
 
@@ -37,7 +38,7 @@ import { readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack } from "@/l
 import { readVoidedBankRefundNoteLinkIds } from "@/lib/bank-refund-void-scan";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
-import { liveNotesCoverEveryCardRefund, readOutlivedNoneNeeded, readPaymentVoids, type OutlivedNoneNeeded } from "@/lib/card-refund-void-cover";
+import { liveNotesCoverEveryCardRefund, readOutlivedNoneNeeded, readPaymentVoids, resolvedJustNow, type OutlivedNoneNeeded } from "@/lib/card-refund-void-cover";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { settleOutlivedNoneNeeded } from "@/lib/card-refund-void-settle";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -175,18 +176,6 @@ async function readTidyWork(db: Reader, paymentId: string): Promise<TidyWork> {
 }
 
 const hasTidyWork = ({ spares, outlived }: TidyWork) => spares.length + outlived.length > 0;
-
-/**
- * How long cover rests on an officer's fresh resolve before a note is marked
- * spare on it: the request that made the mark can still withdraw it and its
- * note (`withdrawResolveRecordingRefundNote`), and a spare is never unmarked.
- */
-const RESOLVE_SETTLING_MS = 60 * 60 * 1000;
-
-async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promise<boolean> {
-  const since = new Date(now.getTime() - RESOLVE_SETTLING_MS);
-  return (await db.xeroSyncOperation.count({ where: { localModel: "Payment", localId: paymentId, manuallyResolvedAt: { gt: since } } })) > 0;
-}
 
 /**
  * Mark one payment's spare voided notes and settle its outlived "none needed"

@@ -25,7 +25,8 @@ None
   officer was shown. While a failed card refund on the payment is still being put right and another note covers part
   of what is refunded, "none needed" about a card refund is refused too, and so is either other answer when it would cap another
   unanswered note below what that note could hold. Every answer about a card refund is refused while an earlier "none
-  needed", left whole by an older release, waits for the nightly run to take it back.
+  needed", overtaken since (usually by an older release), waits for the nightly run to take it back, or would be trimmed
+  within an hour of an officer's resolve on the payment.
   A note's own run takes no lock while it is sized (`card-refund-note-size.ts`), so it reads the cover, then what the
   voided notes hold back, then the cover again. An answer that commits in between adds cover and lets the held refund
   go; the run sees the cover move, raises nothing and goes back to `PENDING` for the next run, with no failure recorded.

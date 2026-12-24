@@ -575,10 +575,12 @@ you). None of them sends or takes back any money:
   is then recorded as this refund's note.
 - **None is needed.** Only if Xero should hold no credit note for this refund.
   Say why: the reason goes in the audit log. The app does not ask about this
-  money again, with two exceptions. If another voided note covers the same
+  money again, except in these cases. If another voided note covers the same
   refund, that note is listed next: answer it too. If a card refund on the
   payment fails later and the app cannot tell which one you meant, the row comes
-  back with the reason given before. A later refund on the same payment is still
+  back with the reason given before. The row can also come back if a credit note
+  was made for this refund after all, or its payment's receipt was voided in
+  Xero. A later refund on the same payment is still
   asked about, or gets its own credit note.
 
 Each row is answered **once**. If someone else has answered it, or the amount
@@ -598,9 +600,11 @@ the Xero operations list.
 
 Any answer about a card refund can be refused because "an earlier "None is
 needed" answer on this payment was about more money than is waiting on it now".
-That can happen only after the club has been back on an older version of the app,
-or in the hours after an update. Nothing is wrong with your answer: the overnight
-check sorts out the earlier one, and may list it again. Answer the next day.
+That usually follows a return to an older version of the app, or an update. It
+can also follow a receipt voided in Xero, a refund total being put right, or a
+Xero operation someone has just resolved by hand. Nothing is wrong with your
+answer: the overnight check sorts out the earlier one, and may list it again.
+Answer the next day.
 
 What the app still does by itself:
 
@@ -751,8 +755,8 @@ who can read the membership roll or the club's money.
 | **Paid another way** says the late card charge's Xero record "changed while you were closing it" | An officer resolved or withdrew the charge's record in Xero while you were closing the refund | Reload the page. The dialog then says what will be recorded in Xero now |
 | **Exhausted recovery operations** counts a booking change's card request that stopped on its first refusal, and the email says its card request is "already recorded for another change to the same booking" | Two changes to one booking ended up with one card request, recorded for the other change; a retry would be refused the same way, so the app stopped at once | The money is still owed. See [A booking change's card request that stopped on its first refusal](#a-booking-changes-card-request-that-stopped-on-its-first-refusal) |
 | **Try the card again** or **Nothing left owed** says the card refund "changed while you were settling it", or "is being tried again" | Someone else settled or retried it, or a refund was recorded on the payment, since the page loaded. The list refreshes behind the dialog | Check the row again before doing anything more |
-| A voided card refund note answered **None is needed** is listed again | A card refund on the same payment failed at Stripe since, and the app cannot tell which refund the answer was about | Read the earlier reason on the row, check the payment's refunds, and answer again |
-| **Answer** on a voided card refund note says an earlier **None is needed** answer "was about more money than is waiting on it now" | An older version of the app raised a note for that money, or recorded a failed refund, and left the earlier answer as it was | Nothing was recorded. The overnight check settles the earlier answer, and may list it again. Answer the next day |
+| A voided card refund note answered **None is needed** is listed again | A card refund on the same payment failed at Stripe since, and the app cannot tell which refund the answer was about. Or its Xero receipt was voided, or a credit note was made for it, and a later refund may be what is waiting | Read the earlier reason on the row, check the payment's refunds, and answer again |
+| **Answer** on a voided card refund note says an earlier **None is needed** answer "was about more money than is waiting on it now" | Usually an older version of the app raised a note for that money, or recorded a failed refund, and left the earlier answer as it was | Nothing was recorded. The overnight check settles the earlier answer, and may list it again. Answer the next day |
 | A card refund's credit note was voided in Xero and no new one appeared overnight | The app asks an officer instead of making another (#6010) | Find it in [Card refunds whose Xero credit note was voided](#card-refunds-whose-xero-credit-note-was-voided) |
 | **Answer** on a voided card refund note says another credit note for this payment is on its way to Xero | A new note for the payment is queued or being sent, and could be mistaken for the one you asked for | Wait until it shows as sent on the Xero operations list, then answer again |
 | **Nothing left owed** says "something is owed on this card refund again" | The Stripe refund that covered it failed or was taken back | Check what the member is owed and settle it with **Paid another way** |

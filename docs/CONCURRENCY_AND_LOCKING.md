@@ -10391,8 +10391,8 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
 
-The same transaction settles the "none needed" answers that no longer fit, which
-an older release leaves behind (`readOutlivedNoneNeeded`,
+The same transaction settles the "none needed" answers that no longer fit, most
+often because an older release left them behind (`readOutlivedNoneNeeded`,
 `src/lib/card-refund-void-cover.ts`; `settleOutlivedNoneNeeded`). One whose note
 holds nothing, and to which no money can come back, becomes a spare; any other is
 taken back so the officer is asked again. Only one that reads the same both times
@@ -10445,12 +10445,14 @@ may be recorded once only, on any payment. One transaction, in this order
 3. under both, the gap and the hold again. The answer is refused (409) when the
    note is already answered, holds nothing, or holds another amount than the
    officer was shown. An answer about a card refund is refused too while an
-   earlier "none needed" on the payment, overtaken by an older release, must be
+   earlier "none needed" on the payment has been overtaken and must be
    asked about again (`readOutlivedNoneNeeded`): the nightly run settles that;
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
 5. the trim of any "none needed" note that shares the answered note's money (the
-   card refunds, or one close) to what it still holds, then the marker on
+   card refunds, or one close) to what it still holds, refused if there is one to
+   trim and an officer resolved a Xero operation on the payment within the last
+   hour, which can still be withdrawn (`resolvedJustNow`); then the marker on
    the voided link (`writeBankRefundVoidMarker`), written only over the state it
    was decided on. **It is the once-only claim**: a second
    press or a second officer waits at step 1, then finds the marker at step 3

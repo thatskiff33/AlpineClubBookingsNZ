@@ -3721,7 +3721,10 @@ read, so:
   release's note, which nobody was asked about. So is one to which money can come
   back, because a card refund on the payment ever failed, one is left out for
   want of a receipt in Xero, or the refunded total falls short of its refund
-  rows. That one may hold up to what the answer was about.
+  rows. That one may hold up to what the answer was about. The run goes by what
+  the note holds, so a refund made before it, and at least as large as the
+  answer, looks like the refund the answer was about: nothing is settled, and
+  nobody is asked (step 8 of "Rolling back" says what to do).
 
 **None is needed** is refused while a failed card refund on the payment is still
 to be sent again or closed, or its close's reversal invoice is still to reach
@@ -3737,7 +3740,11 @@ refund, "none needed" on the first moves the question to the second.
 
 All three answers about a card refund are refused while an earlier "none needed"
 on the payment waits for the nightly run to take it back (above). Answering would
-trim it first, and could leave it holding a refund nobody was asked about. An
+trim it first, and could leave it holding a refund nobody was asked about. That
+is usually an older release's doing, but a refunded total that falls short, or a
+capture's receipt retired in Xero, does it too. They are refused as well when
+answering would trim an earlier "none needed" within an hour of an officer's
+resolve on the payment, which can still be withdrawn. An
 answer about a close touches no card refund's note, so it is taken.
 
 Locks:
@@ -3751,7 +3758,8 @@ up to 50 payments; an old worker, for a row already queued; and an officer's
 Retry on an old page. A later nightly run then marks those voids spare, or, on a
 payment whose voids are never marked, settles a "none needed" answer (above).
 Until that run, such an answer can hold back a new refund with nobody asked. The
-run then asks an officer about it: see step 8 below.
+run then asks an officer about it, unless the refund is as large as the answer:
+see step 8 below, and check such a payment by hand.
 
 **Rolling back.** A release from before the officer is asked raises a new note
 for a voided card note again. It cannot read an answer, only the notes recorded
@@ -3794,14 +3802,20 @@ rollback, once the old release's own note is there:
    there would leave that refund with no credit note.
 7. Leave the older release's note for a refund answered **None is
    needed** until you upgrade again: voided before then, it is made again the
-   next night. Void it after the first nightly credit check that follows the
-   upgrade. The app then asks about it, so answer again.
-8. That first check settles each **None is needed** the older release raised a
-   note for. Until it runs, the old answer can hold back a card refund made, or
-   sent again, on that payment after the older release's note, and no list shows
-   it. The check then puts the money on Stuck States, with the reason given
-   before. So once it has run, look there for each payment you wrote down, and
-   answer for the refund made since.
+   next night. After the first nightly credit check that follows the upgrade, do
+   step 8 for the payment. Then void the note only if no card refund was made, or
+   sent again, on the payment after that answer. The app asks about the voided
+   note, so answer again.
+8. Check by hand each payment you wrote down for **None is needed**. A card
+   refund made, or sent again, before that first nightly check may have been held
+   back by the old answer. One smaller than the answer is on Stuck States after
+   the check, with the reason given before: answer it. One as large is on no
+   list. So add up the payment's card refunds that still stand, leave out those
+   that need no note, and compare that with its credit notes in Xero. If the
+   notes come to less and Stuck States lists nothing for the payment, make a note
+   in Xero for the difference. If they agree, leave the older release's note: it
+   now stands for the later refund. If someone has voided it, choose **Make a new
+   credit note** for it, not **None is needed**.
 
 A hand-made note recorded for a "Paid another way" close is not read as that
 close's by an older release, so it can lower what that release raises for the
@@ -3812,7 +3826,7 @@ answers and raises nothing by itself, so nothing above applies to it. It ignores
 the cap on the other notes and never settles a "none needed", so it can ask about
 more than it should, and a later refund on a payment whose refund failed after
 "none needed" can go without a note. The first nightly check after you upgrade
-again settles those answers, and asks about a refund made in the meantime, as in
+again settles those answers. Check a refund made before that check by hand, as in
 step 8. An answer already taken back is simply asked about again, without
 the reason given before.
 

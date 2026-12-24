@@ -41,7 +41,7 @@ import {
 import { BankRefundVoidAnswerRefusal, voidedNoteSentence, writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";
-import { readOutlivedNoneNeeded, readPaymentVoids } from "@/lib/card-refund-void-cover";
+import { readOutlivedNoneNeeded, readPaymentVoids, resolvedJustNow } from "@/lib/card-refund-void-cover";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { freezeCutsOtherShares, freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
 import type { ClubFormat } from "@/lib/club-format";
@@ -109,7 +109,7 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
   // A close's note is about what the bank paid, which no card refund's failure changes.
   const leavesMoneyUnasked = note.paidAnotherWayTaskId === null && voids.gap.coveredCents > 0 && (input.answer === "none-needed" || freezeCutsOtherShares(voids.notes, note));
-  // Any answer about a card refund trims the card refunds' "none needed" notes, and one overtaken by an older release may need asking about instead.
+  // Any answer about a card refund trims the card refunds' "none needed" notes, and one that has been overtaken may need asking about instead.
   const earlierOvertaken = note.paidAnotherWayTaskId === null && (await readOutlivedNoneNeeded(db, voids)).some(({ askAgain }) => askAgain);
   if ((leavesMoneyUnasked || earlierOvertaken) && (await failedRefundStillOwed(db, paymentId))) {
     throw new BankRefundVoidAnswerRefusal(REFUND_STILL_OWED_MESSAGE, 409);
@@ -235,7 +235,8 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
     await lockVoidedNoteLinks(tx, notes);
     // An older "none needed" that other cover has since left holding nothing would take back what this answer frees.
-    await trimNoneNeededVoids(tx, paymentId, note);
+    // Trimmed for good on an officer's fresh resolve, that note could not come back if the resolve is withdrawn.
+    if ((await trimNoneNeededVoids(tx, paymentId, note)) > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
     const amountCents = note.awaitingOfficerCents;
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: input.answer,

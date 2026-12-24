@@ -586,6 +586,15 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       });
 
+      it("STATED LIMIT: a refund as large as the old answer lands before the nightly run: it reads as the refund the answer was about, so nobody is asked, and the older release's note stands for it", async () => {
+        await fortyAnswered(0);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        await f.cardRefund(4_000);
+        expect(await markSpares()).toBe(0);
+        expect(await f.asked()).toEqual([]);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 4_000, noneNeededCents: 4_000, cardNoteRaisableCents: 0 });
+      });
+
       it("MUTATION: only part of the $40 raised by an older release: the officer is asked about the $25 left, and the next refund is raised whole", async () => {
         await fortyAnswered(2_000);
         await f.note({ id: `${P}-older`, cents: 1_500 });
@@ -625,6 +634,22 @@ let f: CardRefundVoidRaceFixture;
           expect(await f.asked()).toEqual(expect.arrayContaining([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } }), expect.objectContaining({ heldCents: 3_000, noneNeededBefore: null })]));
           await f.answer(`${P}-n30`, picked);
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000 })]);
+        });
+
+        it("MUTATION: refused within an hour of a resolve that covers the overtaken one, for that resolve can still be withdrawn; taken after", async () => {
+          await fortyAnswered(0);
+          await f.cardRefund(3_000);
+          await f.note({ id: `${P}-n30`, cents: 3_000, state: "voided" });
+          await f.note({ id: `${P}-byhand`, cents: 4_000 });
+          const row = await f.prisma.xeroSyncOperation.create({
+            data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-byhand`, manuallyResolvedAt: new Date(NOW.getTime() - 5 * 60_000) },
+          });
+          await expect(f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("tonight's credit check must settle that first") });
+          expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+
+          await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+          await f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" });
+          expect(await outcomeOf(`${P}-n40`)).toBe("spare");
         });
 
         it("MUTATION: about a \"Paid another way\" close: taken, and the card refund's answer is left for that run", async () => {

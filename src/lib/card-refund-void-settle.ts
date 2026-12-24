@@ -78,7 +78,8 @@ async function readVoidsWithNoneNeeded(tx: Prisma.TransactionClient, paymentId: 
   return voids && { gap: voids.gap, noneNeeded: voids.notes.filter(({ link }) => isNoneNeeded(link.metadata)) };
 }
 
-async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly CardRefundVoidedNote[]): Promise<void> {
+/** Returns how many it trimmed. */
+async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly CardRefundVoidedNote[]): Promise<number> {
   const toTrim = noneNeeded.filter(({ capCents, noneNeededCents }) => capCents !== noneNeededCents);
   await lockVoidedNoteLinks(tx, toTrim);
   for (const { link, noneNeededCents } of toTrim) {
@@ -88,6 +89,7 @@ async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly Car
          SET "metadata" = jsonb_set("metadata", ARRAY[${BANK_REFUND_VOID_MARKER_KEY}]::text[], ("metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${trimmed}::jsonb)
        WHERE "id" = ${link.id} AND "metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'`;
   }
+  return toTrim.length;
 }
 
 /**
@@ -96,11 +98,11 @@ async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly Car
  * and make one that holds nothing a spare, so neither ever holds back a later
  * refund. An answer says nothing about another pool's money, so it leaves that
  * alone; and before an answer about a card refund, one the officer must be asked
- * about again has refused it (`readOutlivedNoneNeeded`).
+ * about again has refused it (`readOutlivedNoneNeeded`). Returns how many it trimmed.
  */
-export async function trimNoneNeededVoids(tx: Prisma.TransactionClient, paymentId: string, answered: CardRefundVoidedNote): Promise<void> {
+export async function trimNoneNeededVoids(tx: Prisma.TransactionClient, paymentId: string, answered: CardRefundVoidedNote): Promise<number> {
   const noneNeeded = (await readVoidsWithNoneNeeded(tx, paymentId))?.noneNeeded ?? [];
-  await trimToHeld(tx, noneNeeded.filter((note) => note.paidAnotherWayTaskId === answered.paidAnotherWayTaskId));
+  return trimToHeld(tx, noneNeeded.filter((note) => note.paidAnotherWayTaskId === answered.paidAnotherWayTaskId));
 }
 
 /**
@@ -118,8 +120,8 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   const noneNeeded = (voids?.noneNeeded ?? []).filter((note) => note.paidAnotherWayTaskId === null);
   if (!voids || noneNeeded.length === 0) return;
   const answeredCents = noneNeeded.reduce((sum, { link }) => sum + (readBankRefundVoidMarker(link.metadata)?.amountCents ?? 0), 0);
-  if (voids.gap.coveredCents === 0 && voids.gap.cardGapCents + failedCents <= answeredCents) return trimToHeld(tx, noneNeeded);
-  await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
+  if (voids.gap.coveredCents === 0 && voids.gap.cardGapCents + failedCents <= answeredCents) await trimToHeld(tx, noneNeeded);
+  else await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
 }
 
 /** Take these notes' "none needed" back, so the officer is asked again, about `shareCents` at most, and told what was said. */

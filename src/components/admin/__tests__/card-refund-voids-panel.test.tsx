@@ -193,7 +193,7 @@ describe("the officer's answer (#6010)", () => {
 
   it("a note asked about again says what was answered before and why it is back", () => {
     render(<CardRefundVoidsPanel rows={[row({ noneNeededBefore: { reason: "Invoice voided too" } }), row({ linkId: "link-2", noneNeededBefore: { reason: null } })]} />);
-    expect(listed()[0]).toHaveTextContent('An officer said before that no credit note was needed ("Invoice voided too"). Since then a card refund on this payment failed, or its Xero receipt was voided, so check which refunds still stand and answer again.');
+    expect(listed()[0]).toHaveTextContent(`An officer said before that no credit note was needed ("Invoice voided too"). Since then a card refund on this payment failed, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`);
     expect(listed()[1]).toHaveTextContent("no credit note was needed. Since then a card refund");
   });
 

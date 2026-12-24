@@ -51,6 +51,8 @@ let paymentRow: { id: string; bookingId: string; refundedAmountCents: number; xe
 let owed: Array<{ idempotencyKey: string; allocationPlan: unknown }> = [];
 /** The payment's refund rows, a failed one included. */
 let refundRows: Array<{ amountCents: number; status: string }> = [];
+/** When an officer last resolved a Xero operation on the payment by hand. */
+let resolvedAt: Date[] = [];
 /** Whether this answer's own transaction wrote the queued row, and what that row asks for. */
 let ownRow = true;
 let queuedPayload: Record<string, unknown> = {};
@@ -73,6 +75,7 @@ const db = {
     findFirst: vi.fn(async ({ where: { xeroObjectId } }: { where: { xeroObjectId: string } }) =>
       raisedBy[xeroObjectId] ? { id: "row", correlationKey: null, requestPayload: raisedBy[xeroObjectId] } : null),
     findUnique: vi.fn(async () => ({ requestPayload: queuedPayload })),
+    count: vi.fn(async ({ where }: { where: { manuallyResolvedAt: { gt: Date } } }) => resolvedAt.filter((at) => at > where.manuallyResolvedAt.gt).length),
   },
   $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => runStatement(strings.join("?").replace(/\s+/g, " ").trim(), values)),
 };
@@ -201,6 +204,7 @@ beforeEach(() => {
   owed = [];
   ownRow = true;
   refundRows = [];
+  resolvedAt = [];
   refunded(5_000);
   mocks.pendingReversal.mockResolvedValue(0);
   mocks.closeShare.mockResolvedValue(null);
@@ -505,7 +509,7 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
     });
   });
 
-  describe("an earlier none needed about more than it holds now, which only an older release leaves", () => {
+  describe("an earlier none needed about more than it holds now, usually an older release's doing", () => {
     const OVERTAKEN =
       'Nothing was recorded. An earlier "None is needed" answer on this payment was about more money than is waiting on it now, and tonight\'s credit check must settle that first. Answer again tomorrow.';
     beforeEach(() => voided("n40", 4_000, { metadata: noneNeeded(4_000), updatedAt: new Date("2026-06-10T00:00:00.000Z") }));
@@ -523,6 +527,19 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
       refundRows = [{ amountCents: 5_000, status: "succeeded" }];
       expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
       expect(metadataOf("n40").bankRefundVoid).toMatchObject({ outcome: "spare" });
+    });
+
+    it("MUTATION: 409 where it now holds nothing, within an hour of an officer's resolve on the payment, which can still be withdrawn", async () => {
+      resolvedAt = [new Date("2026-06-30T23:30:00.000Z")];
+      // The transaction undoes the trim, which this stand-in cannot: the real-PostgreSQL suite proves that.
+      await expect(answer("n50", FRESH)).rejects.toMatchObject({ status: 409, message: OVERTAKEN });
+      expect(metadataOf("n50").bankRefundVoid).toBeUndefined();
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+    });
+
+    it("taken once that resolve is more than an hour old", async () => {
+      resolvedAt = [new Date("2026-06-30T22:30:00.000Z")];
+      expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
     });
 
     it("the failure is put right first while its refund is still owed, which tonight's check cannot do", async () => {
