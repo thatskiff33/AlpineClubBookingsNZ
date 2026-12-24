@@ -176,6 +176,10 @@ vi.mock("@/lib/booking-split-summary", () => ({
 import { POST as confirmDraftRoute } from "@/app/api/bookings/[id]/confirm-draft/route";
 import { hostingCoverageActorOptions } from "@/lib/adult-member-hosting-review";
 import { POST as createPaymentIntentRoute } from "@/app/api/payments/create-payment-intent/route";
+import { bookingWrite } from "@/components/booking-control-refusals";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
+import { sendBookingConfirmedEmail } from "@/lib/email";
+import { enqueueXeroBookingInvoiceOperation } from "@/lib/xero-operation-outbox";
 
 const MEMBER_ID = "member-1";
 const BOOKING_ID = "draft-2266";
@@ -307,27 +311,90 @@ describe("#2266 door 1 — confirm-draft refuses an unresolved review", () => {
   });
 });
 
-describe("#4738 — confirm-draft re-asserts $0 under the lock", () => {
-  it("refuses a draft priced between the outer check and the lock, writing and posting nothing", async () => {
-    const draft = flaggedDraft({ adminReviewStatus: "APPROVED" });
-    mocks.prismaBookingFindUnique.mockResolvedValue(draft);
-    // The member added a priced guest after the outer $0 check passed.
-    mocks.txBookingFindUnique.mockResolvedValue({
-      ...draft,
-      finalPriceCents: 12_000,
-      guests: [{ id: "g1", nights: [] }, { id: "g2", nights: [] }],
-    });
+/**
+ * ALP-1087: each condition is checked before the locks and again under them, and
+ * a member who meets it is told the same thing either way. A refusal under the
+ * locks used to be a bare `Error`, so it became a 500, which the screen rightly
+ * words as an unknown outcome.
+ */
+describe("ALP-1087 — confirm-draft says why it refused", () => {
+  const draft = () => flaggedDraft({ requiresAdminReview: false, adminReviewStatus: null });
+  const confirm = () => confirmDraftRoute(confirmRequest(), { params: Promise.resolve({ id: BOOKING_ID }) });
 
-    await expect(
-      confirmDraftRoute(confirmRequest(), {
-        params: Promise.resolve({ id: BOOKING_ID }),
-      }),
-    ).rejects.toThrow(/payment flow/i);
+  const CHECKED_TWICE: Array<[string, Record<string, unknown> | null, number, string]> = [
+    ["is no longer a draft", { status: "PAID" }, 400, "Booking is not a draft"],
+    ["has been deleted", null, 404, "Booking not found"],
+    [
+      "needs admin review",
+      { requiresAdminReview: true, adminReviewStatus: "PENDING" },
+      409,
+      "This booking needs admin review before it can be confirmed",
+    ],
+    ["is no longer free", { finalPriceCents: 12_000 }, 400, "Use the payment flow to complete non-zero bookings"],
+  ];
+  const NO_BEDS = "Not enough beds available for your dates.";
 
+  /** The draft passes the outer checks, and `change` is what the locks then reveal. */
+  function changedUnderTheLocks(change: Record<string, unknown> | null) {
+    mocks.prismaBookingFindUnique.mockResolvedValue(draft());
+    mocks.txBookingFindUnique.mockImplementation(async (args: { select?: unknown }) =>
+      args.select
+        ? { lodgeId: "lodge-1" }
+        : change && { ...draft(), ...change, guests: [{ id: "g1", nights: [] }] },
+    );
+  }
+
+  async function expectRolledBackWithNothingWritten() {
     expect(mocks.prismaTransaction).toHaveBeenCalledTimes(1);
+    await expect(mocks.prismaTransaction.mock.results[0]!.value).rejects.toThrow();
     expect(mocks.txPaymentCreate).not.toHaveBeenCalled();
     expect(mocks.txBookingUpdate).not.toHaveBeenCalled();
     expect(confirmationLedger.postStoredBookingConfirmationLedgerLines).not.toHaveBeenCalled();
+    expect(sendBookingConfirmedEmail).not.toHaveBeenCalled();
+    expect(enqueueXeroBookingInvoiceOperation).not.toHaveBeenCalled();
+  }
+
+  it.each(CHECKED_TWICE)("before the locks, when the booking %s", async (_label, change, status, sentence) => {
+    mocks.prismaBookingFindUnique.mockResolvedValue(change && { ...draft(), ...change });
+
+    const res = await confirm();
+
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ error: sentence });
+    expect(mocks.prismaTransaction).not.toHaveBeenCalled();
+  });
+
+  // The route's real reply, through the screen's real wording.
+  describe.each<RefusalAudience>(["member", "admin"])("under the locks, as the %s reads it", (audience) => {
+    beforeEach(() => {
+      if (audience === "member") return;
+      mocks.auth.mockResolvedValue({ user: { id: "officer-1", roles: ["ADMIN"] } });
+      mocks.hasAdminAccess.mockReturnValue(true);
+    });
+    const press = () => sendWrite(confirm, bookingWrite(audience, "confirmDraft"));
+
+    it.each(CHECKED_TWICE)("when the booking %s", async (_label, change, status, sentence) => {
+      changedUnderTheLocks(change);
+
+      expect(await press()).toMatchObject({ ok: false, status, message: sentence });
+      await expectRolledBackWithNothingWritten();
+    });
+
+    it("when the lodge has filled", async () => {
+      changedUnderTheLocks({});
+      mocks.checkCapacityForGuestRanges.mockResolvedValue({ available: false, nightDetails: [] });
+
+      expect(await press()).toMatchObject({ ok: false, status: 409, message: NO_BEDS });
+      await expectRolledBackWithNothingWritten();
+    });
+  });
+
+  it("leaves an unexpected error to become a 500, never a refusal", async () => {
+    changedUnderTheLocks({});
+    const fault = new Error("connect ECONNREFUSED 10.0.0.4");
+    mocks.txPaymentCreate.mockRejectedValueOnce(fault);
+
+    await expect(confirm()).rejects.toBe(fault);
   });
 });
 

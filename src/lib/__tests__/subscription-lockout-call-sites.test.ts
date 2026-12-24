@@ -292,13 +292,21 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     const source = readRepoFile(
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
     );
+    // The RETURN is what must come first, not the question. That
+    // `draftConfirmationRefusal` refuses a priced draft is pinned in
+    // `issue-2266-draft-review-doors.test.ts`.
+    const refusalQuestion = source.indexOf(
+      "const refusal = draftConfirmationRefusal(booking);",
+    );
     const pricedDraftRefusal = source.indexOf(
-      "Use the payment flow to complete non-zero bookings",
+      "{ error: refusal.message }, { status: refusal.status }",
+      refusalQuestion,
     );
     const subscriptionGate = source.indexOf(
       'subscriptionLockoutMode === "HARD_BLOCK"',
     );
 
+    expect(refusalQuestion).toBeGreaterThan(-1);
     expect(pricedDraftRefusal).toBeGreaterThan(-1);
     expect(subscriptionGate).toBeGreaterThan(-1);
     expect(

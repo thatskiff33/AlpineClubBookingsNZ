@@ -925,8 +925,8 @@ const SUBSCRIPTION_HARD_BLOCK_GATED_STATUSES: readonly string[] = ["DRAFT"];
  *
  * The status list above is necessary and was not sufficient, and the missing half
  * cost this entry a fabricated refusal. `confirm-draft` is a TWO-CONDITION door:
- * it 400s on any status but `DRAFT`, and then, at
- * `confirm-draft/route.ts` ("Use the payment flow to complete non-zero
+ * it 400s on any status but `DRAFT`, and then, in
+ * `draft-confirmation-refusal.ts` ("Use the payment flow to complete non-zero
  * bookings"), it 400s again on any draft whose `finalPriceCents` is not zero —
  * BEFORE the subscription refusal below it. A priced draft is completed through
  * `POST /api/payments/create-payment-intent`, which takes it `DRAFT ->

@@ -8,6 +8,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BookingRequestContactPicker,
@@ -114,6 +115,48 @@ describe("booking request contact picker: the check made on opening", () => {
     key: "contacts",
     viewForbidden: REQUEST_CONTACTS_FORBIDDEN,
     failed: REQUEST_CONTACT_CHECK_FAILED,
+  });
+
+  describe("while it is still running", () => {
+    const CHECKING = /Checking for existing contacts that match this request/;
+    it("says so in a region that was already there, so a screen reader hears it", () => {
+      const pending = () => new Promise<Response>(() => {});
+      // The first paint, before the check starts.
+      const firstPaint = renderToString(<Picker start={{ mode: "create" }} />);
+      expect(firstPaint).toContain('role="status"');
+      expect(firstPaint).not.toMatch(CHECKING);
+
+      renderPicker(pending, found, "create");
+      expect(screen.getByRole("status")).toHaveTextContent(CHECKING);
+    });
+
+    function renderWaiting() {
+      let answer!: (response: Response) => void;
+      renderPicker(() => new Promise<Response>((resolve) => { answer = resolve; }), found, "create");
+      expect(screen.getByRole("status")).toHaveTextContent(CHECKING);
+      return (response: Response) => act(async () => answer(response));
+    }
+
+    it.each<[string, Answer, () => void]>([
+      ["a match", found, () => expect(screen.getByText("Ridge School")).toBeInTheDocument()],
+      ["nobody", none, () => expect(screen.queryByRole("alert")).not.toBeInTheDocument()],
+      ["a refusal", refused, () => expect(screen.getByRole("alert")).toHaveTextContent(DUPLICATE)],
+    ])("says it is checking, until it answers with %s", async (_label, reply, expectShown) => {
+      const answer = renderWaiting();
+      await answer(await reply());
+
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+      expectShown();
+    });
+
+    it("stops saying so once the officer has chosen a contact", async () => {
+      renderWaiting();
+      fireEvent.click(screen.getByLabelText(/Map to an existing/));
+      typeSearch("ridge");
+      fireEvent.click(await screen.findByText("Ridge School"));
+
+      expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    });
   });
 
   it("says a new contact could be a duplicate, until one is chosen", async () => {

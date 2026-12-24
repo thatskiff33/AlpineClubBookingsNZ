@@ -196,6 +196,14 @@ describe("confirming a draft", () => {
     expect(await screen.findByText(TRANSACTION_CONTENDED_MESSAGE)).toBeInTheDocument();
   });
 
+  it.each<RefusalAudience>(["admin", "member"])("tells the %s the lodge is full, not that the outcome is unknown", async (audience) => {
+    const sentence = "Not enough beds available for your dates.";
+    await confirmDraft(audience, () => Response.json({ error: sentence }, { status: 409 }));
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText(/could not (confirm|verify) whether/)).not.toBeInTheDocument();
+  });
+
   it("reloads the page once the server says it is confirmed", async () => {
     await confirmDraft("member", () => Response.json({ success: true }));
 
