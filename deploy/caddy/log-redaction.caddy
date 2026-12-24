@@ -34,10 +34,11 @@
 # The expression below is that module's three expressions (literal path, encoded
 # path, query) combined into the one expression Caddy allows per field; each
 # alternative captures its own prefix, so `${1}${2}${3}` re-emits whichever
-# matched and the others expand to nothing. KEEP THE TWO IN STEP: a new
-# token-bearing prefix added there is added here in the same change, in both
-# spellings. A divergence is how a path ends up redacted in one log and printed
-# in the other.
+# matched and the others expand to nothing. KEEP THE TWO IN STEP: a prefix
+# added to that module's `TOKEN_PATH_PREFIXES` is added here in the same change,
+# in both spellings of all three rules. A divergence is how a path ends up
+# redacted in one log and printed in the other, so
+# `src/lib/__tests__/token-path-redaction.test.ts` fails on one.
 #
 # `Referer` gets the same treatment as the URI, and that is not belt and braces:
 # every request a browser makes from a `/pay/<token>` page carries that token in
@@ -60,9 +61,9 @@
 # credential headers from logs unless the global `log_credentials` is set, and it
 # is not set anywhere in this repository.
 fields {
-	request>uri regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
-	request>headers>Referer regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	request>uri regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests/verify|booking-requests/respond|school-bookings/confirm|join/verify)/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests%2Fverify|booking-requests%2Frespond|school-bookings%2Fconfirm|join%2Fverify)%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	request>headers>Referer regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests/verify|booking-requests/respond|school-bookings/confirm|join/verify)/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests%2Fverify|booking-requests%2Frespond|school-bookings%2Fconfirm|join%2Fverify)%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
 	request>headers>Next-Url delete
 	request>headers>Next-Router-State-Tree delete
-	resp_headers>Location regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)/|/booking-requests/(?:verify|respond)/|/group-bookings/join/verify/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
+	resp_headers>Location regexp "(/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests/verify|booking-requests/respond|school-bookings/confirm|join/verify)/)[A-Za-z0-9_-]+|((?i)%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance|family-invite|booking-requests%2Fverify|booking-requests%2Frespond|school-bookings%2Fconfirm|join%2Fverify)%2F)[A-Za-z0-9_-]+|((?i)[?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#]+" "${1}${2}${3}REDACTED"
 }

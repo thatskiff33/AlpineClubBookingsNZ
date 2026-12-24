@@ -257,6 +257,27 @@ describe("redact-sensitive-json", () => {
     ).toBe("/group-bookings/join/verify/[REDACTED]/extra?keep=true");
   });
 
+  it.each([
+    "/family-invite/",
+    "/school-bookings/confirm/",
+    "/join/verify/",
+  ])("redacts the token after %s, plain and URL-encoded", (prefix) => {
+    const token = "0123456789abcdef".repeat(4);
+    expect(
+      redactSensitiveText(`GET https://example.test${prefix}${token}?x=1 200`)
+    ).toBe(`GET https://example.test${prefix}[REDACTED]?x=1 200`);
+
+    const encoded = encodeURIComponent(prefix);
+    expect(
+      redactSensitiveText(`GET /login?callbackUrl=${encoded}${token} 302`)
+    ).toBe(`GET /login?callbackUrl=${encoded}[REDACTED] 302`);
+
+    // The page above it is not a token link.
+    expect(redactSensitiveText(`GET ${prefix.slice(0, -1)} 200`)).toBe(
+      `GET ${prefix.slice(0, -1)} 200`
+    );
+  });
+
   it("redacts token-bearing callback URLs after URL encoding", () => {
     expect(
       redactSensitiveText(

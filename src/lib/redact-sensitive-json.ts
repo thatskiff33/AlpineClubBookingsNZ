@@ -497,10 +497,34 @@ function redactJsonStringCandidate(
 // 256-bit bearer token in the path, and it is the one token here that a stranger
 // can walk into a building and photograph, so keeping it out of proxy and Sentry
 // logs matters at least as much as for the emailed ones.
-const TOKEN_PATH_PATTERN =
-  /(\/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)\/|\/booking-requests\/(?:verify|respond)\/|\/group-bookings\/join\/verify\/)[A-Za-z0-9_-]+/g;
-const ENCODED_TOKEN_PATH_PATTERN =
-  /(%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+/gi;
+/**
+ * The path in front of every `[token]` page and API route, without its slashes.
+ * It may start anywhere in an address, so `pay` covers `/api/pay/<token>` and
+ * `join/verify` covers `/group-bookings/join/verify/<token>`.
+ * `token-path-redaction.test.ts` fails when a `[token]` directory under
+ * `src/app` is missing here, or when `deploy/caddy/log-redaction.caddy`, which
+ * has to spell the list out, names a different one.
+ */
+export const TOKEN_PATH_PREFIXES = [
+  "membership-cancellation",
+  "chores",
+  "nominations",
+  "pay",
+  "lodge-maintenance",
+  "family-invite",
+  "booking-requests/verify",
+  "booking-requests/respond",
+  "school-bookings/confirm",
+  "join/verify",
+] as const;
+const TOKEN_PATH_PATTERN = new RegExp(
+  `(/(?:${TOKEN_PATH_PREFIXES.join("|")})/)[A-Za-z0-9_-]+`,
+  "g"
+);
+const ENCODED_TOKEN_PATH_PATTERN = new RegExp(
+  `(%2F(?:${TOKEN_PATH_PREFIXES.join("|").replaceAll("/", "%2F")})%2F)[A-Za-z0-9_-]+`,
+  "gi"
+);
 
 function redactSensitiveTextValue(
   value: string,

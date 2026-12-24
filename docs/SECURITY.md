@@ -1363,6 +1363,8 @@ https://<host>/pay/<token>
 https://<host>/booking-requests/verify/<token>
 ```
 
+`TOKEN_PATH_PREFIXES` in `src/lib/redact-sensitive-json.ts` is the full list.
+
 URL paths are routinely captured by:
 
 - Next.js / Node access logs
@@ -1388,6 +1390,11 @@ value is emitted by the Pino logger or attached to an `err` payload. This
 covers structured request logs, captured error stacks, URL-encoded login
 callback paths, and any other observability surface that flows through
 `redactSensitiveText`.
+
+Caddy's log filter (`deploy/caddy/log-redaction.caddy`) cannot import that list,
+so it repeats it. `src/lib/__tests__/token-path-redaction.test.ts` reads every
+`[token]` page and API route from `src/app` and fails when either one misses a
+route, plain or URL-encoded.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
