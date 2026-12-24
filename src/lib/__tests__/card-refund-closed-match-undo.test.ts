@@ -1,13 +1,13 @@
 /**
  * #5535 (`INV-PAY-176`): `closedMatchUndo`, the one reading of whether a dashboard-refund match can be undone after its
- * card refund closed, and `dashboardMatchUndoRefusal`, the reading for a match on any row. The Undo runs them under its
+ * card refund closed, and `dashboardMatchUndoStanding`, the reading for a match on any row. The Undo runs them under its
  * locks (the real-PostgreSQL suites); the list and the email say the second, so the three can never disagree.
  */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchUndo, dashboardMatchUndoRefusal } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchUndo, dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 
@@ -88,28 +88,30 @@ describe("undoing a match after its card refund closed", () => {
 });
 
 describe("what the list and the email say of a match", () => {
-  const refusal = (from: DeadCardRefundPayment) => dashboardMatchUndoRefusal(from, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, NOW);
+  const standing = (from: DeadCardRefundPayment) => dashboardMatchUndoStanding(from, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, NOW);
+  const refused = (refusal: string | null) => ({ refusal, holdsLess: false });
+  const undoable = (holdsLess: boolean) => ({ refusal: null, holdsLess });
   const open = (over: Partial<DeadCardRefundPayment> = {}) => payment({ recoveryOperations: [row({ status: "FAILED", succeededAt: null })], ...over });
 
   it("reads a closed card refund by the Undo's own rule", () => {
-    expect(refusal(payment())).toBeNull();
-    expect(refusal(payment({ amountCents: 8_000 }))).toBe(CLOSED_MATCH_NOTHING_LEFT);
-    expect(refusal(payment({ recoveryOperations: [] }))).toBe(CLOSED_MATCH_NOT_UNDOABLE);
+    expect(standing(payment())).toEqual(undoable(false));
+    expect(standing(payment({ amountCents: 8_000 }))).toEqual(refused(CLOSED_MATCH_NOTHING_LEFT));
+    expect(standing(payment({ recoveryOperations: [] }))).toEqual(refused(CLOSED_MATCH_NOT_UNDOABLE));
   });
 
-  it("MUTATION: refuses a match on an open card refund too, where the member would be owed less than the refund", () => {
-    expect(refusal(open())).toBeNull();
-    expect(refusal(open({ amountCents: 8_000 }))).toBe(CLOSED_MATCH_NOTHING_LEFT);
-    expect(refusal(open({ amountCents: 15_000 }))).toBe(CLOSED_MATCH_TOO_LITTLE_LEFT);
+  it("MUTATION: never refuses a match on an open card refund, and says where the payment holds less than the amount", () => {
+    expect(standing(open())).toEqual(undoable(false));
+    expect(standing(open({ amountCents: 8_000 }))).toEqual(undoable(true));
+    expect(standing(open({ amountCents: 15_000 }))).toEqual(undoable(true));
   });
 
-  it("MUTATION: never refuses a whole-group refund's open row by this payment's figure, which its money is no part of", () => {
+  it("MUTATION: compares no whole-group refund's open row with this payment's figure, which its money is no part of", () => {
     const group = row({ status: "FAILED", succeededAt: null, idempotencyKey: "group_settlement_refund_recovery_set-1" });
-    expect(refusal(open({ recoveryOperations: [group] }))).toBeNull();
+    expect(standing(open({ recoveryOperations: [group] }))).toEqual(undoable(false));
   });
 
   it("offers the Undo on an open card refund whose mark is already gone: the Undo still drops the answer", () => {
     const unmarked = row({ status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }] });
-    expect(refusal(open({ recoveryOperations: [unmarked] }))).toBeNull();
+    expect(standing(open({ recoveryOperations: [unmarked] }))).toEqual(undoable(false));
   });
 });

@@ -9,7 +9,7 @@ vi.mock("@/lib/dashboard-refund-match-alert", async (original) => ({
   sendDashboardRefundMatchedAlerts: sendMatched,
 }));
 
-import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import {
@@ -701,7 +701,7 @@ describe("an officer's answer", () => {
   });
 
   // #5535 review: the list offers no Undo here, so neither does the server.
-  it("MUTATION: refuses to undo an open row's match the payment can no longer owe again, and writes nothing", async () => {
+  it("undoes an open row's match whatever the payment still holds: its debt stands on that row (INV-PAY-176)", async () => {
     const op = {
       ...operation({ status: "FAILED" }),
       paymentId: "pay-1",
@@ -724,7 +724,7 @@ describe("an officer's answer", () => {
       spy.mockRestore();
       return { done, wrote: harness.updates.length + harness.created.length };
     };
-    expect(await undo(4_000)).toEqual({ done: CLOSED_MATCH_NOTHING_LEFT, wrote: 0 });
+    expect(await undo(4_000)).toEqual({ done: null, wrote: 2 });
     expect(await undo(9_000)).toEqual({ done: null, wrote: 2 });
   });
 

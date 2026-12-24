@@ -5112,8 +5112,8 @@ can undo it (owner, 24 Dec 2026).
   open row is unmarked, its hold restored.
   A closed row stays closed: its debt moves to a dead row,
   `card_refund_still_owed_answer-<answer>`, which an officer may still answer.
-  Either is refused unless the payment then owes exactly the slice more
-  (`dashboardMatchUndoRefusal`).
+  Refused unless the payment then owes exactly the slice more. An open row's
+  never is: its debt stands in full on that row.
 - **Told:** an automatic match stores its alert in its transaction
   (INV-INT-042), withdrawn once undone. No send or note waits on it. Stuck
   States lists 90 days.

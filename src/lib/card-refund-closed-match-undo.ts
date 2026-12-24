@@ -4,8 +4,7 @@
  * The closed row stays closed. The slice the refund paid gives up its mark and says its debt moved (`owedAgain`), and
  * that debt is raised again on a row of its own, born dead (`buildCardRefundOwedAfterUndoRecoveryKey`), so nothing is
  * sent. `closedMatchUndo` is the one reading of whether that can be done and what it writes (`INV-SSOT`).
- * `dashboardMatchUndoRefusal` is the one reading of whether any match can be undone, its card refund open or closed, by
- * the same figures: the list and the email say it, and the Undo refuses by it under its locks. Pure.
+ * `dashboardMatchUndoStanding` is what the list and the email say of any match, its card refund open or closed. Pure.
  */
 import { refundSliceWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
 import { deadCardRefundRowKind, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
@@ -31,7 +30,7 @@ function owes(payment: DeadCardRefundPayment): number {
  * Why the payment cannot owe the refund's amount again, or null: with its rows as an Undo leaves them and the open
  * question it leaves in place of the match, what the payment owes back must rise by exactly that amount.
  */
-function refusalOnceUndone(
+function shortfallOnceUndone(
   payment: DeadCardRefundPayment,
   stripeRefundId: string,
   amountCents: number,
@@ -83,7 +82,7 @@ export function closedMatchUndo(
     undoneRefundId: match.stripeRefundId,
   };
   const idempotencyKey = buildCardRefundOwedAfterUndoRecoveryKey(match.answerId);
-  const refusal = refusalOnceUndone(payment, match.stripeRefundId, slice.amountCents, [
+  const refusal = shortfallOnceUndone(payment, match.stripeRefundId, slice.amountCents, [
     ...payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, allocationPlan: closedPlan as unknown as typeof row.allocationPlan } : row)),
     {
       ...operation,
@@ -102,28 +101,35 @@ export function closedMatchUndo(
   return refusal !== null ? { refusal } : { refusal: null, amountCents: slice.amountCents, closedPlan, owedSlice, idempotencyKey };
 }
 
+/** What the list, the email and the dialog say of undoing a match, by the figures the Undo itself reads. */
+export interface DashboardMatchUndoStanding {
+  /** Why it cannot be undone, or null when it can. */
+  refusal: string | null;
+  /** Its card refund is still open, and the payment no longer holds the whole amount, so its figure shows only what is left. */
+  holdsLess: boolean;
+}
+
 /**
- * Why a match cannot be undone, or null when it can, whatever its card refund's status: what the list and the email say,
- * and what the Undo itself refuses by.
- * A match on an open row is refused by the same test as a closed one: an Undo that leaves the member owed less than the
- * refund would put the app's figure and the journal apart. It says nothing of a row a runner holds, which only waits.
+ * A closed card refund's match is refused as the Undo refuses it (`closedMatchUndo`). An open one's can always be undone
+ * (INV-PAY-176): the debt stands on its own row, for its whole amount, whatever the payment still holds.
  */
-export function dashboardMatchUndoRefusal(
+export function dashboardMatchUndoStanding(
   payment: DeadCardRefundPayment,
   match: { answerId: string; operationId: string; stripeRefundId: string },
   now: Date,
-): string | null {
+): DashboardMatchUndoStanding {
   const operation = payment.recoveryOperations.find((row) => row.id === match.operationId);
-  if (!operation || !isOpenCardRefundOperationStatus(operation.status)) return closedMatchUndo(payment, match, now).refusal;
+  if (!operation || !isOpenCardRefundOperationStatus(operation.status)) return { refusal: closedMatchUndo(payment, match, now).refusal, holdsLess: false };
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
   const slice = plan?.find((each) => each.madeRefundId === match.stripeRefundId);
   // A whole-group refund's money is never this payment's own, so its figure has nothing to compare.
-  if (!plan || !slice || !isOwedCardRefundOperation(operation)) return null;
+  if (!plan || !slice || !isOwedCardRefundOperation(operation)) return { refusal: null, holdsLess: false };
   const unmarked = plan.map((each) => refundSliceWithoutMark(each, match.stripeRefundId));
-  return refusalOnceUndone(
+  const shortfall = shortfallOnceUndone(
     payment,
     match.stripeRefundId,
     slice.amountCents,
     payment.recoveryOperations.map((row) => (row.id === operation.id ? { ...row, allocationPlan: unmarked as unknown as typeof row.allocationPlan } : row)),
   );
+  return { refusal: null, holdsLess: shortfall !== null };
 }

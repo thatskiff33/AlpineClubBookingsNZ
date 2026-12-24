@@ -162,6 +162,9 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
               {target?.closed === false
                 ? "Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it."
                 : `It will be listed under ${DEAD_CARD_REFUNDS_TITLE}, for you to settle there.`}{" "}
+              {target?.holdsLess
+                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. If they are still out of pocket, that is a payment to make and record outside this list. "
+                : null}
               Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
             </p>
             <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />

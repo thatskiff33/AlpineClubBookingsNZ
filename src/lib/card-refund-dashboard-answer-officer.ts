@@ -9,7 +9,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
-import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, dashboardMatchUndoRefusal } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
@@ -190,15 +190,6 @@ async function oweClosedMatchAgain(
 }
 
 /**
- * An open row's match is refused where the list offers no Undo for it (`dashboardMatchUndoRefusal`): a payment that
- * cannot owe the amount again would leave the member owed it in the journal and not in the app's figure.
- */
-async function refuseOpenMatchNotUndoable(tx: Prisma.TransactionClient, prior: StoredAnswer, operationId: string): Promise<void> {
-  const refusal = dashboardMatchUndoRefusal(await paymentUnderLock(tx, prior.paymentId), { answerId: prior.id, operationId, stripeRefundId: prior.stripeRefundId }, new Date());
-  if (refusal !== null) throw new DeadCardRefundActionError(refusal, 409);
-}
-
-/**
  * Undo while the debt is not being sent. An open row owes it again itself, and
  * a re-armed one goes back to the hold. A closed row stays closed: its debt is
  * raised on a row of its own that nothing sends (#5535, `oweClosedMatchAgain`).
@@ -234,7 +225,6 @@ export async function undoDashboardRefundAnswer(input: {
     const closed = operation.status === "SUCCEEDED";
     // A "paid none" answer has no debt to owe again, and the URL's row must be one its charge can still show.
     if (closed && !prior.paymentRecoveryOperationId) throw new DeadCardRefundActionError(CLOSED_MATCH_NOT_UNDOABLE, 409);
-    if (!closed && prior.paymentRecoveryOperationId) await refuseOpenMatchNotUndoable(tx, prior, operation.id);
     const owedAgainOperationId = closed ? await oweClosedMatchAgain(tx, prior, operation) : null;
     const plan = closed ? null : parseRefundAllocationPlan(operation.allocationPlan);
     if (plan?.some((slice) => slice.madeRefundId === prior.stripeRefundId)) {

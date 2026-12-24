@@ -2,7 +2,7 @@ import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { formatBookingReference } from "@/lib/booking-reference";
-import { dashboardMatchUndoRefusal } from "@/lib/card-refund-closed-match-undo";
+import { dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
 import { DASHBOARD_REFUND_MATCH_DAYS } from "@/lib/dashboard-refund-match-note";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma";
  * #5535 (owner decision, 24 Dec 2026: "Email, plus a list with Undo"; `INV-PAY-176`): THE DASHBOARD REFUNDS THE APP
  * MATCHED BY ITSELF. The Stuck States list ("Refunds matched automatically") and the officers' email both read a match
  * here, so they say the same of one match, and both say it can be undone by the rule the Undo itself runs
- * (`dashboardMatchUndoRefusal`). An officer's own answer, a question, and a match since undone are not matches here.
+ * (`dashboardMatchUndoStanding`). An officer's own answer, a question, and a match since undone are not matches here.
  */
 
 /** A live answer the app gave by itself that names the debt it paid. */
@@ -67,6 +67,8 @@ export interface DashboardRefundMatch {
   sending: boolean;
   /** Why it cannot be undone, or null when it can. */
   undoRefusal: string | null;
+  /** An Undo leaves its card refund owed in full, but the payment no longer holds that much. */
+  holdsLess: boolean;
 }
 
 async function describeMatches(records: readonly MatchRecord[], now: Date): Promise<DashboardRefundMatch[]> {
@@ -80,6 +82,11 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
     const { operation } = record;
     if (!operation) return [];
     const { member } = bookingOwner(operation.booking);
+    const undo = dashboardMatchUndoStanding(
+      record.payment,
+      { answerId: record.id, operationId: operation.id, stripeRefundId: record.stripeRefundId },
+      now,
+    );
     return [{
       answerId: record.id,
       operationId: operation.id,
@@ -92,11 +99,8 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
       matchedAt: record.createdAt.toISOString(),
       closed: !isOpenCardRefundOperationStatus(operation.status),
       sending: operation.status === PaymentRecoveryOperationStatus.PROCESSING,
-      undoRefusal: dashboardMatchUndoRefusal(
-        record.payment,
-        { answerId: record.id, operationId: operation.id, stripeRefundId: record.stripeRefundId },
-        now,
-      ),
+      undoRefusal: undo.refusal,
+      holdsLess: undo.holdsLess,
     }];
   });
 }

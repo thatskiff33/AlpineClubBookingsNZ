@@ -6385,10 +6385,9 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
                        compare-and-set as above, and the journal's answer is
-                       reversed once; refused while PROCESSING, or where the
-                       payment would not then owe exactly that slice more.
-                       Works on an automatic match and on an officer's own
-                       answer; INV-PAY-176)
+                       reversed once; refused while PROCESSING. Works on an
+                       automatic match and on an officer's own answer;
+                       INV-PAY-176)
 SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        row stays closed, whichever way it closed; its slice
                        gives up the mark and is marked owedAgain, under the same

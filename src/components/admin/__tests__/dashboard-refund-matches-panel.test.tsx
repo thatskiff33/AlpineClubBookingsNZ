@@ -44,6 +44,7 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
     closed: true,
     sending: false,
     undoRefusal: null,
+    holdsLess: false,
     ...over,
   };
 }
@@ -126,6 +127,13 @@ describe("the refunds matched automatically", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it.");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("no longer holds that much");
+  });
+
+  it("MUTATION: where the payment no longer holds the whole amount, says Refunds owed will show less", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, holdsLess: true })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds.");
   });
 
   it("keeping the match sends nothing", () => {
