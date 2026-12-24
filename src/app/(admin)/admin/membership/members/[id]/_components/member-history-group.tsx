@@ -22,6 +22,11 @@ import { formatStayDateOrNull } from "@/lib/club-time"
 import type { MemberDetail } from "../_types"
 import { useClubFormat } from "@/components/club-format-provider"
 
+// A bare 403 from `GET /api/admin/members/[id]/audit-log`, which `requireAdmin`
+// gates on Membership view (its path sits under `/api/admin/members`) (#5347).
+const MEMBER_HISTORY_VIEW_FORBIDDEN =
+  "Your admin role cannot view this member's history. Membership view access is required. Refresh the page to see the latest permissions."
+
 function BookingHistoryTable({
   bookings,
 }: {
@@ -92,6 +97,7 @@ export function MemberHistoryGroup({
       <TabsContent value="audit-log" className="pt-2">
         <AuditTimeline
           endpoint={`/api/admin/members/${memberId}/audit-log`}
+          viewForbiddenReason={MEMBER_HISTORY_VIEW_FORBIDDEN}
           showMetadata
           showAdminEntityLinks
         />

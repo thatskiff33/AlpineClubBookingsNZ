@@ -22,10 +22,21 @@ import { useClubTime } from "@/components/club-time-provider";
 import { formatAuditMetadataJson } from "@/lib/audit-metadata-amounts";
 import { useClubFormat } from "@/components/club-format-provider";
 import { formatAdminListRange } from "@/lib/admin-list-page";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError, jsonObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 
 import { adminHref } from "@/lib/admin-hubs";
+const LOAD_FALLBACK = "Failed to load audit history";
+
 type AuditTimelineProps = {
   endpoint: string;
+  /**
+   * What a bare 403 says (#5347): the endpoint's real permission, in words for
+   * whoever reads this timeline. Required, because the member profile and the
+   * admin member page read different routes and a shared admin sentence is
+   * wrong for a member.
+   */
+  viewForbiddenReason: string;
   pageSize?: number;
   showMetadata?: boolean;
   showActor?: boolean;
@@ -90,6 +101,7 @@ function hasMetadata(entry: AuditTimelineEntry) {
 
 export function AuditTimeline({
   endpoint,
+  viewForbiddenReason,
   pageSize = 10,
   showMetadata = false,
   showActor = true,
@@ -120,13 +132,15 @@ export function AuditTimeline({
       }
 
       const res = await fetch(`${endpoint}?${params.toString()}`);
-      const data = (await res.json().catch(() => ({}))) as Partial<AuditTimelineResponse> & {
-        error?: string;
-      };
+      const reply: unknown = await res.json().catch(() => null);
 
       if (!res.ok) {
-        throw new Error(data.error || "Failed to load audit history");
+        throw loadRefusalFromBody(res.status, reply, LOAD_FALLBACK, viewForbiddenReason);
       }
+      // A good status with a page that is not JSON is no answer: it must not
+      // read as "No records".
+      const data = jsonObjectOrNull(reply) as Partial<AuditTimelineResponse> | null;
+      if (!data) throw new ApiRefusalError(LOAD_FALLBACK);
 
       setEntries(data.data ?? []);
       setTotal(data.total ?? 0);
@@ -135,11 +149,11 @@ export function AuditTimeline({
       setEntries([]);
       setTotal(0);
       setTotalPages(1);
-      setError(err instanceof Error ? err.message : "Failed to load audit history");
+      setError(refusalMessageOr(err, LOAD_FALLBACK));
     } finally {
       setLoading(false);
     }
-  }, [category, endpoint, page, pageSize]);
+  }, [category, endpoint, page, pageSize, viewForbiddenReason]);
 
   useEffect(() => {
     void fetchData();
