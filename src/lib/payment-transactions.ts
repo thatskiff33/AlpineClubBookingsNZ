@@ -377,7 +377,7 @@ async function reconcilePaymentAggregatesUnderLock(store: Prisma.TransactionClie
   );
 
   const grossCapturedAmountCents = grossCapturedCents(payment.transactions);
-  const refundedAmountCents = payment.transactions.reduce((sum, transaction) => {
+  const rowsRefundedCents = payment.transactions.reduce((sum, transaction) => {
     return sum + transaction.refundedAmountCents;
   }, 0);
   const preserveZeroDollarSucceededPayment =
@@ -391,14 +391,6 @@ async function reconcilePaymentAggregatesUnderLock(store: Prisma.TransactionClie
         ? grossCapturedAmountCents
         : latestPrimary?.amountCents ?? payment.amountCents;
 
-  const status = preserveZeroDollarSucceededPayment
-    ? PaymentStatus.SUCCEEDED
-    : deriveAggregatePaymentStatus(
-        payment.status,
-        grossCapturedAmountCents,
-        refundedAmountCents,
-        latestPrimary?.status ?? null
-      );
   // #3267 (INV-PAY-055): a saved-card charge ATTEMPT row is a Stripe PRIMARY
   // row born without an intent id, and it stays so after a definite failure.
   // While it is the latest PRIMARY, a reconcile (the #1992 sweep's
@@ -462,6 +454,33 @@ async function reconcilePaymentAggregatesUnderLock(store: Prisma.TransactionClie
     latestPrimary?.source === PaymentSource.INTERNET_BANKING
       ? latestPrimary.xeroInvoiceNumber ?? payment.xeroInvoiceNumber
       : payment.xeroInvoiceNumber;
+
+  // ALP-1068 (`INV-PAY-126`): a paid bank transfer can hold an invoice correction no row carries, so its
+  // total is the rows plus the corrections its links count. A card payment, or a transfer not yet paid, is
+  // the rows alone and reads nothing more. Imported here: a static import would close a cycle through the inbound recount.
+  const paidByBankTransfer =
+    nextPaymentSource === PaymentSource.INTERNET_BANKING &&
+    payment.transactions.some(
+      (row) =>
+        row.kind === PaymentTransactionKind.PRIMARY &&
+        row.source === PaymentSource.INTERNET_BANKING &&
+        isCapturedTransactionStatus(row.status)
+    );
+  const refundedAmountCents = paidByBankTransfer
+    ? await (await import("@/lib/xero-inbound/recounted-refunded-total")).recountedRefundedTotalCents(
+        store,
+        { ...payment, source: nextPaymentSource, amountCents: aggregateAmountCents, xeroInvoiceId: nextXeroInvoiceId },
+        rowsRefundedCents
+      )
+    : rowsRefundedCents;
+  const status = preserveZeroDollarSucceededPayment
+    ? PaymentStatus.SUCCEEDED
+    : deriveAggregatePaymentStatus(
+        payment.status,
+        grossCapturedAmountCents,
+        refundedAmountCents,
+        latestPrimary?.status ?? null
+      );
 
   await store.payment.update({
     where: { id: payment.id },

@@ -41,7 +41,12 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("EXCESS ALERT, ALREADY CANCELLED:");
     expect(suite).toContain("EXCESS ALERT, NEVER PAID:");
     expect(suite).toContain("EXCESS AT THE CANCEL, KEPT BY A POLICY:");
-    expect(suite).toContain("syncFakeXeroCreditNote");
+    // ALP-1068: the settle, sync and cancel it drives are shared with the recount's proof, and still the real ones.
+    expect(suite).toContain('from "./support/kept-bank-settle-fixture"');
+    const fixture = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/support/kept-bank-settle-fixture.ts"), "utf8");
+    expect(fixture).toContain("syncFakeXeroCreditNote");
+    expect(fixture).toContain("syncInternetBankingPaymentsForPaidInvoice");
+    expect(fixture).toContain("cancelBooking(");
   });
 
   it.each([
