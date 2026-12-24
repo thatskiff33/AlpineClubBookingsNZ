@@ -5091,36 +5091,37 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-One live answer per Stripe dashboard refund.
+One live answer per dashboard refund. Officers are told of an automatic one and
+can undo it (owner, 24 Dec 2026).
 
-- One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
-  null), by partial unique index.
+- One live `CardRefundDashboardAnswer` row (`undoneAt` null) per refund id.
 - Automatic only when exactly one candidate matches and no other unanswered
   outside-app refund of that amount has it. A candidate is an unmarked slice
   of the refund's amount on this charge, its debt raised at or before the
-  refund's whole second. Off-charge (an organiser's card included) and empty
-  plans are not guessed. Anything else is one open question, never settled
-  by id, time or amount. Older than every open debt: ignored.
+  refund's whole second. Off-charge and empty plans are not guessed. Anything
+  else is one open question; older than every open debt, ignored.
 - A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
-  question. The runner also holds on a live answer whose mark is not on the
-  plan it would send.
-- An officer may name the debt or "pays none" on a question. Neither re-queues
-  or closes the row: Nothing left owed closes it (INV-PAY-149). Undo
-  is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
-  question, and restores a re-queued row's hold.
-- A later failure undoes the answer. An open debt keeps its mark for the
-  failed-later re-plan; a closed one is owed on a row of its own, made by
-  that debt whatever the refund's metadata (INV-PAY-142). A canceled
-  refund's mark is cleared, on status alone, unless another row owes it.
-- The member-money journal follows the live answer in its transaction:
-  `refund-answer:<id>` pays the debt through the slice's own reservation; Undo
-  reverses both once. The cash stands. The census lists disagreement.
-- An answered slice is refused a send (INV-MONEY-048).
-- The automatic writer takes the Payment row; an officer's answer and undo
-  take `lock(1)` first. A lost plan claim writes nothing.
-- The re-send hold (INV-PAY-145) clears for an adopted refund.
-- Pinned by `card-refund-dashboard-answer.test.ts` and its `.realdb` and
-  `-journal.realdb` suites.
+  question. The runner holds on a live answer whose mark is not on its plan;
+  INV-PAY-145's hold clears for an adopted refund.
+- An officer names the debt or "pays none"; neither re-queues or closes the
+  row. An answered slice is refused a send (INV-MONEY-048).
+- **Owed:** a refund that "pays none", or was undone, pays by mark
+  only (`refundsPlacedByMarkOnly`).
+- **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
+  open row is unmarked, its hold restored.
+  A closed row stays closed: its debt moves to a dead row,
+  `card_refund_still_owed_answer-<answer>`, which an officer may still answer.
+  Refused unless the payment then owes exactly the slice more.
+- **Told:** an automatic match stores its alert in its transaction
+  (INV-INT-042), withdrawn once undone. Stuck States lists 90 days.
+- A later failure undoes the answer: an open debt re-plans, a closed one is
+  owed on its own row (INV-PAY-142). A canceled one's mark clears unless
+  another row owes it.
+- The journal follows in the same transaction; Undo reverses it once, the
+  cash stands.
+- The automatic writer takes the Payment row, an officer's `lock(1)` first. A
+  lost claim writes nothing.
+- Pinned by `card-refund-dashboard-answer.test.ts` and sibling suites.
 
 ## INV-PAY-177
 

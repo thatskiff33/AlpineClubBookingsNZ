@@ -1182,7 +1182,8 @@ The page also lists the card refunds Stripe gave up on (#3372), each with its
 "Paid another way" close: the list names bookings and money still owed, so the
 page loads it only for `{ area: "finance", level: "view" }`, and the close
 (`DeadCardRefundsPanel` -> `POST /api/admin/payments/card-refunds/[id]/paid-another-way`
-and `.../dashboard-answer`, which records which Stripe refund paid the debt)
+and `.../dashboard-answer`, which records which Stripe refund paid the debt, or
+undoes that record)
 -> `closeCardRefundPaidAnotherWay`) is gated `finance:edit` in the panel and the
 route, with the section's own finance banner (`INV-PAY-122`). Under the same
 finance:view gate it lists the closes Stripe paid as well
@@ -1197,6 +1198,11 @@ Beside "Paid another way" each dead card refund offers "Try the card again"
 "Nothing left owed" instead (`.../nothing-left-owed` ->
 `closeCardRefundNothingLeftOwed`), gated exactly as the close is (#4368,
 `INV-PAY-149`).
+Below it, "Refunds matched automatically" (`listDashboardRefundMatches` ->
+`DashboardRefundMatchesPanel`, #5535, `INV-PAY-176`) lists the last 90 days of
+Stripe dashboard refunds the app matched to a card refund by itself. It is read
+only under the same finance:view gate. Each has an Undo that posts to the same
+`.../dashboard-answer` route: `finance:edit` and a recent sign-in.
 `src/lib/booking-provider-mismatches.ts` answers the same provider-divergence
 questions for a single booking (paid while the club's records hold no Xero invoice;
 refunded cash no Xero credit note covers, asked of the payments the

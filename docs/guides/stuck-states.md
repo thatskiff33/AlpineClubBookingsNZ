@@ -14,7 +14,8 @@ straight to the screen where you fix it. Find it at **Admin → Help & system �
 The page is computed on each visit (it shows when it was generated). It is
 read-only apart from the money actions below: settling a card refund Stripe
 gave up on (**Paid another way**, **Try the card again** or **Nothing left
-owed**), and picking the refund a voided bank refund note recorded. It complements [System Health](health.md) (which watches services)
+owed**), undoing a Stripe refund the app matched by itself, and picking the
+refund a voided bank refund note recorded. It complements [System Health](health.md) (which watches services)
 by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 (stuck-state dashboard).
 
@@ -88,9 +89,13 @@ Never a new dashboard refund. A charge-backed row offers:
   dashboard could have paid this debt and the app will not guess which one
   (INV-PAY-176). Record that it paid this debt, or that it paid none of these
   debts. Recording it never closes the row: once nothing is left owed, close it
-  with **Nothing left owed**. Undo stays available until the row is closed.
-  Neither choice sends money or puts the row back in the queue. Use **Try the
-  card again** when the member is still owed.
+  with **Nothing left owed**. Neither choice sends money or puts the row back in
+  the queue. Use **Try the card again** when the member is still owed. **Undo**
+  on this row takes your record back while the row is still on this list.
+
+When the app can tell which card refund a Stripe dashboard refund paid, it
+records that itself, emails the finance officers and lists the match under
+[Refunds matched automatically](#undo-a-refund-the-app-matched-by-itself).
 
 **Before you pay the member another way, check Stripe.** Open the payment in the
 Stripe dashboard and compare its refunds with this refund's amount. A row that
@@ -368,6 +373,57 @@ for the same refund, the row comes back with the new amount. If that happens
 while the dialog is open, the dialog says so; if it happens just as you mark it
 resolved, the app refuses and the list refreshes, so you only ever resolve the
 amount you saw.
+
+### Undo a refund the app matched by itself
+
+When someone refunds a card in the Stripe dashboard and the refund fits exactly
+one card refund the member is owed, the app records that it paid that debt. It
+then sends nothing more for it. Each time, it emails the officers who receive
+**Payment failures** alerts, once
+([Notification Recipients](notification-recipients.md)). A match you record
+yourself sends no email.
+
+**Refunds matched automatically** lists these matches for the last 90 days,
+newest first (#5535). You need **Finance view** to see it, and **Finance edit**
+to undo a match. Each row shows the booking, who it belongs to, the amount, the
+Stripe refund with the date it was made, when the app matched it, and whether
+the card refund it paid is still open or has closed.
+
+If a match is right, there is nothing to do. If the Stripe refund was for
+something else:
+
+1. Click **Undo match** on its row.
+2. The dialog names the Stripe refund, the member and the amount they will be
+   owed again. Click **Undo match** to confirm, or **Keep the match**. You may be
+   asked to sign in again.
+
+Undoing sends nothing to the member or the card. The money is owed again, once,
+and still counts in **Refunds owed**:
+
+- **If the card refund had closed**, it stays closed. The money is owed on a row
+  of its own under **Card refunds Stripe gave up on**, which says which match was
+  undone. Pay the member back and close it with **Paid another way**. The app
+  never tries the card for it.
+- **If the card refund was still open**, it goes on owing the money, and the app
+  sends nothing for it until someone says which Stripe refund paid it, with
+  **Record the Stripe refund**. That button appears once the refund's retries
+  have stopped and it is on the list above.
+
+If you undid the wrong match, use **Record the Stripe refund** on the row that
+owes the money and record that the refund paid it after all. That is then your
+own record, so it does not return to this list.
+
+Some rows say why they can't be undone instead of offering the button:
+
+- **Everything this payment took has already gone back to the member**, or what
+  it still holds does not cover the amount. The app cannot owe the member money
+  the payment no longer holds. If they are still out of pocket, that is a
+  payment to make and record outside this list.
+- **This card refund is being sent.** Wait until that finishes, then refresh.
+
+A match leaves the list when it is undone, when Stripe later fails that refund,
+or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under
+**Payment**.
 
 ### Try the card again
 

@@ -6373,7 +6373,8 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        slice re-sending a failed refund: those stay a question
                        that holds the row; the member-money journal's answer
                        posts in the same transaction, as it does for an
-                       officer's answer; INV-PAY-176)
+                       officer's answer; the officers' alert is stored there as
+                       owed and sent after the commit; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
@@ -6382,8 +6383,21 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
                        compare-and-set as above, and the journal's answer is
-                       reversed once; refused while PROCESSING or once
-                       SUCCEEDED)
+                       reversed once; refused while PROCESSING. Works on an
+                       automatic match and on an officer's own answer;
+                       INV-PAY-176)
+SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
+                       row stays closed, whichever way it closed; its slice
+                       gives up the mark and is marked owedAgain, under the same
+                       locks and compare-and-set on the plan. Refused (409)
+                       where the payment would not then owe exactly that slice
+                       more: everything it took has gone back, or other debts
+                       take what it still holds; INV-PAY-176)
+(none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
+                       card_refund_still_owed_answer-<answer>, born dead
+                       (PENDING, attempts spent), so nothing sends it; an
+                       officer closes it with Paid another way, or records the
+                       refund as paying it after all; INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
                        writer re-plans that slice on its next key. A debt

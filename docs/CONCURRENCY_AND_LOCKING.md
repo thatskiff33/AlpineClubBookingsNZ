@@ -9278,6 +9278,40 @@ An officer's answer and its undo (`answerDashboardRefund`,
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts.
 
+The undo also works once the debt's row is closed (#5535, owner decision of
+24 Dec 2026). Under the same `lock(1)` and Payment row it reads the payment
+again (`closedMatchUndo`), clears the closed row's mark with a compare-and-set on
+status, attempts and plan (`writeAnsweredPlan`), and raises the debt on a new
+row under a unique key made from the undone answer
+(`createStillOwedCardRefundRow`), then stamps the answer undone, guarded on
+`undoneAt` null. A lost guard rolls all of it back. No new key, tier or order
+(`INV-LOCK-001`, `INV-LOCK-002`); the site is the undo's, already registered
+(`INV-LOCK-003`). Its counterparts:
+
+- **Two officers:** the second waits on `lock(1)`, finds no live answer, and gets
+  a 409. The unique key is the backstop.
+- **The runner** holds no Payment row while it sends. A row it has claimed
+  (`PROCESSING`) refuses the undo. A runner that closes the row between the
+  undo's read and its write makes the compare-and-set lose, so the officer gets a
+  409 and tries again on the closed row. The new row has its attempts spent, so
+  no runner ever claims it.
+- **The automatic match and a failed-later write** queue on the Payment row.
+  Stripe failing the refund first undoes the answer itself, so the undo finds
+  nothing; the undo first leaves a refund that marks no debt, so its failure
+  raises none. One debt either way.
+- **Paid another way, Nothing left owed and Try the card again** queue on
+  `lock(1)`, so each reads the debt before the undo or after it.
+- **A member merge** moves only the answer's `answeredByMemberId`, and takes no
+  Payment row lock.
+
+Each is forced in both orders, or run in sequence where a claim refuses it, in
+`card-refund-dashboard-answer-journal.realdb.test.ts`.
+
+The automatic writer stores the officers' alert as owed
+(`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by
+one insert on a key made from the answer it has just written, so no other writer
+can hold that key. The email is sent after the commit, with no lock held.
+
 All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
 transaction, through the one card-refund cash writer. It locks the same Payment
