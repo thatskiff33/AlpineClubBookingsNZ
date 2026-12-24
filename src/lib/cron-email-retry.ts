@@ -585,9 +585,7 @@ export async function retryFailedEmails(): Promise<{
       }
     }
 
-    // #5433, #5568: an ended waitlist offer, or an alert whose block was lifted, is
-    // retired, not sent. Asked of every row, last before the claim.
-    if (!(await replayStillWanted(emailLog))) continue;
+    if (!(await replayStillWanted(emailLog))) continue; // #5433, #5568: asked of every row; one no longer true is retired
 
     const retainedHtml =
       emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;
