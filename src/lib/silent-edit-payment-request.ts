@@ -30,10 +30,12 @@ import { hasCapturedPayment } from "@/lib/booking-payment-state";
 import { DAY_MS } from "@/lib/booking-request-hold";
 import { isRealStayBookingStatus } from "@/lib/booking-status";
 import type { ClubFormat } from "@/lib/club-format";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { durableEmailLogId } from "@/lib/email/attempt-log";
 import { sendBookingChangePaymentRequestEmail } from "@/lib/email/booking-change-invoice";
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import type { EmailSendOutcome } from "@/lib/email/core";
+import { isLeftForTheEmailRetryJob } from "@/lib/email/send-outcome";
 import { readHoldPaymentEvidence } from "@/lib/internet-banking-hold-payment-evidence";
 import logger from "@/lib/logger";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
@@ -79,18 +81,9 @@ function silentEditPaymentRequestOf(id: string): { bookingModificationId: string
   return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? { bookingModificationId, amountCents } : null;
 }
 
-/** Why a request was not queued, for the audit row; null when it was. */
+/** Why a request will not go, for the audit row; null when its row is the email retry job's to send. */
 function notQueuedReason(outcome: EmailSendOutcome): string | null {
-  switch (outcome.status) {
-    case "queued":
-    case "sent":
-    case "already_recorded":
-      return null;
-    case "handover_lost":
-      return outcome.status;
-    default:
-      return outcome.reason;
-  }
+  return isLeftForTheEmailRetryJob(outcome) || !("reason" in outcome) ? null : outcome.reason;
 }
 
 /**
@@ -222,7 +215,10 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
       ? await deriveBookingAppliedCreditCents(row.bookingId)
       : await unallocatedAppliedCents(row.bookingId),
   });
-  if (dueCents !== asked.amountCents) return `the booking now owes ${dueCents} cents, not the ${asked.amountCents} asked for`;
+  if (dueCents !== asked.amountCents) {
+    const format = await getClubFormat();
+    return `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(asked.amountCents, format)} asked for`;
+  }
   const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId });
   if (evidence.kind === "paid") return "money has arrived on the booking's invoice";
   if (evidence.kind === "unreadable") {

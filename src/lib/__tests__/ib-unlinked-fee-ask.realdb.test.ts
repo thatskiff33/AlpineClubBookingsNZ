@@ -25,6 +25,11 @@
  * email says that invoice will follow and names none; the outbox's create of
  * it, against a fake Xero, sends the member its number.
  *
+ * ALP-1069 (`INV-LOCKOUT-073`): the same edits saved "without emailing". The
+ * member is sent one payment request for that same amount instead of the
+ * booking-changed email, and the email retry job's check
+ * (`replayStillWanted`) holds it to what is still owed.
+ *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions
  * (#1881), which imports this file so CI reaches it; it cleans its own
@@ -67,6 +72,9 @@ const SEEDED = { checkIn: "2026-07-10", checkOut: "2026-07-12" };
 const SHORTENED = { checkIn: "2026-07-10", checkOut: "2026-07-11" };
 // One night longer than MOVED, for a later edit of the moved stay.
 const MOVED_LONGER = { checkIn: "2026-07-20", checkOut: "2026-07-23" };
+/** Those moves saved "without emailing the member". */
+const SILENT_MOVED = { ...MOVED, notifyMember: false };
+const SILENT_MOVED_LONGER = { ...MOVED_LONGER, notifyMember: false };
 const NIGHT_CENTS = 5_000;
 const PRICE_CENTS = 2 * NIGHT_CENTS;
 /** (100% - 50%) of the original price: the fee the policy sets for the move. */
@@ -225,7 +233,9 @@ async function linkInvoice(): Promise<void> {
   });
 }
 
-async function moveByDates(input: { checkIn: string; checkOut: string } = MOVED) {
+type Move = { checkIn: string; checkOut: string; notifyMember?: boolean };
+
+async function moveByDates(input: Move = MOVED) {
   return dateService.modifyBookingDates({
     bookingId: BOOKING_ID,
     actor: { id: OFFICER_ID, role: Role.ADMIN },
@@ -234,7 +244,7 @@ async function moveByDates(input: { checkIn: string; checkOut: string } = MOVED)
   });
 }
 
-async function moveByBatch(input: { checkIn: string; checkOut: string } = MOVED) {
+async function moveByBatch(input: Move = MOVED) {
   return batchService.modifyBookingBatch({
     bookingId: BOOKING_ID,
     actor: { id: OFFICER_ID, role: Role.ADMIN },
@@ -271,11 +281,11 @@ async function supplementaryInvoiceOps() {
  * tool queues it, that failed while Xero was down; then the edit, whose own
  * create fails too. Returns the first create's id.
  */
-async function createFailedBeforeTheEdit(): Promise<string> {
+async function createFailedBeforeTheEdit(move: Move = MOVED): Promise<string> {
   const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
   const failed = queued.queueOperationId!;
   await prisma.xeroSyncOperation.update({ where: { id: failed }, data: { status: "FAILED" } });
-  await moveByDates();
+  await moveByDates(move);
   await drainXeroWork();
   // One create may be active per booking, so a Retry of the first waits on this one ending.
   await prisma.xeroSyncOperation.updateMany({ where: { localId: PAYMENT_ID, entityType: "INVOICE", status: "PENDING" }, data: { status: "FAILED" } });
@@ -326,7 +336,7 @@ async function officerRetry(operationId: string): Promise<{ sent: SentDocument[]
  * flight; `failing` then fails that call. The real claim, edit and outcome
  * writers throughout.
  */
-async function editWhileTheCreateRuns({ failing }: { failing: boolean }) {
+async function editWhileTheCreateRuns({ failing, move = MOVED }: { failing: boolean; move?: Move }) {
   const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
   const id = queued.queueOperationId!;
   let statusAtEdit: string | undefined;
@@ -334,7 +344,7 @@ async function editWhileTheCreateRuns({ failing }: { failing: boolean }) {
     () => runOutboxRow(prisma, id, "race-5288-"),
     async () => {
       statusAtEdit = (await primaryInvoiceOps()).find((create) => create.id === id)?.status;
-      await moveByDates();
+      await moveByDates(move);
       await drainXeroWork();
       if (failing) throw new Error("race-5288: Xero refused the invoice");
     },
@@ -396,6 +406,118 @@ async function raiseQueuedSupplementaryInvoice(modificationId: string) {
   } finally {
     restoreXero();
   }
+}
+
+/** ALP-1069: this booking's payment requests, oldest first. */
+async function paymentRequests() {
+  const rows = await prisma.emailLog.findMany({
+    where: { bookingId: BOOKING_ID, templateName: "booking-change-payment-request" },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((row) => ({ row, html: row.bookingRetryHtmlBody ?? row.htmlBody ?? "" }));
+}
+
+/** The audit rows of one action on this booking, once the unawaited writer has written one. */
+async function auditRows(action: string) {
+  const started = process.hrtime.bigint();
+  for (;;) {
+    const rows = await prisma.auditLog.findMany({ where: { targetId: BOOKING_ID, action } });
+    if (rows.length > 0) return rows;
+    if (realElapsedMs(started) > 10_000) throw new Error(`no ${action} audit row yet`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/** How many "Booking Modified" emails this booking has, whatever became of them. */
+async function modifiedEmails(): Promise<number> {
+  return prisma.emailLog.count({ where: { bookingId: BOOKING_ID, templateName: "booking-modified" } });
+}
+
+/**
+ * The silent edit's one request, once the door has written it: for `cents`, how
+ * to pay it, and never the invoice's gross. The door sends no "Booking
+ * Modified": its audit row follows the request's, so by now one would be there.
+ */
+async function expectOnePaymentRequest(cents = FEE_CENTS) {
+  await drainXeroWork();
+  await auditRows("booking.paymentRequest.sent");
+  const requests = await paymentRequests();
+  expect(requests).toHaveLength(1);
+  const [{ row, html }] = requests as [(typeof requests)[number]];
+  const asked = BALANCE_ASK.exec(html);
+  expect(asked && Number(asked[1]) * 100 + Number(asked[2])).toBe(cents);
+  expect(html).toContain(`Payment reference: ${REFERENCE}.`);
+  expect(html).not.toContain(`$${((PRICE_CENTS + cents) / 100).toFixed(2)}`);
+  // Waiting for the email retry job's first send, not a failure.
+  expect(row).toMatchObject({ status: "FAILED", attempts: 1, bookingRecipientMemberId: OWNER_ID });
+  expect(await modifiedEmails()).toBe(0);
+  return row;
+}
+
+/** What the email retry job decides about a request before it claims it, and the row it leaves. */
+async function retryJobDecision(id: string) {
+  const { replayStillWanted } = await import("@/lib/email/retry-still-wanted");
+  const send = await replayStillWanted(await prisma.emailLog.findUniqueOrThrow({ where: { id } }));
+  const row = await prisma.emailLog.findUniqueOrThrow({ where: { id } });
+  return { send, status: row.status, attempts: row.attempts, reason: row.errorMessage };
+}
+
+const SENDS = { send: true, status: "FAILED", attempts: 1 };
+/** Retired: at the retry ceiling, so it is on the officers' Email Deliverability page, with the reason. */
+const retiredBecause = (why: string) => ({ send: false, status: "FAILED", attempts: 3, reason: `Not retried: no longer wanted (${why}).` });
+
+/** The arguments of every `sendSilentEditPaymentRequest` call for this booking during `run`, each let through and finished. */
+async function withRequestHelper(run: () => Promise<unknown>) {
+  const helper = await import("@/lib/silent-edit-payment-request");
+  const send = helper.sendSilentEditPaymentRequest;
+  const calls: Array<Parameters<typeof send>> = [];
+  const sends: Promise<void>[] = [];
+  const spy = vi.spyOn(helper, "sendSilentEditPaymentRequest").mockImplementation((...args) => {
+    const sent = send(...args);
+    if (args[0].edit.booking.id === BOOKING_ID) calls.push(args);
+    sends.push(sent);
+    return sent;
+  });
+  try {
+    await run();
+    await drainXeroWork();
+    await Promise.all(sends);
+    return calls;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/** The sentence that asks, and how to pay it: from the amount to the end of its paragraph. */
+function paymentNote(html: string): string {
+  return /The amount now due on this booking is[^<]*/.exec(html)?.[0].trim() ?? "";
+}
+
+/** The seeded booking before anything settled it: $100 owed by bank transfer, no credit applied. */
+async function makeUnpaid(): Promise<void> {
+  await prisma.memberCredit.deleteMany({ where: { memberId: OWNER_ID } });
+  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAYMENT_PENDING" } });
+  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: PRICE_CENTS, creditAppliedCents: 0, status: "PENDING" } });
+  await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: { amountCents: PRICE_CENTS, status: "PENDING" } });
+}
+
+/** `readHoldPaymentEvidence`'s live read of the linked invoice, answered by `invoice`; a function throws. Returns how often Xero was asked. */
+async function withInvoiceInXero<T>(invoice: Record<string, unknown> | (() => never), run: () => Promise<T>): Promise<{ result: T; reads: number }> {
+  const apiClient = await import("@/lib/xero-api-client");
+  const client = vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({ xero: { accountingApi: {} }, tenantId: "race-5288" } as never);
+  const read = vi.spyOn(apiClient, "callXeroApi").mockImplementation((async () =>
+    typeof invoice === "function" ? invoice() : { body: { invoices: [{ invoiceID: INVOICE_ID, status: "AUTHORISED", ...invoice }] } }) as never);
+  try {
+    return { result: await run(), reads: read.mock.calls.length };
+  } finally {
+    client.mockRestore();
+    read.mockRestore();
+  }
+}
+
+/** The allocation job's stamp: the applied credit is now on the invoice, so none of it is unallocated. */
+async function allocateCreditInXero(): Promise<void> {
+  await prisma.memberCredit.updateMany({ where: { appliedToBookingId: BOOKING_ID, type: "BOOKING_APPLIED" }, data: { xeroCreditNoteId: "race-5288-xero-note" } });
 }
 
 /** `INV-PAY-047`'s typed census and its SQL twin, for this booking. */
@@ -1126,4 +1248,219 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     expect(await allocationOps()).toEqual([]);
     expect(await supplementaryInvoiceOps()).toEqual([]);
   }, 60_000);
+
+  describe("ALP-1069: saved without emailing the member (INV-LOCKOUT-073)", () => {
+    it.each([
+      ["date", moveByDates],
+      ["batch", moveByBatch],
+    ] as const)("the %s door sends one payment request for the net due, and Xero emails nothing", async (_door, move) => {
+      await move(SILENT_MOVED);
+
+      const request = await expectOnePaymentRequest();
+      expect(request.to).toBe(`${OWNER_ID}@example.invalid`);
+      // Audited as sent, beside the edit's own row, which keeps the officer's choice.
+      const [audit] = await auditRows("booking.paymentRequest.sent");
+      expect(audit).toMatchObject({ category: "payment", severity: "info", outcome: "success", entityType: "BookingModification", entityId: (await modificationIds())[0], metadata: { bookingId: BOOKING_ID, amountCents: FEE_CENTS } });
+      const edits = await prisma.auditLog.findMany({ where: { targetId: BOOKING_ID, action: { startsWith: "booking.modif" } } });
+      expect(edits).toHaveLength(1);
+      expect(JSON.stringify(edits[0])).toMatch(/notifyMember\W+false/);
+
+      // The create the edit queued bills the gross: Xero is not asked to email it, and nobody is asked again.
+      const [create] = await primaryInvoiceOps();
+      expect(create).toMatchObject({ status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+      expect(await withFakeXero(() => runOutboxRow(prisma, create!.id, "race-5288-"))).toEqual({
+        sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }],
+        invoiceEmails: 0,
+      });
+      expect(await paymentRequests()).toHaveLength(1);
+      expect(await modifiedEmails()).toBe(0);
+    }, 60_000);
+
+    it("a create that failed before the edit is retried without a second request", async () => {
+      const failed = await createFailedBeforeTheEdit(SILENT_MOVED);
+      await expectOnePaymentRequest();
+
+      expect(await officerRetry(failed)).toEqual({ sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }], invoiceEmails: 0 });
+      expect(await paymentRequests()).toHaveLength(1);
+    }, 60_000);
+
+    it("a create running at the edit, that fails and is retried, sends no second request", async () => {
+      const { id, run } = await editWhileTheCreateRuns({ failing: true, move: SILENT_MOVED });
+      expect(run).toEqual({ sent: [], invoiceEmails: 0 });
+      await expectOnePaymentRequest();
+
+      expect(await officerRetry(id)).toEqual({ sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }], invoiceEmails: 0 });
+      expect(await paymentRequests()).toHaveLength(1);
+    }, 60_000);
+
+    it("an edit that leaves nothing owing sends nothing", async () => {
+      const calls = await withRequestHelper(() => moveByDates({ ...NUDGED, notifyMember: false }));
+
+      expect(calls).toHaveLength(1);
+      expect(await paymentRequests()).toEqual([]);
+      expect(await modifiedEmails()).toBe(0);
+      expect(await primaryInvoiceOps()).toEqual([]);
+    }, 60_000);
+
+    it("an edit saved with the email sends Booking Modified and no request", async () => {
+      const calls = await withRequestHelper(() => moveByDates());
+
+      expect(await expectEmailAsksInvoiceDue()).toBe(FEE_CENTS);
+      expect(await modifiedEmails()).toBe(1);
+      expect(calls).toEqual([]);
+      expect(await paymentRequests()).toEqual([]);
+    }, 60_000);
+
+    it("the No emails switch withholds it, on a record that names a payment request", async () => {
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { noEmails: true } });
+
+      await moveByDates(SILENT_MOVED);
+
+      const [audit] = await auditRows("booking.paymentRequest.notSent");
+      expect(audit).toMatchObject({ category: "payment", severity: "important", outcome: "failure", metadata: { amountCents: FEE_CENTS } });
+      const requests = await paymentRequests();
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.row).toMatchObject({ status: "SKIPPED_NO_EMAILS", subject: expect.stringContaining("Payment needed for your booking change") });
+      expect(await prisma.auditLog.count({ where: { targetId: BOOKING_ID, action: "booking.paymentRequest.sent" } })).toBe(0);
+      expect(await modifiedEmails()).toBe(0);
+    }, 60_000);
+
+    it("the same change sent twice is one request and one audit row", async () => {
+      const [call] = await withRequestHelper(() => moveByDates(SILENT_MOVED));
+      await expectOnePaymentRequest();
+
+      const { sendSilentEditPaymentRequest } = await import("@/lib/silent-edit-payment-request");
+      await sendSilentEditPaymentRequest(...call!);
+
+      await expectOnePaymentRequest();
+      expect(await auditRows("booking.paymentRequest.sent")).toHaveLength(1);
+    }, 60_000);
+
+    it("NEVER TWO: an unpaid booking whose create still waits is asked by Xero alone", async () => {
+      await makeUnpaid();
+      const waiting = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "SEND" });
+
+      const calls = await withRequestHelper(() => moveByDates(SILENT_MOVED_LONGER));
+
+      expect(calls).toHaveLength(1);
+      expect(await primaryInvoiceOps()).toEqual([{ id: waiting.queueOperationId, status: "PENDING", invoiceEmailDelivery: "SEND" }]);
+      expect(await withFakeXero(() => runOutboxRow(prisma, waiting.queueOperationId!, "race-5288-"))).toMatchObject({ invoiceEmails: 1 });
+      expect(await paymentRequests()).toEqual([]);
+    }, 60_000);
+
+    it("NEVER TWO: an increase on an issued invoice is asked by its own invoice notice alone", async () => {
+      await linkInvoice();
+
+      const calls = await withRequestHelper(() => moveByDates(SILENT_MOVED));
+      expect(calls).toHaveLength(1);
+      const [queued] = await supplementaryInvoiceOps();
+      await raiseQueuedSupplementaryInvoice(queued!.localId!);
+
+      expect(await changeInvoiceEmails()).toHaveLength(1);
+      expect(await paymentRequests()).toEqual([]);
+    }, 60_000);
+
+    it("with the Xero module off it says what Booking Modified says, once, with nothing queued for Xero", async () => {
+      await setXeroModule(false);
+      await moveByDates();
+      await drainXeroWork();
+      const emailed = paymentNote(await modifiedEmailHtml());
+      expect(emailed).toMatch(BALANCE_ASK);
+      await clean();
+      await seed();
+
+      await moveByDates(SILENT_MOVED);
+
+      const request = await expectOnePaymentRequest();
+      expect(paymentNote(request.bookingRetryHtmlBody ?? request.htmlBody ?? "")).toBe(emailed);
+      expect(await primaryInvoiceOps()).toEqual([]);
+      expect(await allocationOps()).toEqual([]);
+      expect(await supplementaryInvoiceOps()).toEqual([]);
+      // No invoice is linked, so the retry job sends it without asking Xero.
+      expect(await withInvoiceInXero(() => { throw new Error("race-5288: Xero is off"); }, () => retryJobDecision(request.id))).toMatchObject({ result: SENDS, reads: 0 });
+    }, 60_000);
+
+    describe("NEVER A STALE AMOUNT: the email retry job sends it", () => {
+      const settledSince = "money has arrived on the booking's invoice";
+
+      it("while the booking still owes it: before the invoice exists, once it is issued, and once its credit is allocated", async () => {
+        await moveByDates(SILENT_MOVED);
+        const { id } = await expectOnePaymentRequest();
+        expect(await retryJobDecision(id)).toMatchObject(SENDS);
+
+        await linkInvoice();
+        const unpaid = { total: 150, amountDue: 150, amountPaid: 0 };
+        expect(await withInvoiceInXero(unpaid, () => retryJobDecision(id))).toMatchObject({ result: SENDS, reads: 1 });
+
+        // The unallocated credit is now nil; the amount due is not $150.
+        await allocateCreditInXero();
+        expect(await appliedCreditState.unallocatedAppliedCents(BOOKING_ID)).toBe(0);
+        expect(await withInvoiceInXero({ ...unpaid, amountDue: 50, amountCredited: 100 }, () => retryJobDecision(id))).toMatchObject({ result: SENDS });
+      }, 60_000);
+
+      it.each([
+        ["in full", { total: 150, amountDue: 0, amountPaid: 50, amountCredited: 100 }],
+        ["in part", { total: 150, amountDue: 30, amountPaid: 20, amountCredited: 100 }],
+      ])("not once it is paid %s", async (_paid, invoice) => {
+        await moveByDates(SILENT_MOVED);
+        const { id } = await expectOnePaymentRequest();
+        await linkInvoice();
+        await allocateCreditInXero();
+
+        expect(await withInvoiceInXero(invoice, () => retryJobDecision(id))).toMatchObject({ result: retiredBecause(settledSince) });
+      }, 60_000);
+
+      it("not once the booking is cancelled, or an officer records the money", async () => {
+        await moveByDates(SILENT_MOVED);
+        const { id } = await expectOnePaymentRequest();
+
+        await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "CANCELLED" } });
+        expect(await retryJobDecision(id)).toEqual(retiredBecause("the booking is CANCELLED"));
+
+        await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAID" } });
+        await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { amountCents: FEE_CENTS } });
+        await prisma.emailLog.update({ where: { id }, data: { attempts: 1 } });
+        expect(await retryJobDecision(id)).toEqual(retiredBecause("money has since been recorded for the booking"));
+      }, 60_000);
+
+      it("not once a second silent edit asks for more: only the new amount goes, and officers see the old one", async () => {
+        await moveByDates(SILENT_MOVED);
+        const first = await expectOnePaymentRequest();
+
+        await moveByDates(SILENT_MOVED_LONGER);
+        await drainXeroWork();
+        const started = process.hrtime.bigint();
+        while ((await paymentRequests()).length < 2 && realElapsedMs(started) < 10_000) await new Promise((resolve) => setTimeout(resolve, 50));
+        const requests = await paymentRequests();
+        expect(requests).toHaveLength(2);
+        const second = requests.find(({ row }) => row.id !== first.id)!;
+        expect(second.html).toContain("The amount now due on this booking is $100.00 by Internet Banking.");
+
+        expect(await retryJobDecision(second.row.id)).toMatchObject(SENDS);
+        expect(await retryJobDecision(first.id)).toEqual(retiredBecause("the booking now owes $100.00, not the $50.00 asked for"));
+        const { getExhaustedEmailFailureReviewQueue } = await import("@/lib/email-failure-review");
+        // The queue is newest attempt first over the whole database, so date this file's own row past any other.
+        await prisma.emailLog.update({ where: { id: first.id }, data: { lastAttemptAt: new Date(Date.UTC(2100, 0, 1)) } });
+        const queue = await getExhaustedEmailFailureReviewQueue();
+        expect(JSON.stringify(queue)).toContain("the booking now owes $100.00, not the $50.00 asked for");
+      }, 60_000);
+
+      it("not while Xero cannot say whether it is paid, and never a day after", async () => {
+        await moveByDates(SILENT_MOVED);
+        const { id } = await expectOnePaymentRequest();
+        await linkInvoice();
+        const down = () => { throw new Error("race-5288: Xero is down"); };
+        const before = await prisma.emailLog.findUniqueOrThrow({ where: { id } });
+
+        // Left exactly as found, for the next run.
+        expect((await withInvoiceInXero(down, () => retryJobDecision(id))).result.send).toBe(false);
+        expect(await prisma.emailLog.findUniqueOrThrow({ where: { id } })).toEqual(before);
+
+        await prisma.emailLog.update({ where: { id }, data: { createdAt: new Date(before.createdAt.getTime() - 24 * 60 * 60 * 1000) } });
+        expect((await withInvoiceInXero(down, () => retryJobDecision(id))).result).toEqual(
+          retiredBecause("Xero could not say whether the booking's invoice has been paid"),
+        );
+      }, 60_000);
+    });
+  });
 });
