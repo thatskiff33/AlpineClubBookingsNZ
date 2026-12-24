@@ -758,6 +758,25 @@ describe("hosting coverage drain claim fences (#2596)", () => {
     expect(result.claimed).toBe(5);
   });
 
+  // ALP-1092. Mutation: drop `bookingId` from the log and this goes red.
+  it("names the booking when the drain itself fails, and still does not throw", async () => {
+    const fault = new Error("claim failed");
+    mocks.claim.mockReset().mockRejectedValue(fault);
+
+    await expect(
+      settleHostingCoverageAfterCommit(
+        { bookingId: "booking-1" },
+        makeCommitDb({ memberId: "owner-1", lodgeId: "lodge-a" }),
+      ),
+    ).resolves.toMatchObject({ claimed: 0 });
+
+    expect(mocks.error).toHaveBeenCalledTimes(1);
+    expect(mocks.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: fault, bookingId: "booking-1" }),
+      "Inline same-owner hosting coverage drain failed; leaving it to the cron sweep",
+    );
+  });
+
   it("reconciles the source's #738 split half too, on the scope-off branch (#3039)", async () => {
     // INV-HOST-043's obligation to #3039, and the only place the drain can honour
     // it. A split child has NEITHER canonical Group Trip relation, so the group

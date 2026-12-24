@@ -166,7 +166,7 @@ export async function settleHostingCoverageAfterCommit(
     );
   } catch (err) {
     logger.error(
-      { err },
+      { err, bookingId: options.bookingId, memberId: options.memberId, lodgeId: options.lodgeId },
       "Inline same-owner hosting coverage drain failed; leaving it to the cron sweep",
     );
     return { ...EMPTY_RESULT };

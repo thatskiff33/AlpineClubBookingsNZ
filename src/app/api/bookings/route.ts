@@ -54,9 +54,9 @@ import {
   normalizeBookingGuestInputs,
   type LinkedBookingMember,
 } from "@/lib/booking-guests";
+import { noticeMemberGuestsAdded } from "@/lib/booking-create-notices";
 import {
   loadMemberGuestAddPolicy,
-  matchMemberGuestNotificationRows,
   planMemberGuestConsentWrites,
   type MemberGuestConsentWritePlanEntry,
 } from "@/lib/member-guest-add-policy";
@@ -942,53 +942,16 @@ export async function POST(request: NextRequest) {
 
   /**
    * Tell the cross-family guests this create just added, AFTER it committed.
-   *
-   * AWAITED, not fire-and-forget, unlike the booking-confirmation email beside
-   * it. Two reasons: a lost consent request is not a lost courtesy but a bed held
-   * (D-4) for a member nobody ever asked, which only the nightly sweep will
-   * clear; and a `void` promise is exactly what a serverless freeze after the
-   * response drops. The dispatcher never rejects and returns immediately when
-   * there is nothing owed, so every booking without a cross-family guest — which
-   * is nearly all of them — pays nothing for this.
+   * `memberGuestEntries` is read when called: it is planned further down.
    */
-  const notifyMemberGuestAdds = async (created: {
-    id: string;
-    guests: Array<{ id: string; memberId: string | null }>;
-  }) => {
-    // Nothing was planned, so nothing was written and nobody is owed anything —
-    // the state of every booking on a club that has not turned the module on, and
-    // of every booking whose guests are all inside the booker's family. Checked
-    // first so the ordinary path does no work at all.
-    if (memberGuestEntries.size === 0) return;
-    // The booking is ALREADY COMMITTED at this point, so a throw from any step
-    // here, the import included, would hand the member an error for a booking
-    // that exists and was paid for. A notification problem is logged, never
-    // surfaced as a booking failure.
-    try {
-      const rows = matchMemberGuestNotificationRows({
-        createdGuests: created.guests,
-        entriesByMemberId: memberGuestEntries,
-      });
-      if (rows.length === 0) return;
-      // Loaded lazily on purpose: the sender pulls in the whole email/template
-      // graph, and only a booking that actually added a cross-family member
-      // guest needs it. A club with the module off never loads the mailer
-      // through this path at all.
-      const { sendMemberGuestAddNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      await sendMemberGuestAddNotifications({
-        bookingId: created.id,
-        rows,
-        actor: memberGuestActor,
-      });
-    } catch (err) {
-      logger.error(
-        { err, bookingId: created.id },
-        "Failed to dispatch member-guest add notifications",
-      );
-    }
-  };
+  const notifyMemberGuestAdds = (
+    booking: Parameters<typeof noticeMemberGuestsAdded>[0]["booking"],
+  ) =>
+    noticeMemberGuestsAdded({
+      booking,
+      entriesByMemberId: memberGuestEntries,
+      actor: memberGuestActor,
+    });
 
   /**
    * #2284 (S2): tell a FAMILY co-member (or the adults acting for them) that this

@@ -19,13 +19,17 @@ import {
   ADMIN_VIEW_ONLY_ACTION_REASON,
   useAdminAreaEditAccess,
 } from "@/hooks/use-admin-area-edit-access";
-import {
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
+import { sendWrite, type WriteWording } from "@/hooks/refused-write";
 import { formatDateOnly } from "@/lib/date-only";
+import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
-const COPY_FALLBACK = "Failed to copy booking";
+const COPY_WRITE: WriteWording = {
+  failed: "Failed to copy booking",
+  outcome: "the booking was copied",
+  // The Bookings list leaves drafts out until its Status filter asks for them.
+  check: "Open Bookings, set Status to Draft and look for the new dates before trying again.",
+  contended: true,
+};
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 function parseDateOnly(date: string) {
@@ -77,23 +81,28 @@ export function CopyBookingButton({
 
     setError("");
     setSubmitting(true);
-    try {
-      const response = await fetch(`/api/admin/bookings/${bookingId}/copy`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ checkIn }),
-      });
-      if (!response.ok) throw await saveRefusalFromResponse(response, COPY_FALLBACK);
-      const data = await response.json();
-
-      setOpen(false);
-      router.push(`/bookings/${data.bookingId}`);
-      router.refresh();
-    } catch (err) {
-      setError(saveErrorMessage(err, COPY_FALLBACK));
-    } finally {
-      setSubmitting(false);
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/admin/bookings/${bookingId}/copy`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ checkIn }),
+        }),
+      COPY_WRITE,
+    );
+    setSubmitting(false);
+    if (!reply.ok) {
+      setError(reply.message);
+      return;
     }
+    const { bookingId: copyId } = reply.body;
+    if (typeof copyId !== "string") {
+      setError(unverifiedWriteMessage(COPY_WRITE.outcome, COPY_WRITE.check));
+      return;
+    }
+    setOpen(false);
+    router.push(`/bookings/${copyId}`);
+    router.refresh();
   }
 
   return (
