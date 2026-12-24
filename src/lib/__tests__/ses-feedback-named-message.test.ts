@@ -284,7 +284,7 @@ beforeEach(() => {
     store.suppressions.find((entry) => matches(entry, where)) ?? null,
   );
   mocks.emailSuppression.create.mockImplementation(async ({ data }: { data: Suppression }) => {
-    const created = { liftCount: 0, ...data, id: `sup-${store.suppressions.length + 1}` };
+    const created = { ...data, liftCount: data.liftCount ?? 0, id: `sup-${store.suppressions.length + 1}` };
     store.suppressions.push(created);
     return created;
   });

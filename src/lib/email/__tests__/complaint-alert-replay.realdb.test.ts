@@ -87,7 +87,7 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
 
   const report = (n: number) =>
     applyDeliveryFeedback({
-      service: "ses",
+      service: "aws-ses",
       kind: "complaint",
       complaintType: "abuse",
       recipients: [COMPLAINER],
