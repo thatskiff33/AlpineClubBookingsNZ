@@ -15,70 +15,11 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],
-  "src/components/admin/finance-report-mappings-panel.tsx": [
-    "status: response.status === 403",
-    "status: response.status === 403",
-    "generic: apiErrorMessageFromBody(body, \"Failed to save finance mappings\")",
-    "generic: apiErrorMessageFromBody(body, \"Finance backfill failed\")",
-  ],
-  "src/components/admin/internet-banking/internet-banking-settings-panel.tsx": [
-    "raw: responseBody?.error ?? \"Failed to load Internet Banking settings\"",
-    "status: response.status === 403",
-    "raw: responseBody?.error ?? \"Failed to save Internet Banking settings\"",
-  ],
-  "src/components/admin/opening-credit-batches-card.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be reversed\")",
-  ],
-  "src/components/admin/opening-credit-import-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The file could not be previewed\")",
-    "generic: apiErrorMessageFromResponse(response, \"The batch could not be posted\")",
-  ],
-  "src/components/admin/school-contact-editor.tsx": [
-    "generic: apiErrorMessageFromBody(body, fallback)",
-  ],
-  "src/components/admin/xero-record-activity-panel.tsx": [
-    "generic: apiRefusalFromResponse(res, LOAD_FALLBACK)",
-  ],
   // Booking desk and requests
-  "src/app/(admin)/admin/booking-desk/bed-allocation/page.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
-    "generic: apiErrorMessageFromResponse(response, \"Request failed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to allocate bed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to allocate bed\")",
-  ],
   "src/app/(admin)/admin/booking-desk/book/page.tsx": [
     "generic: apiRefusalFromResponse(res, fallback)",
     "raw: data.error || \"Failed to create booking\"",
     "raw: data.error || \"Failed to save draft\"",
-  ],
-  "src/app/(admin)/admin/booking-desk/waitlist/page.tsx": [
-    "generic: apiErrorMessageFromBody(data, \"Failed to load waitlist\")",
-    "generic: apiErrorMessageFromBody(data, \"Failed to force-confirm booking\")",
-  ],
-  "src/components/admin/admin-capacity-hold-controls.tsx": [
-    "raw: data.error || \"Failed to hold capacity\"",
-    "raw: data.error || \"Failed to release the capacity hold\"",
-  ],
-  "src/components/admin/admin-exclusive-hold-controls.tsx": [
-    "raw: data.error || (hold ? \"Failed to set the exclusive hold\" : \"Failed to clear the exclusive hold\")",
-  ],
-  "src/components/admin/admin-return-to-waitlist-controls.tsx": [
-    "raw: typeof data.error === \"string\" && data.error ? data.error : \"Failed to return the booking to the waitlist\"",
-  ],
-  "src/components/admin/bed-allocation-move-dialog.tsx": [
-    "raw: body.error ?? \"Failed to preview allocation move\"",
-    "raw: body.error ?? \"No allocations were moved\"",
-  ],
-  "src/components/admin/bed-allocation-removal-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Removal preview failed\")",
-    "generic: apiErrorMessageFromResponse(response, \"Removal failed\")",
-  ],
-  "src/components/admin/bed-range-assign-dialog.tsx": [
-    "raw: body?.error ?? \"Failed to assign the range\"",
-  ],
-  "src/components/admin/booking-bed-allocation-panel.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"Failed to load bed allocation\")",
-    "generic: apiErrorMessageFromResponse(response, \"Failed to confirm beds\")",
   ],
   "src/components/admin/booking-fresh-email-copies-panel.tsx": [
     "raw: data.error || \"The fresh copy could not be sent.\"",
@@ -133,9 +74,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/booking-work-party-remove-controls.tsx": [
     "generic: apiErrorMessageFromBody(data, \"The booking could not be removed from the work party.\")",
     "generic: apiErrorMessageFromBody(data, \"Could not load this booking's work party.\")",
-  ],
-  "src/components/admin/confirm-pending-guests-button.tsx": [
-    "raw: data.error || \"Failed to confirm pending guests\"",
   ],
   "src/components/admin/resend-additional-payment-button.tsx": [
     "raw: data.error || \"Unable to send the payment request right now.\"",

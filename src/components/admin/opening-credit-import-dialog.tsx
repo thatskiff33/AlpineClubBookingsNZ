@@ -17,10 +17,20 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import type { OpeningCreditPreview } from "@/lib/opening-credit-batch"
 import { OPENING_CREDIT_CSV_MAX_CHARS } from "@/lib/opening-credit-csv"
+import { unverifiedWriteMessage } from "@/lib/unverified-write-copy"
 import { formatCents } from "@/lib/utils"
+
+// The preview route needs Finance edit (`requireAdmin`, area finance, level edit).
+const PREVIEW_FORBIDDEN =
+  "Your admin role cannot preview opening credits. Finance edit access is required. Refresh the page to see the latest permissions."
+const PREVIEW_FAILED = "The file could not be previewed"
+const POST_UNVERIFIED = unverifiedWriteMessage(
+  "the opening credits were posted",
+  "Check the list of opening credit batches before posting again.",
+)
 
 type Preview = Omit<OpeningCreditPreview, "alreadyPosted"> & {
   alreadyPosted: { batchId: string; postedAt: string; reversedAt: string | null } | null
@@ -41,6 +51,7 @@ export function OpeningCreditImportDialog({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Refreshes the batches list: after a post, or when a post's outcome is unknown. */
   onPosted: () => Promise<void>
   when: (iso: string) => string
 }) {
@@ -58,31 +69,53 @@ export function OpeningCreditImportDialog({
     setDialogError("")
   }
 
-  async function chooseFile(file: File | undefined) {
+  async function chooseFile(input: HTMLInputElement) {
     resetImport()
+    const file = input.files?.[0]
     if (!file) return
-    const text = await file.text()
-    if (text.length > OPENING_CREDIT_CSV_MAX_CHARS) {
-      setDialogError("That file is too large for one opening-credit batch")
-      return
+    // Empty the picker with the import: a browser fires no change event for the
+    // file it already holds, so the officer could not choose this one again.
+    const refuse = (message: string) => {
+      resetImport()
+      input.value = ""
+      setDialogError(message)
     }
-    setFileName(file.name)
-    setCsvText(text)
     setBusy(true)
     try {
+      const text = await file.text()
+      if (text.length > OPENING_CREDIT_CSV_MAX_CHARS) {
+        refuse("That file is too large for one opening-credit batch")
+        return
+      }
+      setFileName(file.name)
+      setCsvText(text)
       const response = await fetchWithRecentAuth("/api/admin/opening-credits/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ csvText: text }),
       })
       if (!response.ok) {
-        setDialogError(await apiErrorMessageFromResponse(response, "The file could not be previewed"))
+        // Preview writes nothing, so a bare 403 must not say a change was not saved.
+        refuse((await loadRefusalFromResponse(response, PREVIEW_FAILED, PREVIEW_FORBIDDEN)).message)
         return
       }
-      setPreview((await response.json()) as Preview)
+      const body = (await response.json()) as Preview | null
+      // A body without the rows is an unreadable reply too, never a render crash.
+      if (!Array.isArray(body?.rows)) throw new Error("Malformed opening-credit preview")
+      setPreview(body)
+    } catch {
+      refuse(PREVIEW_FAILED)
     } finally {
       setBusy(false)
     }
+  }
+
+  // The card's list reports its own failed read. A refresh that fails says
+  // nothing about the post, so it never changes what the officer is told here.
+  async function refreshBatches() {
+    try {
+      await onPosted()
+    } catch {}
   }
 
   async function confirmImport() {
@@ -94,15 +127,22 @@ export function OpeningCreditImportDialog({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ csvText, batchKey: preview.batchKey, totalCents: preview.totalCents }),
-      })
+      }).catch(() => null)
+      if (response === null) {
+        // A dropped connection leaves the outcome unknown, so refresh the list and
+        // say so. Posting again is safe: the server posts one file once.
+        setDialogError(POST_UNVERIFIED)
+        await refreshBatches()
+        return
+      }
       if (!response.ok) {
-        setDialogError(await apiErrorMessageFromResponse(response, "The batch could not be posted"))
+        setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, "The batch could not be posted"), "The batch could not be posted"))
         return
       }
       toast.success(`Posted ${preview.matchedCount} opening credits totalling ${formatCents(preview.totalCents, format)}`)
       onOpenChange(false)
       resetImport()
-      await onPosted()
+      await refreshBatches()
     } finally {
       setBusy(false)
     }
@@ -128,7 +168,7 @@ export function OpeningCreditImportDialog({
             type="file"
             accept=".csv,text/csv"
             disabled={busy}
-            onChange={(event) => void chooseFile(event.target.files?.[0])}
+            onChange={(event) => void chooseFile(event.currentTarget)}
           />
           {fileName ? <p className="text-xs text-muted-foreground">{fileName}</p> : null}
         </div>

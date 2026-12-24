@@ -17,11 +17,8 @@ import {
   redactSensitiveText,
 } from "@/lib/redact-sensitive-json";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import {
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -38,6 +35,8 @@ import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanat
 const LOAD_FALLBACK = "Failed to load Xero activity"
 const RETRY_FALLBACK = "Failed to retry Xero operation"
 const REPLAY_FALLBACK = "Failed to replay Xero inbound event"
+// /api/admin/xero needs Finance view (#5347).
+const VIEW_FORBIDDEN = "Your admin role cannot view Xero activity. Finance view access is required. Refresh the page to see the latest permissions."
 
 interface XeroRecordActivityPanelProps {
   localModel: string
@@ -234,7 +233,7 @@ export function XeroRecordActivityPanel({
       const res = await fetch(
         `/api/admin/xero/records/${encodeURIComponent(localModel)}/${encodeURIComponent(localId)}`
       )
-      if (!res.ok) throw await apiRefusalFromResponse(res, LOAD_FALLBACK)
+      if (!res.ok) throw await loadRefusalFromResponse(res, LOAD_FALLBACK, VIEW_FORBIDDEN)
       const payload = await res.json()
 
       setData(payload.data ?? null)
