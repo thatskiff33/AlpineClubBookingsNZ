@@ -8,8 +8,8 @@
   **Undo match** button, for officers with Finance edit, that keeps working after the card refund has closed. The money
   is owed again, once. If the card refund had closed, it is listed under **Card refunds Stripe gave up on** for you to
   settle there. If it was still open, it goes on being owed, and the app sends nothing for it until someone records which
-  Stripe refund paid it. Undoing never sends money. Where the card refund has closed and the payment has nothing left to
-  owe it from, or another refund paid it as well, the row says why it can't be undone. An undone match can't be put back
+  Stripe refund paid it. Undoing never sends money. Where the card refund has closed and the payment no longer holds
+  enough to owe it again, or another refund paid it as well, the row says why it can't be undone. An undone match can't be put back
   on the list, but an officer can still record that the refund paid the debt after all. Once a match is more than 90 days
   old, it can't be undone if its card refund has closed.
 

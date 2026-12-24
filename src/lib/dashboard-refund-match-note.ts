@@ -13,7 +13,7 @@ export const DASHBOARD_REFUND_MATCHES_TITLE = "Refunds matched automatically";
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 
 /** What to do about a match that can't be undone: the list and the email both follow the reason with it. */
-export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "Check Stripe and the bank first, in case the member has already been paid. If they are still out of pocket, pay them another way and record it in your accounts: the app will not record it.";
+export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "Check Stripe and the bank first, to see whether the member has been paid. If they are still out of pocket, pay them another way and record it in your accounts: the app will not record it.";
 
 /**
  * The email's "if this is wrong" paragraph. It offers Undo only where the app would allow it, and never another refund

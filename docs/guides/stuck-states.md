@@ -445,8 +445,8 @@ refund has closed can't be undone when:
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.
 
-Where a match can't be undone, check Stripe and the bank first, in case the
-member has already been paid. If they are still out of pocket, pay them another
+Where a match can't be undone, check Stripe and the bank first, to see whether
+the member has been paid. If they are still out of pocket, pay them another
 way and record it in your accounts: the app will not record it.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,

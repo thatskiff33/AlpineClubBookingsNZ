@@ -5111,13 +5111,13 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   row (INV-PAY-149 does). An answered slice is never sent
   (INV-MONEY-048).
 - **Owed:** one that "pays none", or was undone, counts against a planned
-  slice only by its mark (`refundsPlacedByMarkOnly`).
+  slice only by mark (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
   open row, never refused otherwise, is unmarked, a re-queued one held again. A
   closed row stays closed, its debt on a dead row
-  (`card_refund_still_owed_answer-<answer>`), dated from when first raised
-  (`owedSince`); refused unless the payment then owes exactly
-  the slice more. An Undo names the answer shown.
+  (`card_refund_still_owed_answer-<answer>`), dated from its first raising
+  (`owedSince`); refused unless the payment owes exactly the slice more. An
+  Undo names the answer shown.
 - **Told:** an automatic match stores its alert in its transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is

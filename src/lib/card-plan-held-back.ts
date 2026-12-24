@@ -144,7 +144,7 @@ export function unrowedReservedCentsByTransaction(
  *   on the other charges before any plan-less row, by the same planner: a debt
  *   is paid out of what the payment holds, so no plan may take it as free. A
  *   superseded refund owed again is in both readings above
- *   (`supersededOwedAgainByTransaction`), and is placed once.
+ *   (`supersededOwedAgainHeldByTransaction`), and is placed once.
  * A slice naming no charge of the payment holds nothing.
  *
  * `planningOperationId` (ALP-1033) is the plan-less row the runner is deriving
@@ -154,13 +154,13 @@ export function unrowedReservedCentsByTransaction(
  */
 export function cardPlanHeldBackByTransaction(input: {
   supersededByTransaction: ReadonlyMap<string, number>;
-  supersededOwedAgainByTransaction?: ReadonlyMap<string, number>;
+  supersededOwedAgainHeldByTransaction?: ReadonlyMap<string, number>;
   payment: CardRefundOwedPaymentRow;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
   inFlightByTransaction?: ReadonlyMap<string, number>;
 }): Map<string, number> {
-  const { supersededByTransaction, supersededOwedAgainByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
+  const { supersededByTransaction, supersededOwedAgainHeldByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
   const owed = openCardRefundOwedByTransaction(payment);
   for (const [transactionId, cents] of inFlightByTransaction ?? []) owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
   // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe and refunds in flight, then each row placed before.
@@ -173,7 +173,7 @@ export function cardPlanHeldBackByTransaction(input: {
     }
   };
   for (const [transactionId, owedCents] of owedBesideSetAsideRefundsByTransaction(payment)) {
-    const inBothCents = Math.min(supersededOwedAgainByTransaction?.get(transactionId) ?? 0, supersededByTransaction.get(transactionId) ?? 0);
+    const inBothCents = supersededOwedAgainHeldByTransaction?.get(transactionId) ?? 0;
     const heldCents = (heldBackByTransaction.get(transactionId) ?? 0) - inBothCents;
     const charge = charges.find((row) => row.id === transactionId);
     const beyondCents = Math.min(owedCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
@@ -198,7 +198,7 @@ export function cardPlanHeldBack(input: {
 }): CardPlanHeldBack {
   const { superseded, payment, ...rest } = input;
   if (!payment) return { superseded, byTransaction: superseded.byTransaction, owedHeldCents: 0 };
-  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, supersededOwedAgainByTransaction: superseded.owedAgainByTransaction, payment, ...rest });
+  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, supersededOwedAgainHeldByTransaction: superseded.owedAgainHeldByTransaction, payment, ...rest });
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };

@@ -12,7 +12,6 @@ import {
   cardRefundSlicesByOperation,
   isCountedCardRefund,
   isOpenCardRefundOperationStatus,
-  isOwedCardRefundOperation,
   openCardRefundOwedCents,
   SUPERSEDED_REFUND_OPERATION_TYPE,
   unsentSliceCents,
@@ -71,7 +70,7 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
  * not pay the debt it fits: they undid its match, or recorded it as paying none (`refundsPlacedByMarkOnly`). Every
  * planned debt on that charge counts, whatever its amount and whenever raised, so the rest of one part paid stays in.
  * The charge alone may no longer cover them: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other
- * charges. A whole-group refund's money is not this payment's (`isOwedCardRefundOperation`). Uncapped.
+ * charges. A whole-group refund's row is never read (`cardRefundSlicesByOperation`). Uncapped.
  */
 export function owedBesideSetAsideRefundsByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
@@ -80,7 +79,7 @@ export function owedBesideSetAsideRefundsByTransaction(payment: CardRefundOwedPa
   );
   const owed = new Map<string, number>();
   for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
-    if (!isOpenCardRefundOperationStatus(operation.status) || !isOwedCardRefundOperation(operation) || !holdsCardPlanCash(operation)) continue;
+    if (!isOpenCardRefundOperationStatus(operation.status) || !holdsCardPlanCash(operation)) continue;
     for (const slice of slices) {
       if (slice.undoneRefundId === undefined && !leftBySetAside.has(slice.paymentTransactionId)) continue;
       owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
