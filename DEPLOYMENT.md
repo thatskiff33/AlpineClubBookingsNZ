@@ -1611,7 +1611,8 @@ application's own logger strips (`src/lib/redact-sensitive-json.ts`): bearer
 tokens carried as a path segment, and secrets carried as a query parameter. They
 cover the request address, its `Referer` and a redirect's `Location`, and drop the
 two headers in which Next's router repeats the page address. Add a new
-token-bearing path prefix to both files in the same change.
+token-bearing path prefix to that file and to `src/lib/token-bearing-url.ts` in
+the same change; a test compares them.
 
 Logs go to the container's stderr, which Compose caps at `max-size: 10m` /
 `max-file: 5`. Read them with:

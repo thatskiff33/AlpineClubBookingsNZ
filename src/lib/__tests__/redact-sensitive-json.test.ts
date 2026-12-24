@@ -257,6 +257,42 @@ describe("redact-sensitive-json", () => {
     ).toBe("/group-bookings/join/verify/[REDACTED]/extra?keep=true");
   });
 
+  it.each([
+    "/family-invite/",
+    "/school-bookings/confirm/",
+    "/join/verify/",
+  ])("redacts the token after %s, plain and URL-encoded once or twice", (prefix) => {
+    const token = "a1".repeat(32);
+    expect(
+      redactSensitiveText(`GET https://example.test${prefix}${token}?x=1 200`)
+    ).toBe(`GET https://example.test${prefix}[REDACTED]?x=1 200`);
+
+    const encoded = encodeURIComponent(prefix);
+    expect(
+      redactSensitiveText(`GET /login?callbackUrl=${encoded}${token} 302`)
+    ).toBe(`GET /login?callbackUrl=${encoded}[REDACTED] 302`);
+
+    // An encoded address inside another one is encoded again.
+    const twice = encodeURIComponent(encoded);
+    expect(
+      redactSensitiveText(
+        `GET /login?callbackUrl=%2Fprofile%3FreturnTo%3D${twice}${token} 302`
+      )
+    ).toBe(
+      `GET /login?callbackUrl=%2Fprofile%3FreturnTo%3D${twice}[REDACTED] 302`
+    );
+
+    // JSON after the address does not shield it.
+    expect(redactSensitiveText(`GET ${prefix}${token} {"status":200}`)).toBe(
+      `GET ${prefix}[REDACTED] {"status":200}`
+    );
+
+    // The page above it is not a token link.
+    expect(redactSensitiveText(`GET ${prefix.slice(0, -1)} 200`)).toBe(
+      `GET ${prefix.slice(0, -1)} 200`
+    );
+  });
+
   it("redacts token-bearing callback URLs after URL encoding", () => {
     expect(
       redactSensitiveText(
