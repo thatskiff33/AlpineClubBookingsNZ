@@ -127,7 +127,7 @@ describe("CalendarView opens on the CLUB's month", () => {
   });
 
   it("titles the month from the club's today, not the browser's", async () => {
-    renderInClubZone(<CalendarView canManage={false} />, zone);
+    renderInClubZone(<CalendarView canManage={false} audience="member" />, zone);
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { level: 2 }).textContent,
@@ -140,7 +140,7 @@ describe("CalendarView opens on the CLUB's month", () => {
   });
 
   it("asks the API for the club's own grid window", async () => {
-    renderInClubZone(<CalendarView canManage={false} />, zone);
+    renderInClubZone(<CalendarView canManage={false} audience="member" />, zone);
     await waitFor(() => {
       expect(vi.mocked(fetch)).toHaveBeenCalled();
     });
@@ -178,6 +178,7 @@ describe("EventDialog reads and writes CLUB civil time", () => {
         canCreate
         canManage
         canEditExisting
+        audience="admin"
         onSaved={vi.fn()}
       />,
       zone,
@@ -211,6 +212,7 @@ describe("EventDialog reads and writes CLUB civil time", () => {
         canCreate
         canManage
         canEditExisting
+        audience="admin"
         onSaved={vi.fn()}
       />,
       zone,
@@ -240,6 +242,7 @@ describe("EventDialog reads and writes CLUB civil time", () => {
         canCreate={false}
         canManage={false}
         canEditExisting={false}
+        audience="admin"
         onSaved={vi.fn()}
       />,
       zone,
@@ -286,6 +289,7 @@ describe("EventDialog does not store a zero-length event inside a DST gap", () =
         canCreate
         canManage
         canEditExisting
+        audience="admin"
         onSaved={onSaved}
       />,
       CLUB,

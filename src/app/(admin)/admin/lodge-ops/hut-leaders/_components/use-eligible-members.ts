@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { readLoadedList } from "@/hooks/loaded-list";
+import { readLoadedList } from "@/hooks/loaded-reply";
 import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import type { EligibleMember } from "./assignment-form";

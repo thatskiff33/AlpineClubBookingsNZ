@@ -1,4 +1,4 @@
-import { readLoadedList } from "@/hooks/loaded-list";
+import { readLoadedList } from "@/hooks/loaded-reply";
 import { refusalMessageOr } from "@/lib/api-error-message";
 
 /**
