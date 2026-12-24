@@ -476,12 +476,7 @@ export function MinimumNightStaySection() {
 
   /** After a saved write: reload the list, and say it was saved if only the reload failed. */
   const refreshAfterSaved = useCallback(
-    (write: MinimumStayWrite) =>
-      reloadAfterSaved(
-        refreshAfterMutation,
-        () => scopeRef.current === scopeLodgeId,
-        () => setError(minimumStaySavedNotReloaded(write)),
-      ),
+    (write: MinimumStayWrite) => reloadAfterSaved(refreshAfterMutation, () => scopeRef.current === scopeLodgeId, () => setError(minimumStaySavedNotReloaded(write))),
     [refreshAfterMutation, scopeLodgeId],
   )
 

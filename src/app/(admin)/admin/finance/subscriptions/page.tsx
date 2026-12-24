@@ -92,6 +92,7 @@ import {
   type ManualPaymentSubmission,
   type ManualPaymentTarget,
 } from "./_components/manual-payment-dialog";
+import { XeroContactGroupFilter, type XeroContactGroup } from "./_components/xero-contact-group-filter";
 
 // THE ACKNOWLEDGED DEFERRALS THIS FILE CARRIED ARE CLOSED — the first two by
 // CT-4 group F1 (#2870), the third after it. There were three, not one.
@@ -147,7 +148,6 @@ interface Subscription {
 
 interface Summary { total: number; paid: number; unpaid: number; overdue: number; notInvoiced: number; notRequired: number; }
 const EMPTY_SUMMARY: Summary = { total: 0, paid: 0, unpaid: 0, overdue: 0, notInvoiced: 0, notRequired: 0 };
-interface XeroContactGroup { id: string; name: string; contactCount: number; }
 type MembershipSyncMode = "incremental" | "backfill";
 type SubscriptionSortBy =
   | "member"
@@ -635,28 +635,12 @@ export default function SubscriptionsPage() {
                 </SelectContent>
               </Select>
             </div>
-            {xeroContactGroupsList.length > 0 && (
-              <div>
-                <Label htmlFor="subscriptions-filter-xero-group" className="text-xs">Xero Contact Group</Label>
-                <Select value={xeroContactGroup} onValueChange={(v) => { setXeroContactGroup(v); setPage(1); }}>
-                  <SelectTrigger id="subscriptions-filter-xero-group" className="w-56"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Xero Contact Groups</SelectItem>
-                    {xeroContactGroupsList.map((group) => (
-                      <SelectItem key={group.id} value={group.id}>
-                        {group.name} ({group.contactCount})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            {/* The filter is missing because its groups did not load, not because there are none. */}
-            {xeroContactGroupsError && (
-              <p role="alert" className="max-w-xs self-end text-xs text-destructive">
-                The Xero contact group filter is not available. {xeroContactGroupsError}
-              </p>
-            )}
+            <XeroContactGroupFilter
+              groups={xeroContactGroupsList}
+              loadError={xeroContactGroupsError}
+              value={xeroContactGroup}
+              onChange={(value) => { setXeroContactGroup(value); setPage(1); }}
+            />
           </>
         }
       />

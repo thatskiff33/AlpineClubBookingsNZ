@@ -2127,23 +2127,19 @@ contracts. Xero's shared error classifier makes that boundary structural:
 provider Detail/Message/Title fields, raw runtime text, HTTP status, or a Xero
 correlation ID and is restricted to structured server logs.
 
-A refused read or write that lives outside the admin roots the refusal census
-scans (shared hooks, `src/lib` readers, and components that serve both an admin
-and a member) is worded through the same readers, with the sentence supplied by
-the caller (#5347 step 14). `useDebouncedMemberSearch` and `AuditTimeline` take
-`viewForbiddenReason` as a required input, so a new caller cannot leave out the
-permission its route needs; the member profile passes a member's own sentence
-(`src/lib/member-refusal-copy.ts`), never "your admin role". The two member
-search routes answer an admin without Membership view with a 401, not a 403, so
-the search hook reads a 401 as the same sentence behind a note that the sign-in
-may have expired. A Xero read keeps the 502 and 503 that `getXeroApiErrorInfo`
-words (`xeroReadRefusal`). The census was not widened to these roots. Scanning `src/hooks` and
-`src/lib` finds 22 sites: four are the shared readers themselves, two are the
-Xero link, unlink and push write readers in `admin-member-xero-actions.ts`, and
-sixteen are server-side shapes it cannot tell from a reply read. Scanning all
-non-admin code outside `src/app/api` finds 137, mostly member and public pages,
-where the remedies the census names (the admin save reason and the card's view
-sentence) are the wrong words.
+A refused read or write outside the admin roots the refusal census scans (shared
+hooks, `src/lib` request wrappers, and components that serve both an admin and a
+member) is worded through the same readers (#5347 step 14). `AuditTimeline`
+requires its view sentence, because its routes need different permissions, and
+the requested-room editor requires its `audience`; a member is told a sentence
+from `src/lib/member-refusal-copy.ts`, never "your admin role". Every member
+search reads a refusal through `src/hooks/member-search-refusal.ts`: both search
+routes answer an admin without Membership view with the same 401 as a lapsed
+sign-in, so that sentence names both causes. A Xero read keeps the worded 502 and
+503 (`src/hooks/xero-read-refusal.ts`), and `admin-member-xero-actions.ts` sends
+its writes through `sendWrite` with the recovery flags kept. The census does not
+scan these roots: most of what it would find there is server code, or a member or
+public page where the remedies it names are the wrong words.
 
 ## Core Data Model
 
