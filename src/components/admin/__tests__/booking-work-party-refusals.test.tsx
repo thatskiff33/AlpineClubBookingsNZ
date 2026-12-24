@@ -36,11 +36,13 @@ import {
   BOOKING_WORK_PARTY_VIEW_FORBIDDEN,
   WORK_PARTIES_VIEW_FORBIDDEN,
   WORK_PARTY_ADD_ROLLED_BACK,
+  WORK_PARTY_ADD_SERVER_UNCONFIRMED,
   WORK_PARTY_ADD_UNCONFIRMED,
   WORK_PARTY_LOAD_FAILED,
   WORK_PARTY_PREVIEW_FAILED,
   WORK_PARTY_PREVIEW_FORBIDDEN,
   WORK_PARTY_REMOVE_ROLLED_BACK,
+  WORK_PARTY_REMOVE_SERVER_UNCONFIRMED,
   WORK_PARTY_REMOVE_UNCONFIRMED,
 } from "@/components/admin/booking-desk-refusals";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
@@ -153,7 +155,7 @@ describe("add to work party: the preview", () => {
 });
 
 describe("add to work party: the apply", () => {
-  it.each(refusalCases(WORK_PARTY_ADD_UNCONFIRMED))("%s", async (_name, answer, expected) => {
+  it.each(refusalCases(WORK_PARTY_ADD_SERVER_UNCONFIRMED))("%s", async (_name, answer, expected) => {
     serve({ apply: answer });
     await applyAdd();
     await says(expected);
@@ -175,7 +177,7 @@ describe("add to work party: the apply", () => {
   it("does not say a 500 from a different step rolled back", async () => {
     serve({ apply: () => reply(500, { error: "Something else" }) });
     await applyAdd();
-    await says(WORK_PARTY_ADD_UNCONFIRMED);
+    await says(WORK_PARTY_ADD_SERVER_UNCONFIRMED);
     expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was changed");
   });
 
@@ -254,7 +256,7 @@ describe("remove from work party: the load and the preview", () => {
 });
 
 describe("remove from work party: the apply", () => {
-  it.each(refusalCases(WORK_PARTY_REMOVE_UNCONFIRMED))("%s", async (_name, answer, expected) => {
+  it.each(refusalCases(WORK_PARTY_REMOVE_SERVER_UNCONFIRMED))("%s", async (_name, answer, expected) => {
     serve({ apply: answer });
     await applyRemove();
     await says(expected);

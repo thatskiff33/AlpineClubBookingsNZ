@@ -15,6 +15,7 @@ import {
 import {
   deskWriteSentence,
   NO_EMAILS_FAILED,
+  NO_EMAILS_SERVER_UNCONFIRMED,
   NO_EMAILS_UNCONFIRMED,
 } from "@/components/admin/booking-desk-refusals";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
@@ -126,12 +127,13 @@ export function BookingNoEmailsControls({
       }
       const body = await readApiErrorBody(res);
       if (!res.ok) {
-        // One transaction with no work after it: a server fault is the route's own
-        // "Failed to update", and a bare 403 is the shared reason.
+        // One transaction with no work after it, so the route's own 500 is kept.
+        // Any other server fault (a gateway's 502 or 504) may follow the commit.
         fail(
           deskWriteSentence(res.status, body, {
             failed: NO_EMAILS_FAILED,
-            unconfirmed: NO_EMAILS_FAILED,
+            unconfirmed: NO_EMAILS_SERVER_UNCONFIRMED,
+            rolledBack: NO_EMAILS_FAILED,
           }),
         );
         return;

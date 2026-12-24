@@ -84,10 +84,9 @@ export const REVERSE_STOPPED = "The reversal stopped. Reverse again to carry on 
 export const IMPORT_BATCH_LOAD_FAILED = "The import batch could not be loaded";
 
 export const NO_EMAILS_FAILED = "Failed to update the No emails setting";
-export const NO_EMAILS_UNCONFIRMED = unverifiedWriteMessage(
-  "the No emails setting was changed",
-  "Reload the booking to see whether emails are on or off before trying again.",
-);
+const CHECK_NO_EMAILS = "Reload the booking to see whether emails are on or off before trying again.";
+export const NO_EMAILS_UNCONFIRMED = unverifiedWriteMessage("the No emails setting was changed", CHECK_NO_EMAILS);
+export const NO_EMAILS_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage("the No emails setting was changed", CHECK_NO_EMAILS);
 
 export const FRESH_COPY_FAILED = "The fresh copy could not be sent.";
 const CHECK_FRESH_COPY =
@@ -139,6 +138,8 @@ export const WORK_PARTY_REMOVE_ROLLED_BACK = "The booking could not be removed f
 const CHECK_WORK_PARTY = "Reload the booking and check its price and history before trying again.";
 export const WORK_PARTY_ADD_UNCONFIRMED = unverifiedWriteMessage("the booking was added to the work party", CHECK_WORK_PARTY);
 export const WORK_PARTY_REMOVE_UNCONFIRMED = unverifiedWriteMessage("the booking was removed from the work party", CHECK_WORK_PARTY);
+export const WORK_PARTY_ADD_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage("the booking was added to the work party", CHECK_WORK_PARTY);
+export const WORK_PARTY_REMOVE_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage("the booking was removed from the work party", CHECK_WORK_PARTY);
 
 /**
  * The sentence for a refused work party add or remove. A preview writes nothing,
@@ -163,7 +164,7 @@ export function workPartyRefusalSentence(
   }
   return deskWriteSentence(status, body, {
     failed,
-    unconfirmed: add ? WORK_PARTY_ADD_UNCONFIRMED : WORK_PARTY_REMOVE_UNCONFIRMED,
+    unconfirmed: add ? WORK_PARTY_ADD_SERVER_UNCONFIRMED : WORK_PARTY_REMOVE_SERVER_UNCONFIRMED,
     worded: WORK_PARTY_WORDED_5XX,
     rolledBack: add ? WORK_PARTY_ADD_ROLLED_BACK : WORK_PARTY_REMOVE_ROLLED_BACK,
   });

@@ -52,6 +52,7 @@ import {
   MANUAL_PAYMENT_FAILED,
   manualPaymentUnconfirmed,
   NO_EMAILS_FAILED,
+  NO_EMAILS_SERVER_UNCONFIRMED,
   NO_EMAILS_UNCONFIRMED,
   RESEND_FAILED,
   RESEND_SERVER_UNCONFIRMED,
@@ -215,7 +216,13 @@ describe("the No emails switch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Yes — I will tell the member myself" }));
   };
 
-  it.each(refusalCases(NO_EMAILS_FAILED))("%s", async (_name, answer, expected) => {
+  it("keeps the route's own 500, sent only when nothing was changed", async () => {
+    stubFetch(() => reply(500, { error: NO_EMAILS_FAILED }));
+    await press();
+    expect(await screen.findByRole("alert")).toHaveTextContent(NO_EMAILS_FAILED);
+  });
+
+  it.each(refusalCases(NO_EMAILS_SERVER_UNCONFIRMED))("%s", async (_name, answer, expected) => {
     stubFetch(answer);
     await press();
     expect(await screen.findByRole("alert")).toHaveTextContent(expected);
