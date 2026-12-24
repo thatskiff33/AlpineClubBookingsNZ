@@ -56,7 +56,9 @@
  * recorded in the audit log (#4104 review, CL3): a refund whose Stripe
  * metadata names no booking of this payment (made by hand in the Stripe
  * dashboard, or a legacy group refund), unless an answer said it paid a debt
- * now closed (INV-PAY-176): that debt made it, and it is raised as above.
+ * now closed (INV-PAY-176), or a closed row is marked with it - "Nothing left
+ * owed" marks the refund it closed on (#5535): that debt was paid by it, and it
+ * is raised as above.
  *
  * The officers are alerted once per decision, after the commit that made it
  * (`alertFailedLaterCardRefunds`).
@@ -93,6 +95,7 @@ import {
   CARD_REFUND_FAILED_LATER_REASON,
   nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
 import { formatCents } from "@/lib/utils";
 
@@ -227,7 +230,8 @@ function sentByRow(row: PaymentRecoveryOperation, refund: FailedLaterRefundInput
 type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null };
 
 /**
- * #4166: which row made a refund no open row owes, for the row raised to owe
+ * #4166: which row made a refund no open row owes, and no closed row is marked
+ * with (that row comes first, `findOwner`), for the row raised to owe
  * it (`madeByOperationId`): the one row on the payment whose runner metadata it
  * carries exactly (`sentByRow`) - by what was sent, not by amount, so a refund
  * of the same amount on the same charge from another door is never taken for
@@ -244,7 +248,9 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * records (`madeBy`), the row whose slice it fills (`filledBy`) and (#4210
  * review, F1) every row whose runner metadata it carries (`senderIds`) - two
  * edits of one reason send the same, and neither may fill a slice for a refund
- * made before it was raised, so `madeBy` alone can name none of them.
+ * made before it was raised, so `madeBy` alone can name none of them. `answered`:
+ * a closed row's mark or an undone answer names the debt it paid, so it is owed
+ * again whatever its metadata names.
  */
 type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; answered: boolean };
 
@@ -288,9 +294,14 @@ async function findOwner(
   // by itself, and reads its own replay as refused (#4104 review, ML2).
   if (!filled || !row || !sentByRow(row, refund)) {
     const senderIds = rows.filter((each) => sentByRow(each, refund)).map((each) => each.id);
-    // INV-PAY-176: a dashboard refund an undone answer said paid a debt now
-    // closed was made for that debt, whatever its metadata says.
-    const answeredBy = rows.find((each) => answeredDebtIds.includes(each.id) && !isOpenCardRefundOperationStatus(each.status));
+    // A closed row marked with the refund counted it as its own payment, so
+    // that row's debt is the one it paid, whoever sent it (#5535). INV-PAY-176:
+    // so is the debt now closed that an undone answer said a dashboard refund paid.
+    const answeredBy = rows.find(
+      (each) =>
+        !isOpenCardRefundOperationStatus(each.status) &&
+        (answeredDebtIds.includes(each.id) || madeRefundIdsOfPlan(parseRefundAllocationPlan(each.allocationPlan)).includes(refundId)),
+    );
     if (answeredBy) return { madeBy: answeredBy.id, filledBy: answeredBy.id, senderIds, answered: true };
     return { madeBy: madeByRow(senderIds, filled), filledBy: filled?.operation.id ?? null, senderIds, answered: false };
   }

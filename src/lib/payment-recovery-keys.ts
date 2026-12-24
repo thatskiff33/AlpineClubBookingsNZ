@@ -196,8 +196,8 @@ export function buildLegacyModificationRefundStripeKeyPrefix(operationId: string
 // replays the original response for 24 hours, so a refused slice moves to the
 // next generation (`refused1`, `refused2`, ...), a key never sent before.
 // An unanswered slice keeps its key; preflight adopts its refundSliceKey
-// evidence before replay even after expiry, and an earlier key's once the
-// slice has moved on (`INV-PAY-147`).
+// evidence before replay even after expiry, and holds the row on an earlier
+// key's once the slice has moved on (`INV-PAY-147`).
 const REFUSED_REFUND_KEY_SUFFIX = /^refused([1-9][0-9]{0,5})$/;
 
 export const isRefusedRefundKeySuffix = (value: unknown): value is string => typeof value === "string" && REFUSED_REFUND_KEY_SUFFIX.test(value);
