@@ -407,7 +407,9 @@ and still counts in **Refunds owed**:
 - **If the card refund was still open**, it goes on owing the money, and the app
   sends nothing for it until someone says which Stripe refund paid it, with
   **Record the Stripe refund**. That button appears once the refund's retries
-  have stopped and it is on the list above.
+  have stopped and it is on the list above. If the app had not tried the card
+  yet, as just after someone clicked **Try the card again**, the undo stops it
+  trying, and the officers get the usual **Payment failures** email saying so.
 
 If you undid the wrong match, use **Record the Stripe refund** on the row that
 owes the money and record that the refund paid it after all. That is then your
@@ -419,6 +421,9 @@ Some rows say why they can't be undone instead of offering the button:
   it still holds does not cover the amount. The app cannot owe the member money
   the payment no longer holds. If they are still out of pocket, that is a
   payment to make and record outside this list.
+- **It is not one the app can owe to the member again.** It paid part of a whole
+  group's refund, which belongs to several bookings, or its closed row no longer
+  shows this refund.
 - **This card refund is being sent.** Wait until that finishes, then refresh.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,

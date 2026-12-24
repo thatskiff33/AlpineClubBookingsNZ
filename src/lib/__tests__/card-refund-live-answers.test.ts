@@ -59,6 +59,16 @@ describe("a dashboard refund an officer has answered about", () => {
     expect(openCardRefundOwedCents(owedWith([answer({})], [marked]))).toBe(0);
   });
 
+  it("MUTATION: a closed debt whose match was undone takes no other refund, so an equal one still pays the open debt it was made for", () => {
+    const closed = debt({
+      id: "op-closed", idempotencyKey: "refund_request_refund_rr2", status: "SUCCEEDED", createdAt: at(15), succeededAt: at(30),
+      allocationPlan: [{ paymentTransactionId: "txn-a", amountCents: 8_000, owedAgain: true }],
+    });
+    const payment = owedWith([answer({})], [debt(), closed]);
+    const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-a", amountCents: 8_000, status: "succeeded", createdAt: at(25) };
+    expect(openCardRefundOwedByOperation({ ...payment, refundedAmountCents: 16_000, refunds: [...payment.refunds, own] }).get("op-debt") ?? 0).toBe(0);
+  });
+
   it("a superseded capture's slice is filled as before: its refund is not one officers answer about", () => {
     const superseded = debt({ id: "op-sup", type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-a", idempotencyKey: "payment_recovery_refund_txn-a_pi_a" });
     expect(openCardRefundOwedByOperation(owedWith([answer({})], [superseded])).get("op-sup") ?? 0).toBe(0);

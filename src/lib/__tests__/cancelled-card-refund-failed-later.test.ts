@@ -413,4 +413,13 @@ describe("readCancelledCardRefund tells a part whose dashboard-refund match was 
     undoneRows(cancelRow(), [retry], [owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2" })], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED)]);
     expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "stalled" }]);
   });
+
+  it("MUTATION: where that match paid only part of the failed-later row, the rest of it is still made", async () => {
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 6_000, madeByOperationId: "op-cancel", owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_rest" }];
+    const again = owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2", amountCents: 6_000 });
+    undoneRows(cancelRow(), [failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: plan })], [again], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED, 6_000), refund("re_rest", "succeeded", RETRIED, 3_000)]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
+      { amountCents: 6_000, state: "stalled" }, { amountCents: 3_000, state: "settled", madeAt: closedAgain.succeededAt },
+    ]);
+  });
 });

@@ -4218,7 +4218,8 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
   skip cash open card refunds owe** (ALP-1033, ALP-1047, ALP-1035, ALP-1048,
   ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
-  duplicate capture's (#5955). Caps keep the superseded figure; short
+  duplicate capture's (#5955). An undone match's debt (`INV-PAY-176`) is held on
+  other charges where its own is spent. Caps keep the superseded figure; short
   edit-review and late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan, an edit
   review's; a refund request and its ceilings; a
@@ -5105,15 +5106,17 @@ can undo it (owner, 24 Dec 2026).
   INV-PAY-145's hold clears for an adopted refund.
 - An officer names the debt or "pays none"; neither re-queues or closes the
   row. An answered slice is refused a send (INV-MONEY-048).
-- **Owed:** a refund that "pays none", or was undone, pays by mark
-  only (`refundsPlacedByMarkOnly`).
+- **Owed:** a refund that "pays none", or was undone, pays a planned slice by
+  mark only (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
   open row is unmarked, its hold restored.
   A closed row stays closed: its debt moves to a dead row,
   `card_refund_still_owed_answer-<answer>`, which an officer may still answer.
-  Refused unless the payment then owes exactly the slice more.
+  Either is refused unless the payment then owes exactly the slice more
+  (`dashboardMatchUndoRefusal`).
 - **Told:** an automatic match stores its alert in its transaction
-  (INV-INT-042), withdrawn once undone. Stuck States lists 90 days.
+  (INV-INT-042), withdrawn once undone. No send or note waits on it. Stuck
+  States lists 90 days.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
   owed on its own row (INV-PAY-142). A canceled one's mark clears unless
   another row owes it.

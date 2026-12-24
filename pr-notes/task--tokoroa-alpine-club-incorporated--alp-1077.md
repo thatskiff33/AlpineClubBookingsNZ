@@ -1,0 +1,47 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-1077`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+None
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: Two existing writers do more; none is new and there is no new lock key. An officer's Undo (`undoDashboardRefundAnswer`, `src/lib/card-refund-dashboard-answer-officer.ts`) stays in the global cohort (`INV-LOCK-001`): `pg_advisory_xact_lock(1)`, then the Payment row (`lockPaymentForRefundedTotal`), then guarded writes (`INV-LOCK-002`).
+  On a closed card refund it now also clears the closed row's mark, raises the debt on a row of its own and moves the
+  journal, all in that one transaction. On an open one it now also reads the payment under those locks and refuses
+  (409) where the payment would not then owe exactly the slice more. The journal context is read before the transaction
+  (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
+  its email as owed in that same transaction. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds an
+  undone match's debt on other charges where its own is spent: a read under the locks its callers already hold. The
+  failed-later writer takes the Payment row as before and reads the payment's answers
+  under it. No lock site is added or moved, so the inventory (`INV-LOCK-003`) and `advisory-lock-guard.test.ts` are
+  unchanged.
+- Immutable pre-lock key source and mutable under-lock re-read: The Undo is handed the refund's Stripe id and the card refund's id, and both are immutable. The live answer is read after `lock(1)`; the card refund, its payment, every recovery row and every answer are read again after the Payment row lock.
+  Whether the match can be undone (`dashboardMatchUndoRefusal`, `closedMatchUndo`) is decided only from those locked reads. The list and the email
+  read without a lock and only advise: the Undo decides again.
+- Status-guarded claim and proof that a lost claim runs no side effect: The closed row's plan is written by compare-and-set on its status, attempts and plan (`writeAnsweredPlan`), the answer is closed by `updateMany` guarded on `undoneAt: null`, and the new row's key is unique to the undone answer. Any lost claim throws, so the whole transaction rolls back.
+  Nothing is sent by an Undo. The new row is born with its attempts spent, so the runner never claims it. The match's
+  email is stored as owed in the match's transaction and sent only after it commits: by the refund webhook once its Xero
+  note is queued, or by the payments cron's sweep for a match the runner makes. Proved on real PostgreSQL by
+  `card-refund-dashboard-answer-journal.realdb.test.ts`: two officers undoing at once (one row, one reversal, one 409);
+  an Undo and the runner, and an Undo and a refund failing later, each in both orders; and matching the refund to the new
+  row beside "Paid another way" on that row, in both orders. A member merge is run first and the Undo after it, in
+  sequence.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
+  #5793 built the answers and their locks, and #6027 made the journal follow them; this change keeps both orders and
+  adds the closed case. #6039 changed how a stored alert is withdrawn, which the new email reuses (`ALERT_WITHDRAWN`).
+  #5949, #5953, #5975, #5982 and #5986 hold back card cash still owed, and #5939, #5978 and #5981 read the owed figure:
+  they read a debt owed again as they read any dead card refund. #6033 marks voided card refund notes under the same two
+  locks and touches no recovery row. Open work beside it: ALP-1085 edits the same preflight file, and ALP-971 removes
+  the amount-and-time match that this change narrows. Counterpart writers: "Paid another way" and cancel queue on
+  `lock(1)`; the automatic match and the failed-later writer queue on the Payment row; the runner claims a row by status,
+  and a row it holds is refused. A member merge takes neither lock: it meets an Undo only on the answer's row and the
+  members' own, and the journal finds the debtor along the committed merge. Old and new releases side by side: a match
+  the older release makes is never emailed, and its sweep does not know the new email and drops one it finds owed, with
+  an error log. That exposes, for those minutes, a match still waiting for its email: the first send failed or never
+  started, nobody was eligible, or the runner made it and the sweep was to send it. Each still shows in the list. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.

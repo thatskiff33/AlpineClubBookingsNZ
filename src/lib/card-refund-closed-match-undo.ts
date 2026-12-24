@@ -16,7 +16,7 @@ import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 export const CLOSED_MATCH_NOT_UNDOABLE =
-  "This card refund is closed and no longer says this Stripe refund paid it, so there is nothing here to undo.";
+  "This card refund has closed, and it is not one the app can owe to the member again, so its match cannot be undone here.";
 export const CLOSED_MATCH_NOTHING_LEFT =
   "Everything this payment took has already gone back to the member, so no more can be owed from it.";
 export const CLOSED_MATCH_TOO_LITTLE_LEFT =

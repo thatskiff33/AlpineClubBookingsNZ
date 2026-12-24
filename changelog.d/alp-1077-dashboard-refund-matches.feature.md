@@ -11,4 +11,5 @@
 
   Once a match has been undone, or a dashboard refund is recorded as paying none of the debts, **Refunds owed** and
   **Net Collected** no longer count that refund as paying the debt it happens to fit. Those figures can change for a
-  booking where that was already recorded.
+  booking where that was already recorded. A refund request whose card refund is owed again says so on **Refund
+  requests**, and the app does not plan another card refund out of money that debt needs.

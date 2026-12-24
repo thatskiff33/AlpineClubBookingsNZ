@@ -9301,16 +9301,20 @@ row under a unique key made from the undone answer
   raises none. One debt either way.
 - **Paid another way, Nothing left owed and Try the card again** queue on
   `lock(1)`, so each reads the debt before the undo or after it.
-- **A member merge** moves only the answer's `answeredByMemberId`, and takes no
-  Payment row lock.
+- **A member merge** takes neither lock. It moves the answer's
+  `answeredByMemberId`, so the two meet only on that row and the members' own;
+  the journal finds the debtor along the committed merge.
 
-Each is forced in both orders, or run in sequence where a claim refuses it, in
-`card-refund-dashboard-answer-journal.realdb.test.ts`.
+In `card-refund-dashboard-answer-journal.realdb.test.ts` the two officers, the
+runner, a refund failing later, and a re-match of the new row beside Paid another
+way are overlapped; the merge is run first and the undo after it.
 
 The automatic writer stores the officers' alert as owed
 (`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by
 one insert on a key made from the answer it has just written, so no other writer
-can hold that key. The email is sent after the commit, with no lock held.
+can hold that key. The email is sent after the commit, with no lock held: by the
+refund webhook once its Xero note is queued, and for a match the runner makes just
+before it sends, by the payments cron's sweep, so neither waits on a mail provider.
 
 All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same

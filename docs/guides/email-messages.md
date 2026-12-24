@@ -641,15 +641,17 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > [can be undone](stuck-states.md#undo-a-refund-the-app-matched-by-itself). If
 > it can't be, the email says why. It goes once per match to officers who
 > receive **Payment failures** alerts, and never for a match an officer records.
-> Its wording is editable like the others. If it cannot be sent at once, it is
+> A match the app makes while it retries a card refund is emailed within about 15
+> minutes. Its wording is editable like the others. If it cannot be sent at once, it is
 > kept and tried again until an officer has it, for up to 7 days: every 15
 > minutes after a send that failed, and a day later when nobody could receive
 > it. It is dropped for good if the match is undone, or Stripe fails that
 > refund, before it goes.
 >
 > During the switch to this version, a server still running the version before
-> does not know this alert. A match whose first send failed in those minutes can
-> lose its email; it is still on the Stuck States list.
+> does not know this alert. A match it makes sends no email, and one still
+> waiting for its email in those minutes can lose it. Both are still on the Stuck
+> States list.
 
 > **Upgrade note (#5433, card-payment confirmations).** A member's **Booking
 > Confirmed** email after paying by card is no longer lost if the payment is

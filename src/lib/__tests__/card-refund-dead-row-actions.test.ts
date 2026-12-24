@@ -509,9 +509,10 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     expect(tryCardAgainRefusal(others(), own, { ownCents: 15_000, owedCents: 10_000 })).toMatch(/holds less than this refund would send/);
   });
 
-  it("MUTATION: refuses a row the app raised dead for a person: a failed-later row, or a part close's still-owed rest", () => {
+  it("MUTATION: refuses a row the app raised dead for a person: a failed-later row, a part close's still-owed rest, or a closed match undone", () => {
     expect(tryCardAgainRefusal(others(), { ...own, id: "op-y", idempotencyKey: "card_refund_failed_later_re_x" }, owed)).toMatch(/for a person to settle/);
     expect(tryCardAgainRefusal(others(), { ...own, id: "op-r", idempotencyKey: "card_refund_still_owed_task-1" }, owed)).toMatch(/for a person to settle/);
+    expect(tryCardAgainRefusal(others(), { ...own, id: "op-u", idempotencyKey: "card_refund_still_owed_answer-ans-1" }, owed)).toMatch(/for a person to settle/);
   });
 
   it("MUTATION (review F1): refuses unless what the runner would send - every unmarked slice - is exactly the row's own unsent figure", () => {

@@ -6374,7 +6374,9 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        that holds the row; the member-money journal's answer
                        posts in the same transaction, as it does for an
                        officer's answer; the officers' alert is stored there as
-                       owed and sent after the commit; INV-PAY-176)
+                       owed and sent after the commit, once the webhook has
+                       queued its Xero note, or by the payments cron's sweep
+                       for a match the runner makes; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
@@ -6383,9 +6385,10 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
                        compare-and-set as above, and the journal's answer is
-                       reversed once; refused while PROCESSING. Works on an
-                       automatic match and on an officer's own answer;
-                       INV-PAY-176)
+                       reversed once; refused while PROCESSING, or where the
+                       payment would not then owe exactly that slice more.
+                       Works on an automatic match and on an officer's own
+                       answer; INV-PAY-176)
 SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        row stays closed, whichever way it closed; its slice
                        gives up the mark and is marked owedAgain, under the same
