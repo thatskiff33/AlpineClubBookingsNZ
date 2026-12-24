@@ -15,6 +15,10 @@ import {
 import { MemberDietaryRequirementsField } from "@/components/member-dietary-requirements-field";
 import { DIETARY_REQUIREMENTS_LABEL } from "@/lib/member-dietary-field";
 import type { AgeTier } from "@prisma/client";
+import {
+  DIETARY_SAVE_UNVERIFIED,
+  dietarySaveRefusalSentence,
+} from "./booking-guest-dietary-refusals";
 
 /** One guest row as the page's booking-admin loader hands it over. */
 export type BookingGuestDietaryRow = {
@@ -122,13 +126,17 @@ function GuestDietaryRow({
         }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        toast.error(body?.error ?? "Could not save the dietary/allergy information.");
+        const body: unknown = await res.json().catch(() => null);
+        toast.error(dietarySaveRefusalSentence(res.status, body));
         return;
       }
       toast.success(`Saved for ${name}.`);
       setEditing(false);
       router.refresh();
+    } catch {
+      // A dropped connection says nothing about the stored value, and the edit
+      // stays open with the typed text so nothing has to be retyped.
+      toast.error(DIETARY_SAVE_UNVERIFIED);
     } finally {
       setSaving(false);
       focusReturn.release();
