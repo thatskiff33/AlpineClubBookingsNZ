@@ -1368,6 +1368,19 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
       expect(await modifiedEmails()).toBe(0);
     }, 60_000);
 
+    // With the switch on, the edit dialog offers no choice and sends none, so the held email is Booking Modified.
+    it("the No emails switch with the edit dialog's own save holds Booking Modified, and makes no request", async () => {
+      await prisma.booking.update({ where: { id: BOOKING_ID }, data: { noEmails: true } });
+
+      const calls = await withRequestHelper(() => moveByDates());
+      await mail.restore();
+
+      expect(calls).toEqual([]);
+      expect(mail.sent).toEqual([]);
+      expect(await prisma.emailLog.findMany({ where: { bookingId: BOOKING_ID }, select: { templateName: true, status: true } }))
+        .toEqual([{ templateName: "booking-modified", status: "SKIPPED_NO_EMAILS" }]);
+    }, 60_000);
+
     it("the same change sent twice is one request and one audit row", async () => {
       const [call] = await withRequestHelper(() => moveByDates(SILENT_MOVED));
       await expectOnePaymentRequest();
@@ -1491,7 +1504,6 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     }, 60_000);
 
     describe("NEVER A STALE AMOUNT: when the first send failed, the email retry job sends it", () => {
-
       it("while the booking still owes it: before the invoice exists, once it is issued, and once its credit is allocated", async () => {
         const { id } = await requestThatFailedToSend();
         expect(await retryJobDecision(id)).toMatchObject(SENDS);

@@ -19,6 +19,7 @@
  */
 import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureMail } from "@/lib/__tests__/support/captured-mail";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -437,14 +438,21 @@ async function buildPrimaryInvoiceAsTheCreateDoes() {
   }, 60_000);
 
   it("ALP-1069: an add saved without emailing sends one payment request for the same $115, no Booking Modified, and leaves the invoice unemailed (INV-LOCKOUT-073)", async () => {
-    await addPayingGuest({ silent: true });
+    const mail = await captureMail();
+    try {
+      await addPayingGuest({ silent: true });
+      await emailHtml(BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME);
+    } finally {
+      await mail.restore();
+    }
 
-    const html = await emailHtml(BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME);
+    expect(mail.sent).toHaveLength(1);
+    const [{ html }] = mail.sent;
     const asked = BALANCE_ASK.exec(html);
     expect(asked && Number(asked[1]) * 100 + Number(asked[2])).toBe(DUE_CENTS);
     expect(html).toContain(`Payment reference: ${REFERENCE}.`);
-    expect(await prisma.emailLog.findMany({ where: { bookingId: BOOKING_ID }, select: { templateName: true } }))
-      .toEqual([{ templateName: BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME }]);
+    expect(await prisma.emailLog.findMany({ where: { bookingId: BOOKING_ID }, select: { templateName: true, status: true } }))
+      .toEqual([{ templateName: BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, status: "SENT" }]);
     expect(await primaryInvoiceOps()).toEqual([expect.objectContaining({ status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" })]);
     expect(await supplementaryInvoiceOps()).toEqual([]);
   }, 60_000);
