@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 
 import { MEMBER_DRAFT_SUMMARY_CONNECTION_SHAPE } from "@/lib/connection-shapes";
 import { arrivesAsMcpConnection, connectionJson } from "@/lib/mcp-connection-request";
+import logger from "@/lib/logger";
 import { getMemberDraftSummary } from "@/lib/member-draft-summary";
 
 /**
@@ -36,13 +37,18 @@ export function refuseConnectionUnlessOwnDraft(
 
 /**
  * `create_draft_booking` is sent the draft's narrow summary, projected onto
- * its shape; the website's answer is the created booking, unchanged.
+ * its shape; the website's answer is the created booking, unchanged. The draft
+ * is already saved, so a summary that cannot be read is logged and the app is
+ * sent the draft's id: an error here would have it save a second draft.
  */
 export async function draftCreatedForConnection(
   request: Request,
   memberId: string,
   bookingId: string,
 ): Promise<NextResponse> {
-  const summary = await getMemberDraftSummary(memberId, bookingId);
+  const summary = await getMemberDraftSummary(memberId, bookingId).catch((err: unknown) => {
+    logger.error({ err, bookingId }, "Failed to read the summary of a draft an AI app saved");
+    return null;
+  });
   return connectionJson(request, summary ?? { id: bookingId }, MEMBER_DRAFT_SUMMARY_CONNECTION_SHAPE, { status: 201 });
 }

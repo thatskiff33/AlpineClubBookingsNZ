@@ -960,23 +960,23 @@ export async function POST(request: NextRequest) {
     // of every booking whose guests are all inside the booker's family. Checked
     // first so the ordinary path does no work at all.
     if (memberGuestEntries.size === 0) return;
-    const rows = matchMemberGuestNotificationRows({
-      createdGuests: created.guests,
-      entriesByMemberId: memberGuestEntries,
-    });
-    if (rows.length === 0) return;
-    // Loaded lazily on purpose: the sender pulls in the whole email/template
-    // graph, and only a booking that actually added a cross-family member guest
-    // needs it. A club with the module off never loads the mailer through this
-    // path at all.
-    const { sendMemberGuestAddNotifications } = await import(
-      "@/lib/member-guest-consent-notifications"
-    );
-    // Belt and braces around a function that is documented never to reject: the
-    // booking is ALREADY COMMITTED at this point, so an unexpected throw here
-    // would hand the member an error for a booking that exists and was paid for.
-    // A notification problem is logged, never surfaced as a booking failure.
+    // The booking is ALREADY COMMITTED at this point, so a throw from any step
+    // here, the import included, would hand the member an error for a booking
+    // that exists and was paid for. A notification problem is logged, never
+    // surfaced as a booking failure.
     try {
+      const rows = matchMemberGuestNotificationRows({
+        createdGuests: created.guests,
+        entriesByMemberId: memberGuestEntries,
+      });
+      if (rows.length === 0) return;
+      // Loaded lazily on purpose: the sender pulls in the whole email/template
+      // graph, and only a booking that actually added a cross-family member
+      // guest needs it. A club with the module off never loads the mailer
+      // through this path at all.
+      const { sendMemberGuestAddNotifications } = await import(
+        "@/lib/member-guest-consent-notifications"
+      );
       await sendMemberGuestAddNotifications({
         bookingId: created.id,
         rows,
@@ -1004,14 +1004,14 @@ export async function POST(request: NextRequest) {
     id: string;
     guests: Array<{ id: string; memberId: string | null }>;
   }) => {
-    const addedMemberIds = created.guests
-      .map((guest) => guest.memberId)
-      .filter((memberId): memberId is string => Boolean(memberId));
-    if (addedMemberIds.length === 0) return;
-    const { sendFamilyMemberBookingAddNotifications } = await import(
-      "@/lib/family-booking-add-notifications"
-    );
     try {
+      const addedMemberIds = created.guests
+        .map((guest) => guest.memberId)
+        .filter((memberId): memberId is string => Boolean(memberId));
+      if (addedMemberIds.length === 0) return;
+      const { sendFamilyMemberBookingAddNotifications } = await import(
+        "@/lib/family-booking-add-notifications"
+      );
       await sendFamilyMemberBookingAddNotifications({
         bookingId: created.id,
         bookerMemberId: effectiveMemberId,

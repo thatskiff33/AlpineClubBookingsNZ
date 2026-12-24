@@ -18,6 +18,7 @@ import "server-only";
 
 import type { McpGrantScope } from "@prisma/client";
 
+import { apiErrorMessageFromBody } from "@/lib/api-error-message";
 import { getAppBaseUrl } from "@/lib/app-url";
 import logger from "@/lib/logger";
 import { FORWARDED_FOR_HEADER } from "@/lib/rate-limit-http";
@@ -31,7 +32,7 @@ import {
   type McpWebsiteOnlyAction,
 } from "./catalogue";
 import { MCP_PERMANENT_EXCLUSION_REASONS, mcpPermanentExclusion } from "./exclusions";
-import { sendMcpLoopbackRequest } from "./loopback";
+import { sendMcpLoopbackRequest, type McpLoopbackResponse } from "./loopback";
 import { mcpActionAdminRequirement } from "./officer-actions";
 import { issueMcpPrincipal, MCP_PRINCIPAL_HEADER } from "./principal";
 import { MCP_SCOPE_LABELS } from "./scope-labels";
@@ -49,6 +50,9 @@ const ADDRESS_ARGUMENT = /^[A-Za-z0-9_-]{1,64}$/;
 const MCP_ACTION_TIMEOUT_MS = 25_000;
 /** The most of one result an app is handed. A longer one is cut and says so. */
 export const MCP_RESULT_MAX_CHARS = 100_000;
+
+/** For a change the site did not answer, or answered with a fault: it may have been made. */
+const CHANGE_MAY_BE_DONE = "so it is not known whether this was done. Check before trying again.";
 
 export interface McpCaller {
   readonly grantId: string;
@@ -123,6 +127,24 @@ function nextStepSentence(action: McpAction, body: string): string | null {
   }
   if (!id) return null;
   return action.nextStep.replace("{origin}", getAppBaseUrl()).replace("{id}", encodeURIComponent(id));
+}
+
+function isJson(response: McpLoopbackResponse): boolean {
+  return /json/i.test(response.contentType);
+}
+
+/**
+ * A 503 the route worded, such as the busy one ("Nothing was saved, so please
+ * try again"). The website's own readers keep the same 503 through `contended`
+ * in `writeOutcomeSentence` (`src/hooks/refused-write.ts`).
+ */
+function isWorded503(response: McpLoopbackResponse): boolean {
+  if (response.status !== 503 || !isJson(response)) return false;
+  try {
+    return apiErrorMessageFromBody(JSON.parse(response.body), "") !== "";
+  } catch {
+    return false;
+  }
 }
 
 async function recordCall(action: McpAction, caller: McpCaller, status: number | null): Promise<void> {
@@ -215,7 +237,7 @@ export async function runMcpAction(
     return refusal(
       action.kind === "read"
         ? "The club website did not answer. Try again in a moment."
-        : "The club website did not answer, so it is not known whether this was done. Check before trying again.",
+        : `The club website did not answer, ${CHANGE_MAY_BE_DONE}`,
     );
   } finally {
     principal.release();
@@ -226,13 +248,18 @@ export async function runMcpAction(
   if (response.status >= 300 && response.status < 400) {
     return refusal("The club website asked for a page in the browser instead of answering. Nothing was returned.");
   }
+  const cut = response.truncated
+    ? `\n[The result was longer than ${MCP_RESULT_MAX_CHARS} characters and was cut. Ask for less at a time.]`
+    : "";
+  // Before the page test: a proxy's fault page says nothing about the change either.
+  if (action.kind !== "read" && response.status >= 500 && !isWorded503(response)) {
+    const detail = isJson(response) && response.body ? ` The website said: ${response.body}${cut}` : "";
+    return refusal(`The club website had a fault (HTTP ${response.status}), ${CHANGE_MAY_BE_DONE}${detail}`);
+  }
   if (!/json|text\/plain/i.test(response.contentType) && response.body.length > 0) {
     return refusal("This action returns a page or a file, which an AI app cannot read. Open the club website instead.");
   }
 
-  const cut = response.truncated
-    ? `\n[The result was longer than ${MCP_RESULT_MAX_CHARS} characters and was cut. Ask for less at a time.]`
-    : "";
   if (response.status >= 400) {
     return refusal(`The club website refused this (HTTP ${response.status}). ${response.body}${cut}`);
   }

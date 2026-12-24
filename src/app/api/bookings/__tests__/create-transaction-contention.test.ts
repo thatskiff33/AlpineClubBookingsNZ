@@ -36,6 +36,13 @@ const h = vi.hoisted(() => ({
   // suite in family-booking-add-notifications.test.ts exercises only the
   // dispatcher in isolation and cannot see whether the route ever calls it.
   sendFamilyAddNotifications: vi.fn(),
+  // ALP-1082: what each notifier needs before it can send, so a test can break it.
+  familySenderLoads: vi.fn(),
+  guestSenderLoads: vi.fn(),
+  sendMemberGuestAdds: vi.fn(),
+  matchGuestRows: vi.fn(),
+  consentEntries: new Map<string, unknown>(),
+  getMemberDraftSummary: vi.fn(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -224,10 +231,32 @@ vi.mock("@/lib/booking-create", async () => {
 // `await import(...)`s this module inside `notifyFamilyAdds`; the mock captures
 // that dynamic import too.
 vi.mock("@/lib/family-booking-add-notifications", () => ({
-  sendFamilyMemberBookingAddNotifications: h.sendFamilyAddNotifications,
+  get sendFamilyMemberBookingAddNotifications() {
+    h.familySenderLoads();
+    return h.sendFamilyAddNotifications;
+  },
 }));
+vi.mock("@/lib/member-guest-consent-notifications", () => ({
+  get sendMemberGuestAddNotifications() {
+    h.guestSenderLoads();
+    return h.sendMemberGuestAdds;
+  },
+}));
+vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-guest-add-policy");
+  return {
+    ...actual,
+    planMemberGuestConsentWrites: (params: Parameters<typeof actual.planMemberGuestConsentWrites>[0]) => ({
+      ...actual.planMemberGuestConsentWrites(params),
+      entriesByMemberId: h.consentEntries,
+    }),
+    matchMemberGuestNotificationRows: h.matchGuestRows,
+  };
+});
+vi.mock("@/lib/member-draft-summary", () => ({ getMemberDraftSummary: h.getMemberDraftSummary }));
 
 import { POST } from "@/app/api/bookings/route";
+import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
 
 const BUSY_MESSAGE =
   "The booking system is busy right now. Nothing was saved, so please try again in a moment.";
@@ -273,6 +302,10 @@ beforeEach(() => {
   h.groupDiscountFindUnique.mockResolvedValue(null);
   h.isXeroConnected.mockResolvedValue(false);
   h.getEffectiveXeroLockDate.mockReturnValue(null);
+  h.familySenderLoads.mockReset();
+  h.guestSenderLoads.mockReset();
+  h.matchGuestRows.mockReset().mockReturnValue([]);
+  h.consentEntries.clear();
 });
 
 async function expectBusy(res: Response, logMessage: string) {
@@ -346,5 +379,79 @@ describe("POST /api/bookings answers transaction contention as a retryable 503 (
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Failed to create draft booking" });
+  });
+});
+
+/*
+  ALP-1082: the booking is saved by the time the route tells anybody about it,
+  so a notifier that cannot even start is logged and the answer stays 201 with
+  the booking's id. A 500 here had the member press again and book twice.
+*/
+describe("POST /api/bookings answers with the saved booking when a notice fails (ALP-1082)", () => {
+  const saved = { id: "booking-1", guests: [{ id: "guest-1", memberId: "target-m1" }] };
+  const paths = [
+    { path: "confirmed", body: {} },
+    { path: "draft", body: { draft: true } },
+    { path: "waitlisted", body: { waitlist: true } },
+  ];
+  const lost = () => {
+    throw new Error("module could not be loaded");
+  };
+
+  beforeEach(() => {
+    h.createConfirmedBooking.mockResolvedValue({ type: "created", booking: saved });
+    h.createDraftBooking.mockResolvedValue(saved);
+    h.createWaitlistedBooking.mockResolvedValue({ booking: saved, position: 1 });
+  });
+
+  async function expectSaved(body: Record<string, unknown>, logMessage: string) {
+    if (body.waitlist) {
+      h.createConfirmedBooking.mockResolvedValue({ type: "capacityExceeded", fullNights: ["2026-07-31"] });
+    }
+    const res = await POST(makeRequest(body));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ id: "booking-1" });
+    expect(h.logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error), bookingId: "booking-1" }),
+      logMessage,
+    );
+  }
+
+  it.each(paths)("$path: the family notifier cannot be loaded", async ({ body }) => {
+    h.familySenderLoads.mockImplementation(lost);
+    await expectSaved(body, "Failed to dispatch family booking-add notifications");
+  });
+
+  it.each(paths)("$path: the member-guest notifier cannot be loaded", async ({ body }) => {
+    h.consentEntries.set("target-m1", {});
+    h.matchGuestRows.mockReturnValue([{ bookingGuestId: "guest-1" }]);
+    h.guestSenderLoads.mockImplementation(lost);
+    await expectSaved(body, "Failed to dispatch member-guest add notifications");
+  });
+
+  it.each(paths)("$path: the member-guest rows cannot be matched", async ({ body }) => {
+    h.consentEntries.set("target-m1", {});
+    h.matchGuestRows.mockImplementation(lost);
+    await expectSaved(body, "Failed to dispatch member-guest add notifications");
+  });
+
+  it("sends an AI app the draft's id when the draft's summary cannot be read", async () => {
+    h.hasAccessRole.mockReturnValue(true);
+    h.hasAdminAccess.mockReturnValue(false);
+    h.managementRole.mockReturnValue("USER");
+    h.memberFindUnique.mockResolvedValue({ active: true, emailVerified: true });
+    h.getMemberDraftSummary.mockRejectedValue(new Error("connection lost"));
+    const request = makeRequest({ draft: true, forMemberId: undefined });
+    request.headers.set(MCP_PRINCIPAL_HEADER, "signed");
+
+    const res = await POST(request);
+
+    expect(h.getMemberDraftSummary).toHaveBeenCalledWith("admin1", "booking-1");
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ id: "booking-1" });
+    expect(h.logger.error).toHaveBeenCalledWith(
+      { err: expect.objectContaining({ message: "connection lost" }), bookingId: "booking-1" },
+      expect.any(String),
+    );
   });
 });
