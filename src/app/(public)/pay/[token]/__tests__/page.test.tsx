@@ -1166,7 +1166,7 @@ describe("public payment-link page for each cash-cover state (#4069 stage 2)", (
     const narrative = resolveBookingNarrative(
       {
         club: bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST),
-        paymentTaken: { amountCents: 12500 },
+        paymentTaken: { amountCents: 12500, manuallyMarkedPaidAt: null },
         cashCover: cover,
         cancellationDetailsShown: false,
         cancellationRestoredCreditCents: 0,

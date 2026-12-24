@@ -18,8 +18,15 @@ import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubFormat } from "@/components/club-format-provider";
 import { formatCents } from "@/lib/pricing";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { apiErrorCodeFromBody, apiErrorMessageFromBody } from "@/lib/api-error-message";
+import {
+  BOOKING_WORK_PARTY_LOAD_FAILED,
+  BOOKING_WORK_PARTY_VIEW_FORBIDDEN,
+  WORK_PARTY_PREVIEW_FAILED,
+  WORK_PARTY_REMOVE_UNCONFIRMED,
+  workPartyRefusalSentence,
+} from "@/components/admin/booking-desk-refusals";
+import { loadRefusalFromBody, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { apiQuestionCodeFromBody, jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import {
   WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
   WORK_PARTY_FIGURES_CHANGED_CODE,
@@ -78,18 +85,28 @@ export function BookingWorkPartyRemoveControls({
               },
         ),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 409 && apiErrorCodeFromBody(data) === WORK_PARTY_FIGURES_CHANGED_CODE) {
-        setFigures(data.figures);
-        setError(apiErrorMessageFromBody(data, WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE));
+      const body = await readApiErrorBody(res);
+      const data = (jsonObjectOrNull(body) ?? {}) as {
+        figures?: WorkPartyCorrectionFigures;
+        followUpFailed?: boolean;
+      };
+      if (res.status === 409 && apiQuestionCodeFromBody(res.status, body) === WORK_PARTY_FIGURES_CHANGED_CODE) {
+        setFigures(data.figures ?? null);
+        setError(saveErrorMessage(saveRefusalFromBody(res.status, body, WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE), WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE));
         return;
       }
       if (!res.ok) {
-        setError(apiErrorMessageFromBody(data, "The booking could not be removed from the work party."));
+        setError(workPartyRefusalSentence("remove", mode, res.status, body));
+        return;
+      }
+      if (jsonObjectOrNull(body) === null) {
+        // A success reply that cannot be read: a preview has no figures to show, and
+        // an apply may have saved.
+        setError(mode === "preview" ? WORK_PARTY_PREVIEW_FAILED : WORK_PARTY_REMOVE_UNCONFIRMED);
         return;
       }
       if (mode === "preview") {
-        setFigures(data.figures);
+        setFigures(data.figures ?? null);
         return;
       }
       setOpen(false);
@@ -102,14 +119,7 @@ export function BookingWorkPartyRemoveControls({
       router.refresh();
     } catch {
       // fetch also rejects after a commit, so this cannot say nothing moved.
-      setError(
-        mode === "preview"
-          ? "Could not check the new total. Check your connection and try again."
-          : unverifiedWriteMessage(
-              "the booking was removed from the work party",
-              "Reload the booking and check its price and history before trying again.",
-            ),
-      );
+      setError(mode === "preview" ? `${WORK_PARTY_PREVIEW_FAILED} Check your connection and try again.` : WORK_PARTY_REMOVE_UNCONFIRMED);
     } finally {
       setBusy(false);
     }
@@ -124,13 +134,15 @@ export function BookingWorkPartyRemoveControls({
     setBusy(true);
     try {
       const res = await fetch(`/api/admin/bookings/${bookingId}/work-party`);
-      const data = await res.json().catch(() => ({}));
+      const body = await readApiErrorBody(res);
       if (!res.ok) {
-        setError(apiErrorMessageFromBody(data, "Could not load this booking's work party."));
+        // A read: a bare 403 is about viewing, and names the access the route needs.
+        setError(loadRefusalFromBody(res.status, body, BOOKING_WORK_PARTY_LOAD_FAILED, BOOKING_WORK_PARTY_VIEW_FORBIDDEN).message);
         return;
       }
-      if (data.removal && !data.removal.eligible) {
-        setRefusal(data.removal.reason ?? "This booking can't be removed from its work party.");
+      const { removal } = (jsonObjectOrNull(body) ?? {}) as { removal?: { eligible: boolean; reason?: string | null } };
+      if (removal && !removal.eligible) {
+        setRefusal(removal.reason ?? "This booking can't be removed from its work party.");
         return;
       }
     } catch {

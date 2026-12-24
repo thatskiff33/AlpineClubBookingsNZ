@@ -48,11 +48,7 @@ import {
 } from "@/lib/member-credit";
 import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
-import {
-  MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
-  MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
-  type ManualSettlementReversalEventSnapshot,
-} from "@/lib/manual-settlement-reversal-event";
+import { DEPOSIT_SETTLE_RECEIPT_REASON, MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
@@ -112,7 +108,7 @@ import {
   type StripeSettlementSource,
 } from "@/lib/payment-reconciliation-sources";
 import { assertNoXeroInvoiceEvidence } from "@/lib/manual-settlement-xero-evidence";
-import { DEPOSIT_SETTLE_RECEIPT_REASON, isDepositSettledPayment, prepareDepositSplit, raiseDepositBalanceRequest, recordDepositPaidEvent, recordDepositSettleAudit } from "@/lib/deposit-settle";
+import { isDepositSettledPayment, prepareDepositSplit, raiseDepositBalanceRequest, recordDepositPaidEvent, recordDepositSettleAudit } from "@/lib/deposit-settle";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubToday, parseCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -720,7 +716,7 @@ async function settleBookingPaymentInTransaction(
           ],
         },
       };
-      const receiptReason = settlement.kind === "deposit" ? DEPOSIT_SETTLE_RECEIPT_REASON : "manual_mark_paid";
+      const receiptReason = settlement.kind === "deposit" ? DEPOSIT_SETTLE_RECEIPT_REASON : MANUAL_MARK_PAID_REASON;
       manualReceiptRowIds.push(...(await tx.paymentTransaction.findMany({ where: mintablePrimary, select: { id: true } })).map((row) => row.id));
       const mintedUpdate = await tx.paymentTransaction.updateMany({
         where: mintablePrimary,
@@ -2168,17 +2164,19 @@ export async function markBookingPaymentManuallySettled({
 
   // The single durable "paid" fact, recorded by the same helper and with the
   // same event types every other settlement path uses — with the ACTING ADMIN
-  // as the actor, so the history says who recorded it.
+  // as the actor, so the history says who recorded it. Dated by the settle, not
+  // by this later insert, so a quick reversal's marker still follows it (ALP-948).
   await recordBookingEvent({
     bookingId,
     type: reconciliation.booking.parentBookingId
       ? BookingEventType.NON_MEMBER_CONFIRMED
       : BookingEventType.MEMBER_PAID,
+    occurredAt: reconciliation.settledAt,
     actorMemberId: actingAdminMemberId,
     amountCents: reconciliation.effectiveAmountCents,
-    reason: "manual_mark_paid",
+    reason: MANUAL_MARK_PAID_REASON,
     snapshot: {
-      kind: "manual_mark_paid",
+      kind: MANUAL_MARK_PAID_REASON,
       actingAdminMemberId,
       note,
       effectiveAmountCents: reconciliation.effectiveAmountCents,
@@ -2674,10 +2672,17 @@ export async function reverseManualBookingPayment({
       tx
     );
 
+    // The durable marker, committing with the reversal (ALP-948).
+    await writeManualSettlementReversalEvent(tx, {
+      bookingId: booking.id,
+      actorMemberId: actingAdminMemberId,
+      amountCents: payment.amountCents,
+      facts: { storedPreviousStatus, restoredStatus, closedRecoveryOperationIds, clearedInternetBankingHold: clearInternetBankingHold, note },
+    });
+
     return {
       booking,
       paymentId: payment.id,
-      storedPreviousStatus,
       restoredStatus,
       reversedAmountCents: payment.amountCents,
       closedRecoveryOperationIds,
@@ -2686,27 +2691,6 @@ export async function reverseManualBookingPayment({
       restoredAdditionalAmountCents,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
-
-  // Recorded as a CANCELLED event carrying the reversal discriminator (#2008
-  // pattern): durable and never pruned, rendered honestly on the admin
-  // timeline, and EXCLUDED from the member/admin narrative so a later genuine
-  // cancellation is not misdated by it.
-  const reversalSnapshot: ManualSettlementReversalEventSnapshot = {
-    kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
-    storedPreviousStatus: reversal.storedPreviousStatus,
-    restoredStatus: reversal.restoredStatus,
-    closedRecoveryOperationIds: reversal.closedRecoveryOperationIds,
-    clearedInternetBankingHold: reversal.clearedInternetBankingHold,
-    note,
-  };
-  await recordBookingEvent({
-    bookingId,
-    type: BookingEventType.CANCELLED,
-    actorMemberId: actingAdminMemberId,
-    amountCents: reversal.reversedAmountCents,
-    reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
-    snapshot: reversalSnapshot as unknown as Prisma.InputJsonValue,
-  });
 
   return {
     bookingId,

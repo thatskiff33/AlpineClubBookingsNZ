@@ -764,7 +764,11 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
       ).toHaveLength(1);
     });
 
-    it("closes the CREATE form anyway, so a retry cannot POST a second minimum-stay policy", async () => {
+    // #5347: a sign-in page answers 200 with HTML too, so the policy may not
+    // exist and the draft must not be thrown away. A retry of one that landed is
+    // refused by the route for its duplicate name (#2363), unless the officer
+    // changed the name or the first policy is no longer active.
+    it("keeps the minimum-stay CREATE form open and says the result could not be confirmed", async () => {
       const fetchMock = vi.fn<
         (url: string, init?: RequestInit) => Promise<Response>
       >(async (...args) =>
@@ -776,9 +780,10 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
       await createMinStay();
 
       await waitFor(() =>
-        expect(screen.getByText("Minimum stay policy created")).toBeTruthy(),
+        expect(screen.getByText(/could not verify whether the minimum stay policy was created/i)).toBeTruthy(),
       );
-      expect(screen.queryByRole("button", { name: "Create Policy" })).toBeNull();
+      expect(screen.queryByText("Minimum stay policy created")).toBeNull();
+      expect(screen.getByRole("button", { name: "Create Policy" })).toBeTruthy();
       expect(
         fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
       ).toHaveLength(1);
@@ -2344,17 +2349,14 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
     expect(writeCalls(fetchMock)).toHaveLength(1);
   });
 
-  it("recovers an unreadable successful edit through an awaited refresh", async () => {
-    const current = { ...POLICY, minimumNights: 3, version: 5 };
-    let reads = 0;
+  it("keeps the editor and what was typed when an edit's reply cannot be read (#5347)", async () => {
     const fetchMock = vi.fn<
       (url: string, init?: RequestInit) => Promise<Response>
     >(async (_url, init) => {
       if (init?.method) {
         return new Response("<html>truncated</html>", { status: 200 });
       }
-      reads += 1;
-      return jsonResponse(reads === 1 ? [POLICY] : [current]);
+      return jsonResponse([POLICY]);
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<MinimumNightStaySection />);
@@ -2367,9 +2369,12 @@ describe("minimum-stay mutation responses and stale-revision recovery (#2363)", 
     });
     fireEvent.click(screen.getByRole("button", { name: "Update Policy" }));
 
-    await waitFor(() => expect(screen.getByText(/Revision 5/)).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Update Policy" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    // A sign-in page also answers 200 with HTML, so this is not a saved edit.
+    await waitFor(() =>
+      expect(screen.getByText(/could not verify whether the minimum stay policy was updated/i)).toBeTruthy(),
+    );
+    expect(screen.queryByText("Minimum stay policy updated")).toBeNull();
+    expect(screen.getByRole("button", { name: "Update Policy" })).toBeTruthy();
     expect(
       (screen.getByLabelText("Minimum Nights") as HTMLInputElement).value,
     ).toBe("3");

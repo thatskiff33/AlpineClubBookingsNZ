@@ -21,12 +21,10 @@ import { recordBookingEvent } from "@/lib/booking-events";
 import { calendarDateOfDateOnlyInstant, compareCalendarDates, dateOnlyInstantOf, type CalendarDate } from "@/lib/club-time";
 import { DEPOSIT_BALANCE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { manualSettleIntentHygieneAuditFields } from "@/lib/manual-settlement-intent-hygiene";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import type { DepositSettlementSource } from "@/lib/payment-reconciliation-sources";
-
-/** The `reason` on the PRIMARY cash row a deposit settle records. */
-export const DEPOSIT_SETTLE_RECEIPT_REASON = "deposit_settle";
 
 /**
  * WAS THIS PAYMENT SETTLED BY A DEPOSIT? Its cash row says so for good, whatever has since

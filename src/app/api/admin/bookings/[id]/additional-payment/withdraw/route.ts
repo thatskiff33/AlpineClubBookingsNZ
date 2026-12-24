@@ -23,7 +23,7 @@ import {
  * the request is already paid (a refund, not a withdrawal) / the request was
  * raised by a price change rather than a review (edit the booking instead) /
  * the request changed under them (the fence) / a background retry is mid-mint;
- * 502 the card provider would not cancel the request and nothing was changed.
+ * 502 the card provider did not confirm the cancellation; nothing owing changed.
  * Every refusal leaves the ledger exactly as it was.
  */
 export async function POST(

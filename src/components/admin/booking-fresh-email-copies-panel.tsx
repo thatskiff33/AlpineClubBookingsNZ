@@ -9,6 +9,14 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import {
+  FRESH_COPY_FAILED,
+  FRESH_COPY_SERVER_UNCONFIRMED,
+  FRESH_COPY_UNCONFIRMED,
+  FRESH_COPY_WORDED_5XX,
+} from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
+import {
   BOOKING_FRESH_COPY_ANCHOR,
   BOOKING_FRESH_COPY_LABELS,
   type BookingFreshCopyTemplate,
@@ -59,37 +67,49 @@ export function BookingFreshEmailCopiesPanel({
 
     setBusy(template);
     setResults((current) => ({ ...current, [template]: undefined }));
+    const show = (ok: boolean, message: string) =>
+      setResults((current) => ({ ...current, [template]: { ok, message } }));
     try {
-      const res = await fetch(`/api/admin/bookings/${bookingId}/fresh-email-copy`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ template }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "The fresh copy could not be sent.");
+      let res: Response;
+      try {
+        res = await fetch(`/api/admin/bookings/${bookingId}/fresh-email-copy`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ template }),
+        });
+      } catch {
+        // A dropped connection may follow the send, so it is never "could not be sent".
+        show(false, FRESH_COPY_UNCONFIRMED);
+        return;
       }
+      const body = await readApiErrorBody(res);
+      if (!res.ok) {
+        // The route words its 502 and 503 ("nothing was sent"); any other server
+        // fault may follow a send, so it is unconfirmed.
+        show(
+          false,
+          writeOutcomeSentence(res.status, body, {
+            failed: FRESH_COPY_FAILED,
+            unconfirmed: FRESH_COPY_SERVER_UNCONFIRMED,
+            worded: FRESH_COPY_WORDED_5XX,
+          }),
+        );
+        return;
+      }
+      const data = jsonObjectOrNull(body);
+      if (data === null) {
+        // A success reply that cannot be read leaves the send unconfirmed.
+        show(false, FRESH_COPY_UNCONFIRMED);
+        return;
+      }
+      const archivedCount = Number(data.archivedFailureCount);
       const archived =
-        data.archivedFailureCount > 0
-          ? ` ${data.archivedFailureCount} earlier failed ${data.archivedFailureCount === 1 ? "copy was" : "copies were"} archived.`
+        archivedCount > 0
+          ? ` ${archivedCount} earlier failed ${archivedCount === 1 ? "copy was" : "copies were"} archived.`
           : "";
-      const warning = data.warning ? ` ${data.warning}` : "";
-      setResults((current) => ({
-        ...current,
-        [template]: {
-          ok: true,
-          message: `Sent to ${data.sentTo || "the booking's owner"}.${archived}${warning}`,
-        },
-      }));
+      const warning = data.warning ? ` ${String(data.warning)}` : "";
+      show(true, `Sent to ${data.sentTo || "the booking's owner"}.${archived}${warning}`);
       router.refresh();
-    } catch (err) {
-      setResults((current) => ({
-        ...current,
-        [template]: {
-          ok: false,
-          message: err instanceof Error ? err.message : "The fresh copy could not be sent.",
-        },
-      }));
     } finally {
       setBusy(null);
     }
