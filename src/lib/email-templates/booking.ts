@@ -4,10 +4,11 @@
  * risk.
  *
  * The family boundary is `src/lib/email/booking.ts`, the sender module that
- * ships these. Three sub-modules split off it to stay inside the 700-line
+ * ships these. Four sub-modules split off it to stay inside the 700-line
  * module budget, not as a new taxonomy: `./booking-reminders` (sent ahead of a
  * stay), `./booking-exceptions` (asking the club to bend a booking rule, and
- * every answer to that ask), and `@/lib/booking-money-lines` (the money rows, shared
+ * every answer to that ask), `./booking-change-invoice` (what a booking change
+ * bills by Internet Banking), and `@/lib/booking-money-lines` (the money rows, shared
  * with the admin alerts about the same booking).
  */
 import type { BankTransferRefundPayee } from "@/lib/group-organiser-paid";
@@ -24,7 +25,7 @@ import {
 } from "@/lib/booking-money-lines";
 import type { PromoCodeAdjustment } from "@/lib/booking-promo-redemptions";
 import { bookingCancelledRefundMade, bookingCancelledRefundSentence, type BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
-import { type BookingModifiedRefundDestination, CHANGE_INVOICE_ALREADY_PAID_SENTENCE, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
+import { type BookingModifiedRefundDestination, bookingModifiedRefundPending, bookingModifiedRefundSentence, internetBankingAskNote, organiserBilledSentence } from "@/lib/booking-modified-email-copy";
 import { appliedCreditGiveBackNote, unpaidAskCancelledNote } from "@/lib/booking-credit-give-back-copy";
 import { escapeHtml } from "./escape";
 import {
@@ -38,7 +39,6 @@ import {
   formatCents,
   heading,
   infoTable,
-  invoiceQueryContactSentence,
   layout,
   multilineBlock,
   muted,
@@ -572,41 +572,6 @@ export function bookingModifiedTemplate(params: {
     ${infoTable(rows)}
     ${paymentNote}${params.calendarUpdateNote ? paragraph(escapeHtml(params.calendarUpdateNote)) : ""}
     ${paragraph("You can view your updated booking details from your account.")}
-    ${button("View Booking", BASE_URL + "/bookings")}
-  `);
-}
-
-/**
- * #5528 (`INV-PAY-170`, owner decision 27 Nov 2026, "invoice to follow"): the
- * number of the supplementary invoice an Internet Banking booking's change is
- * billed on, sent once Xero has created it. The "Booking Modified" email said
- * a separate invoice would follow; this is that invoice. The bank reference is
- * the booking's, as on every Internet Banking payment.
- */
-export function bookingChangeInvoiceTemplate(data: {
-  firstName: string;
-  checkIn: Date;
-  checkOut: Date;
-  amountCents: number;
-  xeroInvoiceNumber: string;
-  /** The booking's bank reference (`sendBookingChangeInvoiceEmail` says what stands in for a missing one). */
-  paymentReference: string;
-},
-  format: ClubFormat,
-): string {
-  return layout(`
-    ${heading("Invoice for Your Booking Change")}
-    ${paragraph(`Hi ${escapeHtml(data.firstName)}, the invoice for the recent change to your booking is ready. Please pay it by internet banking.`)}
-    ${infoTable([
-      { label: "Check-in", value: emailCalendarDay(data.checkIn) },
-      { label: "Check-out", value: emailCalendarDay(data.checkOut) },
-      { label: "Amount to pay", value: formatCents(data.amountCents, format) },
-      { label: "Invoice number", value: escapeHtml(data.xeroInvoiceNumber) },
-      { label: "Payment reference", value: escapeHtml(data.paymentReference) },
-    ])}
-    ${paragraph("Please quote the payment reference above when you pay, so the club can match your payment to your booking.")}
-    ${paragraph(escapeHtml(CHANGE_INVOICE_ALREADY_PAID_SENTENCE))}
-    ${invoiceQueryContactSentence()}
     ${button("View Booking", BASE_URL + "/bookings")}
   `);
 }

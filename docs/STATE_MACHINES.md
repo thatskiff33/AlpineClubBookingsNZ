@@ -4724,6 +4724,29 @@ SES still blocks the address. One read from the club's bounce mailbox (#5517,
 nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
+Three templates are asked whether they are still wanted before this job sends them
+(`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`
+(#5568), and `booking-change-payment-request`, the payment request of a booking
+edit the member was not emailed about (`INV-LOCKOUT-073`). The edit sends that
+request itself, straight after its commit, so the check applies only to one whose
+first send failed or was interrupted. This job re-sends it only while the booking
+still owes exactly what it asks for
+(`silentEditPaymentRequestStillWanted`): the booking is live, no cash or outside
+settlement is recorded, no later change raised it, the amount due is unchanged,
+no money is on its Xero invoice (a live read, then recorded payments), and that
+invoice is not voided and shows at least the amount asked still due.
+Otherwise the row is retired where it stands: `FAILED` at the ceiling, its reason
+on Admin -> Help & system -> Email Deliverability. While Xero cannot be read, or
+does not answer within 30 seconds (its client has no time limit of its own, and a
+stalled run would stop every later one), the
+row is left as found for the next run, for one day from when it was written, then
+retired. Stated limit: when a first send fails, and a later edit that changes what
+is owing commits before this job runs, the first request is retired. Nothing
+replaces it unless that edit is an increase on the same primary invoice; the reason
+tells an officer what to check. An edit or payment that lands between this check and the send is not
+seen, so that one email can still state the old amount. Pinned by `silent-edit-payment-request.test.ts` and
+`ib-unlinked-fee-ask.realdb.test.ts`.
+
 Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or
 `replayInFlightWindowMs()` if longer) and less than 7 days, each with a write
 guarded on the row as read:

@@ -639,35 +639,35 @@ Whether the member is emailed about an admin edit is a per-action choice:
 ### INV-LOCKOUT-073
 
 The member-facing change-notification email is an explicit per-action admin
-choice on **every** admin edit — not only overrides (#1696). Whenever an admin /
-Booking Officer saves a booking edit (dates, guests, or promo), a dialog asks
-whether to email the member ("Save and email member" / "Save without
-emailing"); the choice is recorded in the audit metadata (`notifyMember`) and an
-admin/API caller that omits the flag defaults to notifying. A member editing
-their own booking always sends the change email, and a non-admin actor can never
-suppress it — the modify / modify-dates routes 403 any `notifyMember` flag from
-a non-ADMIN caller. A recalculate override that moves money still respects the
-admin's choice. The same
-per-action choice covers the standalone **guest-removal** route
+choice on **every** admin edit — not only overrides (#1696). When an officer
+saves an edit (dates, guests, or promo), a dialog asks ("Save and email member"
+/ "Save without emailing"); the choice is recorded in the audit metadata
+(`notifyMember`); an admin/API caller omitting it notifies. A member editing their own booking always
+sends the change email, and non-admins can never suppress it — the modify /
+modify-dates routes 403 a non-ADMIN's `notifyMember` flag. A recalculate
+override that moves money still respects the admin's choice. The same choice
+covers the **guest-removal** route
 (`DELETE /api/bookings/[id]/guests/[guestId]`) and **cancellation**
-(`POST /api/bookings/[id]/cancel`, "Cancel booking and email member" / "Cancel
-booking, no email", the suppression also covering the linked provisional split children
-cancelled with the parent) (#1705). Both routes 403 the flag from any
-non-(booking-management)-ADMIN caller, force notify for non-admin actors,
-default to notify when the flag is absent, and record a suppressed
-send as `notifyMember: false` in the audit metadata. Refund/credit settlement,
-audit, booking events, waitlist processing, and the admin-facing alerts are
-never affected by the choice.
+(`POST /api/bookings/[id]/cancel`, "Cancel booking and email member" / "Cancel booking,
+no email", also covering linked provisional split children cancelled with it)
+(#1705). Both routes 403 the flag from any non-(booking-management)-ADMIN
+caller, force notify for non-admin actors, default to notify when the flag is
+absent, and record a suppressed send as `notifyMember: false` in the audit
+metadata. Refund/credit settlement, audit, booking events, waitlist processing,
+and admin alerts are never affected.
 
 **The Internet Banking payment instructions are outside this choice and ALWAYS
-sent**: the Xero invoice email (owner decision on #1705) and a change's invoice
-number (`INV-PAY-170`). Three further
-cancellation emails are **deliberately always-notify** (owner decision
-2026-07-10, #1730): the joiner emails when a **group organiser cancels** the
-group, the member email on an **admin review-rejection** cancel, and the
-cancellation emails sent by **deletion-request cleanup**. All five are nonetheless withheld by the
-per-booking "No emails" switch (`INV-LOCKOUT-039`), which
-overrides every always-notify rule on this page.
+sent**: the Xero invoice email (owner decision on #1705), a change's invoice
+number (`INV-PAY-170`) and what an increase saved unemailed leaves owing, sent
+at once (`INV-PAY-163`; none yet for an unpaid, uninvoiced booking with Xero
+off, ALP-1076). A reduction sends none of its own, though money may still be
+owing; the dialog says to tell the member. Three further cancellation emails are
+**deliberately always-notify** (owner decision 2026-07-10, #1730): the joiner
+emails when a **group organiser cancels** the group, the member email on an
+**admin review-rejection** cancel, and the cancellation emails sent by
+**deletion-request cleanup**. The per-booking "No emails" switch
+(`INV-LOCKOUT-039`) withholds all six and overrides every always-notify rule
+here.
 
 ### INV-LOCKOUT-044
 

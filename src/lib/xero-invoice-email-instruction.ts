@@ -73,8 +73,9 @@ export const XERO_INVOICE_EMAIL_WITHHELD_AT_CREATION = "WITHHELD_AT_CREATION";
 
 /**
  * Xero is not asked to email this invoice, because the booking edit that raised
- * it has already asked the member, in the booking-changed email, for what the
- * invoice shows as due (#5288, `INV-PAY-163`). The create raises the invoice at
+ * it asks the member itself for what the invoice shows as due (#5288,
+ * `INV-PAY-163`): in the booking-changed email, or in the payment request sent
+ * when that email is not (`INV-LOCKOUT-073`). The create raises the invoice at
  * the booking's whole worth and the account credit is allocated to it by a
  * later operation, so Xero's own email would show the amount before that credit
  * - more than the member owes. Not a withhold: nothing the member is owed goes

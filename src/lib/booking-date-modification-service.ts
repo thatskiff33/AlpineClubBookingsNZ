@@ -103,6 +103,7 @@ import {
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
+import { sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { sendBookingModifiedEmail } from "@/lib/email";
 import { reserveModificationRefundDebts } from "@/lib/booking-modification-settlement";
@@ -1501,17 +1502,13 @@ async function dispatchDatePostTransactionSideEffects({
   // booking has no member row to re-read, and these three fields are the
   // person-shaped projection the invented school member used to supply, so the
   // school receives the same message at the same address.
-  const member = {
-    email: result.memberEmail,
-    firstName: result.memberFirstName,
-  };
   if (result.notifyMember) {
     sendBookingModifiedEmail({
       addedGuests: [], // #4030: a date change adds nobody
       bookingId: result.booking.id,
       recipientMemberId: result.memberId,
-      email: member.email,
-      firstName: member.firstName,
+      email: result.memberEmail,
+      firstName: result.memberFirstName,
       modificationType: "DATE_CHANGE",
       oldCheckIn: result.oldCheckIn,
       oldCheckOut: result.oldCheckOut,
@@ -1538,6 +1535,9 @@ async function dispatchDatePostTransactionSideEffects({
     }, format).catch((err) =>
       logger.error({ err, bookingId }, "Failed to send booking modified email"),
     );
+  } else {
+    // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
+    void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId, ipAddress }, format);
   }
 
   if (
