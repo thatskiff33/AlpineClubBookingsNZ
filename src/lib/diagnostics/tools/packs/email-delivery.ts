@@ -277,12 +277,11 @@ function projectDelivery(row: Record<string, unknown>): {
     keepsCopy: shouldPersistEmailHtml(String(row.template_name ?? "")),
     sent: instantOrNull(row.sent_at) !== null,
   });
+  const lastAttemptAt = instantOrNull(row.last_attempt_at);
   return {
     outcome,
     blockReason: outcome === HELD_BY_ENVIRONMENT ? blockReason : null,
-    lastAttemptAt: PROVES_A_HAND_OVER.has(outcome)
-      ? instantOrNull(row.last_attempt_at)
-      : null,
+    lastAttemptAt: PROVES_A_HAND_OVER.has(outcome) ? lastAttemptAt : null,
   };
 }
 
