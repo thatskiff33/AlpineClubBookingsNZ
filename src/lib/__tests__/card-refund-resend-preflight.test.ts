@@ -1,21 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, paymentFindUnique, liveAnswered } = vi.hoisted(() => ({ list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn() }));
+const { list, record, updateMany, claimFindUnique, paymentFindUnique, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
+  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
+  /** The Payment row lock, the evidence read and the mark, in the order they ran. */
+  calls: [] as string[],
+}));
 vi.mock("@/lib/card-refund-dashboard-answer-store", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-refund-dashboard-answer-store")),
   liveAnsweredRefundIds: liveAnswered,
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMany, findUnique: claimFindUnique }, payment: { findUnique: paymentFindUnique }, $transaction: transaction } }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/recorded-card-refund-notes", () => ({ queueRecordedCardRefundNotes: vi.fn().mockResolvedValue({ queueOperationId: null }) }));
 vi.mock("@/lib/stripe", () => ({ listRefundsForPaymentIntent: list }));
-vi.mock("@/lib/payment-transactions", () => ({ recordStripeRefundsAgainstTransaction: record }));
+vi.mock("@/lib/payment-transactions", () => ({
+  recordStripeRefundsAgainstTransaction: record,
+  lockPaymentForRefundedTotal: lockPayment,
+  PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
+}));
+import { heldOnAppRefund } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
 import {
   AnotherRefundSizesSupersededRowError,
+  AppRefundBeforeResendError,
   checkCardRefundResend,
   holdSupersededRowSizedOnAnotherRefund,
   preflightCardRefundResend,
@@ -25,7 +35,7 @@ import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const arose = new Date("2026-06-30T12:00:00.750Z");
 const args = {
-  operation: { id: "operation-test", paymentId: "payment-test", bookingId: "booking-test", createdAt: arose, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }] },
+  operation: { id: "operation-test", paymentId: "payment-test", bookingId: "booking-test", createdAt: arose, attempts: 1, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }] },
   stripeKeyPrefix: "refund_test",
   plan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }],
   transactions: [{ id: "transaction-test", stripePaymentIntentId: "pi_test" }],
@@ -33,8 +43,24 @@ const args = {
 function refund(overrides: Record<string, unknown> = {}): Stripe.Refund {
   return { id: "re_test", amount: 4000, currency: "nzd", status: "succeeded", charge: "ch_test", payment_intent: "pi_test", created: Math.floor(arose.getTime() / 1000), metadata: {}, ...overrides } as Stripe.Refund;
 }
+/** The operation's own row, as the evidence read finds it. */
+const ownRow = (overrides: Record<string, unknown> = {}) => ({
+  id: "operation-test", type: "REFUND_BOOKING_MODIFICATION", status: "PROCESSING", idempotencyKey: "row-test", stripeKeyPrefix: "refund_test", bookingId: "booking-test",
+  allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }], amountCents: 4000, paymentTransactionId: null, createdAt: arose, succeededAt: null, ...overrides,
+});
+const ledgerRow = (stripeRefundId: string, overrides: Record<string, unknown> = {}) => ({
+  stripeRefundId, paymentTransactionId: "transaction-test", amountCents: 4000, status: "succeeded", createdAt: new Date("2026-07-01T00:00:00.000Z"), stripeCreatedAt: arose, ...overrides,
+});
+/** What the evidence read finds under the Payment row. */
+const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds });
+
 beforeEach(() => {
-  updateMany.mockReset().mockResolvedValue({ count: 1 });
+  calls.length = 0;
+  updateMany.mockReset().mockImplementation(async () => (calls.push("mark"), { count: 1 }));
+  claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
+  lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
+  paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [] }));
+  transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } }));
   liveAnswered.mockReset().mockResolvedValue([]);
   list.mockReset().mockResolvedValue([]);
   record.mockReset().mockResolvedValue({ readAsRefused: [], appliedCents: 4000, newlyCountedRefundIds: ["re_test"], payment: { id: "payment-test", source: "STRIPE" } });
@@ -180,9 +206,81 @@ describe("card refund preflight", () => {
     const marked = [{ ...args.plan[0], madeRefundId: "re_test" }];
     await expect(checkCardRefundResend(args)).resolves.toEqual(marked);
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({ where: {
-      id: "operation-test", status: "PROCESSING", processingStartedAt: args.operation.processingStartedAt,
+      id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt,
       allocationPlan: { equals: args.operation.allocationPlan },
     }, data: { allocationPlan: marked } });
+    // #5535: read and marked in one transaction under the Payment row, taken first, and the provider read before it.
+    expect(calls).toEqual(["lock", "read", "mark"]);
+    expect(lockPayment).toHaveBeenCalledExactlyOnceWith(expect.anything(), "payment-test");
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { maxWait: 10_000, timeout: 30_000 });
+    expect(list.mock.invocationCallOrder[0]).toBeLessThan(transaction.mock.invocationCallOrder[0]!);
+  });
+
+  it("takes no lock when the plan names every refund the app made on the charge", async () => {
+    const plan = [{ ...args.plan[0]!, madeRefundId: "re_test" }, { paymentTransactionId: "transaction-test", amountCents: 1000 }];
+    list.mockResolvedValue([refund({ metadata: { [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, args.plan[0]!) } })]);
+    await checkCardRefundResend({ ...args, plan, operation: { ...args.operation, allocationPlan: plan } }).catch(() => {});
+    expect(transaction).not.toHaveBeenCalled();
+  });
+
+  describe("a refund under the slice's present key whose money another row may have used (#5535)", () => {
+    const presentKey = refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, args.plan[0]!);
+    const closed = (overrides: Record<string, unknown> = {}) =>
+      ownRow({ id: "closed-row", status: "SUCCEEDED", idempotencyKey: "closed-row", stripeKeyPrefix: "closed_row", createdAt: new Date(arose.getTime() + 1), succeededAt: new Date("2026-07-01T00:01:00.000Z"), ...overrides });
+    beforeEach(() => list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: presentKey } })]));
+
+    it.each([
+      ["another row is marked with it", [closed({ allocationPlan: [{ ...args.plan[0], madeRefundId: "re_test" }] })], [ledgerRow("re_test")]],
+      ["a closed row counted it when it closed", [closed()], [ledgerRow("re_test")]],
+      ["a closed row with no close time counted it", [closed({ succeededAt: null })], [ledgerRow("re_test")]],
+    ])("holds when %s", async (_when, others, refunds) => {
+      evidence([ownRow(), ...others], refunds);
+      const checked = checkCardRefundResend(args);
+      await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test"] });
+      await expect(checked).rejects.not.toThrow("Made outside the app");
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it("names a dashboard refund that holds it too, each refund once", async () => {
+      list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: presentKey } }), refund({ id: "re_dashboard" })]);
+      liveAnswered.mockResolvedValue(["re_test"]);
+      evidence([ownRow(), closed({ allocationPlan: [{ ...args.plan[0], madeRefundId: "re_test" }] })], [ledgerRow("re_test"), ledgerRow("re_dashboard")]);
+      const checked = checkCardRefundResend(args);
+      await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test", "re_dashboard"] });
+      // The officer is told which of the two the app did not make (INV-PAY-145).
+      await expect(checked).rejects.toThrow(/^Stripe refunds to check: re_test, re_dashboard\. The app made .* Made outside the app, not by it: re_dashboard\. .*record which one it paid on Stuck States\.$/);
+    });
+
+    it.each([
+      ["the row it would fill is still open, so that row still owes", [closed({ status: "FAILED", succeededAt: null })], [ledgerRow("re_test")]],
+      ["the closed row closed before it was recorded", [closed({ succeededAt: new Date("2026-06-30T23:59:00.000Z") })], [ledgerRow("re_test")]],
+      ["another recorded refund fills the closed row instead", [closed()], [ledgerRow("re_test"), ledgerRow("re_second", { createdAt: new Date("2026-07-01T00:00:01.000Z") })]],
+    ])("marks when %s", async (_when, others, refunds) => {
+      evidence([ownRow(), ...others], refunds);
+      await expect(checkCardRefundResend(args)).resolves.toEqual([{ ...args.plan[0], madeRefundId: "re_test" }]);
+    });
+
+    it("retries, marking nothing, when it failed after this runner recorded it", async () => {
+      evidence([ownRow()], [ledgerRow("re_test", { status: "failed" })]);
+      const checked = checkCardRefundResend(args);
+      await expect(checked).rejects.toThrow("failed while its evidence was being read");
+      await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+      expect(updateMany).not.toHaveBeenCalled();
+      expect(queueRecordedCardRefundNotes).toHaveBeenCalledTimes(1);
+    });
+
+    it("still writes a mark that is safe when another refund holds the row", async () => {
+      const second = { paymentTransactionId: "transaction-test", amountCents: 1500, stripeKeySuffix: "refused1", failedRefundIds: ["re_failed"] };
+      const plan = [args.plan[0]!, second];
+      const key = `${args.stripeKeyPrefix}_transaction-test_1500`;
+      list.mockResolvedValue([
+        refund({ metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: presentKey } }),
+        refund({ id: "re_earlier", amount: 1500, metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: key } }),
+      ]);
+      evidence([ownRow({ allocationPlan: plan })], [ledgerRow("re_test"), ledgerRow("re_earlier", { amountCents: 1500 })]);
+      await expect(checkCardRefundResend({ ...args, plan, operation: { ...args.operation, allocationPlan: plan } })).rejects.toMatchObject({ stripeRefundIds: ["re_earlier"] });
+      expect(updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: { allocationPlan: [{ ...args.plan[0], madeRefundId: "re_test" }, second] } }));
+    });
   });
 
   it("guards its first mark on the stored plan as read, not on the plan parsed from it (#4510 review F3)", async () => {
@@ -203,21 +301,97 @@ describe("card refund preflight", () => {
     const first = [{ ...args.plan[0], madeRefundId: "re_test" }, second];
     const both = [first[0], { ...second, madeRefundId: "re_second" }];
     await expect(checkCardRefundResend(two)).resolves.toEqual(both);
-    const where = { id: "operation-test", status: "PROCESSING", processingStartedAt: args.operation.processingStartedAt };
+    const where = { id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt };
     expect(updateMany.mock.calls).toEqual([
       [{ where: { ...where, allocationPlan: { equals: plan } }, data: { allocationPlan: first } }],
       [{ where: { ...where, allocationPlan: { equals: first } }, data: { allocationPlan: both } }],
     ]);
   });
 
-  it("never marks a refused1 slice with a counted refund under its un-suffixed key (#4510 review F5b)", async () => {
+  describe("a refused1 slice with a counted refund under its un-suffixed key (#4510 review F5b, #5535)", () => {
     const regenerated = { ...args.plan[0]!, stripeKeySuffix: "refused1" };
     const plan = [regenerated];
     const original = refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, args.plan[0]!);
-    expect(refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, regenerated)).toBe(`${original}_refused1`);
-    list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: original } })]);
-    await expect(checkCardRefundResend({ ...args, plan, operation: { ...args.operation, allocationPlan: plan } })).resolves.toEqual(plan);
-    expect(updateMany).not.toHaveBeenCalled();
+    const input = { ...args, plan, operation: { ...args.operation, allocationPlan: plan } };
+    const made = (id: string) => refund({ id, metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: original } });
+    const own = (allocationPlan: unknown = plan) => ownRow({ allocationPlan });
+    beforeEach(() => {
+      expect(refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, regenerated)).toBe(`${original}_refused1`);
+      evidence([own()], []);
+    });
+
+    it("never holds on one the ledger knows was refused, however Stripe's stale list shows it", async () => {
+      list.mockResolvedValue([made("re_test")]);
+      evidence([own()], [ledgerRow("re_test", { status: "failed" })]);
+      await expect(checkCardRefundResend(input)).resolves.toEqual(plan);
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an earlier generation", (key: string) => `${key}_refused1`, true],
+      ["another debt of a longer prefix", (key: string) => `${key}_1_refused1`, false],
+    ])("reads a refused2 slice's refund under the key of %s", async (_which, keyFor, holds) => {
+      const twice = { ...args.plan[0]!, stripeKeySuffix: "refused2" };
+      list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: keyFor(original) } })]);
+      evidence([own([twice])], [ledgerRow("re_test")]);
+      const checked = checkCardRefundResend({ ...input, plan: [twice], operation: { ...args.operation, allocationPlan: [twice] } });
+      if (holds) await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test"] });
+      else await expect(checked).resolves.toEqual([twice]);
+    });
+
+    it.each([
+      ["there is one", [made("re_test")], [ledgerRow("re_test")], ["re_test"]],
+      ["there are two", [made("re_one"), made("re_two")], [ledgerRow("re_one"), ledgerRow("re_two")], ["re_one", "re_two"]],
+      ["the ledger does not have it", [made("re_test")], [], ["re_test"]],
+      ["its cents differ", [refund({ ...made("re_test"), amount: 3999 })], [ledgerRow("re_test", { amountCents: 3999 })], ["re_test"]],
+    ])("holds for an officer when %s, after its note is queued", async (_when, refunds, ledger, held) => {
+      list.mockResolvedValue(refunds);
+      evidence([own()], ledger);
+      const error = await checkCardRefundResend(input).then(() => null, (reason: unknown) => reason);
+      expect(error).toBeInstanceOf(AppRefundBeforeResendError);
+      expect(error).toBeInstanceOf(UnattributedCardRefundBeforeResendError);
+      expect(error).toMatchObject({ stripeRefundIds: held });
+      const { message } = error as Error;
+      // The refunds come first, so the shortened copy in the audit log keeps them.
+      expect(message.startsWith(`Stripe ${held.length === 1 ? "refund" : "refunds"} to check: ${held.join(", ")}. The app made a refund that may already have paid this debt`)).toBe(true);
+      expect(message).toContain("The app sent nothing and stopped automatic retries");
+      expect(message).toContain("do not make a new Stripe dashboard refund");
+      // Stripe refunds alone would hide a bank transfer made for another row, and pay the member twice.
+      expect(message).toContain("Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States");
+      expect(message).toContain("write what you paid in Comments on the member's record");
+      expect(heldOnAppRefund(message)).toBe(true);
+      expect(updateMany).not.toHaveBeenCalled();
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(queueRecordedCardRefundNotes).toHaveBeenCalledTimes(1);
+    });
+
+    /**
+     * The slice was re-planned after `re_failed`, and the only other refund of its cents carries a key the row never
+     * builds. A move the failed refund proves was this debt's needs no hold; an unproved one does.
+     */
+    it.each([
+      ["a dashboard refund, which can only have answered this debt", { metadata: {} }, false],
+      ["an earlier refund of its own", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: original } }, false],
+      ["another row's refund", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: "another_row_transaction-test_4000" } }, true],
+      ["an app refund with no slice key", { metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } }, true],
+      ["a refund Stripe does not list", null, true],
+    ])("re-planned after the failure of %s: holds on a refund no row explains only when the move is not proved", async (_what, failed, holds) => {
+      const replanned = [{ ...regenerated, failedRefundIds: ["re_failed"] }];
+      evidence([own(replanned), ownRow({ id: "another-row", idempotencyKey: "another-row", stripeKeyPrefix: "another_row", bookingId: "booking-test" })], [ledgerRow("re_test")]);
+      const unexplained = refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: "a_row_nobody_knows_transaction-test_4000" } });
+      list.mockResolvedValue([unexplained, ...(failed ? [refund({ id: "re_failed", status: "failed", ...failed })] : [])]);
+      const checked = checkCardRefundResend({ ...input, plan: replanned, operation: { ...args.operation, allocationPlan: replanned } });
+      if (holds) await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test"] });
+      else await expect(checked).resolves.toEqual(replanned);
+    });
+
+    it("sends nothing when the app's own records cannot be read", async () => {
+      list.mockResolvedValue([made("re_test")]);
+      paymentFindUnique.mockRejectedValue(new Error("connection lost"));
+      await expect(checkCardRefundResend(input)).rejects.toThrow("connection lost");
+      expect(updateMany).not.toHaveBeenCalled();
+      expect(queueRecordedCardRefundNotes).toHaveBeenCalledTimes(1);
+    });
   });
 
   it.each(["failed", "canceled"])("does not mark a matching %s refund", async (status) => {
@@ -253,6 +427,23 @@ describe("card refund preflight", () => {
     const plan = [made, { paymentTransactionId: "transaction-test", amountCents: 1000 }];
     list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, made) } })]);
     await expect(checkCardRefundResend({ ...args, plan, operation: { ...args.operation, allocationPlan: plan } })).resolves.toEqual(plan);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Stripe lists nothing", {}, []],
+    ["Stripe lists a refund that is not this row's", {}, [refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } })]],
+    ["the row has no plan of its own", { allocationPlan: null }, []],
+  ] as const)("sends nothing once the row is no longer this run's, and there is no mark to write: %s", async (_what, operation, refunds) => {
+    const input = { ...args, operation: { ...args.operation, ...operation } };
+    list.mockResolvedValue([...refunds]);
+    await expect(checkCardRefundResend(input)).resolves.toEqual(args.plan);
+    expect(claimFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt }, select: { id: true },
+    });
+    expect(claimFindUnique.mock.invocationCallOrder[0]).toBeGreaterThan(list.mock.invocationCallOrder[0]!);
+    claimFindUnique.mockResolvedValue(null);
+    await expect(checkCardRefundResend(input)).rejects.toThrow("plan or claim changed");
     expect(updateMany).not.toHaveBeenCalled();
   });
 
@@ -301,7 +492,7 @@ describe("a plan-less superseded row sized on another refund holds (#4858)", () 
     paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds });
 
   beforeEach(() => {
-    paymentFindUnique.mockReset();
+    paymentFindUnique.mockReset().mockResolvedValue({ recoveryOperations: [], refunds: [] });
   });
 
   it("MUTATION: another door's counted refund on its charge since it was raised holds it, with that refund named, on the outside-app hold's path", async () => {

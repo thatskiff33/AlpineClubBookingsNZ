@@ -494,7 +494,7 @@ describe("the officers' alert", () => {
     ["raised-dead", /will not be asked for again automatically: pay the member another way and close it under "Card refunds Stripe gave up on" on the Stuck states page: settle it with "Paid another way", never with a new refund in the Stripe dashboard\.$/],
     ["raised-backlog", /before this release .* check whether the member has already been paid back, and close it under "Card refunds Stripe gave up on" on the Stuck states page: settle it with "Paid another way", never with a new refund in the Stripe dashboard\.$/],
     // #4210 (#4361 decision 7): settle it with Paid another way, never a new dashboard refund.
-    ["raised-after-paid-another-way", /\$40\.00 failed after the card refund that made it was closed "Paid another way"\. .*not asked for again automatically\. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md\.$/],
+    ["raised-after-paid-another-way", /\$40\.00 failed after the card refund that made it, or one raised for the same debt, was closed "Paid another way"\. .*not asked for again automatically\. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md\.$/],
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
   ] as const)("says what a %s decision means, once", async (outcome, words) => {
@@ -676,6 +676,29 @@ describe("#4210: held for an officer when the row that made it was closed Paid a
     // With no close on either, unchanged: live.
     const open = fakeTx({ rows: [r1, r2], closedRowIds: [] });
     expect(await keep(open, { ...REFUND, metadata })).toMatchObject({ debt: { outcome: "raised" } });
+  });
+
+  // #5535: the app's own refund (re_1) lost its reply, a dashboard refund closed the row and failed, and that
+  // failure's row was paid by bank. Then re_1 fails too.
+  const raisedRow = (id: string, madeByOperationId: string, over: Partial<Row> = {}) =>
+    row({ id, idempotencyKey: `card_refund_failed_later_re_${id}`, status: "SUCCEEDED", nextRetryAt: null, succeededAt: CLOSED_AT, createdAt: CLOSED_AT,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeByOperationId }], ...over });
+
+  it.each([
+    ["the row raised for the first failure", [raisedRow("op-F", "op-cancel")], ["op-F"]],
+    ["a row raised for that row's own failure", [raisedRow("op-G", "op-F"), raisedRow("op-F", "op-cancel")], ["op-G"]],
+  ])("holds a second failure of one debt when %s was closed Paid another way", async (_what, raised, closedRowIds) => {
+    const tx = fakeTx({ rows: [closedRow(), ...raised], closedRowIds });
+    expect(await keep(tx)).toMatchObject({ debt: { outcome: "raised-after-paid-another-way" } });
+    expect(inserted(tx)).toMatchObject({ attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS });
+  });
+
+  it.each([
+    ["no close", raisedRow("op-F", "op-cancel"), []],
+    ["the close of a row raised for another debt", raisedRow("op-F", "op-other"), ["op-F"]],
+  ])("sends it as before with %s", async (_what, raised, closedRowIds) => {
+    const tx = fakeTx({ rows: [closedRow(), raised], closedRowIds });
+    expect(await keep(tx)).toMatchObject({ debt: { outcome: "raised" } });
   });
 
   it("MUTATION (C2): recorded after the close, it fills no slice: held through the row that sent it", async () => {

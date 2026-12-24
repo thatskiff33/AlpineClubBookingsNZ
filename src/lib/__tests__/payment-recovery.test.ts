@@ -413,6 +413,8 @@ vi.mock("@/lib/payment-transactions", async (importOriginal) => ({
   refundHeadroomIncrementCents: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).refundHeadroomIncrementCents,
   // #4217: the runner's claim hold locks the Payment row before the recovery row.
   lockPaymentForRefundedTotal: (...args: unknown[]) => mockLockPaymentForRefundedTotal(...args),
+  // #5535: the preflight reads and marks the slice evidence under that row too.
+  PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: ((await importOriginal()) as typeof import("@/lib/payment-transactions")).PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
   markPaymentIntentTransactionFailed: (...args: unknown[]) => mock4316.markFailed(...args),
   reconcilePaymentAggregates: (...args: unknown[]) =>
     mockReconcilePaymentAggregates(...args),
@@ -1654,7 +1656,8 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ failed: 0 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledTimes(1);
-      expect(mockPaymentFindUnique).not.toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ refunds: expect.anything() }) }));
+      // One read of the payment's refunds, the slice evidence's (#5535): the superseded row's hold makes none of its own.
+      expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(1);
     });
   });
 
@@ -1855,7 +1858,7 @@ describe("payment recovery worker", () => {
         data: expect.objectContaining({ status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError: expect.stringContaining("INV-PAY-145") }),
       }));
       expect(mockPaymentRecoveryUpdateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED" }) }));
-      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining("Paid another way") }), CLUB_FORMAT_TEST);
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(/: Stripe refund to check: re_dashboard\. .*Paid another way/) }), CLUB_FORMAT_TEST);
       expect(mockCreateAuditLog).toHaveBeenCalledWith(expect.objectContaining({ category: "payment", action: "booking-payment.card-refund.resend-held" }));
     });
 

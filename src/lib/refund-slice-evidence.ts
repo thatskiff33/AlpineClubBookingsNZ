@@ -20,3 +20,8 @@ export function refundRequestStripeMetadata({ metadata, idempotencyKey, stampRef
   if (!idempotencyKey) throw new Error("A refund slice key stamp needs the request's idempotency key (INV-PAY-147)");
   return { ...metadata, [REFUND_SLICE_KEY_METADATA]: idempotencyKey };
 }
+
+/** `INV-SSOT`: the refunds a plan's slices are marked with (`madeRefundId`), in slice order; none for a row with no plan. */
+export function madeRefundIdsOfPlan(plan: ReadonlyArray<{ madeRefundId?: string }> | null): string[] {
+  return (plan ?? []).flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
+}
