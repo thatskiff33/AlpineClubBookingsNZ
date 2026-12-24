@@ -266,6 +266,7 @@ export async function applyDashboardRefundAnswers(
     refunds: readonly ListedDashboardRefund[];
     readAsRefused?: readonly string[];
     inFlightOperationId?: string;
+    askOnlyCents?: ReadonlySet<number>;
   },
 ): Promise<DashboardSettleResult> {
   const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), matchedAnswerIds: [] };
@@ -288,7 +289,8 @@ export async function applyDashboardRefundAnswers(
   for (const [refundId, decision] of decisions) {
     if (decision.kind !== "adopt") continue;
     const operation = operations.find((row) => row.id === decision.operationId);
-    if (!operation) {
+    const contested = views.some((view) => view.id === refundId && input.askOnlyCents?.has(view.amountCents));
+    if (!operation || contested) {
       decisions.set(refundId, { kind: "ask" });
       continue;
     }
@@ -442,6 +444,8 @@ export async function settleListedDashboardRefunds(input: {
   refunds: readonly ListedDashboardRefund[];
   readAsRefused?: readonly string[];
   inFlightOperationId?: string;
+  /** #5535: amounts no refund here may be matched to a debt by itself for: the charge lists another of that amount the caller left out. */
+  askOnlyCents?: ReadonlySet<number>;
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)

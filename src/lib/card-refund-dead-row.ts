@@ -345,7 +345,7 @@ export function paidAnotherWayRefusal(
       : null;
   }
   return failedLater.length > 0
-    ? "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way."
+    ? "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site."
     : null;
 }
 

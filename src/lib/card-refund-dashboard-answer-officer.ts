@@ -9,6 +9,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
+import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
@@ -180,7 +181,9 @@ async function oweClosedMatchAgain(
   operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue; bookingId: string; paymentId: string; paymentIntentId: string },
 ): Promise<string> {
   const now = new Date();
-  const undo = closedMatchUndo(await paymentUnderLock(tx, prior.paymentId), { answerId: prior.id, operationId: operation.id, stripeRefundId: prior.stripeRefundId }, now);
+  const payment = await paymentUnderLock(tx, prior.paymentId);
+  const reservedCents = (await readUnrowedReservedCentsByPayment(tx, [payment])).get(payment.id) ?? 0;
+  const undo = closedMatchUndo(payment, { answerId: prior.id, operationId: operation.id, stripeRefundId: prior.stripeRefundId }, { now, reservedCents });
   if (undo.refusal !== null) throw new DeadCardRefundActionError(undo.refusal, 409);
   if (!(await writeAnsweredPlan(tx, operation, undo.closedPlan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
   return createStillOwedCardRefundRow(tx, {
@@ -199,9 +202,10 @@ async function oweClosedMatchAgain(
  * new row, so an officer can record it before the member is paid twice. Unlike the settle's other callers this one records
  * nothing first, so it hands over only refunds the app has recorded and Stripe lists as made. One not recorded yet, or
  * one Stripe has failed, is left to the writer that records it: settling a failure here would undo that refund's answer
- * before the writer reads which debt it paid, and nobody would be owed it. A settle that fails, such as by losing a plan
- * to the runner, is run once more, since nothing else lists this charge. After the Undo has committed and outside every
- * transaction. Never throws: the Undo stands.
+ * before the writer reads which debt it paid, and nobody would be owed it. One left out could still be the refund that
+ * paid the debt, so no other of its amount is matched by itself beside it (`askOnlyCents`): an officer is asked. A
+ * settle that fails, such as by losing a plan to the runner, is run once more, since nothing else lists this charge.
+ * After the Undo has committed and outside every transaction. Never throws: the Undo stands.
  */
 async function askWhichOtherRefundPaid(charge: { paymentId: string; paymentTransactionId: string }): Promise<void> {
   try {
@@ -209,13 +213,20 @@ async function askWhichOtherRefundPaid(charge: { paymentId: string; paymentTrans
     if (!transaction?.stripePaymentIntentId) return;
     const listed = await listRefundsOnCardCharge(transaction.stripePaymentIntentId);
     const recorded = new Set((await prisma.paymentRefund.findMany({ where: { stripeRefundId: { in: listed.map((refund) => refund.id) } }, select: { stripeRefundId: true } })).map((refund) => refund.stripeRefundId));
-    const refunds = listed.filter((refund) => recorded.has(refund.id) && !isRefusedRefundStatus(refund.status));
-    const settle = () => settleListedDashboardRefunds({ ...charge, refunds });
+    const handedOver = (refund: (typeof listed)[number]) => recorded.has(refund.id) && !isRefusedRefundStatus(refund.status);
+    const refunds = listed.filter(handedOver);
+    const askOnlyCents = new Set(listed.filter((refund) => !handedOver(refund)).map((refund) => refund.amount));
+    const settle = () => settleListedDashboardRefunds({ ...charge, refunds, askOnlyCents });
     const settled = await settle().catch(settle);
     await sendDashboardRefundMatchedAlerts(settled?.matchedAnswerIds ?? []);
   } catch (error) {
     logger.error({ err: error, ...charge }, "The charge's other Stripe refunds could not be read or asked about after an Undo (INV-PAY-176)");
   }
+}
+
+/** An officer once undid a match of this refund, so it is known not to have paid that debt, whatever was said of it since. */
+async function saidToPayADebtBefore(tx: Prisma.TransactionClient, stripeRefundId: string): Promise<boolean> {
+  return (await tx.cardRefundDashboardAnswer.count({ where: { stripeRefundId, undoneAt: { not: null }, paymentRecoveryOperationId: { not: null } } })) > 0;
 }
 
 /**
@@ -253,6 +264,7 @@ export async function undoDashboardRefundAnswer(input: {
       select: { id: true, status: true, attempts: true, allocationPlan: true, bookingId: true, paymentId: true, paymentIntentId: true },
     });
     if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
+    const saidItPaidNoDebt = prior.paymentRecoveryOperationId !== null || (await saidToPayADebtBefore(tx, prior.stripeRefundId));
     if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(DASHBOARD_REFUND_BEING_SENT, 409);
     const closed = operation.status === "SUCCEEDED";
     // A "paid none" answer has no debt to owe again, and the URL's row must be one its charge can still show.
@@ -287,7 +299,11 @@ export async function undoDashboardRefundAnswer(input: {
     if (undone.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     // An open question, so the next listing keeps this refund as a question
     // instead of adopting the same debt again. The live-row index allows it
-    // once the answer above is undone.
+    // once the answer above is undone. An undone match says the refund did not
+    // pay the debt it fits, so the figures stop placing it there (`undo`,
+    // `refundsPlacedByMarkOnly`). An undone "paid none" says no such thing: the
+    // refund goes back to where the figures had it (`automatic`), or a debt it
+    // did pay would read as owed, with no way to close it but paying again.
     await table.create({
       data: {
         paymentId: prior.paymentId,
@@ -295,7 +311,7 @@ export async function undoDashboardRefundAnswer(input: {
         stripeRefundId: prior.stripeRefundId,
         amountCents: prior.amountCents,
         answered: false,
-        source: "undo",
+        source: saidItPaidNoDebt ? "undo" : "automatic",
       },
     });
     await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, undone: { stripeRefundId: prior.stripeRefundId, memberId: input.actingMemberId } });

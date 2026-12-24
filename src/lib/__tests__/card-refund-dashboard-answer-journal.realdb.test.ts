@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations } from "@/lib/member-money";
+import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator } from "@/lib/member-money";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
@@ -57,6 +57,8 @@ let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
 let store: typeof import("@/lib/card-refund-dashboard-answer-store");
 let reconcileRun: typeof import("@/lib/refund-reservation-reconcile");
 let deadRow: typeof import("@/lib/card-refund-dead-row");
+let deadRowActions: typeof import("@/lib/card-refund-dead-row-actions");
+let matches: typeof import("@/lib/dashboard-refund-matches");
 let ledgerSync: typeof import("@/lib/booking-ledger-settlement-sync");
 let transactions: typeof import("@/lib/payment-transactions");
 let recovery: typeof import("@/lib/payment-recovery");
@@ -204,6 +206,23 @@ async function closedMatch(over: { paidCents?: number; memberId?: string } = {})
   expect(await appOwes(debt)).toBe(0);
   return { debt, sent };
 }
+const closeNothingLeft = (debt: Debt, ...stripeRefundIds: string[]) =>
+  deadRowActions.closeCardRefundNothingLeftOwed({ operationId: debt.operationId, expectedStripeRefundIds: stripeRefundIds, actingMemberId: names.officerId });
+/** What the member holds: the card refunds that stand, and the bank transfers an officer recorded. */
+const memberGot = async (debt: Debt) => {
+  const cards = await db.paymentRefund.aggregate({ where: { paymentId: debt.paymentId, status: "succeeded" }, _sum: { amountCents: true } });
+  const banks = await db.manualRefundTask.aggregate({ where: { paymentId: debt.paymentId, status: "COMPLETED" }, _sum: { amountCents: true } });
+  return (cards._sum.amountCents ?? 0) + (banks._sum.amountCents ?? 0);
+};
+/** A second card refund debt of the payment's, closed by the app's own refund, which Stripe can fail later. */
+const paidBeside = async (debt: Debt, amountCents: number) => {
+  const beside = await db.paymentRecoveryOperation.create({ data: { type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", attempts: 1, bookingId: debt.id, paymentId: debt.paymentId, paymentIntentId: debt.row.stripePaymentIntentId,
+    amountCents, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents }], idempotencyKey: `payment_recovery_modification_refund_${debt.id}_beside`, nextRetryAt: null, createdAt: RAISED_AT } });
+  const made = { ...listed(debt), id: `re_${debt.id}_beside`, amount: amountCents, metadata: cardRefundOperationRefundMetadata(beside) };
+  await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [made] });
+  await db.paymentRecoveryOperation.update({ where: { id: beside.id }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000) } });
+  return { failsLater: () => statusSync.recordRefusedCardRefund({ ...made, status: "failed" } as never) };
+};
 const closeAnotherWay = async (debt: Debt, expectedOwedCents = OWED) =>
   paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId: debt.operationId, amountCents: expectedOwedCents, paidBack: "full", expectedOwedCents, note: "Paid by bank transfer", actingMemberId: names.officerId });
 /** The officers' alerts stored as owed for this refund's answers: one per automatic match, written by the match's own transaction. */
@@ -241,6 +260,8 @@ const unanswered = async (debt: Debt) => {
     store = await import("@/lib/card-refund-dashboard-answer-store");
     reconcileRun = await import("@/lib/refund-reservation-reconcile");
     deadRow = await import("@/lib/card-refund-dead-row");
+    deadRowActions = await import("@/lib/card-refund-dead-row-actions");
+    matches = await import("@/lib/dashboard-refund-matches");
     ledgerSync = await import("@/lib/booking-ledger-settlement-sync");
     transactions = await import("@/lib/payment-transactions");
     recovery = await import("@/lib/payment-recovery");
@@ -812,7 +833,7 @@ const unanswered = async (debt: Debt) => {
       await recordLate(debt);
       await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000), nextRetryAt: null } });
       const posted = await events(debt);
-      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own already paid this card refund as well, so it isn't owed again.` });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again.` });
       expect([await appOwes(debt), await events(debt), (await owedAgain(debt)).length]).toEqual([0, posted, 0]);
     });
 
@@ -838,6 +859,113 @@ const unanswered = async (debt: Debt) => {
       await statusSync.recordRefusedCardRefund(listed(debt, "failed") as never);
       const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${debt.refundId}` } });
       expect(raised).toMatchObject({ status: "PENDING", attempts: 5, amountCents: OWED });
+    });
+
+    // F2 of the lane's review: the app's $80.00 failed later, the treasurer had already refunded $80.00 in Stripe.
+    it("MUTATION: a mistaken 'paid none', undone, leaves the refund paying the debt it always paid, and the row closes", async () => {
+      const debt = await owedCardRefund({ status: "PENDING", attempts: 1, paidCents: 40_000 });
+      const made = { ...listed(debt), id: `re_${debt.id}_own`, metadata: { ...cardRefundOperationRefundMetadata(await row(debt.operationId)), refundSliceKey: debt.key } };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [made] });
+      await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 60) * 1000), nextRetryAt: null } });
+      await statusSync.recordRefusedCardRefund({ ...made, status: "failed" } as never);
+      const raised = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${made.id}` } });
+      await db.paymentRecoveryOperation.update({ where: { id: raised.id }, data: { status: "FAILED", attempts: 5, nextRetryAt: null } });
+      const failed = { ...debt, operationId: raised.id };
+      expect(await appOwes(debt)).toBe(OWED);
+      await record(debt);
+      await settle(debt);
+      expect(await appOwes(debt)).toBe(0);
+
+      await officerAnswers(failed, true);
+      expect(await appOwes(debt)).toBe(OWED);
+      await undo(failed);
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: debt.refundId, undoneAt: null } })).toMatchObject([{ answered: false, source: "automatic" }]);
+      expect(await appOwes(debt)).toBe(0);
+      await settle(debt); // still a question: the app never matches it by itself again
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: debt.refundId, answered: true, undoneAt: null } })).toBe(0);
+      await closeNothingLeft(failed, debt.refundId);
+      expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, OWED]); // $80.00 once
+    });
+
+    it("MUTATION: a 'paid none' undone after a match was undone still pays nothing by its amount", async () => {
+      const { debt } = await closedMatch();
+      await undo(debt);
+      const owing = await again(debt);
+      await officerAnswers(owing, true);
+      await undo(owing);
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: debt.refundId, undoneAt: null } })).toMatchObject([{ answered: false, source: "undo" }]);
+      expect(await appOwes(debt)).toBe(OWED);
+    });
+
+    // F3: "Paid another way" is refused beside a refund Stripe failed later, so the Undo must not raise a row nobody can close.
+    it("MUTATION: is refused, changing nothing, while a refund Stripe failed later is on the payment; the list says so first", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const beside = await paidBeside(debt, 1_000);
+      const [match] = await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: debt.refundId } });
+      expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: null });
+      await beside.failsLater();
+      const refusal = "A refund that Stripe failed later is on this payment, so the app could not let you close the debt again.";
+      expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: refusal });
+      const before = [await events(debt), await row(debt.operationId)];
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: refusal });
+      expect([await events(debt), await row(debt.operationId)]).toEqual(before);
+      expect(await owedAgain(debt)).toEqual([]);
+      expect(await appOwes(debt)).toBe(1_000);
+    });
+
+    it("MUTATION: a refund Stripe fails after the Undo keeps the row from closing, and the refusal says not to pay twice", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const beside = await paidBeside(debt, 1_000);
+      await undo(debt);
+      const owing = await again(debt);
+      await beside.failsLater();
+      await expect(closeAnotherWay(owing)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.") });
+      expect(await appOwes(debt)).toBe(OWED + 1_000);
+      expect(await db.manualRefundTask.count({ where: { paymentId: debt.paymentId } })).toBe(0);
+    });
+
+    // F4: two $80.00 debts and one $80.00 refund. Undoing the match would have $240.00 paid where $160.00 is owed.
+    it("MUTATION: the list warns of another card refund of the same amount, and not of the row an Undo already moved", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const [match] = await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: debt.refundId } });
+      expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ equalDebt: false });
+      const { type, bookingId, paymentId, paymentIntentId } = await row(debt.operationId);
+      await db.paymentRecoveryOperation.create({ data: { type, bookingId, paymentId, paymentIntentId, status: "FAILED", attempts: 5, amountCents: OWED, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }],
+        idempotencyKey: `payment_recovery_modification_refund_${debt.id}`, nextRetryAt: null, createdAt: RAISED_AT } });
+      expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ equalDebt: true, undoRefusal: null });
+      expect(await matches.listDashboardRefundMatches()).toEqual(expect.arrayContaining([expect.objectContaining({ answerId: match!.id, equalDebt: true })]));
+    });
+
+    // K3: a refund Stripe lists that the app has not recorded, or that was refused, could be the one that paid the debt.
+    it.each(["not recorded yet", "refused"])("MUTATION: matches no refund by itself while an equal one Stripe lists is %s", async (state) => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      // Another card refund of $30.00 is open on the charge, and Stripe lists two refunds of $30.00.
+      const { type, bookingId, paymentId, paymentIntentId } = await row(debt.operationId);
+      const beside = await db.paymentRecoveryOperation.create({ data: { type, bookingId, paymentId, paymentIntentId, status: "FAILED", attempts: 5, amountCents: 3_000, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: 3_000 }],
+        idempotencyKey: `payment_recovery_modification_refund_${debt.id}`, nextRetryAt: null, createdAt: RAISED_AT } });
+      const at = (id: string, seconds: number, status = "succeeded") => ({ ...listed(debt, status), id: `re_${debt.id}_${id}`, amount: 3_000, created: refundCreatedSeconds + seconds });
+      const [second, third] = [at("second", 60), at("third", 120, state === "refused" ? "failed" : "succeeded")];
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [second] });
+      stripeRaceHooks.listRefunds = async () => [listed(debt), second, third];
+      await undo(debt);
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: second.id } })).toMatchObject([{ answered: false }]);
+      expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: third.id } })).toBe(0);
+      expect((await row(beside.id)).allocationPlan).toEqual([{ paymentTransactionId: debt.row.id, amountCents: 3_000 }]);
+    });
+
+    // K4: a late charge's refund the app has asked Stripe for has only a reservation until Stripe answers.
+    it("MUTATION: is refused while a late charge's refund on its way back takes what the payment holds, and goes ahead once it is let go", async () => {
+      const { debt } = await closedMatch(); // took 200.00, gave back 80.00: 120.00 left, and 80.00 to owe
+      const attemptKey = `late_capture_refund_${debt.id}`;
+      const reserved = await db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "capture-return", id: debt.row.stripePaymentIntentId, ensureFaceCents: 5_000 },
+        attemptKey, senderKeyPrefix: attemptKey, paymentTransactionId: debt.row.id, amountCents: 5_000, planAttemptKeys: [attemptKey] }));
+      expect(reserved).toMatchObject({ outcome: "reserved" });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: "This payment has too little left to owe this amount as well as its other refunds, so the app cannot owe it to the member again." });
+      expect(await appOwes(debt)).toBe(0);
+      const { id: reservationId } = await db.memberMoneyRefundReservation.findUniqueOrThrow({ where: { attemptKey } });
+      await db.$transaction((tx) => releaseReservationByOperator(tx, context, { reservationId }));
+      await undo(debt);
+      expect(await appOwes(debt)).toBe(OWED);
     });
 
     it("does not count the undone refund as paying an equal debt beside it", async () => {
@@ -877,12 +1005,6 @@ const unanswered = async (debt: Debt) => {
       const failOwn = async (debt: Debt, over: { unkeyed?: boolean } = {}) => statusSync.recordRefusedCardRefund(await own(debt, { ...over, status: "failed" }) as never);
       const raisedFor = (debt: Debt) => db.paymentRecoveryOperation.findMany({ where: { idempotencyKey: `card_refund_failed_later_re_${debt.id}_own` } });
       const stillOwedRows = (debt: Debt) => db.paymentRecoveryOperation.findMany({ where: { bookingId: debt.id, idempotencyKey: { startsWith: "card_refund_still_owed_" } }, orderBy: { id: "asc" } });
-      /** What the member holds: the card refunds that stand, and the bank transfers an officer recorded. */
-      const memberGot = async (debt: Debt) => {
-        const cards = await db.paymentRefund.aggregate({ where: { paymentId: debt.paymentId, status: "succeeded" }, _sum: { amountCents: true } });
-        const banks = await db.manualRefundTask.aggregate({ where: { paymentId: debt.paymentId, status: "COMPLETED" }, _sum: { amountCents: true } });
-        return (cards._sum.amountCents ?? 0) + (banks._sum.amountCents ?? 0);
-      };
       let frozenNow: Date;
       beforeEach(() => { frozenNow = new Date(); });
       afterEach(() => { vi.setSystemTime(frozenNow); });
@@ -983,6 +1105,16 @@ const unanswered = async (debt: Debt) => {
         expect(await appOwes(debt)).toBe(OWED);
         await closeAnotherWay(owing);
         expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 2 * OWED]);
+      });
+
+      it("MUTATION: once it has paid the row the Undo raised, that row closes with Nothing left owed and nobody is paid again", async () => {
+        const { debt, owing, sent } = await undone();
+        await recordOwn(debt);
+        await closeNothingLeft(owing, `re_${debt.id}_own`);
+        expect((await row(owing.operationId)).status).toBe("SUCCEEDED");
+        expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+        expect(await census(debt)).toEqual(["UNAPPLIED_CARD_REFUND"]); // the dashboard refund, which paid none of these debts
+        expect([await appOwes(debt), await memberGot(debt), sent]).toEqual([0, 2 * OWED, []]);
       });
     });
   });

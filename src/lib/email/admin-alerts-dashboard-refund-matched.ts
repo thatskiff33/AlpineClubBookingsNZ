@@ -21,12 +21,13 @@ export async function sendAdminDashboardRefundMatchedAlert(
   const match = await readDashboardRefundMatch(alert.answerId);
   if (!match) return ALERT_WITHDRAWN;
 
+  const refundAmount = formatMoneyCents(match.amountCents, await clubFormatValues());
   const data = {
     bookingReference: match.bookingReference,
     memberName: match.memberName,
-    refundAmount: formatMoneyCents(match.amountCents, await clubFormatValues()),
+    refundAmount,
     stripeRefundId: match.stripeRefundId,
-    correctionNote: dashboardRefundCorrectionNote(match.undoRefusal),
+    correctionNote: dashboardRefundCorrectionNote({ undoRefusal: match.undoRefusal, equalDebtAmount: match.equalDebt ? refundAmount : null }),
     reviewUrl: `${getAppBaseUrl()}${adminHref("stuck-states")}`,
   };
   return sendToAdmins({

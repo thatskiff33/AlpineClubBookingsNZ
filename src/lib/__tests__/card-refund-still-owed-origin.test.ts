@@ -68,14 +68,18 @@ describe("the row a still-owed rest was first owed on", () => {
     expect(await cardRefundStillOwedOrigin(db, "card_refund_still_owed_rec-3")).toBeNull();
   });
 
-  it("refuses a chain no treasurer made by hand rather than walk it forever", async () => {
+  // #5535 review (F8): a limit on the links left the journal with no debt to settle once officers passed it.
+  it("MUTATION: is found however many times the debt moved, and a chain that comes back on itself names none", async () => {
     const operations = [op("loop", "card_refund_still_owed_rec-loop")];
-    expect(await cardRefundStillOwedOrigin(store(operations, [closed("rec-loop", "loop")]) as never, "card_refund_still_owed_rec-loop")).toBeNull();
-    const twenty = Array.from({ length: 20 }, (_, index) => op(`op-${index}`, index === 0 ? "booking_cancel_refund_recovery_b-1" : `card_refund_still_owed_answer-a${index - 1}`));
-    const undone = Object.fromEntries(twenty.map((each, index) => [`a${index}`, each.id]));
-    expect((await cardRefundStillOwedOrigin(store(twenty, [], undone) as never, "card_refund_still_owed_answer-a19"))?.id).toBe("op-0");
-    const more = [...twenty, op("op-20", "card_refund_still_owed_answer-a19")];
-    expect(await cardRefundStillOwedOrigin(store(more, [], { ...undone, a20: "op-20" }) as never, "card_refund_still_owed_answer-a20")).toBeNull();
+    const looped = store(operations, [closed("rec-loop", "loop")]) as never;
+    expect(await cardRefundStillOwedOrigin(looped, "card_refund_still_owed_rec-loop")).toBeNull();
+    const many = Array.from({ length: 45 }, (_, index) => op(`op-${index}`, index === 0 ? "booking_cancel_refund_recovery_b-1" : `card_refund_still_owed_answer-a${index - 1}`));
+    const db = store(many, [], Object.fromEntries(many.map((each, index) => [`a${index}`, each.id]))) as never;
+    const chain = await cardRefundStillOwedChain(db, "card_refund_still_owed_answer-a44");
+    expect([chain?.origin.id, chain?.rows.length]).toEqual(["op-0", 45]);
+    expect(await undoneMatchRowIds(db, many, "op-44")).toHaveLength(44);
+    const loop = [op("op-a", "card_refund_still_owed_answer-b"), op("op-b", "card_refund_still_owed_answer-a")];
+    expect(await undoneMatchRowIds(store(loop, [], { a: "op-a", b: "op-b" }) as never, loop, "op-a")).toEqual(["op-b", "op-a"]);
   });
 
   // #5535: a match undone after its row closed owes the debt on a row keyed by the undone answer.

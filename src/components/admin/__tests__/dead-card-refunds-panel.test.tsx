@@ -945,7 +945,7 @@ describe("#4492: Paid another way is withheld when it would pay the member twice
   });
 
   it.each([
-    "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way.",
+    "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.",
     "Another refund on this charge failed later and has not gone back to the card yet, so this row cannot be closed as paid another way.",
     "The superseded charge was already sent back to the card, which is why this refund died. Closing it as paid another way would pay the member again, so it cannot be closed here.",
   ])("hides the button, shows the reason, and closes an open dialog on refresh: %s", (refusal) => {
@@ -1027,7 +1027,7 @@ describe("a Stripe refund made outside the app (INV-PAY-176)", () => {
     expect(again).toHaveTextContent("Owed again on 20 Jun 2026: the match with Stripe refund re_dash was undone. Nothing has been sent.");
     expect(again).not.toHaveTextContent("Refund started");
     expect(other).toHaveTextContent("Refund started 20 Jun 2026");
-    expect(screen.getByText(/A row that says Owed again is here because an officer undid its match with a Stripe refund, so the member needs to be paid\./)).toBeInTheDocument();
+    expect(screen.getByText(/A row that says Owed again is here because an officer undid its match with a Stripe refund\. Before you pay it, check whether a Stripe refund did pay it\. If one did, use Record the Stripe refund\./)).toBeInTheDocument();
     cleanup();
     render(<DeadCardRefundsPanel rows={[row({ undoneRefundId: "re_dash", owedCents: 0 })]} bankNoteWording={BANK_NOTE_WORDING} />);
     expect(screen.getByRole("list", { name: "Card refunds Stripe gave up on" })).toHaveTextContent("Raised on 20 Jun 2026, when the match with Stripe refund re_dash was undone. Nothing is owed on it now.");

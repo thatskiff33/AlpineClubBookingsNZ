@@ -5,6 +5,7 @@
  * `src/lib/email/admin-alerts-dashboard-refund-matched.ts`. Every value but the
  * page link comes from the records, so each is escaped.
  */
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import { escapeHtml } from "./escape";
 import { alertBox, button, heading, infoTable, layout, paragraph } from "./layout";
 
@@ -25,7 +26,7 @@ export function adminDashboardRefundMatchedTemplate(data: {
       { label: "Amount", value: escapeHtml(data.refundAmount) },
       { label: "Stripe refund", value: escapeHtml(data.stripeRefundId) },
     ])}
-    ${paragraph("The app now counts that debt as paid and will not send it again. If this is right, there is nothing to do.")}
+    ${paragraph(`The app now counts this ${escapeHtml(data.refundAmount)} as paid back and will not send it again. If this is right, nobody needs paying. If the card refund is still listed under "${DEAD_CARD_REFUNDS_TITLE}", close it there with Nothing left owed.`)}
     ${alertBox(escapeHtml(data.correctionNote), "info")}
     ${button("Open Stuck States", data.reviewUrl, { sameOrigin: true })}
   `);

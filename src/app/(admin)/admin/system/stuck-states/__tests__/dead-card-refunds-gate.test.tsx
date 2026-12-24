@@ -201,7 +201,7 @@ describe("who sees the card refunds Stripe gave up on", () => {
     mocks.listDashboardRefundMatches.mockResolvedValue([
       {
         answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000, bookingId: "b-1", bookingReference: "BK-0001", memberName: "Jane Example",
-        refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false,
+        refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, notClosable: false, equalDebt: false,
       },
     ]);
     mocks.areas = ["support", "membership"];

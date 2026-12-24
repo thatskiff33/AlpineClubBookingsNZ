@@ -27,9 +27,6 @@ export type CardRefundStillOwedOrigin = Prisma.PaymentRecoveryOperationGetPayloa
 
 type OriginStore = CardRefundCarriedFromStore & Pick<Prisma.TransactionClient, "paymentRecoveryOperation">;
 
-/** A chain longer than this is not one officers made by hand: refused, never walked forever. */
-const MAX_LINKS = 20;
-
 /** What reads the links: a part close's record, and an undone answer. */
 export type CardRefundCarriedFromStore = Pick<Prisma.TransactionClient, "manualRefundTask" | "cardRefundDashboardAnswer">;
 
@@ -67,7 +64,12 @@ export async function cardRefundStillOwedOrigin(store: OriginStore, idempotencyK
   return (await cardRefundStillOwedChain(store, idempotencyKey))?.origin ?? null;
 }
 
-/** That row, what first carried the debt off it (`by`: a part close, or the Undo of its match), and every row it came off, nearest first. */
+/**
+ * That row, what first carried the debt off it (`by`: a part close, or the Undo of its match), and every row it came off, nearest
+ * first. However long the chain: a debt lost past some number of links would leave the member-money journal with no
+ * debt to settle. Each link was raised after the row it names, so no chain comes back on itself; one that did (damaged
+ * rows) is refused, never walked forever.
+ */
 export async function cardRefundStillOwedChain(
   store: OriginStore,
   idempotencyKey: string,
@@ -75,11 +77,11 @@ export async function cardRefundStillOwedChain(
   const rows: CardRefundStillOwedOrigin[] = [];
   let key = idempotencyKey;
   let source = cardRefundStillOwedSource(key);
-  for (let links = 0; source !== null && links < MAX_LINKS; links += 1) {
+  while (source !== null) {
     const operationId = (await readCardRefundCarriedFrom(store, [key])).get(key);
     if (!operationId) return null;
     const closed = await store.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: CARD_REFUND_STILL_OWED_ORIGIN_SELECT });
-    if (!closed) return null;
+    if (!closed || rows.some((row) => row.id === closed.id)) return null;
     rows.push(closed);
     const by = source.kind;
     key = closed.idempotencyKey;
@@ -96,9 +98,9 @@ export async function cardRefundStillOwedChain(
 export async function undoneMatchRowIds(store: CardRefundCarriedFromStore, rows: ReadonlyArray<{ id: string; idempotencyKey: string }>, rowId: string): Promise<string[]> {
   const ids: string[] = [];
   let row = rows.find((each) => each.id === rowId);
-  while (row && cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer" && ids.length < MAX_LINKS) {
+  while (row && cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") {
     const from: string | undefined = (await readCardRefundCarriedFrom(store, [row.idempotencyKey])).get(row.idempotencyKey);
-    if (!from) break;
+    if (!from || ids.includes(from)) break;
     ids.push(from);
     row = rows.find((each) => each.id === from);
   }

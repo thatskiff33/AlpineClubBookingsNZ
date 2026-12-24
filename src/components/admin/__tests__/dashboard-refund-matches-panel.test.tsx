@@ -46,6 +46,8 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
     sending: false,
     undoRefusal: null,
     holdsLess: false,
+    notClosable: false,
+    equalDebt: false,
     ...over,
   };
 }
@@ -111,9 +113,10 @@ describe("the refunds matched automatically", () => {
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toHaveTextContent("They are then owed $80.00 again.");
-    expect(screen.getByRole("dialog")).toHaveTextContent("The debt will be listed under Card refunds Stripe gave up on. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member back yourself, then close it there with Paid another way.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The debt will be listed under Card refunds Stripe gave up on. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member another way, such as by bank transfer, not with a new refund in Stripe. Then close it there with Paid another way.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Undoing sends nothing to the member or the card.");
-    expect(screen.getByRole("dialog")).toHaveTextContent("You can't put the match back on this list. If you undo the wrong one, open Record the Stripe refund on its row under Card refunds Stripe gave up on, before any of it is paid back, and record that this refund paid it.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("You can't put the match back on this list. If you undo the wrong one, open Record the Stripe refund on its row under Card refunds Stripe gave up on, before any of it is paid back, and record that this refund paid it, then close the row with Nothing left owed.");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("This booking has another");
 
     respond(200, { success: true });
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
@@ -133,7 +136,7 @@ describe("the refunds matched automatically", () => {
   it("on a card refund still open, says it stays open and waits for an answer", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Its card refund stays open, and the app sends nothing for it for now. Once it is listed under Card refunds Stripe gave up on, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. Then use Try the card again or Paid another way.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Its row is listed there only once the app has stopped retrying this card refund.");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("no longer holds that much");
   });
@@ -141,10 +144,24 @@ describe("the refunds matched automatically", () => {
   it("MUTATION: where the payment no longer holds the whole amount, says Refunds owed will show less, before and after", async () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, holdsLess: true })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest.");
     respond(200, { success: true });
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/owed \$80\.00 again on booking ABCDEF12\. Refunds owed shows only what this payment still holds\.$/)));
+  });
+
+  it("MUTATION: warns first where the booking has another card refund of the same amount: undone, both could be paid", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ equalDebt: true })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: the total owed is already right. Undo only if it paid neither.");
+    expect(dialog().getByRole("button", { name: "Undo match" })).toBeEnabled();
+  });
+
+  it("MUTATION: on an open card refund the app could not then let an officer close, says so before the Undo", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, notClosable: true })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent("A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt.");
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("Then use Try the card again");
   });
 
   it("keeping the match sends nothing", () => {
@@ -165,7 +182,7 @@ describe("the refunds matched automatically", () => {
 
     view.rerender(<DashboardRefundMatchesPanel rows={[]} />);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByText(/^That match is no longer on this list, so its dialog was closed\./)).toHaveAttribute("role", "status");
+    expect(screen.getByText("That match is no longer on this list, so its dialog was closed. Someone may have undone it already: check Card refunds Stripe gave up on before you pay anyone. The list is up to date.")).toHaveAttribute("role", "status");
     expect(screen.getByText("No automatic matches are left on this list.")).toBeInTheDocument();
   });
 

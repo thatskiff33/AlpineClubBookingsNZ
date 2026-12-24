@@ -11,7 +11,7 @@ import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults"
 export const DASHBOARD_REFUND_MATCHED_ALERT_DEFAULTS = {
   "admin-dashboard-refund-matched": {
     "defaultSubject": "Stripe refund of {{refundAmount}} matched to booking {{bookingReference}}",
-    "defaultBody": "Stripe Refund Matched\n\nA refund was made in the Stripe dashboard, and the app matched it to a card refund this member was owed.\n\nBooking: {{bookingReference}}\nMember: {{memberName}}\nAmount: {{refundAmount}}\nStripe refund: {{stripeRefundId}}\n\nThe app now counts that debt as paid and will not send it again. If this is right, there is nothing to do.\n\n{{correctionNote}}\n\nOpen Stuck States: {{reviewUrl}}"
+    "defaultBody": "Stripe Refund Matched\n\nA refund was made in the Stripe dashboard, and the app matched it to a card refund this member was owed.\n\nBooking: {{bookingReference}}\nMember: {{memberName}}\nAmount: {{refundAmount}}\nStripe refund: {{stripeRefundId}}\n\nThe app now counts this {{refundAmount}} as paid back and will not send it again. If this is right, nobody needs paying. If the card refund is still listed under \"Card refunds Stripe gave up on\", close it there with Nothing left owed.\n\n{{correctionNote}}\n\nOpen Stuck States: {{reviewUrl}}"
   },
 } as const;
 
@@ -29,7 +29,7 @@ export const DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER: Partial<
 /** The sample for one of this alert's own tokens, or undefined for any other token. */
 export function dashboardRefundMatchedAlertSampleValue(token: string): string | undefined {
   if (token === "stripeRefundId") return "re_3PExampleRefund";
-  if (token === "correctionNote") return dashboardRefundCorrectionNote(null);
+  if (token === "correctionNote") return dashboardRefundCorrectionNote({ undoRefusal: null, equalDebtAmount: null });
   return undefined;
 }
 

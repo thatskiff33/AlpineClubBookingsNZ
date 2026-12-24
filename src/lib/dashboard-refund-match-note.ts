@@ -13,16 +13,26 @@ export const DASHBOARD_REFUND_MATCHES_TITLE = "Refunds matched automatically";
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 
 /** What to do about a match that can't be undone: the list and the email both follow the reason with it. */
-export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "Check Stripe and the bank first, to see whether the member has been paid. If they are still out of pocket, pay them another way and record it in your accounts: the app will not record it.";
+export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "Check Stripe and the bank for another payment of this debt, not counting this refund. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay.";
+
+/** Two debts of one amount and one refund owe the same whichever it paid (`equalDebt`): the dialog and the email say so before an Undo. */
+export function equalCardRefundWarning(amount: string): string {
+  return `This booking has another ${amount} card refund. If the Stripe refund was meant for that one, keep the match: the total owed is already right. Undo only if it paid neither.`;
+}
 
 /**
  * The email's "if this is wrong" paragraph. It offers Undo only where the app would allow it, and never another refund
- * in Stripe: an Undo leaves the debt for a person to settle in the app, and sends nothing.
+ * in Stripe: an Undo leaves the debt for a person to settle in the app, and sends nothing. It usually goes while the card
+ * refund is still open, so a match it offers to undo may be one the list refuses by the time an officer looks.
  */
-export function dashboardRefundCorrectionNote(undoRefusal: string | null): string {
+export function dashboardRefundCorrectionNote({ undoRefusal, equalDebtAmount }: {
+  undoRefusal: string | null;
+  /** The amount, where the payment has another card refund of the same; null where it has none. */
+  equalDebtAmount: string | null;
+}): string {
   const correction =
     undoRefusal === null
-      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The member is then owed the money again, and nothing is sent by itself.`
+      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The member is then owed the money again, and nothing is sent by itself. If it can no longer be undone, the list says why and what to do. If it is not there within ${DASHBOARD_REFUND_MATCH_DAYS} days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.${equalDebtAmount === null ? "" : ` ${equalCardRefundWarning(equalDebtAmount)}`}`
       : `If this refund was for something else, the match can't be undone. ${undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`;
   return `${correction} Do not make another refund in Stripe.`;
 }

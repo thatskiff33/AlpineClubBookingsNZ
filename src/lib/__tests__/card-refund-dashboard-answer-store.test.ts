@@ -77,12 +77,13 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
         return { id: `ans-${created.length}` };
       }),
       updateMany: vi.fn(async () => ({ count: 1 })),
+      count: vi.fn(async () => 0),
     },
     payment: { findUnique: paymentFindUnique },
     // A booking with no journal: what the journal records is card-refund-dashboard-answer-journal.realdb.test.ts.
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
     paymentRefund: { findUnique: refundFindUnique, findMany: refundFindMany },
-    paymentTransaction: { findUnique: vi.fn(async () => null) },
+    paymentTransaction: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
     auditLog: {
       create: vi.fn(async (args: unknown) => {
         audits.push(args);
@@ -142,6 +143,17 @@ describe("applyDashboardRefundAnswers", () => {
     expect(result.adoptedByOperation.size).toBe(0);
     expect(result.holdingByOperation.get("op-1")).toEqual(["re_dash"]);
     expect(created[0]).toMatchObject({ answered: false, stripeRefundId: "re_dash" });
+  });
+
+  // #5535 review (K3): the Undo's own look at Stripe leaves out a refund the app has not recorded.
+  it("MUTATION: asks, and does not mark, while another of its amount was left out of the listing", async () => {
+    const settle = async (askOnlyCents: ReadonlySet<number>) => {
+      const { tx, updates, created } = txFor([operation()]);
+      await applyDashboardRefundAnswers(tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()], askOnlyCents });
+      return { marked: updates.length, answered: (created[0] as { answered: boolean }).answered };
+    };
+    expect(await settle(new Set([4_000]))).toEqual({ marked: 0, answered: false });
+    expect(await settle(new Set([3_999]))).toEqual({ marked: 1, answered: true });
   });
 
   it("does not mark a failed-later re-send, so the failed refund's note does not cover the dashboard refund", async () => {

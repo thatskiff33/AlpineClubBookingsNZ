@@ -2,8 +2,11 @@ import { PaymentRecoveryOperationStatus, type Prisma } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { formatBookingReference } from "@/lib/booking-reference";
+import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
+import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
 import { DASHBOARD_REFUND_MATCH_DAYS } from "@/lib/dashboard-refund-match-note";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
@@ -32,6 +35,7 @@ const MATCH_SELECT = {
     select: {
       id: true,
       status: true,
+      idempotencyKey: true,
       booking: {
         select: {
           id: true,
@@ -69,15 +73,29 @@ export interface DashboardRefundMatch {
   undoRefusal: string | null;
   /** An Undo leaves its card refund owed in full, but the payment no longer holds that much. */
   holdsLess: boolean;
+  /** Its card refund is open, and a refund Stripe failed later would stop an officer closing it after an Undo. */
+  notClosable: boolean;
+  /** The payment has another card refund of this amount, open or closed, that the Stripe refund may have been meant for. */
+  equalDebt: boolean;
 }
 
 async function describeMatches(records: readonly MatchRecord[], now: Date): Promise<DashboardRefundMatch[]> {
   if (records.length === 0) return [];
-  const recorded = await prisma.paymentRefund.findMany({
-    where: { stripeRefundId: { in: records.map((record) => record.stripeRefundId) } },
-    select: { stripeRefundId: true, stripeCreatedAt: true },
-  });
+  const [recorded, reserved] = await Promise.all([
+    prisma.paymentRefund.findMany({
+      where: { stripeRefundId: { in: records.map((record) => record.stripeRefundId) } },
+      select: { stripeRefundId: true, stripeCreatedAt: true },
+    }),
+    readUnrowedReservedCentsByPayment(prisma, records.map((record) => record.payment)),
+  ]);
   const madeAt = new Map(recorded.map((refund) => [refund.stripeRefundId, refund.stripeCreatedAt]));
+  // Only a row an Undo or a part close raised came off another, so nearly every match reads nothing here.
+  const cameOff = new Map<string, string[]>();
+  for (const { operation } of records) {
+    if (operation && cardRefundStillOwedSource(operation.idempotencyKey)) {
+      cameOff.set(operation.id, (await cardRefundStillOwedChain(prisma, operation.idempotencyKey))?.rows.map((row) => row.id) ?? []);
+    }
+  }
   return records.flatMap((record) => {
     const { operation } = record;
     if (!operation) return [];
@@ -85,7 +103,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
     const undo = dashboardMatchUndoStanding(
       record.payment,
       { answerId: record.id, operationId: operation.id, stripeRefundId: record.stripeRefundId },
-      now,
+      { now, reservedCents: reserved.get(record.payment.id) ?? 0, cameOff: cameOff.get(operation.id) ?? [] },
     );
     return [{
       answerId: record.id,
@@ -101,6 +119,8 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
       sending: operation.status === PaymentRecoveryOperationStatus.PROCESSING,
       undoRefusal: undo.refusal,
       holdsLess: undo.holdsLess,
+      notClosable: undo.notClosable,
+      equalDebt: undo.equalDebt,
     }];
   });
 }

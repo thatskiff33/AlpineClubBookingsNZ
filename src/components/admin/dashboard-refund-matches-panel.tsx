@@ -26,6 +26,7 @@ import {
   DASHBOARD_REFUND_MATCH_DAYS,
   DASHBOARD_REFUND_MATCHES_TITLE,
   DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE,
+  equalCardRefundWarning,
 } from "@/lib/dashboard-refund-match-note";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
@@ -55,7 +56,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
   const target = targetId === null ? null : (rows.find((row) => row.answerId === targetId) ?? null);
   if (targetId !== null && target === null && !action.busy) {
     setTargetId(null);
-    setListNotice("That match is no longer on this list, so its dialog was closed. The list is up to date.");
+    setListNotice(`That match is no longer on this list, so its dialog was closed. Someone may have undone it already: check ${DEAD_CARD_REFUNDS_TITLE} before you pay anyone. The list is up to date.`);
   }
 
   function open(row: DashboardRefundMatch) {
@@ -161,18 +162,22 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
                   : null}
               </DialogDescription>
             </DialogHeader>
+            {target?.equalDebt ? (
+              <p className="text-sm font-medium">{equalCardRefundWarning(formatCents(target.amountCents, format))}</p>
+            ) : null}
             <p className="text-sm text-muted-foreground">
               {target?.closed === false
-                ? "Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it."
-                : `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member back yourself, then close it there with Paid another way.`}{" "}
+                ? `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`
+                : `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member another way, such as by bank transfer, not with a new refund in Stripe. Then close it there with Paid another way.`}{" "}
               {target?.holdsLess
-                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. If the member is still out of pocket, that is a payment to make and record in your accounts: the app will not record it. "
+                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest. "
                 : null}
               Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
             </p>
             <p className="text-sm text-muted-foreground">
               You can&apos;t put the match back on this list. If you undo the wrong one, open Record the Stripe refund on
-              its row under {DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it.
+              its row under {DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it,
+              then close the row with Nothing left owed.
               {target?.closed === false ? " Its row is listed there only once the app has stopped retrying this card refund." : null}
             </p>
             <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />

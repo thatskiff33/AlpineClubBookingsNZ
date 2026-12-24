@@ -50,7 +50,7 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
-import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { compareLedgerRowsNewestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
@@ -299,6 +299,33 @@ export async function readUnrowedReservedCentsOnCharge(db: CardPlanHeldBackDb, p
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
   if (!payment) return 0;
   return (await readUnrowedReservedCents(db, payment, [{ id: transactionId }], undefined)).get(transactionId) ?? 0;
+}
+
+/**
+ * #5535 (`INV-PAY-176`): the same cents over every charge of each payment, by payment id, for the reading of whether an
+ * undone match's debt could be owed again beside them (`closedMatchUndo`). One query for the rows and one for the
+ * reservations, however many payments; a payment with none reserved has no entry.
+ */
+export async function readUnrowedReservedCentsByPayment(
+  db: Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation"> & Parameters<typeof readOpenRefundReservationsOnCharges>[0],
+  payments: readonly { id: string }[],
+): Promise<Map<string, number>> {
+  const paymentIds = [...new Set(payments.map((payment) => payment.id))];
+  const charges = await db.paymentTransaction.findMany({ where: { paymentId: { in: paymentIds } }, select: { id: true, paymentId: true } });
+  const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
+  if (reservations.length === 0) return new Map();
+  const rows = await db.paymentRecoveryOperation.findMany({
+    where: { paymentId: { in: paymentIds }, ...CARD_REFUND_OPERATION_WHERE },
+    select: { id: true, type: true, status: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true },
+  });
+  const openPrefixes = rows.filter((row) => isOpenCardRefundOperationStatus(row.status)).map(cardRefundOperationStripeKeyPrefix);
+  const reserved = unrowedReservedCentsByTransaction(reservations, openPrefixes);
+  const byPayment = new Map<string, number>();
+  for (const { id, paymentId } of charges) {
+    const cents = reserved.get(id) ?? 0;
+    if (cents > 0) byPayment.set(paymentId, (byPayment.get(paymentId) ?? 0) + cents);
+  }
+  return byPayment;
 }
 
 /**
