@@ -189,13 +189,16 @@ export async function listStaleUnsentAlertCooldowns({
  * next run (the stamp is back-dated by `retryAfterMs`), while one that ran and
  * reached nobody waits `retryAfterMs`. The key is its own namespace, beside
  * the window key the send claimed. `replayAlert` stores what to send again,
- * for a drain that has nothing else to rebuild it from (#5255).
+ * for a drain that has nothing else to rebuild it from (#5255). A marker already
+ * there is left as it is, unless `refreshReplayAlert`: then the stored alert
+ * is replaced, and its stamp kept, so the drain still gives up on time (#5568).
  */
 export async function markAlertOwed({
   key,
   due,
   retryAfterMs,
   replayAlert,
+  refreshReplayAlert = false,
   now = new Date(),
   store = prisma,
 }: {
@@ -203,6 +206,7 @@ export async function markAlertOwed({
   due: "next-run" | "after-retry";
   retryAfterMs: number;
   replayAlert?: Prisma.InputJsonValue;
+  refreshReplayAlert?: boolean;
   now?: Date;
   store?: Pick<typeof prisma, "alertCooldown">;
 }): Promise<void> {
@@ -211,6 +215,7 @@ export async function markAlertOwed({
     await store.alertCooldown.create({ data: { key, lastAlertedAt, ...(replayAlert === undefined ? {} : { replayAlert }) } });
   } catch (error) {
     if (!isPrismaUniqueConstraintError(error)) throw error;
+    if (refreshReplayAlert && replayAlert !== undefined) await store.alertCooldown.updateMany({ where: { key }, data: { replayAlert } });
   }
 }
 

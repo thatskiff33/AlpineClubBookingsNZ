@@ -4746,7 +4746,10 @@ of sent. First send, sweep and replay ask one rule, `findStandingEmailBlock`:
 the block is active and has not been lifted since the alert read it
 (`EmailSuppression.liftCount`, which each lift raises by one and a later block
 of the address keeps), so a new block never revives an old alert; a new
-complaint raises its own, and a bounce raises none. An officer's
+complaint raises its own, and a bounce raises none. A redelivered report that
+blocks the address again (one that names no message is counted as new) keeps
+its one alert: if that is still owed, it is replaced by one about the new
+block; once it was sent, queued or withdrawn, no second one is raised. An officer's
 **Try again** puts the row back to the retry job and so is asked too. A copy
 written by the release before #5568 names no block and is replayed unasked,
 and an owed alert that release stored carries no lift count, so a lift undone

@@ -232,6 +232,17 @@ describe("the once-ever claim's unsent mark (#5255)", () => {
     expect(fake.rows.get("owed:1")).toMatchObject({ lastAlertedAt: T0, replayAlert });
   });
 
+  it("MUTATION: a repeat replaces the stored alert only when asked, and never its stamp (#5568)", async () => {
+    const fake = createAlertCooldownFake();
+    const mark = (n: number, refreshReplayAlert?: boolean) =>
+      markAlertOwed({ key: "owed:1", due: "after-retry", retryAfterMs: 1, replayAlert: { n }, refreshReplayAlert, now: at(n), store: fake.store });
+    await mark(0);
+    await mark(1);
+    expect(fake.rows.get("owed:1")).toMatchObject({ lastAlertedAt: T0, replayAlert: { n: 0 } });
+    await mark(2, true);
+    expect(fake.rows.get("owed:1")).toMatchObject({ lastAlertedAt: T0, replayAlert: { n: 2 } });
+  });
+
   it("never lists or gives back #5240's owed flags, which are upserted without the mark", async () => {
     const { store, rows, alertCooldown } = memoryStore();
     await claimAlertCooldown({ key: KEY, windowMs: ALERT_ONCE_EVER_WINDOW_MS, now: T0, awaitingSend: true, store });

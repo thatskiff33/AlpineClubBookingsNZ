@@ -3302,7 +3302,10 @@ mispricing a booking.
   Reconciled with #4709's give-back of an uncertain claim and the takeover
   callers (`admin-alert-once-takeover.ts`): both delete only a row under their
   own exact stamp, as before; a sweep delete and either one can at worst both
-  match the same unsent claim, and only one deletes it. Proved on PostgreSQL by
+  match the same unsent claim, and only one deletes it. A complaint alert raised
+  again by its redelivered report replaces the alert on its own owed row
+  (`markAlertOwed` with `refreshReplayAlert`, #5568): one `updateMany` by key
+  that changes neither the stamp nor any claim. Proved on PostgreSQL by
   `admin-alert-once-sweep.realdb.test.ts` (each order, behind a held row).
 
 #### Owed admin alert spool (#5297)

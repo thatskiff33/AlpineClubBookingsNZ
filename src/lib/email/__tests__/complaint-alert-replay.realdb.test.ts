@@ -85,13 +85,13 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     ).length;
   const copies = () => prisma.emailLog.findMany({ where: { to: OFFICER_EMAIL }, orderBy: { createdAt: "asc" } });
 
-  const report = (n: number) =>
+  const report = (n: number, providerMessageId: string | null = `${P}-message-${n}`) =>
     applyDeliveryFeedback({
       service: "aws-ses",
       kind: "complaint",
       complaintType: "abuse",
       recipients: [COMPLAINER],
-      providerMessageId: `${P}-message-${n}`,
+      providerMessageId,
       sentMessageIds: [],
       reportId: `${P}-report-${n}`,
       providerDetail: { bounceType: null, bounceSubType: null, complaintFeedbackType: "abuse" },
@@ -232,5 +232,20 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
       expect(delivered()).toBe(1);
       expect((await copies()).map((row) => [row.status, row.attempts])).toEqual([["FAILED", 3], ["SENT", 2]]);
     });
+  });
+
+  it("is sent once when the same report, naming no message, blocks the address again after the process stopped and the block was lifted", async () => {
+    let stopped = false;
+    transport.whileRendering = () => ((stopped = true), new Promise(() => {}));
+    void report(1, null); // never settles: the alert is stored and claimed, with no row yet
+    await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 30_000 });
+    await expect(copies()).resolves.toHaveLength(0);
+    await liftBlock();
+    await report(1, null); // the mail service delivers it again
+    await runTheJobs();
+
+    await expect(prisma.emailSuppression.findUnique({ where: { email: COMPLAINER } })).resolves.toMatchObject({ clearedAt: null, liftCount: 1 });
+    expect(delivered()).toBe(1);
+    expect((await copies()).map((row) => [row.status, row.reportedBlockLiftCount])).toEqual([["SENT", 1]]);
   });
 });
