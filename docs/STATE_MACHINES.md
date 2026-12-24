@@ -2337,9 +2337,14 @@ A credit note that stops counting writes the same kind of marker under its own
 reason (#5561, `INV-PAY-180`):
 
 ```text
-note voided or taken off the invoice -> refunded total falls, money kept above the booking
+note voided, taken off the invoice or cut -> refunded total falls, money kept above the booking
   -> total written -> marker in the same transaction (alertSentAt null)
-     -> inbound cron, marker over 10 minutes old -> alert -> alertSentAt set (terminal)
+paid cancel keeps money above the price for a note no marker names (voided before #5561)
+  -> marker in the cancel's transaction (alertSentAt null)
+marker over 10 minutes old, unsent -> inbound cron rechecks it under the Payment row
+  -> money still above the booking -> alert at that figure -> alertSentAt set (terminal)
+  -> nothing left (note back on the invoice, booking repriced, money refunded)
+     -> reason rewritten to the closed one, no alert (terminal)
 ```
 
 A keep that moves the payment's refunded total and holds it at the

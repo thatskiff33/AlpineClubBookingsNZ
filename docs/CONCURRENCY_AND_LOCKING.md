@@ -10896,6 +10896,19 @@ without `lock(1)`: an edit committing beside it can leave the alert's figure at
 the price before the edit; the alert moves no money and its reader checks Xero.
 No send runs inside; the inbound cron sends the marker's alert.
 
+Two more sites belong to that marker, both on locks above. The paid cancel's
+claim (`claimPaidCancellation`) calls `recordCancelKeptNoteExcess`
+(`uncounted-note-cancel.ts`) under every lock it already holds, global, lodge
+and then the `Payment` row: plain reads and at most one marker, written after
+its own claim is won, so a lost claim records nothing. And before a send the
+inbound cron runs `recheckUncountedNoteExcess` in a transaction of its own
+(`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`) that takes the `Payment` row through
+`lockPaymentForRefundedTotal`, first and alone, re-reads the figures and either
+returns them or closes the marker by a claim on its id, its open reason and its
+snapshot as read. It writes no money and no status, takes no advisory key, and
+holds nothing a counterpart could wait on behind it (`INV-LOCK-001`,
+`INV-LOCK-002`); the send follows its commit.
+
 Inside the settle's or the write's own transaction (READ COMMITTED), #4370's
 failed-later card refund reads (`readFailedCardRefundRecountCentsIn`) are taken
 again until two whole readings agree, at most four times, then the writer

@@ -5208,31 +5208,34 @@ One live answer per Stripe dashboard refund.
 
 **Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
 
-- **A credit note that stops counting, leaving a bank transfer above its
-  booking, goes to an officer** (#5561). A kept receipt counts an invoice
-  correction as refunded (`INV-PAY-126`), so voiding or unapplying the note
-  raises the money kept, and a cancel keeps any above the price and change fee.
-- **It moves nothing**: the app cannot tell if the member paid it.
-- **Asked about** (`recordUncountedNoteExcess`): on a live booking, what the
-  payment keeps beyond the amount owed (`INV-PAY-119`) and any open
-  hand-back. Off that amount come an extra payment still asked for and what a
-  supplementary invoice bills, sent, paid or not: neither is on this receipt;
-  an edit with its own extra payment is counted by it alone. Never more than
-  this change uncovered; once cancelled, all of that.
-- **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
-  reason, written with the lowered total, under its `Payment` row
-  (`INV-LOCK-001`). The inbound cron sends it, even if the note counts again.
-- **Not asked:** a sync of the payment's own refund or account-credit note
-  (`INV-ADDPAY-042` follows its void up), a payment with no proof of capture
-  (`INV-PAY-126` alerts), an organiser-settled joiner. After a cancel,
-  `INV-ADDPAY-021`'s floor usually alerts.
-- **Limits.** A ledger recount (`reconcilePaymentAggregates`), as for a card
-  ask, drops a counted correction whose note is live; until a note recount, a
-  cancel reads more kept and a void asks nothing (ALP-1068). A card request
-  waiting in its recovery reads as paid. The figure can be low or high where one
-  invoice bills several edits (ALP-1070), and high where requests were folded,
-  or the primary invoice or a switch to bank transfer took in the rise.
-- Pinned by `uncounted-note-excess.test.ts`,
-  `retire-unlisted-credit-note-allocations.test.ts`,
-  `xero-credit-note-repairs.test.ts`, `cash-settlement-alert-retry.test.ts` and
+- **A credit note that stops counting, or counts for less, leaving a bank
+  transfer above its booking, goes to an officer** (#5561). A kept receipt counts
+  an invoice correction as refunded (`INV-PAY-126`); voiding, unapplying or
+  cutting it raises the money kept.
+- **It moves nothing**: the app cannot tell if the member paid it or had it back.
+- **Asked about** (`recordUncountedNoteExcess`): what the payment keeps beyond
+  the amount owed (`INV-PAY-119`) and open hand-backs, capped at what the
+  change uncovered. An extra payment still asked for and what supplementary
+  invoices bill come off that amount: neither is on this receipt. A voided one
+  bills nothing once a sync stamps its link.
+- **A paid cancel asks** (`recordCancelKeptNoteExcess`) about voids read before
+  this release.
+- **A later cancel may return some or all of it**: its cap, price plus change
+  fee, ignores extra payments, supplementary invoices and applied credit. A
+  refund made outside the app is recorded on the payment and its bank-transfer
+  row first ([how](../MAINTENANCE.md#record-a-refund-made-outside-the-app-on-a-bank-transfer-5561)).
+- **The ask** is `INV-PAY-125`'s marker and unmuteable alert, written under the
+  `Payment` row (`INV-LOCK-001`). The inbound cron rechecks it under that row,
+  sends what stands, or closes it.
+- **Not asked:** the payment's own refund or account-credit note
+  (`INV-ADDPAY-042`), no proof of capture (`INV-PAY-126` alerts), an
+  organiser-settled joiner.
+- **Limits.** A ledger recount drops a counted correction (ALP-1068). A card
+  request in recovery reads as paid. A supplementary void unread since this
+  release, or of an invoice made by hand, still bills. The figure can be wrong
+  if one invoice bills several edits (ALP-1070), requests folded, or the primary
+  invoice took in the rise. After a policy cancel, a note put back is still
+  asked about.
+- Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
+  `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.

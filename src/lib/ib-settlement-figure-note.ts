@@ -29,8 +29,8 @@ const IB_SETTLEMENT_KEPT_REASON_WORDING: Record<IbSettlementKeptReason, string> 
   "several-primary-rows": "the payment carries more than one unpaid bank-transfer record",
 };
 
-const NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT =
-  "The app has no screen to correct a recorded bank payment. If the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together";
+const noScreenToCorrectABankPayment = (when: string) =>
+  `The app has no screen to correct a recorded bank payment. If ${when}, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together`;
 
 /**
  * #3979 — the paragraph of the bank-transfer settlement alert that says what
@@ -49,10 +49,18 @@ export function ibSettlementFigureParagraph(input: {
   const parts: string[] = [];
   if (input.uncountedExcess) {
     parts.push(
-      `A Xero credit note the app had counted as money refunded on this bank transfer no longer counts, usually because it was cancelled in Xero or taken off the invoice. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
+      `A Xero credit note the app had counted as money refunded on this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
       "Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.",
-      `The app does not know whether the member paid that ${input.uncountedExcess}. The app has not given that money back, and a cancellation may not: check the invoice in Xero. If the member paid it, refund or credit it. If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.`,
-      `${NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT}.`,
+    );
+    if (input.hasSupplementaryInvoice) {
+      parts.push(
+        "This booking has a supplementary invoice the app counts as still owed or paid. If that supplementary invoice was cancelled in Xero, the figure may be too high, because the app may not have read that yet, and never learns it for an invoice made by hand.",
+      );
+    }
+    parts.push(
+      `The app does not know whether the member paid that ${input.uncountedExcess}, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund. Refund or credit it only if the member paid it and has not had it back.`,
+      `${noScreenToCorrectABankPayment("you give the money back outside the app, or the recorded amount is wrong")}, before the booking is cancelled: a later cancellation may otherwise give back some or all of the same money.`,
+      "If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.",
     );
   }
   if (input.keptReason) {
@@ -71,7 +79,7 @@ export function ibSettlementFigureParagraph(input: {
   }
   if (input.keptReason) {
     parts.push(
-      `${NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT}; the settled-cash audit (pnpm run payments:audit-ib-settled-cash) lists every booking affected.`,
+      `${noScreenToCorrectABankPayment("the recorded amount is wrong")}; the settled-cash audit (pnpm run payments:audit-ib-settled-cash) lists every booking affected.`,
     );
   }
   return parts.join(" ");

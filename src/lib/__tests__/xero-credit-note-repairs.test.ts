@@ -1783,7 +1783,7 @@ describe("#4288: the claim and the re-read of the note's own row, under the Paym
     expect(mocks.paymentUpdateMany).toHaveBeenCalledTimes(2);
   });
 
-  it("MUTATION (#5561, INV-ADDPAY-042): a void of the payment's own refund note records no excess: that money was given back, and its void has its own follow-up", async () => {
+  it("#5561 (INV-PAY-180): a void of the payment's own refund note is handed on with its note, so the one rule in `recordUncountedNoteExcess` leaves it out for every writer", async () => {
     mocks.paymentFindMany.mockResolvedValue([payment({ source: PaymentSource.INTERNET_BANKING, refundedAmountCents: 10_000, status: PaymentStatus.PARTIALLY_REFUNDED })]);
     mocks.paymentTransactionFindMany.mockResolvedValue([{ kind: "PRIMARY", status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") }]);
     mocks.xeroObjectLinkFindMany.mockImplementation(async ({ where }: { where: { xeroObjectId?: string; role?: string } }) => (linkReads(where).length ? [NOTE_ROW("VOIDED")] : []));
@@ -1791,7 +1791,8 @@ describe("#4288: the claim and the re-read of the note's own row, under the Paym
 
     await expect(repair()).resolves.toEqual({ matchedPayments: 1, updatedPayments: 1 });
     expect(mocks.paymentUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundedAmountCents: 0 }) }));
-    expect(excess.record).not.toHaveBeenCalled();
+    expect(excess.record).toHaveBeenCalledTimes(1);
+    expect(excess.record.mock.calls[0]![1]).toMatchObject({ creditNoteId: "cn-current", decided: { refundedAmountCents: 0 } });
   });
 
   it("a claim lost once and won on the retry settles: nothing is handed back", async () => {

@@ -328,15 +328,25 @@ describe("the alert's words (#3979)", () => {
   });
 
   it("#5561 (INV-PAY-180): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
-    const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00" });
-    expect(text).toContain("no longer counts, usually because it was cancelled in Xero or taken off the invoice. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
+    const uncounted = (hasSupplementaryInvoice: boolean) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice, uncountedExcess: "$100.00" });
+    const text = uncounted(false);
+    // A cut leaves part of the note still counting, so it never says the note no longer counts.
+    expect(text).toContain("has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
+    expect(text).not.toContain("no longer counts");
     expect(text).toContain("Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.");
-    expect(text).toContain("The app does not know whether the member paid that $100.00");
-    expect(text).toContain("The app has not given that money back");
+    // The note may have recorded money that really went back, so the officer looks for that first.
+    expect(text).toContain("The app does not know whether the member paid that $100.00, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund. Refund or credit it only if the member paid it and has not had it back.");
+    expect(text).not.toContain("has not given that money back");
+    // A cancel can give back the same money, and only the payment's refunded amount stops it.
+    expect(text).toContain("If you give the money back outside the app, or the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together, before the booking is cancelled: a later cancellation may otherwise give back some or all of the same money.");
     expect(text).toContain("If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.");
-    expect(text).toContain("the owner or a developer");
     expect(text).not.toContain("kept the amount");
     expect(text).not.toContain("audit-ib-settled-cash");
+    // The one figure in the sum a void can leave stale is named only when it is in the sum.
+    const stale = "If that supplementary invoice was cancelled in Xero, the figure may be too high";
+    expect(text).not.toContain(stale);
+    expect(uncounted(true)).toContain(stale);
   });
 
   it("renders the figures through the club's format", () => {

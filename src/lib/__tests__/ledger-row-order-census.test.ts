@@ -155,7 +155,7 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
   "src/lib/xero-inbound/settle-from-cash.ts > decideInternetBankingReceiptFigure":
     "planInternetBankingCashSettlement filters and sums the rows (the IB primary rows, the ledger's " +
     "refunded total, the captured non-IB cash); no figure depends on the order.",
-  "src/lib/xero-inbound/uncounted-note-excess.ts > recordUncountedNoteExcess":
+  "src/lib/xero-inbound/uncounted-note-excess.ts > readPaymentFacts":
     "#5561 (INV-PAY-180): asks whether ANY row was captured (`.some`), and collects the edits that have an " +
     "ADDITIONAL row of their own, a set supplementaryBilledCents leaves out; neither depends on the order.",
   "src/lib/stripe-dispute-hold.ts > paymentCaptureIntentIds":

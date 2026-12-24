@@ -5,6 +5,7 @@ import {
   MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
   SECOND_INSTRUMENT_SETTLEMENT_CONFLICT_EVENT_REASON,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
   IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
   GROUP_JOINER_PAYS_OWN_EVENT_REASON,
@@ -783,6 +784,8 @@ describe("getStuckStateDashboard", () => {
                     IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
                     // #5561: the same marker for a note that stopped counting.
                     IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+                    // #5561: the same marker once the recheck closed it.
+                    IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
                     // #5289 F: a kept settle's floor alert marker.
                     IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
                     // #3672: the group payer-switch marker.

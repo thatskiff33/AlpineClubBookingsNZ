@@ -4023,6 +4023,29 @@ owner or a developer makes it under the raw-SQL rules (`INV-OPS`), and corrects
 the receipt and the payment's refunded total TOGETHER - either alone moves the
 payment's net. The rules are in `src/lib/ib-settled-cash-audit.ts`.
 
+### Record a refund made outside the app on a bank transfer (#5561)
+
+A **Bank transfer amount needs checking** email can ask an officer to refund
+money the app has kept above a booking (`INV-PAY-180`). When they give it back
+themselves, by bank or as a credit, the app does not know. A later cancellation
+refunds up to the price plus the change fee, so it can give back some or all of
+the same money again. There is no screen to record it.
+
+Before the booking is cancelled, the owner or a developer adds the amount, in one
+transaction and under the raw-SQL rules (`INV-OPS`), to **both**:
+
+1. `Payment.refundedAmountCents` on the booking's payment, and
+2. `PaymentTransaction.refundedAmountCents` on its captured bank-transfer row
+   (kind `PRIMARY`).
+
+Never take either above its own `amountCents`. Set both rows' `status` to
+`PARTIALLY_REFUNDED`, or `REFUNDED` when nothing is left. Change both or neither:
+the payment's figure is what a cancellation reads, and the row is what stops the
+next Xero sync from lowering it again (`INV-ADDPAY-021`). The booking ledger
+gets no line for a change made this way, so the nightly money check can then list
+the booking under **Booking money records disagree**
+([stuck-states.md](guides/stuck-states.md#the-nightly-money-check-and-credit-faults)).
+
 ### Audit organiser-settled children's refunded mirrors (#3653)
 
 Before #3653 a joiner's reduction of a booking the group organiser paid for could
