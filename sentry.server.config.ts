@@ -1,12 +1,10 @@
 import * as Sentry from "@sentry/nextjs";
 import { getAppVersion } from "@/lib/app-version";
-import {
-  redactSensitiveJson,
-  redactSensitiveQueryParams,
-  redactSensitiveText,
-} from "@/lib/redact-sensitive-json";
+import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
+  redactSentSegmentNames,
+  redactTokensInJson,
   redactTokensInText,
   scrubBreachedPasswordRangeDeep,
   SENTRY_PRIVACY_INIT_OPTIONS,
@@ -33,7 +31,7 @@ Sentry.init({
     if (!process.env.SENTRY_DSN) return null; // Don't send if no DSN configured
 
     if (event.message) {
-      event.message = redactSensitiveText(event.message);
+      event.message = redactTokensInText(event.message);
     }
 
     // #5954: often `METHOD <raw path>`, and a path can hold a live token.
@@ -42,37 +40,37 @@ Sentry.init({
     }
 
     if (event.request?.url) {
-      event.request.url = redactSensitiveText(event.request.url);
+      event.request.url = redactTokensInText(event.request.url);
     }
 
     if (event.request?.query_string) {
-      event.request.query_string = redactSensitiveQueryParams(
-        event.request.query_string
+      event.request.query_string = redactTokensInJson(
+        redactSensitiveQueryParams(event.request.query_string)
       ) as typeof event.request.query_string;
     }
 
     if (event.request?.headers) {
-      event.request.headers = redactSensitiveJson(
+      event.request.headers = redactTokensInJson(
         event.request.headers
       ) as typeof event.request.headers;
     }
 
     if (event.request?.data) {
-      event.request.data = redactSensitiveJson(event.request.data);
+      event.request.data = redactTokensInJson(event.request.data);
     }
 
     if (event.extra) {
-      event.extra = redactSensitiveJson(event.extra) as typeof event.extra;
+      event.extra = redactTokensInJson(event.extra) as typeof event.extra;
     }
 
     if (event.breadcrumbs) {
-      event.breadcrumbs = redactSensitiveJson(
+      event.breadcrumbs = redactTokensInJson(
         event.breadcrumbs
       ) as typeof event.breadcrumbs;
     }
 
     if (event.exception?.values) {
-      event.exception.values = redactSensitiveJson(
+      event.exception.values = redactTokensInJson(
         event.exception.values
       ) as typeof event.exception.values;
     }
@@ -85,7 +83,7 @@ Sentry.init({
   beforeBreadcrumb(breadcrumb) {
     // #4610: a fetch breadcrumb to the breached-password range is dropped.
     const kept = dropBreachedPasswordRangeBreadcrumb(breadcrumb);
-    return kept && (redactSensitiveJson(kept) as typeof breadcrumb);
+    return kept && (redactTokensInJson(kept) as typeof breadcrumb);
   },
 
   // Filter out noisy errors. `ignoreErrors` string patterns are SUBSTRING
@@ -100,3 +98,4 @@ Sentry.init({
     "NEXT_REDIRECT",
   ],
 });
+redactSentSegmentNames(Sentry.getClient());

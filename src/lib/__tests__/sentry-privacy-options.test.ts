@@ -10,6 +10,7 @@ import {
 } from "@/lib/breached-password-endpoint";
 import {
   dropBreachedPasswordRangeBreadcrumb,
+  redactTokensInJson,
   redactTokensInText,
   ROUTER_ADDRESS_HEADERS,
   scrubBreachedPasswordRange,
@@ -352,9 +353,33 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(filter.toLowerCase()).toMatch(new RegExp(`^\\s*request>headers>${header} delete$`, "m"));
   });
 
+  it("redactTokensInJson redacts by field name too, and keeps the rest as it was", () => {
+    const url = `/verify-email?token=${TOKEN}&x=[1]`;
+    expect(redactTokensInJson({ password: "hunter2", list: [url, 3, null, true], at: "/bookings?x=[1]" })).toEqual({
+      password: "[REDACTED]",
+      list: ["/verify-email?token=[REDACTED]&x=[1]", 3, null, true],
+      at: "/bookings?x=[1]",
+    });
+    expect(redactTokensInJson(redactTokensInJson(url))).toBe("/verify-email?token=[REDACTED]&x=[1]");
+  });
+
+  // A redirect to the page that holds the button carries the unspent token.
+  it("Caddy's log filter treats a response's Location as it treats the address", () => {
+    const filter = readFileSync(path.join(ROOT, "deploy/caddy/log-redaction.caddy"), "utf8");
+    const rule = (field: string) =>
+      filter.split("\n").flatMap((line) => {
+        const start = `\t${field} regexp `;
+        return line.startsWith(start) ? [line.slice(start.length)] : [];
+      });
+    expect(rule("request>uri")).toEqual([expect.stringContaining("token|state|code")]);
+    expect(rule("resp_headers>Location")).toEqual(rule("request>uri"));
+  });
+
   it("redacts what comes before a bracket", () => {
     expect(redactTokensInText(`/verify-email?token=${TOKEN}&x=[1]`)).toBe("/verify-email?token=[REDACTED]&x=[1]");
     expect(redactTokensInText(`/verify-email?token=${TOKEN}`)).toBe("/verify-email?token=[REDACTED]");
+    expect(redactTokensInText(` /verify-email?token=${TOKEN}&x=[1]\n`)).not.toContain(TOKEN);
     expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
+    expect(redactTokensInText("[1]")).toBe("[1]");
   });
 });

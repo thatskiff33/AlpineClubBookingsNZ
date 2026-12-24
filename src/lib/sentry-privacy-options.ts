@@ -1,11 +1,12 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
-import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
 type SentryStreamedSpan = Parameters<NonNullable<SentryInitOptions["beforeSendSpan"]>>[0];
+type SentryClient = NonNullable<ReturnType<typeof Sentry.getClient>>;
 
 const DENIED_KEY_PARTS = ["forwarded", "-ip", "remote-", "via", "-user"];
 /**
@@ -180,16 +181,28 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
 /**
  * `text` with every secret the log redactor knows blanked out. When the text
  * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
- * that part, so what it left alone before the bracket gets its own pass.
+ * that part, so what it left alone before the bracket gets its own pass. It
+ * also trims the text in that case. A `[REDACTED]` is not such a bracket: a
+ * breadcrumb comes through here twice.
  */
 export function redactTokensInText(text: string): string {
   const redacted = redactSensitiveText(text);
-  const bracket = text.search(/[[{]/);
-  if (bracket < 1) return redacted;
-  const before = text.slice(0, bracket);
-  return redacted.startsWith(before)
-    ? redactSensitiveText(before) + redacted.slice(bracket)
+  const bracket = text.search(/\[(?!REDACTED\])|\{/);
+  const before = text.slice(0, Math.max(bracket, 0)).trimStart();
+  return before && redacted.startsWith(before)
+    ? redactSensitiveText(before) + redacted.slice(before.length)
     : redacted;
+}
+
+/** `redactSensitiveJson`, with `redactTokensInText` on every string it kept. */
+export function redactTokensInJson(value: unknown): unknown {
+  const redactStrings = (node: unknown): unknown => {
+    if (typeof node === "string") return redactTokensInText(node);
+    if (Array.isArray(node)) return node.map(redactStrings);
+    if (node === null || typeof node !== "object") return node;
+    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, redactStrings(item)]));
+  };
+  return redactStrings(redactSensitiveJson(value));
 }
 
 /**
@@ -213,6 +226,34 @@ function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
     }
   }
   return scrubbed;
+}
+
+/**
+ * `beforeSendSpan` is not the last writer. As it flushes a trace, the SDK writes
+ * the root span's current name on the spans it captured earlier and in the
+ * envelope's header, and Next's error page renames the root to
+ * `METHOD <raw address>` as it ends. Each init calls this once, so both are
+ * redacted on the way out.
+ */
+export function redactSentSegmentNames(client: SentryClient | undefined): void {
+  client?.on("beforeEnvelope", ([header, items]) => {
+    const trace = "trace" in header ? (header.trace as { transaction?: unknown } | undefined) : undefined;
+    if (typeof trace?.transaction === "string") {
+      trace.transaction = redactTokensInText(trace.transaction);
+    }
+    for (const [itemHeader, payload] of items) {
+      if (itemHeader.type !== "span") continue;
+      for (const { attributes } of (payload as SentSpans).items) {
+        const segment = attributes?.["sentry.segment.name"];
+        if (typeof segment?.value === "string") segment.value = redactTokensInText(segment.value);
+      }
+    }
+  });
+}
+
+/** The part of a sent span container that `redactSentSegmentNames` reads. */
+interface SentSpans {
+  items: { attributes?: Record<string, { value: unknown }> }[];
 }
 
 /** A span name pattern, or attribute patterns that must all match (Sentry `ignoreSpans`). */
