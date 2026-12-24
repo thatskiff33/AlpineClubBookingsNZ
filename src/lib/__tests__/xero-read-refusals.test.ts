@@ -12,6 +12,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { loadAdminXeroContactGroups, type ContactGroupsFetch } from "@/lib/admin-xero-contact-groups";
+import { isModuleGatedNotFound } from "@/lib/api-error-message";
 import { getFeatureFlagBlockResponse } from "@/proxy";
 import {
   XERO_SEARCH_NETWORK_ERROR,
@@ -21,7 +22,6 @@ import {
   XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
   XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
   XeroModuleOffError,
-  isModuleOffReply,
   xeroReadRefusal,
 } from "@/hooks/xero-read-refusal";
 
@@ -163,7 +163,7 @@ describe("a refresh of the group list from Xero", () => {
 describe("the module gate's answer while Xero is switched off", () => {
   it("is recognised from the reply the gate itself sends", async () => {
     const gated = getFeatureFlagBlockResponse("/api/admin/xero/contact-groups", { xeroIntegration: false } as never)!;
-    expect(isModuleOffReply(gated.status, await gated.json())).toBe(true);
+    expect(isModuleGatedNotFound(gated.status, await gated.json())).toBe(true);
   });
 
   it("is its own error on the group list, and any other 404 is not", async () => {

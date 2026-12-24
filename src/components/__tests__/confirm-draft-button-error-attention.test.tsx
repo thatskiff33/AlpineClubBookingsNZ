@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDraftButton } from "@/components/confirm-draft-button";
 import { HOSTING_COVERAGE_RETRY_MESSAGE } from "@/lib/adult-member-hosting-queue-participants";
 import { expectRecoveryAlertToHoldFocus } from "@/lib/__tests__/helpers/focus";
+import { htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -38,7 +39,7 @@ describe("ConfirmDraftButton error attention", () => {
       }),
     });
 
-    render(<ConfirmDraftButton bookingId="booking-1" />);
+    render(<ConfirmDraftButton bookingId="booking-1" audience="member" />);
 
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("");
@@ -59,7 +60,7 @@ describe("ConfirmDraftButton error attention", () => {
       .mockRejectedValueOnce(new Error("network detail must stay private"))
       .mockResolvedValueOnce({ ok: true, json: async () => ({}) });
 
-    render(<ConfirmDraftButton bookingId="booking-1" />);
+    render(<ConfirmDraftButton bookingId="booking-1" audience="member" />);
 
     const confirm = screen.getByRole("button", { name: "Confirm Booking" });
     fireEvent.click(confirm);
@@ -75,22 +76,17 @@ describe("ConfirmDraftButton error attention", () => {
   });
 
   it("handles an unreadable error response without stranding the control", async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      json: async () => {
-        throw new Error("private parse detail");
-      },
-    });
+    fetchMock.mockResolvedValue(htmlErrorPage(502));
 
-    render(<ConfirmDraftButton bookingId="booking-1" />);
+    render(<ConfirmDraftButton bookingId="booking-1" audience="member" />);
 
     const confirm = screen.getByRole("button", { name: "Confirm Booking" });
     fireEvent.click(confirm);
 
-    await screen.findByText(/could not verify whether this draft was confirmed/i);
+    await screen.findByText(/could not confirm whether this draft was confirmed/i);
     await expectRecoveryAlertToHoldFocus(screen.getByRole("alert"));
     expect(scrollIntoView).toHaveBeenCalled();
     expect(confirm).toBeEnabled();
-    expect(screen.queryByText(/private parse detail/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bad Gateway/i)).not.toBeInTheDocument();
   });
 });

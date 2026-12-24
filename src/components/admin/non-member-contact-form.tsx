@@ -6,6 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import {
+  checkContacts,
+  ContactCheckRefusal,
+  NON_MEMBER_CONTACTS_FORBIDDEN,
+} from "@/components/admin/contact-check-refusal";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import {
   saveErrorMessage,
@@ -62,6 +67,7 @@ export function NonMemberContactForm({ onSelected }: Props) {
   const emailHint = useFieldHint();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [searching, setSearching] = useState(false);
+  const [checkRefusal, setCheckRefusal] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,6 +76,7 @@ export function NonMemberContactForm({ onSelected }: Props) {
   useEffect(() => {
     const emailNeedle = noEmail ? "" : email.trim();
     const nameNeedle = lastName.trim() || firstName.trim();
+    setCheckRefusal(null);
     if (emailNeedle.length < 2 && nameNeedle.length < 2) {
       setSuggestions([]);
       setSearching(false);
@@ -79,21 +86,18 @@ export function NonMemberContactForm({ onSelected }: Props) {
     setSearching(true);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     let cancelled = false;
-    debounceRef.current = setTimeout(() => {
+    debounceRef.current = setTimeout(async () => {
       const params = new URLSearchParams();
       if (emailNeedle.length >= 2) params.set("email", emailNeedle);
       if (nameNeedle.length >= 2) params.set("name", nameNeedle);
-      fetch(`${ENDPOINT}?${params.toString()}`)
-        .then((res) => (res.ok ? res.json() : { contacts: [] }))
-        .then((data) => {
-          if (!cancelled) setSuggestions(data.contacts ?? []);
-        })
-        .catch(() => {
-          if (!cancelled) setSuggestions([]);
-        })
-        .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
+      const check = await checkContacts<Suggestion>(
+        `${ENDPOINT}?${params.toString()}`,
+        NON_MEMBER_CONTACTS_FORBIDDEN,
+      );
+      if (cancelled) return;
+      setSuggestions(check.contacts);
+      setCheckRefusal(check.refusal);
+      setSearching(false);
     }, 300);
 
     return () => {
@@ -244,6 +248,8 @@ export function NonMemberContactForm({ onSelected }: Props) {
       {searching && (
         <p className="text-xs text-muted-foreground">Searching existing contacts…</p>
       )}
+
+      <ContactCheckRefusal refusal={checkRefusal} />
 
       {suggestions.length > 0 && (
         <div className="space-y-2">

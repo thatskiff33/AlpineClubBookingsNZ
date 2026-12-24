@@ -1,6 +1,5 @@
-import { ApiRefusalError, jsonObjectOrNull, wordedForbiddenRefusal } from "@/lib/api-error-message";
-import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import type { WriteReply, WriteWording } from "@/hooks/refused-write";
+import { readLoadedList } from "@/hooks/loaded-reply";
+import { writeForAudience, type RefusalAudience, type WriteWording } from "@/hooks/refused-write";
 import { MEMBER_ROOM_OPTIONS_FORBIDDEN, MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
 
 /**
@@ -20,7 +19,7 @@ import { MEMBER_ROOM_OPTIONS_FORBIDDEN, MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/
  * Any other 5xx is unconfirmed: the write is one transaction and a connection
  * lost at commit can still reach the generic 500.
  */
-export type RoomRequestAudience = "admin" | "member";
+export type RoomRequestAudience = RefusalAudience;
 
 /** The save and the clear in the editor's own words, for `sendWrite`. */
 export const ROOM_REQUEST_WRITE: WriteWording = {
@@ -30,15 +29,9 @@ export const ROOM_REQUEST_WRITE: WriteWording = {
   contended: true,
 };
 
-/** The sentence for a save that did not come back saved: a member's 403 has its own. */
-export function roomRequestRefusalMessage(
-  audience: RoomRequestAudience,
-  reply: Extract<WriteReply, { ok: false }>,
-): string {
-  return audience === "member" && reply.status === 403
-    ? (wordedForbiddenRefusal(reply.body)?.message ?? MEMBER_ROOM_REQUEST_NOT_YOURS)
-    : reply.message;
-}
+/** {@link ROOM_REQUEST_WRITE} for whoever is saving: a member's bare 403 has its own sentence. */
+export const roomRequestWrite = (audience: RoomRequestAudience): WriteWording =>
+  writeForAudience(audience, ROOM_REQUEST_WRITE, MEMBER_ROOM_REQUEST_NOT_YOURS);
 
 export const ROOM_OPTIONS_LOAD_FAILED = "The rooms to choose from could not be loaded. Reload the page to try again.";
 
@@ -48,22 +41,14 @@ export const ADMIN_ROOM_OPTIONS_FORBIDDEN =
 
 /**
  * The rooms from `GET /api/bookings/[id]/requested-room/options`, or the refusal
- * to show. An empty list is only ever the server's own answer: a refused or
- * unreadable reply must not look like a lodge with no rooms (#5347).
+ * to show ({@link readLoadedList}): a refused or unreadable reply must not look
+ * like a lodge with no rooms (#5347).
  */
 export async function readRoomOptions<TRoom>(response: Response, audience: RoomRequestAudience): Promise<TRoom[]> {
-  const body: unknown = await response.json().catch(() => null);
-  // The 401 is one bare word ("Unauthorised"), so the editor's own sentence says more.
-  if (response.status === 401) throw new ApiRefusalError(ROOM_OPTIONS_LOAD_FAILED);
-  if (!response.ok) {
-    throw loadRefusalFromBody(
-      response.status,
-      body,
-      ROOM_OPTIONS_LOAD_FAILED,
-      audience === "admin" ? ADMIN_ROOM_OPTIONS_FORBIDDEN : MEMBER_ROOM_OPTIONS_FORBIDDEN,
-    );
-  }
-  const rooms = jsonObjectOrNull(body)?.rooms;
-  if (!Array.isArray(rooms)) throw new ApiRefusalError(ROOM_OPTIONS_LOAD_FAILED);
-  return rooms as TRoom[];
+  return readLoadedList<TRoom>(
+    response,
+    "rooms",
+    ROOM_OPTIONS_LOAD_FAILED,
+    audience === "admin" ? ADMIN_ROOM_OPTIONS_FORBIDDEN : MEMBER_ROOM_OPTIONS_FORBIDDEN,
+  );
 }
