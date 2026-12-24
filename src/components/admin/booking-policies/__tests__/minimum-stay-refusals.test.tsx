@@ -14,28 +14,31 @@ vi.mock("@/components/lodge-select", () => ({
   useLodgeOptions: () => ({ lodges: [], loading: false }),
 }));
 
-import { refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { loadRefusalCases, refusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { MinimumNightStaySection } from "../minimum-night-stay-section";
 import {
-  MIN_STAY_DELETE_FAILED,
-  MIN_STAY_TOGGLE_FAILED,
-  minimumStayRowServerUnconfirmed,
-  minimumStayRowUnconfirmed,
-  type MinimumStayRowWrite,
-} from "../minimum-stay-row-refusals";
+  MIN_STAY_LOAD_FAILED,
+  MIN_STAY_VIEW_FORBIDDEN,
+  MINIMUM_STAY_WRITES,
+  type MinimumStayWrite,
+} from "../minimum-stay-refusals";
 
 /**
- * #5347 step 13: a minimum stay row's Delete and Activate/Deactivate read a
- * refused request the one shared way. A worded 403 keeps its sentence, a bare 403
- * shows the shared save reason, a 4xx shows the route's sentence, and a server
- * fault or dropped connection says the result could not be confirmed, because the
- * route's 500 can follow a committed change. Every 409 still reloads the list and
- * says so when the reload fails. The route sends no busy 503, so a 503 is just a
- * server fault here.
+ * #5347 step 13: the minimum stay list and its writes (the editor's create and
+ * update, a row's Delete and Activate/Deactivate) read a refused request the one
+ * shared way. A worded 403 keeps its sentence, a bare 403 shows the shared save
+ * reason (on the list's load, that viewing it needs Bookings view), a 4xx shows the
+ * route's sentence, and a server fault, a dropped connection or a 2xx that cannot
+ * be read says the result could not be confirmed, because the route's 500 can
+ * follow a committed change. Every 409 still reloads the list and says so when the
+ * reload fails, and a saved write whose reload fails says it was saved. The route
+ * sends no busy 503, so a 503 is just a server fault here.
  *
  * MUTATION PROOF. Put `apiErrorMessageFromResponse(res, "Failed to update")` and
  * `throw new Error(message)` back in the toggle and its bare 403 and 5xx cases
- * fail; do the same in Delete and its cases fail.
+ * fail; do the same in Delete and its cases fail. Read an unreadable 2xx as saved
+ * in `sendWrite` and that case fails for every write.
  */
 
 afterEach(() => {
@@ -67,8 +70,22 @@ function serve(write: () => Response, listAnswer: () => Response = () => reply(2
 }
 const lists = (fetchMock: ReturnType<typeof serve>) => fetchMock.mock.calls.filter(([, init]) => !init?.method).length;
 
-async function press(name: "Delete" | "Deactivate" | "Activate") {
+const TYPED_NAME = "Typed policy name";
+type Button = "Delete" | "Deactivate" | "Activate" | "Update Policy" | "Create Policy";
+
+/** Does the write the way an officer does: a row's button, or the editor's. */
+async function press(name: Button) {
   render(panel);
+  if (name === "Update Policy" || name === "Create Policy") {
+    const creating = name === "Create Policy";
+    fireEvent.click(await screen.findByRole("button", { name: creating ? "Add Policy" : "Edit" }));
+    fireEvent.change(screen.getByLabelText("Policy Name"), { target: { value: TYPED_NAME } });
+    if (creating) {
+      fireEvent.change(screen.getByLabelText("Start Date"), { target: { value: "2026-07-01" } });
+      fireEvent.change(screen.getByLabelText("End Date"), { target: { value: "2026-09-30" } });
+      fireEvent.change(screen.getByLabelText("Exception capacity handling"), { target: { value: "HOLD" } });
+    }
+  }
   fireEvent.click(await screen.findByRole("button", { name }));
 }
 const says = async (expected: string) => {
@@ -77,14 +94,19 @@ const says = async (expected: string) => {
 };
 
 const WRITES = [
-  ["Delete", "delete", MIN_STAY_DELETE_FAILED, POLICY],
-  ["Deactivate", "deactivate", MIN_STAY_TOGGLE_FAILED, POLICY],
-  ["Activate", "activate", MIN_STAY_TOGGLE_FAILED, { ...POLICY, active: false }],
+  ["Delete", "delete", POLICY],
+  ["Deactivate", "deactivate", POLICY],
+  ["Activate", "activate", { ...POLICY, active: false }],
+  ["Update Policy", "update", POLICY],
+  ["Create Policy", "create", POLICY],
 ] as const;
 
-describe.each(WRITES)("%s", (button, write: MinimumStayRowWrite, failed, row) => {
+describe.each(WRITES)("%s", (button, write: MinimumStayWrite, row) => {
   const listWith = () => reply(200, [row]);
-  const unconfirmed = minimumStayRowServerUnconfirmed(write);
+  const { failed, outcome, check } = MINIMUM_STAY_WRITES[write];
+  const unconfirmed = unconfirmedServerWriteMessage(outcome, check);
+  const unread = unverifiedWriteMessage(outcome, check);
+  const editor = write === "update" || write === "create";
 
   it.each(refusalCases(unconfirmed))("%s", async (_name, answer, expected) => {
     serve(answer, listWith);
@@ -139,8 +161,33 @@ describe.each(WRITES)("%s", (button, write: MinimumStayRowWrite, failed, row) =>
       return reply(200, [row]);
     }));
     await press(button);
-    await says(minimumStayRowUnconfirmed(write));
+    await says(unread);
     expect(screen.getByRole("alert").textContent).not.toContain(failed);
+  });
+
+  it("says a 2xx that cannot be read is unconfirmed, never saved, and leaves the screen as it was", async () => {
+    const page = () => new Response("<html>Sign in</html>", { status: 200, headers: { "Content-Type": "text/html" } });
+    const fetchMock = serve(page, listWith);
+    await press(button);
+    await says(unread);
+    expect(screen.queryByText(/^Minimum stay policy (created|updated|deleted)/)).not.toBeInTheDocument();
+    expect(lists(fetchMock)).toBe(1);
+    if (editor) expect(screen.getByLabelText("Policy Name")).toHaveValue(TYPED_NAME);
+  });
+
+  it("says it was saved when only the reload after it failed", async () => {
+    let written = false;
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method) {
+        written = true;
+        return reply(200, { success: true });
+      }
+      if (written) throw new TypeError("Failed to fetch");
+      return listWith();
+    }));
+    await press(button);
+    await says(`Saved: ${outcome}. The list could not be reloaded, so try again below to see it.`);
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("clears the busy state so the button can be pressed again after a refusal", async () => {
@@ -163,19 +210,43 @@ describe("a row write that succeeds", () => {
 });
 
 describe("the sentences an officer reads", () => {
-  it("name the write and say to reload and check the list", () => {
-    expect(minimumStayRowServerUnconfirmed("delete")).toBe(
-      "We could not confirm whether the minimum stay policy was deleted. Reload the page and check the list before trying again.",
-    );
-    expect(minimumStayRowUnconfirmed("activate")).toContain("whether the minimum stay policy was activated");
+  it("say to reload and check the list, where a deleted policy stays as Inactive", async () => {
+    const check = "Reload the page and check the list before trying again.";
+    expect(MINIMUM_STAY_WRITES.delete.check).toBe(`${check} A deleted policy stays listed, marked Inactive.`);
+    expect(MINIMUM_STAY_WRITES.activate.check).toBe(check);
+    // The word it points at is the badge on screen.
+    serve(() => reply(200, {}), () => reply(200, [{ ...POLICY, active: false }]));
+    render(panel);
+    expect(await screen.findByText("Inactive")).toBeInTheDocument();
+  });
+
+  it("tell the officer to note down what is in the editor before reloading", () => {
+    for (const write of ["create", "update"] as const) {
+      expect(MINIMUM_STAY_WRITES[write].check).toBe(
+        "What you entered is still in the form. Note it down if you need it, then reload the page and check the list before trying again.",
+      );
+    }
   });
 });
 
 describe("the list's own load", () => {
-  it("never shows the bare word 'Forbidden' for a refused load", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => reply(403, { error: "Forbidden" })));
+  it.each(loadRefusalCases(MIN_STAY_LOAD_FAILED, MIN_STAY_VIEW_FORBIDDEN))("%s", async (_name, answer, expected) => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
     render(panel);
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Failed to fetch minimum stay policies"));
-    expect(screen.getByRole("alert").textContent).not.toMatch(/Forbidden/);
+    await says(expected);
+  });
+
+  it.each([
+    ["a load that never gets an answer", async () => { throw new TypeError("Failed to fetch"); }],
+    ["a reply that is not a list", async () => new Response("<html>Sign in</html>", { status: 200 })],
+    ["a list with an incomplete policy", async () => reply(200, [{ id: "m1" }])],
+  ])("shows the screen's own message for %s", async (_name, answer) => {
+    vi.stubGlobal("fetch", vi.fn(answer));
+    render(panel);
+    await says(MIN_STAY_LOAD_FAILED);
+  });
+
+  it("names the permission the list needs", () => {
+    expect(MIN_STAY_VIEW_FORBIDDEN).toContain("Bookings view access is required");
   });
 });
