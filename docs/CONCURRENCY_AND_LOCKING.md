@@ -6723,9 +6723,11 @@ the pre-#4217 code). Now:
   `processingStartedAt`, after its provider read and ledger write; a lost
   preflight write sends nothing. Any plan written in between (a re-plan, a
   refusal's move, another mark) fails it; a refusal's move stays fenced on
-  the holder's attempt. Unlike the failed-later re-plan (#4104), a mark never
-  takes the `Payment` row, so that lock does not order it against "Paid
-  another way"'s owed read. The close's claim carries the plan it read that
+  the holder's attempt. The preflight's mark holds the `Payment` row (#5535),
+  like the failed-later re-plan (#4104) and the mark "Nothing left owed" writes
+  with its close. The runner's and `charge.refunded`'s never take it, so that
+  lock does not order those two against "Paid another way"'s owed read. The
+  close's claim carries the plan it read that
   figure from (`onPlanWhere`): a mark landing between the read and the claim
   fails the claim with its "changed while you were closing it" 409. A
   `charge.refunded` mark that loses to the claim reads the row again and marks
@@ -8950,7 +8952,10 @@ PENDING with its attempts reset, so of any two settlements of one row the
 second matches nothing and writes nothing; a write under the Payment row alone
 that lands between an action's read and its claim fails the claim too. The
 audit row is written in the same transaction; no journal posting or provider
-call of these two runs under the keys. #4851: `closeGroupCardRefundPaidAnotherWay`
+call of these two runs under the keys. #5535 (`INV-PAY-147`): "Nothing left
+owed" writes `madeRefundId` in that same claim, on each slice that one recorded
+refund of its cents fills, so the resend preflight, which reads the payment's
+rows under the same Payment row, sees that this debt used that refund. #4851: `closeGroupCardRefundPaidAnotherWay`
 and `tryOrganiserChildCardRefundAgain` take this same helper and this same
 claim (`accept` `either-group` and `organiser-child`). The order is unchanged
 and no advisory key is added. Stripe is read before the transaction. Registered
@@ -9298,11 +9303,16 @@ census lists that second refund when the booking is in the journal, and nothing
 lists it when the booking is not.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
-charge's provider read and ledger write have finished, the preflight marks the
-slices whose `refundSliceKey` it found in one compare-and-set of
-`allocationPlan`, guarded on the stored plan as read (a later charge's on the
-plan just written), `PROCESSING` and the runner's `processingStartedAt`. It
-takes no lock; a lost write sends nothing and overwrites no mark. Across mixed
+charge's provider read and ledger write have finished, the preflight opens one
+short transaction, takes the Payment row (`lockPaymentForRefundedTotal`, #5535),
+reads the payment's refunds and card refund rows, and marks the slices whose
+`refundSliceKey` it found in one compare-and-set of `allocationPlan`, guarded on
+the stored plan as read (a later charge's on the plan just written),
+`PROCESSING` and the runner's `processingStartedAt`. The order is the Payment
+row, then the recovery row, as in the failed-later writer below; no advisory key
+is taken and no provider call runs inside. A lost write sends nothing and
+overwrites no mark. When every refund the app made on the charge is on this plan
+already, it neither reads nor locks. Across mixed
 workers, a key an old worker sent without evidence is refused by Stripe for 24
 hours when sent with it (`idempotency_error`). `refundPaymentTransactions` then
 sends that key once more with the old body, which Stripe answers with the
@@ -9310,29 +9320,37 @@ original refund; a second refusal moves no money. Limit: past the key's 24-hour
 expiry, a legacy refund that was never recorded carries no evidence to adopt,
 and its slice can be refunded again.
 
-A refund made under an EARLIER key of the slice (#5535, `findEarlierKeyRefunds`)
-joins that same compare-and-set. It is found by two plain reads after the
-provider read and the ledger write, the charge's `PaymentRefund` rows and the
-payment's card refund rows, outside every transaction: no lock, key, order,
-writer or Stripe call is added. "Marked on no other row" is therefore read
-unlocked, and that is enough. A slice key names one row's prefix, one charge and
-one amount: one slice, so one debt. Two rows reach one earlier key only when both
-were raised for that slice, and a refund under its key pays it however many rows
-that was. In turn, the second row finds the refund marked and holds; racing, both
-may mark it, and the member still gets what the slice owed. That rests on the
-debt's earlier rows being the right ones. The recorded maker can be a guess
-(`madeByRow`, two rows with the same metadata), so a refund is taken only when each
-refund whose failure moved the debt proves its row, by that row's mark, by its own
-slice key, or by not being the app's at all (`INV-PAY-176`); otherwise a match
-holds the row. With no match there is nothing to adopt, and the slice is sent. A
-mark another writer lands on THIS row between the read and the write fails the
-compare-and-set, and nothing is sent. Limit: a refund Stripe makes after the
-listing was read is not seen by it.
+That transaction also decides whether the row is HELD (#5535,
+`card-refund-earlier-key-refund.ts`). A refund the app made under an EARLIER key
+of the debt, before the debt moved to its present key (`earlierKeyRefundsToHold`),
+is never taken to pay the slice. It counted as money sent back from the moment it
+was recorded, and many writers size or close money on that total: a cancellation,
+a price change, a refund request, a credit, a bank hand-back, another row's
+close. None of them records which refund it counted, so no check could prove the
+refund unspent, and one that listed today's writers would silently miss the next.
+Every such refund holds the row for an officer. A refund under the row's PRESENT
+key holds it too when another row has already used it (`refundSpentOnAnotherRow`):
+one marked with it, or one closed on it by a release that wrote no mark.
+
+The Payment row is what makes that second check safe. "Nothing left owed" marks
+the refund it closes on, and holds the same row from before its read until its
+commit, so whichever of the two commits second reads the first: the preflight
+finds the mark and holds, or the close finds the refund already used and answers
+409. Both orders are forced on real PostgreSQL in
+`card-refund-earlier-key.realdb.test.ts`, with two rows of one debt re-sent
+together (both hold) and a refund that fails between the ledger write and the
+mark (no mark, nothing sent). A door or the runner that marks or closes a row
+without this lock does so with refunds Stripe made under that row's own key, so
+it uses no other row's. Limit: a refund Stripe makes after the listing was read
+is not seen.
 
 Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
 #5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the
 dashboard answer and its Undo, and the sender's reservation keep their locks and
-their order.
+their order. So do "Nothing left owed" (`closeCardRefundNothingLeftOwed`), which
+now also writes the mark inside its claim, "Paid another way" and the developer
+repair (`repairDeadCardRefund`): each closes a row under the Payment row the
+preflight's mark takes.
 
 Counterparts reconciled for #4510: open #4472 and the ten latest merged
 refund PRs #4495, #4490, #4437, #4424, #4419, #4327, #4341, #4307, #4228 and

@@ -117,16 +117,29 @@ straight away when any of these is true:
   since refunded part of the same charge. The app would otherwise send only
   the rest, and if that other refund later failed, the member could be paid
   twice;
-- the app's own earlier refund for this debt is on the charge, made while its
-  reply was lost, and the app cannot tell for certain that it paid this debt
-  (#5535). When it can tell, it counts that refund as the payment and sends
-  nothing. If the refund named has already paid the member, do not use **Paid
-  another way**: close the row with **Nothing left owed** where it is offered,
-  and otherwise leave it there.
+- a refund the app made itself is on the charge, one whose reply from Stripe
+  was lost, and it may already have paid this debt (#5535). The app never takes
+  it as the payment, even when it looks certain: a cancellation, a booking
+  change or another refund here may already have counted that money.
 
 The officers' email and the [audit log](audit-log.md) (under **Payment**) say
-which, and name the Stripe refund. Check the booking and the Stripe refunds,
-then settle anything still owed with **Paid another way**. One exception: if
+which, and name the Stripe refunds. For a refund stopped since the release that
+added this, the row here and the **Paid another way** window name them too.
+Check the booking and those refunds, then settle anything still owed
+with **Paid another way**.
+
+**When the refund is one the app made itself, first work out what the member
+has had back in all** (#5535). Add up the refunds on the payment that went
+through in Stripe, and compare that with everything the club owed back on the
+booking:
+
+- **They have been paid short:** pay them the rest and use **Paid another way**.
+- **They have been paid in full:** never use **Paid another way**. Close the row
+  with **Nothing left owed** where it is offered. Where it is not, leave the row
+  there. It stays in **Refunds owed** and on this list, although nothing is owed,
+  until a later release can tell that the two are one debt (ALP-1091).
+
+One exception: if
 the refund the email names has since failed - it then shows here as a refund
 Stripe failed later, a row of its own - **Paid another way** is not offered on
 this row until that refund has gone back to the card. The row says why (#4492).
@@ -479,6 +492,7 @@ buttons here. This is every such state (#5268):
 | **Paid another way** answers "This superseded payment's refund no longer matches what its charge still holds"; the row's note under **Try the card again** says "Paid another way cannot close it either, so" and names procedure A | Other refunds have already come out of the replaced card payment's charge, so it holds less than the refund asks for. Before #4879 an edit's review by card refund, or closing a different refund as paid another way, could do it | Yes. Refunds from before #4879 remain. A refund made in the Stripe dashboard on that charge before the refund was raised does the same, and so does one of a different amount on a refund that keeps a stored plan. On a refund with no stored plan, a dashboard refund made after it was raised counts as part of it and leaves no gap | A developer runs **procedure A**, which lowers the refund to what the charge holds. Where part of the gap paid another refund on the booking, it stops until the developer confirms that part is refunded from the booking. You then pay the rest and close it with **Paid another way** |
 | **Paid another way** answers "This superseded payment's refund cannot be closed here: its payment as a whole reads as holding less than both this refund and its charge"; the row's note says "Paid another way cannot close it either, because its payment as a whole reads as holding less than both this refund and its charge" | The payment's figures read less than both the refund and its charge, so lowering the refund to the charge would not settle it. The tests reach it only by setting the figures directly, two ways: an open hand-back on the booking counted first, and a payment's refunded total read above its charges' refunds | Not known: no test produces it through the app's own screens, and whether one can is part of #5656 | **Procedure C** reports it and writes nothing. No procedure settles it until #5656 ships: the report goes to the club's owner. Do not pay anything on it until that is decided |
 | The refund is not on this list; its row under **Exhausted recovery operations** says "Nothing is left owed on it, so no button closes it" | The payment has nothing more to give back because refunds of other amounts returned the money, so no one Stripe refund covers this one. A refund held after a **Paid another way** close that paid back everything is the same state: its note ends "If nothing is left owed, there is nothing to close there" | Yes | A developer runs **procedure B**, which closes it once Stripe, the app and Xero agree |
+| The row on this list says "The app sent nothing. Check this Stripe refund before paying the member", its email says "The app made a refund that may already have paid this debt", and the member turns out to have been paid in full | The app's own refund went through while its reply was lost, another refund answered the debt, and that one failed later. The debt was raised again as a refund of its own, so it still reads as owed (#5535) | Yes, until ALP-1091 ships | Nobody's repair: **procedure B** refuses it, because it still reads as owed. Do not use **Paid another way**. Use **Nothing left owed** where it is offered; otherwise leave it |
 | **Nothing left owed** answers "No Stripe refund on this payment is matched to this card refund" | The same state as the row above, met from a list that was open while the refunds changed | Yes | Refresh the list. If the refund has left it, **procedure B** |
 | "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |

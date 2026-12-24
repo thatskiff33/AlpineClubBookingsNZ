@@ -423,9 +423,9 @@ import "./card-refund-dashboard-answer.realdb.test";
 // that answer: automatic, an officer's, Undo and a later Stripe failure, each
 // read back through the refund census.
 import "./card-refund-dashboard-answer-journal.realdb.test";
-// #5535 reuses it to prove a re-send takes the app's own refund made under an
-// earlier key of the debt, its reply lost, instead of refunding the member
-// again, and holds the row when that refund is unclear. Skipped unless
+// #5535 reuses it to prove a re-send is held on the app's own refund made under
+// an earlier key of the debt, its reply lost, instead of refunding the member
+// again or taking money another debt already used. Skipped unless
 // RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own `race-1085-` fixtures.
 import "./card-refund-earlier-key.realdb.test";
 // #4147 reuses it to prove the booking-ledger census reads a capacity race's

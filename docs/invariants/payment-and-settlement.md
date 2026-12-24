@@ -1951,19 +1951,20 @@ and **`INV-PAY-147`** (slice evidence).
   An unkeyed send adds no slice evidence.
 - Before recovery sends again, its preflight marks an unmarked stored-plan
   slice `madeRefundId` only when a listed refund's slice key equals that
-  slice's key under this row's own sending prefix, or an earlier key
-  (below). Status must count under `isRecordedRefundStatus`;
-  the ledger's stored refusal overrides a stale counted listing. Amount,
-  charge, time and edit metadata are never matching evidence.
-- **Earlier keys** (#5535, `findEarlierKeyRefunds`): any generation of the
-  slice's key under any row that sent the debt. A failed refund's mark, slice
-  key or being made outside the app (`INV-PAY-176`) proves its row;
-  `madeByOperationId` alone does not. Exactly one match, proved, equal cents,
-  ledger-counted and marked nowhere else, marks the slice; any other holds.
-- The mark is one `onPlanWhere` compare-and-set on the stored plan as read
-  (later charges: the plan just written), `PROCESSING` and the runner's
-  `processingStartedAt`. A lost write sends nothing and overwrites no mark.
-  Runners send only unmarked slices; a wholly marked row completes.
+  slice's key under this row's own prefix. Status must count
+  (`isRecordedRefundStatus`); the ledger's stored refusal overrides a stale
+  listing. Amount, charge, time and edit metadata are never matching evidence.
+- **Held, never taken** (#5535), as another debt may have used it: a match
+  another row used (`refundSpentOnAnotherRow`); and
+  (`earlierKeyRefundsToHold`) any generation of the slice's key under this row
+  or one its debt came from, its own keyless refund, or, the move
+  unproved, an equal one no row explains.
+- "Nothing left owed" (`INV-PAY-149`) marks a slice one refund of its cents
+  fills, bar one re-sending a failure (#4312).
+- One Payment-row-locked transaction reads the rows and writes the mark:
+  an `onPlanWhere` compare-and-set on the stored plan as read, `PROCESSING` and
+  the runner's `processingStartedAt`. A lost write sends nothing. Only unmarked
+  slices are sent; a wholly marked row completes.
 - No advisory lock (`INV-LOCK-001` through `INV-LOCK-003`); provider reads
   stay outside transactions.
 - A keyed send Stripe refuses with `idempotency_error` is resent once under

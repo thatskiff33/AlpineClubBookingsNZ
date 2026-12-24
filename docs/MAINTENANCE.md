@@ -3292,7 +3292,9 @@ holds a counted dashboard refund on its charge made since the debt arose
 (`INV-PAY-145`). A superseded payment's refund with no stored plan also stops
 when another door's refund on its charge since the row was raised would size
 what it sends (#4858): were that refund to fail later, the member could be paid
-twice. The officer alert and the payment audit entry say which, and why the
+twice. The third reason is a refund the app made itself, its reply lost, that may
+already have paid this debt or been counted toward another one (#5535,
+`INV-PAY-147`). The officer alert and the payment audit entry say which, and why the
 member may be paid twice. The row is exhausted in the existing recovery queue,
 with no new refund sent; it is not automatically closed or matched to that
 refund. Its owed figure keeps the existing attribution rule.
@@ -3301,7 +3303,12 @@ Check the booking, the recorded refunds and Stripe before moving more money.
 If money remains owed, settle it with **Paid another way** in
 [Stuck States](guides/stuck-states.md), rather than another Stripe dashboard
 refund. If nothing remains owed, a developer closes the held row with
-[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched). A
+[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched).
+That does not work for a row held under #5535 whose member has been paid in
+full: the row was raised again on its own, so it still reads as owing, and
+procedure B refuses a row that owes anything. Close it with **Nothing left owed**
+where Stuck States offers it. Otherwise leave it there, never **Paid another
+way**: it stays in Refunds owed until ALP-1091 ships. A
 row held under #4858 whose named refund has since failed stays on that list
 without **Paid another way** until the failed refund has gone back to the card.
 The row says why (#4492).

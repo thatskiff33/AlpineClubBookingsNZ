@@ -6430,9 +6430,10 @@ on the plan and the runner's `PROCESSING` claim (`INV-PAY-147`); a lost guard
 sends nothing. Both runners send only the returned plan's unmarked slices,
 including after Stripe forgets the key; a wholly marked row completes. When a
 debt moved to a new key because the refund that answered it failed later, a
-refund the app made under an earlier key of the same slice, its reply lost,
-marks the slice the same way (#5535); two of them, or one that is not clearly
-this debt's, stop the whole row for an officer. A counted outside-app refund
+refund the app made under an earlier key, its reply lost, never marks the slice:
+it may have been counted toward another debt since, so it stops the whole row for
+an officer (#5535). So does one under the present key that another row has
+already used. A counted outside-app refund
 without a matching slice key since the debt's creation second stops the whole
 row for an officer; there is no amount matching, no adoption of such a refund
 and no debt close. An incomplete
