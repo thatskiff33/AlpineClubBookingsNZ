@@ -44,7 +44,7 @@ describe("club opt-in for Sentry Replay", () => {
     view.rerender(<SentryReplayPolicy enabled={false} />);
     expect(replay?.stop).toHaveBeenCalledWith({ flush: true });
   });
-  it.each(["/login/magic?token=t", "/verify-email?token=t", "/confirm-email-change?token=t", "/booking-requests/verify/t", "/verify-email?token=t&x=[1]", "/booking-requests/verify/t#{}"])(
+  it.each(["/login/magic?token=t", "/verify-email?token=t", "/confirm-email-change?token=t", "/booking-requests/verify/t", "/verify-email?token=t&x=[1]", "/booking-requests/verify/t#{}", "/login?callbackUrl=%2Fprofile%3FreturnTo%3D%252Fnominations%252Ft"])(
     "never records while the address holds a token: %s", async (address) => {
       window.history.replaceState(null, "", address);
       const view = render(<SentryReplayPolicy enabled />);

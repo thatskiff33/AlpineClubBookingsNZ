@@ -457,7 +457,7 @@ This file holds only the rules.
   committed, a later failure is logged and the answer is still success.
 - **The token waits in the page's address, so records of it are redacted:**
   Caddy's log filter, and Sentry's events, spans and Replay recordings, which
-  are redacted before they are stored. Replay does not run there either, and each
+  are redacted before they are sent. Replay does not run there either, and each
   page renders `NoReferrerMeta`.
 - `src/app/__tests__/email-link-click-to-spend.test.tsx` holds the pages and
   `src/lib/__tests__/email-link-token-spend.test.ts` the endpoints. A new

@@ -1397,7 +1397,11 @@ callback paths, and any other observability surface that flows through
 Caddy's log filter (`deploy/caddy/log-redaction.caddy`) cannot import that list,
 so it repeats it. `src/lib/__tests__/token-path-redaction.test.ts` reads every
 `[token]` page and API route from `src/app` and fails when either one misses a
-route, plain or URL-encoded.
+route, plain or URL-encoded, once or twice. It also fails on a dynamic segment
+name it has not been told is a secret or not, so a token under another name is
+noticed. A group booking's join code (`/join/<code>`) is deliberately not
+redacted: it is short, reusable and made to be shared, and its public lookup
+returns only summary fields.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.

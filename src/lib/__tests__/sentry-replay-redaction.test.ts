@@ -122,7 +122,10 @@ describe("a Sentry Replay payload holds no token address (INV-AUTH-017)", () => 
     startRedactedReplay();
     const link = document.createElement("a");
     link.href = `/login?callbackUrl=${encodeURIComponent(TOKEN_PAGE)}`;
-    document.body.append(link);
+    // What the menu's link on a token page becomes after signing in again.
+    const nested = document.createElement("a");
+    nested.href = `/login?callbackUrl=${encodeURIComponent(`/profile?returnTo=${encodeURIComponent(TOKEN_PAGE)}`)}`;
+    document.body.append(link, nested);
     document.querySelector("#first")?.setAttribute("href", `/verify-email?token=${TOKEN}`);
     // The recorder's MutationObserver reports on a microtask.
     await Promise.resolve();
@@ -131,6 +134,7 @@ describe("a Sentry Replay payload holds no token address (INV-AUTH-017)", () => 
     for (const kept of [
       "/pay/[REDACTED]",
       "/login?callbackUrl=%2Ffamily-invite%2F[REDACTED]",
+      "/login?callbackUrl=%2Fprofile%3FreturnTo%3D%252Ffamily-invite%252F[REDACTED]",
       "/verify-email?token=[REDACTED]",
       // An ordinary link is recorded as it is, digits and all.
       "/bookings/20260701",

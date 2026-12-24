@@ -3,27 +3,81 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { TOKEN_PATH_PREFIXES } from "@/lib/token-bearing-url";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
  * Whoever holds the address of a `[token]` page or API route can act on it, so
  * no log may record that address in full. This reads the routes from disk: a
- * new one fails here until `TOKEN_PATH_PREFIXES` and Caddy's filter know it.
+ * new one fails here until `TOKEN_PATH_PREFIXES` and Caddy's filter know it, and
+ * a new name for a dynamic segment fails until `SEGMENT_NAMES` judges it.
  */
 const ROOT = path.resolve(__dirname, "../../..");
 const APP = path.join(ROOT, "src/app");
 const TOKEN = "a1B2-c3_D4".repeat(4);
 
+/**
+ * Every name a dynamic segment has under `src/app`. "secret" means that holding
+ * the value is enough to act, so its routes must be redacted. Anything a session
+ * or a signature still has to back up is "not secret".
+ */
+const SEGMENT_NAMES: Record<string, "secret" | "not secret"> = {
+  token: "secret",
+  // Deliberately not redacted: a group booking's join code is short, reusable and
+  // made to be shared, and its public lookup returns only summary fields.
+  code: "not secret",
+  // Record ids.
+  id: "not secret",
+  correctionId: "not secret",
+  creditNoteId: "not secret",
+  dependentId: "not secret",
+  guestId: "not secret",
+  localId: "not secret",
+  memberId: "not secret",
+  participantId: "not secret",
+  requestId: "not secret",
+  // A message board image: random, but served only to a signed-in member.
+  publicId: "not secret",
+  // Dates, kinds and positions.
+  date: "not secret",
+  localModel: "not secret",
+  service: "not secret",
+  slot: "not secret",
+  // Catch-alls: Auth.js, uploaded public images, website pages, unknown API paths.
+  nextauth: "not secret",
+  path: "not secret",
+  slug: "not secret",
+  unmatched: "not secret",
+};
+
+/** `token` for `[token]`, `slug` for `[...slug]` and `[[...slug]]`; otherwise undefined. */
+const segmentName = (directory: string) => /\[(?:\.\.\.)?([^\[\]]+)\]/.exec(directory)?.[1];
+const isSecret = (directory: string) => SEGMENT_NAMES[segmentName(directory) ?? ""] === "secret";
+
+/** Every directory for a dynamic segment, as its path below `src/app`. */
+const dynamicRoutes = readdirSync(APP, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && segmentName(entry.name))
+  .map((entry) => path.relative(APP, path.join(entry.parentPath, entry.name)).split(path.sep));
+
 /** `src/app/(public)/pay/[token]` is served at `/pay/<token>`. */
-const tokenRoutes = readdirSync(APP, { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && /^\[+[^\]]*token\]+$/i.test(entry.name))
-  .map((entry) => path.relative(APP, path.join(entry.parentPath, entry.name)).split(path.sep))
+const tokenRoutes = dynamicRoutes
+  .filter((segments) => isSecret(segments.at(-1)!))
   .map((segments) => ({
     directory: segments.join("/"),
     address: `/${segments
       .filter((segment) => !/^\(.*\)$/.test(segment))
-      .map((segment) => (segment.startsWith("[") ? TOKEN : segment))
+      .map((segment) => (isSecret(segment) ? TOKEN : segmentName(segment) ? "1" : segment))
       .join("/")}`,
   }));
+
+/**
+ * The address inside a login redirect, and inside a page that a login redirect
+ * returns to. The second encodes it twice.
+ */
+const redirectsTo = (address: string) => {
+  const once = encodeURIComponent(address);
+  const twice = encodeURIComponent(`/profile?returnTo=${once}`);
+  return [`/login?callbackUrl=${once}`, `/login?callbackUrl=${twice}`];
+};
 
 /** The three regexp rules, as `[field, expression]`. */
 const caddyRules = [
@@ -32,7 +86,14 @@ const caddyRules = [
   ),
 ].map(([, field, expression]) => [field, expression] as const);
 
-describe("no log records the address of a [token] route in full", () => {
+// The one walk of `src/app` runs above, while Vitest collects this file, where no
+// timeout applies. The budget is for the cases that go through what it found.
+describe("no log records the address of a [token] route in full", { timeout: CENSUS_TIMEOUT_MS }, () => {
+  it("knows whether each dynamic segment name under src/app is a secret", () => {
+    const names = new Set(dynamicRoutes.map((segments) => segmentName(segments.at(-1)!)));
+    expect([...names].sort()).toEqual(Object.keys(SEGMENT_NAMES).sort());
+  });
+
   it("finds pages and API routes, and drops route groups from the address", () => {
     const addresses = tokenRoutes.map((route) => route.address);
     expect(addresses).toContain(`/family-invite/${TOKEN}`);
@@ -43,10 +104,11 @@ describe("no log records the address of a [token] route in full", () => {
     expect(redactSensitiveText(`GET ${address} 200`)).toBe(
       `GET ${address.replace(TOKEN, "[REDACTED]")} 200`,
     );
-    const encoded = encodeURIComponent(address);
-    expect(redactSensitiveText(`GET /login?callbackUrl=${encoded} 302`)).toBe(
-      `GET /login?callbackUrl=${encoded.replace(TOKEN, "[REDACTED]")} 302`,
-    );
+    for (const redirect of redirectsTo(address)) {
+      expect(redactSensitiveText(`GET ${redirect} 302`)).toBe(
+        `GET ${redirect.replace(TOKEN, "[REDACTED]")} 302`,
+      );
+    }
   });
 
   it("Caddy has the three rules", () => {
@@ -59,7 +121,8 @@ describe("no log records the address of a [token] route in full", () => {
 
   it.each(caddyRules)("Caddy's %s rule names the same prefixes, in both spellings", (_field, expression) => {
     const literal = /\(\/\(\?:([^)]*)\)\/\)/.exec(expression)?.[1];
-    const encoded = /\(\(\?i\)%2F\(\?:([^)]*)\)%2F\)/.exec(expression)?.[1];
+    // `%(?:25)*2F` is a slash encoded any number of times.
+    const encoded = /\(\(\?i\)%2F\(\?:([^)]*)\)%2F\)/.exec(expression.replaceAll("%(?:25)*2F", "%2F"))?.[1];
     expect(literal?.split("|")).toEqual([...TOKEN_PATH_PREFIXES]);
     expect(encoded?.split("|").map(decodeURIComponent)).toEqual([...TOKEN_PATH_PREFIXES]);
   });
@@ -68,9 +131,9 @@ describe("no log records the address of a [token] route in full", () => {
     // Go's inline `(?i)` is not JavaScript; the samples need no case folding.
     const pattern = new RegExp(expression.replaceAll("(?i)", ""), "g");
     for (const { address } of tokenRoutes) {
-      const encoded = `/login?callbackUrl=${encodeURIComponent(address)}`;
-      expect(address.replace(pattern, "$1$2$3REDACTED")).toBe(address.replace(TOKEN, "REDACTED"));
-      expect(encoded.replace(pattern, "$1$2$3REDACTED")).toBe(encoded.replace(TOKEN, "REDACTED"));
+      for (const logged of [address, ...redirectsTo(address)]) {
+        expect(logged.replace(pattern, "$1$2$3REDACTED")).toBe(logged.replace(TOKEN, "REDACTED"));
+      }
     }
   });
 });

@@ -3,6 +3,9 @@
  * webserver, proxy, callbackUrl and observability logs, both as they are and
  * URL-encoded inside a login redirect, so every log goes through
  * `redactTokenPaths` (`src/lib/redact-sensitive-json.ts` calls it).
+ * An address inside an address inside another is encoded twice: the menu links
+ * to `/profile?returnTo=%2Fnominations%2F<token>`, and signing in again from
+ * there gives `/login?callbackUrl=%2Fprofile%3FreturnTo%3D%252Fnominations%252F<token>`.
  */
 
 /**
@@ -29,13 +32,15 @@ export const TOKEN_PATH_PREFIXES = [
 ] as const;
 
 const PREFIXES = TOKEN_PATH_PREFIXES.join("|");
+/** A slash encoded any number of times: `%2F`, `%252F`, `%25252F`. */
+const ENCODED_SLASH = "%(?:25)*2F";
 const TOKEN_PATH_PATTERN = new RegExp(`(/(?:${PREFIXES})/)[A-Za-z0-9_-]+`, "g");
 const ENCODED_TOKEN_PATH_PATTERN = new RegExp(
-  `(%2F(?:${PREFIXES.replaceAll("/", "%2F")})%2F)[A-Za-z0-9_-]+`,
+  `(${ENCODED_SLASH}(?:${PREFIXES.replaceAll("/", ENCODED_SLASH)})${ENCODED_SLASH})[A-Za-z0-9_-]+`,
   "gi"
 );
 
-/** `text` with the token in every such path, plain or URL-encoded, replaced. */
+/** `text` with the token in every such path, plain or URL-encoded at any depth, replaced. */
 export function redactTokenPaths(text: string, replacement: string): string {
   return text
     .replace(TOKEN_PATH_PATTERN, `$1${replacement}`)
