@@ -279,7 +279,7 @@ describe("card refund preflight", () => {
       ["a dashboard refund answered it", { metadata: {} }, true],
       ["an earlier refund of its own", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: original } }, true],
       ["another row's refund", { metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: `another_row_${args.plan[0]!.paymentTransactionId}_4000` } }, false],
-      ["an app refund with no slice key", { metadata: { bookingId: "booking-test" } }, false],
+      ["an app refund with no slice key", { metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } }, false],
       ["a refund Stripe does not list", null, false],
     ])("re-planned after the failure of %s: takes the refund only when that proves whose debt it is", async (_what, failed, proved) => {
       const replanned = [{ ...regenerated, failedRefundIds: ["re_failed"] }];

@@ -1956,10 +1956,10 @@ and **`INV-PAY-147`** (slice evidence).
   the ledger's stored refusal overrides a stale counted listing. Amount,
   charge, time and edit metadata are never matching evidence.
 - **Earlier keys** (#5535, `findEarlierKeyRefunds`): any generation of the
-  slice's key under any row that sent the debt. A failed refund's mark
-  or slice key proves its row; the recorded `madeByOperationId` alone does not.
-  Exactly one such refund, equal cents, ledger-counted and marked nowhere
-  else, marks the slice. Any other match, or an unproved chain, holds the row.
+  slice's key under any row that sent the debt. A failed refund's mark, slice
+  key or being made outside the app (`INV-PAY-176`) proves its row;
+  `madeByOperationId` alone does not. Exactly one match, proved, equal cents,
+  ledger-counted and marked nowhere else, marks the slice; any other holds.
 - The mark is one `onPlanWhere` compare-and-set on the stored plan as read
   (later charges: the plan just written), `PROCESSING` and the runner's
   `processingStartedAt`. A lost write sends nothing and overwrites no mark.

@@ -9,6 +9,7 @@
  */
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
+import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { CARD_REFUND_OPERATION_WHERE, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
@@ -49,7 +50,7 @@ function rowsThatSentSlice(
     });
   const madeOutsideApp = (refundId: string) => {
     const refund = listed.get(refundId);
-    return refund !== undefined && !refund.metadata?.bookingId;
+    return refund !== undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
   };
   const senders = new Set<CardRefundRow>();
   const replannedFor: string[] = [];

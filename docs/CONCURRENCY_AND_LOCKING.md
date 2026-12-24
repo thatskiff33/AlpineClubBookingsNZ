@@ -9323,8 +9323,8 @@ may mark it, and the member still gets what the slice owed. That rests on the
 debt's earlier rows being the right ones. The recorded maker can be a guess
 (`madeByRow`, two rows with the same metadata), so a refund is taken only when each
 refund whose failure moved the debt proves its row, by that row's mark, by its own
-slice key, or by not being the app's at all (`INV-PAY-176`); otherwise the row is
-held. A mark another writer lands on THIS row between the read and the write fails
+slice key, or by not being the app's at all (`INV-PAY-176`); otherwise a match
+holds the row. With no match there is nothing to adopt, and the slice is sent. A mark another writer lands on THIS row between the read and the write fails
 the compare-and-set, and nothing is sent. Limit: a refund Stripe makes after the
 listing was read is not seen by it.
 
