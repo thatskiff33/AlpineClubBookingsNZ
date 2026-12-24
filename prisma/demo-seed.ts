@@ -68,6 +68,7 @@ import {
   CHANGE_REQUEST_FINISHED_BOOKING_ID,
   CHANGE_REQUEST_FINISHED_WINDOW,
   CHANGE_REQUEST_FREE_TEXT_ID,
+  EXCEPTION_REQUESTERS,
   PAID_PROMO_BOOKING_ID,
   UNRECONCILED_BOOKING_ID,
   UNRECONCILED_BOOKING_WINDOW,
@@ -1045,6 +1046,17 @@ async function main() {
     "1988-06-06",
     "5552002",
   );
+
+  // ALP-1097 — the booking-rule exception spec's members, one per attempt.
+  for (const [index, requester] of EXCEPTION_REQUESTERS.entries()) {
+    await seedConfirmedPaidMember(
+      emailLocalPart(requester.email),
+      requester.firstName,
+      requester.lastName,
+      "1990-05-05",
+      `555201${index}`,
+    );
+  }
 
   // #2779 — the subscription-locked member. Complete profile, Xero-linked, and
   // deliberately UNPAID for the season, so the club's default HARD_BLOCK mode
