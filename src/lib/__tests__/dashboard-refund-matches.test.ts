@@ -1,0 +1,134 @@
+/**
+ * #5535 (`INV-PAY-176`): the dashboard refunds the app matched by itself, as the Stuck States list and the officers'
+ * email read them. The rule for what can be undone has its own witness (`card-refund-closed-match-undo.test.ts`).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), refunds: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { cardRefundDashboardAnswer: { findMany: db.findMany, findFirst: db.findFirst }, paymentRefund: { findMany: db.refunds } },
+}));
+const sendToAdmins = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/email/admin-alerts-shared", () => ({ sendToAdmins }));
+vi.mock("@/lib/email-theme", async (original) => ({ ...(await original<typeof import("@/lib/email-theme")>()), renderEmailHtml: async (render: () => string) => render() }));
+vi.mock("@/lib/app-url", async (original) => ({ ...(await original<typeof import("@/lib/app-url")>()), getAppBaseUrl: () => "https://bookings.example.org" }));
+vi.mock("@/lib/club-format-server", async () => {
+  const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+  return { clubFormatValues: async () => CLUB_FORMAT_TEST };
+});
+
+import { ALERT_WITHDRAWN } from "@/lib/admin-alert-once-replayable";
+import { CLOSED_MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
+import { listDashboardRefundMatches, readDashboardRefundMatch } from "@/lib/dashboard-refund-matches";
+import { sendAdminDashboardRefundMatchedAlert } from "@/lib/email/admin-alerts-dashboard-refund-matched";
+
+const NOW = new Date("2026-06-30T00:00:00.000Z");
+const MATCHED = new Date("2026-06-20T01:01:00.000Z");
+const REFUNDED = new Date("2026-06-20T01:00:00.000Z");
+
+function record(over: { status?: string; tookCents?: number; organisation?: { name: string; email: string | null } } = {}) {
+  const { status = "SUCCEEDED", tookCents = 20_000, organisation } = over;
+  return {
+    id: "ans-1",
+    stripeRefundId: "re_dash",
+    amountCents: 8_000,
+    createdAt: MATCHED,
+    operation: {
+      id: "op-1",
+      status,
+      booking: {
+        id: "abcdef12ghij",
+        member: organisation ? null : { firstName: "Jane", lastName: "Example" },
+        organisation: organisation ?? null,
+      },
+    },
+    payment: {
+      id: "pay-1", bookingId: "abcdef12ghij", xeroInvoiceId: null, source: "STRIPE", status: "PARTIALLY_REFUNDED",
+      amountCents: tookCents, refundedAmountCents: 8_000, additionalAmountCents: 0, additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
+      booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+      recoveryOperations: [{
+        id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status, idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
+        allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }],
+        paymentTransactionId: null, paymentIntentId: "pi_1", createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null, lastError: null,
+      }],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }],
+      dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
+    },
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.refunds.mockResolvedValue([{ stripeRefundId: "re_dash", stripeCreatedAt: REFUNDED }]);
+  sendToAdmins.mockResolvedValue({ deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 });
+});
+
+describe("the refunds matched automatically", () => {
+  it("MUTATION: lists only the app's own standing matches of the last 90 days, newest first", async () => {
+    db.findMany.mockResolvedValue([record()]);
+    expect(await listDashboardRefundMatches(NOW)).toEqual([{
+      answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000,
+      bookingId: "abcdef12ghij", bookingReference: "ABCDEF12", memberName: "Jane Example",
+      refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null,
+    }]);
+    expect(db.findMany.mock.calls[0][0]).toMatchObject({
+      where: { source: "automatic", answered: true, undoneAt: null, paymentRecoveryOperationId: { not: null }, createdAt: { gte: new Date("2026-04-01T00:00:00.000Z") } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+  });
+
+  it("says a card refund is open, or being sent, and names a school's organisation", async () => {
+    db.refunds.mockResolvedValue([{ stripeRefundId: "re_dash", stripeCreatedAt: null }]);
+    db.findMany.mockResolvedValue([record({ status: "FAILED" }), record({ status: "PROCESSING", organisation: { name: "Example School", email: null } })]);
+    expect(await listDashboardRefundMatches(NOW)).toMatchObject([
+      { closed: false, sending: false, refundMadeAt: null },
+      { closed: false, sending: true, memberName: "Example School" },
+    ]);
+  });
+
+  it("MUTATION: says why a match cannot be undone", async () => {
+    db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
+    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ undoRefusal: CLOSED_MATCH_NOTHING_LEFT });
+  });
+
+  it("reads nothing more when there is no match", async () => {
+    db.findMany.mockResolvedValue([]);
+    expect(await listDashboardRefundMatches(NOW)).toEqual([]);
+    expect(db.refunds).not.toHaveBeenCalled();
+  });
+});
+
+describe("the officers' email of a match", () => {
+  const send = () => sendAdminDashboardRefundMatchedAlert({ kind: "dashboard-refund-matched", answerId: "ans-1" });
+
+  it("MUTATION: goes to those who fix payments, names the refund, and leads to Undo and never to another refund", async () => {
+    db.findFirst.mockResolvedValue(record());
+    await send();
+    expect(db.findFirst.mock.calls[0][0].where).toMatchObject({ id: "ans-1", source: "automatic", undoneAt: null });
+    const [email] = sendToAdmins.mock.calls[0];
+    expect(email).toMatchObject({
+      templateName: "admin-dashboard-refund-matched",
+      preferenceKey: "adminPaymentFailure",
+      subject: expect.stringMatching(/^Stripe refund of \$80\.00 matched to booking ABCDEF12$/),
+      templateData: { memberName: "Jane Example", refundAmount: "$80.00", stripeRefundId: "re_dash" },
+    });
+    const text = email.html.replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    expect(text).toContain('find it under "Refunds matched automatically" and choose Undo match.');
+    expect(text).toContain("Do not make another refund in Stripe.");
+    expect(text).toContain("https://bookings.example.org/admin/system/stuck-states");
+  });
+
+  it("MUTATION: gives the reason instead of offering an Undo the app would refuse", async () => {
+    db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
+    await send();
+    const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
+    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${CLOSED_MATCH_NOTHING_LEFT} Do not make another refund in Stripe.`);
+  });
+
+  it("MUTATION: is withdrawn when the match was undone before it went", async () => {
+    db.findFirst.mockResolvedValue(null);
+    expect(await send()).toBe(ALERT_WITHDRAWN);
+    expect(sendToAdmins).not.toHaveBeenCalled();
+  });
+});

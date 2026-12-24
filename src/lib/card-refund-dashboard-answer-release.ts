@@ -26,7 +26,7 @@ export type DashboardAnswerExhaustionAlert = {
 
 type AnswerTable = {
   findMany: (args: unknown) => Promise<unknown[]>;
-  create: (args: unknown) => Promise<unknown>;
+  create: (args: unknown) => Promise<{ id: string }>;
   updateMany: (args: unknown) => Promise<{ count: number }>;
 };
 

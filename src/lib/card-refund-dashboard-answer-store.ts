@@ -26,6 +26,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
+import { oweDashboardRefundMatchedAlerts, sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
   cardRefundSliceFailedRefundIds,
   isOwedCardRefundOperation,
@@ -59,6 +60,8 @@ export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;
   adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number }[]>;
+  /** The answer each of those matches was recorded as: the officers are told once of each (#5535). */
+  matchedAnswerIds: readonly string[];
 };
 
 type OpenRow = {
@@ -248,7 +251,7 @@ export async function applyDashboardRefundAnswers(
     inFlightOperationId?: string;
   },
 ): Promise<DashboardSettleResult> {
-  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map() };
+  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), matchedAnswerIds: [] };
   if (!isDashboardAnswerClient(tx)) return empty;
   const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
   await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
@@ -300,7 +303,7 @@ export async function applyDashboardRefundAnswers(
     if (!operation) continue;
     if (!(await writeAnsweredPlan(tx, operation, plan))) throw new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)");
   }
-  await writeDecisions(tx, {
+  const matchedAnswerIds = await writeDecisions(tx, {
     paymentId: input.paymentId,
     paymentTransactionId: input.paymentTransactionId,
     views,
@@ -313,9 +316,11 @@ export async function applyDashboardRefundAnswers(
     plans,
     holdingByOperation: dashboardRefundsHolding(views, debts, decisions),
     adoptedByOperation: adopted,
+    matchedAnswerIds,
   };
 }
 
+/** Write each decision and audit it. Returns the answers that name a debt: for the automatic match, what it matched. */
 export async function writeDecisions(
   tx: DashboardAnswerClient,
   input: {
@@ -330,9 +335,10 @@ export async function writeDecisions(
     /** Officer pays-none, which the automatic rule never emits. */
     paysNoneRefundId?: string;
   },
-): Promise<void> {
+): Promise<string[]> {
   const table = dashboardAnswerDelegate(tx);
-  if (!table) return;
+  if (!table) return [];
+  const matched: string[] = [];
   for (const view of input.views) {
     const decision = input.decisions.get(view.id);
     const paysNone = input.paysNoneRefundId === view.id;
@@ -354,6 +360,7 @@ export async function writeDecisions(
       source: input.source,
       answeredByMemberId: input.memberId ?? null,
     };
+    let answerId = prior?.id;
     if (prior && !prior.answered) {
       const updated = await table.updateMany({
         where: { id: prior.id, undoneAt: null, answered: false },
@@ -373,9 +380,10 @@ export async function writeDecisions(
       // Every writer of this payment's answers holds its Payment row, so a
       // second live row for the refund cannot be inserted between the read
       // and here. A unique violation aborts the transaction: it is not caught.
-      await table.create({ data });
+      answerId = (await table.create({ data, select: { id: true } })).id;
     }
     if (!answered) continue;
+    if (operationId && answerId) matched.push(answerId);
     const operation = operationId ? input.operations.find((row) => row.id === operationId) : undefined;
     const bookingId = operation?.bookingId ?? (await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } }))?.bookingId;
     if (!bookingId) continue;
@@ -388,6 +396,7 @@ export async function writeDecisions(
       memberId: input.memberId,
     });
   }
+  return matched;
 }
 
 /**
@@ -405,7 +414,10 @@ export async function followDashboardAnswersInJournal(
   await postCardRefundCash(tx, journal, { ...input, attemptKeys: new Map() });
 }
 
-/** The charge's listing, in its own Payment-row transaction. Null when the table is absent. */
+/**
+ * The charge's listing, in its own Payment-row transaction. Null when the table is absent. Each match's email is stored
+ * in that transaction and sent once it has committed (#5535); a send that fails changes nothing here.
+ */
 export async function settleListedDashboardRefunds(input: {
   paymentId: string;
   paymentTransactionId: string;
@@ -415,13 +427,16 @@ export async function settleListedDashboardRefunds(input: {
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
-  return prisma.$transaction(async (tx) => {
+  const settled = await prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, input.paymentId);
-    const settled = await applyDashboardRefundAnswers(tx, input);
-    const justAnswered = new Set([...settled.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
+    const applied = await applyDashboardRefundAnswers(tx, input);
+    const justAnswered = new Set([...applied.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
     if (justAnswered.size > 0) await followDashboardAnswersInJournal(tx, journal, { paymentId: input.paymentId, justAnswered });
-    return settled;
+    await oweDashboardRefundMatchedAlerts(tx, applied.matchedAnswerIds);
+    return applied;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
+  await sendDashboardRefundMatchedAlerts(settled.matchedAnswerIds);
+  return settled;
 }
 
 /** Every Stripe refund a live answer records as paying this debt. */

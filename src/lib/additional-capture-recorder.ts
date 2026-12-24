@@ -55,7 +55,7 @@ import {
 } from "@/lib/xero-primary-invoice-gap-anchors";
 
 
-export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">;
+export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
 
 type SupplementaryOperation = {
   id: string;

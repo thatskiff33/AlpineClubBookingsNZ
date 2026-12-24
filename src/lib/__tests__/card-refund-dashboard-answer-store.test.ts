@@ -1,7 +1,13 @@
 // INV-PAY-176: the writer marks the one unmarked slice a dashboard refund
 // adopts, and asks when two debts could be it. A slice already marked with
 // another refund is not a second candidate.
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const sendMatched = vi.hoisted(() => vi.fn(async (_ids: readonly string[]) => undefined));
+vi.mock("@/lib/dashboard-refund-match-alert", async (original) => ({
+  ...(await original<typeof import("@/lib/dashboard-refund-match-alert")>()),
+  sendDashboardRefundMatchedAlerts: sendMatched,
+}));
 
 import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
@@ -46,6 +52,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
   const created: unknown[] = [];
   const updates: unknown[] = [];
   const audits: unknown[] = [];
+  const owed: unknown[] = [];
   const findMany = vi.fn(async () => rows);
   const findUnique = vi.fn(
     async (): Promise<(ReturnType<typeof operation> & { paymentId?: string; nextRetryAt?: Date | null }) | null> =>
@@ -66,7 +73,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
       findMany: vi.fn(async () => answers),
       create: vi.fn(async (args: { data: unknown }) => {
         created.push(args.data);
-        return {};
+        return { id: `ans-${created.length}` };
       }),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
@@ -81,9 +88,15 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
         return {};
       }),
     },
+    alertCooldown: {
+      create: vi.fn(async (args: { data: unknown }) => {
+        owed.push(args.data);
+        return {};
+      }),
+    },
     $executeRaw: vi.fn(async () => 1),
   };
-  return { tx, created, updates, audits, findMany, findUnique, refundFindUnique };
+  return { tx, created, updates, audits, owed, findMany, findUnique, refundFindUnique };
 }
 
 describe("applyDashboardRefundAnswers", () => {
@@ -905,6 +918,56 @@ describe("marks and listed answers", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  // #5535 (owner decision, 24 Dec 2026): the officers are emailed once of each match the app makes by itself.
+  describe("the officers' email", () => {
+    const settle = async (harness: ReturnType<typeof txFor>, refunds = [refund()], commit = true) => {
+      const sentBefore = sendMatched.mock.calls.length;
+      const spy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (client: object) => Promise<unknown>) => {
+        const result = await fn(harness.tx);
+        expect(sendMatched).toHaveBeenCalledTimes(sentBefore);
+        if (!commit) throw new Error("commit failed");
+        return result;
+      }) as never);
+      try {
+        return await settleListedDashboardRefunds({ paymentId: "pay-1", paymentTransactionId: "txn-1", refunds });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    afterEach(() => sendMatched.mockClear());
+
+    it("MUTATION: is stored with the match by its answer's id only, and sent once the match has committed", async () => {
+      const harness = txFor([operation()]);
+      await settle(harness);
+      expect(harness.owed).toEqual([
+        {
+          key: "once-ever-owed:dashboard-refund-matched:ans-1",
+          lastAlertedAt: expect.any(Date),
+          replayAlert: { label: "dashboard refund matched alert", alert: { kind: "dashboard-refund-matched", answerId: "ans-1" } },
+        },
+      ]);
+      expect(sendMatched.mock.calls).toEqual([[["ans-1"]]]);
+    });
+
+    it("MUTATION: is not sent when the match did not commit", async () => {
+      await expect(settle(txFor([operation()]), [refund()], false)).rejects.toThrow("commit failed");
+      expect(sendMatched).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: is not raised for a question, nor for a refund already answered when the webhook comes again", async () => {
+      const question = txFor([operation(), operation({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2" })]);
+      await settle(question);
+      const marked = operation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] });
+      const stored = { id: "ans-1", stripeRefundId: "re_dash", amountCents: 4_000, answered: true, paymentId: "pay-1", paymentTransactionId: "txn-1", paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
+      const replayed = txFor([marked], [stored]);
+      await settle(replayed);
+      expect(question.created).toHaveLength(1);
+      expect(replayed.created).toEqual([]);
+      expect([...question.owed, ...replayed.owed]).toEqual([]);
+      expect(sendMatched.mock.calls).toEqual([[[]], [[]]]);
+    });
   });
 
   it("attaches a debt's dashboard choices and leaves a debt with none unchanged", async () => {

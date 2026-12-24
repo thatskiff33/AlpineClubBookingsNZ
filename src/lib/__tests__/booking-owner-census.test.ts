@@ -1013,6 +1013,10 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   "src/lib/capacity.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/cron-additional-payment-reminders.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/cron-confirm-pending.ts::organisation: { select: { name: true, email: true } },#0",
+  // #5535: `MATCH_SELECT`, the matched-refund list and email. Verified by hand:
+  // it `satisfies Prisma.CardRefundDashboardAnswerSelect`, and sits on the
+  // `operation.booking` relation; Booking declares `organisation`.
+  "src/lib/dashboard-refund-matches.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/diagnostics/tools/packs/booking-evidence.ts::organisation: { select: { name: true, email: true } },#0",
   // #3740: `resolveManualRefundTask`'s select, moved out of that module to keep
   // it in budget. Verified by hand: written through
