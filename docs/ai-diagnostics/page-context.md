@@ -334,7 +334,7 @@ By default the assistant is told the **state** of the record you are looking at
 identifies a person. Choosing the record is enough for that (owner decision,
 18 Dec 2026, ALP-945); the panel shows it as "Asking about: …". If you need the
 assistant to talk about the person, tick
-**"Include the personal details of the records I selected"**. That includes the
+**"Include personal details: names, email addresses and typed text"**. That includes the
 identifying fields of the page's record, and only if you already have permission
 to see them. When you leave it off, the assistant is explicitly told "personal
 detail omitted", so it says so rather than guessing.

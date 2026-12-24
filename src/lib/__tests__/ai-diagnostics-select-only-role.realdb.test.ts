@@ -49,6 +49,10 @@ import path from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { auditCategoriesForCorrelationDomain } from "@/lib/audit-categories";
+import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
+import { DELETED_CONTACT_EMAIL_DOMAIN } from "@/lib/deleted-account-email";
+
 import { realElapsedMs } from "./helpers/clock";
 import { collectStatementColumnReads } from "./helpers/diagnostics-statement-reads";
 
@@ -1247,7 +1251,9 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
       // The withheld names below are spelled out rather than derived — the loop over
       // every relation's every un-declared column lives in "reads ONLY the declared
       // columns" above — because THESE are the ones a reviewer should be able to
-      // find by name: the three member references and the free text on `AuditLog`,
+      // find by name: two member references and the free text on `AuditLog` (the
+      // third, `actorMemberId`, is granted by the owner's decision of 18 Dec 2026 for
+      // the event-actor lookups, ALP-946),
       // the member PII on `Member`, the raw payload on `XeroInboundEvent`, and the
       // raw error text on `PaymentRecoveryOperation`.
       //
@@ -1262,7 +1268,6 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
           "action",
           [
             "memberId",
-            "actorMemberId",
             "subjectMemberId",
             "targetId",
             "summary",
@@ -1270,6 +1275,21 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
             "metadata",
             "ipAddress",
             "userAgent",
+          ],
+        ],
+        // ALP-946 grants the delivery facts of an email. What it says, where it went,
+        // the raw error (which quotes the address) and both message ids stay withheld.
+        [
+          "EmailLog",
+          "status",
+          [
+            "to",
+            "subject",
+            "htmlBody",
+            "bookingRetryHtmlBody",
+            "errorMessage",
+            "messageId",
+            "providerMessageId",
           ],
         ],
         // `Member`'s withheld set is REWRITTEN BY AID-6B (#2376), not shortened.
@@ -2021,6 +2041,16 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
      * declares, not that it finds anything.
      */
     const REALDB_ENTRY_ARGS: Record<string, unknown> = {
+      ...Object.fromEntries(
+        ["system", "booking", "membership", "finance", "lodge"].map((domain) => [
+          `diagnostics.${domain}_event_actor`,
+          { eventRef: "clz0000000abcdefghijklmno" },
+        ]),
+      ),
+      "diagnostics.email_delivery_state": {
+        subject: "booking",
+        recordId: "clz0000000abcdefghijklmno",
+      },
       "diagnostics.finance_payment_search": {
         referenceKind: "booking_reference",
         reference: "CLZ00000",
@@ -2347,6 +2377,377 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
         ]);
       }
     });
+
+    it("reads the audit actor and refuses the whole EmailLog row or any EmailSuppression (ALP-946)", async () => {
+      expect(
+        await sqlStateAsRole(`SELECT "actorMemberId" FROM public."AuditLog" LIMIT 1`),
+      ).toBeNull();
+      expect(
+        await sqlStateAsRole(`SELECT * FROM public."EmailLog" LIMIT 1`),
+      ).toBe(INSUFFICIENT_PRIVILEGE);
+      // A column privilege covers EVERY reference, so "is a body kept?" is refused too.
+      expect(
+        await sqlStateAsRole(
+          `SELECT "htmlBody" IS NULL FROM public."EmailLog" LIMIT 1`,
+        ),
+      ).toBe(INSUFFICIENT_PRIVILEGE);
+      expect(
+        await sqlStateAsRole(`SELECT count(*) FROM public."EmailSuppression"`),
+      ).toBe(INSUFFICIENT_PRIVILEGE);
+    });
+
+    /**
+     * Run one registered entry as the restricted role, on the arguments the assistant
+     * would send, and return what it would be shown.
+     */
+    async function runEntry(
+      toolId: string,
+      args: Record<string, unknown>,
+    ): Promise<{ rows: Record<string, unknown>[]; projected: Record<string, unknown>[] }> {
+      const handle = await getDiagnosticsDatabase();
+      const entry = DIAGNOSTICS_TOOLS.find((candidate) => candidate.id === toolId);
+      if (!handle.ok || !entry || entry.source !== "select_only_sql") {
+        throw new Error(`${toolId} cannot be run`);
+      }
+      const binding = entry.parseArgs(args);
+      if (!binding.ok || binding.source !== "select_only_sql") {
+        throw new Error(`${toolId} refused ${JSON.stringify(args)}`);
+      }
+      const result = await runDiagnosticsReadOnlyQuery(
+        {
+          sql: entry.sql,
+          params: binding.params,
+          rowLimit: entry.rowLimit,
+          toolId: entry.id,
+        },
+        handle.pool,
+      );
+      if (!result.ok) throw new Error(`${toolId} failed`);
+      return {
+        rows: result.rows,
+        projected: result.rows.map((row) => entry.project(row)),
+      };
+    }
+
+    async function insertMember(
+      id: string,
+      names: { firstName: string; lastName: string; email?: string; deletedAt?: string },
+    ): Promise<void> {
+      await admin.query(
+        `INSERT INTO public."Member"
+           ("id", "email", "passwordHash", "firstName", "lastName", "deletedAt",
+            "createdAt", "updatedAt")
+         VALUES ($1, $2, 'not-a-login-hash', $3, $4, $5::timestamp,
+                 pg_catalog.now(), pg_catalog.now())`,
+        [
+          id,
+          names.email ?? `${id}@example.invalid`,
+          names.firstName,
+          names.lastName,
+          names.deletedAt ?? null,
+        ],
+      );
+    }
+
+    it("names who an event was recorded against, in every state, and only to its own domain (ALP-946)", async () => {
+      const id = (suffix: string) => `alp946_actor_probe_${suffix}`;
+      const clean = async () => {
+        await admin.query(
+          `DELETE FROM public."AuditLog" WHERE "id" LIKE 'alp946_actor_probe_%'`,
+        );
+        await admin.query(
+          `DELETE FROM public."Member" WHERE "id" LIKE 'alp946_actor_probe_%'`,
+        );
+      };
+      const insertEvent = (
+        suffix: string,
+        actorMemberId: string | null,
+        category: string | null,
+      ) =>
+        admin.query(
+          `INSERT INTO public."AuditLog"
+             ("id","action","category","createdAt","summary","details","metadata",
+              "memberId","actorMemberId","subjectMemberId","entityId")
+           VALUES ($1,'alp946.probe',$2,pg_catalog.now(),
+                   'Refund for Jane Tramper','raw detail text','{"secret":"value"}',
+                   $3,$3,'cmqmember0002','cmqentity0001')`,
+          [id(suffix), category, actorMemberId],
+        );
+
+      await clean();
+      try {
+        await insertMember(id("live"), { firstName: "Alex", lastName: "Probe" });
+        await insertMember(id("nameless"), { firstName: " ", lastName: "" });
+        // Both halves of the shared erased-account rule, each on its own member. The
+        // first still holds a real name, so only the statement keeps it in.
+        await insertMember(id("erased"), {
+          firstName: "Erased",
+          lastName: "Person",
+          deletedAt: "2026-06-01T00:00:00Z",
+        });
+        await insertMember(id("tombstone"), {
+          firstName: "Old",
+          lastName: "Tombstone",
+          email: `deleted-probe@${DELETED_CONTACT_EMAIL_DOMAIN}`,
+        });
+        for (const [suffix, actor] of [
+          ["evt_live", id("live")],
+          ["evt_nameless", id("nameless")],
+          ["evt_erased", id("erased")],
+          ["evt_tombstone", id("tombstone")],
+          ["evt_missing", id("nobody")],
+          ["evt_system", `${SYSTEM_AUDIT_ACTOR_PREFIX}bootstrap`],
+          ["evt_null", null],
+        ] as const) {
+          await insertEvent(suffix, actor, "booking");
+        }
+        await insertEvent("evt_uncategorised", id("live"), null);
+        const domainOf: Record<string, string> = {
+          system: auditCategoriesForCorrelationDomain("system")[0],
+          booking: "booking",
+          membership: auditCategoriesForCorrelationDomain("membership")[0],
+          finance: auditCategoriesForCorrelationDomain("finance")[0],
+          lodge: auditCategoriesForCorrelationDomain("lodge")[0],
+        };
+        for (const [domain, category] of Object.entries(domainOf)) {
+          await insertEvent(`evt_in_${domain}`, id("live"), category);
+        }
+
+        await withDeclaredGrantsOnly(async () => {
+          for (const [suffix, actorState, actorName] of [
+            ["evt_live", "named", "Alex Probe"],
+            ["evt_nameless", "name_unavailable", null],
+            ["evt_erased", "account_deleted", null],
+            ["evt_tombstone", "account_deleted", null],
+            ["evt_missing", "member_record_missing", null],
+            ["evt_system", "system", null],
+            ["evt_null", "not_recorded", null],
+          ] as const) {
+            const { rows, projected } = await runEntry(
+              "diagnostics.booking_event_actor",
+              { eventRef: id(suffix) },
+            );
+            expect(projected, suffix).toEqual([
+              {
+                eventRef: id(suffix),
+                action: "alp946.probe",
+                categoryCode: "booking",
+                occurredAtUtc: expect.stringMatching(/^\d{4}-.*Z$/),
+                actorState,
+                actorName,
+              },
+            ]);
+            // The RAW row too: an erased member's name never leaves PostgreSQL, and no
+            // member id is a column of the result.
+            const raw = JSON.stringify(rows);
+            for (const leak of [
+              "Erased",
+              "Tombstone",
+              id("live"),
+              id("erased"),
+              id("nobody"),
+              "Jane Tramper",
+              "raw detail text",
+              "secret",
+              "cmqmember0002",
+              "cmqentity0001",
+            ]) {
+              expect(raw, `${suffix} ${leak}`).not.toContain(`"${leak}`);
+            }
+          }
+
+          // Each domain answers for its own event and returns nothing for the other
+          // four, or for an event with no category at all.
+          for (const asked of Object.keys(domainOf)) {
+            for (const filed of Object.keys(domainOf)) {
+              const { projected } = await runEntry(
+                `diagnostics.${asked}_event_actor`,
+                { eventRef: id(`evt_in_${filed}`) },
+              );
+              expect(projected, `${asked} asked about ${filed}`).toHaveLength(
+                asked === filed ? 1 : 0,
+              );
+            }
+            const { projected } = await runEntry(
+              `diagnostics.${asked}_event_actor`,
+              { eventRef: id("evt_uncategorised") },
+            );
+            expect(projected, `${asked}, uncategorised`).toEqual([]);
+          }
+        });
+      } finally {
+        await clean();
+      }
+    }, 60_000);
+
+    it("filters a correlation by one exact action code (ALP-946)", async () => {
+      const ids = ["alp946_code_probe_a", "alp946_code_probe_b"];
+      const clean = () =>
+        admin.query(`DELETE FROM public."AuditLog" WHERE "id" = ANY ($1)`, [ids]);
+      await clean();
+      try {
+        for (const [index, auditId] of ids.entries()) {
+          await admin.query(
+            `INSERT INTO public."AuditLog"
+               ("id","action","category","requestId","createdAt")
+             VALUES ($1,$2,'booking','alp946-code-probe',pg_catalog.now())`,
+            [auditId, `alp946.code_${index}`],
+          );
+        }
+        await withDeclaredGrantsOnly(async () => {
+          const refs = async (args: Record<string, unknown>) =>
+            (
+              await runEntry("diagnostics.booking_event_correlation", {
+                window: "1h",
+                requestId: "alp946-code-probe",
+                ...args,
+              })
+            ).projected
+              .map((row) => row.eventRef)
+              .sort();
+          expect(await refs({})).toEqual(ids);
+          expect(await refs({ actionCode: "alp946.code_1" })).toEqual([ids[1]]);
+          // Exact: neither a prefix nor another case matches, and unknown is empty.
+          expect(await refs({ actionCode: "alp946.code" })).toEqual([]);
+          expect(await refs({ actionCode: "ALP946.CODE_1" })).toEqual([]);
+        });
+      } finally {
+        await clean();
+      }
+    });
+
+    it("reports booking emails for one booking or one member, and returns no id (ALP-946)", async () => {
+      const owner = "alp946mailprobeowner0001";
+      const guest = "alp946mailprobeguest0001";
+      const booking = "alp946mailprobebooking01";
+      const other = "alp946mailprobebooking02";
+      const clean = async () => {
+        await admin.query(
+          `DELETE FROM public."EmailLog" WHERE "id" LIKE 'alp946mailprobe%'`,
+        );
+        await admin.query(
+          `DELETE FROM public."Booking" WHERE "id" LIKE 'alp946mailprobe%'`,
+        );
+        await admin.query(
+          `DELETE FROM public."Member" WHERE "id" LIKE 'alp946mailprobe%'`,
+        );
+      };
+      const insertEmail = (
+        suffix: string,
+        options: {
+          bookingId: string | null;
+          recipient: string | null;
+          ageDays: number;
+          template?: string;
+        },
+      ) =>
+        admin.query(
+          `INSERT INTO public."EmailLog"
+             ("id","to","subject","templateName","status","errorMessage","htmlBody",
+              "messageId","bookingId","bookingRecipientMemberId","handoverState",
+              "sentAt","lastAttemptAt","createdAt","updatedAt")
+           SELECT $1,'jane.tramper@example.invalid','A private subject',$2,'SENT',
+                  'raw error text','<p>private body</p>','<probe@mail>',$3,$4,'STARTED',
+                  t.at, t.at, t.at, t.at
+           FROM (SELECT (pg_catalog.now() AT TIME ZONE 'UTC')
+                        - ($5::int * INTERVAL '1 day') AS at) t`,
+          [
+            `alp946mailprobe${suffix}`,
+            options.template ?? "booking-confirmed",
+            options.bookingId,
+            options.recipient,
+            options.ageDays,
+          ],
+        );
+
+      await clean();
+      try {
+        await insertMember(owner, { firstName: "Owner", lastName: "Probe" });
+        await insertMember(guest, { firstName: "Guest", lastName: "Probe" });
+        const lodge = await admin.query(`SELECT "id" FROM public."Lodge" LIMIT 1`);
+        expect(lodge.rows, "a migrated database has a lodge").toHaveLength(1);
+        for (const bookingId of [booking, other]) {
+          await admin.query(
+            `INSERT INTO public."Booking"
+               ("id","memberId","lodgeId","checkIn","checkOut","totalPriceCents",
+                "finalPriceCents","createdAt","updatedAt")
+             VALUES ($1,$2,$3,DATE '2026-08-01',DATE '2026-08-02',0,0,
+                     pg_catalog.now(),pg_catalog.now())`,
+            [bookingId, owner, lodge.rows[0].id],
+          );
+        }
+        await insertEmail("a_owner", { bookingId: booking, recipient: owner, ageDays: 1 });
+        await insertEmail("b_guest", {
+          bookingId: booking,
+          recipient: guest,
+          ageDays: 2,
+          template: "saved-card-charge-failed",
+        });
+        // Old enough to fall outside the member window; a booking is not windowed.
+        await insertEmail("c_unnamed", { bookingId: booking, recipient: null, ageDays: 400 });
+        // The recipient's member record was merged away, so nobody can say whose it was.
+        await insertEmail("c_merged", {
+          bookingId: booking,
+          recipient: "alp946mailprobemerged001",
+          ageDays: 5,
+        });
+        await insertEmail("d_other", { bookingId: other, recipient: owner, ageDays: 3 });
+        await insertEmail("e_old", { bookingId: other, recipient: owner, ageDays: 181 });
+        await insertEmail("f_edge", { bookingId: other, recipient: owner, ageDays: 179 });
+        await insertEmail("g_gone", {
+          bookingId: "alp946mailprobebooking03",
+          recipient: guest,
+          ageDays: 4,
+        });
+        await insertEmail("h_neither", { bookingId: null, recipient: null, ageDays: 1 });
+
+        await withDeclaredGrantsOnly(async () => {
+          const read = (subject: "booking" | "member", recordId: string) =>
+            runEntry("diagnostics.email_delivery_state", { subject, recordId });
+          const summary = (projected: Record<string, unknown>[]) =>
+            projected.map((row) => [row.template, row.recipient]);
+
+          const forBooking = await read("booking", booking);
+          expect(summary(forBooking.projected)).toEqual([
+            ["booking-confirmed", "booking_owner"],
+            ["other_notice", "another_member"],
+            ["booking-confirmed", "member_record_missing"],
+            ["booking-confirmed", "no_member_recorded"],
+          ]);
+
+          // The owner's own mail only, newest first, and nothing older than the window:
+          // the guest's email about the SAME booking is not theirs to see here.
+          const forOwner = await read("member", owner);
+          expect(summary(forOwner.projected)).toEqual([
+            ["booking-confirmed", "booking_owner"],
+            ["booking-confirmed", "booking_owner"],
+            ["booking-confirmed", "booking_owner"],
+          ]);
+
+          const forGuest = await read("member", guest);
+          expect(summary(forGuest.projected)).toEqual([
+            ["other_notice", "another_member"],
+            // Its booking row is gone, so whose booking it was cannot be said.
+            ["booking-confirmed", "unrecognised_state"],
+          ]);
+
+          for (const { rows } of [forBooking, forOwner, forGuest]) {
+            const raw = JSON.stringify(rows);
+            for (const leak of [
+              "alp946mailprobe",
+              "jane.tramper",
+              "private",
+              "raw error text",
+              "probe@mail",
+            ]) {
+              expect(raw, leak).not.toContain(leak);
+            }
+          }
+        });
+      } finally {
+        await clean();
+      }
+    }, 60_000);
 
     it("caps rows in SQL, whatever the query would have returned", async () => {
       await withDeclaredGrantsOnly(async () => {

@@ -10,6 +10,7 @@ import {
   HANDED_OVER,
   REPLAYABLE_FAILED_EMAIL_WHERE,
   RETAINS_REPLAYABLE_EMAIL_BODY,
+  STRANDED_QUEUED_MAX_AGE_MS,
 } from "./retry-selection";
 
 /**
@@ -39,12 +40,6 @@ import {
 export function strandedQueuedAfterMs(): number {
   return Math.max(30 * 60 * 1000, replayInFlightWindowMs());
 }
-
-/**
- * Older stranded rows are left alone: a week-old email is stale news, and
- * flagging months of history at the first run would bury the review queue.
- */
-export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const STRANDED_QUEUED_BATCH = 50;
 

@@ -373,8 +373,7 @@ question, ungated by either tick**.
   **including anything typed into a search box** — is re-emitted to the provider
   as the "operator selection" span of the page-context evidence block on **every**
   question the operator sends. It is not the address bar but the values that
-  actually reached the page's own query (post-parse, defaults included); the
-  mechanism is the page-context plumbing documented in
+  actually reached the page's own query (post-parse, defaults included); see
   [`docs/ai-diagnostics/page-context.md`](../ai-diagnostics/page-context.md#where-the-view-state-comes-from)
   and [`docs/ai-diagnostics/ux.md`](../ai-diagnostics/ux.md). The chokepoint is
   the ask route (`src/app/api/admin/ai-diagnostics/ask/route.ts`): it narrows the
@@ -388,12 +387,11 @@ question, ungated by either tick**.
 - **The two ticks govern a different boundary.** The **record-details tick**
   (`allowRecordPersonalDetails` → the selector's `includeSensitiveRecord`) governs
   whether a question's records' names, emails and typed text are read and
-  disclosed; the **people-search tick** (`allowPeopleSearch`) governs whether the
+  disclosed, and allows naming the member recorded against up to three audit
+  events a question, who may be outside those records; the **people-search tick** (`allowPeopleSearch`) governs whether the
   answer loop's tools may search for people and records. Neither governs the
-  page-filter/search view context. A control sitting directly above something it
-  does not govern would be read as governing it, so the operator disclosure beside
-  the question box states plainly that the filters and typed search travel with the
-  question and "the boxes above do not affect that".
+  page-filter/search view context, so the operator disclosure beside the question
+  box states plainly that the filters and typed search travel with the question and "the boxes above do not affect that".
 
 - **Pinned, not left to a reviewer.**
   `src/app/api/admin/ai-diagnostics/ask/__tests__/view-context-ungated-by-consent.test.ts`
