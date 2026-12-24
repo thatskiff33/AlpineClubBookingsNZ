@@ -151,6 +151,9 @@ describe("sekreton-related-tests.sh", () => {
       "src/lib/relative.test.ts": 'import { wide } from "./wide";\n',
       "src/lib/dynamic.test.ts": 'const { wide } = await import("./wide");\n',
       "src/lib/type-only.test.ts": 'import type { wide } from "./wide";\n',
+      "src/lib/partial-mock.test.ts": 'vi.mock("./wide", async (importOriginal) => ({ ...(await importOriginal()) }));\n',
+      "src/lib/actual.test.ts": 'vi.mock("./wide", async () => await vi.importActual<Wide>("./wide"));\n',
+      "src/lib/full-mock.test.ts": 'vi.mock("./wide", () => ({ wide: 3 }));\n',
       "src/lib/indirect.test.ts": 'import { wide } from "./middle";\n',
       "src/lib/edited.test.ts": "export {};\n",
       "src/lib/old-name.test.ts": "export const renamed = 'the same text on both sides of the rename';\n",
@@ -179,27 +182,30 @@ describe("sekreton-related-tests.sh", () => {
       return runOn(8 * GIB, repo, { FAKE_LIST_FILE: list, ...extraEnv });
     }
 
-    const DIRECT = ["alias", "relative", "dynamic", "type-only", "edited"].map((name) => `src/lib/${name}.test.ts`);
-    const INDIRECT = "src/lib/indirect.test.ts";
+    const DIRECT = ["alias", "relative", "dynamic", "type-only", "partial-mock", "actual", "edited"].map(
+      (name) => `src/lib/${name}.test.ts`,
+    );
+    const INDIRECT = ["src/lib/indirect.test.ts", "src/lib/full-mock.test.ts"];
     const EDIT_WIDE_AND_A_TEST = `${EDIT_WIDE} && echo 'export const edited = 1;' > src/lib/edited.test.ts`;
 
     it("runs every related test at the limit", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), [...DIRECT, INDIRECT], 2000);
+      const run = runListing(wideRepo(EDIT_WIDE), [...DIRECT, ...INDIRECT], 2000);
       expect(run.status).toBe(0);
+      expect(run.stdout).toContain("Running the 2000 test files related to this change with 2 workers.");
       expect(run.stdout).toContain("pnpm run test:related src/lib/wide.ts --passWithNoTests --maxWorkers=2");
       expect(run.stdout).not.toContain("test:named");
       expect(run.stdout).not.toContain("NARROWED");
     });
 
     it("one over, runs only the changed test and the direct importers, and says what it left to PR CI", () => {
-      const run = runListing(wideRepo(EDIT_WIDE_AND_A_TEST), [...DIRECT, INDIRECT], 2001);
+      const run = runListing(wideRepo(EDIT_WIDE_AND_A_TEST), [...DIRECT, ...INDIRECT], 2001);
       expect(run.status).toBe(0);
       expect(run.stderr).toContain("pnpm exec vitest list --filesOnly --changed origin/main");
       expect(run.stdout).toContain(`pnpm run test:named ${DIRECT.join(" ")}\n`);
       expect(run.stdout).toContain("VITEST_MAX_WORKERS=2");
       expect(run.stdout).not.toContain("test:related");
       const over = "NARROWED related-tests: 2001 test files relate to this change, over the limit of 2000.";
-      const rest = "the 5 that changed or import a changed file directly; the other 1996 are left to PR CI, which runs the full suite.";
+      const rest = "the 7 that changed or import a changed file directly; the other 1994 are left to PR CI, which runs the full suite.";
       expect(run.stdout).toMatch(new RegExp(`${over} Running ${rest}[\\s\\S]*test:named[\\s\\S]*${over} Ran ${rest}\nRelated tests took \\d+ s\\.`));
     });
 
@@ -216,12 +222,12 @@ describe("sekreton-related-tests.sh", () => {
     it("keeps the narrowed tests' own status", () => {
       const run = runListing(wideRepo(EDIT_WIDE), DIRECT, 2001, { FAKE_TEST_STATUS: "3" });
       expect(run.status).toBe(3);
-      expect(run.stdout).toMatch(/^NARROWED related-tests: .* Ran the 4 /m);
+      expect(run.stdout).toMatch(/^NARROWED related-tests: .* Failed \(exit 3\) running the 6 /m);
       expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
     });
 
     it("skips with the counts when no related test is a direct one", () => {
-      const run = runListing(wideRepo(EDIT_WIDE), [INDIRECT], 2001);
+      const run = runListing(wideRepo(EDIT_WIDE), INDIRECT, 2001);
       expect(run.status).toBe(0);
       expect(run.stdout).toMatch(
         /^SKIPPED related-tests: 2001 test files relate to this change, over the limit of 2000, and none .* All 2001 are left to PR CI/m,

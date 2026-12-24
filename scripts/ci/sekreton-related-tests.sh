@@ -84,8 +84,9 @@ started=$SECONDS
 pnpm run db:generate
 
 # The status is checked before the names are counted: a list that failed part
-# way would otherwise read as a small change. Every name run below comes from
-# this list, never from the diff, so a deleted or renamed test cannot be named.
+# way would otherwise read as a small change. Every name the narrowed run gets
+# comes from this list, never from the diff, so it never names a deleted test or
+# a rename's old path.
 if ! related_list=$(pnpm exec vitest list --filesOnly --changed origin/main); then
   echo "FAILED related-tests: Vitest could not list the related test files, so none were run."
   exit 1
@@ -112,7 +113,9 @@ else
   narrowed="the ${#direct[@]} that changed or import a changed file directly; the other $((related_count - ${#direct[@]})) are left to PR CI, which runs the full suite."
   echo "NARROWED related-tests: $over_limit. Running $narrowed"
   VITEST_MAX_WORKERS=$WORKERS pnpm run test:named "${direct[@]}" || status=$?
-  echo "NARROWED related-tests: $over_limit. Ran $narrowed"
+  outcome=Ran
+  if [ "$status" -ne 0 ]; then outcome="Failed (exit $status) running"; fi
+  echo "NARROWED related-tests: $over_limit. $outcome $narrowed"
 fi
 echo "Related tests took $((SECONDS - started)) s."
 exit "$status"
