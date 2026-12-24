@@ -6,7 +6,7 @@
  */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BookingApprovalsPanel } from "@/components/admin/booking-requests/booking-approvals-panel";
@@ -202,7 +202,7 @@ const exception = {
   proposedGuestCount: 1,
 };
 
-const otherSites: [name: string, row: object, panel: ReactNode, act: () => Promise<void>, faultSentence: string][] = [
+const otherSites: [name: string, row: object, panel: ReactElement, act: () => Promise<void>, faultSentence: string][] = [
   [
     "booking approval",
     review,
