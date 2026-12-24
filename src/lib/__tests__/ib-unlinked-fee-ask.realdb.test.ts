@@ -695,6 +695,97 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     ]));
   }, 60_000);
 
+  it("a mark that fails beside a running create still queues the credit allocation (#5603)", async () => {
+    const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null });
+    const id = queued.queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt: new Date() } });
+
+    const spy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce((async (args: unknown) => {
+      expect(args).toMatchObject({ data: { invoiceEmailDelivery: "ASKED_BY_EDIT" } });
+      throw new Error("race-5288: the connection dropped");
+    }) as never);
+    try {
+      await moveByDates();
+      await drainXeroWork();
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Unmarked, so Xero may email the gross; the credit still goes against it.
+    expect(await primaryInvoiceOps()).toEqual([{ id, status: "RUNNING", invoiceEmailDelivery: null }]);
+    expect(await allocationOps()).toEqual([{ status: "PENDING" }]);
+  }, 60_000);
+
+  it("a create inserted on an instruction read before the edit is raised unemailed (#5603)", async () => {
+    // The missing-invoices tool reads that no create records an instruction; before it inserts, the
+    // booking is edited and the edit's own create runs and fails.
+    const read = prisma.xeroSyncOperation.findFirst.bind(prisma.xeroSyncOperation);
+    let editsCreate: string | undefined;
+    const spy = vi.spyOn(prisma.xeroSyncOperation, "findFirst").mockImplementation((async (args: Parameters<typeof read>[0]) => {
+      const answer = await read(args);
+      if (args?.where?.invoiceEmailDelivery && !editsCreate) {
+        expect(answer).toBeNull();
+        editsCreate = "being queued";
+        await moveByDates();
+        await drainXeroWork();
+        const [create] = await primaryInvoiceOps();
+        editsCreate = create!.id;
+        await withFakeXero(
+          () => runOutboxRow(prisma, create!.id, "race-5288-"),
+          async () => { throw new Error("race-5288: Xero refused the invoice"); },
+        );
+      }
+      return answer;
+    }) as never);
+    let inserted: string;
+    try {
+      inserted = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+    } finally {
+      spy.mockRestore();
+    }
+
+    const asked = { invoiceEmailDelivery: "ASKED_BY_EDIT" };
+    const creates = await primaryInvoiceOps();
+    expect(creates).toHaveLength(2);
+    expect(creates).toEqual(expect.arrayContaining([{ id: editsCreate, status: "FAILED", ...asked }, { id: inserted, status: "PENDING", ...asked }]));
+    // Raised at the booking's whole worth, the credit not yet allocated: Xero is not asked to email it.
+    expect(await withFakeXero(() => runOutboxRow(prisma, inserted, "race-5288-"))).toEqual({
+      sent: [{ operation: "createInvoices", cents: PRICE_CENTS + FEE_CENTS }],
+      invoiceEmails: 0,
+    });
+    expect(await emailAskedCents()).toBe(FEE_CENTS);
+  }, 60_000);
+
+  it("a create the edit's first marking missed, that a Retry claims behind the edit's own, is marked where it runs (#5603)", async () => {
+    // Between the edit's first marking and its insert, another caller's create is inserted and fails. The
+    // edit's insert then wins, its create fails too, and a Retry claims the other before the second marking.
+    const insert = prisma.xeroSyncOperation.create.bind(prisma.xeroSyncOperation);
+    let missed: string | undefined;
+    const spy = vi.spyOn(prisma.xeroSyncOperation, "create").mockImplementationOnce((async (args: Parameters<typeof insert>[0]) => {
+      expect(args.data).toMatchObject({ invoiceEmailDelivery: "ASKED_BY_EDIT" });
+      missed = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+      expect(await primaryInvoiceOps()).toEqual([{ id: missed, status: "PENDING", invoiceEmailDelivery: null }]);
+      await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "FAILED" } });
+      const edits = await insert(args);
+      await prisma.xeroSyncOperation.update({ where: { id: edits.id }, data: { status: "FAILED" } });
+      await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "RUNNING", startedAt: new Date() } });
+      return edits;
+    }) as never);
+    try {
+      await moveByDates();
+      await drainXeroWork();
+    } finally {
+      spy.mockRestore();
+    }
+
+    const creates = await primaryInvoiceOps();
+    expect(creates).toHaveLength(2);
+    expect(creates).toEqual(expect.arrayContaining([
+      { id: missed, status: "RUNNING", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+      expect.objectContaining({ status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+    ]));
+  }, 60_000);
+
   it("a running create withheld at creation keeps the officer's choice (#5603)", async () => {
     const queued = await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "WITHHELD_AT_CREATION" });
     const id = queued.queueOperationId!;

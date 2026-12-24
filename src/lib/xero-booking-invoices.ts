@@ -1020,7 +1020,18 @@ export async function createXeroInvoiceForBooking(
       }
     }
 
-    if (invoiceEmailPolicy?.kind === "allow") {
+    // #5603: the switch and the policy took time, so ask again for an edit's mark, as late as this run can. One read
+    // of its own row, which waits on no lock, so the clearance above is still fresh (`sendXeroInvoiceEmail`).
+    const editAskedBeforeSend =
+      invoiceEmailPolicy?.kind === "allow" && (await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
+    if (editAskedBeforeSend) {
+      logger.info(
+        { bookingId, invoiceId: createdInvoice.invoiceID, operationId },
+        "Did not ask Xero to email this invoice: a booking edit asked the member itself while the email was being cleared to send",
+      );
+    }
+
+    if (invoiceEmailPolicy?.kind === "allow" && !editAskedBeforeSend) {
       const invoiceEmailIdempotencyKey = buildXeroIdempotencyKey(
         "booking",
         bookingId,
@@ -1157,7 +1168,7 @@ export async function createXeroInvoiceForBooking(
           error: invoiceEmailError,
           failureCause: invoiceEmailFailureCause, // #3001: which of the three faults it was.
           skipped:
-            !shouldEmailInvoice || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
+            !shouldEmailInvoice || editAskedBeforeSend || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
             invoiceEmailGateUnreadable || invoiceEmailPolicy?.kind === "withhold",
           // #2258: a DELIBERATE withhold only. An unreadable switch is a fault and
           // is reported through the error above (status PARTIAL), never

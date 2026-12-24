@@ -413,6 +413,7 @@ import {
   enqueueXeroSupplementaryInvoiceOperation,
   restatePendingSupplementaryInvoiceAmount,
 } from "@/lib/xero-supplementary-invoice-enqueue";
+import logger from "@/lib/logger";
 import { enqueueXeroRefundRequestCreditNoteOperation } from "@/lib/xero-refund-request-credit-note-outbox";
 import { ORGANISER_COMBINED_INVOICE_PLACE_REFUSAL } from "@/lib/organiser-billing";
 import {
@@ -811,6 +812,105 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       await expect(
         enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
       ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+    });
+
+    // #5603: the edit queues its credit allocation next, behind whichever create it was handed.
+    it.each(["PENDING", "RUNNING"])("answers the %s create it reuses when marking it fails, and logs what to check (#5603)", async (status) => {
+      waitingCreate(status, "SEND");
+      const lost = new Error("connection lost");
+      mocks.updateManyOperation.mockRejectedValue(lost);
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+        { err: lost, bookingId: "booking_1", operationId: "op_waiting", status, invoiceEmailDelivery: "SEND" },
+        expect.stringMatching(/check in Xero whether it emailed this invoice.*tell the member the net amount/i),
+      );
+    });
+
+    it("still refuses the edit's create when marking fails with none to reuse, as nothing is queued yet", async () => {
+      mocks.updateManyOperation.mockRejectedValue(new Error("connection lost"));
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).rejects.toThrow("connection lost");
+      expect(mocks.startXeroSyncOperation).not.toHaveBeenCalled();
+    });
+
+    it.each(["PENDING", "RUNNING"])("marks every other create beside a %s one an earlier edit marked, and warns of nothing (#5603)", async (status) => {
+      // An earlier edit can have missed one: a create inserted after its marking, then claimed by a Retry.
+      waitingCreate(status, "ASKED_BY_EDIT");
+      mocks.updateManyOperation.mockResolvedValue({ count: 0 });
+      vi.mocked(logger.warn).mockClear();
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
+      expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
+    });
+
+    describe("a create queued with no instruction of its own, that an edit overtakes (#5603)", () => {
+      // The inherited instruction as read before the insert, then after it.
+      function inheritedReads(before: string | null, after: string | null | Error) {
+        let reads = 0;
+        mocks.findFirstOperation.mockImplementation(async (args: { where?: Record<string, unknown> }) => {
+          if (!args?.where?.invoiceEmailDelivery) return null;
+          const answer = reads++ === 0 ? before : after;
+          if (answer instanceof Error) throw answer;
+          return answer === null ? null : { invoiceEmailDelivery: answer };
+        });
+        mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_new", status: "PENDING", invoiceEmailDelivery: before });
+        mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+      }
+      const lateReads = () => mocks.findFirstOperation.mock.calls.filter(([args]) => args.where.invoiceEmailDelivery).slice(1);
+
+      it.each([null, "SEND"])("is marked, guarded, when the edit's instruction arrived after it read %s", async (before) => {
+        inheritedReads(before, "ASKED_BY_EDIT");
+
+        await expect(
+          enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null }),
+        ).resolves.toMatchObject({ queueOperationId: "op_new" });
+
+        // Never its own row, whose stale instruction is the newest there is.
+        expect(lateReads()).toEqual([[expect.objectContaining({ where: expect.objectContaining({ id: { not: "op_new" } }) })]]);
+        expect(mocks.updateManyOperation.mock.calls).toEqual([
+          [{ ...runningCreateMarking, where: { ...runningCreateMarking.where, id: "op_new" } }],
+        ]);
+      });
+
+      it.each([null, "SEND", "WITHHELD_AT_CREATION"])("is left alone when what it reads again is %s", async (after) => {
+        inheritedReads(null, after);
+
+        await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null });
+
+        expect(lateReads()).toHaveLength(1);
+        expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      });
+
+      it.each(["ASKED_BY_EDIT", "WITHHELD_AT_CREATION"])("is not read again when it inherited %s, under which Xero emails nothing", async (before) => {
+        inheritedReads(before, "ASKED_BY_EDIT");
+
+        await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null });
+
+        expect(lateReads()).toEqual([]);
+        expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      });
+
+      it("is still answered when that second read fails, and logs what to check", async () => {
+        const lost = new Error("connection lost");
+        inheritedReads(null, lost);
+
+        await expect(
+          enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null }),
+        ).resolves.toMatchObject({ queueOperationId: "op_new" });
+
+        expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+          { err: lost, bookingId: "booking_1", operationId: "op_new", status: "PENDING", invoiceEmailDelivery: null },
+          expect.stringMatching(/check in Xero whether it emailed this invoice.*tell the member the net amount/i),
+        );
+      });
     });
 
     it("marks nothing on the edit's own fresh create, which carries the instruction already", async () => {
