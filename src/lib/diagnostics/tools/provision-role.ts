@@ -242,7 +242,7 @@ export interface AiDiagnosticsSelectGrant {
  *    `DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` times a question. No other statement names
  *    the column, the id itself is never projected, and `memberId`, `subjectMemberId`
  *    and `targetId` stay ungranted. The reach a LEAKED CREDENTIAL gains is wider than
- *    the tool's and is accepted in the threat model (I2): this column joined to the
+ *    the tool's and is accepted in the threat model (AC11): this column joined to the
  *    `Member` names already granted lists each person's recorded activity.
  *  - `EmailLog`, for `diagnostics.email_delivery_state` (`packs/email-delivery.ts`):
  *    delivery state and nothing about the message. Every column that says who it went

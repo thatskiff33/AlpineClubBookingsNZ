@@ -2685,6 +2685,12 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
         });
         // Old enough to fall outside the member window; a booking is not windowed.
         await insertEmail("c_unnamed", { bookingId: booking, recipient: null, ageDays: 400 });
+        // The recipient's member record was merged away, so nobody can say whose it was.
+        await insertEmail("c_merged", {
+          bookingId: booking,
+          recipient: "alp946mailprobemerged001",
+          ageDays: 5,
+        });
         await insertEmail("d_other", { bookingId: other, recipient: owner, ageDays: 3 });
         await insertEmail("e_old", { bookingId: other, recipient: owner, ageDays: 181 });
         await insertEmail("f_edge", { bookingId: other, recipient: owner, ageDays: 179 });
@@ -2705,6 +2711,7 @@ describe("diagnostics privilege proof DB safety guard (#2374)", () => {
           expect(summary(forBooking.projected)).toEqual([
             ["booking-confirmed", "booking_owner"],
             ["other_notice", "another_member"],
+            ["booking-confirmed", "member_record_missing"],
             ["booking-confirmed", "no_member_recorded"],
           ]);
 

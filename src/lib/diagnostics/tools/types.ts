@@ -543,7 +543,8 @@ export interface DiagnosticsToolAudit {
    *    such a row can honestly read `granted` beside `peopleSearchTick: "withheld"`;
    *  - `refused` — the inclusion was not authorised and the invocation was refused
    *    for that reason: `sensitive_consent_required` for a per-record entry whose
-   *    record IS covered but whose names need the unticked box, `record_not_included`
+   *    record IS covered but whose names need the unticked box, or for an event-actor
+   *    lookup, which has no record to cover, `record_not_included`
    *    for a personal-data entry asked about a record the investigation does not
    *    cover, `event_actor_limit_reached` for a lookup past the number the tick's own
    *    sentence allows, `operator_action_required` for a search the operator did not

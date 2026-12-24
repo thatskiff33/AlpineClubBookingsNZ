@@ -75,7 +75,8 @@ access to Support & System as well as the area the event belongs to.
 
 - **The name is the member recorded against the event, who may be the person it was
   about.** Some events record only the member they concern. Do not treat the answer as
-  proof that someone did it; open **Admin → Help & system → Audit Log** to check.
+  proof that someone did it. **Admin → Help & system → Audit Log** shows the same name,
+  so read the entry's summary and details there to tell which it was.
 - One question can name the member for at most **three** events. Ask again for more.
 - A general search of recent events goes back seven days at most. The history of one
   booking, member or payment goes back further.

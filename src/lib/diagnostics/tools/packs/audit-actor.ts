@@ -24,7 +24,9 @@
  *    on one entry cannot be worked around through another;
  *  - one name per row and no identifier. The actor's id is joined on and never
  *    projected, so an answer is not a key into any other tool, and nothing joins the
- *    investigation.
+ *    investigation. The NAME can still be searched for, but only where the operator
+ *    also ticked people search and holds the membership area, and then under that
+ *    search's own cap.
  *
  * NEVER RETURNED: a member id, `summary`, `details`, `metadata`, an address, a network
  * or device identifier. The role holds no grant on any of those columns.
@@ -52,6 +54,7 @@ import {
   stableCodeOrNull,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS: Readonly<
   Record<AuditCorrelationDomain, string>
@@ -186,7 +189,7 @@ function defineEventActorTool(
     ],
     project: (row) => ({
       eventRef: recordRefOrNull(row.event_ref) ?? "",
-      action: stableCodeOrNull(row.action_code),
+      action: projectAuditActionCode(row.action_code),
       categoryCode: stableCodeOrNull(row.category_code),
       occurredAtUtc: instantOrNull(row.occurred_at_utc) ?? "",
       ...projectActor(row),

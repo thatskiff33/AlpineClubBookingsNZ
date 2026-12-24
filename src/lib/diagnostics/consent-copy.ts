@@ -51,8 +51,8 @@
 export const DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX = 3;
 
 /**
- * How many audit events may have their recorded member NAMED in one question (owner
- * decision, 18 Dec 2026, ALP-946).
+ * How many audit events may have their recorded member NAMED in one question. The owner
+ * decided on 18 Dec 2026 that they may be named (ALP-946); the number is the lane's.
  *
  * The person recorded against an audit event may be nobody the operator selected, so
  * neither the selected records nor the search cap above bounds these reads. This does,

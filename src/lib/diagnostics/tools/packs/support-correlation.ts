@@ -326,6 +326,17 @@ function projectRequestId(value: unknown): string | null {
 }
 
 /**
+ * A stored action code: whole when `actionCode` would take it back, the same sentinel
+ * otherwise. `ACTION_CODE` IS `REQUEST_ID`, so this is that projection under its own
+ * name. The event-actor entries (`audit-actor.ts`) use it too, so one event reads the
+ * same from both. `stableCodeOrNull` is not a substitute: its 48 characters are shorter
+ * than some codes this codebase writes.
+ */
+export function projectAuditActionCode(value: unknown): string {
+  return projectRequestId(value) ?? "";
+}
+
+/**
  * Twenty-two events, not the fifty #2375 allows as a maximum, and not the thirty an
  * earlier revision claimed rendered whole. MEASURED, because the arithmetic that
  * justified thirty was wrong in both directions:
@@ -443,7 +454,7 @@ function defineCorrelationTool(input: {
     ],
     project: (row) => ({
       eventRef: String(row.event_ref ?? ""),
-      action: String(row.action_code ?? ""),
+      action: projectAuditActionCode(row.action_code),
       category: row.category === null ? null : String(row.category ?? ""),
       severity: row.severity === null ? null : String(row.severity ?? ""),
       outcome: row.outcome === null ? null : String(row.outcome ?? ""),

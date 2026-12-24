@@ -223,7 +223,7 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   // `consent_required` SAYS "ON A LIST THAT SHOWS ONE": the sentence is fixed per state
   // and is read on pages with no record button too (a member's own page), where
   // "choose it with its button" would name a control that is not on the screen.
-  personal_details_required: `The record is part of this question, but names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
+  personal_details_required: `Names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
   consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:
@@ -394,8 +394,9 @@ export function isWithheldEvidenceState(
 
 /**
  * True when the state means names, email addresses or typed text were withheld
- * because the personal-details box was not ticked, on a record that IS part of the
- * question (owner decision, 18 Dec 2026, ALP-945).
+ * because the personal-details box was not ticked: on a record that IS part of the
+ * question (owner decision, 18 Dec 2026, ALP-945), or on an audit event, which is never
+ * a record in the question at all (ALP-946).
  *
  * Its own predicate for the reason its siblings below have one: a caller reporting
  * withheld evidence has to name a remedy, and this one is a tick — not a record, not

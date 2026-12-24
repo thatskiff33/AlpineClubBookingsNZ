@@ -16,6 +16,7 @@ import {
 } from "@/lib/audit-categories";
 import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
 
+import { AUDIT_WRITE_SITES } from "../../../../../../scripts/audit/audit-write-sites";
 import type { DiagnosticsSelectOnlyToolEntry } from "../../define";
 import {
   DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS,
@@ -159,6 +160,24 @@ describe("event-actor entries (ALP-946)", () => {
       actorState: "named",
       actorName: "Jane Tramper",
     });
+  });
+
+  it("returns every action code this release writes, whole and reusable", () => {
+    // The code is what the operator reads beside the name, and what `actionCode` takes
+    // back. A shorter bound than the correlation entries' blanked 23 of them.
+    const codes = Object.values(AUDIT_WRITE_SITES)
+      .map((site) => site.action)
+      .filter((action) => /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(action));
+    expect(codes.length).toBeGreaterThan(300);
+    expect(codes.filter((code) => code.length > 48).length).toBeGreaterThan(0);
+    const [correlation] = DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS;
+    for (const code of codes) {
+      expect(
+        actorTool("finance").project(row({ action_code: code })).action,
+      ).toBe(code);
+      expect(correlation.project({ action_code: code }).action).toBe(code);
+      expect(correlation.parseArgs({ actionCode: code }).ok, code).toBe(true);
+    }
   });
 
   it.each([

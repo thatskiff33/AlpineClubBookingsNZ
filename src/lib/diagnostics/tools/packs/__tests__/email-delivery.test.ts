@@ -14,6 +14,10 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  XERO_BOOKING_INVOICE_EMAIL_TEMPLATE,
+  XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
+} from "@/lib/booking-email-suppression";
+import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
 } from "@/lib/email-message-audit-defaults";
@@ -26,6 +30,8 @@ import {
   createDiagnosticsConsentLedger,
   consentedRecordForToolCall,
 } from "../../consent";
+import { renderToolResultEvidence } from "../../render";
+import { DIAGNOSTICS_TOOL_BOUNDS } from "../../types";
 import {
   DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   DIAGNOSTICS_EMAIL_DELIVERY_TOOLS,
@@ -142,12 +148,12 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
       }),
     );
     expect(Object.keys(projected).sort()).toEqual([
-      "attempts",
       "blockReason",
       "createdAt",
       "lastAttemptAt",
       "outcome",
       "recipient",
+      "retryCounter",
       "sentAt",
       "template",
     ]);
@@ -214,6 +220,16 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     },
   );
 
+  it.each([
+    XERO_BOOKING_INVOICE_EMAIL_TEMPLATE,
+    XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
+  ])("reads %s, which Xero sends, as a notice it does not name", (template) => {
+    expect(Object.hasOwn(EMAIL_AUDIT_DEFAULTS, template)).toBe(false);
+    expect(tool.project(row({ template_name: template })).template).toBe(
+      "other_notice",
+    );
+  });
+
   it.each([null, undefined, "", "toString", "not-a-template", "Jane Tramper"])(
     "never repeats a name that is not registered (%s)",
     (template) => {
@@ -254,13 +270,43 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
       { delivery_status: "QUEUED", handover_state: null },
     ],
     [
-      // The environment held it, however many attempts are on the row.
+      // The environment held it, however high the stored counter is.
       "held_by_environment_settings",
+      {
+        delivery_status: "FAILED",
+        block_reason: "ENVIRONMENT_DECLARATION_MISSING",
+        handover_state: "PENDING",
+        attempts: EMAIL_RETRY_MAX_ATTEMPTS,
+      },
+    ],
+    [
+      "held_by_environment_settings",
+      {
+        delivery_status: "FAILED",
+        block_reason: "ENVIRONMENT_DECLARATION_MISSING",
+        handover_state: null,
+        attempts: FIRST_EMAIL_ATTEMPT,
+      },
+    ],
+    [
+      // Held once, then retried and cut off mid-send. The retry's claim leaves the old
+      // reason on the row, and the member may have the email.
+      "may_have_been_sent_unconfirmed",
       {
         delivery_status: "FAILED",
         block_reason: "ENVIRONMENT_DECLARATION_MISSING",
         handover_state: "UNCONFIRMED",
         attempts: EMAIL_RETRY_MAX_ATTEMPTS,
+      },
+    ],
+    [
+      // The same row after an officer pressed Try again.
+      "failed_below_retry_ceiling",
+      {
+        delivery_status: "FAILED",
+        block_reason: "ENVIRONMENT_DECLARATION_MISSING",
+        handover_state: "UNCONFIRMED",
+        attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1,
       },
     ],
     [
@@ -296,7 +342,7 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
       "bounced_or_address_blocked",
       { delivery_status: "BOUNCED", handover_state: null, sent_at: null },
     ],
-    ["withheld_no_emails_switch", { delivery_status: "SKIPPED_NO_EMAILS" }],
+    ["withheld_by_choice", { delivery_status: "SKIPPED_NO_EMAILS" }],
     ["withheld_test_site", { delivery_status: "SKIPPED_NON_PRODUCTION" }],
   ])("reports %s for %j", (outcome, columns) => {
     expect(outcomeOf(columns)).toBe(outcome);
@@ -313,7 +359,12 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
             row({ delivery_status, handover_state, block_reason }),
           );
           expect(projected.outcome).not.toBe("unrecognised_state");
-          expect(projected.blockReason).toBe(block_reason);
+          // A reason is given only beside the outcome it explains.
+          expect(projected.blockReason).toBe(
+            projected.outcome === "held_by_environment_settings"
+              ? block_reason
+              : null,
+          );
         }
       }
     }
@@ -345,6 +396,7 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
       "booking_owner",
       "another_member",
       "no_member_recorded",
+      "member_record_missing",
     ]) {
       expect(tool.project(row({ recipient })).recipient).toBe(recipient);
     }
@@ -355,5 +407,74 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     expect(tool.evidenceScope).toContain("not proof that nothing was sent");
     expect(tool.evidenceScope).toContain("not necessarily delivered or read");
     expect(tool.evidenceScope).toContain("may not have been tried yet");
+    expect(tool.evidenceScope).toContain("older emails are deleted");
+    expect(tool.evidenceScope).toContain("merged");
+  });
+
+  it("never lets the stored counter or a withheld email be read as more than they are", () => {
+    // The counter is written to its limit to STOP retries, on emails nobody tried.
+    expect(tool.description).toContain("never report it as how many times");
+    expect(tool.description).toContain("may never have been tried");
+    // Two writers record the same status, and the columns cannot tell them apart.
+    expect(tool.description).toContain('"No emails" switch');
+    expect(tool.description).toContain("whoever created the booking");
+  });
+
+  it("reports a missing time as null, not as an empty value", () => {
+    expect(
+      tool.project(
+        row({ created_at: null, last_attempt_at: null, sent_at: null }),
+      ),
+    ).toMatchObject({ createdAt: null, lastAttemptAt: null, sentAt: null });
+  });
+
+  it("renders a full answer of its widest rows inside one evidence block", () => {
+    // Rows past the block's cap are dropped from the END, so a scope line that grew too
+    // long would silently lose the oldest emails and still read as the whole answer.
+    const longest = (values: readonly string[]) =>
+      values.reduce((a, b) => (b.length > a.length ? b : a));
+    const template = longest(
+      Object.keys(EMAIL_AUDIT_DEFAULTS).map((name) =>
+        String(tool.project(row({ template_name: name })).template),
+      ),
+    );
+    const held = longest(Object.values(EmailDeliveryBlockReason));
+    const widest = [
+      row({
+        template_name: template,
+        delivery_status: "FAILED",
+        handover_state: "PENDING",
+        block_reason: held,
+        recipient: "member_record_missing",
+      }),
+      row({
+        template_name: template,
+        delivery_status: "FAILED",
+        handover_state: "UNCONFIRMED",
+        attempts: EMAIL_RETRY_MAX_ATTEMPTS,
+        recipient: "member_record_missing",
+      }),
+    ];
+    for (const columns of widest) {
+      const rows = Array.from({ length: tool.rowLimit }, () =>
+        tool.project(columns),
+      );
+      const rendered = renderToolResultEvidence({
+        schemaVersion: 1,
+        status: "ok",
+        toolId: tool.id,
+        label: tool.label,
+        rows,
+        truncated: false,
+        evidenceScope: tool.evidenceScope,
+        observedAt: "2026-07-01T00:00:00.000Z",
+        audit: {} as never,
+      });
+      expect(rendered.block.length).toBeLessThanOrEqual(
+        DIAGNOSTICS_TOOL_BOUNDS.renderedBlockMaxChars,
+      );
+      expect(rendered.rowsListed).toBe(tool.rowLimit);
+      expect(rendered.evidenceState).toBe("ok");
+    }
   });
 });

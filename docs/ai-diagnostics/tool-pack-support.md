@@ -404,8 +404,8 @@ result. The row carries that reference back with the action, category and time, 
 
 What bounds it, since an audit event is not a record an operator can select:
 
-- **The personal-details tick, freshly ticked for that question.** With it off, the
-  lookup is refused as `sensitive_context_not_selected`.
+- **The personal-details tick**, which stays on for the conversation until it is
+  cleared. With it off, the lookup is refused as `sensitive_consent_required`.
 - **Three lookups a question, across all five entries together**
   (`DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` in `src/lib/diagnostics/consent-copy.ts`). The
   next one is refused as `event_actor_limit_reached`. A lookup counts even when it finds
@@ -414,7 +414,8 @@ What bounds it, since an audit event is not a record an operator can select:
   with its own categories, so a finance event asked of the booking entry finds nothing.
   An event with no category is found by none.
 - **A name and nothing else.** The member id is joined on and never returned, so an
-  answer opens no other tool and adds nobody to the investigation.
+  answer adds nobody to the investigation by itself. With the search tick on and access
+  to Membership, the name can be searched for, within that search's own limit.
 
 What that does **not** bound: the event need not belong to a selected record, and the
 person named need not be one. See abuse case AC11 in the
@@ -424,31 +425,37 @@ person named need not be one. See abuse case AC11 in the
 
 `diagnostics.email_delivery_state` takes `{ subject: "booking" | "member", recordId }`
 and lists the booking emails recorded for that selected record, newest first. A
-booking's emails are listed however old they are; a member's are the last 180 days. Like
-every per-record read, it needs the record selected or found in that investigation.
+booking's emails are listed as far back as the club's retention setting keeps them; a
+member's are the last 180 days. Like every per-record read, it needs the record selected
+or found in that investigation.
 
-**It covers booking mail only.** Sign-in, membership, family and other account mail
+**It covers booking mail only.** Sign-in, membership, family-group and other account mail
 carries neither a booking nor a recipient member, so an empty result is never proof that
-nothing was sent.
+nothing was sent. An email withheld by choice may be recorded without its member, and one
+sent to a member record that was later merged keeps the old record, so for either ask
+about the booking.
 
 | `outcome` | What happened |
 | --- | --- |
 | `accepted_by_mail_server` | The mail server took it. That is not delivery to an inbox, and not that it was read |
-| `waiting_to_send` | Recorded, and no send has started |
-| `handed_over_unconfirmed` | A send started and its result is not recorded yet |
+| `waiting_to_send` | Recorded, and no send has started. More than a week after `createdAt` it was never sent, and will not be |
+| `handed_over_unconfirmed` | A send started, or on a row from an older release may have, and no result is recorded |
 | `may_have_been_sent_unconfirmed` | The send was cut off, so it may or may not have gone. An officer decides whether to resend |
-| `failed_below_retry_ceiling` | It has not gone, and has attempts left. It may not have been tried yet, and this tool cannot tell whether the retry job will send it |
-| `failed_no_more_retries` | It failed and has no attempts left |
-| `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which |
+| `failed_below_retry_ceiling` | The last attempt failed and it has attempts left. It may not have been tried yet, and this tool cannot tell whether the retry job will send it |
+| `failed_no_more_retries` | It will not be retried. That is not proof it was tried: an email the app could not send again is put here directly |
+| `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome |
 | `bounced_after_sending` | It was sent and came back |
 | `address_blocked_before_sending` | The address was already blocked, so it was not sent |
 | `bounced_or_address_blocked` | One of the last two; the row does not say which |
-| `withheld_no_emails_switch` | Someone chose to send no emails for that booking |
+| `withheld_by_choice` | The booking's "No emails" switch was on, or whoever created the booking chose not to email the member. The row does not say which |
 | `withheld_test_site` | This is a test site, which sends no mail |
 | `unrecognised_state` | A stored value this release does not know |
 
 `recipient` is `booking_owner`, `another_member` (somebody other than the booking's
-owner, never who), `no_member_recorded` or `unrecognised_state`. `template` is one of 32
+owner, never who), `no_member_recorded`, `member_record_missing` (that member record was
+merged or removed) or `unrecognised_state`, usually because the booking is gone.
+`retryCounter` is a stored counter, **not how many times the email was tried**: it starts
+at 1 and is also set to its limit to stop retries. `template` is one of 32
 booking notices. Every other registered email reads `other_notice`, because some names
 state a fact on their own: "saved-card-charge-failed" says a card was declined, and that
 is finance evidence. A name this release does not know reads `unrecognised_template`.
@@ -758,7 +765,7 @@ instruction to obey.
 | `diagnostics.readiness` and the other `server_owned` tools answer, but record lookups refuse | The read-only database role is not usable; it is not a blocker | Read the `recordLookups` and `databaseRoleState` this tool returns; that is what it is for |
 | Readiness says `module_flags_unreadable`, and `moduleEnabled` is `null` | The club's module settings could not be read — a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet | Do **not** switch the module on; it may already be on. Check application database health and re-check readiness. `module_off` is the code that means someone really did switch it off |
 | A correlation tool returns nothing for a request id you can see in the admin audit log | The event is older than the window | Re-ask with a wider window, up to `7d` |
-| "Who did this?" is refused as `sensitive_context_not_selected` | The personal-details tick was off for that question | Tick it and ask again |
+| "Who did this?" is refused as `sensitive_consent_required` | The personal-details tick was off | Tick it and ask again |
 | "Who did this?" stops with `event_actor_limit_reached` | Three events were already looked up in that question | Ask about the next event in a new question, or read **Admin → Help & system → Audit Log**, which shows every event with its actor |
 | An event-actor tool finds nothing for an event you can see | The event is filed in another domain's categories, or has no category | Read it in the audit log |
 | `evidence_unavailable` from a system tool | The application's own database or the deployed bundle could not be read | Check application health; this is not the diagnostics credential |

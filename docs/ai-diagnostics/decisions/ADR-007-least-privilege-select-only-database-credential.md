@@ -166,7 +166,9 @@ addendum describes: on the next deploy, with no migration and no second path.
   person's recorded activity, for as long as audit rows are kept. The tick, the limit
   of three and the area checks are in the application, so they do not apply to a direct
   connection. `EmailLog` adds which booking notices a member was sent and when, but no
-  address or wording.
+  address or wording. The allowlist of template names is in the application too, so a
+  direct connection reads the kind and time of every email, including a declined-card
+  notice, and sign-in and account mail, though not who that mail was for.
 - **The old version during a switch** reads the wider role as `over_privileged` and
   refuses its record lookups until cutover
   ([deployment.md](../deployment.md#adding-a-relation-grant-later)).

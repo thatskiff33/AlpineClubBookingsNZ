@@ -280,6 +280,11 @@ describe("evidence states (#2375)", () => {
       "personal_details_required",
     );
     expect(isWithheldEvidenceState("personal_details_required")).toBe(true);
+    // An event-actor lookup is refused with this state too, and an audit event is
+    // never a record in the question.
+    expect(
+      DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS.personal_details_required,
+    ).not.toContain("part of this question");
     expect(
       isPersonalDetailsWithheldEvidenceState("personal_details_required"),
     ).toBe(true);

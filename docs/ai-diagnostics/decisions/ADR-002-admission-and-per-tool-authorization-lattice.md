@@ -115,6 +115,8 @@ the area that already governs its data in the admin route lattice
 | Tool pack / child | Evidence it reads | Required (fresh) permission |
 | --- | --- | --- |
 | Config & readiness, sanitized correlation (AID-6A, #2375) | module flags, readiness/health, sanitized audit/error correlation | `support:view` |
+| Who one audit event was recorded against, one entry per domain (ALP-946) | the audit event's own id and codes, and the recorded member's name | `support:view` **and** the area of the event's domain (`support:view` alone for system events) |
+| Booking email delivery state (ALP-946) | the delivery outcome of one booking's or one member's booking emails | `support:view` **and** `bookings:view` **and** `membership:view` |
 | Booking search, booking summary/link/party/request/audit evidence, per-night capacity (AID-6B, #2376) | bookings, party and stay ranges, change and policy-exception requests, booking audit history, the authoritative capacity calculation | `bookings:view` |
 | Booking bed-allocation and double-bed-sharing state (AID-6B, #2376) | the selected booking's allocations plus the live membership and confirmed partner-link facts for both occupants | `bookings:view` **and** `membership:view` |
 | Member search, per-member evidence, member eligibility (AID-6B, #2376) | members, subscription rows by season, family-group and parent/dependent links, membership audit history, the authoritative eligibility calculation | `membership:view` |

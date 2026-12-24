@@ -37,6 +37,10 @@ import { z } from "zod";
 
 import { adminMenuPath } from "@/lib/admin-menu-path";
 import {
+  XERO_BOOKING_INVOICE_EMAIL_TEMPLATE,
+  XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
+} from "@/lib/booking-email-suppression";
+import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
 } from "@/lib/email-message-audit-defaults";
@@ -105,10 +109,16 @@ const NAMED_TEMPLATES: ReadonlySet<string> = new Set<EmailAuditTemplateName>([
   "member-guest-request-withdrawn",
 ]);
 
+/** Emails Xero sends for the club: recorded by name, but not in the template registry. */
+const XERO_SENT_TEMPLATES: ReadonlySet<string> = new Set([
+  XERO_BOOKING_INVOICE_EMAIL_TEMPLATE,
+  XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
+]);
+
 function projectTemplate(value: unknown): string {
   const name = String(value ?? "");
   if (NAMED_TEMPLATES.has(name)) return name;
-  return Object.hasOwn(EMAIL_AUDIT_DEFAULTS, name)
+  return Object.hasOwn(EMAIL_AUDIT_DEFAULTS, name) || XERO_SENT_TEMPLATES.has(name)
     ? "other_notice"
     : "unrecognised_template";
 }
@@ -136,6 +146,8 @@ type DeliveryFacts = {
   sent: boolean;
 };
 
+const HELD_BY_ENVIRONMENT = "held_by_environment_settings";
+
 /**
  * What one row says happened, by status.
  *
@@ -146,6 +158,11 @@ type DeliveryFacts = {
  * can know; it reports only what the granted columns show, and the scope line says
  * where to look for the rest. What the two do share, the ceiling, the first attempt and
  * the unconfirmed-delivery rule, comes from `retry-selection.ts`.
+ *
+ * A STORED BLOCK REASON CAN BE OUT OF DATE. The gate that writes it runs before any
+ * hand-over, but a retry that later claims the row leaves the reason there until it
+ * ends. So a failed row is "held" only while nothing has been handed over: past that,
+ * the member may have the email, and saying it was held would invite a second one.
  *
  * Exhaustive over the enum, so a new status fails to compile until it is worded here.
  */
@@ -159,7 +176,9 @@ const OUTCOME_BY_STATUS: Record<
       ? "waiting_to_send"
       : "handed_over_unconfirmed",
   FAILED: ({ attempts, blocked, handoverState }) => {
-    if (blocked) return "held_by_environment_settings";
+    if (blocked && (handoverState === null || handoverState === "PENDING")) {
+      return HELD_BY_ENVIRONMENT;
+    }
     if (isUnconfirmedDeliveryAwaitingOfficer({ attempts, handoverState })) {
       return "may_have_been_sent_unconfirmed";
     }
@@ -173,7 +192,10 @@ const OUTCOME_BY_STATUS: Record<
       ? "address_blocked_before_sending"
       : "bounced_or_address_blocked";
   },
-  SKIPPED_NO_EMAILS: () => "withheld_no_emails_switch",
+  // Two writers: the booking's "No emails" switch, and the choice not to email the
+  // member made while creating it (`xero-booking-invoices.ts`). No granted column says
+  // which.
+  SKIPPED_NO_EMAILS: () => "withheld_by_choice",
   SKIPPED_NON_PRODUCTION: () => "withheld_test_site",
 };
 
@@ -206,14 +228,15 @@ function projectDelivery(row: Record<string, unknown>): {
   ) {
     return { outcome: UNRECOGNISED_STATE, blockReason };
   }
+  const outcome = OUTCOME_BY_STATUS[status]({
+    attempts,
+    blocked: block !== null,
+    handoverState: handover,
+    sent: instantOrNull(row.sent_at) !== null,
+  });
   return {
-    outcome: OUTCOME_BY_STATUS[status]({
-      attempts,
-      blocked: block !== null,
-      handoverState: handover,
-      sent: instantOrNull(row.sent_at) !== null,
-    }),
-    blockReason,
+    outcome,
+    blockReason: outcome === HELD_BY_ENVIRONMENT ? blockReason : null,
   };
 }
 
@@ -221,6 +244,7 @@ const RECIPIENTS: ReadonlySet<string> = new Set([
   "booking_owner",
   "another_member",
   "no_member_recorded",
+  "member_record_missing",
 ]);
 
 function projectRecipient(value: unknown): string {
@@ -241,10 +265,12 @@ type EmailDeliveryArgs = z.infer<typeof emailDeliveryArgsSchema>;
  * One statement for both subjects: the one that was not asked for is bound NULL, and
  * `= NULL` matches nothing. The window applies to the member arm only, because that arm
  * has no index of its own and `createdAt` is what keeps its read cheap; a booking's
- * emails are found by the `bookingId` index however old they are.
+ * emails are found by the `bookingId` index, back as far as the retention job keeps them.
  *
  * `recipient` is relative to the BOOKING, so for a member subject `another_member` means
- * the selected member received it without owning the booking.
+ * the selected member received it without owning the booking. A merge moves the booking
+ * to the surviving member and leaves the removed member's id on the email, so without
+ * the `Member` join the owner's own email would read as somebody else's.
  */
 const EMAIL_DELIVERY_SQL = `SELECT
   e."templateName" AS template_name,
@@ -254,6 +280,7 @@ const EMAIL_DELIVERY_SQL = `SELECT
   e."attempts" AS attempts,
   CASE
     WHEN e."bookingRecipientMemberId" IS NULL THEN 'no_member_recorded'
+    WHEN r."id" IS NULL THEN 'member_record_missing'
     WHEN b."id" IS NULL THEN '${UNRECOGNISED_STATE}'
     WHEN b."memberId" = e."bookingRecipientMemberId" THEN 'booking_owner'
     ELSE 'another_member'
@@ -263,6 +290,7 @@ const EMAIL_DELIVERY_SQL = `SELECT
   ${utcInstant('e."sentAt"')} AS sent_at
 FROM public."EmailLog" e
 LEFT JOIN public."Booking" b ON b."id" = e."bookingId"
+LEFT JOIN public."Member" r ON r."id" = e."bookingRecipientMemberId"
 WHERE e."bookingId" = $1::text
   OR (
     e."bookingRecipientMemberId" = $2::text
@@ -274,9 +302,9 @@ const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
   id: DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   source: "select_only_sql",
   label: "Whether booking emails were sent",
-  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it went to (booking_owner, another_member meaning somebody other than the booking's owner, or no_member_recorded), how many attempts were made, and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "failed_below_retry_ceiling" can include an email not yet tried, and this tool cannot tell whether the retry job will send it again. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
+  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it was for (booking_owner; another_member, somebody other than the booking's owner; no_member_recorded; member_record_missing, a member record since merged or removed; or unrecognised_state, usually because the booking itself is gone), and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "handed_over_unconfirmed" means a send started, or may have, and no result is recorded. "waiting_to_send" on an email recorded more than a week ago means it was never sent. "failed_below_retry_ceiling" can include an email not yet tried, and this tool cannot tell whether the retry job will send it again; "failed_no_more_retries" may never have been tried either. "withheld_by_choice" means the booking's "No emails" switch was on, or whoever created the booking chose not to email the member: this tool cannot tell which. retryCounter is a stored counter that is also set to its limit to stop retries: never report it as how many times an email was sent or tried. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
   requiredAreas: ["support", "bookings", "membership"],
-  evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet, and whether the retry job will send it again is shown on ${adminMenuPath("email-deliverability")}, not here.`,
+  evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family-group and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member, older emails are deleted under the club's retention setting, and emails to a member record since merged into this one are listed only under their booking. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet, and whether the retry job will send it again is shown on ${adminMenuPath("email-deliverability")}, not here.`,
   argsSchema: emailDeliveryArgsSchema,
   inputSchema: {
     type: "object",
@@ -306,9 +334,9 @@ const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
     template: projectTemplate(row.template_name),
     ...projectDelivery(row),
     recipient: projectRecipient(row.recipient),
-    attempts: countOrNull(row.attempts),
-    createdAt: instantOrNull(row.created_at) ?? "",
-    lastAttemptAt: instantOrNull(row.last_attempt_at) ?? "",
+    retryCounter: countOrNull(row.attempts),
+    createdAt: instantOrNull(row.created_at),
+    lastAttemptAt: instantOrNull(row.last_attempt_at),
     sentAt: instantOrNull(row.sent_at),
   }),
   rowLimit: AID6B_HISTORY_ROW_LIMIT,

@@ -106,8 +106,9 @@ exactly five entries) puts these in its place:
 - the **personal-details tick**, which now also allows these lookups;
 - **three events a question**, across the five entries together, found or not;
 - the areas and audit categories of the event's own domain;
-- one name and no id, so the answer opens nothing else and joins nobody to the
-  question.
+- one name and no id, so the answer joins nobody to the question by itself. With the
+  search tick on and access to Membership, the name can be searched for like any other,
+  within that search's own limit of three.
 
 **These bounds are the lane's choice, not the owner's wording**, and so is the hedge that
 every surface carries: the name is the member recorded against the event, who may be

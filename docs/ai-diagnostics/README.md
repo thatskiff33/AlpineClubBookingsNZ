@@ -585,9 +585,10 @@ application's own authoritative calculations.** Sixteen entries. Full reference:
 This section previously recorded the gap: `surfacesPersonalData` was declared
 truthfully across the packs and gated nothing. AID-7a closed it.
 
-An entry that surfaces personal data now either names the record it reads or
-declares itself a record **search**, and `defineDiagnosticsTool` refuses to define
-one that does neither — the registry does not build. The executor then refuses a
+An entry that surfaces personal data now names the record it reads, declares itself a
+record **search**, or holds the one closed exemption for an audit event's recorded member
+(`personalReadExemption`, five entries, ALP-946). `defineDiagnosticsTool` refuses to define
+one that does none of these — the registry does not build. The executor then refuses a
 per-record read of a record outside the investigation (`record_not_included`),
 refuses an entry whose rows name people when the personal-details tick is off
 (`sensitive_consent_required`), and refuses a model-invoked search on a request with

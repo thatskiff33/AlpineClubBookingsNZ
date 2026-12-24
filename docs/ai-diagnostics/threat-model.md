@@ -260,7 +260,9 @@ flowchart TD
     nothing still counts, so guessing costs the same as asking;
   - each lookup takes one exact event id and the domain's own areas, and there is no
     search by person;
-  - the member's id is never returned, so a name opens no other read;
+  - the member's id is never returned, and a name adds nobody to the question by itself.
+    With the **search** tick on as well, and access to Membership, the assistant can
+    search for that name and join the member it finds, as one of AC10's three;
   - someone who has deleted their account is never named;
   - the name is reported as the member **recorded against** the event, who may be the
     person it was about, so it cannot be quoted as proof;
