@@ -10,14 +10,18 @@ const mocks = vi.hoisted(() => ({
   paymentsOfInvoices: vi.fn(),
   paymentFindMany: vi.fn(),
   updateMany: vi.fn(),
+  transaction: vi.fn(),
+  recordExcess: vi.fn(),
   readNoteOwners: vi.fn(),
   anchorDecisionOfSync: vi.fn(),
   decide: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { xeroObjectLink: { findMany: mocks.linkFindMany }, payment: { findMany: mocks.paymentFindMany, updateMany: mocks.updateMany } },
+  prisma: { xeroObjectLink: { findMany: mocks.linkFindMany }, payment: { findMany: mocks.paymentFindMany, updateMany: mocks.updateMany }, $transaction: mocks.transaction },
 }));
+// #5561 (`INV-PAY-180`): what a lowered bank transfer leaves above its booking is pinned in `uncounted-note-excess.test.ts`.
+vi.mock("@/lib/xero-inbound/uncounted-note-excess", async (importOriginal) => ({ ...((await importOriginal()) as object), recordUncountedNoteExcess: mocks.recordExcess }));
 vi.mock("@/lib/logger", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 vi.mock("@/lib/club-format-settings", () => ({ getClubFormat: vi.fn(async () => ({ timeZone: "Pacific/Auckland" })) }));
 
@@ -126,6 +130,9 @@ describe("the recount decides the anchor when the stored rule says so", () => {
     );
     mocks.decide.mockResolvedValue({ totals: new Map([[ANCHOR, { cents: 0, correctionCents: 0 }]]), syncedNoteOwner: { anchorPaymentId: ANCHOR, directPaymentIds: new Set() } });
     mocks.updateMany.mockResolvedValue({ count: 1 });
+    // #5561: a bank transfer's lowered total is claimed under its Payment row, so its write opens a transaction.
+    mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback({ $executeRaw: vi.fn(async () => 1), payment: { updateMany: mocks.updateMany } }));
     ({ repairRefundedPaymentBusinessState } = await import("@/lib/xero-inbound/credit-note-repairs"));
   });
 
@@ -140,6 +147,7 @@ describe("the recount decides the anchor when the stored rule says so", () => {
     expect(onRecount).toHaveBeenCalledWith([ANCHOR]);
     expect(mocks.anchorDecisionOfSync).toHaveBeenCalledWith(NOTE, ANCHOR, expect.anything());
     expect(mocks.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: ANCHOR }), data: { refundedAmountCents: 0 } }));
+    expect(mocks.recordExcess).toHaveBeenCalledTimes(1);
   });
 
   it("nothing stored past the anchor and nothing named: the sync decides none (#3979)", async () => {

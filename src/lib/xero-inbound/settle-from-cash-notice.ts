@@ -21,12 +21,16 @@ import {
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   asIbSettlementFigureCheckSnapshot,
   type IbSettlementFigureCheckEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import type { CashSettlementPlan, InvoiceCash } from "./settle-from-cash";
+import { supplementaryBilledCents } from "./supplementary-billed";
+import { recheckUncountedNoteExcess } from "./uncounted-note-excess";
 
 /** What the settle tells the operators about the figure it recorded. */
 export type CashSettlementNotice = {
@@ -41,32 +45,6 @@ export type CashSettlementNotice = {
   /** Whether the booking has a supplementary invoice of its own. */
   hasSupplementaryInvoice: boolean;
 };
-
-/**
- * What the booking's own supplementary invoices bill: the edits that raised one
- * (an active `SUPPLEMENTARY_INVOICE` link), each its price change plus fee.
- */
-async function supplementaryBilledCents(tx: Prisma.TransactionClient, bookingId: string): Promise<number> {
-  const modifications = await tx.bookingModification.findMany({
-    where: { bookingId },
-    select: { id: true, priceDiffCents: true, changeFeeCents: true },
-  });
-  if (modifications.length === 0) return 0;
-  const links = await tx.xeroObjectLink.findMany({
-    where: {
-      localModel: "BookingModification",
-      localId: { in: modifications.map((modification) => modification.id) },
-      xeroObjectType: "INVOICE",
-      role: "SUPPLEMENTARY_INVOICE",
-      active: true,
-    },
-    select: { localId: true },
-  });
-  const invoiced = new Set(links.map((link) => link.localId));
-  return modifications
-    .filter((modification) => invoiced.has(modification.id))
-    .reduce((sum, modification) => sum + Math.max(0, modification.priceDiffCents + modification.changeFeeCents), 0);
-}
 
 /**
  * The cross-check, and the notice it and a refusal produce, read inside the
@@ -143,6 +121,8 @@ async function findCashSettlementMarker(
     where: {
       bookingId,
       type: BookingEventType.CANCELLED,
+      // The settle's own marker, never an uncounted note's on the same invoice (#5561).
+      reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
       snapshot: { path: ["kind"], equals: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND },
       AND: [{ snapshot: { path: ["invoiceId"], equals: invoiceId } }],
     },
@@ -210,7 +190,8 @@ export async function raiseCashSettlementAlert(input: {
   payment: { id?: string; bookingId: string; booking: { checkIn: Date; checkOut: Date } };
   memberName: string;
   marker: CashSettlementMarker;
-  invoiceId: string;
+  /** Null when no one invoice names the payment (#5561): the alert then carries no Xero link. */
+  invoiceId: string | null;
   format: ClubFormat;
 }): Promise<void> {
   const { payment, marker } = input;
@@ -225,6 +206,7 @@ export async function raiseCashSettlementAlert(input: {
       recordedCents: snapshot.recordedCents,
       xeroCashCents: snapshot.cashCents,
       owedCents: snapshot.owedCents,
+      uncountedNote: snapshot.uncountedNote,
     },
     "Internet Banking settlement: the recorded figure needs an operator's check (#3979)",
   );
@@ -240,14 +222,22 @@ export async function raiseCashSettlementAlert(input: {
   // existing cooldown claim, so neither repeats a sent or exhausted marker.
   const current = await prisma.bookingEvent.findUnique({
     where: { id: marker.id },
-    select: { snapshot: true },
+    select: { snapshot: true, reason: true },
   });
   const fresh = asIbSettlementFigureCheckSnapshot(current?.snapshot);
-  if (!fresh || fresh.alertSentAt || (fresh.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) return;
+  if (!fresh || current?.reason === IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON || fresh.alertSentAt || (fresh.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) return;
   snapshot = fresh;
+  // #5561: the note may be back on the invoice, or the booking changed, since the marker was written. The figures sent are
+  // the ones that stand now, and an ask with nothing left above the booking is closed instead. A failed recheck throws, for the next run.
+  if (fresh.uncountedNote) {
+    const rechecked = await recheckUncountedNoteExcess({ id: marker.id, bookingId: payment.bookingId, snapshot: fresh });
+    if (!rechecked) return;
+    snapshot = rechecked;
+  }
 
+  // An uncounted note's marker reads no cash, so it says nothing about the member's payment (#5561).
   const owed =
-    snapshot.owedCents === null ? null : snapshot.cashCents > snapshot.owedCents ? "overpaid" : "underpaid";
+    snapshot.owedCents === null || snapshot.cashCents === null ? null : snapshot.cashCents > snapshot.owedCents ? "overpaid" : "underpaid";
   try {
     const outcome = await sendAdminBankTransferSettlementFigureAlert(
       {
@@ -261,9 +251,12 @@ export async function raiseCashSettlementAlert(input: {
         recordedCents: snapshot.recordedCents,
         cashCents: snapshot.cashCents,
         owedCents: snapshot.owedCents,
+        uncountedExcessCents: snapshot.uncountedNote?.excessCents ?? null,
+        uncountedWithEarlierAlertsCents: snapshot.uncountedNote?.withEarlierAlertsCents ?? null,
+        uncountedKeptAboveCents: snapshot.uncountedNote?.keptAboveCents ?? null,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         // Cross-lane #2283: Xero deep links are BUILT, never hand-rolled.
-        xeroInvoiceUrl: buildXeroInvoiceUrl(input.invoiceId),
+        xeroInvoiceUrl: input.invoiceId ? buildXeroInvoiceUrl(input.invoiceId) : null,
       },
       input.format,
     );
@@ -278,11 +271,12 @@ export async function raiseCashSettlementAlert(input: {
     );
     await prisma.bookingEvent.updateMany({
       // A sender that outlived its cooldown cannot erase a newer sent stamp.
-      where: { id: marker.id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
+      // The marker keeps the figures it was written with, so the next recheck starts from them.
+      where: { id: marker.id, snapshot: { equals: fresh as unknown as Prisma.InputJsonValue } },
       data: {
         snapshot: {
-          ...snapshot,
-          alertUndeliveredCount: (snapshot.alertUndeliveredCount ?? 0) + 1,
+          ...fresh,
+          alertUndeliveredCount: (fresh.alertUndeliveredCount ?? 0) + 1,
         } as unknown as Prisma.InputJsonValue,
       },
     });
@@ -293,6 +287,8 @@ export async function raiseCashSettlementAlert(input: {
     .update({
       where: { id: marker.id },
       data: {
+        // A cancel can have closed the ask while this email was going out; it was sent, so the reason says so again.
+        ...(snapshot.uncountedNote ? { amountCents: snapshot.uncountedNote.excessCents, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } : {}),
         snapshot: { ...snapshot, alertSentAt: new Date().toISOString() } as unknown as Prisma.InputJsonValue,
       },
     })

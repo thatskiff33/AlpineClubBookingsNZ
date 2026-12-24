@@ -1,7 +1,7 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
-import { redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { redactAddressSecrets, redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
@@ -184,14 +184,14 @@ const USER_AGENT_KEY = /user[-_]agent/i;
 /**
  * `text` with every secret the log redactor knows blanked out. When the text
  * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
- * that part, so what it left alone before the bracket gets its own pass. It
+ * the addresses in what comes before, so that gets its own full pass here. It
  * also trims the text in that case. A `[REDACTED]` is not such a bracket: a
  * breadcrumb comes through here twice.
  */
 export function redactTokensInText(text: string): string {
   const redacted = redactSensitiveText(text);
   const bracket = text.search(/\[(?!REDACTED\])|\{/);
-  const before = text.slice(0, Math.max(bracket, 0)).trimStart();
+  const before = redactAddressSecrets(text.slice(0, Math.max(bracket, 0)).trimStart());
   return before && redacted.startsWith(before)
     ? redactSensitiveText(before) + redacted.slice(before.length)
     : redacted;

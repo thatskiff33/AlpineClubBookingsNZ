@@ -346,3 +346,16 @@ keywords = [
   [[rules.allowlists]]
   description = "The made-up percent-encoded password PR #5866 commit 1bc34c3b15 wrote into `derived-credential.test.ts` to prove the AI Diagnostics credential derivation decodes an application password before using it. It was never a credential and has no stopword in it. The test now encodes it at run time, so the tree no longer carries it; this entry forgives only that commit's exact literal."
   regexes = ['''^p%40ss%2Fword$''']
+
+# A default rule named again with nothing but an allowlist keeps its own regex
+# and entropy, and gains the entry below (8.28.0). A version that replaced the
+# rule instead would switch it off without an error, so the self-test plants an
+# API key that only this rule reports.
+[[rules]]
+id = "generic-api-key"
+
+  # One exact literal, forgiven for this rule only, for the reason given on the
+  # connection-string rule's last entry.
+  [[rules.allowlists]]
+  description = "The 16 hex digits in counting order that PR #6046 commit d4ddac9e1f repeated four times in `redact-sensitive-json.test.ts` to build a made-up link token. It was never a credential; the rule read it because the constant is called `token`. The test now builds it from `\"a1\".repeat(32)`, so the tree no longer trips the rule; this entry forgives only that commit's exact literal."
+  regexes = ['''^0123456789abcdef$''']

@@ -100,7 +100,8 @@ export async function sendAdminSecondInstrumentSettlementConflictAlert(data: {
 /**
  * #3979 (`INV-PAY-125`): the inbound settle recorded a bank transfer but kept
  * the stored figure instead of the invoice's cash, or the cash is not what the
- * booking owes. It first shipped through `sendAdminPaymentFailureAlert`
+ * booking owes; or (#5561, `INV-PAY-180`) a credit note that stopped counting
+ * left it above the booking. It first shipped through `sendAdminPaymentFailureAlert`
  * ("Payment Failed"), which misdescribed it and let the `adminPaymentFailure`
  * checkbox mute it. ITS OWN SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE and
  * delivery-locked in the registry, through `sendUnmuteableAdminAlert`, as #3638's
@@ -118,8 +119,14 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
   owed: "overpaid" | "underpaid" | null;
   hasSupplementaryInvoice: boolean;
   recordedCents: number;
-  cashCents: number;
+  cashCents: number | null;
   owedCents: number | null;
+  /** #5561 (`INV-PAY-180`): what a credit note that stopped counting left above the booking. */
+  uncountedExcessCents: number | null;
+  /** #5561: the most this and an alert already emailed can be about together, where they may share money. */
+  uncountedWithEarlierAlertsCents: number | null;
+  /** #5561: all the paid cancel kept above the price, on an ask it wrote: that can include what a policy kept on an earlier edit. */
+  uncountedKeptAboveCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
 },
@@ -142,7 +149,7 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
       checkOut: emailCalendarDay(data.checkOut),
       bookingId: data.bookingId,
       amount: formatMoneyCents(data.recordedCents, format),
-      paidAmount: formatMoneyCents(data.cashCents, format),
+      paidAmount: data.cashCents === null ? "check in Xero" : formatMoneyCents(data.cashCents, format),
       amountOwing: data.owedCents === null ? "as recorded" : formatMoneyCents(data.owedCents, format),
       xeroInvoiceNumber: data.xeroInvoiceNumber ?? "",
       xeroObjectUrl: xeroInvoiceUrl ?? "",
@@ -152,6 +159,9 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
         keptReason: data.keptReason,
         owed: data.owed,
         hasSupplementaryInvoice: data.hasSupplementaryInvoice,
+        uncountedExcess: data.uncountedExcessCents ? formatMoneyCents(data.uncountedExcessCents, format) : null,
+        uncountedWithEarlierAlerts: data.uncountedWithEarlierAlertsCents ? formatMoneyCents(data.uncountedWithEarlierAlertsCents, format) : null,
+        uncountedKeptAbove: data.uncountedKeptAboveCents ? formatMoneyCents(data.uncountedKeptAboveCents, format) : null,
       }),
     },
     requirement: { area: "finance", level: "edit" },

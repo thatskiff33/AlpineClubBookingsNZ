@@ -200,28 +200,71 @@ export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND = "ib_settlement_figure_check
 export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON =
   "Xero reported this booking's bank-transfer invoice paid, but the amount the app recorded needs checking: it kept the stored figure, or the cash is not what the booking owes. The booking was not cancelled.";
 
+/**
+ * #5561 (`INV-PAY-180`): the same marker's second reason. A credit note counted
+ * as refunded on the booking's bank transfer stopped counting, or counts for
+ * less, and left the recorded payment above what the booking accounts for. One
+ * kind, because it is one alert ("bank transfer amount needs checking") with one
+ * sender; its own reason, because the settle's names a paid invoice that did not
+ * just happen.
+ */
+export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
+  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counts for less than it did, so the recorded payment is more than the booking accounts for. Check in Xero whether the member paid it, and whether it has already gone back to them. This note cancels nothing.";
+
+/**
+ * The reason that replaces it when the sender's recheck finds nothing left
+ * above the booking (`recheckUncountedNoteExcess`), or a paid cancel keeps
+ * nothing above the price (`recordCancelKeptNoteExcess`): the ask is closed, no
+ * email goes, and the staff timeline says why.
+ */
+export const IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON =
+  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking, or its cancellation, dealt with the recorded payment. No email was sent. This note cancels nothing.";
+
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;
 
-export interface IbSettlementFigureCheckEventSnapshot {
+interface IbSettlementFigureCheckSnapshotBase {
   kind: typeof IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND;
   /** Failed sends; absent on markers written before #4446. */
   alertUndeliveredCount?: number;
   invoiceId: string | null;
   invoiceNumber: string | null;
-  /** Why the stored figure was kept (`CashSettlementRefusal`), or null when it was not. */
-  refusal: string | null;
   /** The receipt figure recorded, in integer cents. */
   recordedCents: number;
-  /** The invoice's cash as Xero reported it, and whether it was read exactly. */
-  cashCents: number;
-  cashComplete: boolean;
   /** What the booking owes, when the cash disagrees with it; else null. */
   owedCents: number | null;
   hasSupplementaryInvoice: boolean;
   /** When the admin alert was confirmed sent (ISO), or null while it is owed. */
   alertSentAt: string | null;
 }
+
+/** The settle's own marker: the cash its invoice collected, and why the stored figure was kept. */
+interface IbSettleFigureSnapshot extends IbSettlementFigureCheckSnapshotBase {
+  /** Why the stored figure was kept (`CashSettlementRefusal`), or null when it was not. */
+  refusal: string | null;
+  /** The invoice's cash as Xero reported it, and whether it was read exactly. */
+  cashCents: number;
+  cashComplete: boolean;
+  uncountedNote?: undefined;
+}
+
+/** #5561: an uncounted note's marker, which reads no cash and refuses nothing. */
+export interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshotBase {
+  refusal: null;
+  cashCents: null;
+  cashComplete: false;
+  /**
+   * The note that stopped counting, when one was named; the cents it stopped
+   * counting for; how many of them it left above the booking; and, where an
+   * alert already emailed may be about some of the same money, the most the two
+   * can be about together (a cancel's ask only). `keptAboveCents` is on an ask
+   * the paid cancel wrote and on no other: all it kept above the price, which
+   * can include money a policy kept on an earlier edit.
+   */
+  uncountedNote: { creditNoteId: string | null; stoppedCents: number; excessCents: number; withEarlierAlertsCents: number | null; keptAboveCents?: number };
+}
+
+export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;
 
 export function asIbSettlementFigureCheckSnapshot(
   value: unknown
@@ -309,6 +352,13 @@ export function asGroupJoinerPaysOwnSnapshot(
   return null;
 }
 
+/** What the settlement-figure marker is under any of its reasons (#3979, #5561). */
+const IB_SETTLEMENT_FIGURE_CHECK_MARKER = {
+  kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+  adminTitle: "Bank-transfer amount needs checking",
+  tone: "warning",
+} as const;
+
 /**
  * THE ONE LIST of admin-only settlement markers (#3638, `INV-SSOT`). Each is a
  * CANCELLED BookingEvent that cancels nothing, so every consumer that
@@ -342,12 +392,9 @@ export const SETTLEMENT_MARKERS = [
     adminTitle: "May have been paid twice (card and Xero)",
     tone: "danger",
   },
-  {
-    kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
-    reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
-    adminTitle: "Bank-transfer amount needs checking",
-    tone: "warning",
-  },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, adminTitle: "Bank-transfer amount no longer needs checking" },
   {
     kind: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_KIND,
     reason: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
@@ -385,8 +432,9 @@ export const NOT_A_SETTLEMENT_MARKER_WHERE = {
   OR: [{ reason: null }, { reason: { notIn: [...SETTLEMENT_MARKER_EVENT_REASONS] } }],
 } satisfies Prisma.BookingEventWhereInput;
 
+/** Each kind's first entry; a later entry of the same kind is picked by its reason alone. */
 const SETTLEMENT_MARKERS_BY_KIND = new Map<string, SettlementMarker>(
-  SETTLEMENT_MARKERS.map((marker) => [marker.kind, marker]),
+  [...SETTLEMENT_MARKERS].reverse().map((marker) => [marker.kind, marker]),
 );
 
 /**
@@ -397,15 +445,19 @@ const SETTLEMENT_MARKERS_BY_KIND = new Map<string, SettlementMarker>(
 export function settlementMarkerOf(event: {
   type: BookingEventType;
   snapshot: unknown;
+  reason?: string | null;
 }): SettlementMarker | null {
   if (event.type !== BookingEventType.CANCELLED) return null;
   const kind =
     event.snapshot && typeof event.snapshot === "object"
       ? (event.snapshot as { kind?: unknown }).kind
       : undefined;
-  return typeof kind === "string"
-    ? (SETTLEMENT_MARKERS_BY_KIND.get(kind) ?? null)
-    : null;
+  if (typeof kind !== "string") return null;
+  return (
+    SETTLEMENT_MARKERS.find((marker) => marker.kind === kind && marker.reason === event.reason) ??
+    SETTLEMENT_MARKERS_BY_KIND.get(kind) ??
+    null
+  );
 }
 
 /**

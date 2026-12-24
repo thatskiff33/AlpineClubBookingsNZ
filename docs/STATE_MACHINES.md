@@ -2340,6 +2340,24 @@ cash != bookingAmountOwedCents (INV-PAY-119), beyond what supplementary
 The marker is an admin-only `SETTLEMENT_MARKERS` event written in the settle's
 transaction; the alert follows the commit and is recorded on it once sent.
 
+A credit note that stops counting writes the same kind of marker under its own
+reason (#5561, `INV-PAY-180`):
+
+```text
+note voided, taken off the invoice or cut -> refunded total falls, money kept above the booking
+  -> total written -> marker in the same transaction (alertSentAt null)
+paid cancel, in its transaction
+  -> marker still unsent -> cut to what the cancel keeps above the price and its note still leaves on
+     this booking's own invoice, or closed at nothing (terminal)
+  -> money kept above the price for note cents no marker reported (voided before #5561,
+     or while the price covered it) -> marker with all the cancel keeps above the price (alertSentAt null)
+marker over 10 minutes old, unsent -> inbound cron rechecks it under the Payment row
+  -> money still above the booking and still left by the note (no such limit for a note split
+     over another invoice) -> alert at that figure -> alertSentAt set (terminal)
+  -> nothing left (note back on the invoice, booking repriced, money refunded)
+     -> reason rewritten to the closed one, no alert (terminal)
+```
+
 A keep that moves the payment's refunded total and holds it at the
 bank-transfer floor (`INV-ADDPAY-021`) writes a second marker in the same
 transaction (#5289, `ib_kept_settle_floor_alert`), whose floor alert is owed

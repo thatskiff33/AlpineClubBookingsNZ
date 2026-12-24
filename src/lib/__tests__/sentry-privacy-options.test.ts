@@ -379,6 +379,8 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(redactTokensInText(`/verify-email?token=${TOKEN}&x=[1]`)).toBe("/verify-email?token=[REDACTED]&x=[1]");
     expect(redactTokensInText(`/verify-email?token=${TOKEN}`)).toBe("/verify-email?token=[REDACTED]");
     expect(redactTokensInText(` /verify-email?token=${TOKEN}&x=[1]\n`)).not.toContain(TOKEN);
+    // The rest of that text is still judged when its address was already redacted.
+    expect(redactTokensInText(`Bearer ${TOKEN} /pay/${TOKEN} [1]`)).toBe("Bearer [REDACTED] /pay/[REDACTED] [1]");
     expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
     expect(redactTokensInText("[1]")).toBe("[1]");
   });

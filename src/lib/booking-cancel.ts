@@ -118,6 +118,7 @@ import {
   cancellableStatusRefusal,
   isCancellableBookingStatus,
   memberCancelRefusal,
+  NO_PAYMENT_CANCELLABLE_STATUSES,
 } from "@/lib/booking-cancel-eligibility";
 import type { ClubFormat } from "@/lib/club-format";
 import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type InvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
@@ -142,18 +143,7 @@ import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/b
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
 import type { CancelBookingResponse } from "@/lib/booking-cancel-result";
 import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
-
-// The no-payment / holding statuses the shared cancel path may flip straight to
-// CANCELLED with no refund and no external-provider (Stripe/Xero) work. A strict
-// subset of CANCELLABLE_BOOKING_STATUSES. This is the exact WHERE set for the
-// #1311 status-guarded claim-first: a booking that has left this set under the
-// advisory lock (e.g. a concurrent officer approval converting AWAITING_REVIEW
-// -> PENDING) must NOT be clobbered to CANCELLED.
-const NO_PAYMENT_CANCELLABLE_STATUSES: readonly string[] = [
-  "WAITLISTED",
-  "WAITLIST_OFFERED",
-  "AWAITING_REVIEW",
-];
+import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 
 async function reconcileCancelledBookingBedAllocations(
   booking: { id: string; checkIn: Date; checkOut: Date },
@@ -1851,6 +1841,9 @@ async function claimPaidCancellation(
         cardShortfall = await raiseCancelCardShortfallHandBack(tx, { bookingId, paymentId: payment.id, refundAmountCents, plannedCardRefundCents, format, journal, actorMemberId: sessionUserId });
       }
     }
+
+    // #5561 (`INV-PAY-180`): what this keeps above the price for a credit note whose void nothing reported, asked about.
+    await recordCancelKeptNoteExcess(tx, { payment, organiserSettled: fresh.organiserSettled, paidAboveRefundableCents: money.paidAboveRefundableCents });
 
     // #3611: the stay is taken back and what the policy keeps posts as one
     // CANCELLATION_FEE, from the figures frozen above — under the lock(1) this
