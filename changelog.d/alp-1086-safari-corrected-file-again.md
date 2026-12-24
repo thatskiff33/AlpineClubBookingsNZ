@@ -1,0 +1,2 @@
+- **Importing members, paid bookings and configuration: a corrected file can always be chosen again (ALP-1086).**
+  Safari ignored a corrected file saved under the same name: the old error, column choices or import plan stayed. On all three screens the file box now empties once your file is taken, so the corrected file is read straight away. The box itself may then say no file is chosen; the name of your file shows under the box, or beside the error in the member import. Nothing to do after upgrading.

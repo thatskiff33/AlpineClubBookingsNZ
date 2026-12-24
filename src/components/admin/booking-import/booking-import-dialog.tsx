@@ -81,12 +81,20 @@ export function BookingImportDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
-  async function chooseFile(file: File | undefined) {
+  async function chooseFile(input: HTMLInputElement) {
+    const file = input.files?.[0]
+    // Cancelling the file window keeps the file already loaded.
+    if (!file) return
+    // Empty the picker straight away: Safari fires no change event for a file the
+    // picker still holds, so a corrected copy could not be chosen again.
+    input.value = ""
+    setStep("upload")
     setError("")
     setPreview(null)
     setCsvText(null)
-    setFileName("")
-    if (!file) return
+    // Named before it is read, so an unreadable or refused file is named too: the
+    // emptied picker no longer says which it was.
+    setFileName(file.name)
     const text = await file.text()
     if (text.length > MAX_FILE_CHARS) {
       setError("That file is too large for one import")
@@ -97,10 +105,10 @@ export function BookingImportDialog({
       setError(parsed.error)
       return
     }
-    setFileName(file.name)
     setCsvText(text)
     setHeaders(parsed.data.headers)
     setMapping(inferBookingImportColumnMapping(parsed.data.headers))
+    setStep("mapping")
   }
 
   const fileBody = () => ({ lodgeId, csvText, dateFormat, columnMapping: mapping })
@@ -215,10 +223,7 @@ export function BookingImportDialog({
                 type="file"
                 accept=".csv,text/csv"
                 disabled={busy}
-                onChange={(event) => {
-                  setStep("upload")
-                  void chooseFile(event.target.files?.[0]).then(() => setStep("mapping"))
-                }}
+                onChange={(event) => void chooseFile(event.currentTarget)}
               />
               {fileName ? <p className="text-xs text-muted-foreground">{fileName}</p> : null}
             </div>
