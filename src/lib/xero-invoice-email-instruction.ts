@@ -50,8 +50,8 @@
  * the same reason `queueType` is, and that is a property of where it lives
  * rather than a rule somebody has to remember. One value is written after
  * enqueue: {@link XERO_INVOICE_EMAIL_ASKED_BY_EDIT}, on a create that is
- * waiting, running or failed when a booking edit asks the member itself (#5552,
- * #5603). It can only withhold, and a run reads the column again before it
+ * waiting, running or failed when a booking edit asks the member itself, or that
+ * another caller queues around the edit (#5552, #5603). It can only withhold, and a run reads the column again before it
  * decides the email and just before the send.
  *
  * The column is `XeroSyncOperation.invoiceEmailDelivery` — it names how this
@@ -82,7 +82,8 @@ export const XERO_INVOICE_EMAIL_WITHHELD_AT_CREATION = "WITHHELD_AT_CREATION";
  * supplementary invoice, which Xero never emails either. An officer can still
  * send it from Xero. A create queued before the edit takes it too, while it
  * waits or runs, or after it failed (#5552, #5603,
- * `markBookingInvoiceCreatesAskedByEdit`).
+ * `markBookingInvoiceCreatesAskedByEdit`), and so does one another caller queues
+ * around the edit (`markCreateAnEditOvertook`).
  */
 export const XERO_INVOICE_EMAIL_ASKED_BY_EDIT = "ASKED_BY_EDIT";
 
