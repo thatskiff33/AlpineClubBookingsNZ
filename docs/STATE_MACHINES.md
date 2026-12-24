@@ -4766,7 +4766,7 @@ none. A redelivered report can block the address again after a lift (it is
 counted as new when it names no message, or when another report for the
 address was recorded in between); that is another block, so it raises its own
 alert, whatever became of the first one (the once-only key counts the lifts).
-If another report had already blocked it again, officers hear of that block
+If another complaint had already blocked it again, officers hear of that block
 from both. An officer's **Try again** puts the row back to the retry job and
 so is asked too. A copy written by the release before #5568 names no block and
 is replayed unasked, and an owed alert that release stored carries no lift

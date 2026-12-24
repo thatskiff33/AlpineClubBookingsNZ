@@ -33,8 +33,8 @@ const MAX_MEMBER_NAMES = 5;
  * the service's id for the report. A report delivered again after its block
  * was lifted can block the address again; that is another block, whose alert
  * the first one's claim must not swallow, so each lift the block has seen makes
- * a new key (#5568). If something else blocked it again first, officers hear of
- * that block twice: a second true alert, rather than a lost one. A block never
+ * a new key (#5568). If another complaint blocked it again first, officers
+ * hear of that block twice: a second true alert, rather than a lost one. A block never
  * lifted keeps the previous release's key, so that release's claims still count.
  */
 function emailComplaintAlertKey({ suppressionId, liftCount }: ReportedEmailBlock, event: ComplaintFeedbackEvent): string {
