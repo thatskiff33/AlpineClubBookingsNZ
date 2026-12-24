@@ -31,7 +31,7 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { jsonObjectOrNull, readApiErrorBody, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
+import { readApiErrorBody, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   EMAIL_SETTINGS_VIEW_FORBIDDEN,
@@ -39,6 +39,7 @@ import {
   LOAD_TEMPLATES_FALLBACK,
   PREVIEW_FALLBACK,
   emailPreviewRefusal,
+  emailPreviewReply,
   sendEmailWrite,
   type EmailWriteReply,
 } from "@/components/admin/email-settings/email-settings-refusals";
@@ -582,12 +583,10 @@ export function EmailMessageSettingsPanel() {
       });
       const responseBody = await readApiErrorBody(response);
       if (!response.ok) throw emailPreviewRefusal(response.status, responseBody);
-      const preview = jsonObjectOrNull(responseBody);
-      if (typeof preview?.subject !== "string" || typeof preview.html !== "string") {
-        throw new Error(PREVIEW_FALLBACK);
-      }
-      setPreviewSubject(preview.subject);
-      setPreviewHtml(preview.html);
+      const rendered = emailPreviewReply(responseBody);
+      if (!rendered) throw new Error(PREVIEW_FALLBACK);
+      setPreviewSubject(rendered.subject);
+      setPreviewHtml(rendered.html);
     } catch (error) {
       toast.error(refusalMessageOr(error, PREVIEW_FALLBACK));
     }

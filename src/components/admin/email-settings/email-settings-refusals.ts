@@ -1,6 +1,6 @@
 import { refusedWriteFromBody, type RefusedWrite, type WriteRefusalReader } from "@/hooks/refused-write";
 import { loadRefusalFromBody, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
+import { ApiRefusalError, jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -108,4 +108,12 @@ export async function sendEmailWrite(write: EmailWrite, send: () => Promise<Resp
   }
   if (response.ok) return { ok: true, response };
   return { ok: false, refused: emailWriteRefusal(write, response.status, await readApiErrorBody(response)) };
+}
+
+/** A good preview reply's rendered subject and HTML, or `null` when it holds neither. */
+export function emailPreviewReply(body: unknown): { subject: string; html: string } | null {
+  const reply = jsonObjectOrNull(body);
+  const subject = reply?.subject;
+  const html = reply?.html;
+  return typeof subject === "string" && typeof html === "string" ? { subject, html } : null;
 }

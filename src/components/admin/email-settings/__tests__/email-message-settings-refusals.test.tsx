@@ -85,6 +85,9 @@ interface Routes {
   preview?: () => Response;
 }
 
+/** One route answering `answer`, the rest healthy. */
+const only = (route: keyof Routes, answer: () => Response): Routes => ({ [route]: answer }) as Routes;
+
 /** Routes each request by URL and method; anything not given answers as a healthy server would. */
 function serve(routes: Routes = {}) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -173,7 +176,7 @@ const WRITES: Array<[string, EmailWrite, keyof Routes, () => Promise<void>, stri
 
 describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   it.each(refusalCases(emailWriteServerUnconfirmed(write)))("%s", async (caseName, answer, expected) => {
-    serve({ [route]: answer });
+    serve(only(route, answer));
     await act();
     await toastSays(expected);
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
@@ -186,13 +189,13 @@ describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   });
 
   it("shows a 4xx with no sentence as the panel's own failure", async () => {
-    serve({ [route]: () => reply(400, {}) });
+    serve(only(route, () => reply(400, {})));
     await act();
     await toastSays(emailWriteFailed(write));
   });
 
   it("says the route's own 500 could not be confirmed, because the first of its two writes may have landed", async () => {
-    serve({ [route]: () => reply(500, { error: "Internal Server Error" }) });
+    serve(only(route, () => reply(500, { error: "Internal Server Error" })));
     await act();
     await toastSays(emailWriteServerUnconfirmed(write));
   });
@@ -207,7 +210,7 @@ describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   });
 
   it("keeps what was typed after a refused write", async () => {
-    const calls = serve({ [route]: () => reply(500, {}) });
+    const calls = serve(only(route, () => reply(500, {})));
     await act();
     await toastSays(emailWriteServerUnconfirmed(write));
     if (write === "settings") expect(screen.getByLabelText("Club name")).toHaveValue("Typed Club Name");
@@ -217,7 +220,7 @@ describe.each(WRITES)("%s", (_name, write, route, act, typedLabel) => {
   });
 
   it("treats a success whose reply cannot be read as saved, never unconfirmed", async () => {
-    serve({ [route]: () => html(200) });
+    serve(only(route, () => html(200)));
     await act();
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1));
     expect(mocks.toastError).not.toHaveBeenCalled();
