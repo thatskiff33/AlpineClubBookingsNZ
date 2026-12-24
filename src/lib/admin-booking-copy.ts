@@ -34,6 +34,7 @@ import type { ClubDateFormat } from "@/lib/club-time";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { prisma } from "@/lib/prisma";
 import { resolveBookingGuestDietarySeeding } from "@/lib/member-dietary-booking-writes";
+import { seasonSlashLabel } from "@/lib/season-label";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
@@ -50,7 +51,11 @@ function dayDiff(start: Date, end: Date) {
  * before the draft commits, so none may reach the route's last catch: its 500
  * says the copy may have been made (ALP-1092).
  */
-function toApiError(error: unknown, format: ClubDateFormat) {
+function toApiError(
+  error: unknown,
+  format: ClubDateFormat,
+  yearEndMonth: number,
+) {
   if (error instanceof MembershipTypeBookingPolicyError) {
     // The shared message says "Your" to a blocked owner; the reader here is the
     // officer.
@@ -59,7 +64,7 @@ function toApiError(error: unknown, format: ClubDateFormat) {
       block?.scope === "BOOKING_OWNER" && otherBlocks.length === 0;
     return new ApiError(
       onlyOwnerBlocked
-        ? `The booking member's membership type (${block.membershipTypeName}) does not allow lodge bookings.`
+        ? `The booking member's ${seasonSlashLabel(block.seasonYear, yearEndMonth)} membership type (${block.membershipTypeName}) does not allow lodge bookings.`
         : error.message,
       error.status,
     );
@@ -102,6 +107,9 @@ export async function copyBookingToDraft({
   // The club's format (#3565), resolved once, before any transaction or
   // lock below — never per amount and never inside a transaction.
   const format = await clubFormatValues();
+  // The copy's membership season prices from the club's resolved year-end
+  // (#5259), resolved here because the create opens its own transaction.
+  const yearEndMonth = await clubFinancialYearEndMonth();
   const newCheckIn = parseDateOnly(targetCheckIn);
   if (Number.isNaN(newCheckIn.getTime())) {
     throw new ApiError("Invalid target check-in date", 400);
@@ -224,7 +232,7 @@ export async function copyBookingToDraft({
       },
     );
   } catch (error) {
-    throw toApiError(error, format);
+    throw toApiError(error, format, yearEndMonth);
   }
   const linkedMembers = resolved.members;
 
@@ -288,9 +296,6 @@ export async function copyBookingToDraft({
     policy: memberGuestPolicy,
   });
   const guests = consentPlan.guests;
-  // The copy's membership season prices from the club's resolved year-end
-  // (#5259), resolved here because the create opens its own transaction.
-  const yearEndMonth = await clubFinancialYearEndMonth();
 
   const booking = await createDraftBooking({
     format,
@@ -312,7 +317,7 @@ export async function copyBookingToDraft({
     // booking's values are not carried. Read before the create's transaction.
     guestDietarySeeding: await resolveBookingGuestDietarySeeding(),
   }).catch((error: unknown) => {
-    throw toApiError(error, format);
+    throw toApiError(error, format, yearEndMonth);
   });
 
   // Before the notices: the draft is saved, so its record is written whatever

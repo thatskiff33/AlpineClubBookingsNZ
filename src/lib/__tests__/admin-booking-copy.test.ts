@@ -378,7 +378,7 @@ describe("copyBookingToDraft", () => {
       "a booking member whose membership type may not book, without calling the officer \"you\"",
       new MembershipTypeBookingPolicyError([blockedBy("BOOKING_OWNER", "Hine Rewi")]),
       403,
-      /^The booking member's membership type \(Social\) does not allow lodge bookings\.$/,
+      /^The booking member's 2026\/2027 membership type \(Social\) does not allow lodge bookings\.$/,
     ],
     [
       "a member guest whose membership type may not book",
