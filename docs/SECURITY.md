@@ -1403,6 +1403,16 @@ noticed. A group booking's join code (`/join/<code>`) is deliberately not
 redacted: it is short, reusable and made to be shared, and its public lookup
 returns only summary fields.
 
+A credential in the query is redacted the same way: an OAuth `code` or `state`,
+an access or refresh token, a Stripe client secret, an emailed link's `token` and
+a display preview's grant. `TOKEN_QUERY_KEYS` (`src/lib/token-bearing-url.ts`) is
+the application's one list. Caddy repeats it, and the same test fails when either
+side has a key the other lacks. Nothing on disk says which query parameter is a
+credential, so a new one is added to both by hand. Inside a login address, where
+the query is URL-encoded, everything after the credential is redacted too.
+One case is missed: an OAuth `code` or `state` that comes first in a query
+recorded without its `?`, because on their own both are ordinary words.
+
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
 
