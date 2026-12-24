@@ -1,0 +1,2 @@
+- **The "Remove from work party" and "Add to work party" windows show all their buttons.**
+  On a computer screen, the last button in the remove window, "Remove and email member", was cut off on the right. On a phone, a long work party name pushed the add window's text and buttons off the right edge. Buttons that do not fit on one line now move to a second line, and a long work party name is shortened in its box. The wording, the order and what each button does are unchanged.

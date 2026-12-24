@@ -260,7 +260,9 @@ function BookingWorkPartyAddControls({
               payment goes back to the organiser.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 text-sm">
+          {/* min-w-0: a long work party name shortens in the select instead of
+              widening the dialog past the screen. */}
+          <div className="min-w-0 space-y-3 text-sm">
             {loading && <p className="text-muted-foreground">Loading…</p>}
             {current && (
               <p>This booking is already on &ldquo;{current.name}&rdquo;.</p>
@@ -345,7 +347,9 @@ function BookingWorkPartyAddControls({
               </p>
             )}
           </div>
-          <DialogFooter className="gap-2">
+          {/* Three nowrap buttons can outgrow the dialog, so the row wraps
+              (gap, not space-x, spaces wrapped rows). */}
+          <DialogFooter className="gap-2 sm:flex-wrap sm:space-x-0">
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </Button>
