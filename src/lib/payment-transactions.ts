@@ -1015,7 +1015,7 @@ export async function recordStripeRefundsAgainstTransaction({
       /** #4159 review round 2 (F2): refund money the charge's total could not hold, or null. */
       capOverflow,
     };
-  });
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS); // its own transaction only: the wait for the row counts against the budget (#5535)
   // Alerted once its commit is ours; joined to a caller's transaction, returned for the caller to alert after its commit.
   if (isRootPrismaClient(store)) await alertFailedLaterCardRefunds(recorded.failedLaterDebts);
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);

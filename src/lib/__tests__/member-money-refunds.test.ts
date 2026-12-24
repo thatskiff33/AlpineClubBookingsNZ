@@ -622,8 +622,11 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
 
     const other = await lostReply(); // other cents than the slice's
     await other.undo();
+    const error = vi.spyOn(logger, "error").mockImplementation(() => undefined as never);
     await other.lateRefund(other.key, 7_999);
     await stays(other);
+    expect(error).not.toHaveBeenCalled(); // never this slice's, so nothing was claimed for it
+    error.mockRestore();
 
     const released = await lostReply(); // a later claim of the key, released with no refund: who paid is no longer exact
     await released.undo();
@@ -803,6 +806,41 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect([t.applied(), t.family(t.root).funded, await t.follow(), await t.census(), t.caps()]).toEqual([8_000, 8_000, 0, [], []]);
   });
 
+  it("MUTATION: the census lists a dashboard refund the journal pays and its record does not, until a run puts it right", async () => {
+    const listed = async (t: { census: () => Promise<{ kind: string; identity: string }[]> }) => (await t.census()).map((f) => [f.kind, f.identity]);
+    const undone = await dashboardRefund();
+    await undone.answer("automatic");
+    undone.undoRecordOnly();
+    expect(await listed(undone)).toEqual([["DASHBOARD_ANSWER_DISAGREES", "re_dash"]]);
+    await undone.follow();
+    expect(await listed(undone)).toEqual([["UNAPPLIED_CARD_REFUND", "re_dash"]]);
+
+    // Undone and answered as paying none of the debts, the journal left alone both times.
+    const none = await dashboardRefund();
+    await none.answer("automatic");
+    none.undoRecordOnly();
+    none.db.seed("cardRefundDashboardAnswer", { id: "none", paymentId: `${none.id}-payment`, stripeRefundId: "re_dash", amountCents: 8_000, answered: true, source: "officer", answeredByMemberId: OFFICER });
+    expect(await listed(none)).toEqual([["DASHBOARD_ANSWER_DISAGREES", "re_dash"]]);
+    await none.follow();
+    expect(await listed(none)).toEqual([["UNAPPLIED_CARD_REFUND", "re_dash"]]);
+  });
+
+  it("MUTATION: a dashboard refund whose cash itself paid the debt is listed once its answer is undone, and no run moves its cash", async () => {
+    const t = await dashboardRefund();
+    await t.refund(t.row, "re_dash", 8_000, "failed");
+    await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
+    await t.refund(t.row, "re_paid", 8_000, "succeeded", t.key); // its R12 posted applied
+    t.mark("re_paid");
+    const record = t.db.seed("cardRefundDashboardAnswer", { id: "paid", paymentId: `${t.id}-payment`, stripeRefundId: "re_paid", amountCents: 8_000, paymentRecoveryOperationId: "op", sliceIndex: 0, answered: true, source: "automatic" })[0]!;
+    expect([await t.follow(), await t.census()]).toEqual([0, []]);
+    t.mark();
+    record.undoneAt = new Date(context.effectiveAt);
+    for (const run of [1, 2]) {
+      expect((await t.census()).map((f) => [f.kind, f.identity]), `run ${run}`).toEqual([["DASHBOARD_ANSWER_DISAGREES", "re_paid"]]);
+      expect(await t.follow()).toBe(0);
+    }
+  });
+
   it("MUTATION (review): a failure an older release recorded, leaving a second answer standing, is put right by the next run", async () => {
     const t = await dashboardRefund();
     await t.answer("automatic");
@@ -810,7 +848,13 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     await t.answer("officer");
     const cash = t.journalOf(keys.refund("re_dash"))!.id as string;
     await reverseMemberMoneyJournal(t.db.tx, context, { origin: "STRIPE", reversesJournalId: cash, source: { kind: "REFUND", id: "re_dash", version: keys.reversal(cash) }, reason: "The older release's R13" });
+    // The older release released the record with the refund; the census says so until a run puts the journal right.
+    t.undoRecordOnly();
+    const row = t.db.rows("paymentRefund", { stripeRefundId: "re_dash" })[0]!;
+    row.status = "failed";
+    expect((await t.census()).map((f) => [f.kind, f.identity])).toEqual([["DASHBOARD_ANSWER_DISAGREES", "re_dash"]]);
     expect(await t.refund(t.row, "re_dash", 8_000, "failed")).toBe(2);
+    expect(await t.census()).toEqual([]);
     expect(t.answers().map((a) => a.standing)).toEqual([false, false]);
     expect(t.family(t.root)).toMatchObject({ funded: 0, paid: 0, reserved: 0 });
     expect([await t.follow(), t.caps()]).toEqual([0, []]);

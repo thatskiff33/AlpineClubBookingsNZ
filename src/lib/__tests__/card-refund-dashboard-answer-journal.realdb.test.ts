@@ -48,6 +48,7 @@ let holderClient: PrismaClient;
 let doors: typeof import("@/lib/member-money/doors");
 let officer: typeof import("@/lib/card-refund-dashboard-answer-officer");
 let store: typeof import("@/lib/card-refund-dashboard-answer-store");
+let reconcileRun: typeof import("@/lib/refund-reservation-reconcile");
 let deadRow: typeof import("@/lib/card-refund-dead-row");
 let ledgerSync: typeof import("@/lib/booking-ledger-settlement-sync");
 let transactions: typeof import("@/lib/payment-transactions");
@@ -165,6 +166,7 @@ const unanswered = async (debt: Debt) => {
     doors = await import("@/lib/member-money/doors");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
     store = await import("@/lib/card-refund-dashboard-answer-store");
+    reconcileRun = await import("@/lib/refund-reservation-reconcile");
     deadRow = await import("@/lib/card-refund-dead-row");
     ledgerSync = await import("@/lib/booking-ledger-settlement-sync");
     transactions = await import("@/lib/payment-transactions");
@@ -266,7 +268,8 @@ const unanswered = async (debt: Debt) => {
     await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
     await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
     await db.cardRefundDashboardAnswer.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.row.id, stripeRefundId: debt.refundId, amountCents: OWED, answered: false, source: "automatic" } });
-    await answered(debt); // the journal still says it paid the debt
+    expect(await family(debt)).toMatchObject({ paid: OWED }); // the journal still says it paid the debt, and the census says they disagree
+    expect(await census(debt)).toEqual(["DASHBOARD_ANSWER_DISAGREES"]);
     await officerAnswers(debt, true);
     await unanswered(debt);
   });
@@ -284,6 +287,34 @@ const unanswered = async (debt: Debt) => {
     await answered(debt);
     expect(await answers(debt)).toHaveLength(1);
     expect(await reconcile()).toBe(0);
+  });
+
+  it("the owner's --reconcile carries on past a payment that fails, names it, and catches up the one after it", async () => {
+    const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
+    await record(debt);
+    await settle(debt);
+    // An Undo by a release that left the journal alone.
+    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
+    await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
+    expect(await census(debt)).toEqual(["DASHBOARD_ANSWER_DISAGREES"]);
+    const run = await reconcileRun.reconcileRefundReservations(context, [`${PREFIX}absent-1`, debt.paymentId, `${PREFIX}absent-2`]);
+    expect(run).toEqual({ posted: 2, failed: [{ paymentId: `${PREFIX}absent-1`, error: expect.any(String) }, { paymentId: `${PREFIX}absent-2`, error: expect.any(String) }] });
+    await unanswered(debt);
+    expect(await reconcileRun.reconcileRefundReservations(context, [debt.paymentId])).toEqual({ posted: 0, failed: [] });
+  });
+
+  it("the recorder waits for the Payment row past Prisma's five-second default", async () => {
+    const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
+    let recording: Promise<unknown> | undefined;
+    await holderClient.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${debt.paymentId} FOR UPDATE`;
+      recording = record(debt);
+      recording.catch(() => {});
+      await untilBlockedBy(db, [await backendPid(tx)]);
+      await tx.$queryRaw`SELECT pg_sleep(6)::text`;
+    }, { timeout: 20_000, maxWait: 5_000 });
+    await recording;
+    await unanswered(debt);
   });
 
   it("an answered refund Stripe later fails reverses its answer, its cash and its funding once, and the debt can be reserved again", async () => {

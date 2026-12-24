@@ -217,7 +217,7 @@ async function postRefundAnswer(tx: Db, context: MemberMoneyPostingContext, book
  * The reservation a posted pay (an applied R12, or an answer) consumed: by its own application, not its refund id, which
  * an answer undone and given again has consumed two for (#5535).
  */
-async function consumedReservation(tx: Db, pay: PostedJournal) {
+async function consumedReservation(tx: Db, pay: Pick<PostedJournal, "applications">) {
   const release = await tx.memberMoneyRefundReservationRelease.findFirst({ where: { applicationId: { in: pay.applications.map((a) => a.id) }, reason: "ANSWERED" },
     select: { reservation: { select: { attemptKey: true, fundingJournalId: true, fundingJournal: { select: { reversedBy: { select: { id: true } } } } } } } });
   return release?.reservation ?? null;
@@ -254,7 +254,7 @@ const DASHBOARD_ANSWER_SELECT = { stripeRefundId: true, undoneAt: true, source: 
 type DashboardAnswer = Prisma.CardRefundDashboardAnswerGetPayload<{ select: typeof DASHBOARD_ANSWER_SELECT }>;
 
 /** Each refund of the payment ever answered as a dashboard one, with its live answer: none once undone. An open question is no answer. */
-async function dashboardAnswers(tx: Db, paymentId: string): Promise<Map<string, { live: DashboardAnswer | null }>> {
+export async function dashboardAnswers(tx: Db, paymentId: string): Promise<Map<string, { live: DashboardAnswer | null }>> {
   const answers = new Map<string, { live: DashboardAnswer | null }>();
   for (const answer of await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId, answered: true }, select: DASHBOARD_ANSWER_SELECT })) {
     answers.set(answer.stripeRefundId, { live: answer.undoneAt === null ? answer : answers.get(answer.stripeRefundId)?.live ?? null });
@@ -292,17 +292,25 @@ async function reverseUngivenAnswer(tx: Db, context: MemberMoneyPostingContext, 
   if (!live) return 0;
   const standing = (await journalOf(tx, live))!;
   const consumed = await consumedReservation(tx, standing);
-  if (answer?.operation) {
-    // It stands while an answer names a debt, unless that answer's slice is another than the one this one paid.
-    const slice = await markedSlice(tx, paymentId, refundId, answer.operation);
-    if (!slice || !consumed || stripeKeyOfReservation(consumed.attemptKey) === slice.attemptKey) return 0;
-  }
+  if (await payIsStillGiven(tx, paymentId, refundId, answer, consumed)) return 0;
   // Only the Undo being made now has a name. One caught up later has none, not that of whoever answered since: the audit log has who made it.
   const by = { origin: "OFFICER" as const, actorMemberId: undone?.stripeRefundId === refundId ? undone.memberId : null };
   await reverse(tx, context, standing.id, refundId, "Dashboard refund's answer undone", by);
   if (!consumed || consumed.fundingJournal.reversedBy) return 1;
   await reverse(tx, context, consumed.fundingJournalId, refundId, "Dashboard refund's answer undone: the receipt it drew on is free again", by);
   return 2;
+}
+
+/** A posted pay agrees with the record while a live answer names a debt, unless that answer's slice is another than the one it paid. */
+async function payIsStillGiven(tx: Db, paymentId: string, refundId: string, answer: DashboardAnswer | null, consumed: Awaited<ReturnType<typeof consumedReservation>>): Promise<boolean> {
+  if (!answer?.operation) return false;
+  const slice = await markedSlice(tx, paymentId, refundId, answer.operation);
+  return !slice || !consumed || stripeKeyOfReservation(consumed.attemptKey) === slice.attemptKey;
+}
+
+/** The census's reading of the same rule (`DASHBOARD_ANSWER_DISAGREES`): whether the pay a dashboard refund has standing is one its record still gives. */
+export async function dashboardPayAgrees(tx: Db, paymentId: string, refundId: string, answer: DashboardAnswer | null, pay: Pick<PostedJournal, "applications">): Promise<boolean> {
+  return payIsStillGiven(tx, paymentId, refundId, answer, await consumedReservation(tx, pay));
 }
 
 /** The other half: a live answer naming a debt posts, once, against the R12 (`reverseUngivenAnswer` has the rule). */

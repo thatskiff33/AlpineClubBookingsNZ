@@ -40,6 +40,10 @@ const ALLOWED: Record<string, string> = {
  * SQL function — so a general module cannot grow a journal access unreviewed.
  */
 const READERS: Record<string, { reason: string; importOnly: boolean }> = {
+  "scripts/member-money-refund-reservations.ts": {
+    reason: "the owner's dry-run-first refund census; its reconcile, release and repair each post from their own module",
+    importOnly: false,
+  },
   "src/lib/booking-financial-history.ts": {
     reason: "draft hard delete skips a booking a journal leg names (read-only)",
     importOnly: false,
@@ -178,8 +182,8 @@ const DOORS: Record<string, string> = {
   "src/lib/card-refund-paid-another-way-rest.ts": "R14 for a paid-another-way close, its reservations closed, a kept rest's close-out",
   // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair, after its claim.
   "src/lib/card-refund-dead-row-repair.ts": "the developer's repair: a dead card refund row's debt lowered (part withdrawal) by what the row stops owing",
-  "scripts/member-money-refund-reservations.ts": "dry-run-first refund census; exact reconciliation of reservations",
   "src/lib/card-refund-reservation-operator.ts": "the owner's audited OPERATOR release of a reservation nothing can answer",
+  "src/lib/refund-reservation-reconcile.ts": "the owner's exact reconciliation of reservations and dashboard answers, one payment per transaction",
   // #5438: the owner-run repair closing each refund family withdrawn whole after a member merge, one booking per transaction.
   "src/lib/refund-family-repair.ts": "the owner's audited close (posted as OFFICER) of a refund family a whole withdrawal left unbalanced after a merge",
   // #4516 review L1: a superseded intent's first request, answered to its open reservation by the one cash writer.

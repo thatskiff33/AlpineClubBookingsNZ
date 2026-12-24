@@ -6,7 +6,7 @@ import { isBookingJournalInactive, type BookingJournalContext } from "./journal-
 import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
-import { postCardRefundCash } from "./refund-cash";
+import { dashboardAnswers, dashboardPayAgrees, postCardRefundCash } from "./refund-cash";
 import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
 import { recoveryRowSlices } from "./refund-reservations";
@@ -30,6 +30,10 @@ import { eventPosted } from "./booking-journal-read";
  *   an R06 receipt for its capture. A dashboard refund no debt is recorded for (never answered, answered as paying
  *   none, or its answer undone, #5535), a capture with no receipt, a debt not in the journal, a cap the
  *   answer would break, or a debtor a merge moved.
+ * - `DASHBOARD_ANSWER_DISAGREES` (#5535, `INV-PAY-176`): the journal says a dashboard refund pays a debt and its record does
+ *   not: the answer undone, or answered as paying none, by a release that left the journal alone, or now naming another
+ *   slice; or an answer still standing on a refund whose cash is reversed. The next cash-writer run on the payment, or
+ *   `--reconcile`, puts it right, except a refund whose R12 itself paid the debt (its cash is never moved by an answer).
  * - `PAID_ANOTHER_WAY_WITHOUT_EVENT`: a "Paid another way" close of one of the payment's card refund rows with no
  *   R14 (#4516 review M3): one made before M4c (M9 back-posts history), or while the journal was inactive.
  * - `KEPT_REST_WITHOUT_CLOSE_OUT`: a part close whose record says the club kept the rest, whose R14 posted
@@ -62,7 +66,7 @@ export const HAND_BACK_CENSUS_CLASSES = [
 ] as const;
 export type HandBackCensusClass = (typeof HAND_BACK_CENSUS_CLASSES)[number];
 export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION" | "CARD_REFUND_WITHOUT_EVENT"
-  | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
+  | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "DASHBOARD_ANSWER_DISAGREES" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
   | "REFUND_PAYABLE_UNBALANCED" | HandBackCensusClass;
 /** One member of a refund family and its net refund-payable (credits less debits). Ids only, never a name. */
 interface RefundFamilyNet { obligationKey: string; memberId: string | null; cents: number }
@@ -98,6 +102,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
     const refund = refunds.find((r) => r.stripeRefundId === made.get(stripeKeyOfReservation(reservation.attemptKey)));
     add(refund ? "ANSWERABLE_RESERVATION" : "STRANDED_RESERVATION", reservation.attemptKey, reservation.amountCents);
   }
+  const dashboard = await dashboardAnswers(tx, paymentId);
   for (const refund of refunds) {
     const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(refund.stripeRefundId) },
       select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
@@ -105,8 +110,18 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       if (isRecordedRefundStatus(refund.status)) add("CARD_REFUND_WITHOUT_EVENT", refund.stripeRefundId, refund.amountCents);
       continue;
     }
-    if (event.journal.reversedBy || event.journal.applications.length > 0) continue;
-    if ((await refundAnswerChain(tx, refund.stripeRefundId)).live) continue;
+    const { live } = await refundAnswerChain(tx, refund.stripeRefundId);
+    if (event.journal.reversedBy) {
+      if (live) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
+      continue;
+    }
+    const answer = live ? await tx.memberMoneyEvent.findUnique({ where: { eventKey: live }, select: { journal: { select: { applications: { select: { id: true } } } } } }) : null;
+    const pay = answer?.journal ?? (event.journal.applications.length > 0 ? event.journal : null);
+    if (pay) {
+      const recorded = dashboard.get(refund.stripeRefundId);
+      if (recorded && !(await dashboardPayAgrees(tx, paymentId, refund.stripeRefundId, recorded.live, pay))) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
+      continue;
+    }
     const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId) : null;
     add(receipt ? "UNAPPLIED_CARD_REFUND" : "RESERVATION_SKIPPED_NO_RECEIPT", refund.stripeRefundId, refund.amountCents);
   }
