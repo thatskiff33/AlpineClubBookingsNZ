@@ -95,12 +95,15 @@ async function reachPreview() {
   render(<BookingImportDialog open onOpenChange={vi.fn()} onImported={vi.fn()} />);
   await uploadAndPreview();
 }
-async function uploadAndPreview() {
-  const input = document.getElementById("booking-import-file") as HTMLInputElement;
+const filePicker = () => screen.getByLabelText<HTMLInputElement>("CSV file");
+function chooseFile(...texts: string[]) {
   // jsdom's File has no text(); the dialog only needs a name and its text.
-  const file = { name: "bookings.csv", text: async () => CSV };
-  Object.defineProperty(input, "files", { value: [file], configurable: true });
-  fireEvent.change(input);
+  const files = texts.map((text) => ({ name: "bookings.csv", text: async () => text }));
+  Object.defineProperty(filePicker(), "files", { value: files, configurable: true });
+  fireEvent.change(filePicker());
+}
+async function uploadAndPreview() {
+  chooseFile(CSV);
   fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
 }
 const confirmButton = () => screen.findByRole("button", { name: /^Import 2 bookings/ });
@@ -108,6 +111,52 @@ async function reachConfirm() {
   await reachPreview();
   fireEvent.click(await confirmButton());
 }
+
+// ALP-1086. MUTATION PROOF. Remove `input.value = ""` and every case goes red; clear
+// the loaded file on a cancelled file window and the last one does.
+describe("import dialog: choosing the file again", () => {
+  // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
+  // Safari stays silent when the file it still holds is chosen again.
+  const renderWatched = () => {
+    render(<BookingImportDialog open onOpenChange={vi.fn()} onImported={vi.fn()} />);
+    return vi.spyOn(filePicker(), "value", "set");
+  };
+  const previewButton = () => screen.getByRole("button", { name: "Preview" });
+
+  it.each([
+    ["too large", "x".repeat(1_000_001), "That file is too large for one import"],
+    ["impossible to parse", 'Lodge,Name\n"open', /quote/i],
+  ])("names a file that is %s, and takes the corrected one", async (_name, text, refusal) => {
+    const emptied = renderWatched();
+    chooseFile(text);
+    await says(refusal);
+    expect(emptied).toHaveBeenCalledWith("");
+    expect(screen.getByText("bookings.csv")).toBeInTheDocument();
+    expect(previewButton()).toBeDisabled();
+    chooseFile(CSV);
+    await waitFor(() => expect(previewButton()).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("bookings.csv")).toBeInTheDocument();
+  });
+
+  it("previews the corrected file, and a cancelled file window keeps the one loaded", async () => {
+    serveImport({});
+    const emptied = renderWatched();
+    chooseFile(CSV);
+    await waitFor(() => expect(previewButton()).toBeEnabled());
+    expect(emptied).toHaveBeenCalledWith("");
+    const corrected = CSV.replaceAll("x", "y");
+    chooseFile(corrected);
+    await waitFor(() => expect(previewButton()).toBeEnabled());
+    chooseFile();
+    expect(screen.getByText("bookings.csv")).toBeInTheDocument();
+    expect(previewButton()).toBeEnabled();
+    fireEvent.click(previewButton());
+    await confirmButton();
+    const [, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(JSON.parse(String(init?.body)).csvText).toBe(corrected);
+  });
+});
 
 describe("import dialog: the preview", () => {
   it.each(loadRefusalCases(IMPORT_PREVIEW_FAILED, IMPORT_PREVIEW_FORBIDDEN))("%s", async (_name, answer, expected) => {

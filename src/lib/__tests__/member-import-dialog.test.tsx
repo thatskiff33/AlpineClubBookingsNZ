@@ -216,4 +216,29 @@ describe("MemberImportDialog", () => {
     ).toBeTruthy();
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(result));
   });
+
+  // ALP-1086. MUTATION PROOF. Remove `input.value = ""` or the name beside the
+  // parse error and this goes red.
+  it("names a file that cannot be parsed and empties the picker, so the corrected file can be chosen again", async () => {
+    renderImportDialog();
+    const input = screen.getByLabelText<HTMLInputElement>("CSV File");
+    // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
+    // Safari stays silent when the file it still holds is chosen again.
+    const emptied = vi.spyOn(input, "value", "set");
+    const choose = (...files: File[]) => fireEvent.change(input, { target: { files } });
+
+    choose(new File(['First Name,Last Name,Email\n"New,User,new@test.com'], "members.csv"));
+    expect(await screen.findByText(/^Line \d+: /)).toBeTruthy();
+    expect(emptied).toHaveBeenCalledWith("");
+    expect(screen.getByText("members.csv")).toBeTruthy();
+
+    // A cancelled file window changes nothing.
+    choose();
+    expect(screen.getByText(/^Line \d+: /)).toBeTruthy();
+    expect(screen.getByText("members.csv")).toBeTruthy();
+
+    choose(new File(["First Name,Last Name,Email\nNew,User,new@test.com"], "members.csv"));
+    expect(await screen.findByText("new@test.com")).toBeTruthy();
+    expect(screen.queryByText(/^Line \d+: /)).toBeNull();
+  });
 });

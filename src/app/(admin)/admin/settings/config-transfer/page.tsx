@@ -170,6 +170,22 @@ export default function ConfigTransferPage() {
     }
   }
 
+  function chooseBundle(input: HTMLInputElement) {
+    const chosen = input.files?.[0];
+    // Cancelling the file window keeps the bundle already loaded.
+    if (!chosen) return;
+    // Empty the picker straight away: Safari fires no change event for a file the
+    // picker still holds, so a rebuilt bundle could not be chosen again.
+    input.value = "";
+    setFile(chosen);
+    setPlan(null);
+    setApplied(null);
+    setClearUpFailed(false);
+    setImportError(null);
+    setResolutions([]);
+    setImportCategories(null);
+  }
+
   /** The dry-run is mode/selection/resolution-aware: re-preview on any change. */
   async function runPreview(overrides?: {
     mode?: ImportMode;
@@ -379,21 +395,18 @@ export default function ConfigTransferPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            aria-label="Configuration bundle (.zip)"
-            className="block text-sm"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setPlan(null);
-              setApplied(null);
-              setClearUpFailed(false);
-              setImportError(null);
-              setResolutions([]);
-              setImportCategories(null);
-            }}
-          />
+          <div className="space-y-2">
+            <input
+              type="file"
+              accept=".zip,application/zip"
+              aria-label="Configuration bundle (.zip)"
+              className="block text-sm"
+              onChange={(e) => chooseBundle(e.currentTarget)}
+            />
+            {file && (
+              <p className="break-all text-xs text-muted-foreground">{file.name}</p>
+            )}
+          </div>
           <div className="flex items-center gap-3">
             <Button
               variant="outline"

@@ -426,8 +426,12 @@ export function MemberImportDialog({
   }, [open]);
 
   const handleFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const input = event.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
+    // Empty the picker straight away: Safari fires no change event for a file the
+    // picker still holds, so a corrected copy could not be chosen after an error.
+    input.value = "";
 
     setCsvFileName(file.name);
     setParseError(null);
@@ -577,7 +581,12 @@ export function MemberImportDialog({
               {parseError && (
                 <div className="flex gap-2 rounded-md border border-danger-6 bg-danger-3 p-3 text-sm text-danger-11">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>{parseError}</p>
+                  <div className="min-w-0">
+                    {csvFileName && (
+                      <p className="break-all font-medium">{csvFileName}</p>
+                    )}
+                    <p>{parseError}</p>
+                  </div>
                 </div>
               )}
             </div>
