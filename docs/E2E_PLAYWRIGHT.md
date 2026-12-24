@@ -344,6 +344,9 @@ local `DATABASE_URL`, and no non-demo member emails), shared with the specs thro
   **complete, self-confirmed profile** so she can create a booking through the
   API without the member-details gate. (alice is intentionally left with an
   unconfirmed profile so `booking.spec.ts` keeps exercising that gate, #1124.)
+- **Exception-request members** (`EXCEPTION_REQUESTERS`, ALP-1097): three
+  members seeded like `wanda-waitlist@`, one per Playwright attempt of
+  `member-policy-exception-requests.spec.ts`. No other spec signs in as them.
 - **`lyle-lockedout@demo.alpineclub.test`** (#2779) — a member with the same
   complete, self-confirmed profile as `wanda-waitlist@` but an **UNPAID**
   current-season subscription, and a `xeroContactId` so the create route reaches
@@ -796,6 +799,14 @@ Four rules follow, and a new spec must satisfy all four:
   nothing and cleans up nothing while reporting success — the shared helper keys on
   the DTO's own `canWithdraw` instead. Two specs carried that copied check before
   #2562 unified the read.
+
+  **A per-member daily BUDGET is state that no reset gives back.** A member may
+  send five booking-policy exception requests in 24 hours, refused sends
+  included, and one full run of `member-policy-exception-requests.spec.ts` sends
+  all five. Its retries were therefore refused with a 429 whatever had failed
+  first (ALP-1097). Seed one member per attempt and pick it with
+  `testInfo.retry`, as that spec does with `EXCEPTION_REQUESTERS`; never raise
+  or bypass the product's limit.
 
   **Configuration a spec stands up counts as state too.** A spec that creates a
   booking rule in order to break it must take that rule back down, or its own
