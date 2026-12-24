@@ -47,7 +47,7 @@ export function isModuleOffReply(status: number, body: unknown): boolean {
   return status === 404 && jsonObjectOrNull(body)?.error === "Not found";
 }
 
-/** A read refused only because the club has Xero switched off; a screen with its own use for that can stay silent. */
+/** A read refused with the module gate's 404; a screen with its own use for that can stay silent. */
 export class XeroModuleOffError extends ApiRefusalError {}
 
 const PERMISSIONS = "Refresh the page to see the latest permissions.";
