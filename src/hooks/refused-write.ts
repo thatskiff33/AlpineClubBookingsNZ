@@ -69,6 +69,37 @@ export function contendedWriteRefusalSentence(status: number, body: unknown, fal
 }
 
 /**
+ * How a refused write is worded (#5347). A 4xx is the route's sentence, or
+ * `failed` where it sent none (a bare 403 is the shared save reason); a server
+ * fault is `unconfirmed`, because a route's last catch can follow a commit and a
+ * proxy's page says nothing about the write. Two exceptions keep the route's own
+ * words, each pinned per writer: the statuses a route documents as worded
+ * (`worded`, such as "nothing was sent"), and the busy 503 of a route that
+ * answers contention with `transactionContendedResponse` (`contended`).
+ */
+export interface WriteOutcome {
+  /** A 4xx with no sentence of its own. */
+  failed: string;
+  /** Any other server fault: the write may have gone through. */
+  unconfirmed: string;
+  /** Statuses whose route words them for the officer, kept as sent. */
+  worded?: readonly number[];
+  /** The route answers a busy transaction with its worded 503. */
+  contended?: boolean;
+}
+
+export function writeOutcomeSentence(status: number, body: unknown, write: WriteOutcome): string {
+  const fallback = status >= 500 ? write.unconfirmed : write.failed;
+  for (const worded of write.worded ?? []) {
+    const kept = keptWordedSentence(status, body, fallback, worded);
+    if (kept !== null) return kept;
+  }
+  return write.contended
+    ? contendedWriteRefusalSentence(status, body, fallback)
+    : saveRefusalSentence(status, body, fallback);
+}
+
+/**
  * The sentence for a refused write only a Full Admin may make (#5347): a worded
  * 403 keeps its own sentence, a bare 403 says the write needs Full Admin
  * access, a `keepWordedStatus` reply keeps the route's sentence

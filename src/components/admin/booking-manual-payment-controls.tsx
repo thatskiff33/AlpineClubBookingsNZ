@@ -20,7 +20,7 @@ import { FocusedActionError } from "@/components/focused-action-error";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { formatCents } from "@/lib/utils";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { manualPaymentReply, manualPaymentUnconfirmed } from "@/components/admin/booking-desk-refusals";
 
 // #3498 fix round: imported rather than mirrored. `manual-payment-note.ts` is
 // the one definition and is deliberately import-free, so a client component
@@ -204,6 +204,11 @@ export function BookingManualPaymentControls({
   async function submit(direction: "paid" | "unpaid", notifyMember?: boolean) {
     setSubmitting(true);
     setUnverified(null);
+    // An outcome never read, or a server fault: held in the dialog (SF-5 below), never a toast.
+    const hold = (message: string) => {
+      setUnverified(message);
+      setUnverifiedAttention((value) => value + 1);
+    };
     try {
       const response = await fetch(`/api/admin/bookings/${bookingId}/mark-paid`, {
         method: "POST",
@@ -236,14 +241,10 @@ export function BookingManualPaymentControls({
             : {}),
         }),
       });
-      const data = (await response.json().catch(() => null)) as
-        | { error?: string; message?: string }
-        | null;
-      if (!response.ok) {
-        toast.error(data?.error ?? "Could not record this payment.");
-        return;
-      }
-      toast.success(data?.message ?? "Done.");
+      const reply = await manualPaymentReply(response, direction);
+      if (reply.kind === "unconfirmed") return hold(reply.message);
+      if (reply.kind === "refused") return void toast.error(reply.message);
+      toast.success(reply.message);
       setDialog(null);
       router.refresh();
     } catch {
@@ -263,13 +264,7 @@ export function BookingManualPaymentControls({
         booking, so no money moves either way — but "check first" is the
         instruction, and the screen now behaves like it means it.
       */
-      setUnverified(
-        unverifiedWriteMessage(
-          "this payment was recorded",
-          "Reload the booking and check before recording it again.",
-        ),
-      );
-      setUnverifiedAttention((value) => value + 1);
+      hold(manualPaymentUnconfirmed(direction, false));
     } finally {
       setSubmitting(false);
     }

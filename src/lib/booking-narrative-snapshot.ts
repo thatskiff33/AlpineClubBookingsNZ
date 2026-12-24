@@ -46,6 +46,8 @@ const narrativeMoneyBookingSelect = {
       amountCents: true,
       refundedAmountCents: true,
       changeFeeCents: true,
+      // ALP-948: whether a hand-recorded payment event still stands (`standingPaymentEvents`).
+      manuallyMarkedPaidAt: true,
       _count: netCollectedCaptureEvidenceSelect._count,
     },
   },

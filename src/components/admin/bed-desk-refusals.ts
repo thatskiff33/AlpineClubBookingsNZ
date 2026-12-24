@@ -1,5 +1,5 @@
 import { readApiErrorBody } from "@/lib/api-error-message";
-import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
+import { contendedWriteRefusalSentence, writeOutcomeSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody, loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import { wordWholeLodgeHoldRefusal } from "@/lib/whole-lodge-hold-refusal";
@@ -79,11 +79,12 @@ const CHARGE_FAILED_STATUS = 502;
  * writer reader.
  */
 export function confirmPendingGuestsRefusalSentence(status: number, body: unknown, willCharge: boolean): string {
-  const fallback = status >= 500 ? confirmPendingGuestsUnconfirmed(willCharge) : "Failed to confirm pending guests";
-  return (
-    keptWordedSentence(status, body, fallback, CHARGE_FAILED_STATUS) ??
-    contendedWriteRefusalSentence(status, wordWholeLodgeHoldRefusal(body), fallback)
-  );
+  return writeOutcomeSentence(status, wordWholeLodgeHoldRefusal(body), {
+    failed: "Failed to confirm pending guests",
+    unconfirmed: confirmPendingGuestsUnconfirmed(willCharge),
+    worded: [CHARGE_FAILED_STATUS],
+    contended: true,
+  });
 }
 
 /**
@@ -92,8 +93,11 @@ export function confirmPendingGuestsRefusalSentence(status: number, body: unknow
  * also covers steps after its commit.
  */
 export function forceConfirmRefusalSentence(status: number, body: unknown, unconfirmed: string): string {
-  const fallback = status >= 500 ? unconfirmed : "Failed to force-confirm booking";
-  return contendedWriteRefusalSentence(status, wordWholeLodgeHoldRefusal(body), fallback);
+  return writeOutcomeSentence(status, wordWholeLodgeHoldRefusal(body), {
+    failed: "Failed to force-confirm booking",
+    unconfirmed,
+    contended: true,
+  });
 }
 
 // The refusal sentences of the dialogs and the panel, kept here so each screen's

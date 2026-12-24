@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
     });
     if (result.outcome === "stale") {
       return NextResponse.json(
-        { error: "The preview has changed since you checked it. Nothing was written; check the new preview.", plan: result.plan },
+        { error: "The preview has changed since you checked it. Any bookings already imported stay imported and are not imported twice; check the new preview before you confirm again.", plan: result.plan },
         { status: 409 },
       );
     }
