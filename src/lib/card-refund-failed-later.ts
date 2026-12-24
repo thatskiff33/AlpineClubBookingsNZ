@@ -496,6 +496,10 @@ export async function keepFailedLaterCardRefundsOwed(
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
+  // #6010 (`INV-ADDPAY-069`): a refund answered "no credit note is needed" may be the one that failed, and that answer
+  // must not hold back a later refund. A dynamic import: the hold's readers reach back to `payment-transactions.ts`.
+  const { trimNoneNeededVoids } = await import("@/lib/card-refund-void-settle");
+  await trimNoneNeededVoids(tx, paymentId);
   return decisions;
 }
 

@@ -20,9 +20,16 @@
  * `spare` holds nothing, and a `fresh-note` or `recorded-in-xero` answer left
  * its refund to another note.
  *
+ * WHAT AN ANSWER LEAVES. A note's own amount is only its first cap. "None
+ * needed" caps its note at the refund money it was about (`marker.amountCents`),
+ * and "a new note" or "already made" caps every other unanswered note of the
+ * pool at what it held then (`readCardRefundVoidShareCents`), so one answer
+ * never decides another's money or a later refund's (`card-refund-void-settle.ts`).
+ *
  * "PAID ANOTHER WAY" CLOSES. A close's note answers its own record and nothing
- * else (`readPaidAnotherWayCloseShare`). Its voided note is shared within that
- * close alone: it holds back that close's own note (`readCloseVoidShares`), is
+ * else (`readPaidAnotherWayCloseShare`): the create row names the close, or the
+ * link does where an officer made the note by hand. Its voided note is shared
+ * within that close alone: it holds back that close's own note (`readCloseVoidShares`), is
  * reported here so an officer is told, and never comes off the card ask.
  *
  * A link counts as voided by its recorded status, active or not: until #4161's
@@ -33,7 +40,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { readBankRefundVoidMarker, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
+import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
 import {
   isRefundCreditNoteLinkCancelledInXero,
@@ -55,8 +62,10 @@ export interface CardRefundVoidedNote {
   noneNeededCents: number;
   /** The "Paid another way" close whose own note this was, or null for a card refund's. */
   paidAnotherWayTaskId: string | null;
-  /** The late capture whose refund this note answered, where its create row names one. */
+  /** The late capture whose refund this note answered, where its create row or its hand-made link names one. */
   paymentIntentId: string | null;
+  /** The invoice the note credited, where its create row or its hand-made link names one. */
+  creditsInvoiceId: string | null;
 }
 
 export interface CardRefundVoidShares {
@@ -170,15 +179,18 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
   if (payment?.source !== "STRIPE") return hold;
 
   const pools = new Map<string | null, NoteToShare[]>();
-  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId">>();
+  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId">>();
   for (const link of voided) {
     const marker = readBankRefundVoidMarker(link.metadata);
     const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
     const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
-    read.set(link.id, { amountCents, paymentIntentId: readString(raisedBy?.paymentIntentId) });
-    const closeId = readString(raisedBy?.paidAnotherWayTaskId);
+    const onLink = asRecord(link.metadata);
+    const named = (key: string) => readString(raisedBy?.[key]) ?? readString(onLink?.[key]);
+    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId") });
+    const closeId = named("paidAnotherWayTaskId");
     const pool = pools.get(closeId) ?? [];
-    pool.push({ link, capCents: readableCents(marker?.amountCents) ?? amountCents, noneNeeded: marker !== null });
+    const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? amountCents;
+    pool.push({ link, capCents, noneNeeded: marker !== null });
     pools.set(closeId, pool);
   }
   for (const [closeId, pool] of pools) {
@@ -195,6 +207,7 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
         noneNeededCents: noneNeeded ? cents : 0,
         paidAnotherWayTaskId: closeId,
         paymentIntentId: read.get(link.id)?.paymentIntentId ?? null,
+        creditsInvoiceId: read.get(link.id)?.creditsInvoiceId ?? null,
       });
     }
   }
@@ -213,16 +226,21 @@ export async function readCloseVoidShares(db: HoldStore, paymentId: string, clos
   };
 }
 
+/** Who holds a card note back: an officer still to answer, or an officer's "none needed". */
+export type CardRefundVoidHolder = "officer" | "none-needed";
+
 /** What may still be raised of an ask, and why the rest is held, where a voided note holds any back. */
 export interface UnheldGap {
   unheldCents: number;
   /** `cardRefundVoidHeldMessage`, or null when nothing is held. */
   heldMessage: string | null;
+  heldBy: CardRefundVoidHolder | null;
 }
 
 function lessHeld(gapCents: number, shares: CardRefundVoidShares): UnheldGap {
   const heldCents = heldShareCents(shares);
-  return { unheldCents: gapCents - heldCents, heldMessage: heldCents > 0 ? cardRefundVoidHeldMessage(shares) : null };
+  if (heldCents === 0) return { unheldCents: gapCents, heldMessage: null, heldBy: null };
+  return { unheldCents: gapCents - heldCents, heldMessage: cardRefundVoidHeldMessage(shares), heldBy: shares.awaitingOfficerCents > 0 ? "officer" : "none-needed" };
 }
 
 /** A "Paid another way" close's uncovered share, less what its own voided notes hold back. */
@@ -243,8 +261,8 @@ export async function readUnheldCardRefundGap(db: HoldStore, paymentId: string, 
  * the held refund is never filled from it.
  */
 export async function readUnheldCardGap(db: HoldStore, paymentId: string, uncoveredCents: number): Promise<UnheldGap> {
-  if (uncoveredCents <= 0) return { unheldCents: 0, heldMessage: null };
+  if (uncoveredCents <= 0) return lessHeld(0, NOTHING);
   const cardGapCents = cardRefundGapCents(uncoveredCents, await readPaidAnotherWayUncoveredCents(db, paymentId));
   const gap = await readUnheldCardRefundGap(db, paymentId, cardGapCents);
-  return gap.heldMessage !== null ? gap : { unheldCents: uncoveredCents, heldMessage: null };
+  return gap.heldBy !== null ? gap : lessHeld(uncoveredCents, NOTHING);
 }

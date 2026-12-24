@@ -2,6 +2,7 @@ import type { ManualRefundTaskKind, Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import {
+  BANK_REFUND_VOID_ANSWER_COPY,
   BANK_REFUND_VOID_ANSWER_NOT_ASKED_MESSAGE,
   bankRefundVoidAnswerRequiredMessage,
   bankRefundVoidCompletionMessage,
@@ -295,9 +296,15 @@ export async function readPaymentHandMadeNoteExpectation(
 /** The statuses a hand-made note may carry: approved or paid (review, money 3). */
 const HAND_MADE_NOTE_LIVE_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
 
-/** The refusal of a fresh note on a payment with no Xero invoice to credit (review, money 5). */
-export const FRESH_NOTE_NO_INVOICE_MESSAGE =
-  "This payment has no Xero invoice for a credit note to credit, so the app cannot raise one. If you made the credit note in Xero yourself, answer \"Yes, I already recorded it in Xero myself\" with its number.";
+/**
+ * The refusal of a fresh note on a payment with no Xero invoice to credit
+ * (review, money 5), naming the other answer as the asking dialog labels it.
+ */
+export function freshNoteNoInvoiceMessage(alreadyMadeLabel: string): string {
+  return `This payment has no Xero invoice for a credit note to credit, so the app cannot raise one. If you made the credit note in Xero yourself, answer "${alreadyMadeLabel}" with its number.`;
+}
+
+const BANK_FRESH_NOTE_NO_INVOICE_MESSAGE = freshNoteNoInvoiceMessage(BANK_REFUND_VOID_ANSWER_COPY["recorded-in-xero"].label);
 
 /**
  * The route's half of the answer, before the completion's transaction: an
@@ -327,7 +334,7 @@ export async function prepareBankRefundVoidAnswer(input: {
   }
   const xeroInvoiceId = task.payment?.xeroInvoiceId ?? null;
   if (input.answer.answer === "fresh-note") {
-    if (!xeroInvoiceId) throw new ManualBookingPaymentError(FRESH_NOTE_NO_INVOICE_MESSAGE, 409);
+    if (!xeroInvoiceId) throw new ManualBookingPaymentError(BANK_FRESH_NOTE_NO_INVOICE_MESSAGE, 409);
     return { answer: "fresh-note" };
   }
   const note = await verifyHandMadeRefundNote({
@@ -342,29 +349,29 @@ export async function prepareBankRefundVoidAnswer(input: {
 }
 
 /**
- * Inside the completion's transaction, after its allocation: record the
- * checked note as the follow-up's tracked refund note. Refused (rolling the
- * completion back) when another record here already tracks that Xero note,
+ * THE check that nothing here already records the note a person says they made,
+ * inside their answer's transaction, under its locks: a re-confirmed bank
+ * refund's (`recordHandMadeRefundNoteLink`) or, #6010, a voided card note's
+ * (`answerVoidedCardRefundNote`). Refused (rolling the answer back) when
+ * another record here already tracks that Xero note,
  * or (#4321) a credit-note create row records it that is resolved by hand in
  * Xero or not yet SUCCEEDED. Since #4421 "Resolve by hand" on a refund-note
  * row with no note of its own records the note the officer made, so that note
  * is refused here too (a row resolved before #4421 records none).
  * The one exception (review, money 6): the note is tracked only by this
  * payment's own inactive, non-voided refund-note link - a duplicate the
- * single-note rule turned off - which is reactivated for the follow-up.
+ * single-note rule turned off - which is reactivated for the answer.
  * This payment's own voided mirror is not "already recorded" either (#4200):
  * an explicit void locks the Payment row before the link, so it can commit
- * before this read, while the completion is still waiting on that row. The
- * link write below keeps the void and refuses with the voided-while-recording
- * 409, and the completion rolls back having moved nothing.
+ * before this read, while the answer is still waiting on that row. The link
+ * write after it (`writeHandMadeRefundNoteLink`) keeps the void and refuses
+ * with the voided-while-recording 409, and the answer rolls back having moved
+ * nothing.
  */
-export async function recordHandMadeRefundNoteLink(
+export async function refuseAlreadyRecordedHandMadeNote(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; taskId: string; amountCents: number; note: VerifiedHandMadeRefundNote },
+  input: { paymentId: string; note: VerifiedHandMadeRefundNote },
 ): Promise<void> {
-  if (input.note.amountCents !== input.amountCents) {
-    throw new ManualBookingPaymentError("This refund's amount changed while you were answering - refresh and try again.", 409);
-  }
   const tracked = await tx.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.note.creditNoteId },
     select: { localModel: true, localId: true, role: true, active: true, metadata: true },
@@ -374,7 +381,7 @@ export async function recordHandMadeRefundNoteLink(
   const ownInactive = (link: (typeof tracked)[number]) =>
     ownMirror(link) && !link.active && !isRefundCreditNoteLinkCancelledInXero(link.metadata);
   // #4200: visible because the void committed while this transaction waited on
-  // the Payment row. The write below keeps that void and refuses it.
+  // the Payment row. The write after this keeps that void and refuses it.
   const ownVoided = (link: (typeof tracked)[number]) =>
     ownMirror(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);
   // #5233: a note retired on this payment is refused before the already-recorded check.
@@ -401,6 +408,22 @@ export async function recordHandMadeRefundNoteLink(
   if (noteRow || !tracked.every((link) => ownInactive(link) || ownVoided(link))) {
     throw new ManualBookingPaymentError(handMadeNoteAlreadyRecordedMessage(input.note.creditNoteNumber), 409);
   }
+}
+
+/** The refusal of a hand-made note whose refund is no longer the amount the note was checked for. */
+export const HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE = "This refund's amount changed while you were answering - refresh and try again.";
+
+/**
+ * Inside the completion's transaction, after its allocation: record the
+ * checked note as the follow-up's tracked refund note, unless something here
+ * already records it (`refuseAlreadyRecordedHandMadeNote`).
+ */
+export async function recordHandMadeRefundNoteLink(
+  tx: Prisma.TransactionClient,
+  input: { paymentId: string; taskId: string; amountCents: number; note: VerifiedHandMadeRefundNote },
+): Promise<void> {
+  if (input.note.amountCents !== input.amountCents) throw new ManualBookingPaymentError(HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE, 409);
+  await refuseAlreadyRecordedHandMadeNote(tx, input);
   await writeHandMadeRefundNoteLink(tx, {
     paymentId: input.paymentId,
     note: input.note,
@@ -413,8 +436,8 @@ export async function recordHandMadeRefundNoteLink(
 }
 
 /**
- * #5233 (`INV-PAY-172`, `INV-SSOT`, PR #5648 review): THE pre-check both hand-made-note writers run on the note's
- * links - the #4162 answer (`recordHandMadeRefundNoteLink`) and "Resolve by hand" (`claimResolveRecordingRefundNote`) -
+ * #5233 (`INV-PAY-172`, `INV-SSOT`, PR #5648 review): THE pre-check every hand-made-note writer runs on the note's
+ * links - the two answers (`refuseAlreadyRecordedHandMadeNote`) and "Resolve by hand" (`claimResolveRecordingRefundNote`) -
  * under their locks and before their "already recorded" check. This payment's own refund-note link, retired by an
  * operator because Xero did not hold the note, then found in Xero after all (retired against the wrong organisation),
  * is refused with the door's own sentence before anything is written. Otherwise the answer's link write would keep the
@@ -439,12 +462,14 @@ export function refuseRetiredOwnRefundNote(
  * the payment's tracked per-refund `REFUND_CREDIT_NOTE` link, inside the
  * caller's transaction and under its locks (`lock(1)`, then the Payment row;
  * the link row is taken last, by the link funnel). Shared by the #4162
- * answer (`recordHandMadeRefundNoteLink`, naming the follow-up) and "Resolve
- * by hand" (`claimResolveRecordingRefundNote`, naming the resolved row), so a
- * note either records is tracked the same way: the inbound sync marks it
- * voided, and every coverage reader counts it once, live, through the link.
- * Each writer clears the other's key, so a link one retired and the other
- * re-took names only its current owner.
+ * answer (`recordHandMadeRefundNoteLink`, naming the follow-up), "Resolve by
+ * hand" (`claimResolveRecordingRefundNote`, naming the resolved row) and the
+ * answer about a voided card note (`answerVoidedCardRefundNote`, #6010, naming
+ * the voided link and what its note was for), so a note any of them records is
+ * tracked the same way: the inbound sync marks it voided, and every coverage
+ * reader counts it once, live, through the link. Each writer clears the
+ * others' keys, so a link one retired and another re-took names only its
+ * current owner.
  *
  * #4288 (owner decision 24 Oct 2026): the link write re-reads the row under
  * its lock. When it kept the stored snapshot over this reading - a void, or a
@@ -457,7 +482,7 @@ export async function writeHandMadeRefundNoteLink(
   input: {
     paymentId: string;
     note: VerifiedHandMadeRefundNote;
-    records: { handBackTaskId: string } | { resolvedOperationId: string };
+    records: HandMadeNoteRecords;
     refusals: { voided: string; changed: string };
   },
 ): Promise<void> {
@@ -476,9 +501,9 @@ export async function writeHandMadeRefundNoteLink(
       // A note per refund: it stands beside the payment's other notes and
       // is never its one canonical note (`isPerDeltaRefundNoteLink`).
       perDelta: true,
-      ...("handBackTaskId" in input.records
-        ? { handBackTaskId: input.records.handBackTaskId, [RESOLVED_OPERATION_LINK_KEY]: null }
-        : { handBackTaskId: null, [RESOLVED_OPERATION_LINK_KEY]: input.records.resolvedOperationId }),
+      handBackTaskId: "handBackTaskId" in input.records ? input.records.handBackTaskId : null,
+      [RESOLVED_OPERATION_LINK_KEY]: "resolvedOperationId" in input.records ? input.records.resolvedOperationId : null,
+      ...("voidedLinkId" in input.records ? input.records : NO_VOIDED_CARD_NOTE),
       recordedByHand: true,
     },
     mergeMetadata: true,
@@ -494,6 +519,24 @@ export async function writeHandMadeRefundNoteLink(
 
 /** #4421: the link metadata key naming the refund-note create row a "Resolve by hand" recorded the note for. */
 export const RESOLVED_OPERATION_LINK_KEY = "resolvedOperationId";
+
+/** #6010: what a note made by hand for a voided card note's refund keeps of that note, so it can be asked about again. */
+export interface VoidedCardNoteReplaced {
+  /** The voided note's link. */
+  voidedLinkId: string;
+  /** The "Paid another way" close it answers, or null. */
+  paidAnotherWayTaskId: string | null;
+  /** The late capture whose refund it answers, or null; never beside a close (`enqueueXeroRefundCreditNoteOperation`). */
+  paymentIntentId: string | null;
+  /** The invoice the voided note named, or null for the payment's own. */
+  creditsInvoiceId: string | null;
+}
+
+/** What a hand-made note was recorded for: a follow-up, a resolved row, or a voided card note. */
+type HandMadeNoteRecords = { handBackTaskId: string } | { resolvedOperationId: string } | VoidedCardNoteReplaced;
+
+/** The other two kinds clear these; `paymentIntentId` is left, since an app-made note's link carries it too. */
+const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null } as const;
 
 /**
  * #4162 review (concurrency 1): after the completion commits, outside any
@@ -580,7 +623,7 @@ export async function recordBankRefundVoidAnswerInTransaction(input: {
   }
   // The answer must be true when the treasurer reads it (review, money 5 and
   // security 1): no invoice, or no note queued, refuses the whole completion.
-  if (!input.task.booking.payment?.xeroInvoiceId) throw new ManualBookingPaymentError(FRESH_NOTE_NO_INVOICE_MESSAGE, 409);
+  if (!input.task.booking.payment?.xeroInvoiceId) throw new ManualBookingPaymentError(BANK_FRESH_NOTE_NO_INVOICE_MESSAGE, 409);
   const queued = await enqueueXeroRefundCreditNoteOperation(route.paymentId, route.refundCents, {
     createdByMemberId: input.actingMemberId,
     refundMethod: "internet-banking",

@@ -29,8 +29,25 @@ export interface BankRefundVoidMarker {
   at: string;
   memberId?: string | null;
   note?: string | null;
-  /** #6010: the refund money a `none-needed` answer covers, when it is less than the note's own amount. */
+  /** #6010: the refund money a card answer was about: all a `none-needed` note may ever hold back. */
   amountCents?: number | null;
+}
+
+/**
+ * #6010: the most a voided CARD note nobody has answered may still hold back,
+ * kept when another note of its pool was answered (`freezeOtherVoidShares`), so
+ * it can never take the money that answer was about. Nothing is a real value:
+ * a note that held nothing then holds nothing from then on.
+ */
+export const CARD_REFUND_VOID_SHARE_KEY = "cardRefundVoidShareCents";
+
+export function readCardRefundVoidShareCents(metadata: unknown): number | null {
+  return heldCentsOrNull(readNumber(asRecord(metadata)?.[CARD_REFUND_VOID_SHARE_KEY]));
+}
+
+/** A recorded share, nothing included, or null where none was recorded. */
+export function heldCentsOrNull(cents: number | null | undefined): number | null {
+  return typeof cents === "number" && Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
 }
 
 /** The marker a link carries, or null. */

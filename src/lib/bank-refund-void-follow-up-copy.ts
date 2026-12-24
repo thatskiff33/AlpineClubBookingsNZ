@@ -255,3 +255,53 @@ export function offeredHandMadeNoteNumber(raw: string | undefined): string | und
 
 /** The refusal of a typed note number with a space at either end: a pasted number often carries one the officer cannot see. */
 export const HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE = "The credit note number starts or ends with a space. Remove it and try again.";
+
+/**
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): the three answers
+ * about a card refund whose Xero credit note was voided or retired. None of
+ * them asks whether the member was paid: Stripe proves that.
+ */
+export const CARD_REFUND_VOID_ANSWERS = ["fresh-note", "recorded-in-xero", "none-needed"] as const;
+export type CardRefundVoidAnswer = (typeof CARD_REFUND_VOID_ANSWERS)[number];
+
+/** The answers a note takes: never a new note for a retired one, since the one refund would then have two (#5233, #5678). */
+export function cardRefundVoidAnswersFor(retiredNotFoundInXero: boolean): readonly CardRefundVoidAnswer[] {
+  return retiredNotFoundInXero ? CARD_REFUND_VOID_ANSWERS.filter((answer) => answer !== "fresh-note") : CARD_REFUND_VOID_ANSWERS;
+}
+
+/** Each answer as the dialog offers it. `amount` is formatted. */
+export function cardRefundVoidAnswerCopy(parts: { amount: string; retiredNotFoundInXero: boolean }): Record<CardRefundVoidAnswer, { label: string; help: string }> {
+  return {
+    "fresh-note": { label: "Make a new credit note", help: `Queues one new note for ${parts.amount}, dated today.` },
+    "recorded-in-xero": {
+      label: CARD_REFUND_VOID_ALREADY_MADE_LABEL,
+      help: parts.retiredNotFoundInXero ? "A different note, checked in Xero the same way." : "The app checks its number, contact and amount in Xero.",
+    },
+    "none-needed": { label: "None is needed", help: "Give a reason. The app stops asking." },
+  };
+}
+
+export const CARD_REFUND_VOID_ALREADY_MADE_LABEL = "I've already made one";
+
+/** The dialog's one question. A retired note's asks what Xero has, never whether to raise another. */
+export function cardRefundVoidQuestion(parts: { amount: string; retiredNotFoundInXero: boolean }): string {
+  return parts.retiredNotFoundInXero ? `Does Xero have a credit note for this ${parts.amount}?` : `Does Xero need a credit note for this ${parts.amount}?`;
+}
+
+/** The line under it: how the member was refunded, and that no answer sends money. */
+export function cardRefundVoidQuestionContext(parts: { bookingReference: string; paidByBank: boolean; retiredNotFoundInXero: boolean }): string {
+  const refunded = `The member was refunded by ${parts.paidByBank ? "bank transfer" : "card"}; nothing here sends money.`;
+  return `Booking ${parts.bookingReference}. ${refunded}${parts.retiredNotFoundInXero ? ` ${RETIRED_NOTE_NO_NEW_NOTE}` : ""}`;
+}
+
+/** What the officer is told once an answer is recorded. */
+export function cardRefundVoidAnsweredMessage(parts: { answer: CardRefundVoidAnswer; amount: string; creditNoteNumber?: string | null }): string {
+  switch (parts.answer) {
+    case "fresh-note":
+      return `One new credit note for ${parts.amount} is queued for Xero, dated today.`;
+    case "recorded-in-xero":
+      return `Credit note ${parts.creditNoteNumber ?? "you made"} is recorded for this ${parts.amount} refund, and the app now tracks it.`;
+    case "none-needed":
+      return `Recorded: no credit note is needed for this ${parts.amount}. The app stops asking about it.`;
+  }
+}

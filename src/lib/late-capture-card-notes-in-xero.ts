@@ -7,6 +7,7 @@
  * receipt recorded (`readLateCapturePreCapOverNoteCents`).
  */
 import type { Prisma } from "@prisma/client";
+import { readBankRefundVoidMarker, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
 import { prisma } from "@/lib/prisma";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
@@ -24,6 +25,7 @@ import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox
 import { xeroRefusedOperation } from "@/lib/xero-error-shape";
 import { readRefundNoteLinks, refundNoteIdSetsOf } from "@/lib/xero-refund-note-status";
 import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
+import { asRecord, readString } from "@/lib/xero-json";
 
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
 type PreCapOverNoteStore = Pick<
@@ -109,7 +111,7 @@ async function readCardNotedPaymentIntentIds(paymentId: string, db: CardNoteStor
     select: { metadata: true },
   });
   const rows = await db.xeroSyncOperation.findMany({
-    where: lateCaptureCardNoteRowsWhere(paymentId, true),
+    where: lateCaptureCardNoteRowsWhere(paymentId),
     select: { requestPayload: true },
   });
   const intents = new Set<string>();
@@ -122,16 +124,14 @@ async function readCardNotedPaymentIntentIds(paymentId: string, db: CardNoteStor
   return [...intents];
 }
 
-function lateCaptureCardNoteRowsWhere(paymentId: string, withRetries: boolean): Prisma.XeroSyncOperationWhereInput {
+function lateCaptureCardNoteRowsWhere(paymentId: string): Prisma.XeroSyncOperationWhereInput {
   return {
     direction: "OUTBOUND",
     entityType: "CREDIT_NOTE",
     operationType: "CREATE",
     localModel: "Payment",
     localId: paymentId,
-    ...(withRetries
-      ? { OR: [{ queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE }, { queueType: null }] }
-      : { queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE }),
+    OR: [{ queueType: XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE }, { queueType: null }],
     status: { not: "CANCELLED" },
   };
 }
@@ -151,21 +151,28 @@ function lateCaptureCardNoteRowsWhere(paymentId: string, withRetries: boolean): 
  * while it waits, still active, for the nightly cleanup. It is one to check
  * first: another note may stand in its place that names no capture - the
  * officer's own, or the nightly credit check's on a card payment.
+ *
+ * #6010 (`INV-ADDPAY-069`): what an officer answered of a voided note is
+ * settled, so it is not one to check first, nor is an unanswered send of the
+ * same retry group; only what the note held beyond the answer still is. The
+ * part answered "none needed" is told apart (`noneNeededCents`), since nothing
+ * is recorded by hand for it.
  */
 export async function readLateCaptureCardNotesInXero(paymentId: string, paymentIntentId: string, db: CardNoteStore = prisma) {
-  const { inXeroByNote, voidedByNote, voidedNoteIds } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
+  const { inXeroByNote, voidedByNote, voidedNoteIds, answers } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
   const notes = await readLateCaptureCardNotes(paymentId, paymentIntentId, { withRetries: true }, db);
   const groupOf = refundNoteRetryGroups(notes);
   const notedGroups = new Set<string>();
   const handRows: Array<{ group: string; cents: number }> = [];
   const voidedRows: Array<{ noteId: string; group: string; cents: number }> = [];
+  const answeredGroups = new Set(notes.flatMap((note) => (note.xeroObjectId && answers.has(note.xeroObjectId) ? [groupOf.get(note.id)!] : [])));
   let checkFirstCents = 0;
   for (const note of notes) {
     const standing = classifyLateCaptureCardNote(note);
     const cents = parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
     if (note.xeroObjectId && voidedNoteIds.has(note.xeroObjectId)) {
       voidedRows.push({ noteId: note.xeroObjectId, group: groupOf.get(note.id)!, cents: voidedByNote.get(note.xeroObjectId) ?? cents });
-    } else if (standing === "sent-outcome-unknown") checkFirstCents += cents;
+    } else if (standing === "sent-outcome-unknown") checkFirstCents += answeredGroups.has(groupOf.get(note.id)!) ? 0 : cents;
     else if (standing !== "in-xero") continue;
     else if (!note.xeroObjectId) handRows.push({ group: groupOf.get(note.id)!, cents });
     else {
@@ -184,15 +191,75 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
   // names stands alone.
   const voidedByGroup = new Map<string, number>();
   const countedNoteIds = new Set<string>();
+  let noneNeededCents = 0;
+  const unansweredCents = (noteId: string, cents: number) => Math.max(0, cents - (answers.get(noteId)?.answeredCents ?? 0));
+  const countNoneNeeded = (noteId: string) => {
+    const answer = answers.get(noteId);
+    if (answer?.outcome === "none-needed") noneNeededCents += answer.answeredCents;
+  };
   for (const { noteId, group, cents } of voidedRows) {
     if (notedGroups.has(group) || countedNoteIds.has(noteId)) continue;
     countedNoteIds.add(noteId);
-    voidedByGroup.set(group, Math.max(cents, voidedByGroup.get(group) ?? 0));
+    countNoneNeeded(noteId);
+    voidedByGroup.set(group, Math.max(unansweredCents(noteId, cents), voidedByGroup.get(group) ?? 0));
   }
   for (const cents of voidedByGroup.values()) checkFirstCents += cents;
   const rowNamedNoteIds = new Set(voidedRows.map((row) => row.noteId));
-  for (const [noteId, cents] of voidedByNote) if (!rowNamedNoteIds.has(noteId)) checkFirstCents += cents;
-  return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), checkFirstCents };
+  for (const [noteId, cents] of voidedByNote) {
+    if (rowNamedNoteIds.has(noteId)) continue;
+    countNoneNeeded(noteId);
+    checkFirstCents += unansweredCents(noteId, cents);
+  }
+  return { inXeroCents: [...inXeroByNote.values()].reduce((sum, cents) => sum + cents, resolvedByHandCents), checkFirstCents, noneNeededCents };
+}
+
+type RefundNoteLinkRow = Awaited<ReturnType<typeof readRefundNoteLinks>>[number];
+
+/** #6010: the officer's answer on each voided note that has one, and the refund money it was about. */
+function voidedNoteAnswersOf(links: readonly RefundNoteLinkRow[], voidedNoteIds: ReadonlySet<string>) {
+  const answers = new Map<string, { outcome: "fresh-note" | "recorded-in-xero" | "none-needed"; answeredCents: number }>();
+  for (const link of links) {
+    const marker = voidedNoteIds.has(link.xeroObjectId) ? readBankRefundVoidMarker(link.metadata) : null;
+    if (marker?.outcome !== "fresh-note" && marker?.outcome !== "recorded-in-xero" && marker?.outcome !== "none-needed") continue;
+    answers.set(link.xeroObjectId, { outcome: marker.outcome, answeredCents: marker.amountCents ?? readRecordedNoteCents(link) ?? 0 });
+  }
+  return answers;
+}
+
+function readRecordedNoteCents(link: RefundNoteLinkRow): number | null {
+  const cents = asRecord(link.metadata)?.amountCents;
+  return typeof cents === "number" && Number.isFinite(cents) ? Math.max(0, cents) : null;
+}
+
+/**
+ * #6010 (`INV-ADDPAY-069`): THE MOST A VOIDED NOTE STILL COUNTS AS ASKED, where
+ * an officer's answer settled it; a note not in the map counts as it always
+ * did. A note answered "make a new note" asks for nothing: its replacement's
+ * own row does. One answered otherwise asks for the money the answer was about,
+ * and one frozen beside an answer for the share it kept. A note replaced by one
+ * made by hand (`voidedLinkId`) follows that note, should it be voided too.
+ * Counting less is the safe side: the enqueue never raises what no gap needs.
+ */
+function askedCapOfVoidedNotes(links: readonly RefundNoteLinkRow[]): Map<string, number> {
+  const { cancelled } = refundNoteIdSetsOf(links);
+  const replacedByHand = new Map<string, RefundNoteLinkRow>();
+  for (const link of links) {
+    const replaced = readString(asRecord(link.metadata)?.voidedLinkId);
+    if (replaced) replacedByHand.set(replaced, link);
+  }
+  const capOf = (link: RefundNoteLinkRow, seen: ReadonlySet<string>): number | null => {
+    if (!cancelled.has(link.xeroObjectId) || seen.has(link.id)) return null;
+    const marker = readBankRefundVoidMarker(link.metadata);
+    if (marker?.outcome === "fresh-note") return 0;
+    const byHand = marker?.outcome === "recorded-in-xero" ? replacedByHand.get(link.id) : undefined;
+    return (byHand && capOf(byHand, new Set([...seen, link.id]))) ?? (marker ? marker.amountCents ?? null : readCardRefundVoidShareCents(link.metadata));
+  };
+  const caps = new Map<string, number>();
+  for (const link of links) {
+    const cap = capOf(link, new Set());
+    if (cap !== null) caps.set(link.xeroObjectId, cap);
+  }
+  return caps;
 }
 
 /** Round 14: where one card note of a late capture stands in Xero (see above). */
@@ -214,6 +281,11 @@ export function classifyLateCaptureCardNote(note: {
  * the queued ones, and (round 15, `withRetries`) the rows an officer's retry
  * wrote with no queue type - never a paid-another-way close's
  * (`paidAnotherWayTaskId`).
+ *
+ * `askedCents` is what each row counts for as asked: the amount it recorded,
+ * less where an officer's answer settled its voided note
+ * (`askedCapOfVoidedNotes`, #6010) - for every row of that note's retry group,
+ * so the failed row an officer retried does not keep the ask alive.
  */
 export async function readLateCaptureCardNotes(
   paymentId: string,
@@ -221,14 +293,29 @@ export async function readLateCaptureCardNotes(
   { withRetries = false }: { withRetries?: boolean } = {},
   db: CardNoteStore = prisma,
 ) {
-  const notes = await db.xeroSyncOperation.findMany({
+  const found = await db.xeroSyncOperation.findMany({
     where: {
-      ...lateCaptureCardNoteRowsWhere(paymentId, withRetries),
+      ...lateCaptureCardNoteRowsWhere(paymentId),
       requestPayload: { path: ["paymentIntentId"], equals: paymentIntentId },
     },
-    select: { id: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true },
+    select: { id: true, status: true, lastErrorCode: true, xeroObjectId: true, requestPayload: true, manuallyResolvedAt: true, correlationKey: true, queueType: true },
   });
-  return (notes ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId);
+  const rows = (found ?? []).filter((note) => !parsePaymentCreditNoteRetryInput(note)?.paidAnotherWayTaskId);
+  const caps = rows.some((note) => note.xeroObjectId) ? askedCapOfVoidedNotes(await readRefundNoteLinks(paymentId, db)) : new Map<string, number>();
+  const groupOf = refundNoteRetryGroups(rows);
+  // A group holding any note with no cap - a live one, say - counts in full.
+  const capOfGroup = new Map<string, number>();
+  for (const note of rows) {
+    if (!note.xeroObjectId) continue;
+    const group = groupOf.get(note.id)!;
+    capOfGroup.set(group, Math.max(caps.get(note.xeroObjectId) ?? Number.POSITIVE_INFINITY, capOfGroup.get(group) ?? 0));
+  }
+  return rows
+    .filter((note) => withRetries || note.queueType !== null)
+    .map((note) => {
+      const recordedCents = parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
+      return { ...note, askedCents: Math.min(recordedCents, capOfGroup.get(groupOf.get(note.id)!) ?? recordedCents) };
+    });
 }
 
 /**
@@ -251,5 +338,5 @@ async function readLateCaptureCardNoteLinks(paymentId: string, paymentIntentId: 
     const amount = metadata?.amountCents;
     if (typeof amount === "number" && Number.isFinite(amount)) byNote?.set(link.xeroObjectId, Math.max(0, amount));
   }
-  return { inXeroByNote, voidedByNote, voidedNoteIds: voided };
+  return { inXeroByNote, voidedByNote, voidedNoteIds: voided, answers: voidedNoteAnswersOf(links, voided) };
 }

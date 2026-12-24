@@ -1,0 +1,257 @@
+/**
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): AN OFFICER'S ANSWER
+ * ABOUT A CARD REFUND WHOSE XERO CREDIT NOTE WAS VOIDED OR RETIRED. One of
+ * three, once per note: make a new credit note, I've already made one, or none
+ * is needed. `card-refund-void-hold.ts` says how much of the refund the note
+ * holds back, which is all an answer decides.
+ *
+ * NO ANSWER MOVES MONEY. Stripe proves it left, so refund rows, the refunded
+ * total and the money ledger stay as they are, and nobody is asked whether the
+ * member was paid. Unlike a voided bank-transfer note's answers, these do not
+ * wait for `XERO_ENABLE_BANK_REFUND_VOID_WRITES`, which gates an undo.
+ *
+ * ONCE ONLY, UNDER THE HOUSE LOCKS (`INV-LOCK-002`): `lock(1)`, the Payment
+ * row, then the payment's voided links, `NOWAIT` and last. The gap and the hold
+ * are read again under the first two, and the answer is refused unless the note
+ * still holds the amount the officer was shown. The marker on the voided link
+ * is the claim: a second press, or a second officer, finds it and gets a 409
+ * with nothing queued. The new note's outbox row or the hand-made note's link,
+ * and the audit row, commit with it. Xero is read before the transaction and
+ * after it, never inside.
+ *
+ * WHAT COMES AFTER. A new note that fails is raised again as any failed note
+ * is; one that is itself voided, new or made by hand, is asked about again. An
+ * answer covers the refund money it was about and no more
+ * (`card-refund-void-settle.ts`).
+ */
+import type { Prisma } from "@prisma/client";
+
+import { createAuditLog } from "@/lib/audit";
+import { cardRefundVoidAnswersFor, CARD_REFUND_VOID_ALREADY_MADE_LABEL, RETIRED_NOTE_NO_NEW_NOTE, type CardRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import {
+  freshNoteNoInvoiceMessage,
+  HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE,
+  readPaymentHandMadeNoteExpectation,
+  reconcileHandMadeNoteAfterRecording,
+  refuseAlreadyRecordedHandMadeNote,
+  verifyHandMadeRefundNote,
+  writeHandMadeRefundNoteLink,
+  type VerifiedHandMadeRefundNote,
+} from "@/lib/bank-refund-void-answer";
+import { BankRefundVoidAnswerRefusal, voidedNoteSentence, writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
+import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { bookingOwner } from "@/lib/booking-owner";
+import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
+import { readPaymentVoids } from "@/lib/card-refund-void-scan";
+import { freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
+import type { ClubFormat } from "@/lib/club-format";
+import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { findKeptLateCaptureInvoiceIdForPayment, findLateCapturePaymentIntents, readLateCaptureXeroReceipt } from "@/lib/late-capture-xero-receipt";
+import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
+import { prisma } from "@/lib/prisma";
+import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
+import { asRecord } from "@/lib/xero-json";
+import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
+import { REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
+
+type Reader = Prisma.TransactionClient;
+
+export type CardRefundVoidAnswerInput = {
+  /** The voided or retired note's link. */
+  linkId: string;
+  /** What the officer was shown the note holds back: the answer is refused if that has moved. */
+  expectedHeldCents: number;
+  actingMemberId: string;
+} & ({ answer: "fresh-note" } | { answer: "recorded-in-xero"; creditNoteNumber: string; format: ClubFormat } | { answer: "none-needed"; reason: string });
+
+export interface CardRefundVoidAnswered {
+  answer: CardRefundVoidAnswer;
+  paymentId: string;
+  bookingId: string;
+  amountCents: number;
+  /** The note the officer made, for "already made". */
+  creditNoteNumber: string | null;
+}
+
+const NOT_FOUND_MESSAGE = "Voided credit note not found.";
+const ALREADY_ANSWERED_MESSAGE = "This credit note has already been answered. The list has been refreshed.";
+const NOTHING_TO_ANSWER_MESSAGE = "No refund is waiting on this credit note any more, so nothing was recorded. The list has been refreshed.";
+const AMOUNT_MOVED_MESSAGE = "The refund waiting on this credit note changed, so nothing was recorded. Check the new amount in the list and answer again.";
+const NOTE_ON_ITS_WAY_MESSAGE =
+  "Another credit note for this payment is on its way to Xero, so nothing was recorded. Wait until it has been sent, then answer again.";
+
+/** The payment the note is on, read before any lock. */
+async function readVoidedNotePaymentId(linkId: string): Promise<string> {
+  const link = await prisma.xeroObjectLink.findFirst({ where: { id: linkId, ...REFUND_CREDIT_NOTE_LINK_WHERE }, select: { localId: true } });
+  if (!link) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
+  return link.localId;
+}
+
+/** The note as it stands now and the payment's other voided notes, refused unless it still holds what the officer was shown. */
+async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardRefundVoidAnswerInput, "linkId" | "expectedHeldCents" | "answer">) {
+  const voids = await readPaymentVoids(db, paymentId);
+  const note = voids?.notes.find(({ link }) => link.id === input.linkId);
+  if (!voids || !note || readBankRefundVoidMarker(note.link.metadata)) {
+    const link = await db.xeroObjectLink.findUnique({ where: { id: input.linkId }, select: { metadata: true } });
+    if (!voids || !link) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
+    throw new BankRefundVoidAnswerRefusal(readBankRefundVoidMarker(link.metadata) ? ALREADY_ANSWERED_MESSAGE : NOTHING_TO_ANSWER_MESSAGE, 409);
+  }
+  if (!cardRefundVoidAnswersFor(retiredNotFoundInXero(note.link)).includes(input.answer)) throw new BankRefundVoidAnswerRefusal(RETIRED_NOTE_NO_NEW_NOTE, 409);
+  if (note.awaitingOfficerCents <= 0) throw new BankRefundVoidAnswerRefusal(NOTHING_TO_ANSWER_MESSAGE, 409);
+  if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
+  return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
+}
+
+/**
+ * The invoice a new note for this refund would credit, as the note's own run
+ * resolves it (`createXeroCreditNote`): a late capture's receipt, else the one
+ * the voided note named, a kept late capture's, or the payment's.
+ * `raisable: false` when that run would raise nothing; a receipt still on its
+ * way to Xero is raisable with no invoice yet, since the note waits for it.
+ */
+async function resolveCreditedInvoice(db: Reader, paymentId: string, note: CardRefundVoidedNote): Promise<{ raisable: boolean; invoiceId: string | null }> {
+  const intent = note.paymentIntentId;
+  if (intent && (await findLateCapturePaymentIntents([intent], db)).has(intent)) {
+    const receipt = await readLateCaptureXeroReceipt(intent, db);
+    return receipt.kind === "recorded" ? { raisable: true, invoiceId: receipt.invoiceId } : { raisable: false, invoiceId: null };
+  }
+  const invoiceId =
+    note.creditsInvoiceId ??
+    (await findKeptLateCaptureInvoiceIdForPayment(paymentId, db)) ??
+    (await db.payment.findUnique({ where: { id: paymentId }, select: { xeroInvoiceId: true } }))?.xeroInvoiceId ??
+    null;
+  return { raisable: invoiceId !== null, invoiceId };
+}
+
+/** "I've already made one", before the transaction: the note as Xero has it, for exactly the refund held. */
+async function checkHandMadeNote(paymentId: string, input: Extract<CardRefundVoidAnswerInput, { answer: "recorded-in-xero" }>): Promise<VerifiedHandMadeRefundNote> {
+  const reader = prisma as unknown as Reader;
+  const { note } = await readNoteToAnswer(reader, paymentId, input);
+  const { invoiceId } = await resolveCreditedInvoice(reader, paymentId, note);
+  const expectation = await readPaymentHandMadeNoteExpectation(paymentId, invoiceId ?? undefined);
+  if (!expectation) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
+  return verifyHandMadeRefundNote({ creditNoteNumber: input.creditNoteNumber, format: input.format, expectedAmountCents: input.expectedHeldCents, ...expectation });
+}
+
+/**
+ * Queue the new note for exactly the refund held, answering what the voided one
+ * answered. The marker is already written, so the hold no longer keeps the
+ * money back. The enqueue may hand back a note already on its way, or a smaller
+ * one: neither is the note the officer asked for, so the answer rolls back.
+ */
+async function queueNewNote(tx: Reader, paymentId: string, note: CardRefundVoidedNote, actingMemberId: string): Promise<string> {
+  if (!(await resolveCreditedInvoice(tx, paymentId, note)).raisable) {
+    throw new BankRefundVoidAnswerRefusal(freshNoteNoInvoiceMessage(CARD_REFUND_VOID_ALREADY_MADE_LABEL), 409);
+  }
+  const onItsWay = await tx.xeroSyncOperation.findMany({
+    where: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, status: { in: ["PENDING", "RUNNING"] } },
+    select: { id: true },
+  });
+  const heldCents = note.awaitingOfficerCents;
+  const queued = await enqueueXeroRefundCreditNoteOperation(paymentId, heldCents, {
+    createdByMemberId: actingMemberId,
+    store: tx,
+    ...(note.creditsInvoiceId ? { creditsInvoiceId: note.creditsInvoiceId } : {}),
+    ...(note.paidAnotherWayTaskId
+      ? { paidAnotherWayTaskId: note.paidAnotherWayTaskId, refundMethod: "internet-banking" as const }
+      : note.paymentIntentId
+        ? { paymentIntentId: note.paymentIntentId }
+        : {}),
+  });
+  if (!queued.queueOperationId) throw new BankRefundVoidAnswerRefusal(`No new credit note could be queued, so nothing was recorded. ${queued.message}`, 409);
+  const row = await tx.xeroSyncOperation.findUnique({ where: { id: queued.queueOperationId }, select: { requestPayload: true } });
+  if (onItsWay.some(({ id }) => id === queued.queueOperationId) || asRecord(row?.requestPayload)?.refundAmountCents !== heldCents) {
+    throw new BankRefundVoidAnswerRefusal(NOTE_ON_ITS_WAY_MESSAGE, 409);
+  }
+  return queued.queueOperationId;
+}
+
+async function recordHandMadeNote(tx: Reader, paymentId: string, note: CardRefundVoidedNote, made: VerifiedHandMadeRefundNote): Promise<void> {
+  if (made.amountCents !== note.awaitingOfficerCents) throw new BankRefundVoidAnswerRefusal(HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE, 409);
+  await refuseAlreadyRecordedHandMadeNote(tx, { paymentId, note: made });
+  await writeHandMadeRefundNoteLink(tx, {
+    paymentId,
+    note: made,
+    records: {
+      voidedLinkId: note.link.id,
+      paidAnotherWayTaskId: note.paidAnotherWayTaskId,
+      paymentIntentId: note.paidAnotherWayTaskId ? null : note.paymentIntentId,
+      creditsInvoiceId: note.creditsInvoiceId,
+    },
+    refusals: {
+      voided: `Credit note ${made.creditNoteNumber} was voided in Xero while this answer was being recorded, so nothing was recorded. A voided note cannot record a refund.`,
+      changed: `Credit note ${made.creditNoteNumber} changed in Xero while this answer was being recorded, so nothing was recorded. Refresh and try again.`,
+    },
+  });
+}
+
+const AUDIT_ANSWER: Record<CardRefundVoidAnswer, string> = {
+  "fresh-note": "an officer asked for a new credit note, now queued for Xero",
+  "recorded-in-xero": "an officer recorded the credit note they had already made in Xero",
+  "none-needed": "an officer said no other credit note is needed",
+};
+
+/**
+ * Record one officer's answer. Throws `BankRefundVoidAnswerRefusal` (404/409),
+ * or `ManualBookingPaymentError` where Xero does not have the note they made;
+ * a busy link row throws Postgres's lock-not-available. Nothing is recorded or
+ * queued on any of them.
+ */
+export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInput, now: Date = new Date()): Promise<CardRefundVoidAnswered> {
+  const paymentId = await readVoidedNotePaymentId(input.linkId);
+  const made = input.answer === "recorded-in-xero" ? await checkHandMadeNote(paymentId, input) : null;
+  const answered = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    await lockPaymentForRefundedTotal(tx, paymentId);
+    const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
+    await lockVoidedNoteLinks(tx, notes);
+    const amountCents = note.awaitingOfficerCents;
+    const written = await writeBankRefundVoidMarker(tx, input.linkId, {
+      outcome: input.answer,
+      at: now.toISOString(),
+      memberId: input.actingMemberId,
+      note: input.answer === "none-needed" ? input.reason : null,
+      amountCents,
+    });
+    if (!written) throw new BankRefundVoidAnswerRefusal(ALREADY_ANSWERED_MESSAGE, 409);
+    // "None needed" still holds its own share, so it leaves the others' alone.
+    if (input.answer !== "none-needed") await freezeOtherVoidShares(tx, notes, note);
+    const queuedOperationId = input.answer === "fresh-note" ? await queueNewNote(tx, paymentId, note, input.actingMemberId) : null;
+    if (made) await recordHandMadeNote(tx, paymentId, note, made);
+    await trimNoneNeededVoids(tx, paymentId);
+    const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
+    await createAuditLog(
+      {
+        action: "booking-payment.card-refund.void-answered",
+        memberId: input.actingMemberId,
+        actorMemberId: input.actingMemberId,
+        subjectMemberId: bookingOwner(booking).memberId,
+        targetId: bookingId,
+        entityType: "XeroObjectLink",
+        entityId: input.linkId,
+        category: "payment",
+        severity: "important",
+        outcome: "success",
+        summary: `${voidedNoteSentence(note.link, bookingId)}; ${AUDIT_ANSWER[input.answer]}`,
+        details: input.answer === "none-needed" ? input.reason : null,
+        metadata: {
+          paymentId,
+          answer: input.answer,
+          amountCents,
+          noteAmountCents: note.amountCents,
+          voidedCreditNoteId: note.link.xeroObjectId,
+          voidedCreditNoteNumber: note.link.xeroObjectNumber,
+          ...(note.paidAnotherWayTaskId ? { paidAnotherWayTaskId: note.paidAnotherWayTaskId } : {}),
+          ...(queuedOperationId ? { queuedOperationId } : {}),
+          ...(made ? { creditNoteId: made.creditNoteId, creditNoteNumber: made.creditNoteNumber } : {}),
+        },
+      },
+      tx,
+    );
+    return { answer: input.answer, paymentId, bookingId, amountCents, creditNoteNumber: made?.creditNoteNumber ?? null };
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (made) {
+    await reconcileHandMadeNoteAfterRecording(made, { alertKey: "card-refund-void-hand-made-note", recordedFor: "a card refund whose credit note was voided or retired" });
+  }
+  return answered;
+}

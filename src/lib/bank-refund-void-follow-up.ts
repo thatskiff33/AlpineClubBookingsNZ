@@ -209,7 +209,7 @@ function followUpReason(bookingId: string, creditNoteNumber: string | null, reti
 }
 
 /** The opening of an audit summary about the note, which names it by number and never by its Xero id. */
-function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
+export function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
   const name = link.xeroObjectNumber ? `The refund credit note ${link.xeroObjectNumber}` : "A refund credit note with no number";
   return `${name} on booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(retiredNotFoundInXero(link))}`;
 }

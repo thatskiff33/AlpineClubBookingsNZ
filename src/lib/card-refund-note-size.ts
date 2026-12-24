@@ -3,7 +3,7 @@
  * (`createXeroCreditNote`), and what the enqueue says when nothing is owed.
  */
 import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundGapCents, readUnheldCardRefundGap, type UnheldGap } from "@/lib/card-refund-void-hold";
+import { cardRefundGapCents, readUnheldCardRefundGap, type CardRefundVoidHolder, type UnheldGap } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 
@@ -61,12 +61,12 @@ function nothingUncoveredMessage(options?: { paidAnotherWayTaskId?: string; card
   return "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.";
 }
 
-/** The enqueue's answer when an ask leaves nothing to raise, saying whether a voided note is why. */
+/** The enqueue's answer when an ask leaves nothing to raise, saying who holds a voided note's refund back. */
 export function refundNoteNotQueued(
   gap: UnheldGap | null,
   options?: Parameters<typeof nothingUncoveredMessage>[0],
-): { queueOperationId: null; message: string; heldByVoidedNote?: true } {
-  return gap?.heldMessage
-    ? { queueOperationId: null, message: gap.heldMessage, heldByVoidedNote: true }
+): { queueOperationId: null; message: string; heldBy?: CardRefundVoidHolder } {
+  return gap?.heldMessage && gap.heldBy
+    ? { queueOperationId: null, message: gap.heldMessage, heldBy: gap.heldBy }
     : { queueOperationId: null, message: nothingUncoveredMessage(options) };
 }
