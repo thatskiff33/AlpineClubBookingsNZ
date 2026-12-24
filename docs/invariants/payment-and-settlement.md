@@ -4755,10 +4755,10 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   showing the gross; an earlier `PENDING`/`RUNNING`/`FAILED` create takes it,
   unless one was resolved by hand, #5603), then, behind it only, the
   applied-credit allocation. Never a supplementary invoice without a link. Xero
-  off: nothing queued, F20's $0 invoice too; the email goes (`INV-INT-040`).
+  off: nothing queued/marked, F20's $0 invoice too; the email goes (`INV-INT-040`).
 - **Once.** The edit's claim on the unlinked row (`INV-PAY-136`) puts its fee
   on that invoice or, where its create read the booking first, on the create's
-  one gap invoice. A later, linked edit gets its own supplementary invoice.
+  one gap invoice. A later, linked edit gets a supplementary invoice.
 - **Locks.** None new: the credit read follows the edit's locks; enqueues
   follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,

@@ -41,7 +41,7 @@ import {
   resolveXeroInvoiceEmailPolicy,
   sendXeroInvoiceEmail,
 } from "@/lib/xero-invoice-email";
-import { bookingEditAskedForInvoice } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { bookingEditAskedForInvoice, bookingEditAskedJustBeforeSend } from "@/lib/xero-booking-invoice-asked-by-edit";
 import { readXeroInvoiceEmailInstruction, xeroInvoiceEmailIsWithheldAtCreation } from "@/lib/xero-invoice-email-instruction";
 import {
   getAccountMapping,
@@ -391,10 +391,8 @@ export async function createXeroInvoiceForBooking(
     retry that cannot tell a deliberate withhold from a lost flag sends the
     member the very email the officer chose to withhold.
 
-    Read from `options.syncOperation`, the row a dispatcher CLAIMED. A row this
-    function mints for itself below has no enqueuer and so no instruction. Either
-    row is read once more before the email is decided, as a booking edit can mark
-    it meanwhile (`bookingEditAskedForInvoice`, #5603; that read fails OPEN).
+    Read from the row a dispatcher CLAIMED; one minted below has no instruction. Either is
+    read again as the email is decided and before it is sent (#5603; those fail OPEN).
 
     HOW THIS FAILS, stated exactly, because the neighbouring switch gate below
     fails the OTHER WAY and the two must not be confused:
@@ -1020,17 +1018,8 @@ export async function createXeroInvoiceForBooking(
       }
     }
 
-    // #5603: the switch and the policy took time, so ask again for an edit's mark, as late as this run can. One read
-    // of its own row, which waits on no lock, so the clearance above is still fresh (`sendXeroInvoiceEmail`).
-    const editAskedBeforeSend =
-      invoiceEmailPolicy?.kind === "allow" && (await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
-    if (editAskedBeforeSend) {
-      logger.info(
-        { bookingId, invoiceId: createdInvoice.invoiceID, operationId },
-        "Did not ask Xero to email this invoice: a booking edit asked the member itself while the email was being cleared to send",
-      );
-    }
-
+    const editAskedBeforeSend = invoiceEmailPolicy?.kind === "allow" &&
+      (await bookingEditAskedJustBeforeSend(operationId, queuedInvoiceEmailInstruction, { bookingId, invoiceId: createdInvoice.invoiceID }));
     if (invoiceEmailPolicy?.kind === "allow" && !editAskedBeforeSend) {
       const invoiceEmailIdempotencyKey = buildXeroIdempotencyKey(
         "booking",

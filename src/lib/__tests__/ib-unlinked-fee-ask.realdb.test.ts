@@ -700,10 +700,12 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     const id = queued.queueOperationId!;
     await prisma.xeroSyncOperation.update({ where: { id }, data: { status: "RUNNING", startedAt: new Date() } });
 
-    const spy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce((async (args: unknown) => {
+    // Both of the marking's statements: the second would otherwise stand in for the first.
+    const dropped = (async (args: unknown) => {
       expect(args).toMatchObject({ data: { invoiceEmailDelivery: "ASKED_BY_EDIT" } });
       throw new Error("race-5288: the connection dropped");
-    }) as never);
+    }) as never;
+    const spy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce(dropped).mockImplementationOnce(dropped);
     try {
       await moveByDates();
       await drainXeroWork();
@@ -754,6 +756,21 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
       invoiceEmails: 0,
     });
     expect(await emailAskedCents()).toBe(FEE_CENTS);
+  }, 60_000);
+
+  it("a create queued after the edit's own is raised unemailed, though a newer one hides the edit's instruction (#5603)", async () => {
+    await moveByDates();
+    await drainXeroWork();
+    const [edits] = await primaryInvoiceOps();
+    await prisma.xeroSyncOperation.update({ where: { id: edits!.id }, data: { status: "FAILED" } });
+    // One a marking missed: newer than the edit's, and still recorded as to be sent.
+    const missed = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "SEND" })).queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "FAILED" } });
+
+    const later = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+
+    expect((await primaryInvoiceOps()).find(({ id }) => id === later)).toEqual({ id: later, status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+    expect(await withFakeXero(() => runOutboxRow(prisma, later, "race-5288-"))).toMatchObject({ invoiceEmails: 0 });
   }, 60_000);
 
   it("a create the edit's first marking missed, that a Retry claims behind the edit's own, is marked where it runs (#5603)", async () => {

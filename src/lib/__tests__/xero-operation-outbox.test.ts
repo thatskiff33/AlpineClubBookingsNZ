@@ -825,9 +825,22 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
 
       expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
-        { err: lost, bookingId: "booking_1", operationId: "op_waiting", status, invoiceEmailDelivery: "SEND" },
-        expect.stringMatching(/check in Xero whether it emailed this invoice.*tell the member the net amount/i),
+        { err: lost, bookingId: "booking_1", correlationKey: runningCreateMarking.where.correlationKey, operationId: "op_waiting", status, invoiceEmailDelivery: "SEND" },
+        // The row named is the one the edit was handed; another create of the invoice can be the unmarked one.
+        expect.stringMatching(/the create named here or another with its correlation key.*check in Xero whether it emailed this invoice.*tell the member the net amount/i),
       );
+    });
+
+    it.each(["PENDING", "RUNNING"])("still marks the %s create it reuses when marking the failed ones fails (#5603)", async (status) => {
+      waitingCreate(status, null);
+      mocks.updateManyOperation.mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue({ count: 1 });
+      vi.mocked(logger.error).mockClear();
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      // The one statement over every create that can still run, so the failed ones as well.
+      expect(mocks.updateManyOperation.mock.calls).toEqual([[failedCreatesMarking], [runningCreateMarking]]);
+      expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
     });
 
     it("still refuses the edit's create when marking fails with none to reuse, as nothing is queued yet", async () => {
@@ -857,9 +870,9 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
         let reads = 0;
         mocks.findFirstOperation.mockImplementation(async (args: { where?: Record<string, unknown> }) => {
           if (!args?.where?.invoiceEmailDelivery) return null;
-          const answer = reads++ === 0 ? before : after;
-          if (answer instanceof Error) throw answer;
-          return answer === null ? null : { invoiceEmailDelivery: answer };
+          if (reads++ === 0) return before === null ? null : { invoiceEmailDelivery: before };
+          if (after instanceof Error) throw after;
+          return after === args.where.invoiceEmailDelivery ? { id: "op_edit" } : null;
         });
         mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_new", status: "PENDING", invoiceEmailDelivery: before });
         mocks.updateManyOperation.mockResolvedValue({ count: 1 });
@@ -873,8 +886,11 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
           enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null }),
         ).resolves.toMatchObject({ queueOperationId: "op_new" });
 
-        // Never its own row, whose stale instruction is the newest there is.
-        expect(lateReads()).toEqual([[expect.objectContaining({ where: expect.objectContaining({ id: { not: "op_new" } }) })]]);
+        // Whether ANY other create records an edit's ask: a newer one that does not must not hide it.
+        const { OR: _xeroWouldEmail, status: _canRun, ...ofThisInvoice } = runningCreateMarking.where;
+        expect(lateReads()).toEqual([
+          [{ where: { ...ofThisInvoice, id: { not: "op_new" }, invoiceEmailDelivery: "ASKED_BY_EDIT" }, select: { id: true } }],
+        ]);
         expect(mocks.updateManyOperation.mock.calls).toEqual([
           [{ ...runningCreateMarking, where: { ...runningCreateMarking.where, id: "op_new" } }],
         ]);
@@ -887,6 +903,21 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
 
         expect(lateReads()).toHaveLength(1);
         expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      });
+
+      it("is warned about when it is no longer there to mark, as Xero may have emailed it", async () => {
+        inheritedReads(null, "ASKED_BY_EDIT");
+        mocks.updateManyOperation.mockResolvedValue({ count: 0 });
+        vi.mocked(logger.info).mockClear();
+        vi.mocked(logger.warn).mockClear();
+
+        await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: null });
+
+        expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
+          { bookingId: "booking_1", operationId: "op_new" },
+          expect.stringMatching(/was not there to mark.*Xero may have emailed/),
+        );
+        expect(vi.mocked(logger.info)).not.toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/takes the edit's instruction/));
       });
 
       it.each(["ASKED_BY_EDIT", "WITHHELD_AT_CREATION"])("is not read again when it inherited %s, under which Xero emails nothing", async (before) => {
@@ -907,7 +938,7 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
         ).resolves.toMatchObject({ queueOperationId: "op_new" });
 
         expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
-          { err: lost, bookingId: "booking_1", operationId: "op_new", status: "PENDING", invoiceEmailDelivery: null },
+          { err: lost, bookingId: "booking_1", correlationKey: runningCreateMarking.where.correlationKey, operationId: "op_new", status: "PENDING", invoiceEmailDelivery: null },
           expect.stringMatching(/check in Xero whether it emailed this invoice.*tell the member the net amount/i),
         );
       });

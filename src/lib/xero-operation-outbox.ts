@@ -390,8 +390,6 @@ export async function enqueueXeroEntranceFeeInvoiceOperation(
 async function inheritedBookingInvoiceEmailInstruction(params: {
   correlationKey: string;
   paymentId: string;
-  /** Read past this create: the caller's own, which holds what it inherited already. */
-  exceptOperationId?: string;
 }): Promise<XeroInvoiceEmailInstruction | null> {
   const previous = await prisma.xeroSyncOperation.findFirst({
     where: {
@@ -401,7 +399,6 @@ async function inheritedBookingInvoiceEmailInstruction(params: {
       operationType: "CREATE",
       localModel: "Payment",
       localId: params.paymentId,
-      ...(params.exceptOperationId ? { id: { not: params.exceptOperationId } } : {}),
       invoiceEmailDelivery: { not: null },
     },
     orderBy: { createdAt: "desc" },
@@ -589,7 +586,6 @@ export async function enqueueXeroBookingInvoiceOperation(
     };
   }
 
-  const inherited = { correlationKey, paymentId: booking.payment.id };
   const queuedOperation = await startXeroSyncOperation({
     direction: "OUTBOUND",
     entityType: "INVOICE",
@@ -604,14 +600,13 @@ export async function enqueueXeroBookingInvoiceOperation(
       bookingId,
     },
     invoiceEmailDelivery:
-      options.invoiceEmailDelivery ?? (await inheritedBookingInvoiceEmailInstruction(inherited)),
+      options.invoiceEmailDelivery ??
+      (await inheritedBookingInvoiceEmailInstruction({ correlationKey, paymentId: booking.payment.id })),
     createdByMemberId: options?.createdByMemberId ?? null,
   });
   if (options.invoiceEmailDelivery === null) {
     // #5603: an edit can have queued a create, and that one failed, since the read above.
-    await markCreateAnEditOvertook(bookingId, booking.payment.id, queuedOperation, () =>
-      inheritedBookingInvoiceEmailInstruction({ ...inherited, exceptOperationId: queuedOperation.id }),
-    );
+    await markCreateAnEditOvertook(bookingId, booking.payment.id, queuedOperation);
   } else {
     await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
   }

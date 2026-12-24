@@ -22,8 +22,24 @@ function xeroEmailsNothingOn(instruction: XeroInvoiceEmailInstruction | null): b
   return instruction !== null && XERO_EMAILS_NOTHING.includes(instruction);
 }
 
-/** Every status a create can still run from: waiting, running, or failed and open to an officer's Retry. */
+/**
+ * Every status a create can still run from and email: waiting, running, or
+ * failed and open to an officer's Retry. Not `PARTIAL`, which a Retry also
+ * claims: that invoice is raised and linked, and its Retry sends no email.
+ */
 const CAN_STILL_RUN = ["PENDING", "RUNNING", "FAILED"];
+
+/** Every primary invoice create of this booking, whatever its status or instruction. */
+function createsOfTheInvoice(bookingId: string, paymentId: string) {
+  return {
+    correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
+    direction: "OUTBOUND",
+    entityType: "INVOICE",
+    operationType: "CREATE",
+    localModel: "Payment",
+    localId: paymentId,
+  } satisfies Prisma.XeroSyncOperationWhereInput;
+}
 
 /**
  * This booking's primary invoice creates that Xero would still email: anything
@@ -32,12 +48,7 @@ const CAN_STILL_RUN = ["PENDING", "RUNNING", "FAILED"];
  */
 function createsXeroWouldEmail(bookingId: string, paymentId: string) {
   return {
-    correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
-    direction: "OUTBOUND",
-    entityType: "INVOICE",
-    operationType: "CREATE",
-    localModel: "Payment",
-    localId: paymentId,
+    ...createsOfTheInvoice(bookingId, paymentId),
     OR: [{ invoiceEmailDelivery: null }, { invoiceEmailDelivery: { notIn: [...XERO_EMAILS_NOTHING] } }],
   } satisfies Prisma.XeroSyncOperationWhereInput;
 }
@@ -56,12 +67,12 @@ function createsXeroWouldEmail(bookingId: string, paymentId: string) {
  * officer can still Retry.
  *
  * With `markCreateAnEditOvertook`, the only write of the instruction after
- * enqueue, and safe where the rule
- * against one is about: the instruction has its own column, which no handler's
- * payload rewrite and no claim or outcome write touches, so a mark made while a
- * run is under way outlives that run's failure. A run reads it after it claims
- * the row, and again before it decides the email. The mark can only withhold an
- * email, never send one. A create withheld at creation is left alone: Xero
+ * enqueue, and safe where the rule against one is about: the instruction has its
+ * own column, which no handler's payload rewrite and no claim or outcome write
+ * touches, so a mark made while a run is under way outlives that run's failure.
+ * A run reads it after it claims the row, before it decides the email, and again
+ * just before the send. The mark can only withhold an email, never send one. A
+ * create withheld at creation is left alone: Xero
  * sends it nothing already, and its withheld row is the officer's record.
  *
  * Called again once the edit's insert has answered (#5603): one that lost to
@@ -71,7 +82,9 @@ function createsXeroWouldEmail(bookingId: string, paymentId: string) {
  * marked never stands for the others.
  *
  * With a live create the edit goes on to queue its credit allocation, which a
- * failure here must not stop, so it is logged. With none nothing is queued yet,
+ * failure here must not stop, so it is logged; and a failure of the first
+ * statement alone leaves the last, which covers the failed creates too, to mark
+ * them all. With none nothing is queued yet,
  * and it is thrown: the edit queues neither, and mints no create beside an
  * unmarked failed one.
  */
@@ -82,9 +95,15 @@ export async function markBookingInvoiceCreatesAskedByEdit(
   asked: XeroInvoiceEmailInstruction | null,
 ) {
   if (!xeroInvoiceEmailIsAskedByEdit(asked)) return;
+  const failedCreatesMarked = await markFailedCreates(bookingId, paymentId).then(
+    () => true,
+    (error: unknown) => {
+      if (!live) throw error;
+      return false;
+    },
+  );
   try {
-    await markFailedCreates(bookingId, paymentId);
-    if (live && (await markWaitingCreate(live))) return;
+    if (live && failedCreatesMarked && (await markWaitingCreate(live))) return;
     await markCreatesThatCanRun(bookingId, paymentId, live);
   } catch (error) {
     if (!live) throw error;
@@ -98,42 +117,61 @@ export async function markBookingInvoiceCreatesAskedByEdit(
  * create in between, and that one failed, so this row holds an instruction from
  * before the edit, and the edit's markings were too early for it. One create may
  * be active per invoice, so the edit's had ended when this one was inserted, and
- * reading the inherited instruction again sees it. The create is queued by now,
- * so a failure is logged, never thrown.
+ * a read now sees it. It asks whether ANY other create records an edit's ask, not
+ * what the newest one records: a create a marking missed can be newer than the
+ * edit's and would hide it. The create is queued by now, so a failure is logged,
+ * never thrown.
  */
 export async function markCreateAnEditOvertook(
   bookingId: string,
   paymentId: string,
   inserted: LiveCreate,
-  readInheritedAgain: () => Promise<XeroInvoiceEmailInstruction | null>,
 ) {
   if (xeroEmailsNothingOn(readXeroInvoiceEmailInstruction(inserted.invoiceEmailDelivery))) return;
   try {
-    if (!xeroInvoiceEmailIsAskedByEdit(await readInheritedAgain())) return;
+    const askedByEdit = await prisma.xeroSyncOperation.findFirst({
+      where: { ...createsOfTheInvoice(bookingId, paymentId), id: { not: inserted.id }, invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
+      select: { id: true },
+    });
+    if (!askedByEdit) return;
     const marked = await prisma.xeroSyncOperation.updateMany({
       where: { ...createsXeroWouldEmail(bookingId, paymentId), id: inserted.id, status: { in: CAN_STILL_RUN } },
       data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
     });
-    logger.info(
-      { bookingId, operationId: inserted.id, creates: marked.count },
-      "A booking edit asked the member itself while this primary Xero invoice create was being queued, so the create takes the edit's instruction (#5603)",
-    );
+    const context = { bookingId, operationId: inserted.id };
+    if (marked.count > 0) {
+      logger.info(
+        context,
+        "A booking edit has asked the member itself, so this primary Xero invoice create, queued on an instruction from before it, takes the edit's instruction (#5603)",
+      );
+    } else {
+      logger.warn(
+        context,
+        "A booking edit has asked the member itself, but this primary Xero invoice create, queued on an instruction from before it, was not there to mark: it was marked already, or it finished, and then Xero may have emailed that invoice before the applied credit is allocated (#5603)",
+      );
+    }
   } catch (error) {
     logMarkingFailed(error, bookingId, inserted);
   }
 }
 
-/** Says what the officer should look at: the row as it was read, and the member's possible second, larger ask. */
+/**
+ * Says what the officer should look at: the row as it was read, and the member's
+ * possible second, larger ask. The create left unmarked can be another of the
+ * invoice's, where the row read is the edit's own, so the key they share is
+ * logged too.
+ */
 function logMarkingFailed(error: unknown, bookingId: string, create: LiveCreate) {
   logger.error(
     {
       err: error,
       bookingId,
+      correlationKey: buildXeroBookingInvoiceCorrelationKey(bookingId),
       operationId: create.id,
       status: create.status,
       invoiceEmailDelivery: create.invoiceEmailDelivery,
     },
-    "Could not check for, or record, a booking edit's own ask on this booking's primary Xero invoice create, so Xero may email the invoice before the applied credit is allocated. Check in Xero whether it emailed this invoice; if it did and an edit asked the member too, tell the member the net amount (#5603)",
+    "Could not check for, or record, a booking edit's own ask on this booking's primary Xero invoice creates, so Xero may email the invoice, from the create named here or another with its correlation key, before the applied credit is allocated. Check in Xero whether it emailed this invoice; if it did and an edit asked the member too, tell the member the net amount (#5603)",
   );
 }
 
@@ -203,14 +241,35 @@ async function markCreatesThatCanRun(bookingId: string, paymentId: string, live:
 }
 
 /**
+ * `bookingEditAskedForInvoice` asked as late as the run can, just before it has
+ * Xero send the email, for an edit's mark made while the email was being cleared
+ * (#5603). One read of the run's own row, which waits on no lock, so that
+ * clearance is still fresh (`sendXeroInvoiceEmail`).
+ */
+export async function bookingEditAskedJustBeforeSend(
+  operationId: string | null,
+  readAtStart: XeroInvoiceEmailInstruction | null,
+  invoice: { bookingId: string; invoiceId?: string },
+): Promise<boolean> {
+  const asked = await bookingEditAskedForInvoice(operationId, readAtStart);
+  if (asked) {
+    logger.info(
+      { ...invoice, operationId },
+      "Did not ask Xero to email this invoice: a booking edit asked the member itself while the email was being cleared to send",
+    );
+  }
+  return asked;
+}
+
+/**
  * Whether a booking edit has asked the member for this invoice itself, asked by
  * the create as it decides on Xero's email, and again just before the send
- * (#5603). `readAtStart` is what the
- * run read before its first provider call; an edit since then has marked the
- * row (`markCreatesThatCanRun`), so an instruction that would still send is read
- * again. It can only withhold. The invoice exists by now and is not linked yet, so a
- * read that fails must not throw: the run goes on what it read at the start, and
- * so has Xero email the member, who would otherwise not learn what they owe.
+ * (#5603). `readAtStart` is what the run read before its first provider call; an
+ * edit since then has marked the row (`markCreatesThatCanRun`), so an
+ * instruction that would still send is read again. It can only withhold. The
+ * invoice exists by now and is not linked yet, so a read that fails must not
+ * throw: the run goes on what it read at the start, and so has Xero email the
+ * member, who would otherwise not learn what they owe.
  */
 export async function bookingEditAskedForInvoice(
   operationId: string | null,
