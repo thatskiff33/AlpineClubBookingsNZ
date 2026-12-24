@@ -133,7 +133,11 @@ function isJson(response: McpLoopbackResponse): boolean {
   return /json/i.test(response.contentType);
 }
 
-/** A 503 the route worded, such as the busy one ("Nothing was saved, so please try again"). */
+/**
+ * A 503 the route worded, such as the busy one ("Nothing was saved, so please
+ * try again"). The website's own readers keep the same 503 through `contended`
+ * in `writeOutcomeSentence` (`src/hooks/refused-write.ts`).
+ */
 function isWorded503(response: McpLoopbackResponse): boolean {
   if (response.status !== 503 || !isJson(response)) return false;
   try {

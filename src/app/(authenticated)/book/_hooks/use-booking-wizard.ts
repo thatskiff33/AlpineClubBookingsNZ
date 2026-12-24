@@ -104,8 +104,9 @@ import {
 /*
  * #4942: what a wizard write says when its reply cannot be read. Each POST can
  * have committed (a create may already have used account credit), so the copy
- * sends the member to My Bookings rather than claiming nothing happened. Kept
- * in this file so the #2668 contract walk reads it inside each catch.
+ * sends the member to My Bookings rather than claiming nothing happened. The
+ * words are shared with a server fault's (`create-server-fault.ts`); the
+ * constants stay here so the #2668 contract walk reads them inside each catch.
  */
 const CREATE_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.create, CHECK_MY_BOOKINGS);
 const WAITLIST_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.waitlist, CHECK_MY_BOOKINGS);

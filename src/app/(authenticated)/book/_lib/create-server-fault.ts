@@ -25,5 +25,6 @@ export function createServerFault(
 ): string | null {
   if (status < 500) return null;
   const unconfirmed = unconfirmedServerWriteMessage(BOOKING_WRITE_OUTCOME[write], CHECK_MY_BOOKINGS);
+  // A fault never reads `failed`; the type asks for it, so it gets the honest sentence too.
   return writeOutcomeSentence(status, body, { failed: unconfirmed, unconfirmed, contended: true });
 }
