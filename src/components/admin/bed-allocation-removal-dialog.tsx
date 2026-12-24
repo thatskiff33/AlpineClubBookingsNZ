@@ -25,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message";
+import { removalApplyRefusal, removalPreviewRefusal } from "@/components/admin/bed-desk-refusals";
 import { ADMIN_VIEW_ONLY_ACTION_REASON } from "@/hooks/use-admin-area-edit-access";
 import type {
   BedAllocationRemovalCategory,
@@ -287,10 +287,7 @@ export function BedAllocationRemovalDialog({
       );
       if (generation !== requestGenerationRef.current || !open) return;
       if (!response.ok) {
-        const message = await apiErrorMessageFromResponse(
-          response,
-          "Removal preview failed",
-        );
+        const message = await removalPreviewRefusal(response);
         if (generation !== requestGenerationRef.current || !open) return;
         setError(message);
         setStatus("");
@@ -377,7 +374,7 @@ export function BedAllocationRemovalDialog({
       }
       if (!response.ok) {
         if (generation !== requestGenerationRef.current || !open) return;
-        const message = await apiErrorMessageFromResponse(response, "Removal failed");
+        const message = await removalApplyRefusal(response);
         if (generation !== requestGenerationRef.current || !open) return;
         setError(message);
         setStatus("");

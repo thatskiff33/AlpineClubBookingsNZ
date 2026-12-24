@@ -24,6 +24,8 @@ import type {
   BedAllocationMoveScope,
 } from "@/lib/bed-allocation-move";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { apiQuestionCodeFromBody } from "@/lib/api-error-message";
+import { MOVE_UNCONFIRMED, moveApplyRefusal, movePreviewRefusal } from "@/components/admin/bed-desk-refusals";
 
 export interface BedAllocationMoveDialogAnchor {
   allocationId: string;
@@ -273,7 +275,7 @@ export function BedAllocationMoveDialog({
         if (generation !== requestGenerationRef.current) return;
         if (!response.ok) {
           const body = await readMoveError(response);
-          const message = body.error ?? "Failed to preview allocation move";
+          const message = movePreviewRefusal(response.status, body);
           setError(message);
           announceAssertive(`Move preview failed. ${message}`);
           return;
@@ -370,8 +372,8 @@ export function BedAllocationMoveDialog({
         const body = await readMoveError(response);
         if (!isCurrentApply()) return;
         if (body.refreshedPreview) setPreview(body.refreshedPreview);
-        const message = body.error ?? "No allocations were moved";
-        if (body.code === "STALE_PREVIEW" && body.refreshedPreview) {
+        const message = moveApplyRefusal(response.status, body);
+        if (apiQuestionCodeFromBody(response.status, body) === "STALE_PREVIEW" && body.refreshedPreview) {
           setScope(body.refreshedPreview.scope);
           setReviewRefreshedPreview(true);
           announcePolite(
@@ -382,7 +384,7 @@ export function BedAllocationMoveDialog({
         }
         setReviewRefreshedPreview(false);
         setError(message);
-        announceAssertive(`Move failed. ${message} No allocation changed.`);
+        announceAssertive(`Move failed. ${message}${response.status < 500 ? " No allocation changed." : ""}`);
         return;
       }
 
@@ -390,8 +392,8 @@ export function BedAllocationMoveDialog({
       if (!isCurrentApply()) return;
     } catch {
       if (!isCurrentApply()) return;
-      setError("Failed to move allocations");
-      announceAssertive("Move failed. No allocation changed.");
+      setError(MOVE_UNCONFIRMED);
+      announceAssertive(MOVE_UNCONFIRMED);
     } finally {
       if (isCurrentApply()) {
         applyInFlightRef.current = false;
