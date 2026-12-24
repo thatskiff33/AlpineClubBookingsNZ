@@ -1209,7 +1209,8 @@ reasons are permanent — those routes are never actions:
   asks an officer to prove who they are again, and the few handlers that ask
   for it themselves without being on that list (the opening-credit CSV
   preview, confirm and reverse). Only the website can do that; the census
-  finds every handler that calls `requireRecentAuth`.
+  finds every handler that calls `requireRecentAuth`. An officer's answer about
+  a voided card refund credit note (#6010) is one of these.
 - **Sign-in and connections** — signing in, and approving, listing or ending AI
   app connections, and the club's AI settings. A connection can never manage
   connections or widen what they may do.

@@ -5671,6 +5671,13 @@ card refund note RUNNING -> CANCELLED (`skippedAwaitingOfficer`) when its run
   finds all it would raise held by a voided or retired note (#6010,
   `INV-ADDPAY-069`): no Xero call, Retry refused (409), shown as "Waiting for an
   officer". Held in part, it raises the rest and ends as usual
+voided or retired card refund note, unanswered -> answered `fresh-note`,
+  `recorded-in-xero` or `none-needed` by one officer, once (#6010,
+  `INV-ADDPAY-069`; a retired one never `fresh-note`); unanswered -> `spare` by
+  the nightly check once live notes cover the payment. `fresh-note` queues a new
+  note PENDING. `none-needed` -> `spare` when it holds nothing any more. No other
+  way out: the marker on the voided link is never removed. The new or recorded
+  note, voided in turn, starts again as unanswered
 RUNNING -> Reset stale running -> FAILED, then the organiser adjustment's
   stalled create answers (#4655, `INV-INT-034`): its note is written on the row
   before any allocation only where no other note is recorded and the row is

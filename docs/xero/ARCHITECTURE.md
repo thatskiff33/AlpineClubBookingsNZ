@@ -3736,8 +3736,8 @@ rollback, once the old release's own note is there:
    **I've already made one** for each note they made by hand. That is the one
    answer that stops the older release making a second note.
 2. Write down the booking, note number and amount of any hand-made note the app
-   would not record, and the booking and amount of each refund answered **No
-   credit note is needed**: the audit log lists them under
+   would not record, and the booking and amount of each refund answered **None
+   is needed**: the audit log lists them under
    `booking-payment.card-refund.void-answered`. The older release has no such
    panel.
 3. Roll back in the ordinary way

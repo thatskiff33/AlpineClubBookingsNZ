@@ -14,7 +14,8 @@ straight to the screen where you fix it. Find it at **Admin → Help & system �
 The page is computed on each visit (it shows when it was generated). It is
 read-only apart from the money actions below: settling a card refund Stripe
 gave up on (**Paid another way**, **Try the card again** or **Nothing left
-owed**), and picking the refund a voided bank refund note recorded. It complements [System Health](health.md) (which watches services)
+owed**), picking the refund a voided bank refund note recorded, and answering a
+card refund's voided credit note, which moves no money. It complements [System Health](health.md) (which watches services)
 by watching **data** — see [`ARCHITECTURE.md`](../ARCHITECTURE.md)
 (stuck-state dashboard).
 
@@ -562,10 +563,26 @@ for a different amount, or its amount cannot be read, the row says so. The money
 shown may include a refund made after that note, so check the payment's refunds
 before you answer.
 
-**You can see these rows now, and answer them after the next update.** Until
-the buttons arrive the row stays on the list, and the app raises nothing in Xero
-for it. Please wait for the buttons before you make a credit note in Xero. If one
-has already been made by hand, keep its number so you can record it here then.
+Press **Answer** and choose one (Finance edit; you may be asked to confirm it's
+you). None of them sends or takes back any money:
+
+- **Make a new credit note.** The app queues one for the amount shown, against
+  the same invoice as the voided one. If it fails in Xero it is retried like any
+  other; if it is voided too, the refund comes back here.
+- **I've already made one.** Give the credit note's number. The app reads it in
+  Xero first: it must be approved, for this member, for exactly the amount shown,
+  and set against the right invoice. It is then recorded as this refund's note.
+- **None is needed.** Say why: the reason goes in the audit log. The app never
+  asks about this money again. A later refund on the same payment is still asked
+  about, or gets its own credit note.
+
+Each row is answered **once**. If someone else has answered it, or the amount
+has changed since you opened the page, nothing is recorded and the list
+refreshes so you can check again. An answer cannot be undone here, so check
+before you choose **None is needed**.
+
+**Make a new credit note** is refused when the booking has no invoice in Xero to
+credit: make the note in Xero yourself, then choose **I've already made one**.
 
 What the app still does by itself:
 
@@ -582,8 +599,9 @@ What the app still does by itself:
   one or after a later refund. The note of a refund the club paid back another
   way is judged on its own: it is set aside once a new note covers that refund.
 
-A **retired** note's row says not to raise another credit note for it: ask a
-maintainer (#5678), as for a bank refund's. A refund the club paid back another
+A **retired** note's row says not to raise another credit note for it, and does
+not offer **Make a new credit note**: ask a maintainer (#5678), as for a bank
+refund's. The other two answers are there. A refund the club paid back another
 way on a card payment is listed too when its own note was voided.
 
 Somebody is told in two places: this list, with the signal **Voided or retired
@@ -666,7 +684,7 @@ The page has no settings. What it shows:
 | Operator Queue | One row per signal: domain, description, severity, owner, count, and an **Open** link to the fix screen |
 | Generated timestamp | When the dashboard was last computed (shown in the header) |
 | Card refunds Stripe gave up on | Each dead card refund still owed, with **Paid another way** and **Try the card again**, and each one a later Stripe refund covers, with **Nothing left owed**. Shown to Finance view (on a page that needs Support view), settled with Finance edit |
-| Voided or retired card refund notes to answer | Each card refund whose Xero credit note was voided or retired, with the money waiting on an officer. Shown to Finance view. No action yet: the answers arrive in the next update |
+| Voided or retired card refund notes to answer | Each card refund whose Xero credit note was voided or retired, with the money waiting on an officer. Shown to Finance view, answered with Finance edit |
 | Card refunds paid back twice | Each refund closed as paid another way that Stripe also refunded to the card afterwards, with both amounts and a **Resolved** action. Shown to Finance view, resolved with Finance edit |
 
 ### Who sees the named rows
@@ -716,6 +734,7 @@ who can read the membership roll or the club's money.
 | **Exhausted recovery operations** counts a booking change's card request that stopped on its first refusal, and the email says its card request is "already recorded for another change to the same booking" | Two changes to one booking ended up with one card request, recorded for the other change; a retry would be refused the same way, so the app stopped at once | The money is still owed. See [A booking change's card request that stopped on its first refusal](#a-booking-changes-card-request-that-stopped-on-its-first-refusal) |
 | **Try the card again** or **Nothing left owed** says the card refund "changed while you were settling it", or "is being tried again" | Someone else settled or retried it, or a refund was recorded on the payment, since the page loaded. The list refreshes behind the dialog | Check the row again before doing anything more |
 | A card refund's credit note was voided in Xero and no new one appeared overnight | The app asks an officer instead of making another (#6010) | Find it in [Card refunds whose Xero credit note was voided](#card-refunds-whose-xero-credit-note-was-voided) |
+| **Answer** on a voided card refund note says another credit note for this payment is on its way to Xero | A new note for the payment is queued or being sent, and could be mistaken for the one you asked for | Wait until it shows as sent on the Xero operations list, then answer again |
 | **Nothing left owed** says "something is owed on this card refund again" | The Stripe refund that covered it failed or was taken back | Check what the member is owed and settle it with **Paid another way** |
 | A row offers no **Try the card again** and says why | Trying the card again could pay the member more than they are owed | Follow what the row says: usually settle it with **Paid another way** |
 | **Mark resolved** says Stripe's refund to the card changed | Stripe refunded the card again since you opened the dialog | Check the new amount with the member before marking it resolved |
