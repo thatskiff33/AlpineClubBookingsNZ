@@ -5,10 +5,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const check = vi.hoisted(() => ({ waitlist: vi.fn(), complaint: vi.fn() }));
+const check = vi.hoisted(() => ({ waitlist: vi.fn(), complaint: vi.fn(), paymentRequest: vi.fn() }));
 vi.mock("@/lib/waitlist-offer-email-state", () => ({ waitlistOfferEmailStillWanted: check.waitlist }));
 vi.mock("@/lib/email/complaint-alert-wanted", () => ({ complaintAlertStillWanted: check.complaint }));
+vi.mock("@/lib/silent-edit-payment-request", () => ({ silentEditPaymentRequestStillWanted: check.paymentRequest }));
 
+import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "@/lib/email/complaint-alert-template";
 import { emailStillWanted, STILL_WANTED_TEMPLATE_NAMES } from "@/lib/email/retry-still-wanted";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
@@ -20,8 +22,18 @@ beforeEach(() => {
 });
 
 describe("emailStillWanted", () => {
-  it("registers the waitlist offer email and the complaint alert (#5568), by their template constants, and only them (round 4, item 5)", () => {
-    expect(STILL_WANTED_TEMPLATE_NAMES).toEqual([WAITLIST_OFFER_TEMPLATE_NAME, EMAIL_COMPLAINT_TEMPLATE_NAME]);
+  it("registers the waitlist offer email, the complaint alert (#5568) and a silent edit's payment request, by their template constants, and only them (round 4, item 5; ALP-1069)", () => {
+    expect(STILL_WANTED_TEMPLATE_NAMES).toEqual([WAITLIST_OFFER_TEMPLATE_NAME, EMAIL_COMPLAINT_TEMPLATE_NAME, BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME]);
+  });
+
+  it("asks the payment request's own check, and only that one, with the row's id, booking and age", async () => {
+    check.paymentRequest.mockResolvedValue("money has arrived on the booking's invoice");
+    await expect(
+      emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT, templateName: BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME }),
+    ).resolves.toBe("money has arrived on the booking's invoice");
+    expect(check.paymentRequest).toHaveBeenCalledWith({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT });
+    expect(check.waitlist).not.toHaveBeenCalled();
+    expect(check.complaint).not.toHaveBeenCalled();
   });
 
   it("asks the waitlist offer email's check, with the row's id and booking", async () => {
@@ -44,6 +56,7 @@ describe("emailStillWanted", () => {
       await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT, templateName })).resolves.toBe(true);
       expect(check.waitlist).not.toHaveBeenCalled();
       expect(check.complaint).not.toHaveBeenCalled();
+      expect(check.paymentRequest).not.toHaveBeenCalled();
     },
   );
 

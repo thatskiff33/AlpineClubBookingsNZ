@@ -56,6 +56,7 @@ import {
   type GuestRemovalXeroSettlement,
 } from "@/lib/booking-guest-removal-xero";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
+import { guestRemovalPaymentRequestEdit, sendSilentEditPaymentRequest, type SilentEditPaymentRequestEdit } from "@/lib/silent-edit-payment-request";
 
 /**
  * The member-guest consent state machine ("+ Add Member Guest", epic #2305,
@@ -125,8 +126,8 @@ export type MemberGuestConsentOutcome =
    * email quotes it to the booking owner, so a second calculation here would be a
    * second chance to tell them the wrong number.
    */
-  | { outcome: "DECLINED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult }
-  | { outcome: "EXPIRED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult }
+  | { outcome: "DECLINED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
+  | { outcome: "EXPIRED"; removed: true; creditCents: number; xeroSettlement?: GuestRemovalXeroSettlement; askRetirement?: RemoveBookingGuestResult; paymentRequest?: SilentEditPaymentRequestEdit }
   /** Claimed, but the guest is still on the booking and an admin must act. */
   | {
       outcome: "BLOCKED";
@@ -372,6 +373,7 @@ async function removeClaimedConsentGuest(
   creditCents: number;
   xeroSettlement: GuestRemovalXeroSettlement;
   askRetirement: RemoveBookingGuestResult | undefined;
+  paymentRequest: SilentEditPaymentRequestEdit;
 }> {
   try {
     const result = await removeBookingGuestInTransaction({
@@ -405,6 +407,7 @@ async function removeClaimedConsentGuest(
         result.retiredAdditionalAsks.length > 0 || result.additionalAsk.reissuesUnpaidAsk || result.unpaidAskCancelled
           ? result
           : undefined,
+      paymentRequest: guestRemovalPaymentRequestEdit(result),
     };
   } catch (err) {
     const refusal = consentRemovalRefusalMessage(err);
@@ -687,6 +690,7 @@ export async function respondToMemberGuestConsent(params: {
         creditCents: removal.creditCents,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        paymentRequest: removal.paymentRequest,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -828,6 +832,7 @@ export async function expireMemberGuestConsent(params: {
         creditCents: removal.creditCents,
         xeroSettlement: removal.xeroSettlement,
         askRetirement: removal.askRetirement,
+        paymentRequest: removal.paymentRequest,
       } as const;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (err) {
@@ -980,20 +985,27 @@ export async function finaliseMemberGuestConsentTransition(params: {
   // #3954: a removal whose reduction retired an unpaid ask cancels it at Stripe
   // now and re-issues what is left, as the DELETE door does. Best-effort: the
   // cancellations are queued durably and a failed mint keeps its recovery row.
-  let reissuedIntentId: string | null = null;
+  let mint: Awaited<ReturnType<typeof createModificationAdditionalPaymentIntent>> | null = null;
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.askRetirement) {
-    reissuedIntentId = await createModificationAdditionalPaymentIntent({
+    mint = await createModificationAdditionalPaymentIntent({
       format,
       bookingId,
       result: outcome.askRetirement,
       door: "guestConsentRemoval",
       failureMessage: "Failed to re-issue an unpaid additional PaymentIntent after a member-guest consent removal",
-    })
-      .then((mint) => mint.additionalPaymentIntentId ?? null)
-      .catch((err) => {
-        logger.error({ err, bookingId, guestId }, "Failed to settle the asks a member-guest consent removal retired");
-        return null;
-      });
+    }).catch((err) => {
+      logger.error({ err, bookingId, guestId }, "Failed to settle the asks a member-guest consent removal retired");
+      return null;
+    });
+  }
+
+  // `INV-LOCKOUT-073`: the owner's email about this names a credit, never an
+  // amount to pay, so an Internet Banking increase (a promotion the guest held)
+  // is asked for on its own, as an officer's silent removal is. Before the Xero
+  // step, so a stall there cannot lose the request, and not awaited, so a slow
+  // mail server cannot hold up the Xero step. Never throws.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.paymentRequest) {
+    void sendSilentEditPaymentRequest({ edit: outcome.paymentRequest, additionalMint: { additionalAskRetired: mint?.additionalAskRetired ?? false }, actorMemberId }, format);
   }
 
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.xeroSettlement) {
@@ -1002,7 +1014,7 @@ export async function finaliseMemberGuestConsentTransition(params: {
         createdByMemberId: actorMemberId ?? undefined,
         // #3980 review round 2 F3: the re-issued ask it minted, as the DELETE
         // door passes its own, so a supplementary invoice waits on its payment.
-        additionalPaymentIntentId: reissuedIntentId,
+        additionalPaymentIntentId: mint?.additionalPaymentIntentId ?? null,
       });
     } catch (err) {
       logger.error({ err, bookingId, guestId }, "Failed to queue Xero settlement for a member-guest consent removal");

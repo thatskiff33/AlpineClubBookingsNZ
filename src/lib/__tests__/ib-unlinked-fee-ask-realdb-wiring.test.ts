@@ -25,5 +25,9 @@ describe("the unlinked Internet Banking fee-ask proof stays wired into CI (#5288
     expect(suite).toContain("the batch door asks for the fee the same way");
     expect(suite).toContain("the primary invoice raised later bills the fee once, and its gap check queues nothing");
     expect(suite).toContain("with the Xero module off the member is still asked, and nothing is queued for Xero");
+    // ALP-1069: the edit saved without emailing the member.
+    expect(suite).toContain("door sends one payment request for the net due, and Xero emails nothing");
+    expect(suite).toContain("a create running at the edit, that fails and is retried, sends no second request");
+    expect(suite).toContain("NEVER A STALE AMOUNT");
   });
 });
