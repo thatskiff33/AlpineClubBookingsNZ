@@ -183,10 +183,10 @@ const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
  *
  * A LATER INCREASE. The body states everything the booking owes and says it
  * replaces any earlier amount. So a later increase retires it, and the reason
- * tells an officer whether the member has still been asked: a later edit that
- * settled on the same primary invoice asked for the whole amount due, while one
- * made after the invoice was issued is billed on its own invoice, whose notice
- * asks for that change alone.
+ * tells an officer what to check. A later edit that settled on the same primary
+ * invoice asks for the whole amount due in its own message; one made after the
+ * invoice was issued is billed on its own invoice, whose notice asks for that
+ * change alone.
  */
 export async function silentEditPaymentRequestStillWanted(row: { id: string; bookingId: string | null; createdAt: Date }): Promise<true | string> {
   if (!row.bookingId) return "the email names no booking";
@@ -222,9 +222,11 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
   // modification is stamped when its transaction OPENS, so of two edits waiting
   // on one booking the last to commit can carry the earlier stamp.
   const laterIncreases = laterModifications.filter((later) => later.priceDiffCents + later.changeFeeCents > 0);
-  if (laterIncreases.some((later) => recordedPrimaryInvoiceSettlement(later.newData))) return "a later booking change has asked for what is due";
+  if (laterIncreases.some((later) => recordedPrimaryInvoiceSettlement(later.newData))) {
+    return "a later booking change replaced this request: check that the member was asked for what is due";
+  }
   if (laterIncreases.length > 0) {
-    return `a later booking change has its own invoice, which does not ask for this ${formatCents(askedCents, await getClubFormat())}: ask the member for it yourself if it is still owing`;
+    return `a later booking change has its own invoice, which does not ask for this ${formatCents(askedCents, await getClubFormat())}: check Xero, and ask the member for it yourself if it is still owing`;
   }
   const dueCents = primaryInvoiceDueCents({
     finalPriceCents: booking.finalPriceCents,
@@ -235,7 +237,8 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
   });
   if (dueCents !== askedCents) {
     const format = await getClubFormat();
-    return `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(askedCents, format)} asked for`;
+    const mismatch = `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(askedCents, format)} asked for`;
+    return dueCents > 0 ? `${mismatch}: check that the member was asked for it` : mismatch;
   }
   const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId }, DEFERRABLE_XERO_READ);
   if (evidence.kind === "paid") return "money has arrived on the booking's invoice";
@@ -243,7 +246,7 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
     if (Date.now() - row.createdAt.getTime() < UNREADABLE_INVOICE_WAIT_MS) {
       throw new Error(`Cannot tell whether the booking's invoice has been paid: ${evidence.reason}`);
     }
-    return "Xero could not say whether the booking's invoice has been paid";
+    return "Xero could not say whether the booking's invoice has been paid: check it, and ask the member yourself if it is still owing";
   }
   return true;
 }

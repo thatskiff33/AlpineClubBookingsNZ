@@ -168,7 +168,7 @@ describe("silentEditPaymentRequestStillWanted", () => {
   // Up $50, down $50, up $50: both increases leave $50 due, and the member is asked once, by the last.
   it("MUTATION: retires a request a later increase has asked for again, though the amount due is the same", async () => {
     changes([-1, 5_000], [1, -5_000], [2, 5_000]);
-    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("a later booking change has asked for what is due");
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("a later booking change replaced this request: check that the member was asked for what is due");
     const last = { ...row(LOG_ID(5_000, "mod-3")), createdAt: new Date(AT.getTime() + 3 * 60_000) };
     await expect(silentEditPaymentRequestStillWanted(last)).resolves.toBe(true);
   });
@@ -186,16 +186,23 @@ describe("silentEditPaymentRequestStillWanted", () => {
 
   // Billed once the invoice was issued: the new invoice's notice asks for that change alone, and this
   // body would still say it replaces every earlier amount. The officer is told nobody has asked for it.
-  it("MUTATION: retires a request a later change with its own invoice made untrue, and says the member was not asked", async () => {
+  it("MUTATION: retires a request a later change with its own invoice made untrue, and says what to check", async () => {
     changes([-1, 5_000], [1, 3_000, {}]);
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(
-      "a later booking change has its own invoice, which does not ask for this $50.00: ask the member for it yourself if it is still owing",
+      "a later booking change has its own invoice, which does not ask for this $50.00: check Xero, and ask the member for it yourself if it is still owing",
     );
   });
 
   it("MUTATION: reads Xero once, with no retry, because the next run can ask again", async () => {
     await silentEditPaymentRequestStillWanted(row());
     expect(h.evidence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "p1", bookingId: "b1" }), DEFERRABLE_XERO_READ);
+  });
+
+  it("says to check the member was asked when less is owing, and nothing more when nothing is", async () => {
+    h.unallocated.mockResolvedValue(12_000);
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("the booking now owes $30.00, not the $50.00 asked for: check that the member was asked for it");
+    h.unallocated.mockResolvedValue(15_000);
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe("the booking now owes $0.00, not the $50.00 asked for");
   });
 
   it("a later change that raised nothing asked for nothing, so the request stands", async () => {

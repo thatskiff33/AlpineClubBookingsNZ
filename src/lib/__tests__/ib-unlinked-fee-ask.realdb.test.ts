@@ -1437,18 +1437,18 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
         expect(second.html).toContain("The amount now due on this booking is $100.00 by Internet Banking.");
 
         expect(await retryJobDecision(second.row.id)).toMatchObject(SENDS);
-        expect(await retryJobDecision(first.id)).toEqual(retiredBecause("the booking now owes $100.00, not the $50.00 asked for"));
+        expect(await retryJobDecision(first.id)).toEqual(retiredBecause("the booking now owes $100.00, not the $50.00 asked for: check that the member was asked for it"));
         const { getExhaustedEmailFailureReviewQueue } = await import("@/lib/email-failure-review");
         // The queue is newest attempt first over the whole database, so date this file's own row past any other.
         await prisma.emailLog.update({ where: { id: first.id }, data: { lastAttemptAt: new Date(Date.UTC(2100, 0, 1)) } });
         const queue = await getExhaustedEmailFailureReviewQueue();
-        expect(JSON.stringify(queue)).toContain("the booking now owes $100.00, not the $50.00 asked for");
+        expect(JSON.stringify(queue)).toContain("the booking now owes $100.00, not the $50.00 asked for: check that the member was asked for it");
       }, 60_000);
 
       it.each([
         ["without emailing", false],
         ["and emailed", true],
-      ])("not once a later change, saved %s, is billed on its own invoice: officers are told nobody asked for the first", async (_saved, notifyMember) => {
+      ])("not once a later change, saved %s, is billed on its own invoice: officers are told to check the first", async (_saved, notifyMember) => {
         await moveByDates(SILENT_MOVED);
         const first = await expectOnePaymentRequest();
         const [firstEdit] = await modificationIds();
@@ -1466,7 +1466,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
         });
 
         expect(await retryJobDecision(first.id)).toEqual(
-          retiredBecause("a later booking change has its own invoice, which does not ask for this $50.00: ask the member for it yourself if it is still owing"),
+          retiredBecause("a later booking change has its own invoice, which does not ask for this $50.00: check Xero, and ask the member for it yourself if it is still owing"),
         );
       }, 60_000);
 
@@ -1483,7 +1483,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
 
         await prisma.emailLog.update({ where: { id }, data: { createdAt: new Date(before.createdAt.getTime() - 24 * 60 * 60 * 1000) } });
         expect((await withInvoiceInXero(down, () => retryJobDecision(id))).result).toEqual(
-          retiredBecause("Xero could not say whether the booking's invoice has been paid"),
+          retiredBecause("Xero could not say whether the booking's invoice has been paid: check it, and ask the member yourself if it is still owing"),
         );
       }, 60_000);
     });

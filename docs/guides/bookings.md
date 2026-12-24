@@ -302,13 +302,16 @@ that you chose not to email the member and that the request was queued.
   message with the new invoice's number goes instead. If the invoice was being
   raised as you saved, both can go; the second says a member who has already
   paid need not pay again.
-- The request goes out about 15 minutes after you save. If by then the booking
-  has been paid or cancelled, or another change has altered what is owing, it is
-  not sent. **Admin → Help & system → Email Deliverability** lists it with the
-  reason, and says when you need to ask the member yourself.
-- No request goes for a booking with bank money already recorded on it, one
-  marked as paid outside the app, or a place a group organiser pays for. Follow
-  those up yourself.
+- The request usually goes out 15 to 45 minutes after you save. If by then the
+  booking has been paid or cancelled, or another change has altered what is
+  owing, it is not sent, and **Admin → Help & system → Email Deliverability**
+  lists it with the reason. Check whether the member still owes money and has been asked for
+  it, and ask them yourself if not.
+- If the booking has no invoice yet, and already has bank money recorded on it
+  or is marked as paid outside the app, nothing is sent. Follow those up
+  yourself.
+- For a place a group organiser pays for, the organiser is invoiced and the
+  member is not asked.
 - While the booking's **No emails** switch is on nothing is sent. The request is
   listed among the withheld emails on the booking, so you can pass it on.
 - The same request goes when a guest's approval request is declined or runs out
