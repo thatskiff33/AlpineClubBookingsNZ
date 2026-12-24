@@ -3333,15 +3333,22 @@ mispricing a booking.
   SENT and FAILED writes) is guarded the same way: on the claim's own guard
   before the claim, on `STARTED` at the claim's `lastAttemptAt` after it, so a
   sender that stalls past the threshold cannot write over a row the sweep has
-  settled. The retry job is guarded the same way (#5569): every write after
-  its claim (a replay's SENT or FAILED) on the row as it claimed it, and every
-  write before it (a blocked address, "No emails", a booking email with no
-  booking) on the row as it read it. A late SENT that matches nothing is only
-  logged, since the email went out. The sweep settles a row whose
-  `lastAttemptAt` is strictly older than `strandedQueuedAfterMs()`, the
-  greater of 30 minutes and `replayInFlightWindowMs()` (up to about 110
-  minutes with the largest transport timeouts), with one `updateMany` guarded
-  on the row exactly as read (status, hand-over state,
+  settled. A deferred row (`deferDelivery`, recorded `FAILED`) is not swept until
+  the retry job has claimed it, which that job may do after its backoff, so its
+  sender's gate writes are guarded on `FAILED`, attempts 1 and a body kept
+  (#5616); the job's claim raises attempts, so a write after it matches nothing.
+  A write before it that ends the email (`BOUNCED`, "No emails", a copy of the
+  site) stops the claim; one that records a fault leaves the row `FAILED` for
+  the job to claim. The retry job
+  is guarded the same way (#5569): every write after its claim (a replay's SENT
+  or FAILED) on the row as it claimed it, and every write before it (a blocked
+  address, "No emails", a booking email with no booking) on the row as it read
+  it. A late SENT that matches nothing is only logged, since the email went
+  out. The sweep settles a row whose `lastAttemptAt` is strictly older than
+  `strandedQueuedAfterMs()`, the greater of 30 minutes and
+  `replayInFlightWindowMs()` (up to about 110 minutes with the largest
+  transport timeouts), with one `updateMany` guarded on the row exactly as read
+  (status, hand-over state,
   attempts, `lastAttemptAt`, and for a re-send a body kept), always moving it
   off `QUEUED`. Both take the one row's lock; PostgreSQL re-checks the loser's
   guard against the committed row, so it matches nothing: a late sender sends
@@ -3370,7 +3377,9 @@ mispricing a booking.
   at the ceiling; the next retry claim writes `STARTED`). Proved on PostgreSQL
   by `stranded-queued-email.realdb.test.ts` (each order, behind a held row; a
   stalled sender resuming through the real `sendEmail`; a sender and a replay
-  stalled inside the hand-over; two racing sweeps; a stranded takeover alert).
+  stalled inside the hand-over; two racing sweeps; a stranded takeover alert; a
+  deferred row's stalled sender, either side of the retry job's claim, and its
+  late fault, which never has the email sent twice).
 
 #### Member photo writer (epic #171)
 

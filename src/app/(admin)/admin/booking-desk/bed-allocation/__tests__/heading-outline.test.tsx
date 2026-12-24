@@ -194,7 +194,7 @@ describe("/admin/booking-desk/bed-allocation heading outline (#5216)", () => {
   it("the board failed to load", async () => {
     serve(() => Response.json({ error: "Board unavailable" }, { status: 500 }));
     await openLodge();
-    await screen.findByText(/Board unavailable/);
+    await screen.findByText(/Failed to load bed allocation/);
     expectSoundOutline(H1);
   });
 });

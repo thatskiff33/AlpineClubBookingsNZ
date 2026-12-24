@@ -120,9 +120,15 @@ describe("senderEmailRow", () => {
     await expect(senderEmailRow("log-3", { deferred: false }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe(false);
   });
 
-  it("writes a deferred row by id, as the retry job owns it and the sweep never touches it", async () => {
-    await senderEmailRow("log-1", { deferred: true }).write({ status: "BOUNCED" }, "a suppressed email");
-    expect(mocks.updateMany).toHaveBeenCalledWith({ where: { id: "log-1" }, data: { status: "BOUNCED" } });
+  // #5616: once its back-off passes the retry job may claim a deferred row, so
+  // a sender still at its gates must not write over it.
+  it("writes a deferred row only while the retry job has not claimed it: FAILED at its first attempt with its body", async () => {
+    mocks.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(senderEmailRow("log-1", { deferred: true }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe(false);
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "log-1", status: "FAILED", attempts: 1, ...RETAINS_REPLAYABLE_EMAIL_BODY },
+      data: { status: "BOUNCED" },
+    });
   });
 });
 
