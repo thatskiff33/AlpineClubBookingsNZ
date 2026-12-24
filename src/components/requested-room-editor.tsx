@@ -12,8 +12,11 @@ import { Badge } from "@/components/ui/badge";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { Button } from "@/components/ui/button";
 import { sendWrite } from "@/hooks/refused-write";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import {
+  ROOM_OPTIONS_LOAD_FAILED,
   ROOM_REQUEST_WRITE,
+  readRoomOptions,
   roomRequestRefusalMessage,
   type RoomRequestAudience,
 } from "@/components/requested-room-refusals";
@@ -115,6 +118,7 @@ export function RequestedRoomEditor({
   const [savedRoom, setSavedRoom] = useState(initialRoom);
   const [room, setRoom] = useState(initialRoom);
   const [roomOptions, setRoomOptions] = useState<RoomOption[]>([]);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,17 +153,21 @@ export function RequestedRoomEditor({
     fetch(
       `/api/bookings/${encodeURIComponent(bookingId)}/requested-room/options`,
     )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled) setRoomOptions(data?.rooms ?? []);
+      .then((res) => readRoomOptions<RoomOption>(res, audience))
+      .then((rooms) => {
+        if (cancelled) return;
+        setRoomOptions(rooms);
+        setOptionsError(null);
       })
-      .catch(() => {
-        if (!cancelled) setRoomOptions([]);
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setRoomOptions([]);
+        setOptionsError(refusalMessageOr(err, ROOM_OPTIONS_LOAD_FAILED));
       });
     return () => {
       cancelled = true;
     };
-  }, [canEdit, bookingId]);
+  }, [audience, canEdit, bookingId]);
 
   function handleSelect(value: string) {
     // Picking only STAGES. Nothing is written until the member presses Save.
@@ -313,6 +321,11 @@ export function RequestedRoomEditor({
         </Button>
         {inactiveChip}
       </div>
+      {optionsError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {optionsError}
+        </p>
+      ) : null}
       {/*
         Permanently mounted rather than rendered only when there is something to
         say: a polite live region injected already-populated is silently dropped

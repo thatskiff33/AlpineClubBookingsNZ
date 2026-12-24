@@ -18,9 +18,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type React from "react";
 import { RequestedRoomEditor } from "@/components/requested-room-editor";
-import { ROOM_REQUEST_WRITE, type RoomRequestAudience as Audience } from "@/components/requested-room-refusals";
+import { ADMIN_ROOM_OPTIONS_FORBIDDEN, ROOM_OPTIONS_LOAD_FAILED, ROOM_REQUEST_WRITE, type RoomRequestAudience as Audience } from "@/components/requested-room-refusals";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
-import { MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
+import { MEMBER_ROOM_OPTIONS_FORBIDDEN, MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
 import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 import { unconfirmedServerWriteMessage } from "@/lib/unverified-write-copy";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
@@ -194,5 +194,51 @@ describe.each<Audience>(["admin", "member"])("Requested room editor: a %s save",
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/could not verify whether your room request was saved/));
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Preferred room select")).toHaveValue(CEDAR.id);
+  });
+});
+
+describe("the rooms to choose from (#5347)", () => {
+  function loadOptions(audience: Audience, answer: () => Response | Promise<Response>) {
+    vi.stubGlobal("fetch", vi.fn(async () => answer()));
+    render(<RequestedRoomEditor bookingId="booking-1" initialRoom={null} canEdit audience={audience} />);
+  }
+
+  it.each([
+    ["admin", ADMIN_ROOM_OPTIONS_FORBIDDEN],
+    ["member", MEMBER_ROOM_OPTIONS_FORBIDDEN],
+  ] as const)("says why for a bare 403, in words for the %s", async (audience, sentence) => {
+    loadOptions(audience, () => Response.json({ error: "Forbidden" }, { status: 403 }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
+  });
+
+  it("never mentions an admin role to a member", () => {
+    expect(MEMBER_ROOM_OPTIONS_FORBIDDEN).not.toMatch(/admin|role/i);
+    expect(ROOM_OPTIONS_LOAD_FAILED).not.toMatch(/admin|role/i);
+  });
+
+  it("keeps a worded 403's sentence", async () => {
+    loadOptions("member", () => Response.json({ error: WORDED_403 }, { status: 403 }));
+    expect(await screen.findByText(WORDED_403)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a 401", () => Response.json({ error: "Unauthorised" }, { status: 401 })],
+    ["a 500", () => Response.json({ error: "private database detail" }, { status: 500 })],
+    ["an HTML 502", () => htmlErrorPage(502)],
+    ["a 200 that is not JSON", () => new Response("<html></html>", { status: 200 })],
+    ["a 200 with no list of rooms", () => Response.json({})],
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ] as Array<[string, () => Response | Promise<Response>]>)("says they could not be loaded for %s", async (_label, answer) => {
+    loadOptions("member", answer);
+    expect((await screen.findByRole("alert")).textContent).toBe(ROOM_OPTIONS_LOAD_FAILED);
+  });
+
+  it("says nothing for a lodge that has no rooms to offer", async () => {
+    const answer = vi.fn(() => Response.json({ enabled: false, rooms: [] }));
+    loadOptions("member", answer);
+    await waitFor(() => expect(answer).toHaveBeenCalled());
+    await screen.findByLabelText("Preferred room select");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

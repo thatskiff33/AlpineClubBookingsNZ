@@ -24,7 +24,7 @@ import { useClubFormat } from "@/components/club-format-provider"
 
 // A bare 403 from `GET /api/admin/members/[id]/audit-log`, which `requireAdmin`
 // gates on Membership view (its path sits under `/api/admin/members`) (#5347).
-const MEMBER_HISTORY_VIEW_FORBIDDEN =
+export const MEMBER_HISTORY_VIEW_FORBIDDEN =
   "Your admin role cannot view this member's history. Membership view access is required. Refresh the page to see the latest permissions."
 
 function BookingHistoryTable({

@@ -17,6 +17,14 @@ export const MEMBER_ACTIVITY_VIEW_FORBIDDEN =
   "Your account activity could not be shown because access was refused. Sign out and back in, or contact the club if this keeps happening.";
 
 /**
+ * The rooms to choose from, refused with a bare 403. The member route answers
+ * that only for a booking the member does not own, but the page that shows the
+ * picker already checked the owner, so a signed-in session has changed since.
+ */
+export const MEMBER_ROOM_OPTIONS_FORBIDDEN =
+  "The rooms to choose from could not be shown because access was refused. Sign out and back in, or contact the club if this keeps happening.";
+
+/**
  * A room request the server refused as not the member's to change. The member
  * route (`PUT` or `DELETE /api/bookings/[id]/requested-room`) answers a bare
  * "Forbidden" 403 when the signed-in member does not own the booking

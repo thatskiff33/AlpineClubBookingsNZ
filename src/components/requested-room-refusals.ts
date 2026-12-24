@@ -1,6 +1,7 @@
-import { wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { ApiRefusalError, jsonObjectOrNull, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 import type { WriteReply, WriteWording } from "@/hooks/refused-write";
-import { MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
+import { MEMBER_ROOM_OPTIONS_FORBIDDEN, MEMBER_ROOM_REQUEST_NOT_YOURS } from "@/lib/member-refusal-copy";
 
 /**
  * How the requested-room editor words a refused save or clear (#5347). One
@@ -37,4 +38,32 @@ export function roomRequestRefusalMessage(
   return audience === "member" && reply.status === 403
     ? (wordedForbiddenRefusal(reply.body)?.message ?? MEMBER_ROOM_REQUEST_NOT_YOURS)
     : reply.message;
+}
+
+export const ROOM_OPTIONS_LOAD_FAILED = "The rooms to choose from could not be loaded. Reload the page to try again.";
+
+/** Officers reach the options through Bookings edit, not through owning the booking. */
+export const ADMIN_ROOM_OPTIONS_FORBIDDEN =
+  "Your admin role cannot load the rooms for this booking. Bookings edit access is required. Refresh the page to see the latest permissions.";
+
+/**
+ * The rooms from `GET /api/bookings/[id]/requested-room/options`, or the refusal
+ * to show. An empty list is only ever the server's own answer: a refused or
+ * unreadable reply must not look like a lodge with no rooms (#5347).
+ */
+export async function readRoomOptions<TRoom>(response: Response, audience: RoomRequestAudience): Promise<TRoom[]> {
+  const body: unknown = await response.json().catch(() => null);
+  // The 401 is one bare word ("Unauthorised"), so the editor's own sentence says more.
+  if (response.status === 401) throw new ApiRefusalError(ROOM_OPTIONS_LOAD_FAILED);
+  if (!response.ok) {
+    throw loadRefusalFromBody(
+      response.status,
+      body,
+      ROOM_OPTIONS_LOAD_FAILED,
+      audience === "admin" ? ADMIN_ROOM_OPTIONS_FORBIDDEN : MEMBER_ROOM_OPTIONS_FORBIDDEN,
+    );
+  }
+  const rooms = jsonObjectOrNull(body)?.rooms;
+  if (!Array.isArray(rooms)) throw new ApiRefusalError(ROOM_OPTIONS_LOAD_FAILED);
+  return rooms as TRoom[];
 }
