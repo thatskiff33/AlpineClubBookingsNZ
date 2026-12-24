@@ -294,7 +294,9 @@ describe("runMcpAction: what it returns and records", () => {
       expect([action(draft[0]).kind, action(cancel[0]).kind]).toEqual(["write", "destructive"]);
     });
 
-    it.each([draft, cancel, hold])("says a change may have been made: %s", async (id, args) => {
+    const copy = ["copy_booking_to_draft", { id: "booking-1", checkIn: "2026-09-10" }] as const;
+
+    it.each([draft, cancel, hold, copy])("says a change may have been made: %s", async (id, args) => {
       send.mockResolvedValue(answer(500, { error: "Failed to create booking" }));
       const outcome = await runMcpAction(action(id), args, caller);
       expect(outcome.isError).toBe(true);
