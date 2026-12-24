@@ -92,7 +92,7 @@ export function BookingPaymentCards({
     <>
       {/* Draft booking: $0 confirm or payment to complete */}
       {canManageBooking && !isDeleted && isDraft && booking.finalPriceCents === 0 && (
-        <ConfirmDraftButton bookingId={booking.id} />
+        <ConfirmDraftButton bookingId={booking.id} audience={viewer.refusalAudience} />
       )}
 
       {/* Draft booking with non-zero price: show payment section to complete.

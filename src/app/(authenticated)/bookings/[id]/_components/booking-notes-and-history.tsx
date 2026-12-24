@@ -4,6 +4,7 @@ import { BookingNotesEditor } from "@/components/booking-notes-editor";
 import type { BookingHistoryTone } from "@/lib/booking-history";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BoundClubTime } from "@/lib/club-time";
+import type { BookingDetailViewer } from "../_lib/booking-detail-viewer";
 import type { BookingDetailEditAccess } from "../_lib/booking-detail-edit-access";
 import type { BookingDetailHistory } from "../_lib/booking-detail-history";
 import { BookingMoneyReconciliationHistoryStatus } from "./booking-money-reconciliation-history-status";
@@ -22,11 +23,13 @@ const historyToneClasses: Record<BookingHistoryTone, string> = {
  */
 export function BookingNotesAndHistory({
   booking,
+  viewer,
   club,
   access,
   history,
 }: {
   booking: BookingDetailRecord;
+  viewer: BookingDetailViewer;
   club: BoundClubTime;
   access: BookingDetailEditAccess;
   history: BookingDetailHistory;
@@ -44,6 +47,7 @@ export function BookingNotesAndHistory({
             bookingId={booking.id}
             initialNotes={booking.notes ?? ""}
             canEdit={canCancel}
+            audience={viewer.refusalAudience}
           />
         </CardContent>
       </Card>

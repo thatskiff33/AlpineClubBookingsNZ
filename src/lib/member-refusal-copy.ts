@@ -56,3 +56,16 @@ export const MEMBER_MEETING_JOIN_FORBIDDEN =
  */
 export const MEMBER_PHOTO_CHANGE_FORBIDDEN =
   `Your photo was not changed because access was refused. ${SIGN_IN_AGAIN}`;
+
+/**
+ * A change to the member's own booking: its notes, arrival time, cancellation or
+ * draft confirmation. Those routes answer a bare 403 only to somebody who does
+ * not own the booking, and the page checked the owner when it opened, so the
+ * sign-in has changed since.
+ */
+export const MEMBER_BOOKING_CHANGE_FORBIDDEN =
+  `Your booking was not changed because access was refused. ${SIGN_IN_AGAIN}`;
+
+/** The refund figures shown before a member cancels, refused the same way. */
+export const MEMBER_CANCEL_PREVIEW_FORBIDDEN =
+  `The cancellation details could not be shown because access was refused. ${SIGN_IN_AGAIN}`;

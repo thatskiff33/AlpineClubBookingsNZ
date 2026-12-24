@@ -468,6 +468,7 @@ export default async function BookingDetailPage({
 
       <BookingNotesAndHistory
         booking={booking}
+        viewer={viewer}
         club={club}
         access={access}
         history={history}
