@@ -355,6 +355,8 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
             // Xero-linked applied credit under the lock.
             paymentTransaction: {
               findFirst: vi.fn().mockResolvedValue(null),
+              // #5561: no receipt recorded at the stored figure, so no credit note's excess to ask about.
+              findMany: vi.fn().mockResolvedValue([]),
             },
             // #4909: the claim releases the booking's promo uses on this tx.
             promoRedemption: {
