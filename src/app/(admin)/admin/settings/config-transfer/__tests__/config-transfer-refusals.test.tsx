@@ -55,9 +55,9 @@ function serve(route: string, answer: Answer) {
   );
 }
 
-function chooseBundle() {
-  const input = screen.getByLabelText("Configuration bundle (.zip)");
-  fireEvent.change(input, { target: { files: [new File(["zip"], "bundle.zip")] } });
+const bundlePicker = () => screen.getByLabelText<HTMLInputElement>("Configuration bundle (.zip)");
+function chooseBundle(files = [new File(["zip"], "bundle.zip")]) {
+  fireEvent.change(bundlePicker(), { target: { files } });
 }
 
 async function exportBundle(answer: Answer) {
@@ -93,6 +93,39 @@ async function applyBundle(answer: Answer) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+// ALP-1086. MUTATION PROOF. In `config-bundle-picker.tsx`, remove `input.value = ""`, the name or
+// the cancelled-window return and this goes red.
+describe("choosing a bundle again", () => {
+  it("names the bundle, empties the picker, and reads a rebuilt one of the same name", async () => {
+    serve("plan", () => Response.json({ plan: PLAN }));
+    render(<ConfigTransferPage />);
+    // jsdom cannot hold a chosen file's name, so watch the picker being emptied:
+    // Safari stays silent when the file it still holds is chosen again.
+    const emptied = vi.spyOn(bundlePicker(), "value", "set");
+    const preview = () => fireEvent.click(screen.getByRole("button", { name: "Preview (dry-run)" }));
+
+    chooseBundle();
+    expect(emptied).toHaveBeenCalledWith("");
+    expect(screen.getByText("bundle.zip")).toBeInTheDocument();
+    preview();
+    expect(await screen.findByText(/^Plan:/)).toBeInTheDocument();
+
+    // A cancelled file window keeps the bundle and its plan.
+    chooseBundle([]);
+    expect(screen.getByText("bundle.zip")).toBeInTheDocument();
+    expect(screen.getByText(/^Plan:/)).toBeInTheDocument();
+
+    const rebuilt = new File(["rebuilt zip"], "bundle.zip");
+    chooseBundle([rebuilt]);
+    expect(screen.queryByText(/^Plan:/)).not.toBeInTheDocument();
+    expect(screen.getByText("bundle.zip")).toBeInTheDocument();
+    preview();
+    expect(await screen.findByText(/^Plan:/)).toBeInTheDocument();
+    const sent = vi.mocked(fetch).mock.calls.at(-1)?.[1]?.body as FormData;
+    expect((sent.get("bundle") as File).size).toBe(rebuilt.size);
+  });
 });
 
 describe("config transfer refusals", () => {

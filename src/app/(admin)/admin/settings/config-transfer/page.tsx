@@ -25,6 +25,7 @@ import {
   visibleImportPlanItems,
 } from "@/lib/config-transfer/preview";
 import { getAdminPage } from "@/lib/admin-hubs";
+import { ConfigBundlePicker } from "@/components/admin/config-bundle-picker";
 import { ConfigImportClearUpWarning } from "@/components/admin/config-import-clear-up-warning";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { fullAdminWriteRefusal, fullAdminWriteRefusalFromBody } from "@/hooks/refused-write";
@@ -168,6 +169,16 @@ export default function ConfigTransferPage() {
     } finally {
       setExporting(false);
     }
+  }
+
+  function loadBundle(chosen: File) {
+    setFile(chosen);
+    setPlan(null);
+    setApplied(null);
+    setClearUpFailed(false);
+    setImportError(null);
+    setResolutions([]);
+    setImportCategories(null);
   }
 
   /** The dry-run is mode/selection/resolution-aware: re-preview on any change. */
@@ -379,21 +390,7 @@ export default function ConfigTransferPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <input
-            type="file"
-            accept=".zip,application/zip"
-            aria-label="Configuration bundle (.zip)"
-            className="block text-sm"
-            onChange={(e) => {
-              setFile(e.target.files?.[0] ?? null);
-              setPlan(null);
-              setApplied(null);
-              setClearUpFailed(false);
-              setImportError(null);
-              setResolutions([]);
-              setImportCategories(null);
-            }}
-          />
+          <ConfigBundlePicker file={file} onChoose={loadBundle} />
           <div className="flex items-center gap-3">
             <Button
               variant="outline"
