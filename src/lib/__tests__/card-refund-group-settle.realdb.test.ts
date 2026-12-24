@@ -77,7 +77,7 @@ let groupPosting: typeof import("@/lib/booking-ledger-group-settlement-posting")
 let ledgerWrite: typeof import("@/lib/booking-ledger-write");
 let censusStore: typeof import("@/lib/booking-ledger-projection-census-store");
 let census: typeof import("@/lib/booking-ledger-projection-census");
-let xeroHealth: typeof import("@/lib/xero-admin-health");
+let refundNoteGap: typeof import("@/lib/xero-refund-credit-note-gap");
 let xeroRetry: typeof import("@/lib/xero-operation-retry");
 let paidTwice: typeof import("@/lib/card-refund-paid-twice");
 let lateCaptureCloses: typeof import("@/lib/late-capture-paid-another-way");
@@ -283,7 +283,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
      */
     async function expectBankOnlyGap(paymentId: string, cents: number) {
       const payment = await childPaymentById(paymentId);
-      const gap = await xeroHealth.readRefundCreditNoteGap(payment);
+      const gap = await refundNoteGap.readRefundCreditNoteGap(payment);
       expect(gap).toMatchObject({ uncoveredCents: cents, paidAnotherWayUncoveredCents: cents });
     }
 
@@ -372,7 +372,7 @@ function stripeRefund(input: { id: string; intent: string; amount: number; key?:
       ledgerWrite = await import("@/lib/booking-ledger-write");
       censusStore = await import("@/lib/booking-ledger-projection-census-store");
       census = await import("@/lib/booking-ledger-projection-census");
-      xeroHealth = await import("@/lib/xero-admin-health");
+      refundNoteGap = await import("@/lib/xero-refund-credit-note-gap");
       xeroRetry = await import("@/lib/xero-operation-retry");
       paidTwice = await import("@/lib/card-refund-paid-twice");
       lateCaptureCloses = await import("@/lib/late-capture-paid-another-way");

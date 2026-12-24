@@ -150,6 +150,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
+[voided card refund (#6010)](#marking-a-voided-card-refund-note-spare-6010) ·
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [retiring a note Xero cannot find (#5233)](#retiring-a-refund-note-xero-cannot-find-5233) ·
@@ -8267,18 +8268,34 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   nothing moves. No new key or site. Proven in both orders against the real merge by
   `member-money-refund-appeal-merge.realdb.test.ts`.
 - **The reservation step** runs in its own short transaction on the root client,
-  before each keyed slice is sent, taking only the Payment row. It releases the
+  before each keyed slice is sent, taking only the Payment row. It takes that row
+  before anything else, for a booking outside the journal too, and refuses a slice
+  a live dashboard answer records as paid (#5535, `INV-PAY-176`): the answer is
+  written under the same row, so it is seen or it waits. It releases the
   same sender's superseded reservations with their funding (review F3: never
   another sender's), posts a deferred R05 (a superseded intent's or an
   automatic late capture's return) and the lazy refund successor, takes back
   the slice receipt's own collection for a shortfall, funds and reserves, under
   the key's next generation where an earlier one was released without a refund
-  (review F4). A refusal commits nothing; the door that committed earlier
-  stands, and the recovery runner stops the row dead without a retry.
-- **R12, an answer and R13** run inside `recordStripeRefundsAgainstTransaction`,
-  after its aggregate, under the Payment row it took first, before a failed-later
-  debt is kept. Every card refund row of the payment is read there, so a run
-  that missed one is caught up by the next.
+  (review F4). A refusal commits nothing, and the door that committed earlier
+  stands: the recovery runner, refused for a broken cap, stops the row dead
+  without a retry, while an inline send refused because a dashboard refund paid
+  the slice leaves the row `PENDING`, and the runner, with nothing else owed,
+  closes it `SUCCEEDED` without sending.
+- **R12, an answer and R13** run in the one cash writer (`postCardRefundCash`),
+  always under the Payment row, from four callers.
+  `recordStripeRefundsAgainstTransaction` runs it after its aggregate, under the
+  Payment row it took first, before a failed-later debt is kept. A dashboard
+  refund's answer and Undo run it after their plan claim (#5535,
+  `followDashboardAnswersInJournal`). The owner's `--reconcile` runs it for one
+  payment per transaction. `answerSupersededFirstRequest` (#4516) runs it in a
+  transaction of its own, taking the same Payment row, when a superseded
+  intent's refund row finds nothing outstanding and its first request's refund
+  was never answered.
+  Every card refund row of the payment is read there, so a run that missed one is
+  caught up by the next. The recorder's own transaction runs on
+  `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`, because its wait for the row counts
+  against its budget; joined to a caller's, it keeps the caller's.
 - **"Paid another way"** posts R14, its CLOSED_WITHOUT_REFUND releases and a
   kept rest's close-out under global → Payment (→ the late capture's approval
   task row), after its record and line.
@@ -8300,7 +8317,9 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   reads the family's refund-payable only under all three. A family closed
   already nets 0 on every successor and posts nothing; the store replays the key.
 - **The owner's command** (`member-money:refund-reservations`): `--reconcile`
-  runs the cash writer for one payment per transaction under its Payment row;
+  runs the cash writer for one payment per transaction under its Payment row
+  (`reconcileRefundReservations`): a payment that fails rolls back alone, is
+  reported, and the run carries on;
   an OPERATOR release takes only the Payment row and audits in the same
   transaction. `--repair-refund-families` (#5438) runs
   `repairBookingRefundFamilies` through `repairRefundFamilies`
@@ -9249,6 +9268,25 @@ An officer's answer and its undo (`answerDashboardRefund`,
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts.
+
+All three, an answer of "pays none" included, then have the member-money
+journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
+transaction, through the one card-refund cash writer. It locks the same Payment
+row again and nothing else: no new advisory key, tier or order. The journal
+context is resolved before the transaction opens (`INV-LOCK-004`). Each answer,
+with its slice's reservation, and each reversal of one sits in a savepoint: what
+the journal's rules refuse takes back only what that step posted, and any other
+fault rolls back the caller's transaction. Every
+other caller of the cash writer holds the same Payment row, so an answer, its
+Undo and a refund recorded together post in turn, and each reads the live answer
+under that row. The sender's reservation takes it too, so a slice is either
+reserved before the answer or refused after it. Two settles, an Undo against a
+recorder, an officer's answer against a recorder, and a sender's reservation
+against the automatic answer are forced in both orders in
+`card-refund-dashboard-answer-journal.realdb.test.ts`. A slice reserved before
+the answer may still be sent, because no lock here reaches Stripe: the refund
+census lists that second refund when the booking is in the journal, and nothing
+lists it when the booking is not.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the
@@ -10298,6 +10336,59 @@ that recorded two refunds (both undone, then a third refused), and picks of
 another payment's line, a reversed one, one larger than what is left or one
 its own live note records in full or in part refused. The order is pinned by
 `bank-refund-void-follow-up.test.ts`.
+
+## Marking a voided card refund note spare (#6010)
+
+`markSpareCardRefundVoidsOnPayment` (`src/lib/card-refund-void-scan.ts`,
+`INV-ADDPAY-069`) is the nightly credit check's one write for card refunds whose
+Xero credit note was voided. It marks the voided notes that live notes have
+replaced, so they never hold back a later refund. It moves no money, but
+"covers" is read from the refunded detail, the "Paid another way" closes and
+every note on the payment, which global-cohort writers change, so it joins that
+cohort (`INV-LOCK-001`). One short transaction per payment, in this order
+(`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`), which every refunded-total
+   writer without `lock(1)` takes first;
+3. under both, in this order: a pending card refund reversal
+   (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
+   then an officer's resolve on the payment within the last hour. Either of the
+   first or the last marks nothing, for a spare is never unmarked. The reversal's
+   run does not take these locks and takes cover away when it lands, so it is
+   looked for before the cover it would take. The resolve can still be withdrawn
+   (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
+   records a note takes both locks, but the plain mark on a row that already
+   names its note (`claimResolvedInXeroMark`) takes neither, and nor does taking
+   it back. So a resolve is looked for after the cover it adds, and the cover is
+   then read once more: a note is marked only if it is spare in both reads, so
+   a resolve withdrawn between the first read and the look is seen too;
+4. each spare note's link row, last and `FOR UPDATE NOWAIT`, through the bank
+   follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
+   writes only over the marker it was decided on.
+
+A busy link (55P03) rolls the payment back with nothing written, and the next
+night tries again. Each payment is read unlocked first, so only one with a note
+to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
+
+**The doors take no new lock.** The enqueue, the note's run, the nightly check
+and an officer's retry read the hold as they read coverage, with plain reads,
+coverage first. A void that commits between the two is counted as covered and
+also held: the door raises less than it could, and the next nightly check raises
+the rest. A void that commits after both reads is the ordinary case of voiding a
+note while another refund's is being made: the note being made was sized without
+the voided one's money. The run re-reads at execution, so a row queued before the
+void, or by an older release, is closed without a Xero call. A row from before
+per-refund notes looks for the payment's one note instead of measuring cover; if
+it finds none it reads the voided notes again and fails the run for a retry
+rather than replace a note voided in between.
+
+Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
+refund committing while the marking waits for `lock(1)` alone and for the Payment
+row alone, a resolve committing just before the cover is read, one
+withdrawn just after, a pending reversal, retries) and
+`card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
+runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 
 ## Resolve by hand records the refund note: `lock(1)`, then the Payment row (#4421)
 

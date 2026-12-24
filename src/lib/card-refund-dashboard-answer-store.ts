@@ -36,6 +36,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
+import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
@@ -388,6 +389,21 @@ export async function writeDecisions(
   }
 }
 
+/**
+ * The member-money journal's half of an answer or an Undo, in the transaction
+ * that records it, under the Payment row it holds: the one cash writer reads
+ * the rows just written and posts or reverses `refund-answer:<refund>`
+ * (`reverseUngivenAnswer`). What the journal's rules refuse leaves the answer standing and the refund listed
+ * by the census; any other journal fault rolls the answer back with it.
+ */
+export async function followDashboardAnswersInJournal(
+  tx: Prisma.TransactionClient,
+  journal: BookingJournalContext,
+  input: { paymentId: string; justAnswered?: ReadonlySet<string>; undone?: { stripeRefundId: string; memberId: string } },
+): Promise<void> {
+  await postCardRefundCash(tx, journal, { ...input, attemptKeys: new Map() });
+}
+
 /** The charge's listing, in its own Payment-row transaction. Null when the table is absent. */
 export async function settleListedDashboardRefunds(input: {
   paymentId: string;
@@ -397,10 +413,14 @@ export async function settleListedDashboardRefunds(input: {
   inFlightOperationId?: string;
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
-  return prisma.$transaction(
-    (tx) => lockPaymentForRefundedTotal(tx, input.paymentId).then(() => applyDashboardRefundAnswers(tx, input)),
-    PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
-  );
+  const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
+  return prisma.$transaction(async (tx) => {
+    await lockPaymentForRefundedTotal(tx, input.paymentId);
+    const settled = await applyDashboardRefundAnswers(tx, input);
+    const justAnswered = new Set([...settled.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
+    if (justAnswered.size > 0) await followDashboardAnswersInJournal(tx, journal, { paymentId: input.paymentId, justAnswered });
+    return settled;
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
 /** Every Stripe refund a live answer records as paying this debt. */

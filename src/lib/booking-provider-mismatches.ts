@@ -9,9 +9,9 @@ import {
   getBookingInvoiceSyncFault,
   type BookingInvoiceSyncFault,
 } from "@/lib/booking-invoice-sync-status";
-import { adminHref } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref } from "@/lib/admin-hubs";
 import { findResolvedBookingInvoiceCreate } from "@/lib/xero-resolved-in-xero-fences";
-import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
+import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { isRefundNoteGapPayment, refundNoteGapStanding } from "@/lib/xero-refund-note-gap-standing";
 import { explainXeroFailure } from "@/lib/xero-failure-explanation";
 
@@ -33,6 +33,7 @@ type BookingProviderMismatchId =
   | "xero-invoice-sync-failed"
   | "xero-invoice-pending"
   | "xero-credit-note-pending"
+  | "xero-credit-note-voided"
   | "xero-resolved-in-xero"
   | "waitlist-offer-email-failed";
 
@@ -399,16 +400,26 @@ export async function getBookingProviderMismatches(
     // later refund beyond it is still "pending", so the hand-made note never
     // hides it. Done is not absent, so a resolve is reported even where the
     // payment has no note-eligible cash - worded as owing no note.
-    const refundNoteStanding = isRefundNoteGapPayment(booking.payment)
-      ? refundNoteGapStanding(
-          await deps.readRefundCreditNoteGap({
-            id: booking.payment.id,
-            bookingId: booking.id,
-            refundedAmountCents: booking.payment.refundedAmountCents,
-          }),
-        )
-      : "nothing-outstanding";
-    switch (refundNoteStanding) {
+    const refundNoteGap = isRefundNoteGapPayment(booking.payment)
+      ? await deps.readRefundCreditNoteGap({
+          id: booking.payment.id,
+          bookingId: booking.id,
+          refundedAmountCents: booking.payment.refundedAmountCents,
+        })
+      : null;
+    // #6010 (`INV-ADDPAY-069`): said beside "pending" where one refund's note
+    // was voided and another's was never raised, not instead of it.
+    if (refundNoteGap && refundNoteGap.awaitingOfficerCents > 0) {
+      mismatches.push({
+        id: "xero-credit-note-voided",
+        label: "Refunded, voided credit note needs an answer",
+        description:
+          "A refund credit note on this booking's payment was voided or retired, and part of the payment's refunds now has no credit note. That may include a refund made after that note. The refunds stay recorded, and the app will not make another note by itself: an officer decides whether one is needed.",
+        href: adminAnchorHref("stuck-states", "card-refund-voids"),
+        linkLabel: "Open the voided notes list",
+      });
+    }
+    switch (refundNoteGap ? refundNoteGapStanding(refundNoteGap) : "nothing-outstanding") {
       case "note-pending":
         mismatches.push({
           id: "xero-credit-note-pending",
@@ -425,6 +436,9 @@ export async function getBookingProviderMismatches(
       case "resolved-by-hand-none-owed":
         mismatches.push(resolvedInXeroRow("refund credit note", booking.payment.id, NO_REFUND_NOTE_OWED_CLOSING));
         break;
+      // Said above; and an officer's "none needed" leaves nothing to do.
+      case "awaiting-officer":
+      case "none-needed":
       case "nothing-outstanding":
         break;
     }

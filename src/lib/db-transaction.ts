@@ -119,14 +119,16 @@ export function isRootPrismaClient(
  * The sibling of `withOptionalTransaction` for helpers that take ONE `store`
  * parameter defaulting to the root client (the payment-ledger writers) rather
  * than an optional `tx`. The same caveat applies: joined to a caller's
- * transaction, the caller owns the commit.
+ * transaction, the caller owns the commit, and its budget governs: `options`
+ * applies only to the transaction this opens on the root client.
  */
 export async function withStoreTransaction<T>(
   store: Prisma.TransactionClient | PrismaClient,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: InteractiveTransactionOptions,
 ): Promise<T> {
   if (isRootPrismaClient(store)) {
-    return store.$transaction((tx) => fn(tx));
+    return options ? store.$transaction((tx) => fn(tx), options) : store.$transaction((tx) => fn(tx));
   }
   return fn(store);
 }

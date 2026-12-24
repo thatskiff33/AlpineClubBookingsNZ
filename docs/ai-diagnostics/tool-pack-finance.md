@@ -231,8 +231,11 @@ And on the existing entry: **`AuditLog."entityId"`**. AID-6A withheld it explici
 and recorded that per-record evidence was AID-6B/6C work "under their own area
 permission and their own privacy review". This is that review. `entityId` is used
 as a **predicate** against an id the caller already supplied, is **never
-projected** (the row's own `id` is the evidence reference), and the three
-member-identifying columns beside it stay ungranted.
+projected** (the row's own `id` is the evidence reference). `memberId` and
+`subjectMemberId` beside it stay ungranted. ALP-946 has since granted `actorMemberId`,
+and no entry in this pack reads it: `finance_event_actor`, in the
+[support pack](tool-pack-support.md#who-an-event-was-recorded-against), takes a row's
+`eventRef` and names the member recorded against it.
 
 ### Two grants to scrutinise hardest on any future edit
 

@@ -542,14 +542,14 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "answerDashboardRefund#1",
     tier: "GLOBAL",
     reason:
-      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. No money, no Xero row and no provider call. No new advisory key.",
+      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. After the claim the member-money journal's answer for that refund posts through the one cash writer under the Payment row already held (postCardRefundCash, no booking row and no other lock); its context is resolved before the transaction. No cash moves, no Xero row and no provider call. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
     site: "undoDashboardRefundAnswer#1",
     tier: "GLOBAL",
     reason:
-      "#5535 (INV-PAY-176): undoing an officer's or the automatic dashboard-refund answer clears the slice mark and can restore the re-send hold through markPaymentRecoveryOperationFailed. It changes what a dead row owes, so it takes the same order as answerDashboardRefund#1 and lockDeadCardRefundRow#1: lock(1) first, then the Payment row, then guarded updateMany claims. The exhaustion email is sent after commit. No new advisory key.",
+      "#5535 (INV-PAY-176): undoing an officer's or the automatic dashboard-refund answer clears the slice mark and can restore the re-send hold through markPaymentRecoveryOperationFailed. It changes what a dead row owes, so it takes the same order as answerDashboardRefund#1 and lockDeadCardRefundRow#1: lock(1) first, then the Payment row, then guarded updateMany claims, then the journal's answer reversed once with its funding through the same cash writer. The exhaustion email is sent after commit. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -557,6 +557,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     tier: "GLOBAL",
     reason:
       "#4162 (owner decisions 17 and 18 Oct 2026, INV-ADDPAY-042): the one lock(1) of every writer of a voided bank-transfer refund note - the nightly follow-up's undo or spare marker (followUpVoidedBankRefundNote), a person's pick of the refund an unmatched note recorded (pickRefundForUnmatchedVoid, the same undo), and a person's answer where nothing can be picked (markUnmatchedBankRefundVoidAnswered). The undo takes the refund back out of the payment's transactions (unwindLocalRefundAllocation), reverses its BANK_REFUND line, recomputes the refunded total (reconcilePaymentAggregates) and raises one open follow-up hand-back in one commit - the settlement money and open hand-backs every edit, acceptance, paid cancel and refund appeal reads separately to size a refund, so under lock(1) it cannot commit between those reads. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal) BEFORE anything about the payment is read - every refunded-total writer without lock(1) takes that row first - then the note re-classified under both. The claim is the follow-up's unique occurrence key (createMany skipDuplicates), inserted before any money moves; a lost claim moves nothing. A marker takes the link row last and NOWAIT, after the Payment row: the inbound link write and #4161's heal take the link first, so a busy link defers instead of waiting with the Payment row held. The nightly run takes it only for a spare or an undo, classified unlocked first. No provider call, no email, no booking event; refused while report-only for a person.",
+    invariant: "INV-LOCK-001",
+  },
+  {
+    site: "markSpareCardRefundVoidsOnPayment#1",
+    tier: "GLOBAL",
+    reason:
+      "#6010 (owner decision 24 Dec 2026, INV-ADDPAY-069): the nightly marking of a card payment's voided refund notes that its other notes already cover, so they never hold back a later refund. It moves no money, but whether a note is spare is read from the refunded detail, the 'Paid another way' closes and every note on the payment, which global-cohort writers change. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal), then the gap and hold read again under both, then each spare link row last and NOWAIT (writeBankRefundVoidMarker); a busy link rolls back and the next night tries again. Taken only for a payment an unlocked read found a spare on. No provider call, no email, no new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
@@ -1533,6 +1540,7 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // `FOR UPDATE NOWAIT` after lock(1) and the Payment row
   // (`writeBankRefundVoidMarker`); the link-first writers (the inbound link
   // write, #4161's heal) never wait on it, and a busy link defers the note.
+  // #6010's nightly marking of a spare card note goes through it, same order.
   "src/lib/bank-refund-void-follow-up.ts": 1,
   // #2595 reviewed moves lock every selected/destination/old-bed counterpart
   // tuple after the advisory tiers and before their authoritative re-read.

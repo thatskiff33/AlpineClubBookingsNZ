@@ -156,6 +156,7 @@ vi.mock("@/lib/prisma", () => {
     // #3635: a #3639 treasurer-approval task owns a held capture. None unless a
     // case says so (a reset mock answers undefined, read as none).
     manualRefundTask: {
+      findMany: vi.fn(async () => []), // #6010: no "Paid another way" close shares the gap here.
       findUnique: async (...a: unknown[]) =>
         (await mocks.findUniqueManualRefundTask(...a)) ?? null,
     },
@@ -2135,13 +2136,13 @@ describe("enqueueXeroRefundCreditNoteOperation", () => {
   });
 
   it("MUTATION (INV-ADDPAY-041, final lens F1): a reissue's row key landing on a LIVE note's key names that note", async () => {
-    // A ($50, watermark 5000) voided; B ($30, watermark 8000) live: A's reissue lands on watermark 8000.
+    // A ($50, watermark 5000) voided; B ($30, watermark 8000) live: A's reissue lands on watermark 8000, once an officer asks for one (#6010).
     mocks.findUniquePayment.mockResolvedValue({ id: "payment_1", source: "STRIPE", refundedAmountCents: 8000, xeroRefundCreditNoteId: "cn_B" });
     mocks.sumCoveredRefundCreditNoteCents.mockResolvedValue(3000);
     mocks.findManyLinks.mockImplementation((async ({ where }: any) =>
       where?.role === "REFUND_CREDIT_NOTE"
         ? [
-            { xeroObjectId: "cn_A", metadata: { amountCents: 5000, watermarkCents: 5000, status: "VOIDED" } },
+            { xeroObjectId: "cn_A", metadata: { amountCents: 5000, watermarkCents: 5000, status: "VOIDED", bankRefundVoid: { outcome: "fresh-note", at: "2026-07-01T00:00:00.000Z" } } },
             { xeroObjectId: "cn_B", metadata: { amountCents: 3000, watermarkCents: 8000 } },
           ]
         : []) as never);

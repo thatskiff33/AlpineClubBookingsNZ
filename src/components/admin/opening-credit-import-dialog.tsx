@@ -73,11 +73,11 @@ export function OpeningCreditImportDialog({
     resetImport()
     const file = input.files?.[0]
     if (!file) return
-    // Empty the picker with the import: a browser fires no change event for the
-    // file it already holds, so the officer could not choose this one again.
+    // Empty the picker whatever the preview says: Safari fires no change event for
+    // a file the picker still holds, so a corrected copy could not be chosen again.
+    input.value = ""
     const refuse = (message: string) => {
       resetImport()
-      input.value = ""
       setDialogError(message)
     }
     setBusy(true)

@@ -1,17 +1,15 @@
 import type { Prisma } from "@prisma/client";
 import { cardRefundPaidAnotherWayClosesWhere, paidAnotherWayUnpaidCents } from "../../manual-refund-task-settlement-rules";
-import { parseRefundAllocationPlan } from "../../open-card-refund-owed";
-import { refundSliceStripeIdempotencyKey } from "../../payment-recovery-keys";
-import { cardRefundOperationStripeKeyPrefix } from "../../card-refund-stripe-key-prefix";
 import { isRecordedRefundStatus } from "../../payment-transaction-status";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyEventKeys } from "./keys";
 import { MemberMoneyPlanError } from "./plan";
 import { releaseMemberMoneyRefundReservation } from "./post";
-import { postCardRefundCash } from "./refund-cash";
-import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
+import { dashboardAnswers, dashboardPayAgrees, postCardRefundCash } from "./refund-cash";
+import { cardReceiptLine, closeWithdrawnRefundFamily, familyRefundPayable, planRefundFamilyClose, refundAnswerChain, refundFamily, reservationGenerationsWhere, stripeKeyOfReservation,
   type RefundFamilyClose } from "./refund-family";
+import { recoveryRowSlices } from "./refund-reservations";
 import { refundFamilyKey, type ApplicationState } from "./application-state";
 import { lockedRefundBooking } from "./refund-obligations";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -29,7 +27,13 @@ import { eventPosted } from "./booking-journal-read";
  *   on record: `--reconcile` answers it (or releases it, REFUSED, when that refund failed) through the cash writer.
  * - `CARD_REFUND_WITHOUT_EVENT`: a card refund row with no R12; the next cash-writer run on the payment posts it.
  * - `RESERVATION_SKIPPED_NO_RECEIPT` / `UNAPPLIED_CARD_REFUND`: a live R12 answered to no debt, without or with
- *   an R06 receipt for its capture. A dashboard refund, a capture with no receipt, or a debtor a merge moved.
+ *   an R06 receipt for its capture. A dashboard refund no debt is recorded for (never answered, answered as paying
+ *   none, or its answer undone, #5535), a capture with no receipt, a debt not in the journal, a cap the
+ *   answer would break, or a debtor a merge moved.
+ * - `DASHBOARD_ANSWER_DISAGREES` (#5535, `INV-PAY-176`): the journal says a dashboard refund pays a debt and its record does
+ *   not: the answer undone, or answered as paying none, by a release that left the journal alone, or now naming another
+ *   slice; or an answer still standing on a refund whose cash is reversed. The next cash-writer run on the payment, or
+ *   `--reconcile`, puts it right, except a refund whose R12 itself paid the debt (its cash is never moved by an answer).
  * - `PAID_ANOTHER_WAY_WITHOUT_EVENT`: a "Paid another way" close of one of the payment's card refund rows with no
  *   R14 (#4516 review M3): one made before M4c (M9 back-posts history), or while the journal was inactive.
  * - `KEPT_REST_WITHOUT_CLOSE_OUT`: a part close whose record says the club kept the rest, whose R14 posted
@@ -62,7 +66,7 @@ export const HAND_BACK_CENSUS_CLASSES = [
 ] as const;
 export type HandBackCensusClass = (typeof HAND_BACK_CENSUS_CLASSES)[number];
 export type RefundCensusClass = "STRANDED_RESERVATION" | "ANSWERABLE_RESERVATION" | "CARD_REFUND_WITHOUT_EVENT"
-  | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
+  | "RESERVATION_SKIPPED_NO_RECEIPT" | "UNAPPLIED_CARD_REFUND" | "DASHBOARD_ANSWER_DISAGREES" | "PAID_ANOTHER_WAY_WITHOUT_EVENT" | "KEPT_REST_WITHOUT_CLOSE_OUT"
   | "REFUND_PAYABLE_UNBALANCED" | HandBackCensusClass;
 /** One member of a refund family and its net refund-payable (credits less debits). Ids only, never a name. */
 interface RefundFamilyNet { obligationKey: string; memberId: string | null; cents: number }
@@ -78,9 +82,8 @@ async function madeRefundKeys(tx: Db, paymentId: string): Promise<Map<string, st
     select: { id: true, type: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true, allocationPlan: true } });
   const keys = new Map<string, string>();
   for (const row of rows) {
-    const prefix = cardRefundOperationStripeKeyPrefix(row);
-    for (const slice of parseRefundAllocationPlan(row.allocationPlan) ?? []) {
-      if (slice.madeRefundId) keys.set(refundSliceStripeIdempotencyKey(prefix, slice), slice.madeRefundId);
+    for (const { slice, attemptKey } of recoveryRowSlices(row).slices) {
+      if (slice.madeRefundId) keys.set(attemptKey, slice.madeRefundId);
     }
   }
   return keys;
@@ -99,6 +102,7 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
     const refund = refunds.find((r) => r.stripeRefundId === made.get(stripeKeyOfReservation(reservation.attemptKey)));
     add(refund ? "ANSWERABLE_RESERVATION" : "STRANDED_RESERVATION", reservation.attemptKey, reservation.amountCents);
   }
+  const dashboard = await dashboardAnswers(tx, paymentId);
   for (const refund of refunds) {
     const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refund(refund.stripeRefundId) },
       select: { journal: { select: { reversedBy: { select: { id: true } }, applications: { select: { id: true } } } } } });
@@ -106,9 +110,18 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
       if (isRecordedRefundStatus(refund.status)) add("CARD_REFUND_WITHOUT_EVENT", refund.stripeRefundId, refund.amountCents);
       continue;
     }
-    if (event.journal.reversedBy || event.journal.applications.length > 0) continue;
-    const answered = await tx.memberMoneyEvent.findUnique({ where: { eventKey: memberMoneyEventKeys.refundAnswer(refund.stripeRefundId) }, select: { id: true } });
-    if (answered) continue;
+    const { live } = await refundAnswerChain(tx, refund.stripeRefundId);
+    if (event.journal.reversedBy) {
+      if (live) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
+      continue;
+    }
+    const answer = live ? await tx.memberMoneyEvent.findUnique({ where: { eventKey: live }, select: { journal: { select: { applications: { select: { id: true } } } } } }) : null;
+    const pay = answer?.journal ?? (event.journal.applications.length > 0 ? event.journal : null);
+    if (pay) {
+      const recorded = dashboard.get(refund.stripeRefundId);
+      if (recorded && !(await dashboardPayAgrees(tx, paymentId, refund.stripeRefundId, recorded.live, pay))) add("DASHBOARD_ANSWER_DISAGREES", refund.stripeRefundId, refund.amountCents);
+      continue;
+    }
     const receipt = refund.stripePaymentIntentId ? await cardReceiptLine(tx, refund.stripePaymentIntentId) : null;
     add(receipt ? "UNAPPLIED_CARD_REFUND" : "RESERVATION_SKIPPED_NO_RECEIPT", refund.stripeRefundId, refund.amountCents);
   }
@@ -145,7 +158,8 @@ export async function readBookingRefundCensus(tx: Db, paymentId: string): Promis
 /**
  * Reconcile on redeploy (plan section 8): every reservation of the payment a recovery row's plan marks made by
  * an exact refund is answered or released through the one cash writer, as if the sender had recorded it. Nothing
- * is matched by amount or time; a reservation no mark names stays open for the OPERATOR release.
+ * is matched by amount or time; a reservation no mark names stays open for the OPERATOR release. That one writer also
+ * posts any R12 missed, and applies or reverses a dashboard refund's answer to match its record (#5535).
  */
 export async function reconcileMadeRefundReservations(tx: Db, context: BookingJournalContext, paymentId: string): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;

@@ -52,9 +52,10 @@ function toResolved(
  * holds that note, so it covers nothing - as a cancelled link counts nothing
  * in `sumCoveredRefundCreditNoteCents` - and its amount is never read, so an
  * unreadable one refuses nothing. Its id is still reported, but never its key:
- * the voided refund is raised again (owner decision, 21 Oct 2026), and the
- * re-raise's key can equal it when the note's executed watermark differs from
- * its queued one, so a key fence would refuse the re-raise every night.
+ * the voided refund may still get a fresh note, once an officer asks for one
+ * (#6010, `INV-ADDPAY-069`), and that note's key can equal it when the voided
+ * note's executed watermark differs from its queued one, so a key fence would
+ * refuse the fresh note for good.
  *
  * #4265 (owner decision 26 Oct 2026, `INV-INT-025`): nor does a row that is
  * no coverage of its own (`countsTowardRefundNoteCoverage`): a refund

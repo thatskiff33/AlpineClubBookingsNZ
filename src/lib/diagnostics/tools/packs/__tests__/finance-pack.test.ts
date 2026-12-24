@@ -609,8 +609,8 @@ describe("AID-6C finance pack: the grant allowlist matches the SQL (#2377)", () 
   ] as const;
 
   /**
-   * The FOUR columns that were in the never-grant census above until AID-6B
-   * (#2376), each with the relation it is granted on and the decision that
+   * The columns that were in the never-grant census above until a later decision
+   * granted them — four by AID-6B (#2376), `actorMemberId` by ALP-946 — each with the relation it is granted on and the decision that
    * authorises it. Nothing else moved, and nothing may move without appearing
    * here.
    *
@@ -619,13 +619,17 @@ describe("AID-6C finance pack: the grant allowlist matches the SQL (#2377)", () 
    * never NAME this" and "the role must never GRANT this" were the same sentence.
    * They stopped being the same sentence when a second pack, under a different
    * permission and its own privacy review, was authorised to read a member's
-   * identity for a record an operator has already selected. Deleting the four from
+   * identity for a record an operator has already selected. Deleting them from
    * `FORBIDDEN_COLUMNS` outright would ALSO have stopped asserting that no finance
    * statement names them, which is a property AID-6C promised and still holds — so
    * the list stays whole for the statement sweep and only the GRANT sweep carries
    * the exception.
    */
-  const AID6B_AUTHORISED_IDENTITY_GRANTS: Record<string, [string, string]> = {
+  const AUTHORISED_IDENTITY_GRANTS: Record<string, [string, string]> = {
+    actorMemberId: [
+      "AuditLog",
+      "owner decision, 18 Dec 2026 (ALP-946): the join behind the five event-actor lookups in packs/audit-actor.ts, which return the member's name behind the personal-details tick and never the id.",
+    ],
     memberId: [
       "Booking",
       'the booking owner id. Projected by diagnostics.booking_search as an OPAQUE owner_member_ref under bookings:view, and bound as the predicate of its owner_member_id arm. Turning that id into a person needs membership:view and a different entry, which is the boundary #2376 draws.',
@@ -645,7 +649,7 @@ describe("AID-6C finance pack: the grant allowlist matches the SQL (#2377)", () 
   };
 
   const NEVER_GRANTED_COLUMNS = FORBIDDEN_COLUMNS.filter(
-    (column) => !(column in AID6B_AUTHORISED_IDENTITY_GRANTS),
+    (column) => !(column in AUTHORISED_IDENTITY_GRANTS),
   );
 
   it.each(NEVER_GRANTED_COLUMNS)("never grants %s", (column) => {
@@ -659,9 +663,9 @@ describe("AID-6C finance pack: the grant allowlist matches the SQL (#2377)", () 
 
   it("grants an identity column ONLY where a reviewed decision authorises it", () => {
     // BOTH directions, because an exception list is only worth having if it is
-    // closed at both ends. Forwards: nothing outside the four may be granted, so a
-    // fifth identity column cannot slip in under the shrunken sweep above.
-    // Backwards: every one of the four must ACTUALLY be granted on the relation
+    // closed at both ends. Forwards: nothing outside the list may be granted, so
+    // another identity column cannot slip in under the shrunken sweep above.
+    // Backwards: every one listed must ACTUALLY be granted on the relation
     // named, so a grant that is later narrowed leaves a stale exception behind
     // that fails here instead of quietly widening what the sweep above skips.
     const grantedForbidden = new Map<string, string[]>();
@@ -676,10 +680,10 @@ describe("AID-6C finance pack: the grant allowlist matches the SQL (#2377)", () 
     }
 
     expect([...grantedForbidden.keys()].sort()).toEqual(
-      Object.keys(AID6B_AUTHORISED_IDENTITY_GRANTS).sort(),
+      Object.keys(AUTHORISED_IDENTITY_GRANTS).sort(),
     );
     for (const [column, [relation]] of Object.entries(
-      AID6B_AUTHORISED_IDENTITY_GRANTS,
+      AUTHORISED_IDENTITY_GRANTS,
     )) {
       expect(
         grantedForbidden.get(column),

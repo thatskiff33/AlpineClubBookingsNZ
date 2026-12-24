@@ -1028,10 +1028,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   decision, 24 Dec 2026,
   [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
   it still counts as asked, as does a FAILED original whose retry's note was
-  voided. The nightly credit check raises it on a card payment whose booking
-  has a Xero invoice while the app's receipt for the charge stands
-  (`INV-ADDPAY-041`); otherwise an officer does, as Stuck States says for a
-  bank transfer.
+  voided. Nor does any other door: on a card payment it waits for an officer
+  (`INV-ADDPAY-069`), and on a bank transfer Stuck States asks one
+  (`INV-ADDPAY-042`).
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
   `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.
@@ -5092,33 +5091,36 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-One live answer per Stripe dashboard refund. Never by time and amount.
+One live answer per Stripe dashboard refund.
 
 - One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
-  null), enforced by a partial unique index.
+  null), by partial unique index.
 - Automatic only when exactly one candidate matches and no other unanswered
   outside-app refund of that amount has it. A candidate is an unmarked slice
   of the refund's amount on this charge, its debt raised at or before the
-  refund's whole second. Off-charge plans (an organiser's card included) and
-  empty plans are not guessed. Anything else is one open question, never ordered by id,
-  time or amount. A refund older than every open debt is ignored.
+  refund's whole second. Off-charge (an organiser's card included) and empty
+  plans are not guessed. Anything else is one open question, never settled
+  by id, time or amount. Older than every open debt: ignored.
 - A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
   question. The runner also holds on a live answer whose mark is not on the
   plan it would send.
 - An officer may name the debt or "pays none" on a question. Neither re-queues
-  the row. No answer closes a row: Nothing left owed does (INV-PAY-149). Undo
+  or closes the row: Nothing left owed closes it (INV-PAY-149). Undo
   is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
   question, and restores a re-queued row's hold.
 - A later failure undoes the answer. An open debt keeps its mark for the
   failed-later re-plan; a closed one is owed on a row of its own, made by
   that debt whatever the refund's metadata (INV-PAY-142). A canceled
   refund's mark is cleared, on status alone, unless another row owes it.
-- The automatic writer takes only the Payment row. An officer's answer and
-  undo take `lock(1)`, then the Payment row. No new advisory key. A lost plan
-  claim writes nothing.
+- The member-money journal follows the live answer in its transaction:
+  `refund-answer:<id>` pays the debt through the slice's own reservation; Undo
+  reverses both once. The cash stands. The census lists disagreement.
+- An answered slice is refused a send (INV-MONEY-048).
+- The automatic writer takes the Payment row; an officer's answer and undo
+  take `lock(1)` first. A lost plan claim writes nothing.
 - The re-send hold (INV-PAY-145) clears for an adopted refund.
-- Pinned by `card-refund-dashboard-answer.test.ts` and
-  `card-refund-dashboard-answer.realdb.test.ts`.
+- Pinned by `card-refund-dashboard-answer.test.ts` and its `.realdb` and
+  `-journal.realdb` suites.
 
 ## INV-PAY-177
 
