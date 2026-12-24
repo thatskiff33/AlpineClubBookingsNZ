@@ -140,18 +140,20 @@ export async function preflightCardRefundResend({
       }
     }
     const counted = onCharge.filter((each) => isRecordedRefundStatus(each.status ?? "unknown") && !recorded.readAsRefused.includes(each.id));
-    let matched: ReadonlySet<string> = new Set();
+    // Found under a present key: this row's own, whether or not the mark is written.
+    const matched = new Set<string>();
     let held: readonly string[] = [];
     let markError: Error | undefined;
     // A row without a stored plan has no slice evidence to mark, and its slice
     // never moved to a new key.
     if (hasStoredPlan) {
       try {
-        const evidence = await markSlicesMadeUnderTheirKeys({ operation, plan: updatedPlan, storedPlan, stripeKeyPrefix, charge, onCharge, counted });
-        matched = evidence.matched;
+        const evidence = await markSlicesMadeUnderTheirKeys({ operation, plan: updatedPlan, storedPlan, stripeKeyPrefix, charge, onCharge, counted, matched });
         held = evidence.hold;
-        updatedPlan = evidence.plan;
-        if (matched.size > 0) storedPlan = evidence.plan;
+        if (evidence.written) {
+          updatedPlan = evidence.plan;
+          storedPlan = evidence.plan;
+        }
       } catch (error) {
         // The ledger committed already: its accounting correction and any
         // outside-app hold still run, but this attempt must send nothing.
@@ -219,8 +221,10 @@ export async function preflightCardRefundResend({
  *
  * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW (`lockPaymentForRefundedTotal`),
  * after the provider read, and no provider call inside. Every writer that closes
- * a row on a refund, records one or sees one fail holds that row too, so
- * whichever of it and this commits second reads the first. The mark keeps the
+ * a row on money already sent (an officer's close, the repair), records a refund
+ * or sees one fail holds that row too, so whichever of it and this commits second
+ * reads the first. A door's or the runner's close of a row Stripe answered for
+ * marks that row's own refunds, which carry its own key. The mark keeps the
  * plan guard of `card-refund-resend-answer`, on the stored plan as read (a later
  * charge's, on the plan written for the one before), and this runner's claim;
  * a lost one sends nothing.
@@ -233,6 +237,7 @@ async function markSlicesMadeUnderTheirKeys({
   charge,
   onCharge,
   counted,
+  matched,
 }: {
   operation: PreflightInput["operation"];
   plan: RefundAllocationSlice[];
@@ -241,12 +246,13 @@ async function markSlicesMadeUnderTheirKeys({
   charge: Charge;
   onCharge: readonly Stripe.Refund[];
   counted: readonly Stripe.Refund[];
-}): Promise<{ plan: RefundAllocationSlice[]; matched: ReadonlySet<string>; hold: string[] }> {
-  const matched = new Set<string>();
+  /** Filled with every refund found under a slice's present key. */
+  matched: Set<string>;
+}): Promise<{ plan: RefundAllocationSlice[]; written: boolean; hold: string[] }> {
   const onPlan = new Set(madeRefundIdsOfPlan(plan));
   const madeByApp = (refund: Stripe.Refund) => Boolean(refund.metadata?.[REFUND_SLICE_KEY_METADATA]) || cardRefundDoorOf(refund.metadata) !== "outside-app";
   // Every refund the app made here is on this plan already: no read and no lock.
-  if (!counted.some((refund) => !onPlan.has(refund.id) && madeByApp(refund))) return { plan, matched, hold: [] };
+  if (!counted.some((refund) => !onPlan.has(refund.id) && madeByApp(refund))) return { plan, written: false, hold: [] };
   return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const payment = await tx.payment.findUnique({
@@ -269,6 +275,7 @@ async function markSlicesMadeUnderTheirKeys({
       const key = refundSliceStripeIdempotencyKey(stripeKeyPrefix, slice);
       const refund = counted.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
       if (!refund) continue;
+      matched.add(refund.id);
       // It counted when this runner recorded it and has failed since: the next attempt reads it as refused.
       if (refused.has(refund.id)) throw new Error("A refund this row made failed while its evidence was being read (INV-PAY-147)");
       const next = marked.map((each, at) => (at === index ? { ...each, madeRefundId: refund.id } : each));
@@ -277,7 +284,6 @@ async function markSlicesMadeUnderTheirKeys({
         continue;
       }
       marked = next;
-      matched.add(refund.id);
     }
     const earlier = earlierKeyRefundsToHold({
       operationId: operation.id,
@@ -287,7 +293,7 @@ async function markSlicesMadeUnderTheirKeys({
       listed: onCharge,
       counted: counted.filter((refund) => !refused.has(refund.id)),
     });
-    if (matched.size > 0) {
+    if (marked !== plan) {
       const written = await tx.paymentRecoveryOperation.updateMany({
         where: {
           id: operation.id,
@@ -299,7 +305,7 @@ async function markSlicesMadeUnderTheirKeys({
       });
       if (written.count !== 1) throw new Error("Refund preflight plan or claim changed (INV-PAY-147)");
     }
-    return { plan: marked, matched, hold: [...new Set([...hold, ...earlier])] };
+    return { plan: marked, written: marked !== plan, hold: [...new Set([...hold, ...earlier])] };
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
