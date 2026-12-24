@@ -1,7 +1,12 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
-import { redactTokenPaths } from "@/lib/token-bearing-url";
+import {
+  CREDENTIAL_NAME_ALTERNATIVES,
+  isTokenQueryKey,
+  redactTokenPaths,
+  redactTokenQueries,
+} from "@/lib/token-bearing-url";
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
@@ -244,10 +249,15 @@ const SENSITIVE_STRING_VALUE_PATTERNS = [
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
-const TOKEN_QUERY_VALUE_PATTERN =
-  /([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|payment[_-]?intent[_-]?client[_-]?secret|setup[_-]?intent[_-]?client[_-]?secret|oauth[_-]?state|token|state|code)=)[^&#\s]+/gi;
-const TOKEN_KEY_VALUE_PATTERN =
-  /\b(access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|api[_-]?key|password|stripe[_-]?token|token)\s*([:=])\s*("[^"]*"|'[^']*'|[^,\s;&]+)/gi;
+/**
+ * `name=value` or `name: value` in a sentence. It also catches one of these names
+ * opening a query string recorded without its `?`, as Sentry's `url.query` is. An
+ * OAuth `code` or `state` there is missed: in a sentence they are ordinary words.
+ */
+const TOKEN_KEY_VALUE_PATTERN = new RegExp(
+  `\\b(${CREDENTIAL_NAME_ALTERNATIVES}|api[_-]?key|password|stripe[_-]?token)\\s*([:=])\\s*("[^"]*"|'[^']*'|[^,\\s;&]+)`,
+  "gi"
+);
 /**
  * Any `key=value` pair in a query string, so the KEY can be tested against the
  * same denylist the object walk uses instead of against a hand-maintained list
@@ -267,25 +277,6 @@ const QUERY_PARAM_PATTERN = /([?&])([^?&=#\s]+)=([^&#\s]*)/g;
  */
 const JSON_TEXT_KEY_VALUE_PATTERN =
   /("?)([A-Za-z0-9_\-.]{1,120})\1\s*:\s*"((?:[^"\\]|\\.)*)"/g;
-const SENSITIVE_QUERY_KEYS = new Set([
-  "access_token",
-  "access-token",
-  "refresh_token",
-  "refresh-token",
-  "id_token",
-  "id-token",
-  "client_secret",
-  "client-secret",
-  "payment_intent_client_secret",
-  "payment-intent-client-secret",
-  "setup_intent_client_secret",
-  "setup-intent-client-secret",
-  "oauth_state",
-  "oauth-state",
-  "token",
-  "state",
-  "code",
-]);
 
 function normalizeJsonKey(key: string) {
   return key.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -361,7 +352,7 @@ function normalizedKeySet(keys: readonly string[]): ReadonlySet<string> {
  * survived verbatim into Sentry from the admin audit-log page.
  */
 function isSensitiveQueryKey(key: string) {
-  return isSensitiveJsonKey(key) || SENSITIVE_QUERY_KEYS.has(key.toLowerCase());
+  return isSensitiveJsonKey(key) || isTokenQueryKey(key);
 }
 
 function isSensitiveStringValue(value: string) {
@@ -499,9 +490,9 @@ function redactJsonStringCandidate(
  * one run of digits would blank a page's entire stylesheet.
  */
 export function redactAddressSecrets(value: string): string {
-  return redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET).replace(
-    TOKEN_QUERY_VALUE_PATTERN,
-    `$1${REDACTED_SECRET}`
+  return redactTokenQueries(
+    redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET),
+    REDACTED_SECRET
   );
 }
 

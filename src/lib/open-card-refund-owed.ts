@@ -431,8 +431,8 @@ export function operationWindowTakes(
  * success (`settlePrePersistedCardRefundRow`, `SETTLED_PRE_PERSISTED_DOORS`;
  * ALP-921, ALP-1006, ALP-1012), as an equal appeal's row can be raised while
  * their refund is in flight. Other rows' slices are marked beside a refusal, on
- * a failure's re-send, by a runner attempt that throws partway, or by the
- * resend preflight finding a refund made under the slice's key (#4102, #4312).
+ * a failure's re-send, by a runner attempt that throws partway, by the resend
+ * preflight for a refund made under its key (#4102, #4312), or by "Nothing left owed" (#5535).
  *
  * A MARKED SLICE (`madeRefundId`, #4083, #4102) is filled first, by the
  * recorded refund with exactly that Stripe id, whenever Stripe made it - a

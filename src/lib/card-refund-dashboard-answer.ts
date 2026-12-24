@@ -7,8 +7,10 @@
  * raised at or before the refund's whole second (a debt an Undo raised again
  * counts from when it was first raised, `sliceRaisedByRefund`), and not also
  * the only match for another unanswered refund of that amount. A debt whose
- * slices are on other charges is never a candidate. Anything else is a
- * question an officer answers once. Time and id never choose among several.
+ * slices are on other charges is never a candidate, and a refund already marked
+ * on any row paid that row's debt, so it is neither matched nor asked about again
+ * (#5535); an Undo takes its mark off first. Anything else is a question an
+ * officer answers once. Time and id never choose among several.
  *
  * An answer already recorded is kept. This function never says a refund paid
  * nothing: only an officer does that.
@@ -138,9 +140,14 @@ export function decideDashboardRefunds(input: {
   refunds: readonly DashboardRefundView[];
   debts: readonly DashboardDebtView[];
   existing: readonly LiveDashboardAnswer[];
+  /** The refunds marked on any card refund row of the payment, closed ones too (`refundIdsMarkedOnRows`). */
+  taken: ReadonlySet<string>;
 }): Map<string, DashboardRefundDecision> {
   const existingById = new Map(input.existing.map((row) => [row.stripeRefundId, row]));
-  const considered = input.refunds.filter((refund) => refund.outsideAppCounted && !refund.refused);
+  // A marked refund paid the row it is marked on, so with no live answer or
+  // question of its own it is left alone, and contests no other refund.
+  const spent = (refund: DashboardRefundView) => input.taken.has(refund.id) && !existingById.has(refund.id);
+  const considered = input.refunds.filter((refund) => refund.outsideAppCounted && !refund.refused && !spent(refund));
   const candidates = new Map<string, DashboardRefundCandidate[]>();
   for (const refund of considered) {
     if (candidates.has(refund.id)) continue;
@@ -152,7 +159,7 @@ export function decideDashboardRefunds(input: {
   const decisions = new Map<string, DashboardRefundDecision>();
   for (const refund of input.refunds) {
     if (decisions.has(refund.id)) continue;
-    if (!refund.outsideAppCounted || refund.refused) {
+    if (!refund.outsideAppCounted || refund.refused || spent(refund)) {
       decisions.set(refund.id, { kind: "ignore" });
       continue;
     }

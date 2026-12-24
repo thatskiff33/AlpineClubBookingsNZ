@@ -3,8 +3,17 @@ import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
+import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
+import { APP_REFUND_HOLD_REASON, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
-import { recordStripeRefundsAgainstTransaction, type RefundAllocationSlice } from "@/lib/payment-transactions";
+import {
+  lockPaymentForRefundedTotal,
+  PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS,
+  recordStripeRefundsAgainstTransaction,
+  type RefundAllocationSlice,
+} from "@/lib/payment-transactions";
+import { heldPaymentRecoveryClaimWhere } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -15,19 +24,21 @@ import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
-import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 
 /**
  * A hold: the row goes to the guarded terminal failure, audited and alerted
  * (`failPaymentRecoveryOperation`), and nothing is sent. Every hold is this
- * class, so each takes the same path; its message is what officers read.
+ * class, so each takes the same path. Its message starts with the Stripe refunds
+ * to check (`refundsToCheckSentence`): the officers' email quotes it whole, and
+ * Stuck States reads those refunds back from it (`refundsToCheckIn`).
  */
 export class UnattributedCardRefundBeforeResendError extends Error {
   constructor(
     readonly stripeRefundIds: string[],
     message = "A refund made outside the app may already have paid this debt (INV-PAY-145). The app sent nothing and stopped automatic retries. Check the Stripe refunds and the booking before paying anything else. If one Stripe refund could have paid more than one debt, record which one paid this debt on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If that refund leaves nothing owed, close it with Nothing left owed in Stuck States.",
   ) {
-    super(message);
+    super(`${refundsToCheckSentence(stripeRefundIds)} ${message}`);
   }
 }
 
@@ -42,6 +53,23 @@ export class AnotherRefundSizesSupersededRowError extends UnattributedCardRefund
 }
 
 /**
+ * #5535: the hold for the app's own refund that may already have paid this debt,
+ * or another one: made under an earlier key of the debt (`earlierKeyRefundsToHold`),
+ * or under the present key and already used by another row (`refundSpentOnAnotherRow`).
+ * `outsideAppRefundIds` are refunds made outside the app that hold the row too.
+ */
+export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeResendError {
+  constructor(appRefundIds: readonly string[], outsideAppRefundIds: readonly string[] = []) {
+    const outsideOnly = outsideAppRefundIds.filter((id) => !appRefundIds.includes(id));
+    super(
+      [...appRefundIds, ...outsideOnly],
+      APP_REFUND_HOLD_REASON + " The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If it has already been paid, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there. If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed."
+        + (outsideOnly.length === 0 ? "" : ` Made outside the app, not by it: ${outsideOnly.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`),
+    );
+  }
+}
+
+/**
  * The slice's captured charge, read straight from its ledger row. The row
  * stores no Stripe charge id: an intent has at most one succeeded charge, and
  * only a succeeded charge can be refunded, so the intent names the charge.
@@ -49,7 +77,7 @@ export class AnotherRefundSizesSupersededRowError extends UnattributedCardRefund
 type Charge = Pick<PaymentTransaction, "id" | "stripePaymentIntentId">;
 
 type PreflightInput = {
-  operation: Pick<PaymentRecoveryOperation, "id" | "paymentId" | "bookingId" | "createdAt" | "allocationPlan" | "processingStartedAt">;
+  operation: Pick<PaymentRecoveryOperation, "id" | "paymentId" | "bookingId" | "createdAt" | "allocationPlan" | "attempts" | "processingStartedAt">;
   plan: readonly RefundAllocationSlice[];
   transactions: readonly Charge[];
   stripeKeyPrefix: string;
@@ -75,6 +103,7 @@ export async function preflightCardRefundResend({
   let updatedPlan = [...plan];
   // What the row holds now: the stored plan as read, then each plan written here.
   let storedPlan: Parameters<typeof onPlanWhere>[0] = operation.allocationPlan;
+  const hasStoredPlan = parseRefundAllocationPlan(operation.allocationPlan) !== null;
   const unmadeIds = new Set(plan.filter((slice) => !slice.madeRefundId).map((slice) => slice.paymentTransactionId));
   const charges = transactions.filter((row) => unmadeIds.has(row.id));
   if (charges.length !== unmadeIds.size) throw new Error("Refund preflight could not find every planned charge (INV-PAY-145)");
@@ -117,46 +146,26 @@ export async function preflightCardRefundResend({
         storedPlan = answeredPlan;
       }
     }
+    const counted = onCharge.filter((each) => isRecordedRefundStatus(each.status ?? "unknown") && !recorded.readAsRefused.includes(each.id));
+    // Found under a present key: this row's own, whether or not the mark is written.
     const matched = new Set<string>();
-    const marked = updatedPlan.map((slice) => {
-      if (slice.madeRefundId) return slice;
-      const key = refundSliceStripeIdempotencyKey(stripeKeyPrefix, slice);
-      const refund = onCharge.find((each) =>
-        isRecordedRefundStatus(each.status ?? "unknown") &&
-        !recorded.readAsRefused.includes(each.id) &&
-        each.metadata?.[REFUND_SLICE_KEY_METADATA] === key,
-      );
-      if (!refund) return slice;
-      matched.add(refund.id);
-      return { ...slice, madeRefundId: refund.id };
-    });
+    let held: readonly string[] = [];
     let markError: Error | undefined;
-    try {
-      if (matched.size > 0 && parseRefundAllocationPlan(operation.allocationPlan)) {
-        // Same plan guard as card-refund-resend-answer, on the stored plan as
-        // read (a later charge's, on the plan written for the one before), and
-        // this runner's claim. Provider reads and the Payment-row-locked ledger
-        // write finished; one compare-and-set, and a lost one sends nothing.
-        const written = await prisma.paymentRecoveryOperation.updateMany({
-          where: {
-            id: operation.id,
-            status: "PROCESSING",
-            processingStartedAt: operation.processingStartedAt,
-            ...onPlanWhere(storedPlan),
-          },
-          data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
-        });
-        if (written.count !== 1) throw new Error("Refund preflight plan or claim changed (INV-PAY-147)");
-        updatedPlan = marked;
-        storedPlan = marked;
-      } else {
-        // A legacy row without a stored plan has no slice evidence to adopt.
-        matched.clear();
+    // A row without a stored plan has no slice evidence to mark, and its slice
+    // never moved to a new key.
+    if (hasStoredPlan) {
+      try {
+        const evidence = await markSlicesMadeUnderTheirKeys({ operation, plan: updatedPlan, storedPlan, stripeKeyPrefix, charge, onCharge, counted, matched });
+        held = evidence.hold;
+        if (evidence.written) {
+          updatedPlan = evidence.plan;
+          storedPlan = evidence.plan;
+        }
+      } catch (error) {
+        // The ledger committed already: its accounting correction and any
+        // outside-app hold still run, but this attempt must send nothing.
+        markError = error instanceof Error ? error : new Error(String(error));
       }
-    } catch (error) {
-      // The ledger committed already: its accounting correction and any
-      // outside-app hold still run, but this attempt must send nothing.
-      markError = error instanceof Error ? error : new Error(String(error));
     }
     await queueRecordedCardRefundNotes({
       payment: recorded.payment,
@@ -205,10 +214,122 @@ export async function preflightCardRefundResend({
     }
     // Conclusive evidence must hold the row even if another charge's read
     // would fail. No further provider reads are needed to refuse every slice.
+    // The app's own refund may be one the money already went on, so its message wins, and says which of them the app did not make.
+    if (held.length > 0) throw new AppRefundBeforeResendError(held, unexpected);
     if (unexpected.length > 0) throw new UnattributedCardRefundBeforeResendError(unexpected);
     if (markError) throw markError;
   }
+  await requireClaimStillHeld(operation);
   return { plan: updatedPlan, listedByTransaction };
+}
+
+const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
+
+/**
+ * #5535: the row is still this run's when its plan is handed over to send, mark or
+ * no mark. A run can stall in the reads above past the stale reaper, and an
+ * officer can then close the row as Paid another way: a run that woke and sent
+ * would pay the member twice. A plain read of the claim (`heldPaymentRecoveryClaimWhere`),
+ * outside every transaction and lock, so a claim lost between it and a request
+ * to Stripe is not seen. It is read once for the whole plan: only the first
+ * slice's send follows it closely.
+ */
+async function requireClaimStillHeld(operation: PreflightInput["operation"]): Promise<void> {
+  const held = await prisma.paymentRecoveryOperation.findUnique({ where: heldPaymentRecoveryClaimWhere(operation), select: { id: true } });
+  if (!held) throw new Error(CLAIM_CHANGED);
+}
+
+/**
+ * What the app's own refunds on one charge say of this row's unmade slices
+ * (INV-PAY-147): each made under its slice's present key marks it, and each the
+ * app cannot give to this debt safely holds the row (#5535).
+ *
+ * ONE SHORT TRANSACTION UNDER THE PAYMENT ROW (`lockPaymentForRefundedTotal`),
+ * after the provider read, and no provider call inside. Every writer that closes
+ * a row on money already sent (an officer's close, the repair), records a refund
+ * or sees one fail holds that row too, so whichever of it and this commits second
+ * reads the first. A door's or the runner's close of a row Stripe answered for
+ * marks that row's own refunds, which carry its own key. The mark keeps the
+ * plan guard of `card-refund-resend-answer`, on the stored plan as read (a later
+ * charge's, on the plan written for the one before), and this runner's claim;
+ * a lost one sends nothing.
+ */
+async function markSlicesMadeUnderTheirKeys({
+  operation,
+  plan,
+  storedPlan,
+  stripeKeyPrefix,
+  charge,
+  onCharge,
+  counted,
+  matched,
+}: {
+  operation: PreflightInput["operation"];
+  plan: RefundAllocationSlice[];
+  storedPlan: Parameters<typeof onPlanWhere>[0];
+  stripeKeyPrefix: string;
+  charge: Charge;
+  onCharge: readonly Stripe.Refund[];
+  counted: readonly Stripe.Refund[];
+  /** Filled with every refund found under a slice's present key. */
+  matched: Set<string>;
+}): Promise<{ plan: RefundAllocationSlice[]; written: boolean; hold: string[] }> {
+  const onPlan = new Set(madeRefundIdsOfPlan(plan));
+  // Every refund the app made here is on this plan already: no read and no lock.
+  if (!counted.some((refund) => !onPlan.has(refund.id) && !madeOutsideApp(refund))) return { plan, written: false, hold: [] };
+  return prisma.$transaction(async (tx) => {
+    await lockPaymentForRefundedTotal(tx, operation.paymentId);
+    const payment = await tx.payment.findUnique({
+      where: { id: operation.paymentId },
+      select: {
+        ...netCollectedCardRefundSelect,
+        recoveryOperations: {
+          ...netCollectedCardRefundSelect.recoveryOperations,
+          select: { ...netCollectedCardRefundSelect.recoveryOperations.select, stripeKeyPrefix: true, bookingId: true },
+        },
+      },
+    });
+    if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-147)");
+    // Stripe's list can be stale: a refund the ledger knows was refused paid nothing.
+    const refused = new Set(payment.refunds.filter((refund) => !isRecordedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId));
+    const hold: string[] = [];
+    let marked = plan;
+    for (const [index, slice] of plan.entries()) {
+      if (slice.madeRefundId) continue;
+      const key = refundSliceStripeIdempotencyKey(stripeKeyPrefix, slice);
+      const refund = counted.find((each) => each.metadata?.[REFUND_SLICE_KEY_METADATA] === key);
+      if (!refund) continue;
+      matched.add(refund.id);
+      // It counted when this runner recorded it and has failed since: the next attempt reads it as refused.
+      if (refused.has(refund.id)) throw new Error("A refund this row made failed while its evidence was being read (INV-PAY-147)");
+      const next = marked.map((each, at) => (at === index ? { ...each, madeRefundId: refund.id } : each));
+      if (refundSpentOnAnotherRow({ payment, operationId: operation.id, plan: marked, markedPlan: next, refundId: refund.id })) {
+        hold.push(refund.id);
+        continue;
+      }
+      marked = next;
+    }
+    const earlier = earlierKeyRefundsToHold({
+      operationId: operation.id,
+      plan: marked,
+      paymentTransactionId: charge.id,
+      rows: payment.recoveryOperations,
+      carriedFrom: await readCardRefundCarriedFrom(tx, payment.recoveryOperations.map((row) => row.idempotencyKey)),
+      listed: onCharge,
+      counted: counted.filter((refund) => !refused.has(refund.id)),
+    });
+    if (marked !== plan) {
+      const written = await tx.paymentRecoveryOperation.updateMany({
+        where: {
+          ...heldPaymentRecoveryClaimWhere(operation),
+          ...onPlanWhere(storedPlan),
+        },
+        data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
+      });
+      if (written.count !== 1) throw new Error(CLAIM_CHANGED);
+    }
+    return { plan: marked, written: marked !== plan, hold: [...new Set([...hold, ...earlier])] };
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
 /**

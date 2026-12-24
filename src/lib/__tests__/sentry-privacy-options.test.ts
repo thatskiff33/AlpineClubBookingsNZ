@@ -315,6 +315,8 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     ["url.path", PATH_LINK],
     ["url.path", `/api${PATH_LINK}`],
     ["url.query", `?token=${TOKEN}`],
+    // The SDK records a query without its `?`.
+    ["url.query", `previewGrant=${TOKEN}`],
     ["http.target", `/verify-email?token=${TOKEN}&x=[1]`],
     ["url.full", `https://club.test${PATH_LINK}#{}`],
   ])("scrubs %s %s", (key, value) => {

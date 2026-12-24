@@ -277,6 +277,19 @@ describe("the Paid another way dialog", () => {
     expect(screen.getAllByText(STRIPE_MAY_HAVE_REFUNDED_WARNING)).toHaveLength(2);
   });
 
+  it("names the Stripe refunds the app held it on, on its row and in its dialog (#5535)", () => {
+    openDialog(row({ refundsToCheck: ["re_own", "re_other"] }));
+    const named = screen.getAllByText(/Check these Stripe refunds before paying the member: re_own, re_other$/);
+    expect(named).toHaveLength(2);
+    expect(within(screen.getByRole("dialog")).getByText(/re_own, re_other/)).toBe(named[1]);
+  });
+
+  it("warns of nothing on a row nothing held and no timeout stopped", () => {
+    openDialog(row({ refundsToCheck: [] }));
+    expect(screen.queryByText(/The app sent nothing/)).toBeNull();
+    expect(screen.queryByText(STRIPE_MAY_HAVE_REFUNDED_WARNING)).toBeNull();
+  });
+
   it("MUTATION: sends 'full' with the whole amount, then thanks with the Xero outcome and refreshes", async () => {
     openDialog();
     fireEvent.click(fullChoice());
@@ -946,6 +959,7 @@ describe("#4492: Paid another way is withheld when it would pay the member twice
 
   it.each([
     "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.",
+    "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site.",
     "Another refund on this charge failed later and has not gone back to the card yet, so this row cannot be closed as paid another way.",
     "The superseded charge was already sent back to the card, which is why this refund died. Closing it as paid another way would pay the member again, so it cannot be closed here.",
   ])("hides the button, shows the reason, and closes an open dialog on refresh: %s", (refusal) => {

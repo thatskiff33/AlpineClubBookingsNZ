@@ -23,6 +23,8 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { heldOnAppRefund, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -192,6 +194,18 @@ export function lastErrorSuggestsStripeMayHaveRefunded(lastError: string | null)
   );
 }
 
+/** What a dead row's last failure (`lastError`) tells the officer reading Stuck States. */
+export interface CardRefundLastFailure {
+  /** It looked like a timeout or a network error, so Stripe may have refunded after all. */
+  stripeMayHaveRefunded: boolean;
+  /** #5535: the Stripe refunds the app held the row on, for the officer to check; empty when nothing held it. */
+  refundsToCheck: string[];
+}
+
+export function cardRefundLastFailure(lastError: string | null): CardRefundLastFailure {
+  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError) };
+}
+
 /**
  * #4368 (owner decision, 25 Oct 2026; review C): the Stripe refunds that paid a
  * dead row whose own unsent slices are all filled - the ones the attribution
@@ -313,7 +327,7 @@ function paidBackToTheCard(row: { status: string; lastError: string | null }): b
 /** #4492: one bank-close refusal for the list and the locked close. No money or provider calls. */
 export function paidAnotherWayRefusal(
   payment: Pick<DeadCardRefundPayment, "recoveryOperations">,
-  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId">,
+  operation: Pick<DeadCardRefundOperation, "id" | "type" | "status" | "idempotencyKey" | "allocationPlan" | "paymentTransactionId" | "paymentIntentId" | "lastError">,
   owed: DeadCardRefundStillOwed,
   charges: ReadonlyArray<DeadCardRefundCharge>,
 ): string | null {
@@ -344,9 +358,11 @@ export function paidAnotherWayRefusal(
       ? "Another refund on this charge failed later and has not gone back to the card yet, so this row cannot be closed as paid another way."
       : null;
   }
-  return failedLater.length > 0
-    ? "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site."
-    : null;
+  if (failedLater.length === 0) return null;
+  // #5535: nothing sends a row held on the app's own refund, so its officer is told what to do instead of waiting.
+  return heldOnAppRefund(operation.lastError)
+    ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site."
+    : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }
 
 /** What a re-arm's send is read from: the row's stored plan, or a superseded intent's own charge (review S1). */
@@ -502,11 +518,7 @@ export function unadoptedOwnStripeRefunds(
   operation: { type: string; idempotencyKey: string; stripeKeyPrefix: string | null; bookingId: string },
   listed: ReadonlyArray<ListedStripeRefund>,
 ): string[] {
-  const marked = new Set(
-    payment.recoveryOperations.flatMap((row) =>
-      (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : [])),
-    ),
-  );
+  const marked = refundIdsMarkedOnRows(payment.recoveryOperations);
   return listed
     .filter(
       (refund) =>

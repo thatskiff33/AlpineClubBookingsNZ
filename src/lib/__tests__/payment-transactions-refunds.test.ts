@@ -900,17 +900,22 @@ describe("multi-transaction refund allocation (#1097)", () => {
   it("a recording fault followed by replay past key expiry refunds only the unmade slice", async () => {
     const ctx = twoTransactionStore();
     const plan = [{ paymentTransactionId: "txn_1", amountCents: 2000 }, { paymentTransactionId: "txn_2", amountCents: 1000 }];
-    const operation = { id: "recovery-test", idempotencyKey: "mod_dates_refund_b1_m1", bookingId: "booking_1", paymentId: "payment_1", paymentIntentId: "pi_1", createdAt: new Date("2026-06-28T00:00:00.000Z"), processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: plan };
+    const operation = { id: "recovery-test", idempotencyKey: "mod_dates_refund_b1_m1", bookingId: "booking_1", paymentId: "payment_1", paymentIntentId: "pi_1", createdAt: new Date("2026-06-28T00:00:00.000Z"), attempts: 1, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: plan };
     const row = { ...operation, status: "PROCESSING" };
     const recoveryStore = {
       findMany: vi.fn(async () => []),
       updateMany: vi.fn(async ({ where, data }) => {
-        expect(where).toEqual({ id: row.id, status: row.status, processingStartedAt: row.processingStartedAt, allocationPlan: { equals: row.allocationPlan } });
+        expect(where).toEqual({ id: row.id, status: row.status, attempts: row.attempts, processingStartedAt: row.processingStartedAt, allocationPlan: { equals: row.allocationPlan } });
         Object.assign(row, data);
         return { count: 1 };
       }),
+      // The last read before a send: the claim is still this run's.
+      findUnique: vi.fn(async () => ({ id: row.id })),
     };
-    Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore });
+    // The slice-key check reads the ledger and marks in one transaction (#5535); its reads are this store's own rows.
+    const tx = { ...ctx.store, paymentRecoveryOperation: recoveryStore, payment: { ...ctx.store.payment,
+      findUnique: vi.fn(async () => ({ ...ctx.payment, transactions: ctx.transactions, refunds: [...ctx.refunds.values()], recoveryOperations: [row] })) } };
+    Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore, $transaction: vi.fn(async (run: (store: typeof tx) => unknown) => run(tx)) });
     const made: Array<ReturnType<typeof stripeRefund> & { metadata: Record<string, string> }> = [];
     const remembered = new Map<string, (typeof made)[number]>();
     mocks.processRefund.mockImplementation(async (args) => {

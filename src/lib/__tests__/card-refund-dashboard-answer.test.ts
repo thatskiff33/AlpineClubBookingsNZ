@@ -39,8 +39,9 @@ function decide(
   refunds: DashboardRefundView[],
   debts: DashboardDebtView[],
   existing: LiveDashboardAnswer[] = [],
+  taken: string[] = [],
 ) {
-  return decideDashboardRefunds({ chargeId: CHARGE, refunds, debts, existing });
+  return decideDashboardRefunds({ chargeId: CHARGE, refunds, debts, existing, taken: new Set(taken) });
 }
 
 describe("one dashboard refund, one debt", () => {
@@ -166,6 +167,26 @@ describe("several debts or refunds are never ordered into a match", () => {
   it("a repeated id keeps the first decision", () => {
     const decisions = decide([refund({ amountCents: 1_000 }), refund()], [debt()]);
     expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+  });
+});
+
+describe("a refund already marked on a row of the payment (#5535)", () => {
+  it("paid that row's debt: it answers no other, asks nothing and holds nobody", () => {
+    const decisions = decide([refund()], [debt()], [], ["re_dash"]);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ignore" });
+    expect(dashboardRefundsHolding([refund()], [debt()], decisions).size).toBe(0);
+  });
+
+  it("does not contest another refund of the same amount", () => {
+    const rows = [refund(), refund({ id: "re_open" })];
+    expect(decide(rows, [debt()], [], ["re_dash"]).get("re_open")).toEqual({ kind: "adopt", operationId: "op-1", sliceIndex: 0 });
+  });
+
+  it("keeps its own answer, and a question already asked stays for an officer", () => {
+    const answered: LiveDashboardAnswer[] = [{ stripeRefundId: "re_dash", answered: true, operationId: "op-1", sliceIndex: 0 }];
+    expect(decide([refund()], [debt()], answered, ["re_dash"]).get("re_dash")).toEqual({ kind: "keep" });
+    const asked: LiveDashboardAnswer[] = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }];
+    expect(decide([refund()], [debt()], asked, ["re_dash"]).get("re_dash")).toEqual({ kind: "ask" });
   });
 });
 

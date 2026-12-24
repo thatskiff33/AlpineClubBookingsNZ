@@ -239,6 +239,7 @@ import {
   listDeadCardRefunds,
   PAID_ANOTHER_WAY_MARKER,
 } from "@/lib/card-refund-paid-another-way";
+import { AnotherRefundSizesSupersededRowError, AppRefundBeforeResendError, UnattributedCardRefundBeforeResendError } from "@/lib/card-refund-resend-preflight";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { SUPERSEDED_CHARGE_GAP_CLOSE_REFUSAL, SUPERSEDED_PAYMENT_GAP_CLOSE_REFUSAL } from "@/lib/card-refund-repair-copy";
 import { getNetCollectedPaymentParts } from "@/lib/payment-net-collected";
@@ -1439,6 +1440,21 @@ describe("the list on the stuck-states page", () => {
     mocks.listOperations.mockResolvedValue([{ ...own, payment: payment(own, { xeroInvoiceId: null }) }]);
     const rows = await listDeadCardRefunds();
     expect(rows).toEqual([expect.objectContaining({ operationId: "op-1", xeroRefundNote: "none" })]);
+  });
+
+  it("names the Stripe refunds a hold stopped the row on, and none for any other failure (#5535)", async () => {
+    const listedWith = async (lastError: string | null) => {
+      const own = deadOperation({ lastError });
+      mocks.listOperations.mockResolvedValue([{ ...own, payment: payment(own) }]);
+      const [listed] = await listDeadCardRefunds();
+      expect(listed!.stripeMayHaveRefunded).toBe(lastError === "socket hang up");
+      return listed!.refundsToCheck;
+    };
+    expect(await listedWith(new AppRefundBeforeResendError(["re_own"]).message)).toEqual(["re_own"]);
+    expect(await listedWith(new UnattributedCardRefundBeforeResendError(["re_a", "re_b"]).message)).toEqual(["re_a", "re_b"]);
+    expect(await listedWith(new AnotherRefundSizesSupersededRowError(["re_c"]).message)).toEqual(["re_c"]);
+    expect(await listedWith("socket hang up")).toEqual([]);
+    expect(await listedWith(null)).toEqual([]);
   });
 
   it("lists a charge-backed refund and both organiser-card refunds, with what each still owes", async () => {

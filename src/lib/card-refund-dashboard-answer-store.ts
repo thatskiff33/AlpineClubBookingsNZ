@@ -25,10 +25,12 @@ import {
   type DashboardAnswerClient,
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
+  CARD_REFUND_OPERATION_WHERE,
   cardRefundSliceFailedRefundIds,
   isOwedCardRefundOperation,
   isOpenCardRefundOperationStatus,
@@ -101,7 +103,6 @@ function liveAnswer(row: StoredAnswer): LiveDashboardAnswer {
   };
 }
 
-
 function refundViews(refunds: readonly ListedDashboardRefund[], readAsRefused: ReadonlySet<string>): DashboardRefundView[] {
   const views: DashboardRefundView[] = [];
   for (const refund of refunds) {
@@ -154,6 +155,21 @@ async function loadOpen(tx: DashboardAnswerClient, paymentId: string): Promise<O
     },
   });
   return rows.filter((row) => isOwedCardRefundOperation(row) && isOpenCardRefundOperationStatus(row.status));
+}
+
+/**
+ * The refunds marked on any card refund row of the payment, closed ones too
+ * (#5535): each paid that row's debt. A dashboard refund's match, automatic or an
+ * officer's, reads this under the Payment row it holds. "Nothing left owed" and
+ * both matches mark such a refund under that row too, so a refund that carries a
+ * mark is never recorded as paying a second debt. Limit: two closes leave no mark,
+ * one on a slice that re-sends a failure (`sliceResendsAFailure`) and one an older
+ * release made, so the refund either used can still be recorded on another debt.
+ */
+export async function refundsMarkedOnPayment(tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">, paymentId: string): Promise<Set<string>> {
+  return refundIdsMarkedOnRows(
+    await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, select: { allocationPlan: true } }),
+  );
 }
 
 async function loadAnswers(tx: DashboardAnswerClient, paymentId: string): Promise<StoredAnswer[]> {
@@ -283,6 +299,7 @@ export async function applyDashboardRefundAnswers(
     refunds: views,
     debts,
     existing: existing.map(liveAnswer),
+    taken: await refundsMarkedOnPayment(tx, input.paymentId),
   });
   const plans = new Map<string, RefundAllocationSlice[]>();
   const adopted = new Map<string, { refundId: string; sliceIndex: number }[]>();

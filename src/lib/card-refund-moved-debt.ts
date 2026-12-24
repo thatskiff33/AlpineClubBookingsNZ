@@ -2,7 +2,7 @@ import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-dashboard-answer-store";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { cardRefundCarriedTo, type CardRefundCarriedFromStore } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
@@ -28,14 +28,18 @@ export type MovedDebt = "still-owed" | "paid-another-way" | "unclear" | null;
 
 type Moved = Pick<PaymentRecoveryOperation, "id" | "idempotencyKey" | "stripeKeyPrefix" | "type" | "bookingId" | "paymentIntentId" | "allocationPlan" | "succeededAt">;
 
+/** A refund this app first recorded after a row closed paid nothing that close counted, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`). */
+export const recordedAfterClose = (row: Pick<PaymentRecoveryOperation, "succeededAt">, recordedAt: Date | null) =>
+  row.succeededAt !== null && recordedAt !== null && recordedAt.getTime() > row.succeededAt.getTime();
+
 /** Every row a slice's debt has moved to since, through each Undo and part close, by id; empty while its own row holds it. */
 function movedTo<Row extends Moved>(carriedTo: ReadonlyMap<string, Row[]>, row: Row, slice: RefundAllocationSlice, recordedAt: Date | null): Map<string, Row> {
   const next = carriedTo.get(row.id) ?? [];
   // Recorded after a part close, the refund paid nothing that close counted: the rest was carried on without it.
-  const recordedAfterClose = row.succeededAt !== null && recordedAt !== null && recordedAt.getTime() > row.succeededAt.getTime();
+  const afterClose = recordedAfterClose(row, recordedAt);
   const queue = next.filter((each) => {
     const by = cardRefundStillOwedSource(each.idempotencyKey)?.kind;
-    if (!slice.owedAgain) return recordedAfterClose && by === "part-close";
+    if (!slice.owedAgain) return afterClose && by === "part-close";
     return by === "undone-answer" && recoveryRowSlices(each).slices.some(({ slice: owing }) => sameDebt(owing, slice));
   });
   const chain = new Map<string, Row>();
@@ -51,9 +55,9 @@ const sameDebt = (a: RefundAllocationSlice, b: { paymentTransactionId: string; a
   a.paymentTransactionId === b.paymentTransactionId && a.amountCents === b.amountCents;
 
 export async function whereMovedDebtIs(
-  store: CardRefundCarriedFromStore,
   {
     rows,
+    carriedTo,
     senderIds,
     refund,
     filled,
@@ -61,6 +65,8 @@ export async function whereMovedDebtIs(
   }: {
     /** The payment's card refund rows. */
     rows: readonly PaymentRecoveryOperation[];
+    /** Where an Undo or a part close took debt off each (`cardRefundCarriedTo`). */
+    carriedTo: ReadonlyMap<string, PaymentRecoveryOperation[]>;
     /** The rows whose runner metadata the refund carries exactly. */
     senderIds: readonly string[];
     /** `sliceKey` is Stripe's evidence of the slice it was sent for; `recordedAt`, when this app first recorded it. */
@@ -79,7 +85,6 @@ export async function whereMovedDebtIs(
   const candidates = keyed.length > 0 ? keyed : fits;
   if (candidates.length === 0) return null;
   const filledRow = filled ? rows.find((row) => row.id === filled.operationId) : undefined;
-  const carriedTo = await cardRefundCarriedTo(store, rows);
   const chains = candidates.map(({ row, slice }) => ({ row, chain: movedTo(carriedTo, row, slice, refund.recordedAt) }));
   const carried = new Set(chains.flatMap(({ chain }) => [...chain.keys()]));
   // It counted on a row the debt moved to. Open, that row owes it again by itself, now the refund has failed; closed on

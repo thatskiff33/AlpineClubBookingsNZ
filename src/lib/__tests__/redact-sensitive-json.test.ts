@@ -363,6 +363,11 @@ describe("redact-sensitive-json", () => {
     );
   });
 
+  it("leaves a state or a code in ordinary prose alone", () => {
+    const text = "booking state=CONFIRMED failed with code: P2002";
+    expect(redactSensitiveText(text)).toBe(text);
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw
@@ -620,6 +625,12 @@ describe("redact-sensitive-json", () => {
         memberEmail: "[REDACTED]",
         memberId: "cmqdxeu50002101n22w2ivcas",
       });
+    });
+
+    it("redacts a display preview's grant, however its name is cased", () => {
+      expect(
+        redactSensitiveQueryParams({ previewGrant: "grant", previewgrant: "grant", previewDate: "2026-07-01" })
+      ).toEqual({ previewGrant: "[REDACTED]", previewgrant: "[REDACTED]", previewDate: "2026-07-01" });
     });
 
     it("keeps the OAuth-only keys, which the JSON denylist does not carry", () => {
