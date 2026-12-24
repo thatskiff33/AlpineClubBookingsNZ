@@ -47,7 +47,7 @@ export interface BankRefundVoidMarker {
  * #6010: the most a voided CARD note nobody has answered may still hold back,
  * kept when another note of its pool was answered (`freezeOtherVoidShares`), so
  * it can never take the money that answer was about, and when its own "none
- * needed" was taken back (`settleNoneNeededAfterFailure`). Nothing is a real value:
+ * needed" was taken back (`takeAnswersBack`). Nothing is a real value:
  * a note that held nothing then holds nothing from then on.
  */
 export const CARD_REFUND_VOID_SHARE_KEY = "cardRefundVoidShareCents";
@@ -63,8 +63,9 @@ export function heldCentsOrNull(cents: number | null | undefined): number | null
 
 /**
  * #6010: the "none needed" answer taken back from a voided CARD note because a
- * refund on its payment failed since (`settleNoneNeededAfterFailure`), kept so
- * the officer asked again is told what was said. The note holds as if nobody
+ * refund on its payment failed since (`settleNoneNeededAfterFailure`), or the
+ * nightly run found it overtaken (`settleOutlivedNoneNeeded`), kept so the
+ * officer asked again is told what was said. The note holds as if nobody
  * had answered it, up to the amount that answer was about.
  */
 export const CARD_REFUND_VOID_ASKED_AGAIN_KEY = "cardRefundVoidAskedAgain";

@@ -71,7 +71,7 @@ export interface CardRefundVoidToAnswer {
   paidByBank: boolean;
   /** An officer said it was handed back in cash (`CardRefundVoidedNote.noteWording`). */
   paidInCash: boolean;
-  /** Why an officer said none was needed, before a refund on the payment failed and that answer was taken back; null when none was. */
+  /** Why an officer said none was needed, before that answer was taken back (`cardRefundVoidAskedAgainMessage` says when); null when none was. */
   noneNeededBefore: { reason: string | null } | null;
 }
 

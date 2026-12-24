@@ -41,9 +41,11 @@ None
   an answer between a run's two reads, for a card refund's note and for a close's; it is joined by
   `card-refund-void-hold.realdb.test.ts` (the nightly settling)
   and `organiser-child-refund.realdb.test.ts` (a joiner's refund that fails after "none needed").
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6033, #6027, #6025, #5981, #5939, #5918, #5906, #5834, #5831, #5822, #5799, #5793, #5781.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6045, #6033, #6027, #6025, #5981, #5939, #5918, #5906, #5834, #5831, #5822, #5799, #5793, #5781.
   #6033 added the hold this answers and the nightly spare marking (`markSpareCardRefundVoidsOnPayment#1`), which takes
-  the same locks in the same order. Counterpart writers: refund recorders and "Paid another way" closes take `lock(1)`
+  the same locks in the same order. #6045 widened what `keepFailedLaterCardRefundsOwed` reads for a refund that fails
+  later, under the Payment row it already holds, with no new lock; the settling added here still runs last in that
+  transaction, and `card-refund-earlier-key.realdb.test.ts` passes with both. Counterpart writers: refund recorders and "Paid another way" closes take `lock(1)`
   or the Payment row first; a webhook or the nightly check may queue a note without `lock(1)`, which the own-row check
   above covers. The void scan writes a link's metadata under its row lock and keeps the marker. Old and new releases
   side by side, and rolling back: an older release cannot read the new outcomes, and `docs/xero/ARCHITECTURE.md`,

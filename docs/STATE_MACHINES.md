@@ -5723,7 +5723,8 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   the nightly check once live notes cover the payment. `fresh-note` queues a new
   note PENDING. `none-needed` -> `spare` when it holds nothing any more.
   `none-needed` -> unanswered, its reason kept and shown, when a card refund on
-  the payment fails and the app cannot tell which refund the answer was about;
+  the payment fails and the app cannot tell which refund the answer was about,
+  or when the nightly check finds the answer overtaken (`readOutlivedNoneNeeded`);
   `none-needed` is refused (409) while such a refund is still being put right and
   another note covers part of it, and so is either other answer there when
   another voided note is left holding less than its share. No
