@@ -16,7 +16,10 @@
  * is left was never raised, or its note failed, and is raised as before. A
  * voided note whose amount cannot be read takes all that is left - it errs
  * towards asking - so it goes after those that can be read, whose own money it
- * would otherwise take. A marker (`readBankRefundVoidMarker`) takes a note out: a
+ * would otherwise take. One whose "none needed" was taken back goes before a
+ * newer void: the officer is asked again about the answer they gave, and told
+ * what it was, not about a note that would then leave that one with nothing
+ * and no answer. A marker (`readBankRefundVoidMarker`) takes a note out: a
  * `spare` holds nothing, and a `fresh-note` or `recorded-in-xero` answer left
  * its refund to another note.
  *
@@ -41,7 +44,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
+import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
 import type { RefundMethod } from "@/lib/xero-refund-method";
 import {
@@ -123,9 +126,14 @@ interface NoteToShare {
   noneNeeded: boolean;
 }
 
-/** Notes whose amount can be read, then newest void first: the link's last write is when the app found the note voided. */
+const wasTakenBack = ({ link }: NoteToShare) => readCardRefundVoidAnswerTakenBack(link.metadata) !== null;
+
+/**
+ * Notes whose amount can be read, then those whose "none needed" was taken back, then newest void first: the link's
+ * last write is when the app found the note voided.
+ */
 function sharingOrder(a: NoteToShare, b: NoteToShare): number {
-  return Number(a.capCents === null) - Number(b.capCents === null) || b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1);
+  return Number(a.capCents === null) - Number(b.capCents === null) || Number(wasTakenBack(b)) - Number(wasTakenBack(a)) || b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1);
 }
 
 /** Share one gap among its voided notes (see the module comment), keyed by link id. */

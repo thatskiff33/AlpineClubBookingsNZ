@@ -443,6 +443,30 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n50`, heldCents: 5_000 })]);
       });
 
+      it.each([
+        { says: "a new note", picked: NEW_NOTE, thenAsked: [], notes: [5_000, 5_000] },
+        { says: "none needed", picked: NONE_NEEDED, thenAsked: ["other"], notes: [5_000] },
+      ])("MUTATION: a refund whose own note was voided later, and nobody has answered, fails: the officer is asked about the note they did answer, and told why; after $says, the refund sent again gets its one note", async ({ picked, thenAsked, notes }) => {
+        await voidedFifty();
+        await f.answer(`${P}-n50`, NONE_NEEDED);
+        await f.cardRefund(5_000);
+        await f.note({ id: `${P}-other`, cents: 5_000, state: "voided" });
+        await f.stripeFailsRefund(2, { byTheApp: true });
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n50`, heldCents: 5_000, noneNeededBefore: { reason: REASON } })]);
+
+        await f.answer(`${P}-n50`, picked);
+        await f.runQueuedNotes();
+        // "None needed" moves the question on to the other voided note, as it does wherever two share one refund.
+        expect((await f.asked()).map(({ creditNoteNumber }) => creditNoteNumber)).toEqual(thenAsked.map((id) => `CN-${P}-${id}`));
+        for (const id of thenAsked) await f.answer(`${P}-${id}`, NONE_NEEDED);
+
+        await sentAgain(5_000);
+        expect(await f.asked()).toEqual([]);
+        await f.enqueue(5_000);
+        await f.runQueuedNotes();
+        expect(madeCents()).toEqual(notes);
+      });
+
       it.each([3_000, 5_000])("MUTATION: a noted refund of %i cents beside one answered none needed fails: while it is owed none needed is refused, and once it is sent again the officer is asked about the whole 5000, never overruled", async (cents) => {
         await f.cardPayment();
         await f.cardRefund(cents);

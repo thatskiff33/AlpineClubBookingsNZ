@@ -47,6 +47,7 @@ import { freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from 
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { cardRefundRowFailedRefundIds, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
+import { organiserChildRefundWasReopened } from "@/lib/organiser-child-refund";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
@@ -122,7 +123,9 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
  */
 async function failedRefundStillOwed(db: Reader, paymentId: string): Promise<boolean> {
   const owed = await db.paymentRecoveryOperation.findMany({ where: { ...OPEN_CARD_REFUND_OPERATION_WHERE, paymentId }, select: { idempotencyKey: true, allocationPlan: true } });
-  return owed.some((operation) => cardRefundRowFailedRefundIds(operation).length > 0) || (await readPendingCardRefundReversalCents(db, paymentId)) > 0;
+  // An organiser child's refund is owed again on the row that first made it, under its own mark.
+  const failed = owed.some((operation) => cardRefundRowFailedRefundIds(operation).length > 0 || organiserChildRefundWasReopened(operation.allocationPlan));
+  return failed || (await readPendingCardRefundReversalCents(db, paymentId)) > 0;
 }
 
 /**

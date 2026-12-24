@@ -46,7 +46,9 @@
  *    debt left closed, never sent again (`INV-PAY-142`);
  *  - a refusal the webhook first sees with no row, whose row the executor's
  *    record writes while the webhook waits on `lock(1)`, is taken back out and
- *    its debt reopened once, not left counted.
+ *    its debt reopened once, not left counted;
+ *  - an officer's "no credit note is needed" about a joiner's refund that fails
+ *    later holds back nothing of the one sent again (#6010, `INV-ADDPAY-069`).
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
@@ -110,7 +112,9 @@ const N = { organiser: `${P}-n-organiser`, group: `${P}-n-group`, settlement: `$
 const O = { organiser: `${P}-o-organiser`, group: `${P}-o-group`, settlement: `${P}-o-settlement`, child: `${P}-o-child`, payment: `${P}-o-pay`, pi: "pi_race_3653_o" };
 // ALP-1060: a joiner's payment holding a live superseded capture beside the organiser's share (Q).
 const Q = { organiser: `${P}-q-organiser`, group: `${P}-q-group`, settlement: `${P}-q-settlement`, child: `${P}-q-child`, payment: `${P}-q-pay`, pi: "pi_race_3653_q" };
-const EXTRA = [D, E, F, G, H, I, J, K, L, M, N, O, Q];
+// #6010: a joiner's refund answered "no credit note is needed", then failed (R).
+const R = { organiser: `${P}-r-organiser`, group: `${P}-r-group`, settlement: `${P}-r-settlement`, child: `${P}-r-child`, payment: `${P}-r-pay`, pi: "pi_race_3653_r" };
+const EXTRA = [D, E, F, G, H, I, J, K, L, M, N, O, Q, R];
 /** An appeal cap's hand-back parts with nothing promised back another way (`RefundAppealHandedBack`). */
 const NOTHING_HANDED_BACK = { handBackCents: 0, lateCashCreditCents: 0, cardRefundOwedCents: 0 };
 
@@ -235,6 +239,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       const paymentIds = [...PAYMENTS, B.payment, C.payment, ...EXTRA.map((group) => group.payment)];
       await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "Payment", localId: { in: paymentIds } } });
       await prisma.xeroSyncOperation.deleteMany({ where: { localModel: "BookingModification", localId: { startsWith: P } } });
+      await prisma.xeroObjectLink.deleteMany({ where: { localModel: "Payment", localId: { in: paymentIds } } });
       await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: bookingIds } } });
       // #4627: the doors post journal batches bridged to these lines; release them first.
       await releaseBookingJournalForTeardown(prisma, bookingIds);
@@ -407,6 +412,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await createOneChildGroup(M, 5_000, 5_000, booking);
       await createOneChildGroup(N, 5_000, 5_000, booking);
       await createOneChildGroup(O, 5_000, 5_000, booking);
+      await createOneChildGroup(R, 5_000, 5_000, booking);
       await createOneChildGroup(Q, 10_000, 7_000, booking);
       // Child 3: a pre-#3653 phantom - a mirror nothing backs.
       await prisma.payment.update({ where: { id: PAYMENTS[2] }, data: { refundedAmountCents: 1_000, status: "PARTIALLY_REFUNDED" } });
@@ -1192,6 +1198,51 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       expect(await statusSync.recordRefusedCardRefund(event)).toBe("recorded");
       expect((await prisma.payment.findUniqueOrThrow({ where: { id: N.payment } })).refundedAmountCents).toBe(1_000);
       expect(await prisma.paymentRecoveryOperation.findMany({ where: { bookingId: N.child } })).toEqual(debtsBefore);
+    });
+
+    it("a joiner's refund answered \"none needed\" then failed by Stripe holds nothing back of the one sent again, and none needed is refused while it is owed (#6010, INV-ADDPAY-069)", async () => {
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      const { answerVoidedCardRefundNote } = await import("@/lib/card-refund-void-answer");
+      const target = { settlementId: R.settlement, pi: R.pi, childId: R.child, paymentId: R.payment };
+      const refundNote = (id: string, amountCents: number, live = false) =>
+        prisma.xeroObjectLink.create({
+          data: {
+            localModel: "Payment", localId: R.payment, xeroObjectType: "CREDIT_NOTE", xeroObjectId: id, xeroObjectNumber: `CN-${id}`, role: "REFUND_CREDIT_NOTE",
+            active: live, metadata: { amountCents, status: live ? "AUTHORISED" : "VOIDED" },
+          },
+        });
+      const gap = async () => {
+        const { awaitingOfficerCents, noneNeededCents, cardNoteRaisableCents } = await readRefundCreditNoteGap(
+          await prisma.payment.findUniqueOrThrow({ where: { id: R.payment }, select: { id: true, bookingId: true, refundedAmountCents: true } }),
+        );
+        return { awaitingOfficerCents, noneNeededCents, cardNoteRaisableCents };
+      };
+      const noneNeeded = (linkId: string, expectedHeldCents: number) =>
+        answerVoidedCardRefundNote({ linkId, expectedHeldCents, actingMemberId: MEMBER_ID, answer: "none-needed", reason: "Settled by hand in Xero" });
+
+      const first = await reserveFor(target, `${P}-r-mod-1`, 2_000);
+      const firstRefundId = await run(first!.id);
+      const link = await refundNote(`${P}-r-note-1`, 2_000);
+      await noneNeeded(link.id, 2_000);
+      expect(await gap()).toEqual({ awaitingOfficerCents: 0, noneNeededCents: 2_000, cardNoteRaisableCents: 0 });
+
+      // Its only refund fails, so the answer covers nothing now.
+      stripe.setStatus(firstRefundId, "failed");
+      expect(await statusSync.recordRefusedCardRefund(await stripe.retrieveRefund(firstRefundId))).toBe("recorded");
+
+      // A second refund, part noted and part on a voided note, while the first is still owed.
+      await run((await reserveFor(target, `${P}-r-mod-2`, 3_000))!.id);
+      await refundNote(`${P}-r-note-2`, 1_000, true);
+      const second = await refundNote(`${P}-r-note-3`, 2_000);
+      expect(await gap()).toEqual({ awaitingOfficerCents: 2_000, noneNeededCents: 0, cardNoteRaisableCents: 0 });
+      await expect(noneNeeded(second.id, 2_000)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+
+      // Sent again, it is raised a note of its own, and the second may be answered.
+      forgetKey(first!.idempotencyKey);
+      await run(first!.id);
+      expect(await gap()).toEqual({ awaitingOfficerCents: 2_000, noneNeededCents: 0, cardNoteRaisableCents: 2_000 });
+      await noneNeeded(second.id, 2_000);
+      expect(await gap()).toEqual({ awaitingOfficerCents: 0, noneNeededCents: 2_000, cardNoteRaisableCents: 2_000 });
     });
 
     it("a refund that fails beside a \"Paid another way\" close is taken back out but its debt stays closed, never sent again (ALP-889 review, INV-PAY-142)", async () => {
