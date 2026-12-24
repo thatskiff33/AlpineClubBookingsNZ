@@ -7,7 +7,7 @@ import {
 } from "./helpers/accessibility";
 
 import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
-import { E2E_ADMIN, WAITLISTER } from "./helpers/fixtures";
+import { E2E_ADMIN, EXCEPTION_REQUESTERS } from "./helpers/fixtures";
 import {
   bookSelfToReviewStep,
   completeMemberDetailsGateIfShown,
@@ -79,11 +79,15 @@ import { must } from "../src/lib/indexed-access";
  *
  * `workers: 1` and `fullyParallel: false` (playwright.config.ts) are still
  * load-bearing because the member may hold only ONE open exception request at a
- * time. This file deliberately uses Wanda rather than Alice, however: the older
- * `policy-exception-approval.spec.ts` spends Alice's five-per-day request budget,
- * and composing both journeys on one member made the later spec depend on file
- * order. Wanda has the same paid, complete-profile eligibility and no other spec
- * spends her booking-policy exception budget.
+ * time.
+ *
+ * THE REQUEST BUDGET (ALP-1097). A member may send five exception requests in 24
+ * hours, counted whether or not they are accepted, and one full attempt sends
+ * exactly five: the first request, the deliberate duplicate, the replacement, the
+ * one that is approved and the modification. A retry signed in as the same member
+ * is therefore refused with a 429, so each attempt signs in as its own
+ * `EXCEPTION_REQUESTERS` member, whom no other spec uses. A sixth send in this
+ * file needs another member, not a higher limit.
  */
 
 test.describe.configure({ mode: "serial" });
@@ -95,8 +99,6 @@ test.describe.configure({ mode: "serial" });
  * cannot wedge the retry on 409 `POLICY_NAME_CONFLICT`.
  */
 const POLICY_NAME_PREFIX = "E2E member exception UI minimum stay";
-const MEMBER = WAITLISTER;
-const MEMBER_NAME = `${MEMBER.firstName} ${MEMBER.lastName}`;
 
 /**
  * Login-only IP retained from the original journey. Booking creates now use the
@@ -110,6 +112,9 @@ const COMPLIANT_WINDOW_INDEX = 10;
 /** The window every one-night (and therefore refused) request is raised on. */
 const SHORT_STAY_WINDOW_INDEX = 15;
 
+/** This attempt's member; see THE REQUEST BUDGET above. */
+let requester: (typeof EXCEPTION_REQUESTERS)[number];
+let requesterName: string;
 let adminContext: BrowserContext;
 let memberContext: BrowserContext;
 let admin: APIRequestContext;
@@ -191,7 +196,9 @@ async function submitGuestStepForQuote(
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
 
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Select Your Dates" }),
+  ).toBeVisible();
   await selectCalendarDay(page, checkIn);
   await selectCalendarDay(page, checkOut);
 
@@ -200,7 +207,7 @@ async function submitGuestStepForQuote(
   // family-list load.
   await expect(
     page.getByRole("button", {
-      name: `✓ ${MEMBER.firstName} ${MEMBER.lastName} (You)`,
+      name: `✓ ${requesterName} (You)`,
     }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -223,7 +230,9 @@ async function bookThroughWizard(
 ): Promise<void> {
   await submitGuestStepForQuote(page, checkIn, checkOut);
 
-  await expect(page.getByText("Booking Summary")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Booking Summary" }),
+  ).toBeVisible();
   await withBookingCreateClientIp(page, isolation, {
     trigger: () =>
       page
@@ -236,12 +245,41 @@ async function bookThroughWizard(
   });
 }
 
-/** Submit the offered request with an explanation, and wait for the receipt. */
+/**
+ * This member's request cards on `/bookings`, the newest first. The route
+ * streams, so an unfiltered locator can match the hidden copy of a card
+ * (docs/E2E_PLAYWRIGHT.md, "A streaming route renders the same text twice for a
+ * beat").
+ */
+function visibleRequestRows(page: Page) {
+  return page.getByTestId("exception-request-row").filter({ visible: true });
+}
+
+/** Both doors a request is sent through: a new booking, or a change to one. */
+const EXCEPTION_REQUEST_PATH = /^\/api\/bookings\/(?:[^/]+\/)?exception-requests$/;
+
+/**
+ * Submit the offered request with an explanation, and wait for the receipt. A
+ * refused send fails here on the server's own status and message, not later on a
+ * receipt that never appears.
+ */
 async function submitRequest(page: Page, explanation: string, label: RegExp) {
   const card = page.getByTestId("request-officer-approval");
   await expect(card).toBeVisible({ timeout: 30_000 });
   await card.getByLabel(/Why are you asking/).fill(explanation);
-  await card.getByRole("button", { name: label }).click();
+  const [sent] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        EXCEPTION_REQUEST_PATH.test(new URL(response.url()).pathname),
+      { timeout: 30_000 },
+    ),
+    card.getByRole("button", { name: label }).click(),
+  ]);
+  expect(
+    sent.ok(),
+    `exception request send (${sent.status()}): ${await sent.text()}`,
+  ).toBeTruthy();
   await expect(page.getByTestId("exception-request-sent")).toBeVisible({
     timeout: 30_000,
   });
@@ -267,13 +305,19 @@ async function openOfficerDecisionForm(page: Page, requestId: string) {
   return card;
 }
 
-test.beforeAll(async ({ browser }) => {
+test.beforeAll(async ({ browser }, testInfo) => {
+  requester = must(
+    EXCEPTION_REQUESTERS[testInfo.retry],
+    `no EXCEPTION_REQUESTERS member for retry ${testInfo.retry}; ` +
+      "seed one per Playwright attempt",
+  );
+  requesterName = `${requester.firstName} ${requester.lastName}`;
   adminContext = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
   });
   memberContext = await browser.newContext();
   const memberLogin = await memberContext.newPage();
-  await loginPersona(memberLogin, MEMBER.email, MEMBER_CLIENT_IP);
+  await loginPersona(memberLogin, requester.email, MEMBER_CLIENT_IP);
   await memberLogin.close();
   admin = adminContext.request;
   member = memberContext.request;
@@ -310,7 +354,7 @@ test.beforeAll(async ({}, testInfo) => {
   });
   await cancelOpenExceptionRequests(member);
   await cancelMemberBookingsOnDate(admin, {
-    memberName: MEMBER_NAME,
+    memberName: requesterName,
     checkIn: [compliant.checkIn, shortStay.checkIn],
   });
 
@@ -338,7 +382,7 @@ test.afterAll(async () => {
   if (admin) {
     await cancelOpenExceptionRequests(member);
     await cancelMemberBookingsOnDate(admin, {
-      memberName: MEMBER_NAME,
+      memberName: requesterName,
       checkIn: [compliant.checkIn, shortStay.checkIn],
     });
     await deactivateMinimumStayPolicies(admin, {
@@ -351,7 +395,7 @@ test.afterAll(async () => {
 
 test("a stay that meets the minimum still books normally, with no exception step", async ({}, testInfo) => {
   const page = await memberContext.newPage();
-  await bookSelfToReviewStep(page, MEMBER, compliant);
+  await bookSelfToReviewStep(page, requester, compliant);
   await withBookingCreateClientIp(
     page,
     bookingCreateIsolation("member-exception-compliant", testInfo.retry),
@@ -363,15 +407,15 @@ test("a stay that meets the minimum still books normally, with no exception step
       // The ordinary journey reaches payment, and that step showing is this
       // create's authoritative outcome, so the interception is held until then.
       waitForOutcome: () =>
-        expect(page.getByText("Complete Payment").first()).toBeVisible({
-          timeout: 30_000,
-        }),
+        expect(
+          page.getByRole("heading", { name: "Complete Payment" }),
+        ).toBeVisible({ timeout: 30_000 }),
     },
   );
 
   // The exception card is nowhere near it: a member who broke no rule is never
   // asked to ask.
-  await expect(page.getByTestId("request-officer-approval")).toBeHidden();
+  await expect(page.getByTestId("request-officer-approval")).toHaveCount(0);
   await page.close();
 });
 
@@ -382,11 +426,14 @@ test("a hard failure offers no exception request at all", async () => {
   await submitGuestStepForQuote(page, compliant.checkIn, compliant.checkOut);
 
   await expect(
-    page.getByText(/already on another booking|already on other bookings/i).first(),
+    page
+      .getByText(/already on another booking|already on other bookings/i)
+      .filter({ visible: true })
+      .first(),
   ).toBeVisible({ timeout: 30_000 });
   // ABSENT, not disabled: a rendered-but-disabled card for a hard failure would
   // be the defect, so this asserts the card is not in the page at all.
-  await expect(page.getByTestId("request-officer-approval")).toBeHidden();
+  await expect(page.getByTestId("request-officer-approval")).toHaveCount(0);
   await page.close();
 });
 
@@ -409,7 +456,7 @@ test("a minimum-stay refusal offers the request, tells the truth about beds, and
   await expect(card.getByText("What you are about to send")).toBeVisible();
   await expect(card.getByText("Guest nights")).toBeVisible();
   await expect(
-    card.getByText(`${MEMBER.firstName} ${MEMBER.lastName}`).first(),
+    card.getByText(requesterName).first(),
   ).toBeVisible();
 
   // Capacity honesty for THIS path: a new-booking request holds nothing, and the
@@ -464,7 +511,7 @@ test("the request area tracks it, and a duplicate attempt is sent to replace it"
       .getByRole("heading", { name: "My booking-rule requests" }),
   ).toBeVisible();
 
-  const row = page.getByTestId("exception-request-row").first();
+  const row = visibleRequestRows(page).first();
   await expect(row.getByText("With the Booking Officer")).toBeVisible();
   await expect(row.getByText(/has this and has not decided yet/)).toBeVisible();
   // The exact proposal and the member's own words, read back.
@@ -489,8 +536,8 @@ test("the request area tracks it, and a duplicate attempt is sent to replace it"
       checkOut: shortCheckOut,
       guests: [
         {
-          firstName: MEMBER.firstName,
-          lastName: MEMBER.lastName,
+          firstName: requester.firstName,
+          lastName: requester.lastName,
           ageTier: "ADULT",
           isMember: true,
           memberId: memberSelfId,
@@ -510,8 +557,7 @@ test("replacing a request supersedes the old one and leaves exactly one live", a
 
   const page = await memberContext.newPage();
   await page.goto("/bookings");
-  await page
-    .getByTestId("exception-request-row")
+  await visibleRequestRows(page)
     .first()
     .getByRole("link", { name: "Replace with a corrected request" })
     .click();
@@ -521,16 +567,20 @@ test("replacing a request supersedes the old one and leaves exactly one live", a
   // of the one an officer is already reading.
   await expect(page).toHaveURL(new RegExp(`replaceRequest=${before.id}`));
   await completeMemberDetailsGateIfShown(page);
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Select Your Dates" }),
+  ).toBeVisible();
   await selectCalendarDay(page, shortStay.checkIn);
   await selectCalendarDay(page, shortCheckOut);
   await expect(
     page.getByRole("button", {
-      name: `✓ ${MEMBER.firstName} ${MEMBER.lastName} (You)`,
+      name: `✓ ${requesterName} (You)`,
     }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
-  await expect(page.getByText("Booking Summary")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Booking Summary" }),
+  ).toBeVisible();
   const card = page.getByTestId("request-officer-approval");
   await withBookingCreateClientIp(
     page,
@@ -567,8 +617,9 @@ test("replacing a request supersedes the old one and leaves exactly one live", a
 
   const list = await memberContext.newPage();
   await list.goto("/bookings");
-  await expect(list.getByText("Replaced by a newer request").first()).toBeVisible();
-  await expect(list.getByText("With the Booking Officer").first()).toBeVisible();
+  const rows = visibleRequestRows(list);
+  await expect(rows.getByText("Replaced by a newer request").first()).toBeVisible();
+  await expect(rows.getByText("With the Booking Officer").first()).toBeVisible();
   await list.close();
 });
 
@@ -622,9 +673,10 @@ test("a refusal shows the officer's member-facing explanation and never their in
 
   const page = await memberContext.newPage();
   await page.goto("/bookings");
-  await expect(page.getByText("Not approved").first()).toBeVisible();
-  await expect(page.getByText("What the Booking Officer said").first()).toBeVisible();
-  await expect(page.getByText(MEMBER_FACING)).toBeVisible();
+  const rows = visibleRequestRows(page);
+  await expect(rows.getByText("Not approved").first()).toBeVisible();
+  await expect(rows.getByText("What the Booking Officer said").first()).toBeVisible();
+  await expect(rows.getByText(MEMBER_FACING)).toBeVisible();
   // And on the served page, which is the surface the member actually reads. The
   // raw HTML check catches a note that reached the client payload without being
   // rendered — invisible on screen, one devtools tab away from being read.
@@ -700,7 +752,7 @@ test("an approval becomes a real booking the member's row links to", async ({}, 
 
   const list = await memberContext.newPage();
   await list.goto("/bookings");
-  const row = list.getByTestId("exception-request-row").first();
+  const row = visibleRequestRows(list).first();
   await expect(row.getByText("Approved and booked")).toBeVisible();
   // The honest sentence for this path (#2562 review). The booking exists; its beds
   // are NOT held until it is paid, and the row must say so rather than telling the
@@ -710,7 +762,7 @@ test("an approval becomes a real booking the member's row links to", async ({}, 
   ).toBeVisible();
   await expect(row.getByText(/until it is paid/)).toBeVisible();
   await expect(
-    row.getByText(/The beds are on the booking this created/),
+    list.getByText(/The beds are on the booking this created/),
   ).toHaveCount(0);
   await expect(row.getByRole("link", { name: "Open the booking" })).toHaveAttribute(
     "href",
@@ -727,7 +779,7 @@ test("the request area works on a phone-sized viewport", async () => {
   await expect(
     page.getByRole("heading", { name: "My booking-rule requests" }),
   ).toBeVisible();
-  const row = page.getByTestId("exception-request-row").first();
+  const row = visibleRequestRows(page).first();
   await expect(row.getByText("Approved and booked")).toBeVisible();
   await expect(row.getByRole("link", { name: "Open the booking" })).toBeVisible();
 
@@ -763,7 +815,7 @@ test("the edit panel offers the same request, with the modification's own capaci
     }
   ).bookings.filter(
     (booking) =>
-      booking.memberName === MEMBER_NAME &&
+      booking.memberName === requesterName &&
       booking.checkIn === compliant.checkIn &&
       !booking.deletedAt,
   );
@@ -813,16 +865,15 @@ test("the edit panel offers the same request, with the modification's own capaci
   // confirm, and nothing is booked or changed either way.
   const list = await memberContext.newPage();
   await list.goto("/bookings");
-  const row = list
-    .getByTestId("exception-request-row")
+  const row = visibleRequestRows(list)
     .filter({ hasText: "A change to a booking" })
     .first();
   await row.getByRole("button", { name: "Withdraw" }).click();
   await expect(row.getByText(/Withdraw this request\?/)).toBeVisible();
   await row.getByRole("button", { name: "Yes, withdraw it" }).click();
-  await expect(list.getByText("Withdrawn by you").first()).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(
+    visibleRequestRows(list).getByText("Withdrawn by you").first(),
+  ).toBeVisible({ timeout: 30_000 });
   await list.close();
 
   const withdrawn = (await memberRequests()).find((row) => row.id === raised.id);

@@ -171,7 +171,9 @@ export async function bookSelfToReviewStep(
   await page.goto("/book");
   await completeMemberDetailsGateIfShown(page);
 
-  await expect(page.getByText("Select Your Dates")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Select Your Dates" }),
+  ).toBeVisible();
   await selectCalendarDay(page, window.checkIn);
   await selectCalendarDay(page, window.checkOut);
 
@@ -187,7 +189,9 @@ export async function bookSelfToReviewStep(
   await expect(addedSelf).toBeDisabled();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
 
-  await expect(page.getByText("Booking Summary")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Booking Summary" }),
+  ).toBeVisible();
 }
 
 // Confirms the reviewed booking. Member bookings owe payment immediately, so

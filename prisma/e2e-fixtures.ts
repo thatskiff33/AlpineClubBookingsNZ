@@ -301,6 +301,18 @@ export const WAITLISTER = {
   lastName: "Waitlist",
 } as const;
 
+// Members who ask for booking-rule exceptions, one per Playwright attempt
+// (e2e/member-policy-exception-requests.spec.ts, ALP-1097). The product allows
+// each member five exception requests in 24 hours and one full run of that spec
+// sends all five, so a retry signed in as the first attempt's member is refused
+// whatever it was retrying. Seeded exactly like WAITLISTER; no other spec signs
+// in as them.
+export const EXCEPTION_REQUESTERS = [
+  { email: demoEmail("esme-asker"), firstName: "Esme", lastName: "Asker" },
+  { email: demoEmail("ezra-asker"), firstName: "Ezra", lastName: "Asker" },
+  { email: demoEmail("etta-asker"), firstName: "Etta", lastName: "Asker" },
+] as const;
+
 // --- Waitlist fixtures (e2e/waitlist.spec.ts) ----------------------------
 // Monday–Wednesday windows ~9–11 weeks out (issue #2117: relative so they never
 // expire), in the winter season, that no other spec touches. Monday-aligned so
