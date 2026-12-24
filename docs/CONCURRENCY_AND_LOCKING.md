@@ -8202,7 +8202,10 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   nothing moves. No new key or site. Proven in both orders against the real merge by
   `member-money-refund-appeal-merge.realdb.test.ts`.
 - **The reservation step** runs in its own short transaction on the root client,
-  before each keyed slice is sent, taking only the Payment row. It releases the
+  before each keyed slice is sent, taking only the Payment row. It takes that row
+  before anything else, for a booking outside the journal too, and refuses a slice
+  a live dashboard answer records as paid (#5535, `INV-PAY-176`): the answer is
+  written under the same row, so it is seen or it waits. It releases the
   same sender's superseded reservations with their funding (review F3: never
   another sender's), posts a deferred R05 (a superseded intent's or an
   automatic late capture's return) and the lazy refund successor, takes back
@@ -8210,10 +8213,16 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   the key's next generation where an earlier one was released without a refund
   (review F4). A refusal commits nothing; the door that committed earlier
   stands, and the recovery runner stops the row dead without a retry.
-- **R12, an answer and R13** run inside `recordStripeRefundsAgainstTransaction`,
-  after its aggregate, under the Payment row it took first, before a failed-later
-  debt is kept. Every card refund row of the payment is read there, so a run
-  that missed one is caught up by the next.
+- **R12, an answer and R13** run in the one cash writer (`postCardRefundCash`),
+  always under the Payment row, from three callers.
+  `recordStripeRefundsAgainstTransaction` runs it after its aggregate, under the
+  Payment row it took first, before a failed-later debt is kept. A dashboard
+  refund's answer and Undo run it after their plan claim (#5535,
+  `followDashboardAnswersInJournal`), and so does the owner's `--reconcile`.
+  Every card refund row of the payment is read there, so a run that missed one is
+  caught up by the next. The recorder's own transaction runs on
+  `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`, because its wait for the row counts
+  against its budget; joined to a caller's, it keeps the caller's.
 - **"Paid another way"** posts R14, its CLOSED_WITHOUT_REFUND releases and a
   kept rest's close-out under global → Payment (→ the late capture's approval
   task row), after its record and line.
@@ -8235,7 +8244,9 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   reads the family's refund-payable only under all three. A family closed
   already nets 0 on every successor and posts nothing; the store replays the key.
 - **The owner's command** (`member-money:refund-reservations`): `--reconcile`
-  runs the cash writer for one payment per transaction under its Payment row;
+  runs the cash writer for one payment per transaction under its Payment row
+  (`reconcileRefundReservations`): a payment that fails rolls back alone, is
+  reported, and the run carries on;
   an OPERATOR release takes only the Payment row and audits in the same
   transaction. `--repair-refund-families` (#5438) runs
   `repairBookingRefundFamilies` through `repairRefundFamilies`
@@ -9189,12 +9200,16 @@ All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
 transaction, through the one card-refund cash writer. It locks the same Payment
 row again and nothing else: no new advisory key, tier or order. The journal
-context is resolved before the transaction opens (`INV-LOCK-004`). The slice's
-reservation and its answer sit in a savepoint: a refused cap takes back only
-what the journal posted, and any other fault rolls back the answer too. Every
+context is resolved before the transaction opens (`INV-LOCK-004`). Each answer,
+with its slice's reservation, and each reversal of one sits in a savepoint: what
+the journal's rules refuse takes back only what that step posted, and any other
+fault rolls back the caller's transaction. Every
 other caller of the cash writer holds the same Payment row, so an answer, its
 Undo and a refund recorded together post in turn, and each reads the live answer
-under that row.
+under that row. The sender's reservation takes it too, so a slice is either
+reserved before the answer or refused after it. Two settles, an Undo against a
+recorder, and an officer's answer against a recorder are forced in both orders in
+`card-refund-dashboard-answer-journal.realdb.test.ts`.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the

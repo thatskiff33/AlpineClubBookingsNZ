@@ -5095,13 +5095,13 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 One live answer per Stripe dashboard refund.
 
 - One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
-  null), enforced by a partial unique index.
+  null), by partial unique index.
 - Automatic only when exactly one candidate matches and no other unanswered
   outside-app refund of that amount has it. A candidate is an unmarked slice
   of the refund's amount on this charge, its debt raised at or before the
-  refund's whole second. Off-charge plans (an organiser's card included) and
-  empty plans are not guessed. Anything else is one open question, never settled
-  by id, time or amount. A refund older than every open debt is ignored.
+  refund's whole second. Off-charge (an organiser's card included) and empty
+  plans are not guessed. Anything else is one open question, never settled
+  by id, time or amount. Older than every open debt: ignored.
 - A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
   question. The runner also holds on a live answer whose mark is not on the
   plan it would send.
@@ -5115,7 +5115,8 @@ One live answer per Stripe dashboard refund.
   refund's mark is cleared, on status alone, unless another row owes it.
 - The member-money journal follows the live answer in its transaction:
   `refund-answer:<id>` pays the debt through the slice's own reservation; Undo
-  reverses both once. The cash stands. Otherwise the census lists it.
+  reverses both once. The cash stands. The census lists disagreement.
+- An answered slice is refused a send (INV-MONEY-048).
 - The automatic writer takes the Payment row; an officer's answer and undo
   take `lock(1)` first. A lost plan claim writes nothing.
 - The re-send hold (INV-PAY-145) clears for an adopted refund.

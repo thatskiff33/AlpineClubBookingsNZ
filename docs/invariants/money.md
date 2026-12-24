@@ -1187,18 +1187,21 @@ per debt record, keyed `refund-obligation|<scope>|<id>`, re-posted only under
 its reversal chain's next key. A superseded intent's and an automatic late
 capture's refund defer R05 to the sender. Before each slice,
 `refundPaymentTransactions` reserves it under Stripe's own key, in a short
-transaction holding only the Payment row, funded from that capture's own
-receipt after taking back exactly the shortfall of its collection
-(`refund-uncollect`). A key whose reservations were all released without a
-refund reserves its next generation (`<key>#<n>`) while Stripe is sent the key
-unchanged; a key a refund answered reserves nothing. With no receipt, no R05 or
-a merged debtor's receipt, nothing is reserved and the refund posts unapplied.
-The cash writer posts R12 once per counted refund, applied only through the
-reservation its own key names; R13 reverses an answer once. No refund is
-matched to a debt by amount or time. A failed refund releases its open
-reservation (REFUSED). A "Paid another way" close posts R14 from its record,
-trimmed to what is open, and a kept rest one close-out per record. Stripe
-requests, keys and metadata are unchanged. `pnpm run
+transaction holding only the Payment row, funded from that capture's own receipt
+after taking back exactly the shortfall of its collection (`refund-uncollect`).
+A key whose reservations were all released without a refund reserves its next
+generation (`<key>#<n>`) while Stripe is sent the key unchanged; a key a refund
+of ours answered reserves nothing. A slice a live dashboard answer records as
+paid is refused before Stripe is asked (#5535). With no receipt, no R05 or a
+merged debtor's receipt, nothing is reserved and the refund posts unapplied. The
+cash writer posts R12 once per counted refund, applied only through the
+reservation its own key names; R13 reverses an answer once. No refund is matched
+to a debt by amount or time. A late refund of ours answers the debt its key
+reserved only when every use of that key was a dashboard answer since reversed.
+A refused answer never stops a refund being recorded. A failed refund releases
+its open reservation (REFUSED). A "Paid another way" close posts R14 from its
+record, trimmed to what is open, and a kept rest one close-out per record.
+Stripe requests, keys and metadata are unchanged. `pnpm run
 member-money:refund-reservations` lists stranded reservations, answers those a
 recovery row marks made, and releases another only on the owner's audited
 OPERATOR command. Pins: `member-money-refunds.test.ts`,

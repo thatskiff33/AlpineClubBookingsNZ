@@ -2529,8 +2529,10 @@ recovery row's plan marks made (`madeRefundId`) by a refund on record;
 through the one cash writer, one Payment-row transaction per payment. On every
 payment that writer also posts any refund cash it missed, and applies or
 reverses a dashboard refund's answer to match its record (`INV-PAY-176`), so it
-catches up one recorded or undone without the journal's step. A fault stops the
-run at one payment, which the error names; those before it are kept.
+catches up one recorded or undone without the journal's step. A payment that
+fails posts nothing and does not stop the run: each is printed in `failed`, with
+its payment id and error, and the command exits 1. Fix the cause and run it
+again; payments already caught up post nothing more.
 `STRANDED_RESERVATION` is one nothing names: in flight while its sender runs,
 otherwise stranded. Only the owner releases one, with `--release` and a note;
 the release is audited and reverses its funding, and a refund Stripe later
@@ -2540,8 +2542,17 @@ refund not recorded as paying one, a debt not in the journal or with no room
 left, a capture with no receipt, a merged debtor). Recording which debt a
 dashboard refund paid clears it when the journal holds that debt and can fund
 it, and Undo lists it again. An app refund that turns up after a dashboard
-refund was recorded as paying its slice stays listed, even once that answer is
-undone: its reservation was used. `CARD_REFUND_WITHOUT_EVENT`
+refund was recorded as paying its slice stays listed while that answer stands,
+because the member was then refunded twice. Once that answer is undone, or
+Stripe fails the dashboard refund, the next run on the payment applies the app's
+own refund to the debt. That needs the refund's own key, the same charge and
+amount, and no other use of the key, so a refund from before M4c stays listed.
+`DASHBOARD_ANSWER_DISAGREES` is a dashboard refund the journal still counts as
+paying a debt when its record no longer says so: an answer an older release
+undid without the journal, or one left standing on a refund Stripe failed.
+`--reconcile` puts it right, with one exception: a refund whose own cash entry
+was posted as paying the debt stays listed, and a developer must look at it.
+`CARD_REFUND_WITHOUT_EVENT`
 is a counted refund the next cash-writer run on its payment posts.
 `PAID_ANOTHER_WAY_WITHOUT_EVENT` is a "Paid another way" close with no R14: one
 made before M4c (M9 back-posts history) or while the journal was inactive.
@@ -2566,7 +2577,8 @@ on past it and exits 1), `failed` (the booking any other error, such as a
 timeout, stopped the run at; everything before it is committed and printed, and
 it exits 1) and the findings left after it. A row with
 `repairable: false` is never repaired: report it as a defect. Open
-reservations and unbalanced refund debts give exit status 2.
+reservations, dashboard answers that disagree and unbalanced refund debts give
+exit status 2. A failed payment gives 1, whatever is listed.
 No provider call; nothing is matched by amount or time.
 
 Since Ledger M4d (#5185) it also lists each booking's bank and cash hand-back

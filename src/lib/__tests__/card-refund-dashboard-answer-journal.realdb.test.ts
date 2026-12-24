@@ -133,6 +133,11 @@ const recordLate = (debt: Debt) => transactions.recordStripeRefundsAgainstTransa
 /** The sender's reservation of the debt's slice, as it makes it before asking Stripe. */
 const send = (debt: Debt) => db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "cancellation", id: debt.id }, attemptKey: debt.key,
   senderKeyPrefix: `booking_cancel_refund_${debt.id}`, paymentTransactionId: debt.row.id, amountCents: OWED, planAttemptKeys: [debt.key] }));
+/** An Undo by a release that left the journal alone. */
+const undoneByOldRelease = async (debt: Debt) => {
+  await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
+  await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
+};
 /** Two writers queued on the held Payment row in this order, each seen waiting by `pg_blocking_pids`, then let go. */
 async function raced(debt: Debt, first: () => Promise<unknown>, second: () => Promise<unknown>) {
   const queued: Promise<unknown>[] = [];
@@ -265,8 +270,7 @@ const unanswered = async (debt: Debt) => {
     const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
     await record(debt);
     await settle(debt);
-    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
-    await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
+    await undoneByOldRelease(debt);
     await db.cardRefundDashboardAnswer.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.row.id, stripeRefundId: debt.refundId, amountCents: OWED, answered: false, source: "automatic" } });
     expect(await family(debt)).toMatchObject({ paid: OWED }); // the journal still says it paid the debt, and the census says they disagree
     expect(await census(debt)).toEqual(["DASHBOARD_ANSWER_DISAGREES"]);
@@ -293,9 +297,7 @@ const unanswered = async (debt: Debt) => {
     const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
     await record(debt);
     await settle(debt);
-    // An Undo by a release that left the journal alone.
-    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }] } });
-    await db.cardRefundDashboardAnswer.updateMany({ where: { stripeRefundId: debt.refundId }, data: { undoneAt: RAISED_AT } });
+    await undoneByOldRelease(debt);
     expect(await census(debt)).toEqual(["DASHBOARD_ANSWER_DISAGREES"]);
     const run = await reconcileRun.reconcileRefundReservations(context, [`${PREFIX}absent-1`, debt.paymentId, `${PREFIX}absent-2`]);
     expect(run).toEqual({ posted: 2, failed: [{ paymentId: `${PREFIX}absent-1`, error: expect.any(String) }, { paymentId: `${PREFIX}absent-2`, error: expect.any(String) }] });
@@ -369,6 +371,19 @@ const unanswered = async (debt: Debt) => {
       await recordLate(debt);
       expect(await events(debt)).toBe(posted);
     });
+
+  it("one --reconcile puts right a refund of ours recorded unapplied beside an answer an older release undid", async () => {
+    const debt = await owedCardRefund({ status: "FAILED", attempts: 1 });
+    await send(debt);
+    await record(debt);
+    await settle(debt);
+    await recordLate(debt); // unapplied, its key kept only on its cash, as the old release's own send of a used key leaves it
+    await undoneByOldRelease(debt);
+    expect(await reconcileRun.reconcileRefundReservations(context, [debt.paymentId])).toEqual({ posted: 3, failed: [] });
+    expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+    expect(await db.memberMoneyEvent.count({ where: { eventKey: memberMoneyEventKeys.refundAnswer(`re_${debt.id}_own`) } })).toBe(1);
+    expect(await census(debt)).toEqual(["UNAPPLIED_CARD_REFUND"]); // the undone dashboard refund
+  });
 
   it("two automatic answers queued on one Payment row post one answer", async () => {
     const debt = await owedCardRefund({ status: "PENDING", attempts: 0 });

@@ -15,19 +15,41 @@ nothing and moves no money. Running it again posts nothing more.
 
 ## How to check it worked
 
-It prints `posted`, how many journal entries it made (0 when there was nothing
-to catch up), and `findings`, what is still listed. A dashboard refund recorded
-as paying a card refund is no longer listed as `UNAPPLIED_CARD_REFUND`. One
-stays listed when it was recorded as paying none of the debts, when the journal
-does not hold that debt or has no room left on it, or when a member merge moved
-the debt to another member; one whose card payment has no receipt in the journal
-is listed as `RESERVATION_SKIPPED_NO_RECEIPT`. None of those needs a second run.
+The command prints three things to read:
 
-If it stops with "Reconcile stopped at payment …" and prints no `posted`, it did
-not finish: everything before that payment is kept and nothing after it was
-looked at. Give the message to a developer, and run the command again once that
-payment is put right. If it prints `censusError` and `findings` is `null`, the
-journal is up to date and only the list failed: run it again to see the list.
+- `posted`: how many steps it caught up. One refund can take more than one step
+  and one step can write several journal entries, so do not match it to a number
+  of refunds or entries. 0 means there was nothing to catch up.
+- `failed`: each payment it could not bring up to date, with the error. It
+  carries on past them, and everything else is kept. It must be empty. If it is
+  not, give it to a developer, and run the command again once they have fixed the
+  cause.
+- `findings`: what is still listed.
 
-The command ends with exit code 2 when it lists an open reservation or an
-unbalanced refund debt: that is about those rows, not a failure of this step.
+A dashboard refund recorded as paying a card refund is no longer listed as
+`UNAPPLIED_CARD_REFUND`. A card refund stays listed there when:
+
+- nobody has yet said which debt the dashboard refund paid;
+- it was recorded as paying none of the debts, or that record was undone;
+- the journal does not hold the debt, or has no room left on it;
+- a member merge moved the debt to another member; or
+- it is the app's own refund, found after a dashboard refund was recorded as
+  paying the same debt. The member may have been refunded twice, so check it in
+  Stripe.
+
+One whose card payment has no receipt in the journal is listed as
+`RESERVATION_SKIPPED_NO_RECEIPT`. None of these needs a second run.
+
+`DASHBOARD_ANSWER_DISAGREES` should not be listed after the run. If it is, give
+that line to a developer.
+
+A card refund the old version sent again during the switch, after its dashboard
+refund's record was undone, is put right by this run too, so it is not listed
+either.
+
+If it prints `censusError` and `findings` is `null`, what it caught up is kept
+and only the list failed: run it again to see the list.
+
+The command ends with exit code 1 when a payment failed or the list did. Exit
+code 2 means it listed an open reservation, a dashboard answer that disagrees or
+an unbalanced refund debt. That is about those rows, not a failure of this step.
