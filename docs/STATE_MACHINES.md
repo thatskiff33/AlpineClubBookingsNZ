@@ -6404,10 +6404,14 @@ Stored plans retain their original slices. Exact `refundSliceKey`
 evidence marks an unmarked stored-plan slice with its refund, compare-and-set
 on the plan and the runner's `PROCESSING` claim (`INV-PAY-147`); a lost guard
 sends nothing. Both runners send only the returned plan's unmarked slices,
-including after Stripe forgets the key; a wholly marked row completes. A
-counted outside-app refund without a matching slice key since the debt's
-creation second stops the whole row for an officer;
-there is no amount matching, automatic adoption or debt close. An incomplete
+including after Stripe forgets the key; a wholly marked row completes. When a
+debt moved to a new key because the refund that answered it failed later, a
+refund the app made under an earlier key of the same slice, its reply lost,
+marks the slice the same way (#5535); two of them, or one that is not clearly
+this debt's, stop the whole row for an officer. A counted outside-app refund
+without a matching slice key since the debt's creation second stops the whole
+row for an officer; there is no amount matching, no adoption of such a refund
+and no debt close. An incomplete
 page or unavailable evidence fails the attempt without sending, using normal
 backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.

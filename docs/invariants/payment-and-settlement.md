@@ -1944,33 +1944,35 @@ and **`INV-PAY-147`** (slice evidence).
 **`INV-PAY-146`** (frozen edit allocation).
 
 - Every slice sent by `refundPaymentTransactions` with `idempotencyKeyPrefix`
-  carries Stripe metadata `refundSliceKey`, exactly the key produced by
-  `refundSliceStripeIdempotencyKey`. Its name constant and stamp live in
-  `src/lib/refund-slice-evidence.ts`. Existing metadata entries and idempotency keys are
-  preserved; the evidence depends only on that key. The name fits Stripe's
-  40-character limit; a value exceeding 500 characters is refused, never cut.
+  carries Stripe metadata `refundSliceKey`, exactly
+  `refundSliceStripeIdempotencyKey`'s key. Its name constant and stamp live in
+  `src/lib/refund-slice-evidence.ts`. Other metadata and idempotency keys are
+  preserved. A value exceeding Stripe's 500 characters is refused, never cut.
   An unkeyed send adds no slice evidence.
 - Before recovery sends again, its preflight marks an unmarked stored-plan
   slice `madeRefundId` only when a listed refund's slice key equals that
-  slice's key under this row's own sending prefix. Status must count under
-  `isRecordedRefundStatus`; the ledger's stored refusal overrides a stale
-  counted listing. Amount, charge, time and edit metadata are never matching
-  evidence. A failed or canceled refund never marks a slice.
+  slice's key under this row's own sending prefix, or an earlier key (next
+  bullet). Status must count under `isRecordedRefundStatus`;
+  the ledger's stored refusal overrides a stale counted listing. Amount,
+  charge, time and edit metadata are never matching evidence.
+- **Earlier keys** (#5535, `findEarlierKeyRefunds`): any generation of the
+  slice's key, under this row's prefix or that of a row before it in the
+  `madeByOperationId` chain. Exactly one such refund, of the slice's cents,
+  counted on the ledger and marked nowhere else, marks the slice. Any other
+  match sends nothing and holds the row for an officer.
 - The mark is one `onPlanWhere` compare-and-set on the stored plan as read
   (later charges: the plan just written), `PROCESSING` and the runner's
-  `processingStartedAt`. A changed plan or lost claim refuses the attempt;
-  no slice is sent and no existing mark is overwritten. Both runners use the
-  returned plan and send only unmarked slices; a wholly marked row completes.
-- No new advisory lock (`INV-LOCK-001` through `INV-LOCK-003`). Provider reads
-  remain outside transactions; canonical ledger recording keeps its Payment
-  row lock. Refusal generations and prefix selection are unchanged.
+  `processingStartedAt`. A lost write sends nothing. Both runners send only
+  the returned plan's unmarked slices; a wholly marked row completes.
+- No advisory lock (`INV-LOCK-001` through `INV-LOCK-003`); provider reads
+  stay outside transactions.
 - A keyed send Stripe refuses with `idempotency_error` is resent once under
   that key with the caller's metadata alone, the pre-evidence body, answered
   with any refund made then. A second refusal moves no money.
-- Limit: legacy refunds without slice evidence cannot be matched; past
-  Stripe's 24-hour key expiry, one never recorded can be refunded again.
-  Unmatched evidence retains existing handling, including the outside-app hold.
-- Proven by `card-refund-resend-preflight.test.ts`,
+- Limit: a legacy refund without slice evidence cannot be matched; past
+  Stripe's 24-hour key expiry it can be made again.
+- Proven by `card-refund-earlier-key.realdb.test.ts`,
+  `card-refund-resend-preflight.test.ts`,
   `payment-transactions-refunds.test.ts`, `payment-recovery.test.ts` and
   `stripe.test.ts`.
 

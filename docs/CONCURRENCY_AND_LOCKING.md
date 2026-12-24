@@ -9301,7 +9301,26 @@ original refund; a second refusal moves no money. Limit: past the key's 24-hour
 expiry, a legacy refund that was never recorded carries no evidence to adopt,
 and its slice can be refunded again.
 
-Counterparts reconciled for this change: open #4472 and the ten latest merged
+A refund made under an EARLIER key of the slice (#5535, `findEarlierKeyRefunds`)
+joins that same compare-and-set. It is found by two plain reads after the
+provider read and the ledger write, the charge's `PaymentRefund` rows and the
+payment's card refund rows, outside every transaction: no lock, key, order,
+writer or Stripe call is added. "Marked on no other row" is therefore read
+unlocked, and that is enough. A slice key names one row's prefix, one charge and
+one amount, so two open rows reach the same earlier key only through a closed row
+both name as maker, for the one slice that key is for. That slice is one debt: a
+refund under its key pays it, however many rows were raised for it. In turn, the
+second row finds the refund marked and holds; racing, both may mark it, and the
+member still gets what the slice owed. A mark another writer lands on THIS row
+between the read and the write fails the compare-and-set, and nothing is sent.
+Limit: a refund Stripe makes after the listing was read is not seen by it.
+
+Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
+#5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the
+dashboard answer and its Undo, and the sender's reservation keep their locks and
+their order.
+
+Counterparts reconciled for #4510: open #4472 and the ten latest merged
 refund PRs #4495, #4490, #4437, #4424, #4419, #4327, #4341, #4307, #4228 and
 #4235. Their Payment-row, global-before-Payment, refund-note and guarded-close
 contracts remain intact. The preflight shares the existing webhook note router
