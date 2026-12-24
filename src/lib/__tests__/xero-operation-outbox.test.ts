@@ -827,6 +827,23 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
     });
 
+    it("marks every create, the waiting one too, when only marking the waiting one fails (#5603)", async () => {
+      waitingCreate("PENDING", null);
+      mocks.updateManyOperation.mockImplementation(async (args: { where: { id?: string } }) => {
+        if (args.where.id) throw new Error("connection lost");
+        return { count: 1 };
+      });
+      vi.mocked(logger.error).mockClear();
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      expect(waitingCreateMarkings()).toHaveLength(1);
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
+      expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
+    });
+
     it("answers the waiting create it just marked when marking every other one fails, and logs what to check (#5603)", async () => {
       waitingCreate("PENDING", "SEND");
       const lost = new Error("connection lost");

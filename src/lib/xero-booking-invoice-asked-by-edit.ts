@@ -83,11 +83,12 @@ function createsXeroWouldEmail(bookingId: string, paymentId: string) {
  * can have failed and been given back since it was read, and another caller's
  * create have been inserted, and failed, in between.
  *
- * A failure of the first statement leaves the last, which covers the failed
- * creates too, to mark them all. If that fails as well: with a live create the
- * edit goes on to queue its credit allocation, which a failure here must not
- * stop, so it is logged. With none nothing is queued yet, and it is thrown: the
- * edit queues neither, and mints no create beside an unmarked failed one.
+ * A failure of an earlier statement, over the failed creates or the waiting one,
+ * leaves the last, which covers both, to mark them all. If that fails as well:
+ * with a live create the edit goes on to queue its credit allocation, which a
+ * failure here must not stop, so it is logged. With none nothing is queued yet,
+ * and it is thrown: the edit queues neither, and mints no create beside an
+ * unmarked failed one.
  */
 export async function markBookingInvoiceCreatesAskedByEdit(
   bookingId: string,
@@ -104,10 +105,14 @@ export async function markBookingInvoiceCreatesAskedByEdit(
     },
   );
   let reused = live;
+  if (live && failedCreatesMarked) {
+    const waitingCreateMarked = await markWaitingCreate(live).catch((error: unknown) => {
+      logger.warn({ err: error, bookingId, operationId: live.id }, "Could not mark a booking's waiting primary Xero invoice create; marking every one that can still run instead (#5603)");
+      return false;
+    });
+    if (waitingCreateMarked) reused = { ...live, invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT };
+  }
   try {
-    if (live && failedCreatesMarked && (await markWaitingCreate(live))) {
-      reused = { ...live, invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT };
-    }
     await markCreatesThatCanRun(bookingId, paymentId, reused);
   } catch (error) {
     if (!reused) throw error;

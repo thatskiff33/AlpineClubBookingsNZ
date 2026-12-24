@@ -854,8 +854,9 @@ Limits. The first three favour the email:
   unmarked and Xero may email it, on that run or a retry. The log gives the row
   the caller was handed, its status and instruction, and the key all the
   invoice's creates share, and tells the officer to check Xero and give the
-  member the net amount. Where only the statement over the failed creates fails,
-  nothing is lost: the every-create statement covers them and still runs.
+  member the net amount. Where only an earlier statement fails, over the failed
+  creates or the waiting one, nothing is lost: the every-create statement covers
+  both and still runs.
 - A marking that fails with no live create is thrown, and the edit queues
   neither a create nor an allocation, as before this change.
 - If the process dies between the edit's commit and the mark, there is no mark,
