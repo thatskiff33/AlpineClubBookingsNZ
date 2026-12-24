@@ -6417,13 +6417,15 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        row, compare-and-set on status, attempts and the plan
                        read; status unchanged. Never a PROCESSING row, never a
                        slice re-sending a failed refund: those stay a question
-                       that holds the row; the member-money journal's answer
+                       that holds the row; never a refund marked on another
+                       row, closed or open; the member-money journal's answer
                        posts in the same transaction, as it does for an
                        officer's answer; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
-                       slice re-sending a failed refund, or when the owed
+                       slice re-sending a failed refund, for a refund marked
+                       on another row, closed or open, or when the owed
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
@@ -6455,6 +6457,21 @@ retries are spent again (#4368, #4492). The developer repair (#5268) takes the
 same lock and the same guard, so it loses to, or shuts out, any of the three
 in the same way.
 
+"Nothing left owed" also marks each planned slice with the refund that fills it
+(`madeRefundId`, #5535, `INV-PAY-147`). If that refund fails later, the row
+raised for it records the marked row as its maker. Limit: a slice re-sent for a
+refund Stripe failed stays unmarked, because the mark would make that failure's
+Xero note cover this refund (#4312). Should the refund it closed on then fail
+too, one the app made is owed again on a row of its own, but its maker is read
+from the refund's metadata; one made in the Stripe dashboard is alerted and
+audited, and owed on no row (`not-resent`, `INV-PAY-128`).
+
+Only a mark stops a dashboard refund being recorded against a second debt. Two
+closes leave none: that re-sent slice's, and any an older release made. The
+refund either row closed on can then be used again: matched to, or recorded by an
+officer against, another open debt of the same cents, which then reads as paid.
+Closing that gap is a follow-up task.
+
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing. The runner, refused for a broken
 cap, stops the row as above; an inline send refused because a dashboard refund
@@ -6473,11 +6490,18 @@ retries before freezing or sending, so the next attempt checks its refunds too.
 Stored plans retain their original slices. Exact `refundSliceKey`
 evidence marks an unmarked stored-plan slice with its refund, compare-and-set
 on the plan and the runner's `PROCESSING` claim (`INV-PAY-147`); a lost guard
-sends nothing. Both runners send only the returned plan's unmarked slices,
-including after Stripe forgets the key; a wholly marked row completes. A
-counted outside-app refund without a matching slice key since the debt's
-creation second stops the whole row for an officer;
-there is no amount matching, automatic adoption or debt close. An incomplete
+sends nothing. The claim is read again before the plan is handed over, mark or
+no mark, so a run whose row was closed while it stalled sends nothing (#5535).
+Both runners send only the returned plan's unmarked slices,
+including after Stripe forgets the key; a wholly marked row completes. When a
+debt moved to a new key because the refund that answered it failed later, a
+refund the app made under an earlier key, its reply lost, never marks the slice:
+it may have been counted toward another debt since, so it stops the whole row for
+an officer (#5535). So does one under the present key that another row has
+already used. A counted outside-app refund
+without a matching slice key since the debt's creation second stops the whole
+row for an officer; there is no amount matching, no adoption of such a refund
+and no debt close. An incomplete
 page or unavailable evidence fails the attempt without sending, using normal
 backoff. Marked slices are not sent or checked. The specialised combined-group
 executors retain their own replay protocols.
@@ -6563,8 +6587,9 @@ itself such a retry, or Stripe created it before the cutoff migration
 a migration history that lacks it): it may have failed while nothing could
 notice, and may already have been paid by hand. So too (#4210, `INV-PAY-142`)
 when a row that may have made it - any whose runner metadata it carries, or
-whose slice it fills - was closed "Paid another way" (a completed close record
-keyed on that row, read under the same lock): the close's bank transfer may
+whose slice it fills - or a row raised for an earlier failure of that debt
+(#5535) was closed "Paid another way" (a completed close record keyed on that
+row, read under the same lock): the close's bank transfer may
 already have paid it, so an officer checks it. A refund naming no booking of
 the payment (made in the Stripe dashboard, or a legacy group refund) is taken
 out of the refunded total, alerted with its Stripe id and audited, never

@@ -1,0 +1,119 @@
+import type { Prisma } from "@prisma/client";
+import type Stripe from "stripe";
+import { describe, expect, it } from "vitest";
+import { earlierKeyRefundsToHold, type CardRefundSenderRow } from "@/lib/card-refund-earlier-key-refund";
+import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
+import { buildCardRefundFailedLaterRecoveryKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
+import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
+
+/**
+ * #5535 (INV-PAY-147): which counted refunds hold a card refund row. The money and the locks are proved on real
+ * PostgreSQL in `card-refund-earlier-key.realdb.test.ts`; each condition of the rule is pinned here on its own.
+ */
+const OWED = 4_000;
+const slice = (overrides: Partial<RefundAllocationSlice> = {}): RefundAllocationSlice => ({ paymentTransactionId: "charge", amountCents: OWED, ...overrides });
+type RowOverrides = Partial<Omit<CardRefundSenderRow, "allocationPlan">> & { allocationPlan?: RefundAllocationSlice[] };
+const row = (id: string, { allocationPlan = [slice()], ...overrides }: RowOverrides = {}): CardRefundSenderRow => ({
+  id,
+  type: "REFUND_BOOKING_MODIFICATION",
+  idempotencyKey: `recovery_${id}`,
+  stripeKeyPrefix: `modify_dates_refund_${id}`,
+  bookingId: "booking",
+  allocationPlan: allocationPlan as unknown as Prisma.JsonArray,
+  ...overrides,
+});
+/** The cancellation's row: its refunds carry their own metadata, unlike an edit's. */
+const cancellation = (allocationPlan: RefundAllocationSlice[] = [slice()]) =>
+  row("cancel", { idempotencyKey: "booking_cancel_refund_recovery_booking", stripeKeyPrefix: null, allocationPlan });
+/** The row a refund's later failure raised. */
+const raisedFor = (refundId: string, made?: string) =>
+  row("raised", { idempotencyKey: buildCardRefundFailedLaterRecoveryKey(refundId), stripeKeyPrefix: `card_refund_failed_later_${refundId}`, allocationPlan: [slice(made ? { madeByOperationId: made } : {})] });
+const refund = (id: string, metadata: Record<string, string> = {}, amount = OWED) => ({ id, amount, metadata }) as unknown as Stripe.Refund;
+const unstamped = (id: string, maker: CardRefundSenderRow, amount?: number) => refund(id, cardRefundOperationRefundMetadata(maker), amount);
+const stamped = (id: string, maker: CardRefundSenderRow, metadata = cardRefundOperationRefundMetadata(maker)) =>
+  refund(id, { ...metadata, [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(cardRefundOperationStripeKeyPrefix(maker), slice()) });
+
+/** What holds `sending`: `failed` refunds are listed by Stripe but do not count, `counted` ones do both. */
+function holds(sending: CardRefundSenderRow, others: CardRefundSenderRow[], counted: Stripe.Refund[], failed: Stripe.Refund[] = []) {
+  return earlierKeyRefundsToHold({
+    operationId: sending.id,
+    plan: sending.allocationPlan as unknown as RefundAllocationSlice[],
+    paymentTransactionId: "charge",
+    rows: [sending, ...others],
+    listed: [...counted, ...failed],
+    counted,
+  });
+}
+
+describe("the app's own refund with no slice key", () => {
+  const cancel = cancellation();
+  const raised = raisedFor("re_dashboard", "cancel");
+  const dashboard = refund("re_dashboard");
+
+  it("holds when a row before this one sends that metadata and those cents", () => {
+    expect(holds(raised, [cancel], [unstamped("re_app", cancel)], [dashboard])).toEqual(["re_app"]);
+  });
+  it("sends when its cents differ", () => {
+    expect(holds(raised, [cancel], [unstamped("re_app", cancel, OWED - 1)], [dashboard])).toEqual([]);
+  });
+  it("sends when a slice is already marked with it", () => {
+    expect(holds(raised, [cancel, row("other", { allocationPlan: [slice({ madeRefundId: "re_app" })] })], [unstamped("re_app", cancel)], [dashboard])).toEqual([]);
+  });
+  it("sends when only a row of another debt sends that metadata", () => {
+    const edit = row("edit");
+    expect(holds(raised, [cancel, edit], [unstamped("re_app", edit)], [dashboard])).toEqual([]);
+  });
+  it("holds the row itself only once a failure moved its slice", () => {
+    expect(holds(cancellation(), [], [unstamped("re_app", cancel)], [dashboard])).toEqual([]);
+    expect(holds(cancellation([slice({ failedRefundIds: ["re_dashboard"] })]), [], [unstamped("re_app", cancel)], [dashboard])).toEqual(["re_app"]);
+  });
+});
+
+describe("a refund whose slice key no row of this debt builds", () => {
+  const cancel = cancellation();
+  const raised = raisedFor("re_failed", "cancel");
+  /** A row of another booking's shape: nothing the payment holds builds this key. */
+  const gone = row("gone");
+  const edit = row("edit");
+
+  it("sends when the move is proved: the failed refund was made outside the app", () => {
+    expect(holds(raised, [cancel], [stamped("re_app", gone)], [refund("re_failed")])).toEqual([]);
+  });
+  it.each([
+    ["the failed refund is the app's and names no row", [unstamped("re_failed", cancel)]],
+    ["the failed refund carries only a slice key, which no row here builds", [stamped("re_failed", row("lost"), {})]],
+    ["Stripe does not list the failed refund", []],
+  ])("holds when %s", (_why, failed) => {
+    expect(holds(raised, [cancel], [stamped("re_app", gone)], failed)).toEqual(["re_app"]);
+  });
+  it("sends when a row that cannot have made the failed refund builds the key", () => {
+    expect(holds(raised, [cancel, edit], [stamped("re_app", edit)], [unstamped("re_failed", cancel)])).toEqual([]);
+  });
+  it("holds when the row that builds it may have made the failed refund, or that refund is not listed", () => {
+    const guess = raisedFor("re_failed");
+    expect(holds(guess, [cancel, edit], [stamped("re_app", edit)], [unstamped("re_failed", edit)])).toEqual(["re_app"]);
+    expect(holds(guess, [cancel, edit], [stamped("re_app", edit)], [])).toEqual(["re_app"]);
+  });
+  it("holds a row re-planned for a failed refund another row made", () => {
+    const replanned = cancellation([slice({ failedRefundIds: ["re_failed"] })]);
+    expect(holds(replanned, [edit], [stamped("re_app", gone)], [stamped("re_failed", edit)])).toEqual(["re_app"]);
+    expect(holds(replanned, [edit], [stamped("re_app", gone)], [stamped("re_failed", replanned)])).toEqual([]);
+  });
+});
+
+describe("a refund whose slice key a row of this debt builds", () => {
+  const cancel = cancellation();
+  const raised = raisedFor("re_dashboard", "cancel");
+
+  it("holds one, or several, marked or not", () => {
+    const marked = cancellation([slice({ madeRefundId: "re_app" })]);
+    const app = stamped("re_app", cancel);
+    expect(holds(raised, [marked], [app], [refund("re_dashboard")])).toEqual(["re_app"]);
+    expect(holds(raised, [cancel], [app, stamped("re_app2", raised)], [refund("re_dashboard")])).toEqual(["re_app", "re_app2"]);
+  });
+  it("ignores a refund this plan is marked with, and a slice already made", () => {
+    const made = { ...raised, allocationPlan: row("plan", { allocationPlan: [slice({ madeRefundId: "re_mine" })] }).allocationPlan };
+    expect(holds(made, [cancel], [stamped("re_app", cancel), stamped("re_mine", cancel)], [refund("re_dashboard")])).toEqual([]);
+  });
+});

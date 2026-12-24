@@ -14,6 +14,7 @@ import {
   debtView,
   followDashboardAnswersInJournal,
   markSlice,
+  refundsMarkedOnPayment,
   sliceResendsAFailure,
   writeAnsweredPlan,
   writeDecisions,
@@ -38,6 +39,8 @@ const ALREADY = "This Stripe refund already has an answer. Undo that answer firs
 const SENDING = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 const RESENDS_FAILURE =
   "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
+const PAID_ANOTHER_DEBT =
+  "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of these debts, then settle what this one still owes.";
 const CLOSED = "This card refund is already closed, so that Stripe refund link cannot be undone.";
 
 async function owedNow(tx: Prisma.TransactionClient, operation: { id: string; idempotencyKey: string; amountCents: number; paymentId: string }): Promise<number> {
@@ -131,6 +134,8 @@ export async function answerDashboardRefund(input: {
       await followDashboardAnswersInJournal(tx, journal, { paymentId: prior.paymentId, justAnswered: new Set([prior.stripeRefundId]) });
       return;
     }
+    // Marked on a row, closed or open: that debt is the one it paid (#5535).
+    if ((await refundsMarkedOnPayment(tx, prior.paymentId)).has(prior.stripeRefundId)) throw new DeadCardRefundActionError(PAID_ANOTHER_DEBT, 409);
     const found = dashboardRefundCandidates(view, [debtView(operation)], prior.paymentTransactionId);
     // Two slices of the same amount are not ordered into one. One match is
     // the officer's "this debt": a slice on this charge. Anything else would
