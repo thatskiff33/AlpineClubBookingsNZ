@@ -65,7 +65,7 @@ export function ibSettlementFigureParagraph(input: {
       );
     }
     parts.push(
-      `The app does not know whether the member paid that ${input.uncountedExcess}, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund, and an earlier alert may have been about the same credit note. If money was already given back for it, recorded in the app or not, do not give it back again. Refund or credit it only if the member paid it and has not had it back.`,
+      `The app does not know whether the member paid that ${input.uncountedExcess}, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund, and an earlier alert may have been about the same credit note. If this same money was already given back, recorded in the app or not, do not give it back again. Refund or credit it only if the member paid it and has not had it back.`,
       `${noScreenToCorrectABankPayment("you give the money back outside the app, or the recorded amount is wrong")}. If the booking is not cancelled yet, have that done before it is: a later cancellation may otherwise give back some or all of the same money.`,
       "If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.",
     );
