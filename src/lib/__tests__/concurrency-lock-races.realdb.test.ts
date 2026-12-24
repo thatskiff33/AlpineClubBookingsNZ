@@ -759,12 +759,11 @@ import "./xero-refund-note-link-repair-void-race.realdb.test";
 // #6010 reuses it to prove a card refund whose Xero credit note was voided waits
 // for an officer: the held money, the refunds beside it still raised, the spare
 // marking under lock(1), and a void landing while another of the payment's notes
-// is queued or running. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; they own
-// and clean their own `race-6010h-` and `race-6010q-` fixtures. The officer's
-// answer (`card-refund-void-answer.realdb.test.ts`) is deliberately not imported:
-// it runs in the kept-change step and its own real-PostgreSQL shard, and this
-// file already ends near Node's default heap limit.
+// is queued or running; and that the officer's answer is recorded once, for that
+// refund alone. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; they own and clean
+// their own `race-6010h-`, `race-6010q-` and `race-6010a-` fixtures.
 import "./card-refund-void-hold.realdb.test";
+import "./card-refund-void-answer.realdb.test";
 import "./card-refund-void-queued-note.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
