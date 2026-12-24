@@ -12,6 +12,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 
 // Shown for a bare 403 on the lodge list, in place of the raw word "Forbidden"
@@ -121,8 +122,10 @@ export function NoticeAudiencePicker({
   const [listsReloadToken, setListsReloadToken] = useState(0);
 
   const [search, setSearch] = useState("");
-  const [results, setResults] = useState<MemberResult[]>([]);
-  const [searching, setSearching] = useState(false);
+  const { results, searching, error: searchError } = useDebouncedMemberSearch<MemberResult>({
+    query: search,
+    params: { pageSize: "20" },
+  });
   // Whether the member-search results popup is open. Driven open on typing and
   // dismissed on Escape / focus leaving the combobox (a lightweight combobox,
   // no arrow-key activedescendant navigation — the results stay tab-reachable).
@@ -171,40 +174,6 @@ export function NoticeAudiencePicker({
     };
   }, [listsReloadToken]);
 
-  // Debounced member search.
-  useEffect(() => {
-    const term = search.trim();
-    if (term.length < 2) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-    let cancelled = false;
-    setSearching(true);
-    const handle = window.setTimeout(async () => {
-      try {
-        const res = await fetch(
-          `/api/admin/members?search=${encodeURIComponent(term)}&pageSize=20`,
-          { credentials: "same-origin" },
-        );
-        if (!res.ok) {
-          if (!cancelled) setResults([]);
-          return;
-        }
-        const data = (await res.json()) as { members?: MemberResult[] };
-        if (!cancelled) setResults(data.members ?? []);
-      } catch {
-        if (!cancelled) setResults([]);
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 300);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(handle);
-    };
-  }, [search]);
-
   const composed = useMemo<Audience[]>(() => {
     if (mode === "everyone") {
       return [{ kind: "ALL_MEMBERS" }];
@@ -252,7 +221,6 @@ export function NoticeAudiencePicker({
         : [...prev, { id: member.id, label }],
     );
     setSearch("");
-    setResults([]);
     setResultsOpen(false);
   }, []);
 
@@ -455,6 +423,10 @@ export function NoticeAudiencePicker({
                   {searching ? (
                     <p className="px-3 py-2 text-xs text-muted-foreground">
                       Searching...
+                    </p>
+                  ) : searchError ? (
+                    <p role="alert" className="px-3 py-2 text-xs text-destructive">
+                      {searchError}
                     </p>
                   ) : results.length === 0 ? (
                     <p className="px-3 py-2 text-xs text-muted-foreground">

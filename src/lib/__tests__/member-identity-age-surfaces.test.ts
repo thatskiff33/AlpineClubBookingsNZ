@@ -49,6 +49,9 @@ const AGE_LABEL_SURFACES = [
   "src/components/admin/family-groups/request-review-card.tsx",
   "src/components/admin/family-groups/login-holder-section.tsx",
   "src/components/admin/family-group-editor.tsx",
+  // The editor's member lookup, moved out of the editor (#5347 step 14): the
+  // same rows from the same admin route, carried to the same screen.
+  "src/components/admin/family-groups/use-family-group-member-search.ts",
   "src/app/(admin)/admin/membership/family-groups/page.tsx",
   "src/components/admin/family-groups/family-suggestions-panel.tsx",
 ] as const;

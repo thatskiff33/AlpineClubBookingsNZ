@@ -17,6 +17,7 @@ import {
   itShowsEveryRefusal,
   itWordsA403Save,
   itWordsABareForbiddenLoad,
+  itWordsARefusedMemberSearch,
 } from "@/lib/__tests__/support/failed-write-cases";
 
 // The joining-fee preview runs its own fetch; it is not under test here.
@@ -27,7 +28,7 @@ vi.mock("@/components/admin/joining-fee-preview", async (importOriginal) => ({
 }));
 
 import ApprovalMappingPanel from "../approval-mapping-panel";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "../refusal-text";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal";
 
 const application = {
   id: "application-1",
@@ -129,6 +130,7 @@ describe("approval mapping panel", () => {
     };
     itKeepsAWordedForbiddenLoad({ submit: searchRefused });
     itWordsABareForbiddenLoad({ submit: searchRefused, viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON });
+    itWordsARefusedMemberSearch({ submit: searchRefused });
 
     it("lists the members found", async () => {
       installFetch({});

@@ -20,21 +20,25 @@ import {
   usePolicyScopeOptions,
 } from "./policy-scope-select"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
-import {
-  saveRefusalFromResponse,
-  useSectionEditState,
-} from "@/hooks/use-section-edit-state"
+import { sendWrite, type WriteReply } from "@/hooks/refused-write"
+import { loadRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
-import { apiErrorMessageFromResponse, ApiRefusalError } from "@/lib/api-error-message"
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message"
+import {
+  MIN_STAY_LOAD_FAILED, MIN_STAY_SAVE_FAILED,
+  MIN_STAY_VIEW_FORBIDDEN,
+  minimumStayWrites,
+  minimumStaySavedNotReloaded,
+  type MinimumStayWrite,
+} from "./minimum-stay-refusals"
+import { reloadAfterSaved, useWriteInFlight } from "./policy-list-writes"
 import { dateOnlyFromIsoString } from "@/lib/date-only"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
 import { DAY_LABELS, type MinStayPolicy } from "./types"
-
-const SAVE_FALLBACK = "Failed to save"
 
 /**
  * One open minimum-stay editor's draft. Like the booking-periods section, the
@@ -144,7 +148,7 @@ function MinStayForm({
     // The section renders its own `PolicyFeedback` above the list, so the
     // success copy is set by the parent when the form closes.
     successMessage: "",
-    saveErrorFallback: SAVE_FALLBACK,
+    saveErrorFallback: MIN_STAY_SAVE_FAILED,
     // #2143: an Edit -> Save that changed nothing must not reach the PUT, which
     // logs and revalidates unconditionally. Creating is the first-save
     // exception: there is no persisted row for the draft to be unchanged FROM.
@@ -342,6 +346,13 @@ export function MinimumNightStaySection() {
   const rowHeadings = useRowHeadings()
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
+  const { writing, track } = useWriteInFlight()
+
+  const resetMinStayForm = useCallback(() => {
+    setShowMinStayForm(false)
+    setEditingMinStayId(null)
+    setEditingDraft(NEW_MIN_STAY_DRAFT)
+  }, [])
 
   /**
    * Load the list for the CURRENT scope.
@@ -372,14 +383,12 @@ export function MinimumNightStaySection() {
             : "/api/admin/booking-policies/minimum-stay",
           { signal }
         )
-        if (!res.ok) throw new Error("Failed to fetch minimum stay policies")
+        if (!res.ok) throw await loadRefusalFromResponse(res, MIN_STAY_LOAD_FAILED, MIN_STAY_VIEW_FORBIDDEN)
         const data: unknown = await res.json()
-        if (!Array.isArray(data)) {
-          throw new Error("Failed to read minimum stay policies")
-        }
+        if (!Array.isArray(data)) throw new Error(MIN_STAY_LOAD_FAILED)
         const policies = data.map(parseMinStayPolicy)
         if (policies.some((policy) => policy === null)) {
-          throw new Error("Failed to read minimum stay policies")
+          throw new Error(MIN_STAY_LOAD_FAILED)
         }
         if (scopeRef.current !== scope) return false
         setMinStayPolicies(policies as MinStayPolicy[])
@@ -393,7 +402,7 @@ export function MinimumNightStaySection() {
         setShowMinStayForm(false)
         setEditingMinStayId(null)
         setEditingDraft(NEW_MIN_STAY_DRAFT)
-        setError(err instanceof Error ? err.message : "Unknown error")
+        setError(refusalMessageOr(err, MIN_STAY_LOAD_FAILED))
         return false
       } finally {
         if (scopeLoad && scopeRef.current === scope) setLoadingMinStay(false)
@@ -404,21 +413,16 @@ export function MinimumNightStaySection() {
 
   useEffect(() => {
     scopeRef.current = scopeLodgeId
+    // A message about the list we are leaving is not true of the next one.
+    setError("")
+    setSuccess("")
     // An open editor belongs to the partition we are leaving, so a scope change
     // closes it. Its row id would otherwise stay pointed at the old partition.
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
+    resetMinStayForm()
     const controller = new AbortController()
     void fetchMinStay({ signal: controller.signal, scopeLoad: true })
     return () => controller.abort()
-  }, [fetchMinStay, scopeLodgeId])
-
-  function resetMinStayForm() {
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
-  }
+  }, [fetchMinStay, resetMinStayForm, scopeLodgeId])
 
   /** Close the open editor and clear the message it mirrored up (#2142 review). */
   function cancelMinStayForm() {
@@ -461,22 +465,32 @@ export function MinimumNightStaySection() {
 
   /**
    * Close every write affordance until an awaited refresh proves the current
-   * keyed snapshot authoritative again. This also recovers from a 409 or from
-   * a successful write whose response body cannot be read.
+   * keyed snapshot authoritative again. This also recovers from a 409.
    */
   const refreshAfterMutation = useCallback(async (): Promise<boolean> => {
     if (!policyScopeReady || scopeRef.current !== scopeLodgeId) return false
     setLoadedScope(UNLOADED_SCOPE)
-    setShowMinStayForm(false)
-    setEditingMinStayId(null)
-    setEditingDraft(NEW_MIN_STAY_DRAFT)
+    resetMinStayForm()
     return fetchMinStay({ scopeLoad: true })
-  }, [fetchMinStay, policyScopeReady, scopeLodgeId])
+  }, [fetchMinStay, policyScopeReady, resetMinStayForm, scopeLodgeId])
+
+  /** After a saved write: reload the list, and say it was saved if only the reload failed. */
+  const refreshAfterSaved = useCallback(
+    (write: MinimumStayWrite) => reloadAfterSaved(refreshAfterMutation, () => scopeRef.current === scopeLodgeId, () => setError(minimumStaySavedNotReloaded(write))),
+    [refreshAfterMutation, scopeLodgeId],
+  )
+
+  /** After a 409: reload the list, then show the route's sentence, and say so if the reload failed. */
+  const showConflict = useCallback(async (message: string) => {
+    const refreshed = await refreshAfterMutation()
+    setError(refreshed ? message : `${message} The latest policies could not be loaded; try again.`)
+  }, [refreshAfterMutation])
 
   /**
    * The open editor's transport. Ordinary failures throw so
-   * `useSectionEditState` surfaces them. A 409 or a successful-but-unreadable
-   * response closes the stale editor and awaits a fresh authoritative list.
+   * `useSectionEditState` surfaces them, and so does a result that could not be
+   * confirmed: the editor stays open with what was typed. A 409 closes the stale
+   * editor and awaits a fresh authoritative list.
    */
   const submitMinStay = useCallback(
     async (draft: MinStayDraft): Promise<MinStayDraft> => {
@@ -488,10 +502,10 @@ export function MinimumNightStaySection() {
       const url = editingMinStayId
         ? `/api/admin/booking-policies/minimum-stay/${editingMinStayId}`
         : "/api/admin/booking-policies/minimum-stay"
-      const method = editingMinStayId ? "PUT" : "POST"
+      const write: MinimumStayWrite = editingMinStayId ? "update" : "create"
 
-      const res = await fetch(url, {
-        method,
+      const reply = await sendWrite(() => fetch(url, {
+        method: editingMinStayId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: draft.name,
@@ -504,29 +518,17 @@ export function MinimumNightStaySection() {
           // Partition is set at creation; edits keep the row's partition.
           ...(editingMinStayId ? {} : scopeLodgeId ? { lodgeId: scopeLodgeId } : {}),
         }),
-      })
-      if (!res.ok) {
-        const refusal = await saveRefusalFromResponse(res, SAVE_FALLBACK)
-        if (res.status === 409) {
-          const refreshed = await refreshAfterMutation()
-          setError(
-            refreshed
-              ? refusal.message
-              : `${refusal.message} The latest policies could not be loaded; try again.`,
-          )
-          editorFocus.close()
-          return draft
-        }
-        throw refusal
+      }), minimumStayWrites(scopeLodgeId !== null)[write])
+      if (!reply.ok) {
+        if (reply.status !== 409) throw new ApiRefusalError(reply.message)
+        await showConflict(reply.message)
+        editorFocus.close()
+        return draft
       }
-      const wasEditing = editingMinStayId !== null
-      const saved = parseMinStayPolicy(await res.json().catch(() => null))
+      const saved = parseMinStayPolicy(reply.body)
       if (saved) applyServerPolicy(saved)
-      const refreshed = await refreshAfterMutation()
-      if (refreshed) {
-        setSuccess(
-          wasEditing ? "Minimum stay policy updated" : "Minimum stay policy created",
-        )
+      if (await refreshAfterSaved(write)) {
+        setSuccess(write === "update" ? "Minimum stay policy updated" : "Minimum stay policy created")
       }
       editorFocus.close()
       return saved ? toDraft(saved) : draft
@@ -536,7 +538,9 @@ export function MinimumNightStaySection() {
       scopeLodgeId,
       applyServerPolicy,
       policyScopeReady,
-      refreshAfterMutation, editorFocus,
+      refreshAfterSaved,
+      showConflict,
+      editorFocus,
     ],
   )
 
@@ -546,6 +550,12 @@ export function MinimumNightStaySection() {
   // `rowFocus` returns to the row's toggle, its Edit after a delete, or the card.
   const rowActionRef = useRef(false)
   const [rowActionId, setRowActionId] = useState<string | null>(null)
+
+  /** A refused or unconfirmed row write. Awaited, so the row stays busy until a 409's reload is on screen. */
+  async function showRowRefusal({ status, message }: Extract<WriteReply, { ok: false }>) {
+    if (status === 409) await showConflict(message)
+    else setError(message)
+  }
 
   async function handleDeleteMinStay(policy: MinStayPolicy) {
     if (!policyScopeReady || rowActionRef.current) return
@@ -560,38 +570,20 @@ export function MinimumNightStaySection() {
     rowActionRef.current = true
     setRowActionId(policy.id)
     try {
-      const res = await fetch(
-        `/api/admin/booking-policies/minimum-stay/${policy.id}`,
-        {
+      const reply = await sendWrite(
+        () => fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ version: policy.version }),
-        },
+        }),
+        minimumStayWrites(scopeLodgeId !== null).delete,
       )
-      if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, "Failed to deactivate")
-        if (res.status === 409) {
-          const refreshed = await refreshAfterMutation()
-          setError(
-            refreshed
-              ? message
-              : `${message} The latest policies could not be loaded; try again.`,
-          )
-          return
-        }
-        throw new Error(message)
-      }
-      const body = await res.json().catch(() => null) as
-        | { policy?: unknown }
-        | null
-      const saved = parseMinStayPolicy(body?.policy)
+      if (!reply.ok) return await showRowRefusal(reply)
+      const saved = parseMinStayPolicy(reply.body.policy)
       if (saved) applyServerPolicy(saved)
-      const refreshed = await refreshAfterMutation()
-      if (refreshed) {
+      if (await refreshAfterSaved("delete")) {
         setSuccess("Minimum stay policy deleted — it is listed as inactive")
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error")
     } finally {
       rowActionRef.current = false
       setRowActionId(null)
@@ -619,33 +611,20 @@ export function MinimumNightStaySection() {
     const focusAnchor = rowFocus.capture(toggleKey(policy.id))
     rowActionRef.current = true
     setRowActionId(policy.id)
+    const write: MinimumStayWrite = policy.active ? "deactivate" : "activate"
     try {
-      const res = await fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          active: !policy.active,
-          version: policy.version,
+      const reply = await sendWrite(
+        () => fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ active: !policy.active, version: policy.version }),
         }),
-      })
-      if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, "Failed to update")
-        if (res.status === 409) {
-          const refreshed = await refreshAfterMutation()
-          setError(
-            refreshed
-              ? message
-              : `${message} The latest policies could not be loaded; try again.`,
-          )
-          return
-        }
-        throw new Error(message)
-      }
-      const saved = parseMinStayPolicy(await res.json().catch(() => null))
+        minimumStayWrites(scopeLodgeId !== null)[write],
+      )
+      if (!reply.ok) return await showRowRefusal(reply)
+      const saved = parseMinStayPolicy(reply.body)
       if (saved) applyServerPolicy(saved)
-      await refreshAfterMutation()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error")
+      await refreshAfterSaved(write)
     } finally {
       rowActionRef.current = false
       setRowActionId(null)
@@ -704,6 +683,7 @@ export function MinimumNightStaySection() {
           options={policyScope}
           value={scopeLodgeId}
           onChange={setScopeLodgeId}
+          disabled={writing}
           id="min-stay-scope"
         />
 
@@ -771,7 +751,7 @@ export function MinimumNightStaySection() {
                   policyId={editingMinStayId}
                   initial={editingDraft}
                   canEdit={canEdit}
-                  onSubmit={submitMinStay}
+                  onSubmit={(draft) => track(() => submitMinStay(draft))}
                   onCancel={cancelMinStayForm}
                   onError={setError}
                 />
@@ -809,7 +789,7 @@ export function MinimumNightStaySection() {
                               disabled={rowActionId === policy.id}
                               {...editorFocus.triggerProps(toggleKey(policy.id))}
                               {...rowHeadings.describedBy(policy.id)}
-                              onClick={() => void handleToggleMinStay(policy)}
+                              onClick={() => void track(() => handleToggleMinStay(policy))}
                             >
                               {policy.active ? "Deactivate" : "Activate"}
                             </ViewOnlyActionButton>
@@ -830,7 +810,7 @@ export function MinimumNightStaySection() {
                               say what a soft delete actually leaves behind.
                             */}
                             {policy.active && (
-                              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" disabled={rowActionId === policy.id} {...rowHeadings.describedBy(policy.id)} onClick={() => void handleDeleteMinStay(policy)}>
+                              <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="destructive" size="sm" disabled={rowActionId === policy.id} {...rowHeadings.describedBy(policy.id)} onClick={() => void track(() => handleDeleteMinStay(policy))}>
                                 Delete
                               </ViewOnlyActionButton>
                             )}

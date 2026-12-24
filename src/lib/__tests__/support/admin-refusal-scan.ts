@@ -34,22 +34,23 @@ const genericReaders = new Map([
 ]);
 export interface Site {
   file: string;
-  /** For the failure message only: a pending entry never names a line. */
+  /** For the failure message only: a baseline entry never names a line. */
   line: number;
   rule: keyof typeof remedies;
   /** The rule and the site's syntax, comments and spacing removed. */
   key: string;
-  /** A site no pending entry may excuse. */
+  /** A site no baseline entry may excuse. */
   strict: boolean;
 }
 
 /**
- * What separates the sites found from the reviewed list, as failure lines.
- * Entries are spent one per site, so a second copy of a listed site fails, and
- * so does an entry left over once its site has gone.
+ * What separates the sites found from a baseline, as failure lines. The census
+ * passes an empty baseline: no site is excused (#5347). Entries are spent one
+ * per site, so a second copy of a listed site fails, and so does an entry left
+ * over once its site has gone; the census's own tests exercise both.
  */
-export function differences(sites: Site[], pending: Record<string, readonly string[]>) {
-  const remaining = Object.entries(pending).flatMap(([file, keys]) => keys.map(key => `${file}: ${key}`));
+export function differences(sites: Site[], baseline: Record<string, readonly string[]>) {
+  const remaining = Object.entries(baseline).flatMap(([file, keys]) => keys.map(key => `${file}: ${key}`));
   const errors: string[] = [];
   for (const { file, line, rule, key, strict } of sites) {
     const index = strict ? -1 : remaining.indexOf(`${file}: ${key}`);

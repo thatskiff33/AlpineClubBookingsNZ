@@ -141,7 +141,7 @@ describe.each(REPLY_SPEEDS)("a control disabled while busy keeps focus ($speed r
       { ok: false, body: { error: REFUSAL } },
       { delayMs, load: { rooms: [{ id: "room-a", name: "Alpine", bedCount: 4 }] } },
     );
-    render(<RequestedRoomEditor bookingId="bk_1" initialRoom={null} canEdit />);
+    render(<RequestedRoomEditor bookingId="bk_1" initialRoom={null} canEdit audience="admin" />);
     await screen.findByRole("option", { name: /Alpine/ });
     fireEvent.change(screen.getByLabelText("Preferred room"), { target: { value: "room-a" } });
     const button = screen.getByRole("button", { name: "Save preferred room" });

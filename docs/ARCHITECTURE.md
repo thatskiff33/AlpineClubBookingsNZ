@@ -1929,10 +1929,15 @@ file using the hook, a 403 status test that skips these helpers,
 `apiRefusalFromResponse` and the shared reason named directly. It also checks
 pages, panels and helpers under `src/app/(admin)/` and `src/components/admin/`
 for local 403 handling, the shared reason named directly, generic error
-wording and raw failed-reply text. It follows local bindings, not calls across
-files. Remove each matching site from `admin-refusal-pending.ts` as its area
-migrates (#5347), then delete the list and require zero findings. No entry
-excuses a hook rule or the `ForbiddenSaveError` ban. Any other
+wording and raw failed-reply text, and it requires zero findings: no site is
+excused and there is no list of exceptions (the last one went with #5347). It
+follows local bindings, not calls across files. A screen that words a refusal
+for a write whose outcome can be unknown says so (a dropped connection, a
+server fault that may follow a commit, a success reply that cannot be read)
+rather than "Failed", and never "saved": `writeOutcomeSentence` and
+`contendedWriteRefusalSentence` in `src/hooks/refused-write.ts` hold the rule.
+Its `sendWrite` sends a write and applies the whole rule, a `useSectionEditState`
+card's save included, and a screen adds only its own words. Any other
 sentence the officer should read is thrown as an `ApiRefusalError`
 (`src/lib/api-error-message.ts`). Everything else (a request that never got an answer, an
 unreadable body, a bug) shows the section's required `saveErrorFallback`, and
@@ -2121,6 +2126,26 @@ contracts. Xero's shared error classifier makes that boundary structural:
 `clientMessage` is fixed browser-safe copy, while `diagnosticMessage` may hold
 provider Detail/Message/Title fields, raw runtime text, HTTP status, or a Xero
 correlation ID and is restricted to structured server logs.
+
+A refused read or write outside the admin roots the refusal census scans (shared
+hooks, `src/lib` request wrappers, and components that serve both an admin and a
+member) is worded through the same readers (#5347 step 14). `AuditTimeline`
+requires its view sentence, because its routes need different permissions, and
+the requested-room editor requires its `audience`; a member is told a sentence
+from `src/lib/member-refusal-copy.ts`, never "your admin role". Every
+control that finds a member to pick through one of the two search routes
+(`GET /api/admin/members`, `GET /api/admin/family-groups/member-search`) reads a
+refusal through `src/hooks/member-search-refusal.ts`, most of them by way of
+`useDebouncedMemberSearch`, and never says that nobody was found beside it. Both
+routes answer an admin without Membership view with the same 401 as a lapsed
+sign-in, so that sentence names both causes. Two reads of the members route are
+not such a control and keep their own handling: the members list, and the audit
+log's look-up of the name for a member id already in the address, which falls
+back to a neutral label. A Xero read keeps the worded 502 and
+503 (`src/hooks/xero-read-refusal.ts`), and `admin-member-xero-actions.ts` sends
+its writes through `sendWrite` with the recovery flags kept. The census does not
+scan these roots: most of what it would find there is server code, or a member or
+public page where the remedies it names are the wrong words.
 
 ## Core Data Model
 
