@@ -79,6 +79,7 @@ import {
   getCapacityShortNights,
   type AdvisoryNight,
 } from "../_lib/capacity-advisory";
+import { BOOKING_WRITE_OUTCOME, CHECK_MY_BOOKINGS, createServerFault } from "../_lib/create-server-fault";
 import { readJsonOrNull } from "../_lib/read-json-or-null";
 import {
   isReviewReasonMissingMessage,
@@ -106,13 +107,9 @@ import {
  * sends the member to My Bookings rather than claiming nothing happened. Kept
  * in this file so the #2668 contract walk reads it inside each catch.
  */
-const CHECK_MY_BOOKINGS = "Open My Bookings to check before trying again.";
-const CREATE_UNVERIFIED_MESSAGE = unverifiedWriteMessage("your booking was created", CHECK_MY_BOOKINGS);
-const WAITLIST_UNVERIFIED_MESSAGE = unverifiedWriteMessage(
-  "you were added to the waitlist or booked",
-  CHECK_MY_BOOKINGS,
-);
-const DRAFT_UNVERIFIED_MESSAGE = unverifiedWriteMessage("your draft was saved", CHECK_MY_BOOKINGS);
+const CREATE_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.create, CHECK_MY_BOOKINGS);
+const WAITLIST_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.waitlist, CHECK_MY_BOOKINGS);
+const DRAFT_UNVERIFIED_MESSAGE = unverifiedWriteMessage(BOOKING_WRITE_OUTCOME.draft, CHECK_MY_BOOKINGS);
 const QUOTE_UNREADABLE_MESSAGE = "We could not calculate the price. Check your connection and try again.";
 
 interface GuestProfileRequiredMember {
@@ -1390,7 +1387,9 @@ export function useBookingWizard() {
     });
   }
 
-  function handleBookingApiError(data: Record<string, unknown>, fallback: string) {
+  function handleBookingApiError(data: Record<string, unknown>, fallback: string, serverFault: string | null = null) {
+    // A write's server fault shows its own sentence, whatever the body says (ALP-1082).
+    if (serverFault !== null) data = { error: serverFault };
     // MG3 (#2308) / D-8. The server collapses every cross-family refusal to one
     // neutral sentence, and the wizard's job here is to NOT dress it up: the two
     // detailed branches below are exactly the leaks D-8 forbids for a
@@ -2035,7 +2034,7 @@ export function useBookingWizard() {
         // No bump: the box is empty; the card takes focus in `page.tsx`.
         setError("");
       } else {
-        handleBookingApiError(data, "Failed to create booking");
+        handleBookingApiError(data, "Failed to create booking", createServerFault("create", res.status, data));
         // #2562: the ONE shared rule decides whether this refusal may offer to ask
         // a Booking Officer. It reads the server's own classification and answers
         // null for everything else, so no hard failure can open the door.
@@ -2106,7 +2105,7 @@ export function useBookingWizard() {
         navigating = true;
         router.push(`/bookings/${data.id}`);
       } else {
-        handleBookingApiError(data, "Failed to join waitlist");
+        handleBookingApiError(data, "Failed to join waitlist", createServerFault("waitlist", res.status, data));
         takeErrorAttention();
       }
     } catch {
@@ -2163,7 +2162,7 @@ export function useBookingWizard() {
         navigating = true;
         router.push(`/bookings/${data.id}`);
       } else {
-        handleBookingApiError(data, "Failed to save draft");
+        handleBookingApiError(data, "Failed to save draft", createServerFault("draft", res.status, data));
         // Same reviewable-refusal door as the confirm path: a draft is refused by
         // the same policy gates, and the member's remedy is the same request.
         setExceptionOffer(readExceptionOffer(data));

@@ -17,7 +17,7 @@
 import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 const routerMocks = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
@@ -62,6 +62,7 @@ const WAITLIST_UNVERIFIED = unverifiedWriteMessage(
   CHECK_MY_BOOKINGS,
 );
 const DRAFT_UNVERIFIED = unverifiedWriteMessage("your draft was saved", CHECK_MY_BOOKINGS);
+const BUSY = "The booking system is busy right now. Nothing was saved, so please try again in a moment.";
 const QUOTE_FAILED = "We could not calculate the price. Check your connection and try again.";
 
 /** A JSON reply, as the routes send it. */
@@ -236,21 +237,24 @@ describe.each([
     handler: "handleSubmit" as const,
     flag: "submitting" as const,
     unverified: CREATE_UNVERIFIED,
+    outcome: "your booking was created",
     refusalFallback: "Failed to create booking",
   },
   {
     handler: "handleJoinWaitlist" as const,
     flag: "joiningWaitlist" as const,
     unverified: WAITLIST_UNVERIFIED,
+    outcome: "you were added to the waitlist or booked",
     refusalFallback: "Failed to join waitlist",
   },
   {
     handler: "handleSaveAsDraft" as const,
     flag: "savingDraft" as const,
     unverified: DRAFT_UNVERIFIED,
+    outcome: "your draft was saved",
     refusalFallback: "Failed to save draft",
   },
-])("$handler cannot freeze its button (#4942)", ({ handler, flag, unverified, refusalFallback }) => {
+])("$handler cannot freeze its button (#4942)", ({ handler, flag, unverified, outcome, refusalFallback }) => {
   it.each<Failure>(["reject", "gateway-502", "unreadable-200"])(
     "after %s, clears the busy flag and says the outcome is unknown",
     async (failure) => {
@@ -310,6 +314,40 @@ describe.each([
 
     expect(result.current[flag]).toBe(false);
     expect(result.current.error).toBe(refusalFallback);
+  });
+
+  // ALP-1082: a server fault can follow the commit, so the route's own "Failed
+  // to..." must not reach the member, who would press again and book twice.
+  it.each<[string, number, Record<string, unknown>]>([
+    ["a 500", 500, { error: "Failed to create booking" }],
+    ["a 500 carrying a refusal's code", 500, { error: "Taken.", code: "BOOKING_MEMBER_NIGHT_CONFLICT" }],
+    ["a 502 with a body", 502, { error: "Bad gateway" }],
+    ["a 503 with no words", 503, {}],
+  ])("after %s, says the outcome is unknown and sends the member to My Bookings", async (_name, status, body) => {
+    stubFetch({ create: [() => jsonResponse(body, status)] });
+    const { result } = await renderAtReviewStep();
+
+    await act(async () => {
+      await result.current[handler]();
+    });
+
+    expect(result.current[flag]).toBe(false);
+    expect(result.current.error).toBe(unconfirmedServerWriteMessage(outcome, CHECK_MY_BOOKINGS));
+    expect(result.current.memberNightConflicts).toEqual([]);
+    expect(routerMocks.push).not.toHaveBeenCalled();
+  });
+
+  it("keeps the busy 503's own words, which say nothing was saved", async () => {
+    stubFetch({
+      create: [() => jsonResponse({ error: BUSY, code: "BOOKING_CREATE_CONTENDED" }, 503)],
+    });
+    const { result } = await renderAtReviewStep();
+
+    await act(async () => {
+      await result.current[handler]();
+    });
+
+    expect(result.current.error).toBe(BUSY);
   });
 });
 

@@ -62,11 +62,11 @@ import { recordBookingNightAdjustments } from "@/lib/night-adjustment-write";
 import { getWaitlistPositionOf } from "@/lib/waitlist-queue";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import {
-  sendAdminNewBookingAlert,
   sendBookingConfirmedEmail,
   sendBookingPendingEmail,
   sendWaitlistConfirmationEmail,
 } from "@/lib/email";
+import { alertAdminsOfNewBooking, noticeMemberAfterCommit } from "@/lib/booking-create-notices";
 import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary";
 import {
   enqueueXeroAppliedCreditAllocationOperation,
@@ -562,19 +562,8 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
   // Drafts that land directly in AWAITING_REVIEW skip the usual draft
   // flow — alert admins immediately so they can decide.
   if (review.blockForReview) {
-    const draftMember = await prisma.member.findUnique({ where: { id: effectiveMemberId } });
-    if (draftMember) {
-      sendAdminNewBookingAlert({
-        memberName: `${draftMember.firstName} ${draftMember.lastName}`,
-        checkIn: newBooking.checkIn,
-        checkOut: newBooking.checkOut,
-        guestCount: newBooking.guests.length,
-        totalCents: newBooking.finalPriceCents,
-        status: newBooking.status,
-        reviewReason: newBooking.adminReviewReason,
-        memberJustification: newBooking.memberReviewJustification,
-      }, input.format).catch((err) => logger.error({ err }, "Failed to send admin alert for awaiting-review draft"));
-    }
+    const draftMember = await noticeMemberAfterCommit(effectiveMemberId, newBooking.id);
+    if (draftMember) alertAdminsOfNewBooking(draftMember, newBooking, input.format);
   }
 
   return newBooking;
@@ -1660,7 +1649,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
     }
 
     if (booking.status === BookingStatus.PENDING && booking.nonMemberHoldUntil) {
-      const member = await prisma.member.findUnique({ where: { id: effectiveMemberId } });
+      const member = await noticeMemberAfterCommit(effectiveMemberId, booking.id);
       // Suppressed when an admin on-behalf create opts out of member email (#1695).
       if (member && notifyMember) {
         sendBookingPendingEmail(
@@ -1676,20 +1665,8 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       }
     }
 
-    const bookingMember = await prisma.member.findUnique({ where: { id: effectiveMemberId } });
-    if (bookingMember) {
-      sendAdminNewBookingAlert({
-        memberName: `${bookingMember.firstName} ${bookingMember.lastName}`,
-        checkIn: booking.checkIn,
-        checkOut: booking.checkOut,
-        guestCount: booking.guests.length,
-        totalCents: booking.finalPriceCents,
-        status: booking.status,
-        reviewReason: booking.adminReviewReason,
-        memberJustification: booking.memberReviewJustification,
-      }, input.format).catch((err) => logger.error({ err }, "Failed to send admin new booking alert"));
-    }
-
+    const bookingMember = await noticeMemberAfterCommit(effectiveMemberId, booking.id);
+    if (bookingMember) alertAdminsOfNewBooking(bookingMember, booking, input.format);
   };
 
   if (input.tx) {
@@ -2008,34 +1985,6 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
     return { newBooking: createdBooking, position };
   });
 
-  const member = await prisma.member.findUnique({ where: { id: effectiveMemberId } });
-  // The waitlist confirmation honours the on-behalf email choice too (#1695);
-  // a member joining the waitlist themselves is always emailed.
-  const notifyWaitlistedMember = !isOnBehalf || input.notifyMember !== false;
-  if (member && notifyWaitlistedMember) {
-    sendWaitlistConfirmationEmail(
-      { bookingId: newBooking.id, recipientMemberId: effectiveMemberId },
-      member.email,
-      member.firstName,
-      checkIn,
-      checkOut,
-      newBooking.guests.length,
-      position,
-      newBooking.lodgeId,
-    ).catch((err) => logger.error({ err }, "Failed to send waitlist confirmation email"));
-
-    sendAdminNewBookingAlert({
-      memberName: `${member.firstName} ${member.lastName}`,
-      checkIn: newBooking.checkIn,
-      checkOut: newBooking.checkOut,
-      guestCount: newBooking.guests.length,
-      totalCents: newBooking.finalPriceCents,
-      status: newBooking.status,
-      reviewReason: newBooking.adminReviewReason,
-      memberJustification: newBooking.memberReviewJustification,
-    }, input.format).catch((err) => logger.error({ err }, "Failed to send admin alert for waitlisted booking"));
-  }
-
   logAudit({
     action: "booking.waitlisted",
     memberId: effectiveMemberId,
@@ -2064,6 +2013,25 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
     actorMemberId: sessionUserId,
     amountCents: newBooking.finalPriceCents,
   });
+
+  const member = await noticeMemberAfterCommit(effectiveMemberId, newBooking.id);
+  // The waitlist confirmation honours the on-behalf email choice too (#1695);
+  // a member joining the waitlist themselves is always emailed.
+  const notifyWaitlistedMember = !isOnBehalf || input.notifyMember !== false;
+  if (member && notifyWaitlistedMember) {
+    sendWaitlistConfirmationEmail(
+      { bookingId: newBooking.id, recipientMemberId: effectiveMemberId },
+      member.email,
+      member.firstName,
+      checkIn,
+      checkOut,
+      newBooking.guests.length,
+      position,
+      newBooking.lodgeId,
+    ).catch((err) => logger.error({ err }, "Failed to send waitlist confirmation email"));
+
+    alertAdminsOfNewBooking(member, newBooking, input.format);
+  }
 
   return { booking: newBooking, position };
 }
