@@ -25,6 +25,7 @@ import {
   visibleImportPlanItems,
 } from "@/lib/config-transfer/preview";
 import { getAdminPage } from "@/lib/admin-hubs";
+import { ConfigBundlePicker } from "@/components/admin/config-bundle-picker";
 import { ConfigImportClearUpWarning } from "@/components/admin/config-import-clear-up-warning";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { fullAdminWriteRefusal, fullAdminWriteRefusalFromBody } from "@/hooks/refused-write";
@@ -170,13 +171,7 @@ export default function ConfigTransferPage() {
     }
   }
 
-  function chooseBundle(input: HTMLInputElement) {
-    const chosen = input.files?.[0];
-    // Cancelling the file window keeps the bundle already loaded.
-    if (!chosen) return;
-    // Empty the picker straight away: Safari fires no change event for a file the
-    // picker still holds, so a rebuilt bundle could not be chosen again.
-    input.value = "";
+  function loadBundle(chosen: File) {
     setFile(chosen);
     setPlan(null);
     setApplied(null);
@@ -395,18 +390,7 @@ export default function ConfigTransferPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <input
-              type="file"
-              accept=".zip,application/zip"
-              aria-label="Configuration bundle (.zip)"
-              className="block text-sm"
-              onChange={(e) => chooseBundle(e.currentTarget)}
-            />
-            {file && (
-              <p className="break-all text-xs text-muted-foreground">{file.name}</p>
-            )}
-          </div>
+          <ConfigBundlePicker file={file} onChoose={loadBundle} />
           <div className="flex items-center gap-3">
             <Button
               variant="outline"

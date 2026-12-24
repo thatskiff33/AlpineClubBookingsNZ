@@ -95,7 +95,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-// ALP-1086. MUTATION PROOF. Remove `input.value = ""`, the name under the picker or
+// ALP-1086. MUTATION PROOF. In `config-bundle-picker.tsx`, remove `input.value = ""`, the name or
 // the cancelled-window return and this goes red.
 describe("choosing a bundle again", () => {
   it("names the bundle, empties the picker, and reads a rebuilt one of the same name", async () => {

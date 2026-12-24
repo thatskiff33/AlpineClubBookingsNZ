@@ -217,7 +217,7 @@ describe("MemberImportDialog", () => {
     await waitFor(() => expect(onImported).toHaveBeenCalledWith(result));
   });
 
-  // ALP-1086. MUTATION PROOF. Remove `input.value = ""` or the name beside the
+  // ALP-1086. MUTATION PROOF. Remove `event.target.value = ""` or the name beside the
   // parse error and this goes red.
   it("names a file that cannot be parsed and empties the picker, so the corrected file can be chosen again", async () => {
     renderImportDialog();
