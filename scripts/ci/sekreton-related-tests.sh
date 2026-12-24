@@ -19,9 +19,9 @@
 # files. The narrowed list has no limit of its own: the most-imported file had
 # 628 direct test importers, about 16 minutes at that rate.
 #
-# The memory rule: it skips below 7 GiB, and gives each Node process a heap ceiling of
-# the runner's memory less 3 GiB, unless the caller already chose a heap size
-# (a chosen size does not lift the floor). Measured 20 Dec 2026 on an 8 GiB
+# The memory rule: it skips below 7 GiB, and gives each Node process a heap
+# ceiling of the runner's memory less 3 GiB, unless the caller already chose a
+# heap size (a chosen size does not lift the floor). Measured 20 Dec 2026 on an 8 GiB
 # sandbox: `src/lib/__tests__/typecheck-project-coverage.test.ts` builds the
 # whole app's TypeScript program in one worker, ran out of heap under 3328 MiB
 # (half of the memory less 1.5 GiB, the first sizing tried) and passed under
