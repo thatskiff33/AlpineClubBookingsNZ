@@ -98,18 +98,18 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     });
 
   /** The first send fails, so the row is `FAILED` and kept for the retry job. */
-  async function firstSendFails(n = 1) {
+  async function firstSendFails(n = 1, providerMessageId?: string | null) {
     transport.sendMail.mockRejectedValueOnce(new Error(`${P}: transport down`));
-    await report(n);
+    await report(n, providerMessageId);
     const [row] = (await copies()).slice(-1);
     expect(row).toMatchObject({ status: "FAILED", attempts: 1 });
   }
 
   /** The process stops before the hand-over, so the row is `QUEUED` until the stranded-email sweep gives it back. */
-  async function handoverLost(n = 1) {
+  async function handoverLost(n = 1, providerMessageId?: string | null) {
     transport.crashNext = true;
     transport.crashed = false;
-    void report(n); // never settles
+    void report(n, providerMessageId); // never settles
     await vi.waitFor(() => expect(transport.crashed).toBe(true), { timeout: 30_000 });
     const [row] = (await copies()).slice(-1);
     expect(row).toMatchObject({ status: "QUEUED", handoverState: "PENDING", attempts: 1 });
@@ -232,20 +232,36 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
       expect(delivered()).toBe(1);
       expect((await copies()).map((row) => [row.status, row.attempts])).toEqual([["FAILED", 3], ["SENT", 2]]);
     });
+
+    it("is retired when its own report, delivered again, blocked the address again after the lift, and the new block's alert is sent", async () => {
+      await reachTheRetryJob(1, null);
+      await liftBlock();
+      await report(1, null); // naming no message, it is counted as new
+      await runTheJobs();
+
+      expect(delivered()).toBe(1);
+      expect((await copies()).map((row) => [row.status, row.reportedBlockLiftCount])).toEqual([["FAILED", 0], ["SENT", 1]]);
+    });
   });
 
-  it("is sent once when the same report, naming no message, blocks the address again after the process stopped and the block was lifted", async () => {
+  it.each([
+    ["is still owed", async () => {}],
+    ["was withdrawn by the sweep", () => runTheJobs()],
+  ])("one report that blocks the address twice still alerts officers to the second block when the first block's alert %s", async (_label, betweenLiftAndRedelivery) => {
     let stopped = false;
     transport.whileRendering = () => ((stopped = true), new Promise(() => {}));
     void report(1, null); // never settles: the alert is stored and claimed, with no row yet
     await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 30_000 });
     await expect(copies()).resolves.toHaveLength(0);
     await liftBlock();
+    await betweenLiftAndRedelivery();
+    expect(delivered()).toBe(0);
     await report(1, null); // the mail service delivers it again
     await runTheJobs();
 
     await expect(prisma.emailSuppression.findUnique({ where: { email: COMPLAINER } })).resolves.toMatchObject({ clearedAt: null, liftCount: 1 });
     expect(delivered()).toBe(1);
     expect((await copies()).map((row) => [row.status, row.reportedBlockLiftCount])).toEqual([["SENT", 1]]);
+    await expect(prisma.alertCooldown.count({ where: { key: { startsWith: "once-ever-owed:", contains: P } } })).resolves.toBe(0);
   });
 });

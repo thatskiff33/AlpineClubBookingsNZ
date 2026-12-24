@@ -128,8 +128,7 @@ async function spoolOwedAlert(owed: OwedAlert & { now: Date }): Promise<boolean>
  * is first renamed to a claim (`.ingesting-…`), so a file the sweep cannot
  * rename is left alone and never written twice, and one whose delete fails
  * after its row is written is renamed aside (`.ingested-…`) and never read
- * again. The write only creates and ignores a row already there (so an older
- * file never replaces a newer alert, #5568), so a claim
+ * again. The write only creates and ignores a row already there, so a claim
  * a crash left, handed back after an hour, writes no second row while the
  * first is still owed. A file this release cannot read is logged and deleted;
  * one the database has refused for `giveUpAfterMs` since it was spooled is

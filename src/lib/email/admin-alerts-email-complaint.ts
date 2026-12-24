@@ -30,10 +30,15 @@ const MAX_MEMBER_NAMES = 5;
  * THE ONE PLACE THE ALERT'S ONCE-ONLY KEY IS MADE: one alert per complaint
  * report (owner decision D6, 28 Nov 2026), keyed on the address's suppression
  * row (never the address itself, which must not sit in `AlertCooldown`) and
- * the service's id for the report.
+ * the service's id for the report. A report delivered again after its block
+ * was lifted can block the address again; that is another block, whose alert
+ * the first one's claim must not swallow, so each lift the block has seen makes
+ * a new key (#5568). A block never lifted keeps the previous release's key, so
+ * that release's claims still count.
  */
-function emailComplaintAlertKey(suppressionId: string, event: ComplaintFeedbackEvent): string {
-  return `email-complaint:${suppressionId}:${event.reportId ?? event.providerMessageId ?? "no-report-id"}`;
+function emailComplaintAlertKey({ suppressionId, liftCount }: ReportedEmailBlock, event: ComplaintFeedbackEvent): string {
+  const reportKey = `email-complaint:${suppressionId}:${event.reportId ?? event.providerMessageId ?? "no-report-id"}`;
+  return liftCount === 0 ? reportKey : `${reportKey}:lift-${liftCount}`;
 }
 
 /**
@@ -73,7 +78,7 @@ export async function alertOfficersOfComplaint({
     logger.error({ ...context, err }, "Failed to read who receives email complaint alerts");
   }
   await sendReplayableAdminAlertOnceEver({
-    key: emailComplaintAlertKey(suppressionId, event),
+    key: emailComplaintAlertKey(block, event),
     label: "email complaint alert",
     context,
     throwIfUnstored: true,

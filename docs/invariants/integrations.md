@@ -1129,7 +1129,7 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **A bounce** marks that row `BOUNCED`. **A complaint** marks nothing;
   officers get `admin-email-complaint` once per report for each address it
   names (D6), through `sendReplayableAdminAlertOnceEver`
-  keyed on suppression row and report, never the address. Unstored and
+  keyed on suppression row, report and lifts, never the address. Unstored and
   unsent, it throws for redelivery. **"Not spam"** changes
   nothing (D5).
 - **A lifted block withdraws every copy**, replays included
@@ -1143,7 +1143,7 @@ suppression and, for a bounce, the one email it is about (owner decisions,
   release marks every row during a switchover. Old marks stay. No alert
   for a muted template or empty audience; a crash
   before the store, after the redeliveries end, loses it. Alerts
-  raised before #5568 can still go after a lift.
+  raised, or lifts made, before #5568 can still let one go.
 
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,

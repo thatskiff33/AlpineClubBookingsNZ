@@ -48,9 +48,7 @@ export async function sendReplayableAdminAlertOnceEver({
   const stored: StoredReplayableAlert = { label, alert };
   const store = () =>
     markAlertOwedOrSpool(
-      // #5568: a redelivered report can block its address again after a lift. Its
-      // alert is then about the new block, so it replaces the one still owed.
-      { key: onceEverOwedKey(key), due: "after-retry", retryAfterMs: 0, replayAlert: stored, refreshReplayAlert: alert.kind === "email-complaint", now },
+      { key: onceEverOwedKey(key), due: "after-retry", retryAfterMs: 0, replayAlert: stored, now },
       { label, context },
     );
   try {
@@ -58,7 +56,7 @@ export async function sendReplayableAdminAlertOnceEver({
     if (state === "kept") return false;
     if (state === "deferred") {
       // Stored by the call that deferred; or, for a caller that throws when it
-      // cannot store, stored now (a duplicate key adds no second row).
+      // cannot store, stored now (a duplicate key is ignored).
       if (throwIfUnstored) {
         await store().catch((err) => {
           logger.error({ ...context, err }, `Failed to store the ${label} for the sweep, in the database or on disk`);

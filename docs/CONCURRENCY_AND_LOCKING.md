@@ -3305,11 +3305,12 @@ mispricing a booking.
   match the same unsent claim, and only one deletes it. Proved on PostgreSQL by
   `admin-alert-once-sweep.realdb.test.ts` (each order, behind a held row).
 
-  A complaint alert raised again by its redelivered report replaces the alert
-  on its own owed row (`markAlertOwed` with `refreshReplayAlert`, #5568): one
-  `updateMany` by key that changes neither the stamp nor any claim. The
-  sequence, not a forced interleaving, is proved on PostgreSQL by
-  `complaint-alert-replay.realdb.test.ts`.
+  A complaint alert's key names the report and, once the address's block has
+  been lifted, how many lifts it had seen (`emailComplaintAlertKey`, #5568). So
+  a redelivered report that blocks the address again claims and stores its own
+  row, and no sweep, claim or spool file of the earlier block's alert can
+  settle it. The sequence, not a forced interleaving, is proved on PostgreSQL
+  by `complaint-alert-replay.realdb.test.ts`.
 
 #### Owed admin alert spool (#5297)
 

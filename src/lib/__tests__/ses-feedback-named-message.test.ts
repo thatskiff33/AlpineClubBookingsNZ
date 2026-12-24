@@ -564,6 +564,24 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
     expect(store.claims.get("email-complaint:sup-1:fb-complaint-1")).toBe("kept");
   });
 
+  it("MUTATION: one report that blocks the address again after a lift alerts once for each block (#5568)", async () => {
+    const notification = complaint(mail("0100-aaa1-000000"));
+    await ingestSesSnsEmailFeedback(notification);
+    await liftBlock();
+    // Another complaint is recorded in between, so the first report, delivered again, is counted as new.
+    await ingestSesSnsEmailFeedback(complaint(mail("0100-bbb2-000000"), { feedbackId: "fb-complaint-2" }));
+    await liftBlock();
+    await ingestSesSnsEmailFeedback(notification);
+    await ingestSesSnsEmailFeedback(notification);
+
+    expect(mocks.sendToAdmins.mock.calls.map((call) => call[0].reportedBlock.liftCount)).toEqual([0, 1, 2]);
+    expect([...store.claims.keys()]).toEqual([
+      "email-complaint:sup-1:fb-complaint-1",
+      "email-complaint:sup-1:fb-complaint-2:lift-1",
+      "email-complaint:sup-1:fb-complaint-1:lift-2",
+    ]);
+  });
+
   it("MUTATION: a stored alert is withdrawn when its block was lifted and the address blocked again before the sweep (#5568)", async () => {
     mocks.sendToAdmins.mockRejectedValue(new Error("mail transport down"));
     await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000"), { feedbackId: "fb-complaint-1" }));
@@ -577,7 +595,7 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
     expect(mocks.sendToAdmins).toHaveBeenCalledTimes(1);
     expect(alertData().emailNote).toBe(`Waitlist Offer, sent at ${SENT_AT.toISOString()}`);
     expect(store.claims.get("email-complaint:sup-1:fb-complaint-1")).toBe("kept");
-    expect(store.claims.get("email-complaint:sup-1:fb-complaint-2")).toBe("kept");
+    expect(store.claims.get("email-complaint:sup-1:fb-complaint-2:lift-1")).toBe("kept");
   });
 
   it("MUTATION: an alert the previous release stored, with no lift count, is withdrawn while the address is not blocked (#5568)", async () => {
