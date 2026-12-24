@@ -13,8 +13,17 @@ import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
  * the two worded 5xx are kept too, because the screen's own fallback would
  * lose what to do next. Any other 5xx, and a reply with no sentence, shows the
  * screen's fallback. A bare 403 shows the screen's view sentence.
+ *
+ * It sits beside `refused-write.ts`, whose readers it uses, because the two
+ * `src/lib` request wrappers read it and `src/lib` should not import components.
  */
-const WORDED_XERO_FAULTS = [502, 503] as const;
+export const WORDED_XERO_FAULTS = [502, 503] as const;
+
+/** The sentence a Xero route worded for one of those two faults, else `null`. */
+export function keptXeroFaultSentence(status: number, body: unknown, fallback: string): string | null {
+  const worded = WORDED_XERO_FAULTS.find((fault) => fault === status);
+  return worded === undefined ? null : keptWordedSentence(status, body, fallback, worded);
+}
 
 export function xeroReadRefusal(
   status: number,
@@ -22,11 +31,8 @@ export function xeroReadRefusal(
   fallback: string,
   viewForbiddenReason: string,
 ): ApiRefusalError {
-  for (const worded of WORDED_XERO_FAULTS) {
-    const kept = keptWordedSentence(status, body, fallback, worded);
-    if (kept !== null) return new ApiRefusalError(kept);
-  }
-  return loadRefusalFromBody(status, body, fallback, viewForbiddenReason);
+  const kept = keptXeroFaultSentence(status, body, fallback);
+  return kept === null ? loadRefusalFromBody(status, body, fallback, viewForbiddenReason) : new ApiRefusalError(kept);
 }
 
 const PERMISSIONS = "Refresh the page to see the latest permissions.";

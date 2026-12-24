@@ -2,7 +2,7 @@ import { ApiRefusalError } from "@/lib/api-error-message";
 import {
   XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
   xeroReadRefusal,
-} from "@/components/admin/xero-read-refusal";
+} from "@/hooks/xero-read-refusal";
 
 const CONTACT_GROUPS_FALLBACK = "Failed to load Xero contact groups";
 

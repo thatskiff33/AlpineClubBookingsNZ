@@ -13,14 +13,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { loadAdminXeroContactGroups, type ContactGroupsFetch } from "@/lib/admin-xero-contact-groups";
 import {
-  MEMBER_XERO_NETWORK_ERROR,
+  XERO_SEARCH_NETWORK_ERROR,
   searchXeroContacts,
 } from "@/lib/admin-member-xero-actions";
 import {
   XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
   XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
   xeroReadRefusal,
-} from "@/components/admin/xero-read-refusal";
+} from "@/hooks/xero-read-refusal";
 
 const GROUPS_FALLBACK = "Failed to load Xero contact groups";
 const SEARCH_FALLBACK = "Failed to search Xero contacts";
@@ -116,14 +116,19 @@ describe("a request that never gets an answer", () => {
     expect(await groups(new TypeError("Failed to fetch"))).toBe(GROUPS_FALLBACK);
   });
 
-  it("uses the member Xero screens' own sentence on the search", async () => {
-    expect(await search(new TypeError("Failed to fetch"))).toBe(MEMBER_XERO_NETWORK_ERROR);
+  it("says the search got no answer, and leaves the officer free to try again", async () => {
+    expect(XERO_SEARCH_NETWORK_ERROR).toMatch(/got no answer.*try again/);
+    expect(await search(new TypeError("Failed to fetch"))).toBe(XERO_SEARCH_NETWORK_ERROR);
   });
 });
 
 describe("a 200 that is not JSON", () => {
   it("is no answer on the group list, rather than Xero having no contact groups", async () => {
     expect(await groups({ status: 200, body: null })).toBe(GROUPS_FALLBACK);
+  });
+
+  it("is no answer on the contact search, never a parser's words or no contacts", async () => {
+    expect(await search({ status: 200, body: null })).toBe(SEARCH_FALLBACK);
   });
 });
 

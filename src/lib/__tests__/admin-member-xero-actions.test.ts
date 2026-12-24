@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import {
   AdminMemberXeroActionError,
   linkMemberXeroContact,
-  MEMBER_XERO_NETWORK_ERROR,
+  XERO_SEARCH_NETWORK_ERROR,
   pushMemberToXero,
   searchXeroContacts,
   unlinkMemberXeroContact,
@@ -299,8 +300,93 @@ describe("Xero action network failures", () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
 
     await expect(searchXeroContacts("draft query")).rejects.toMatchObject({
-      message: MEMBER_XERO_NETWORK_ERROR,
+      message: XERO_SEARCH_NETWORK_ERROR,
       recovery: {},
     });
+  });
+});
+
+/**
+ * #5347: a refused or unconfirmed link, unlink or create. `xero-link`,
+ * `xero-unlink` and `xero-push` all need Finance edit. Every one can finish
+ * and still not say so: the reply can drop, the last 500 can follow a commit,
+ * and Xero can create a contact whose answer never comes back.
+ */
+describe.each([
+  {
+    name: "link",
+    write: () => linkMemberXeroContact("mem_1", "contact_1"),
+    failed: "Failed to link Xero contact",
+    unknown: /whether the member was linked to the Xero contact\. Reload the page and check the member's Xero link before trying again\.$/,
+  },
+  {
+    name: "unlink",
+    write: () => unlinkMemberXeroContact("mem_1"),
+    failed: "Failed to unlink Xero contact",
+    unknown: /whether the member's Xero link was removed\. Reload the page and check the member's Xero link before trying again\.$/,
+  },
+  {
+    name: "create",
+    write: () => pushMemberToXero("mem_1", { createEntranceFeeInvoice: false }),
+    failed: "Failed to create Xero contact",
+    unknown:
+      /whether a Xero contact was created for this member\. It may already exist and be linked, .* search Xero for the contact before creating it again\.$/,
+  },
+])("a Xero $name that is refused or not confirmed", ({ write, failed, unknown }) => {
+  const caught = async () => {
+    const error = await Promise.resolve(write()).then(
+      () => null,
+      (thrown: unknown) => thrown,
+    );
+    expect(error).toBeInstanceOf(AdminMemberXeroActionError);
+    return error as AdminMemberXeroActionError;
+  };
+  const answer = (status: number, body: unknown) =>
+    fetchMock.mockResolvedValue(jsonResponse(body, { ok: status < 300, status }));
+  const page = (status: number) =>
+    fetchMock.mockResolvedValue(new Response("<html>Sign in</html>", { status }));
+
+  it("shows the shared save reason for a bare 403, never the raw word", async () => {
+    answer(403, { error: "Forbidden" });
+    expect((await caught()).message).toBe(ADMIN_FORBIDDEN_SAVE_REASON);
+  });
+
+  it("keeps a worded 403, 404 and 409, and says it failed for a 4xx with no sentence", async () => {
+    for (const status of [403, 404, 409]) {
+      answer(status, { error: "The route's own sentence." });
+      expect((await caught()).message).toBe("The route's own sentence.");
+    }
+    answer(400, {});
+    expect((await caught()).message).toBe(failed);
+  });
+
+  it.each([
+    ["the route's last 500", () => answer(500, { error: failed })],
+    ["a 500 with internal text", () => answer(500, { error: "connect ECONNREFUSED 10.0.0.4" })],
+    ["an HTML 502", () => page(502)],
+    ["an HTML 503", () => page(503)],
+    ["a dropped connection", () => fetchMock.mockRejectedValue(new TypeError("Failed to fetch"))],
+    ["a 200 that is not JSON", () => page(200)],
+  ])("says the result could not be confirmed for %s, and what to check", async (_label, reply) => {
+    reply();
+    const error = await caught();
+
+    expect(error.message).toMatch(unknown);
+    expect(error.message).not.toMatch(/ECONNREFUSED|Failed to|Unexpected token|could not be reached/);
+    // Nothing is known, so no recovery path may be opened from it.
+    expect(error.recovery).toEqual({});
+  });
+});
+
+describe("the 5xx that Xero's own fault policy words", () => {
+  it.each([
+    ["link", () => linkMemberXeroContact("mem_1", "contact_1")],
+    ["create", () => pushMemberToXero("mem_1", { createEntranceFeeInvoice: false })],
+  ])("are kept on a %s", async (_name, write) => {
+    for (const status of [502, 503]) {
+      const sentence = "Xero is temporarily unavailable. Please try again in a few minutes.";
+      fetchMock.mockResolvedValue(jsonResponse({ error: sentence }, { ok: false, status }));
+      await expect(write()).rejects.toThrow(sentence);
+    }
   });
 });
