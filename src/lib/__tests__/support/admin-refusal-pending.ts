@@ -11,10 +11,6 @@
  * shared readers in `src/hooks/use-section-edit-state.ts` instead.
  */
 export const pending: Record<string, readonly string[]> = {
-  // Finance and Xero
-  "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
-    "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
-  ],
   // One-off writes
   "src/app/(admin)/admin/settings/video-meetings/setup/video-meetings-setup.tsx": [
     "raw: data?.error ?? \"Could not store that value.\"",

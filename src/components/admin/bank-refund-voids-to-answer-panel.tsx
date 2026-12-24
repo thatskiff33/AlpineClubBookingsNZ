@@ -34,6 +34,12 @@ import {
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import {
+  BANK_REFUND_ANSWER_UNCONFIRMED,
+  BANK_REFUND_PICK_UNCONFIRMED,
+  bankRefundVoidRefusalSentence,
+} from "@/components/admin/bank-refund-void-refusals";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { formatCents } from "@/lib/utils";
 import type { AdminPageAnchor } from "@/lib/admin-hubs";
@@ -163,9 +169,8 @@ export function BankRefundVoidsToAnswerPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pick ? { lineId: pickedLineId, confirmed: true } : { note, confirmed: true }),
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(typeof data.error === "string" ? data.error : "Could not record that.");
+        setError(bankRefundVoidRefusalSentence(target.mode, res.status, await readApiErrorBody(res)));
         setErrorAttention((count) => count + 1);
         if (res.status === 409) router.refresh();
         return;
@@ -179,7 +184,8 @@ export function BankRefundVoidsToAnswerPanel({
       setTarget(null);
       router.refresh();
     } catch {
-      setError("Could not record that.");
+      // The request may have reached the route before the connection dropped.
+      setError(target.mode === "pick" ? BANK_REFUND_PICK_UNCONFIRMED : BANK_REFUND_ANSWER_UNCONFIRMED);
       setErrorAttention((count) => count + 1);
     } finally {
       setBusy(false);
