@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
 import { z } from "zod";
 
 import { ApiError } from "@/lib/api-error";
@@ -522,7 +523,7 @@ async function runFinishedStayApproval(
         id,
         status: "REQUESTED",
         keptPending: true,
-        error: "The approval could not be completed. The request is still pending.",
+        error: REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE,
       },
       { status: 500 },
     );

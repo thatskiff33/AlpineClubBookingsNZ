@@ -391,7 +391,8 @@ describe("the create route and the create service share one today (CT-4, #2870)"
 
     expect(body.error).not.toBe(LOOKBACK_REFUSAL);
     expect(body.error).toBe(REACHED_SERVICE_WORK);
-    expect(status).toBe(400);
+    // The route answers an unexpected service fault with a 500 (it can follow a commit).
+    expect(status).toBe(500);
   });
 
   it("still refuses a stay one day beyond it, so the guard is not vacuous", async () => {

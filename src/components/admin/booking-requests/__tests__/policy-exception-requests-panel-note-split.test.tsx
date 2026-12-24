@@ -145,7 +145,7 @@ describe("the officer decision form labels who reads what, before submission", (
     expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toBeEmptyDOMElement();
     expect(alert).toHaveClass("sr-only");
-    loadGate.resolve(jsonResponse({ error: "Queue service unavailable" }, 503));
+    loadGate.resolve(jsonResponse({ error: "Queue service unavailable" }, 409));
     // The shared AdminLoadError says it, with its own announcement and retry;
     // the officer's action-failure region stays empty, as for the other queues.
     const loadError = await screen.findByTestId("policy-exceptions-load-error");
@@ -166,7 +166,7 @@ describe("the officer decision form labels who reads what, before submission", (
       if (String(input).includes("/api/admin/booking-exception-requests?")) {
         queueLoads += 1;
         return queueLoads === 1
-          ? jsonResponse({ error: "Queue service unavailable" }, 503)
+          ? jsonResponse({ error: "Queue service unavailable" }, 409)
           : jsonResponse({ data: [queueItem()], page: 1, pageSize: 100, total: 1 });
       }
       return jsonResponse({ proposedGuests: [] });
@@ -194,7 +194,7 @@ describe("the officer decision form labels who reads what, before submission", (
     fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input);
       if (url.includes("status=APPROVED")) {
-        return jsonResponse({ error: "Approved queue unavailable" }, 503);
+        return jsonResponse({ error: "Approved queue unavailable" }, 409);
       }
       if (url.includes("/api/admin/booking-exception-requests?")) {
         return jsonResponse({ data: [queueItem()], page: 1, pageSize: 100, total: 1 });

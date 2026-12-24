@@ -31,8 +31,15 @@ import {
   workPartyAskPartlyAbsorbedSentence,
   workPartyCreditBackCents,
 } from "@/lib/edit-money-back";
-import { unverifiedWriteMessage } from "@/lib/unverified-write-copy";
-import { apiErrorCodeFromBody, apiErrorMessageFromBody } from "@/lib/api-error-message";
+import {
+  WORK_PARTIES_VIEW_FORBIDDEN,
+  WORK_PARTY_ADD_UNCONFIRMED,
+  WORK_PARTY_LOAD_FAILED,
+  WORK_PARTY_PREVIEW_FAILED,
+  workPartyRefusalSentence,
+} from "@/components/admin/booking-desk-refusals";
+import { loadRefusalFromBody, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { apiQuestionCodeFromBody, jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import {
   WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE,
   WORK_PARTY_FIGURES_CHANGED_CODE,
@@ -121,14 +128,19 @@ function BookingWorkPartyAddControls({
     setLoading(true);
     try {
       const res = await fetch(`/api/admin/bookings/${bookingId}/work-party`);
-      const data = await res.json().catch(() => ({}));
+      const body = await readApiErrorBody(res);
       if (!res.ok) {
-        setError(apiErrorMessageFromBody(data, "Could not load the work parties for this booking."));
+        // A read: a bare 403 is about viewing, and names the access the route needs.
+        setError(loadRefusalFromBody(res.status, body, WORK_PARTY_LOAD_FAILED, WORK_PARTIES_VIEW_FORBIDDEN).message);
         return;
       }
+      const data = (jsonObjectOrNull(body) ?? {}) as {
+        workParties?: WorkPartyOption[];
+        currentWorkParty?: { name: string } | null;
+      };
       setOptions(data.workParties ?? []);
       setCurrent(data.currentWorkParty ?? null);
-      const firstEligible = (data.workParties ?? []).find((o: WorkPartyOption) => o.eligible);
+      const firstEligible = (data.workParties ?? []).find((o) => o.eligible);
       setSelectedId(firstEligible?.id ?? "");
     } catch {
       setError("Could not load the work parties for this booking. Check your connection and try again.");
@@ -168,22 +180,33 @@ function BookingWorkPartyAddControls({
               },
         ),
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 409 && apiErrorCodeFromBody(data) === WORK_PARTY_FIGURES_CHANGED_CODE) {
+      const body = await readApiErrorBody(res);
+      const data = (jsonObjectOrNull(body) ?? {}) as {
+        figures?: WorkPartyCorrectionFigures;
+        settlementOptions?: WorkPartySettlementOptions;
+        followUpFailed?: boolean;
+      };
+      if (res.status === 409 && apiQuestionCodeFromBody(res.status, body) === WORK_PARTY_FIGURES_CHANGED_CODE) {
         // The choice may have changed with the figures (#5149 review M1).
-        setFigures(data.figures);
+        setFigures(data.figures ?? null);
         setSettlementOptions(data.settlementOptions ?? null);
-        setError(apiErrorMessageFromBody(data, WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE));
+        setError(saveErrorMessage(saveRefusalFromBody(res.status, body, WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE), WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE));
         return;
       }
       if (!res.ok) {
         // A refusal leaves nothing the officer saw valid to confirm: drop the old figures.
         setFigures(null);
-        setError(apiErrorMessageFromBody(data, "The booking could not be added to the work party."));
+        setError(workPartyRefusalSentence("add", mode, res.status, body));
+        return;
+      }
+      if (jsonObjectOrNull(body) === null) {
+        // A success reply that cannot be read: a preview has no figures to show, and
+        // an apply may have saved.
+        setError(mode === "preview" ? WORK_PARTY_PREVIEW_FAILED : WORK_PARTY_ADD_UNCONFIRMED);
         return;
       }
       if (mode === "preview") {
-        setFigures(data.figures);
+        setFigures(data.figures ?? null);
         setSettlementOptions(data.settlementOptions ?? null);
         return;
       }
@@ -197,14 +220,7 @@ function BookingWorkPartyAddControls({
       router.refresh();
     } catch {
       // fetch also rejects after a commit, so this cannot say nothing moved.
-      setError(
-        mode === "preview"
-          ? "Could not check the new total. Check your connection and try again."
-          : unverifiedWriteMessage(
-              "the booking was added to the work party",
-              "Reload the booking and check its price and history before trying again.",
-            ),
-      );
+      setError(mode === "preview" ? `${WORK_PARTY_PREVIEW_FAILED} Check your connection and try again.` : WORK_PARTY_ADD_UNCONFIRMED);
     } finally {
       setBusy(false);
     }
