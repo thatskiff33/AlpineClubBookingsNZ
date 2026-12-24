@@ -1248,7 +1248,7 @@ Hardening applied in #615:
   configured, member phone is returned only when show-phone is enabled, and
   committee-routed contact EmailLog rows use opaque recipient markers.
 - Log redaction covers the path of every `[token]` page and API route
-  (`TOKEN_PATH_PREFIXES` in `src/lib/redact-sensitive-json.ts`), including
+  (`TOKEN_PATH_PREFIXES` in `src/lib/token-bearing-url.ts`), including
   URL-encoded `callbackUrl` values from login redirects. A test reads the routes
   from disk and fails on one it does not know.
 - The group-booking join-request mutation endpoint returns the same neutral

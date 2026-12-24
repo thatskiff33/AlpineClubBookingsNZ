@@ -1366,7 +1366,7 @@ https://<host>/pay/<token>
 https://<host>/booking-requests/verify/<token>
 ```
 
-`TOKEN_PATH_PREFIXES` in `src/lib/redact-sensitive-json.ts` is the full list.
+`TOKEN_PATH_PREFIXES` in `src/lib/token-bearing-url.ts` is the full list.
 
 URL paths are routinely captured by:
 

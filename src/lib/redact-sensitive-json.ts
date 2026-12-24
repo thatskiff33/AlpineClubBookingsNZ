@@ -1,6 +1,7 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import { redactTokenPaths } from "@/lib/token-bearing-url";
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
@@ -490,54 +491,18 @@ function redactJsonStringCandidate(
   }
 }
 
-// Token-bearing paths can land in webserver, proxy, callbackUrl, and
-// observability access logs. Redact both literal paths and URL-encoded callback
-// paths so opaque action tokens do not leak through login redirects.
-// `lodge-maintenance` joins the list with #2780: the per-lodge QR sign carries a
-// 256-bit bearer token in the path, and it is the one token here that a stranger
-// can walk into a building and photograph, so keeping it out of proxy and Sentry
-// logs matters at least as much as for the emailed ones.
 /**
- * The path in front of every `[token]` page and API route, without its slashes.
- * It may start anywhere in an address, so `pay` covers `/api/pay/<token>` and
- * `join/verify` covers `/group-bookings/join/verify/<token>`.
- * `token-path-redaction.test.ts` fails when a `[token]` directory under
- * `src/app` is missing here, or when `deploy/caddy/log-redaction.caddy`, which
- * has to spell the list out, names a different one.
- */
-export const TOKEN_PATH_PREFIXES = [
-  "membership-cancellation",
-  "chores",
-  "nominations",
-  "pay",
-  "lodge-maintenance",
-  "family-invite",
-  "booking-requests/verify",
-  "booking-requests/respond",
-  "school-bookings/confirm",
-  "join/verify",
-] as const;
-const TOKEN_PATH_PATTERN = new RegExp(
-  `(/(?:${TOKEN_PATH_PREFIXES.join("|")})/)[A-Za-z0-9_-]+`,
-  "g"
-);
-const ENCODED_TOKEN_PATH_PATTERN = new RegExp(
-  `(%2F(?:${TOKEN_PATH_PREFIXES.join("|").replaceAll("/", "%2F")})%2F)[A-Za-z0-9_-]+`,
-  "gi"
-);
-
-/**
- * The rules above and the query ones, on their own: every secret an ADDRESS
- * carries, blanked out wherever in `value` the address stands.
+ * Every secret an ADDRESS carries, in its path or its query, blanked out
+ * wherever in `value` the address stands.
  * `redactSensitiveText` starts with this. A Sentry Replay recording stops here,
  * because the rest judges whole log lines: one run of digits would blank a
  * page's entire stylesheet.
  */
 export function redactAddressSecrets(value: string): string {
-  return redactSensitiveQueryString(value)
-    .replace(TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
-    .replace(ENCODED_TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
-    .replace(TOKEN_QUERY_VALUE_PATTERN, `$1${REDACTED_SECRET}`);
+  return redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET).replace(
+    TOKEN_QUERY_VALUE_PATTERN,
+    `$1${REDACTED_SECRET}`
+  );
 }
 
 function redactSensitiveTextValue(

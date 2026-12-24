@@ -35,9 +35,9 @@
 # path, query) combined into the one expression Caddy allows per field; each
 # alternative captures its own prefix, so `${1}${2}${3}` re-emits whichever
 # matched and the others expand to nothing. KEEP THE TWO IN STEP: a prefix
-# added to that module's `TOKEN_PATH_PREFIXES` is added here in the same change,
-# in both spellings of all three rules. A divergence is how a path ends up
-# redacted in one log and printed in the other, so
+# added to `TOKEN_PATH_PREFIXES` (`src/lib/token-bearing-url.ts`) is added here
+# in the same change, in both spellings of all three rules. A divergence is how
+# a path ends up redacted in one log and printed in the other, so
 # `src/lib/__tests__/token-path-redaction.test.ts` fails on one.
 #
 # `Referer` gets the same treatment as the URI, and that is not belt and braces:

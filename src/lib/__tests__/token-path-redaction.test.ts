@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { redactSensitiveText, TOKEN_PATH_PREFIXES } from "@/lib/redact-sensitive-json";
+import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { TOKEN_PATH_PREFIXES } from "@/lib/token-bearing-url";
 
 /**
  * Whoever holds the address of a `[token]` page or API route can act on it, so
