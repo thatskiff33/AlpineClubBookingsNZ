@@ -10460,7 +10460,8 @@ may be recorded once only, on any payment. One transaction, in this order
    audit row, all in the same transaction. After each trim that cut anything, a
    resolve by an officer on the payment within the last hour refuses the answer
    and rolls all of it back (`resolvedJustNow`): that resolve can still be
-   withdrawn, and a trim is for good.
+   withdrawn, and a trim is for good. A resolve withdrawn in the moment between
+   a trim's own read and that look is not seen: a stated limit.
 
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
 again in a minute. An outbox row this transaction did not write itself, or one
