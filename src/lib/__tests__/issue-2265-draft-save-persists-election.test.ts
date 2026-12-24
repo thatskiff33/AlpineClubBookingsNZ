@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   applyCreditToBooking: vi.fn(),
   getMemberCreditBalance: vi.fn().mockResolvedValue(50_000),
   memberCreditCreate: vi.fn(),
+  memberFindUnique: vi.fn(),
 }));
 
 const tx = {
@@ -46,7 +47,7 @@ vi.mock("@/lib/prisma", () => ({
     $transaction: vi.fn(
       async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
     ),
-    member: { findUnique: vi.fn().mockResolvedValue(null) },
+    member: { findUnique: mocks.memberFindUnique },
   },
 }));
 
@@ -168,6 +169,7 @@ beforeEach(() => {
     guests: [],
   });
   mocks.getMemberCreditBalance.mockResolvedValue(50_000);
+  mocks.memberFindUnique.mockResolvedValue(null);
 });
 
 describe("#2265 createDraftBooking remembers the credit election", () => {
@@ -256,6 +258,18 @@ describe("#2265 a booking held for admin review keeps the election", () => {
     await createConfirmedBooking(reviewInput() as never);
 
     expect(createdRow()).not.toHaveProperty("creditElectionCents");
+  });
+
+  it("answers with the saved draft when the member cannot be read for the admin alert (ALP-1082)", async () => {
+    mocks.memberFindUnique.mockRejectedValue(new Error("connection lost"));
+
+    const saved = await createDraftBooking(
+      draftInput({ guests: CHILD_ONLY_GUESTS, memberReviewJustification: "Their grandmother is next door." }),
+    );
+
+    expect(createdRow().status).toBe("AWAITING_REVIEW");
+    expect(mocks.memberFindUnique).toHaveBeenCalled();
+    expect(saved.id).toBe("draft-1");
   });
 
   it("still applies credit immediately when the booking is not held", async () => {

@@ -134,6 +134,7 @@ import {
   type BookingGuestInput,
 } from "@/lib/booking-create";
 import { requireCalendarDate } from "@/lib/club-time";
+import logger from "@/lib/logger";
 import { enqueueXeroBookingInvoiceOperation } from "@/lib/xero-operation-outbox";
 import {
   XERO_INVOICE_EMAIL_SEND,
@@ -340,6 +341,58 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+/**
+ * ALP-1082: the booking is committed before anybody is told about it, so a
+ * failed read of the member costs the notices and never the answer. A reply
+ * saying the create failed would have the member make a second booking.
+ */
+describe("a create whose member cannot be read after the commit (ALP-1082)", () => {
+  it.each([
+    { hold: "PENDING", isMember: false },
+    { hold: "PAYMENT_PENDING", isMember: true },
+  ])("still answers with the $hold booking it saved", async ({ hold, isMember }) => {
+    h.memberFindUnique.mockRejectedValue(new Error("connection lost"));
+
+    const outcome = await createConfirmedBooking(baseInput([guest(isMember, "Sam")]));
+
+    expect(outcome).toMatchObject({ type: "created", booking: { id: "booking-1", status: hold } });
+    expect(h.memberFindUnique).toHaveBeenCalled();
+    expect(h.sendBookingPendingEmail).not.toHaveBeenCalled();
+    expect(h.sendAdminNewBookingAlert).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: expect.objectContaining({ message: "connection lost" }), bookingId: "booking-1" },
+      expect.any(String),
+    );
+  });
+
+  it("still answers when the admin alert itself fails", async () => {
+    h.sendAdminNewBookingAlert.mockRejectedValue(new Error("mail down"));
+
+    const outcome = await createConfirmedBooking(baseInput([guest(true, "Sam")]));
+    await Promise.resolve();
+
+    expect(outcome.type).toBe("created");
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: expect.objectContaining({ message: "mail down" }), bookingId: "booking-1" },
+      "Failed to send admin new booking alert",
+    );
+  });
+
+  it("still answers when the Xero invoice row cannot be queued, and logs which booking", async () => {
+    vi.mocked(enqueueXeroBookingInvoiceOperation).mockRejectedValueOnce(new Error("queue write failed"));
+
+    const outcome = await createConfirmedBooking(
+      baseInput([guest(true, "Sam")], { paymentMethod: "internet_banking" }),
+    );
+
+    expect(outcome.type).toBe("created");
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: expect.objectContaining({ message: "queue write failed" }), bookingId: "booking-1" },
+      "Failed to queue Xero invoice for Internet Banking booking",
+    );
+  });
 });
 
 describe("createConfirmedBooking retroactive behaviour (#1695)", () => {

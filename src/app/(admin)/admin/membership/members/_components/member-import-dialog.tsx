@@ -60,6 +60,7 @@ import {
 import { MEMBER_SETUP_INVITE_TTL_DAYS } from "@/lib/member-setup-invite";
 import { saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
 import type { ImportResult } from "../_types";
+import { MemberImportParseError } from "./member-import-parse-error";
 import { useMemberFieldsSettings } from "@/lib/use-member-fields-settings";
 import type { MembershipTypeOption } from "@/hooks/use-membership-type-options";
 
@@ -428,6 +429,9 @@ export function MemberImportDialog({
   const handleFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    // Empty the picker straight away: Safari fires no change event for a file the
+    // picker still holds, so a corrected copy could not be chosen after an error.
+    event.target.value = "";
 
     setCsvFileName(file.name);
     setParseError(null);
@@ -574,12 +578,7 @@ export function MemberImportDialog({
                   className="mt-1"
                 />
               </div>
-              {parseError && (
-                <div className="flex gap-2 rounded-md border border-danger-6 bg-danger-3 p-3 text-sm text-danger-11">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <p>{parseError}</p>
-                </div>
-              )}
+              <MemberImportParseError fileName={csvFileName} error={parseError} />
             </div>
           )}
 
