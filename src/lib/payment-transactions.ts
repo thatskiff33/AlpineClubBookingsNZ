@@ -54,6 +54,7 @@ import {
   UNEVIDENCED_CARD_CAPTURE_REASON,
   latestTransactionOfKind, STRIPE_REFUND_EXCEEDS_CAPTURED_MESSAGE,
 } from "@/lib/payment-transaction-status";
+import { hasLiveNoteLink } from "@/lib/xero-inbound/live-note-link";
 
 export { isCapturedTransactionStatus };
 
@@ -458,15 +459,11 @@ async function reconcilePaymentAggregatesUnderLock(store: Prisma.TransactionClie
 
   // ALP-1068 (`INV-PAY-126`): a paid bank transfer can hold an invoice correction no row carries, so its
   // total is the rows plus the corrections its links count. A card payment, or a transfer not yet paid, is
-  // the rows alone and reads nothing more. Imported here: a static import would close a cycle through the inbound recount.
-  const refundedAmountCents = isPaidByBankTransfer({ source: nextPaymentSource, transactions: payment.transactions })
-    ? (
-        await (await import("@/lib/xero-inbound/recounted-refunded-total")).readRecountedRefundedTotal(
-          store,
-          { ...payment, source: nextPaymentSource, amountCents: aggregateAmountCents, xeroInvoiceId: nextXeroInvoiceId },
-          rowsRefundedCents
-        )
-      ).refundedAmountCents
+  // the rows alone. The decision is imported only when a link could count: it closes a cycle through the
+  // inbound recount, and its first load is hundreds of modules while this row is held.
+  const recounted = { ...payment, source: nextPaymentSource, amountCents: aggregateAmountCents, xeroInvoiceId: nextXeroInvoiceId };
+  const refundedAmountCents = isPaidByBankTransfer({ source: nextPaymentSource, transactions: payment.transactions }) && (await hasLiveNoteLink(store, recounted))
+    ? (await (await import("@/lib/xero-inbound/recounted-refunded-total")).readRecountedRefundedTotal(store, recounted, rowsRefundedCents)).refundedAmountCents
     : rowsRefundedCents;
   const status = preserveZeroDollarSucceededPayment
     ? PaymentStatus.SUCCEEDED

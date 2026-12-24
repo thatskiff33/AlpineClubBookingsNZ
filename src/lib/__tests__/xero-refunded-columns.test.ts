@@ -60,6 +60,11 @@ describe("decideXeroRefundedColumns (#4449)", () => {
     await expect(decide(1_000)).resolves.toEqual({ refundedAmountCents: 4_000, status: "PARTIALLY_REFUNDED", unprovenUnrefund: null, floorAlert: alert, cardFloorAlert: null });
   });
 
+  it("ALP-1068: a recount's silent decision asks the floor to log nothing", async () => {
+    await decideXeroRefundedColumns(store, { payment: payment() as never, decidedCents: 1_000, creditNoteId: null, quiet: true });
+    expect(mocks.floor).toHaveBeenLastCalledWith(store, expect.objectContaining({ quiet: true }));
+  });
+
   it("the status the total implies, from the status the writer leaves", async () => {
     await expect(decide(10_000, { status: "SUCCEEDED" })).resolves.toMatchObject({ status: "PARTIALLY_REFUNDED" });
     // Nothing refunded on a payment the writer leaves captured: no change.

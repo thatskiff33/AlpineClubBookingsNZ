@@ -4,7 +4,8 @@
  * way" closes, plus the invoice corrections counted on a paid bank transfer
  * (#3640, #4280, ALP-1068, `INV-PAY-103`, `INV-PAY-126`). It reports
  * apart the part the old max-based arithmetic can account for (a card refund
- * that met a credit) and a shortfall with another cause.
+ * that met a credit), a shortfall with another cause, and a cancelled booking's
+ * stored total the next recount would lower.
  *
  * REPORT ONLY - this script never writes, never repairs and never calls a live
  * provider. The repair question goes to the owner with this report as the

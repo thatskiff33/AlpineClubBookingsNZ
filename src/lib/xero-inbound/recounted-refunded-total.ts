@@ -9,17 +9,26 @@
  * last. This file adds no rule of its own but what it hands them as the stored
  * total.
  *
- * Reads only, on the caller's transaction, which holds the `Payment` row: a
- * note's writer takes that row too, so whichever commits second decides on what
- * the first left. No lock and no provider call. The floor's alert is dropped (a
- * refund just recorded often has no note in Xero yet) and no officer marker is
- * written: the note's own sync does both.
+ * Reads only, on the caller's transaction, which holds the `Payment` row. The
+ * syncs that change what a correction counts write under that row too, so
+ * whichever commits second decides on what the first left. Two writes do not,
+ * and the recount is then decided on the links as they stood:
+ * - the Xero booking repair backfills a missing note link with no Payment row
+ *   and no recount (`xero-booking-repair-passes.ts`). The next sync of that note
+ *   counts it, and so does the next recount of this payment's rows;
+ * - an edit's note applied to ANOTHER booking's invoice: its status write takes
+ *   the rows of the payments its allocations name, not this one
+ *   (`modification-note-status-write.ts`). The same sync recounts this payment
+ *   after it, under this row.
+ *
+ * No lock and no provider call. The floor's alert is dropped and its log line
+ * not written (a refund just recorded often has no note in Xero yet), and no
+ * officer marker is written: the note's own sync does all three.
+ *
+ * Callers ask `live-note-link.ts` first: most bank transfers have no link that
+ * could count, and this file's imports and reads are many.
  */
 import { BookingStatus, type PaymentSource, type PaymentStatus, type Prisma } from "@prisma/client";
-import { z } from "zod";
-import { decodeRawRows } from "@/lib/raw-sql-rows";
-import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
-import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-note-allocation-link-roles";
 import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { decideXeroRefundedColumns } from "./xero-refunded-columns";
 
@@ -35,15 +44,28 @@ type RecountedPayment = {
 
 /**
  * Whether the rows already carry a counted correction, by booking status. Only
- * a cancel puts it there: before it refunds, the paid cancel and the group
- * cancel's child refund fold what is only on `Payment.refundedAmountCents` onto
- * the rows (`foldMirrorRefundIntoLedger`), and both leave the booking
- * CANCELLED, from which nothing returns. Adding the correction beside the rows
- * there would count it twice. A cancel with nothing to refund folds nothing; the
- * links' own figure, which the total never goes below, still counts it there.
+ * CANCELLED: from then on nothing is added beside the rows, because a fold
+ * (`foldMirrorRefundIntoLedger`) has put on them what was only on
+ * `Payment.refundedAmountCents`, and adding it again would count it twice.
+ * Four writers fold, each in the transaction that leaves, or finds, the booking
+ * CANCELLED, from which nothing returns:
+ * - the paid cancel, before it refunds;
+ * - the group cancel's child refund, likewise;
+ * - the cancel of a bank transfer already refunded in full, which the paid
+ *   cancel refuses (`cancelUncapturedPaidBooking`);
+ * - cash settled for an organisation's booking already cancelled, beside the
+ *   hand-back task it raises (`foldCorrectionBesideHandBack`).
  *
- * Nothing else calls that fold, so in every other status, however the booking
- * got there, the correction is still beside the rows:
+ * CANCELLED does not PROVE a fold. What the links count in all is still the
+ * least the total can be, so the difference shows only when a refund is then
+ * written to a row before its own note is in Xero. No fold runs for a
+ * correction first counted after the cancel, nor when cash settled for a
+ * member's cancelled booking counts one (that cash becomes account credit and
+ * writes no row), nor for one an older release cancelled refunded in full. The
+ * refund's note, once in Xero, raises the total to what it should be.
+ *
+ * No other status has a fold, so there, however the booking got there, the
+ * correction is still beside the rows:
  * - COMPLETED, an ending: the nightly job moves a PAID stay here and touches no
  *   money. A later cancel, void or ask still has the correction to count.
  * - BUMPED, an ending: written on a PENDING hold that lost its beds, by a
@@ -68,52 +90,17 @@ export const ROWS_CARRY_THE_CORRECTION: Readonly<Record<BookingStatus, boolean>>
   [BookingStatus.AWAITING_REVIEW]: false,
 };
 
-const NOTE_LINK_ROW = z.object({ linked: z.boolean() });
-
-/**
- * The one cheap read before the decision's 20 to 30: false proves no live link
- * could make this payment count a correction, which is most bank transfers.
- * A correction reaches a payment only through an edit's note on its own booking
- * (on the booking or any of its edits), or an allocation on the payment or on
- * its invoice: its own, or while none is stamped one it is linked to
- * (`decisionInvoiceIdsOf`). Wider than the decision on purpose, so a true only
- * means "decide". Raw because one statement has to join links to edits and
- * `XeroObjectLink` has no relation to either.
- */
-async function hasLiveNoteLink(store: Prisma.TransactionClient, payment: RecountedPayment): Promise<boolean> {
-  const returned = await store.$queryRaw`
-    SELECT EXISTS (
-      SELECT 1 FROM "XeroObjectLink" AS note
-      WHERE note."active" AND note."xeroObjectType" = 'CREDIT_NOTE' AND note."role" = ${MODIFICATION_CREDIT_NOTE_ROLE}
-        AND ((note."localModel" = 'Booking' AND note."localId" = ${payment.bookingId})
-          OR (note."localModel" = 'BookingModification'
-            AND note."localId" IN (SELECT edit."id" FROM "BookingModification" AS edit WHERE edit."bookingId" = ${payment.bookingId})))
-    ) OR EXISTS (
-      SELECT 1 FROM "XeroObjectLink" AS allocation
-      WHERE allocation."active" AND allocation."xeroObjectType" = 'ALLOCATION' AND allocation."role" IN (${NOTE_ALLOCATION_ROLE}, ${ROLELESS_ALLOCATION_ROLE})
-        AND ((allocation."localModel" = 'Payment' AND allocation."localId" = ${payment.id})
-          OR allocation."metadata"->>'invoiceId' = ${payment.xeroInvoiceId}
-          OR allocation."metadata"->>'invoiceId' IN (
-            SELECT invoice."xeroObjectId" FROM "XeroObjectLink" AS invoice
-            WHERE invoice."active" AND invoice."xeroObjectType" = 'INVOICE' AND invoice."localModel" = 'Payment' AND invoice."localId" = ${payment.id}))
-    ) AS "linked"`;
-  return decodeRawRows(returned, NOTE_LINK_ROW, "recount's live note link").some((row) => row.linked);
-}
-
 /**
  * A paid bank transfer's refunded total, from the refunds its rows carry and
  * the corrections its links count (`correctionCents`), and whether its booking's
  * status means the rows carry those too. The recount stores the total; the
- * refunded-total audit reports a stored total below it.
+ * refunded-total audit compares it with the stored one.
  */
 export async function readRecountedRefundedTotal(
   store: Prisma.TransactionClient,
   payment: RecountedPayment,
   rowsRefundedCents: number,
 ): Promise<{ refundedAmountCents: number; correctionCents: number; rowsCarryTheCorrection: boolean }> {
-  if (!(await hasLiveNoteLink(store, payment))) {
-    return { refundedAmountCents: rowsRefundedCents, correctionCents: 0, rowsCarryTheCorrection: false };
-  }
   const booking = await store.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { status: true, organiserSettled: true } });
   const links = await decideLinkedRefundedTotalCents(store, [{ ...payment, refundedAmountCents: rowsRefundedCents }]);
   const { cents, correctionCents } = links.get(payment.id) ?? { cents: 0, correctionCents: 0 };
@@ -125,6 +112,7 @@ export async function readRecountedRefundedTotal(
     decidedCents: cents,
     correctionCents,
     creditNoteId: null,
+    quiet: true,
   });
   return { refundedAmountCents, correctionCents, rowsCarryTheCorrection };
 }

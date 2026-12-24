@@ -6,8 +6,9 @@ import { ROWS_CARRY_THE_CORRECTION } from "@/lib/xero-inbound/recounted-refunded
 /**
  * ALP-1068 (`INV-PAY-126`): which bookings' rows already carry a counted
  * correction. Written out by hand, so a new status is not decided by a default:
- * it fails here until someone checks whether its writer folds the correction
- * onto the rows (`foldMirrorRefundIntoLedger`), as only a cancel does.
+ * it fails here until someone checks whether its writers fold the correction
+ * onto the rows (`foldMirrorRefundIntoLedger`), as those that leave or find a
+ * booking CANCELLED do.
  */
 const ENDINGS = ["CANCELLED", "COMPLETED", "BUMPED"];
 const LIVE = ["DRAFT", "PENDING", "PAYMENT_PENDING", "CONFIRMED", "PAID", "WAITLISTED", "WAITLIST_OFFERED", "AWAITING_REVIEW"];

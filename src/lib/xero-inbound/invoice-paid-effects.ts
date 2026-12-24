@@ -61,6 +61,7 @@ import {
   paidInvoiceFacts,
 } from "@/lib/xero-inbound/settle-from-cash";
 import { IB_RECEIPT_KEPT_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { foldCorrectionBesideHandBack } from "@/lib/xero-inbound/organisation-hand-back-fold";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
 import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
 import {
@@ -791,6 +792,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             if (journal) {
               await postHandBackObligation(tx, journal, { bookingId: settlementPayment.bookingId, taskId: task.id, amountCents: handBackCents, origin: "XERO", debtorRead: "plain" });
             }
+            await foldCorrectionBesideHandBack(tx, { paymentId: settlementPayment.id, receiptRowId: newlyReceived[0], handBackCents });
           }
           logger.warn(
             {

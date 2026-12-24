@@ -474,9 +474,9 @@ describe("every capture-ledger read is ordered by the ledger's order, or declare
     ).toEqual(
       expect.arrayContaining([
         "src/lib/payment-transactions.ts > loadPaymentWithTransactions",
-        // #4927: the cancel's fold read moved, with the paid claim it sits in, from
-        // `performBookingCancellation` into `claimPaidCancellation`. Same read, same order.
-        "src/lib/booking-cancel.ts > claimPaidCancellation",
+        // #4927, ALP-1068: the cancel's fold read, moved out of `claimPaidCancellation`
+        // into the write both cancels share. Same read, same order.
+        "src/lib/mirror-refund-fold-write.ts > writeMirrorRefundIntoLedger",
         "src/lib/additional-ask-reduction.ts > readUnpaidPriceAsk",
       ]),
     );

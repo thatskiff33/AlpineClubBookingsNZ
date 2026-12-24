@@ -119,6 +119,7 @@ describe("shortfallChange (reader 3)", () => {
     shortfallPaybackCents: 0,
     invoiceCorrectionCents: 0,
     recountedCents: 0,
+    cancelledRowsCents: null,
     expectedFloorCents: 30000,
     shortfallCents: 5000,
     attributableCents: 5000,

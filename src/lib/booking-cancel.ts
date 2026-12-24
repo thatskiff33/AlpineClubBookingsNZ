@@ -28,6 +28,8 @@ import {
   BookingStatus,
   ManualRefundTaskKind,
   type Payment,
+  PaymentSource,
+  PaymentStatus,
   type Prisma,
 } from "@prisma/client";
 import {
@@ -57,7 +59,6 @@ import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-s
 import { postHandBackObligation, postRefundObligation, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import {
   applyLocalRefundAllocation,
-  foldIntoTransactionRefundedAmount,
   lockPaymentForRefundedTotal,
   planStripeRefundAllocation,
   refundPaymentTransactions,
@@ -107,7 +108,7 @@ import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubToday, dateOnlyInstantOf } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
-import { CAPTURED_TRANSACTION_STATUS_LIST, ownCardRefundMade } from "@/lib/payment-transaction-status";
+import { ownCardRefundMade } from "@/lib/payment-transaction-status";
 import type { RefundAttempt } from "@/lib/refused-card-refund-retry";
 import { inlineCardRefundFailure, settlePrePersistedCardRefundRow } from "@/lib/pre-persisted-refund-settle";
 import { paymentEligibleForPaidCancelPath, queryPaymentCaptureEvidence } from "@/lib/paid-cancel-capture-evidence";
@@ -125,8 +126,7 @@ import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type Inv
 import { cancelRefundDisposition, type CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
-import { foldMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold";
-import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
 import {
   alertManualPartPaymentCancel,
   kickClearingNoteForUnpaidRest,
@@ -1240,6 +1240,16 @@ async function cancelUncapturedPaidBooking(
       ? await queryPaymentCaptureEvidence({ ...fresh, payment: lockedPayment }, tx)
       : false;
 
+    // ALP-1068 (`INV-PAY-126`): a paid bank transfer already refunded in full
+    // can hold an invoice correction no row carries, and the paid claim, which
+    // folds one onto the rows, refuses it. Folded here for the same reason: once
+    // the booking is CANCELLED a recount reads the correction off the rows. Live
+    // superseded captures are read before the flip, as the paid claim reads them.
+    const refundedTransferHeldBack =
+      lockedPayment?.source === PaymentSource.INTERNET_BANKING && lockedPayment.status === PaymentStatus.REFUNDED && !fresh.organiserSettled
+        ? await readSupersededCaptureHeldBack(tx, lockedPayment.id)
+        : null;
+
     // Status-guarded release (#1881): claim only while still in the
     // never-captured cancellable set. The loser gate above plus lock(1)
     // already single-flight this, but the guard makes it structural. Also
@@ -1264,6 +1274,12 @@ async function cancelUncapturedPaidBooking(
     });
     if (released.count === 0) {
       return { claimed: false as const };
+    }
+    // Between the claim and the ask below, and nowhere else: a lost claim
+    // returns without rolling back, so an earlier fold would commit on a live
+    // booking and be counted twice, and retiring the ask recounts the rows.
+    if (lockedPayment && refundedTransferHeldBack) {
+      await writeMirrorRefundIntoLedger(tx, lockedPayment, refundedTransferHeldBack.byTransaction, { acceptFullyRefunded: true });
     }
     // #4316: only a won claim moves money (review round 3, C2). The ask is
     // retired by the paid claim's own routine (mirror and row FAILED, a
@@ -1729,15 +1745,7 @@ async function claimPaidCancellation(
     // the walk is shared with the cancel preview, which folds in memory.
     // #4866 (`INV-PAY-150`): live superseded captures, read before the fold; no fold, tier, card slice or credit takes them.
     const supersededHeldBack = await readSupersededCaptureHeldBack(tx, payment.id);
-    await foldMirrorRefundIntoLedger(
-      payment,
-      () => tx.paymentTransaction.findMany({
-        where: { paymentId: payment.id, status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } },
-        orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
-        select: { id: true, amountCents: true, refundedAmountCents: true },
-      }),
-      (row, amountCents) => foldIntoTransactionRefundedAmount({ paymentTransactionId: row.id, amountCents, store: tx }), supersededHeldBack.byTransaction,
-    );
+    await writeMirrorRefundIntoLedger(tx, payment, supersededHeldBack.byTransaction);
     const { days, policy, restoreMemberId, appliedCreditCents, organiserExtraState, tieredPayment, money, cardPlanHeldBack } =
       await freezePaidCancellationMoney({ tx, bookingId, todayAtClub, fresh, payment, organiserCard, organiserByHand, refundMethod, supersededHeldBack });
     const { paidAmountCents, refundableBaseCents } = money;
