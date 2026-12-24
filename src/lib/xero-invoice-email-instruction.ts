@@ -48,10 +48,11 @@
  * and vanish exactly when it is needed: on the retry of a run that got as far as
  * the payload rewrite and then failed. The column is immutable after enqueue for
  * the same reason `queueType` is, and that is a property of where it lives
- * rather than a rule somebody has to remember. One write follows enqueue: a
- * booking edit marks a create that is waiting, running or failed {@link
- * XERO_INVOICE_EMAIL_ASKED_BY_EDIT} (#5552, #5603). It can only withhold, and a
- * run reads the column again before it decides the email.
+ * rather than a rule somebody has to remember. One value is written after
+ * enqueue: {@link XERO_INVOICE_EMAIL_ASKED_BY_EDIT}, on a create that is
+ * waiting, running or failed when a booking edit asks the member itself (#5552,
+ * #5603). It can only withhold, and a run reads the column again before it
+ * decides the email and just before the send.
  *
  * The column is `XeroSyncOperation.invoiceEmailDelivery` — it names how this
  * invoice email is to be DELIVERED, while the values below are the INSTRUCTION
