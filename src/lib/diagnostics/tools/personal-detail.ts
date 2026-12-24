@@ -9,10 +9,10 @@
  * name a person without a selected record at all. `defineDiagnosticsTool` calls the
  * asserts below, and `invoke.ts` and the registry census ask
  * `requiresPersonalDetailsTick` and `isExemptPersonalRead`. Nothing here reads a
- * database or a request, so the module carries no `server-only` and imports types
- * only.
+ * database, so the module carries no `server-only` and imports types only.
  */
 
+import type { DiagnosticsToolSession } from "./session";
 import type { DiagnosticsConsentRecordKind } from "./types";
 
 /**
@@ -324,6 +324,30 @@ export function requiresPersonalDetailsTick(
   }
   if (tool.consentRecordArgKey === undefined) return false;
   return tool.personalDetail !== "identifiers_only";
+}
+
+/**
+ * Gate 4b for an exempt read (`isExemptPersonalRead`): why it may not run, or `null`
+ * when it may. THIS SPENDS A LOOKUP, so it is asked once per call, before the read.
+ *
+ * An audit event is not a record an operator can select, so the ledger has nothing to
+ * say and two other bounds stand in, in this order. THE TICK first, so a refused lookup
+ * costs nothing. THEN THE COUNT, claimed before the read and spent whatever the read
+ * does: a claim handed back on failure would let a caller retry its way to a fourth
+ * name.
+ */
+export function exemptPersonalReadRefusal(
+  tool: Parameters<typeof requiresPersonalDetailsTick>[0],
+  request: {
+    recordConsentGranted: boolean;
+    session: Pick<DiagnosticsToolSession, "claimEventActorLookup">;
+  },
+): "sensitive_consent_required" | "event_actor_limit_reached" | null {
+  if (requiresPersonalDetailsTick(tool) && !request.recordConsentGranted) {
+    return "sensitive_consent_required";
+  }
+  const lookup = request.session.claimEventActorLookup();
+  return lookup.ok ? null : lookup.reason;
 }
 
 /**

@@ -115,8 +115,7 @@
  *   supersededByRequestId, linkedModificationId, createdAt, updatedAt.
  *  NOT READ, NOT GRANTED: `reviewedByMemberId` — it names the OFFICER who
  *  decided, and no officer id on a request is granted for exactly that reason
- *  (the one actor id the role may read is `AuditLog."actorMemberId"`, in
- *  `packs/audit-actor.ts`); `reviewedAt` already carries the fact that a
+ *  (`packs/audit-actor.ts` reads the one actor id); `reviewedAt` carries that a
  *  decision was made, which is the half an operator can act on, and the officer
  *  queue shows who. Also `requestedChanges`, `proposalSnapshot` and
  *  `frozenEvidence` (raw Json); `reason`, `adminNotes`, `internalNotes`,
@@ -138,10 +137,8 @@
  *  `targetId` (all name people), `summary`, `details` (free text), `metadata`
  *  (arbitrary Json), `ipAddress`, `userAgent`, `retentionClass`, `expiresAt`,
  *  `archivedAt`, `incidentPreserved`.
- *  NOT READ, BUT GRANTED — named separately because those two answers differ on this
- *  relation, and because an earlier
- *  revision of this paragraph listed it above and then contradicted itself in its
- *  own closing sentence: `requestId`. AID-6A granted it for the five correlation
+ *  NOT READ, BUT GRANTED — named separately because an earlier revision of this
+ *  paragraph listed it above and then contradicted itself in its own closing sentence: `requestId`. AID-6A granted it for the five correlation
  *  entries, which project it as their correlation key; these two record-audit
  *  entries simply do not read it. Two consequences a reader must not get wrong.
  *  A future entry here could project it with NO grant review and without tripping
@@ -1248,8 +1245,8 @@ export const BOOKING_CHANGE_REQUEST_KIND_MEANINGS: Record<
  * than a size one. `hasLastConflictReason` and `hasProposalSnapshot` would each
  * need the SELECT privilege on a free-text or raw-Json column just to test it for
  * null (see "the presence-boolean trap" in the module docblock);
- * `reviewedByMemberRef` names the OFFICER who decided, and no entry in this pack
- * reads an actor id. `reviewedAtUtc` carries the half an
+ * `reviewedByMemberRef` names the OFFICER who decided, and no actor id is read
+ * anywhere in this pack. `reviewedAtUtc` carries the half an
  * operator can act on — that a decision was made, and when — and the officer
  * queue shows who made it. `proposalHash` is a 64-hex drift token no operator can
  * act on which cost eighty bytes on every row, and `version` is an
