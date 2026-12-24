@@ -363,7 +363,7 @@ export function EditBookingPanel({
   const [savedPromoChangeNotApplied, setSavedPromoChangeNotApplied] = useState<
     string | null
   >(null);
-  const changeRequest = useChangeRequestSubmission(booking.id);
+  const changeRequest = useChangeRequestSubmission(booking.id, booking.refusalAudience ?? "member");
 
   const today = booking.editPolicy.today;
   const minEditableDate = booking.editPolicy.editableFrom ?? today;

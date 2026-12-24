@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import type { ReactElement } from "react";
+import type { ComponentProps, ReactElement } from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
 vi.mock("@/lib/waitlist", () => ({ WAITLIST_OFFER_HOURS: 48 }));
 vi.mock("../_components/internet-banking-payment-card", () => ({ InternetBankingPaymentCard: () => null }));
 
@@ -17,7 +17,11 @@ import { bindClubFormat } from "@/lib/club-format-bound";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { render } from "@/lib/__tests__/support/club-time-render";
 import { bareForbiddenReply } from "@/lib/__tests__/support/failed-write-cases";
-import { MEMBER_BOOKING_CHANGE_FORBIDDEN, MEMBER_CANCEL_PREVIEW_FORBIDDEN } from "@/lib/member-refusal-copy";
+import {
+  MEMBER_BOOKING_CHANGE_FORBIDDEN,
+  MEMBER_CANCEL_PREVIEW_FORBIDDEN,
+  MEMBER_REQUEST_FORBIDDEN,
+} from "@/lib/member-refusal-copy";
 import { BookingLifecycleActions } from "../_components/booking-lifecycle-actions";
 import { BookingNotesAndHistory } from "../_components/booking-notes-and-history";
 import { BookingPaymentCards } from "../_components/booking-payment-cards";
@@ -72,10 +76,34 @@ describe("who the booking page words a refusal for", () => {
 
 type Viewer = ReturnType<typeof viewerFor>;
 
+type LifecycleProps = ComponentProps<typeof BookingLifecycleActions>;
+
+/** The lifecycle card, with the one control its test is about switched on. */
+const lifecycle = (
+  viewer: Viewer,
+  shown: Partial<LifecycleProps> & { status?: string; canCancel?: boolean; maxRefundableCents?: number },
+) => {
+  const { status = "DRAFT", canCancel = false, maxRefundableCents = 0, ...props } = shown;
+  return (
+    <BookingLifecycleActions
+      booking={{ ...(booking as object), status, refundRequests: [], payment: { status: "SUCCEEDED" } } as never}
+      viewer={viewer}
+      access={{ canCancel } as never}
+      payment={{ maxRefundableCents, appealCardRefundOwedCents: 0 } as never}
+      messages={{} as never}
+      canDeleteDraft={false}
+      canSoftDeleteCancelled={false}
+      backHref="/bookings"
+      money={bindClubFormat(CLUB_FORMAT_TEST)}
+      {...props}
+    />
+  );
+};
+
 const CONTROLS: Array<{
   name: string;
   draw: (viewer: Viewer) => ReactElement;
-  act: () => void;
+  act: () => void | Promise<void>;
   admin: string;
   member: string;
 }> = [
@@ -135,22 +163,63 @@ const CONTROLS: Array<{
   },
   {
     name: "cancel",
-    draw: (viewer) => (
-      <BookingLifecycleActions
-        booking={booking}
-        viewer={viewer}
-        access={{ canCancel: true } as never}
-        payment={{ maxRefundableCents: 0, appealCardRefundOwedCents: 0 } as never}
-        messages={{} as never}
-        canDeleteDraft={false}
-        canSoftDeleteCancelled={false}
-        backHref="/bookings"
-        money={bindClubFormat(CLUB_FORMAT_TEST)}
-      />
-    ),
+    draw: (viewer) => lifecycle(viewer, { canCancel: true }),
     act: () => fireEvent.click(screen.getByRole("button", { name: /^Cancel/ })),
     admin: ADMIN_CANCEL_PREVIEW_FORBIDDEN,
     member: MEMBER_CANCEL_PREVIEW_FORBIDDEN,
+  },
+  {
+    name: "draft delete",
+    draw: (viewer) => lifecycle(viewer, { canDeleteDraft: true }),
+    act: async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete Draft" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    },
+    admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
+    member: MEMBER_BOOKING_CHANGE_FORBIDDEN,
+  },
+  {
+    name: "cancelled booking delete",
+    draw: (viewer) => lifecycle(viewer, { canSoftDeleteCancelled: true }),
+    act: () => {
+      fireEvent.change(screen.getByLabelText("Deletion reason"), { target: { value: "Entered twice" } });
+      fireEvent.click(screen.getByRole("button", { name: "Delete Cancelled Booking" }));
+    },
+    admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
+    member: MEMBER_BOOKING_CHANGE_FORBIDDEN,
+  },
+  {
+    name: "refund appeal",
+    draw: (viewer) => lifecycle(viewer, { status: "CANCELLED", maxRefundableCents: 5000 }),
+    act: async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
+      fireEvent.change(screen.getByLabelText("Reason for appeal"), { target: { value: "The road was closed." } });
+      fireEvent.click(screen.getByRole("button", { name: "Submit Appeal" }));
+    },
+    admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
+    member: MEMBER_REQUEST_FORBIDDEN,
+  },
+  {
+    name: "switch to Internet Banking",
+    draw: (viewer) => (
+      <BookingPaymentCards
+        booking={booking}
+        waitlistPosition={null}
+        club={{} as never}
+        money={bindClubFormat(CLUB_FORMAT_TEST)}
+        viewer={viewer}
+        access={{} as never}
+        party={{} as never}
+        payment={{ showCompletePaymentCard: true, canSwitchToInternetBanking: true } as never}
+        messages={{} as never}
+      />
+    ),
+    act: async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Pay by internet banking instead" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Switch to internet banking" }));
+    },
+    admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
+    member: MEMBER_BOOKING_CHANGE_FORBIDDEN,
   },
 ];
 
@@ -161,7 +230,7 @@ describe.each(CONTROLS)("the booking page's $name control", ({ draw, act, admin,
   ])("words a bare refusal for %s", async (_who, viewer, shown, notShown) => {
     vi.stubGlobal("fetch", vi.fn(async () => bareForbiddenReply()));
     render(draw(viewer));
-    act();
+    await act();
 
     expect(await screen.findByText(shown)).toBeInTheDocument();
     expect(screen.queryByText(notShown)).not.toBeInTheDocument();

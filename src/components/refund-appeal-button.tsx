@@ -9,6 +9,8 @@ import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Label } from "@/components/ui/label"
 import { MoneyInput } from "@/components/ui/money-input"
 import { Badge } from "@/components/ui/badge"
+import { bookingWrite } from "@/components/booking-control-refusals"
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write"
 import { useClubTime } from "@/components/club-time-provider";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy"
 import { parseDecimalDollarsToCents } from "@/lib/money-input"
@@ -17,11 +19,17 @@ import { useClubFormat } from "@/components/club-format-provider"
 import { ORGANISER_CARD_APPEAL_CEILING_NOTE } from "@/lib/group-organiser-paid"
 import { appealCardRefundOwedMemberNote } from "@/lib/refund-request-card-refund-copy"
 
+/** The page tells its reader to look here for an appeal, so a list that did not load must not read as none. */
+const APPEALS_NOT_LOADED =
+  "We could not load the refund appeals already made for this booking. Reload the page before sending a new one."
+
 /** The appeal form's card-refund line (one form per page). */
 const CARD_REFUND_NOTE_ID = "refund-appeal-card-refund-note"
 
 interface RefundAppealButtonProps {
   bookingId: string
+  /** Who reads a refusal (#5347): the member, or a Full Admin acting for them. */
+  audience: RefusalAudience
   maxRefundableCents: number
   description?: string
   /** #3956: the ceiling is what the group organiser's card payment can still return. */
@@ -57,6 +65,7 @@ function useAppealStampFormatter() {
 
 export function RefundAppealButton({
   bookingId,
+  audience,
   maxRefundableCents,
   organiserCardRefund = false,
   cardRefundOwedCents = 0,
@@ -85,67 +94,67 @@ export function RefundAppealButton({
   useEffect(() => {
     fetch(`/api/bookings/${bookingId}/refund-request`)
       .then((res) => res.json())
-      .then((data) => setExistingRequests(data))
-      .catch(() => {})
+      .then((data) => {
+        // A refusal is an object, and only a list is the server's own answer.
+        if (Array.isArray(data)) setExistingRequests(data)
+        else setError(APPEALS_NOT_LOADED)
+      })
+      .catch(() => setError(APPEALS_NOT_LOADED))
       .finally(() => setLoading(false))
   }, [bookingId])
 
   const hasPending = existingRequests.some((r) => r.status === "PENDING")
 
   async function handleSubmit() {
-    setSubmitting(true)
     setError("")
-    try {
-      const body: Record<string, unknown> = { reason }
-      if (requestedAmount.trim()) {
-        /*
-          #2685: an amount this parser refuses is now REFUSED. It used to become
-          `NaN`, and `JSON.stringify` writes `NaN` as `null` — so a mistyped
-          amount was silently dropped from the request and the appeal was filed
-          as though no amount had been asked for at all.
-        */
-        const cents = parseDecimalDollarsToCents(requestedAmount)
-        if (cents === null) {
-          setError(invalidAmountMessage(format, { exampleCents: 4_500 }))
-          return
-        }
-        /*
-          The box is `type="text"` now (#2685), so the browser no longer refuses
-          an over-cap amount on its own — a `max` attribute only constrains a
-          number input. That constraint was worth keeping, so it is stated here
-          instead, where it can also say what the cap actually is.
-        */
-        if (cents > maxRefundableCents) {
-          setError(
-            `That is more than can be refunded on this booking. The most you can ask for is ${formatCents(maxRefundableCents, format)}.`,
-          )
-          return
-        }
-        body.requestedAmountCents = cents
+    const body: Record<string, unknown> = { reason }
+    if (requestedAmount.trim()) {
+      /*
+        #2685: an amount this parser refuses is now REFUSED. It used to become
+        `NaN`, and `JSON.stringify` writes `NaN` as `null` — so a mistyped
+        amount was silently dropped from the request and the appeal was filed
+        as though no amount had been asked for at all.
+      */
+      const cents = parseDecimalDollarsToCents(requestedAmount)
+      if (cents === null) {
+        setError(invalidAmountMessage(format, { exampleCents: 4_500 }))
+        return
       }
-
-      const res = await fetch(`/api/bookings/${bookingId}/refund-request`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      })
-
-      if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.error || "Failed to submit")
+      /*
+        The box is `type="text"` now (#2685), so the browser no longer refuses
+        an over-cap amount on its own — a `max` attribute only constrains a
+        number input. That constraint was worth keeping, so it is stated here
+        instead, where it can also say what the cap actually is.
+      */
+      if (cents > maxRefundableCents) {
+        setError(
+          `That is more than can be refunded on this booking. The most you can ask for is ${formatCents(maxRefundableCents, format)}.`,
+        )
+        return
       }
-
-      const newReq = await res.json()
-      setExistingRequests((prev) => [newReq, ...prev])
-      toast.success("Your refund appeal has been submitted. We'll review it and get back to you.")
-      setShowForm(false)
-      setReason("")
-      setRequestedAmount("")
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error")
-    } finally {
-      setSubmitting(false)
+      body.requestedAmountCents = cents
     }
+
+    setSubmitting(true)
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/bookings/${bookingId}/refund-request`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      bookingWrite(audience, "refundAppeal"),
+    )
+    setSubmitting(false)
+    if (!reply.ok) {
+      setError(reply.message)
+      return
+    }
+    setExistingRequests((prev) => [reply.body as unknown as RefundRequestData, ...prev])
+    toast.success("Your refund appeal has been submitted. We'll review it and get back to you.")
+    setShowForm(false)
+    setReason("")
+    setRequestedAmount("")
   }
 
   if (loading) return null

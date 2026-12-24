@@ -4,7 +4,9 @@ import { useState } from "react";
 import { useConfirm } from "@/components/confirm-dialog";
 import { getDefaultBookingMessages } from "@/lib/booking-message-definitions";
 import { Button } from "@/components/ui/button";
+import { bookingWrite } from "@/components/booking-control-refusals";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 
 // Only reached when no caller passes the club's wording (unit tests); the
 // booking page always renders the club's own message for this key (#4958).
@@ -32,10 +34,13 @@ const DEFAULT_CONFIRM_DESCRIPTION =
  */
 export function SwitchToInternetBankingButton({
   bookingId,
+  audience,
   confirmDescription = DEFAULT_CONFIRM_DESCRIPTION,
   description = "Prefer to pay by bank transfer? We'll email you a Xero invoice.",
 }: {
   bookingId: string;
+  /** Who reads a refusal (#5347): the member, or a Full Admin acting for them. */
+  audience: RefusalAudience;
   description?: string;
   confirmDescription?: string;
 }) {
@@ -54,28 +59,24 @@ export function SwitchToInternetBankingButton({
     if (!confirmed) return;
     setBusy(true);
     setError("");
-    try {
-      const res = await fetch("/api/payments/switch-to-internet-banking", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ bookingId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to switch to internet banking right now.");
-      }
-      // Hard reload: guarantees a fresh server render of the Internet Banking
-      // card and removes the switch affordance. `busy` stays true until the
-      // reload navigates, so the button can never re-fire or stick.
-      window.location.reload();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to switch to internet banking right now."
-      );
+    const reply = await sendWrite(
+      () =>
+        fetch("/api/payments/switch-to-internet-banking", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ bookingId }),
+        }),
+      bookingWrite(audience, "switchToInternetBanking"),
+    );
+    if (!reply.ok) {
+      setError(reply.message);
       setBusy(false);
+      return;
     }
+    // Hard reload: guarantees a fresh server render of the Internet Banking
+    // card and removes the switch affordance. `busy` stays true until the
+    // reload navigates, so the button can never re-fire or stick.
+    window.location.reload();
   }
 
   return (

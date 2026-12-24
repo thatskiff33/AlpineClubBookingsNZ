@@ -32,7 +32,7 @@ describe("SwitchToInternetBankingButton", () => {
   it("opens confirmation without posting, and cancel keeps the card choice usable", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    render(<SwitchToInternetBankingButton bookingId="abcd1234-booking" />);
+    render(<SwitchToInternetBankingButton audience="member" bookingId="abcd1234-booking" />);
 
     const button = screen.getByRole("button", { name: "Pay by internet banking instead" });
     fireEvent.click(button);
@@ -53,7 +53,7 @@ describe("SwitchToInternetBankingButton", () => {
 
   it("shows the club's whole-lodge confirmation wording", async () => {
     const description = "Your whole-lodge booking stays confirmed while the payment is outstanding.";
-    render(<SwitchToInternetBankingButton bookingId="whole-lodge" confirmDescription={description} />);
+    render(<SwitchToInternetBankingButton audience="member" bookingId="whole-lodge" confirmDescription={description} />);
     fireEvent.click(screen.getByRole("button", { name: "Pay by internet banking instead" }));
     const dialog = await screen.findByRole("dialog", { name: "Switch to internet banking?" });
     expect(within(dialog).getByText(description)).toBeVisible();
@@ -66,7 +66,7 @@ describe("SwitchToInternetBankingButton", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<SwitchToInternetBankingButton bookingId="abcd1234-booking" />);
+    render(<SwitchToInternetBankingButton audience="member" bookingId="abcd1234-booking" />);
 
     fireEvent.click(
       screen.getByRole("button", { name: /Pay by internet banking instead/ })
@@ -96,7 +96,7 @@ describe("SwitchToInternetBankingButton", () => {
       }))
     );
 
-    render(<SwitchToInternetBankingButton bookingId="abcd1234-booking" />);
+    render(<SwitchToInternetBankingButton audience="member" bookingId="abcd1234-booking" />);
 
     fireEvent.click(
       screen.getByRole("button", { name: /Pay by internet banking instead/ })

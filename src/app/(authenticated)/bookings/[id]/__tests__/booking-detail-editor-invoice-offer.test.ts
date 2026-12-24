@@ -151,3 +151,12 @@ describe("buildBookingDetailEditorData carries the invoice offer", () => {
     expect("invoiceAccount" in data).toBe(false);
   });
 });
+
+describe("buildBookingDetailEditorData carries who is reading (#5347)", () => {
+  // The page's own answer: a second one worked out from `viewerRole` would call an owner who is also an officer an admin.
+  it.each(["admin", "member"])("hands the editor the page's %s", async (refusalAudience) => {
+    mocks.offer.mockResolvedValue({ kind: "NONE" });
+    const data = await buildBookingDetailEditorData({ ...(input as object), viewer: { ...viewer, refusalAudience } } as never);
+    expect(data.refusalAudience).toBe(refusalAudience);
+  });
+});

@@ -320,7 +320,7 @@ export function BookingPaymentCards({
                   </div>
                 ) : null}
                 <SwitchToInternetBankingButton
-                  bookingId={booking.id}
+                  bookingId={booking.id} audience={viewer.refusalAudience}
                   description={switchToInternetBankingDescription}
                   confirmDescription={switchToInternetBankingConfirmDescription}
                 />

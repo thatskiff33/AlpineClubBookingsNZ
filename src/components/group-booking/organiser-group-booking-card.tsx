@@ -37,9 +37,16 @@ import {
   type BookingMoneyReconciliationView,
 } from "@/lib/booking-money-reconciliation-audience";
 import { useClubFormat } from "@/components/club-format-provider";
+import { sendWrite } from "@/hooks/refused-write";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import type { GroupSettlementInvoiceDisplay } from "@/lib/group-settlement-invoice-binding";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
+import {
+  GROUP_JOINING_WRITE,
+  GROUP_SETTLE_WRITE,
+  OPEN_GROUP_WRITE,
+  type SettleOutcome,
+} from "@/components/group-booking/organiser-group-refusals";
 import {
   InvoiceBlockedNotice,
   PaidGroupSummary,
@@ -101,6 +108,11 @@ export interface OrganiserGroupState {
   maxJoiners: number | null;
   joiners: JoinerRow[];
   settlement: SettlementState | null;
+}
+
+/** What `POST /api/group-bookings` answers once the group is open. */
+interface OpenedGroup extends Omit<OrganiserGroupState, "code" | "joiners" | "settlement"> {
+  joinCode: string;
 }
 
 const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
@@ -213,35 +225,35 @@ export function OrganiserGroupBookingCard({
   async function openGroup() {
     setCreating(true);
     setCreateError("");
-    try {
-      const res = await fetch("/api/group-bookings", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          organiserBookingId: bookingId,
-          paymentMode,
-          joinDeadline: joinDeadline || null,
-          maxJoiners: maxJoiners ? Number(maxJoiners) : null,
+    const reply = await sendWrite(
+      () =>
+        fetch("/api/group-bookings", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            organiserBookingId: bookingId,
+            paymentMode,
+            joinDeadline: joinDeadline || null,
+            maxJoiners: maxJoiners ? Number(maxJoiners) : null,
+          }),
         }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to open the group right now.");
-      }
-      setGroup({
-        code: data.joinCode,
-        status: data.status,
-        paymentMode: data.paymentMode,
-        joinDeadline: data.joinDeadline,
-        maxJoiners: data.maxJoiners,
-        joiners: [],
-        settlement: null,
-      });
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Unable to open the group right now.");
-    } finally {
-      setCreating(false);
+      OPEN_GROUP_WRITE,
+    );
+    setCreating(false);
+    if (!reply.ok) {
+      setCreateError(reply.message);
+      return;
     }
+    const opened = reply.body as unknown as OpenedGroup;
+    setGroup({
+      code: opened.joinCode,
+      status: opened.status,
+      paymentMode: opened.paymentMode,
+      joinDeadline: opened.joinDeadline,
+      maxJoiners: opened.maxJoiners,
+      joiners: [],
+      settlement: null,
+    });
   }
 
   async function toggleStatus() {
@@ -249,22 +261,18 @@ export function OrganiserGroupBookingCard({
     const action = group.status === "OPEN" ? "close" : "reopen";
     setStatusBusy(true);
     setStatusError("");
-    try {
-      const res = await fetch(`/api/group-bookings/${encodeURIComponent(group.code)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to update the group right now.");
-      }
-      setGroup({ ...group, status: data.status });
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : "Unable to update the group right now.");
-    } finally {
-      setStatusBusy(false);
-    }
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/group-bookings/${encodeURIComponent(group.code)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action }),
+        }),
+      GROUP_JOINING_WRITE,
+    );
+    setStatusBusy(false);
+    if (reply.ok) setGroup({ ...group, status: reply.body.status as GroupStatus });
+    else setStatusError(reply.message);
   }
 
   async function startSettle(methodOverride?: SettlePaymentMethod) {
@@ -277,52 +285,40 @@ export function OrganiserGroupBookingCard({
     setSettleError("");
     setSettleMessage("");
     setSettleProcessing("");
-    try {
-      const res = await fetch(
-        `/api/group-bookings/${encodeURIComponent(group.code)}/settle`,
-        {
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/group-bookings/${encodeURIComponent(group.code)}/settle`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             paymentMethod: usingInternetBanking ? "internet_banking" : "stripe",
           }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      // #3635: a card payment Stripe is still processing is a wait, not a fault.
-      if (res.status === 409 && isPaymentProcessing(data)) {
-        setSettleProcessing(data.error);
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to start settlement right now.");
-      }
-      if (data.outcome === "already_settled") {
-        setSettleComplete(true);
-        return;
-      }
-      if (data.outcome === "nothing_to_settle") {
-        setSettleMessage("There are no confirmed joiners to settle yet.");
-        return;
-      }
+        }),
+      GROUP_SETTLE_WRITE,
+    );
+    if (reply.ok) showSettleOutcome(reply.body as SettleOutcome);
+    // #3635: a card payment Stripe is still processing is a wait, not a fault.
+    else if (reply.status === 409 && isPaymentProcessing(reply.body)) setSettleProcessing(reply.message);
+    else setSettleError(reply.message);
+    setSettleBusy(false);
+    focusReturn.release();
+  }
+
+  function showSettleOutcome(settled: SettleOutcome) {
+    if (settled.outcome === "already_settled") {
+      setSettleComplete(true);
+    } else if (settled.outcome === "nothing_to_settle") {
+      setSettleMessage("There are no confirmed joiners to settle yet.");
+    } else if (settled.outcome === "invoice_sent") {
       // Internet Banking: the combined Xero invoice is emailed; show the
       // bank-transfer reference instead of opening the card flow.
-      if (data.outcome === "invoice_sent") {
-        setSettleAmountCents(data.amountCents);
-        setSettleReference(data.reference ?? null);
-        return;
-      }
-      if (data.outcome === "ready" && data.clientSecret) {
-        setSettleAmountCents(data.amountCents);
-        setSettleClientSecret(data.clientSecret);
-        return;
-      }
-      throw new Error("Unable to start settlement right now.");
-    } catch (err) {
-      setSettleError(err instanceof Error ? err.message : "Unable to start settlement right now.");
-    } finally {
-      setSettleBusy(false);
-      focusReturn.release();
+      setSettleAmountCents(settled.amountCents);
+      setSettleReference(settled.reference ?? null);
+    } else if (settled.outcome === "ready" && settled.clientSecret) {
+      setSettleAmountCents(settled.amountCents);
+      setSettleClientSecret(settled.clientSecret);
+    } else {
+      setSettleError(GROUP_SETTLE_WRITE.failed);
     }
   }
 

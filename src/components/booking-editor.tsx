@@ -9,6 +9,7 @@ import { EditBookingPanel } from "@/components/edit-booking-panel";
 import { BookingInvoiceControl } from "@/components/download-invoice-button";
 import { BookingInvoiceAccountCard } from "@/components/booking-invoice-account-card";
 import type { BookingInvoiceAccount, BookingInvoiceOffer } from "@/lib/booking-invoice-access";
+import type { RefusalAudience } from "@/hooks/refused-write";
 import { bookingOwner } from "@/lib/booking-owner";
 import { WORKING_BEE_DISCOUNT_LABEL } from "@/lib/working-bee-discount-label";
 import { formatCents } from "@/lib/utils";
@@ -116,6 +117,8 @@ export interface BookingEditorData {
   viewerRole: string;
   /** #3451: see `BookingData.viewerIsBookingOwner`. */
   viewerIsBookingOwner?: boolean;
+  /** #5347: see `BookingData.refusalAudience`. */
+  refusalAudience?: RefusalAudience;
   totalPriceCents: number;
   discountCents: number;
   promoAdjustmentCents: number;
@@ -288,6 +291,7 @@ export function BookingEditor({
           guests: booking.guests,
           viewerRole: booking.viewerRole,
           viewerIsBookingOwner: booking.viewerIsBookingOwner,
+          refusalAudience: booking.refusalAudience,
           finalPriceCents: booking.finalPriceCents,
           totalPriceCents: booking.totalPriceCents,
           discountCents: booking.discountCents,
