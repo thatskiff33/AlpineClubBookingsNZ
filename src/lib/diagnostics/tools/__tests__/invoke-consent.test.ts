@@ -468,6 +468,175 @@ describe("gate 4b — ADR-004 §1 record consent (#2785)", () => {
   });
 });
 
+describe("gate 4b — naming who an audit event was recorded against (ALP-946)", () => {
+  // Two domains of the closed exemption. Different ids, areas and arguments, one count.
+  const actorTool = (domain: string) =>
+    entry({
+      id: `diagnostics.${domain}_event_actor_fixture`,
+      personalDetail: "names_or_free_text",
+      personalReadExemption: "audit_event_actor",
+      project: (row) => ({ actorName: String(row.actor_name ?? "") }),
+    });
+  const BOOKING_ACTOR = actorTool("booking");
+  const FINANCE_ACTOR = actorTool("finance");
+  const EVENT = "ckevent000000000000000001";
+  const tick = (granted: boolean) =>
+    createDiagnosticsConsentLedger({
+      recordConsentGranted: granted,
+      peopleSearchGranted: false,
+      selectedRecords: [{ kind: "booking", id: BOOKING_A }],
+    });
+
+  beforeEach(() => {
+    runQueryMock.mockResolvedValue({
+      ok: true,
+      rows: [{ actor_name: "Jane Tramper" }],
+      durationMs: 3,
+    });
+  });
+
+  it("reads NOTHING with the tick off, and does not spend a lookup on the refusal", async () => {
+    const asked = question(tick(false));
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const result = await run({
+        ...asked,
+        tool: BOOKING_ACTOR,
+        args: { eventRef: EVENT },
+      });
+      // Always the tick, never the count: the refusal names the control that would help.
+      expect(result).toMatchObject({
+        status: "error",
+        reason: "sensitive_consent_required",
+      });
+    }
+    expect(getDatabaseMock).not.toHaveBeenCalled();
+    expect(runQueryMock).not.toHaveBeenCalled();
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "refused",
+      recordConsentTick: "withheld",
+      consentRecordKind: null,
+      consentRecordOrigin: null,
+    });
+  });
+
+  it("reads with the tick on, though no record was selected, and audits it as granted", async () => {
+    const result = await run({
+      tool: BOOKING_ACTOR,
+      args: { eventRef: EVENT },
+      consent: createDiagnosticsConsentLedger({
+        recordConsentGranted: true,
+        peopleSearchGranted: false,
+        selectedRecords: [],
+      }),
+    });
+    expect(result).toMatchObject({
+      status: "ok",
+      rows: [{ actorName: "Jane Tramper" }],
+    });
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "granted",
+      recordConsentTick: "granted",
+      consentRecordKind: null,
+      consentRecordOrigin: null,
+      failureReason: null,
+    });
+  });
+
+  it("refuses the FOURTH lookup of a question, counted across domains", async () => {
+    const asked = question(tick(true));
+    for (const tool of [BOOKING_ACTOR, FINANCE_ACTOR, BOOKING_ACTOR]) {
+      const allowed = await run({ ...asked, tool, args: { eventRef: EVENT } });
+      expect(allowed.status).toBe("ok");
+    }
+    // A NEW round, and a domain asked only once: neither buys a fourth name.
+    asked.session.beginRound();
+    for (const tool of [FINANCE_ACTOR, BOOKING_ACTOR]) {
+      const refused = await run({ ...asked, tool, args: { eventRef: EVENT } });
+      expect(refused).toMatchObject({
+        status: "error",
+        reason: "event_actor_limit_reached",
+      });
+    }
+    expect(runQueryMock).toHaveBeenCalledTimes(3);
+    expect(lastAuditMetadata()).toMatchObject({
+      sensitiveInclusion: "refused",
+      recordConsentTick: "granted",
+      failureReason: "event_actor_limit_reached",
+    });
+    // Another question starts again.
+    const next = await run({
+      ...question(tick(true)),
+      tool: BOOKING_ACTOR,
+      args: { eventRef: EVENT },
+    });
+    expect(next.status).toBe("ok");
+  });
+
+  it("spends the lookup even when the read fails", async () => {
+    const asked = question(tick(true));
+    runQueryMock.mockResolvedValue({ ok: false, durationMs: 3, timedOut: false });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const failed = await run({
+        ...asked,
+        tool: BOOKING_ACTOR,
+        args: { eventRef: EVENT },
+      });
+      expect(failed.status).toBe("error");
+    }
+    const fourth = await run({
+      ...asked,
+      tool: BOOKING_ACTOR,
+      args: { eventRef: EVENT },
+    });
+    expect(fourth).toMatchObject({ reason: "event_actor_limit_reached" });
+  });
+
+  it("adds nothing to the investigation, however the entry is declared", async () => {
+    // The person named is not a record the operator chose, so the name must not open one.
+    const asked = question(tick(true));
+    const before = asked.consent.entries();
+    runQueryMock.mockResolvedValue({
+      ok: true,
+      rows: [{ actor_name: "Jane Tramper", owner_member_ref: MEMBER_M }],
+      durationMs: 3,
+    });
+    const named = await run({
+      ...asked,
+      // The definer would refuse this declaration. It is here so that "nothing joins"
+      // is proved against an entry that TRIES to add the member it named.
+      tool: entry({
+        ...BOOKING_ACTOR,
+        relatedRecordRefs: [{ field: "ownerMemberRef", kind: "member" }],
+        project: (row) => ({ ownerMemberRef: String(row.owner_member_ref ?? "") }),
+      }),
+      args: { eventRef: EVENT },
+    });
+    expect(named.status).toBe("ok");
+    expect(asked.consent.entries()).toEqual(before);
+    expect(asked.consent.originOf("member", MEMBER_M)).toBeNull();
+  });
+
+  it("still refuses personal data that names no record and holds no closed exemption", async () => {
+    // The free-text exemption is for an entry that surfaces no personal data. The
+    // definer refuses this pair; the gate does not rely on that.
+    const undeclared = entry({
+      id: "diagnostics.undeclared_personal_fixture",
+      personalDetail: "names_or_free_text",
+      consentRecordExemption: "A reason somebody wrote.",
+    });
+    const result = await run({
+      tool: undeclared,
+      args: { eventRef: EVENT },
+      consent: tick(true),
+    });
+    expect(result).toMatchObject({
+      status: "error",
+      reason: "record_not_included",
+    });
+    expect(runQueryMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("gate 4a — the invocation channel and the people-search tick (#2785)", () => {
   it("refuses a search the MODEL asked for when the operator did not tick", async () => {
     const result = await run({ tool: SEARCH, invocationChannel: "model_tool_use" });

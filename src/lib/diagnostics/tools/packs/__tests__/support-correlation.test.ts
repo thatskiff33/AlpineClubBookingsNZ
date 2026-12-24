@@ -241,6 +241,7 @@ describe("AID-6A correlation permissions (#2375)", () => {
     // to the provider AND on what the entry accepts.
     for (const entry of DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS) {
       expect(Object.keys(entry.inputSchema.properties).sort()).toEqual([
+        "actionCode",
         "requestId",
         "window",
       ]);
@@ -637,12 +638,70 @@ describe("AID-6A correlation arguments (#2375)", () => {
     const binding = entry.parseArgs({ window: "6h", requestId });
     expect(binding.ok).toBe(true);
     if (!binding.ok || binding.source !== "select_only_sql") return;
-    expect(binding.params).toEqual([["booking"], 360, requestId]);
+    expect(binding.params).toEqual([["booking"], 360, requestId, null]);
     // The statement is a module constant: it is byte-identical whatever the arguments
     // were, which is the only durable way to say "no caller text reaches SQL".
     expect(
       selectOnlyTool(DIAGNOSTICS_BOOKING_CORRELATION_TOOL_ID).sql,
     ).not.toContain(requestId);
+  });
+
+  it("REFUSES a malformed action code before anything is hashed or bound (ALP-946)", () => {
+    // Free text here would reach the durable argument hash and the statement. The
+    // class is the request id's own: no space, no wildcard, no quote.
+    for (const actionCode of [
+      "",
+      "  ",
+      "%",
+      "booking.%",
+      "booking.*",
+      "booking cancelled",
+      "Jane Tramper",
+      'x" OR 1=1 --',
+      "jane@example.org",
+      "ab",
+      "x".repeat(129),
+      7,
+      null,
+    ]) {
+      expect(
+        entry.parseArgs({ actionCode }).ok,
+        JSON.stringify(actionCode),
+      ).toBe(false);
+    }
+  });
+
+  it("binds a well-formed action code as its own parameter, on every entry (ALP-946)", () => {
+    for (const candidate of DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS) {
+      const filtered = candidate.parseArgs({ actionCode: "booking.cancelled" });
+      const both = candidate.parseArgs({
+        actionCode: "booking.cancelled",
+        requestId: "req-abc-123",
+      });
+      const neither = candidate.parseArgs({});
+      if (
+        !filtered.ok ||
+        filtered.source !== "select_only_sql" ||
+        !both.ok ||
+        both.source !== "select_only_sql" ||
+        !neither.ok ||
+        neither.source !== "select_only_sql"
+      ) {
+        throw new Error(`${candidate.id} refused a valid action code`);
+      }
+      expect(filtered.params.slice(2)).toEqual([null, "booking.cancelled"]);
+      expect(both.params.slice(2)).toEqual(["req-abc-123", "booking.cancelled"]);
+      expect(neither.params.slice(2)).toEqual([null, null]);
+      if (candidate.source !== "select_only_sql") return;
+      // An exact equality, off when nothing was asked for. The realdb suite runs it.
+      expect(candidate.sql).toContain(
+        '($4::text IS NULL OR a."action" = $4::text)',
+      );
+      // The model is told how to use it, and where a code comes from.
+      const described = `${candidate.description} ${JSON.stringify(candidate.inputSchema)}`;
+      expect(described).toMatch(/exact/i);
+      expect(described).toMatch(/earlier result/i);
+    }
   });
 
   it("binds the ENTRY's categories, not anything the caller supplied", () => {

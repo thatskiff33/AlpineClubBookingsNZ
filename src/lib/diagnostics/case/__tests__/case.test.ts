@@ -18,6 +18,7 @@ import { DIAGNOSTICS_RECORD_LOOKUP_LIMITS } from "@/lib/ai-diagnostics-blockers"
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX,
   DIAGNOSTICS_MEMBER_NO_BUTTON_HINT,
   DIAGNOSTICS_RECORD_BUTTON_LABEL,
 } from "../../consent-copy";
@@ -319,6 +320,25 @@ describe("evidence states (#2375)", () => {
     // not exist.
     expect(descriptions.consent_required).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
     expect(messages.record_not_included).toContain(DIAGNOSTICS_MEMBER_NO_BUTTON_HINT);
+  });
+
+  it("calls a fourth event-actor lookup a LIMIT, and quotes the number the tick promised (ALP-946)", () => {
+    // Not a withholding: the tick was on and nothing the operator changes in this
+    // question allows another. The number in the tick's sentence, the number that is
+    // enforced and the number in the refusal are one constant.
+    expect(evidenceStateForToolResult(failure("event_actor_limit_reached"))).toBe(
+      "limit_exceeded",
+    );
+    const max = String(DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX);
+    expect(DIAGNOSTICS_CONSENT_COPY.record.description).toContain(
+      `the member recorded against up to ${max} audit events per question`,
+    );
+    expect(DIAGNOSTICS_CONSENT_COPY.record.description).toContain(
+      "someone who is not one of the records you selected",
+    );
+    expect(DIAGNOSTICS_TOOL_FAILURE_MESSAGES.event_actor_limit_reached).toContain(
+      `${max} audit events`,
+    );
   });
 
   it("says a record refusal is about the RECORD whatever the entry returns (#2785 review)", () => {

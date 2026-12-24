@@ -546,8 +546,8 @@ export interface DiagnosticsToolAudit {
    *    record IS covered but whose names need the unticked box, `record_not_included`
    *    for a personal-data entry asked about a record the investigation does not
    *    cover, `event_actor_limit_reached` for a lookup past the number the tick's own
-   *    sentence allows, `operator_action_required` for a search the operator did not allow the
-   *    model to run. All are ADR-004 §1 refusals of personal data; `failureReason`
+   *    sentence allows, `operator_action_required` for a search the operator did not
+   *    allow the model to run. All are ADR-004 §1 refusals of personal data; `failureReason`
    *    separates them, and an auditor counting §1 refusals wants all of them.
    *
    * Four values rather than three on purpose: collapsing `not_reached` into

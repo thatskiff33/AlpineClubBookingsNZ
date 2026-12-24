@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { DIAGNOSTICS_MAX_TOOL_ROUNDS } from "@/lib/ai-diagnostics-usage";
 
+import { DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX } from "../../consent-copy";
 import {
   createDiagnosticsToolSession,
   DIAGNOSTICS_TOOL_SESSION_LIMITS,
@@ -65,6 +66,28 @@ describe("diagnostics tool session bounds (#2374, ADR-005 §3)", () => {
       reason: "call_budget_exhausted",
     });
     expect(session.stats().callsThisSession).toBe(2);
+  });
+
+  it("allows exactly three event-actor lookups per question, whatever round they fall in (ALP-946)", () => {
+    // The number the operator reads beside the personal-details tick.
+    expect(DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX).toBe(3);
+    const session = createDiagnosticsToolSession();
+    session.beginRound();
+    expect(session.claimEventActorLookup()).toEqual({ ok: true });
+    expect(session.claimEventActorLookup()).toEqual({ ok: true });
+    session.beginRound();
+    expect(session.claimEventActorLookup()).toEqual({ ok: true });
+    session.beginRound();
+    for (let extra = 0; extra < 2; extra += 1) {
+      expect(session.claimEventActorLookup()).toEqual({
+        ok: false,
+        reason: "event_actor_limit_reached",
+      });
+    }
+    // It is its own count: the ordinary call budget is untouched.
+    expect(session.stats().callsThisSession).toBe(0);
+    // And it belongs to one question.
+    expect(createDiagnosticsToolSession().claimEventActorLookup().ok).toBe(true);
   });
 
   it("allows exactly maxRounds rounds and then refuses", () => {
