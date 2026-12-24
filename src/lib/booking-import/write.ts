@@ -50,6 +50,7 @@ import { buildApprovalGuestNights, toPipelineGuestCreateData } from "@/lib/booki
 import { computeMemberGuestBoundary } from "@/lib/booking-guests";
 import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubDateFormat } from "@/lib/club-time";
+import { BOOKING_IMPORT_PAID_REASON } from "@/lib/manual-settlement-reversal-event";
 import {
   resolveBookingMoneyPostingContext,
   type BookingJournalContext,
@@ -433,7 +434,7 @@ async function writeOneBooking(
       type,
       actorMemberId: officerMemberId,
       amountCents: resolved.totalCents,
-      reason: type === BookingEventType.MEMBER_PAID ? "booking_import" : null,
+      reason: type === BookingEventType.MEMBER_PAID ? BOOKING_IMPORT_PAID_REASON : null,
     })),
   });
   await tx.bookingImportRow.update({ where: { id: rowId }, data: { bookingId: created.id } });

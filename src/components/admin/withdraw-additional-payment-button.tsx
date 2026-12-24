@@ -3,6 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import {
+  WITHDRAW_FAILED,
+  WITHDRAW_SERVER_UNCONFIRMED,
+  WITHDRAW_UNCONFIRMED,
+  WITHDRAW_WORDED_5XX,
+} from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
 
@@ -38,13 +46,36 @@ export function WithdrawAdditionalPaymentButton({
     setError("");
     setDone("");
     try {
-      const res = await fetch(
-        `/api/admin/bookings/${bookingId}/additional-payment/withdraw`,
-        { method: "POST", headers: { "content-type": "application/json" } },
-      );
-      const data = await res.json().catch(() => ({}));
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/admin/bookings/${bookingId}/additional-payment/withdraw`,
+          { method: "POST", headers: { "content-type": "application/json" } },
+        );
+      } catch {
+        // A dropped connection may follow the card request's cancellation.
+        setError(WITHDRAW_UNCONFIRMED);
+        return;
+      }
+      const body = await readApiErrorBody(res);
       if (!res.ok) {
-        throw new Error(data.error || "Unable to withdraw the payment request right now.");
+        // The route words its 502 (not confirmed, nothing owing changed) and its busy 503 ("check
+        // the status first"); any other server fault may follow the card
+        // request's cancellation, which runs before the ledger write.
+        setError(
+          writeOutcomeSentence(res.status, body, {
+            failed: WITHDRAW_FAILED,
+            unconfirmed: WITHDRAW_SERVER_UNCONFIRMED,
+            worded: WITHDRAW_WORDED_5XX,
+            contended: true,
+          }),
+        );
+        return;
+      }
+      if (jsonObjectOrNull(body) === null) {
+        // A success reply that cannot be read leaves the withdrawal unconfirmed.
+        setError(WITHDRAW_UNCONFIRMED);
+        return;
       }
       setConfirming(false);
       setDone(
@@ -54,12 +85,6 @@ export function WithdrawAdditionalPaymentButton({
       // nothing once nothing is owed, so a refresh would unmount this very
       // sentence before the officer had read it. The confirmation stays until
       // they choose to re-read the booking.
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to withdraw the payment request right now.",
-      );
     } finally {
       setBusy(false);
     }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { postBookingReceipts, postMemberMergeTransfer } from "@/lib/member-money/doors";
+import { isManualSettlementReversalEvent, MANUAL_MARK_PAID_REASON } from "@/lib/manual-settlement-reversal-event";
 import { memberMoneyEventKeys, postMemberMoneyEvent } from "@/lib/member-money";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals } from "@/lib/member-money/internal/application-state";
@@ -462,6 +463,15 @@ function counting(tx: Prisma.TransactionClient) {
     expect((await totals(id)).collected).toBe(20_000);
     await reverseManualBookingPayment({ bookingId: id, actingAdminMemberId: names.officerId, note: "Synthetic correction" });
     expect((await totals(id)).collected).toBe(0);
+    // ALP-948 (`INV-PAY-177`): the reversal's own transaction leaves one marker, for the amount it reversed and
+    // never dated before the payment it retires, and clears the stamp the narrative reads where a marker is missing.
+    const events = await db.bookingEvent.findMany({ where: { bookingId: id }, orderBy: { occurredAt: "asc" } });
+    const paid = events.filter((e) => e.type === "MEMBER_PAID");
+    const markers = events.filter(isManualSettlementReversalEvent);
+    expect(paid.map((e) => [e.reason, e.amountCents])).toEqual([[MANUAL_MARK_PAID_REASON, 20_000]]);
+    expect(markers.map((e) => e.amountCents)).toEqual([20_000]);
+    expect(markers[0].occurredAt.getTime()).toBeGreaterThanOrEqual(paid[0].occurredAt.getTime());
+    expect((await db.payment.findUniqueOrThrow({ where: { bookingId: id } })).manuallyMarkedPaidAt).toBeNull();
     const cashLegs = await db.memberMoneyLine.findMany({ where: { bookingId: id, account: "CASH" } });
     expect(cashLegs.reduce((n, l) => n + (l.side === "DEBIT" ? l.amountCents : -l.amountCents), 0)).toBe(0);
   });

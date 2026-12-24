@@ -7,7 +7,7 @@
 
   The "Payment received" and "Booking confirmed" messages no longer use a dash: "Thanks {name}, we've received your payment of $X" and "Nothing more to do. We'll see you at the lodge."
 
-  This rule decides the headline only when the booking has no payment event that names an amount. The opposite case, a payment event on a booking whose payment record says nothing was captured (a hand-recorded payment later reversed), is not changed here; it is a separate task (ALP-948).
+  This rule decides the headline only when the booking has no payment event that names an amount. The opposite case, a payment event on a booking whose payment record says nothing was captured (a hand-recorded payment later reversed), has its own entry (ALP-948).
 
   Transaction History no longer dates a payment by the last time its record was edited, which could put "Payment recorded" above a cancellation that came months later. The row now shows the time of the booking's payment event or, for a payment an officer recorded by hand, the time it was recorded. Where no time was stored it reads "Payment on record (date unknown)", shows "Date unknown" and takes its place in the list from when the payment record was created, so it stays below a later cancellation. The failed-payment and additional-payment rows that had the same fault are treated the same way.
 

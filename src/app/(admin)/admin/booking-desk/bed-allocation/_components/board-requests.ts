@@ -1,6 +1,6 @@
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody } from "@/lib/api-error-message";
 import { BOARD_LODGE_MISMATCH_CODE, BOARD_LODGE_MISMATCH_MESSAGE } from "@/lib/bed-allocation-board-scope";
-import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import { contendedWriteRefusalSentence, writeOutcomeSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 import { BEDS_LOAD_FAILED, BOARD_VIEW_FORBIDDEN, BOARD_WRITE_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
 import type { DashboardPayload } from "./types";
@@ -45,5 +45,9 @@ export async function boardWriteRefusal(response: Response, fallback: string): P
  * saved bed and is unconfirmed, never "failed".
  */
 export async function allocateBedRefusal(response: Response): Promise<string> {
-  return boardWriteRefusal(response, response.status >= 500 ? BOARD_WRITE_UNCONFIRMED.allocate : "Failed to allocate bed");
+  return writeOutcomeSentence(response.status, await readApiErrorBody(response), {
+    failed: "Failed to allocate bed",
+    unconfirmed: BOARD_WRITE_UNCONFIRMED.allocate,
+    contended: true,
+  });
 }

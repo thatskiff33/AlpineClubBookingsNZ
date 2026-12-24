@@ -54,7 +54,8 @@ import {
 
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { postBooking, quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
 import { CreditCard, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -587,7 +588,7 @@ export default function AdminBookPage() {
     setPriceLoading(true);
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
-    const fallback = "Failed to calculate price";
+    const fallback = QUOTE_FAILED;
 
     try {
       const res = await fetch("/api/bookings/quote", {
@@ -606,7 +607,7 @@ export default function AdminBookPage() {
           forMemberId: requestedMemberId,
         }),
       });
-      if (!res.ok) throw await apiRefusalFromResponse(res, fallback);
+      if (!res.ok) throw new ApiRefusalError(quoteRefusal(res.status, await readApiErrorBody(res)));
       const data = await res.json();
       if (!ownsQuote()) return;
       setPriceQuote(data);
@@ -663,57 +664,53 @@ export default function AdminBookPage() {
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
 
-    const res = await fetch("/api/bookings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        checkIn: checkInStr,
-        checkOut: checkOutStr,
-        guests,
-        notes: notes || undefined,
-        ...createRequestPromoFields(appliedPromos),
-        expectedArrivalTime: expectedArrivalTime || undefined,
-        applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
-        lodgeId,
-        forMemberId: selectedMember!.id,
-        // #2721: only the answers that still describe a live collision travel;
-        // see `declarationsPayload`.
-        dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
-        paymentMethod:
-          showPaymentMethodChoice && paymentMethod === "internet_banking"
-            ? "internet_banking"
-            : "stripe",
-        memberReviewJustification: requiresAdminReviewLocal
-          ? memberReviewJustification.trim() || undefined
-          : undefined,
-        notifyMember: opts.notifyMember,
-        // allowPastDates only when the check-in is genuinely in the past; the
-        // server rejects the flag with a future check-in.
-        ...(isRetroactive ? { allowPastDates: true } : {}),
-        ...(opts.confirmOverCapacity ? { confirmOverCapacity: true } : {}),
-        ...(opts.hostingReason
-          ? { adultMemberHostingReason: opts.hostingReason }
-          : {}),
-      }),
-    });
+    const reply = await postBooking({
+      checkIn: checkInStr,
+      checkOut: checkOutStr,
+      guests,
+      notes: notes || undefined,
+      ...createRequestPromoFields(appliedPromos),
+      expectedArrivalTime: expectedArrivalTime || undefined,
+      applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
+      lodgeId,
+      forMemberId: selectedMember!.id,
+      // #2721: only the answers that still describe a live collision travel;
+      // see `declarationsPayload`.
+      dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
+      paymentMethod:
+        showPaymentMethodChoice && paymentMethod === "internet_banking"
+          ? "internet_banking"
+          : "stripe",
+      memberReviewJustification: requiresAdminReviewLocal
+        ? memberReviewJustification.trim() || undefined
+        : undefined,
+      notifyMember: opts.notifyMember,
+      // allowPastDates only when the check-in is genuinely in the past; the
+      // server rejects the flag with a future check-in.
+      ...(isRetroactive ? { allowPastDates: true } : {}),
+      ...(opts.confirmOverCapacity ? { confirmOverCapacity: true } : {}),
+      ...(opts.hostingReason
+        ? { adultMemberHostingReason: opts.hostingReason }
+        : {}),
+    }, false);
 
-    if (res.ok) {
-      const data = await res.json();
-      router.push(`/bookings/${data.id}`);
+    if (reply.kind === "saved") {
+      router.push(`/bookings/${reply.id}`);
       return;
     }
 
-    const data = await res.json();
+    const { status, data } = reply;
+    const question = apiQuestionCodeFromBody(status, data);
     // #2721: an own-dependant refusal sends the officer back to the guest step,
     // where the question is drawn, rather than into the error banner with
     // nowhere to answer it.
-    if (dependantIdentity.handledRefusal(data)) {
+    if (question !== null && dependantIdentity.handledRefusal(data)) {
       setSubmitting(false);
       return;
     }
     // Over-capacity warn-and-confirm: show the shortfall and let the admin
     // resubmit with confirmOverCapacity, preserving the email choice.
-    if (data.code === "OVER_CAPACITY_CONFIRM_REQUIRED") {
+    if (question === "OVER_CAPACITY_CONFIRM_REQUIRED") {
       setOverCapacityNights(
         Array.isArray(data.nightDetails) ? data.nightDetails : [],
       );
@@ -724,7 +721,7 @@ export default function AdminBookPage() {
     // Adult-member hosting (#2364 D-R4): the same warn-and-confirm shape, but
     // what the admin supplies is a REASON rather than a tick — it is stored
     // against the booking as the record of who accepted the hazard and why.
-    if (data.code === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
+    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
       setHostingConfirmMessage(
         typeof data.details === "string" && data.details
           ? data.details
@@ -740,7 +737,7 @@ export default function AdminBookPage() {
     // XERO_PERIOD_LOCKED / XERO_LOCK_DATE_CHECK_FAILED and every other error
     // surface verbatim in the existing banner. A reconnect-required lock-date
     // check failure additionally offers a link to the Xero setup page (#2105).
-    actionFailure.fail(data.error || "Failed to create booking");
+    actionFailure.fail(reply.message);
     setErrorReason(typeof data.reason === "string" ? data.reason : null);
     setSubmitting(false);
   }
@@ -751,48 +748,44 @@ export default function AdminBookPage() {
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
 
-    const res = await fetch("/api/bookings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        checkIn: checkInStr,
-        checkOut: checkOutStr,
-        guests,
-        notes: notes || undefined,
-        ...createRequestPromoFields(appliedPromos),
-        expectedArrivalTime: expectedArrivalTime || undefined,
-        applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
-        lodgeId,
-        draft: true,
-        forMemberId: selectedMember!.id,
-        // #2721: only the answers that still describe a live collision travel.
-        // A draft is a create door like any other — the guard runs before the
-        // draft/confirmed fork, exactly as the hosting check does.
-        dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
-        memberReviewJustification: requiresAdminReviewLocal
-          ? memberReviewJustification.trim() || undefined
-          : undefined,
-        ...(opts.hostingReason
-          ? { adultMemberHostingReason: opts.hostingReason }
-          : {}),
-      }),
-    });
+    const reply = await postBooking({
+      checkIn: checkInStr,
+      checkOut: checkOutStr,
+      guests,
+      notes: notes || undefined,
+      ...createRequestPromoFields(appliedPromos),
+      expectedArrivalTime: expectedArrivalTime || undefined,
+      applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
+      lodgeId,
+      draft: true,
+      forMemberId: selectedMember!.id,
+      // #2721: only the answers that still describe a live collision travel.
+      // A draft is a create door like any other — the guard runs before the
+      // draft/confirmed fork, exactly as the hosting check does.
+      dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
+      memberReviewJustification: requiresAdminReviewLocal
+        ? memberReviewJustification.trim() || undefined
+        : undefined,
+      ...(opts.hostingReason
+        ? { adultMemberHostingReason: opts.hostingReason }
+        : {}),
+    }, true);
 
-    if (res.ok) {
-      const data = await res.json();
-      router.push(`/bookings/${data.id}`);
+    if (reply.kind === "saved") {
+      router.push(`/bookings/${reply.id}`);
       return;
     }
 
-    const data = await res.json();
+    const { status, data } = reply;
+    const question = apiQuestionCodeFromBody(status, data);
     // #2721, as on the confirm door above.
-    if (dependantIdentity.handledRefusal(data)) {
+    if (question !== null && dependantIdentity.handledRefusal(data)) {
       setSavingDraft(false);
       return;
     }
     // The hosting check runs before the draft/confirmed fork, so a draft trips
     // it on exactly the same parties a confirm does (#2364).
-    if (data.code === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
+    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
       setHostingConfirmMessage(
         typeof data.details === "string" && data.details
           ? data.details
@@ -804,7 +797,7 @@ export default function AdminBookPage() {
       setSavingDraft(false);
       return;
     }
-    actionFailure.fail(data.error || "Failed to save draft");
+    actionFailure.fail(reply.message);
     setSavingDraft(false);
   }
 
