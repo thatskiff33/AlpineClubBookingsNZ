@@ -262,6 +262,13 @@ export interface CreateDiagnosticsConsentLedgerInput {
    */
   recordConsentGranted: boolean;
   /**
+   * Whether that tick also covers a personal read about NO selected record: naming the
+   * member recorded against an audit event (ALP-946). True only when the tick was made
+   * under the current wording (`DIAGNOSTICS_CONSENT_WORDING_VERSION`), which the caller
+   * decides. Left out, it is false, and it grants nothing without the tick itself.
+   */
+  unselectedPersonalReadsGranted?: boolean;
+  /**
    * The operator's tick allowing the MODEL to run record search (owner decision,
    * #2378 Q2, 11 Aug 2026, overriding the operator-only recommendation). Default OFF,
    * never persisted, and sent with every question like the tick above.
@@ -344,6 +351,8 @@ export function consentedRecordForToolCall(
 export class DiagnosticsConsentLedger {
   /** The operator's tick for names, email addresses and typed text, as this request carried it. */
   readonly recordConsentGranted: boolean;
+  /** Whether that tick, under its current wording, also covers reads about no selected record. */
+  readonly unselectedPersonalReadsGranted: boolean;
   /** The operator's tick allowing the model to run record search, as this request carried it. */
   readonly peopleSearchGranted: boolean;
   /**
@@ -372,6 +381,8 @@ export class DiagnosticsConsentLedger {
 
   constructor(input: CreateDiagnosticsConsentLedgerInput) {
     this.recordConsentGranted = input.recordConsentGranted === true;
+    this.unselectedPersonalReadsGranted =
+      this.recordConsentGranted && input.unselectedPersonalReadsGranted === true;
     this.peopleSearchGranted = input.peopleSearchGranted === true;
     this.#entries = new Map();
     this.#boundSession = undefined;

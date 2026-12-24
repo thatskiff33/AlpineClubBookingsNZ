@@ -5,13 +5,15 @@
  *
  * In its own module, beside `define.ts` and `types.ts`, because it is one decision
  * with one reader: which entries still need the operator's personal-details tick,
- * and which search hits may join a question. `defineDiagnosticsTool` calls the two
+ * and which search hits may join a question — and, since ALP-946, which entries may
+ * name a person without a selected record at all. `defineDiagnosticsTool` calls the
  * asserts below, and `invoke.ts` and the registry census ask
- * `requiresPersonalDetailsTick`. Nothing here reads a database or a request, so the
- * module carries no `server-only` and imports types only.
+ * `requiresPersonalDetailsTick` and `isExemptPersonalRead`. Nothing here reads a
+ * database, so the module carries no `server-only` and imports types only.
  */
 
-import type { DiagnosticsConsentRecordKind } from "./types";
+import type { DiagnosticsToolSession } from "./session";
+import type { DiagnosticsConsentRecordKind, DiagnosticsToolRow } from "./types";
 
 /**
  * What KIND of personal data a per-record entry's projection hands back (owner
@@ -87,15 +89,116 @@ export interface DiagnosticsSearchHitRefs {
 }
 
 /**
- * The part of a tool spec the two declaration checks below read. Structural, so this
+ * THE CLOSED LIST OF WAYS an entry may surface personal data about something that is
+ * NOT a record the operator selected (owner decision, 18 Dec 2026, Sekreton ALP-946,
+ * relaxing the audit-actor exclusion).
+ *
+ * `audit_event_actor` is the one there is: naming the member recorded against ONE audit
+ * event. An audit event is not a record an operator can select, and the person it names
+ * may be nobody they selected, so the ledger has no question to answer about it. What
+ * bounds it instead is the operator's personal-details tick, one exact event reference
+ * a call, the domain's own admin areas, and `DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX`
+ * lookups a question.
+ *
+ * A CLOSED TYPE, NOT THE FREE-TEXT `consentRecordExemption`. That field is a reason
+ * somebody wrote and says why an identifier is not a selectable record; it opens
+ * nothing, and an entry carrying one can never surface personal data. This one does
+ * open something, so the only values it can hold are the ones a reviewer added here
+ * with the gate that bounds them.
+ */
+export const DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS = [
+  "audit_event_actor",
+] as const;
+
+export type DiagnosticsPersonalReadExemption =
+  (typeof DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS)[number];
+
+/** The one argument an exempt read may take: one exact audit event reference. */
+export const DIAGNOSTICS_EVENT_REF_ARG_KEY = "eventRef";
+
+/**
+ * The part of a tool spec the declaration checks below read. Structural, so this
  * module does not import `define.ts` (which imports it).
  */
 interface DiagnosticsDeclaringSpec {
   id: string;
   surfacesPersonalData: boolean;
   personalDetail?: DiagnosticsPersonalDetailClass;
+  personalReadExemption?: DiagnosticsPersonalReadExemption;
+  consentRecordExemption?: string;
   searchHitRefs?: DiagnosticsSearchHitRefs;
-  inputSchema: { properties: Record<string, unknown> };
+  inputSchema: {
+    properties: Record<string, unknown>;
+    required?: readonly string[];
+  };
+}
+
+/** What the exemption decision reads off an entry. A spec and an entry both have it. */
+interface DiagnosticsPersonalReadShape {
+  surfacesPersonalData: boolean;
+  consentRecordArgKey?: string;
+  operatorOnly?: boolean;
+  personalReadExemption?: DiagnosticsPersonalReadExemption;
+}
+
+/**
+ * THE ONE PLACE THAT DECIDES whether an entry is an exempt personal read
+ * (`INV-SSOT`). `define.ts` asks it whether a personal entry with no record may exist,
+ * `invoke.ts` gate 4b which gate governs the call, `definitions.ts` whether to offer
+ * the entry with nothing selected, and the registry census which entries they are.
+ *
+ * Fail-closed on every other shape: an entry that names a record is governed by the
+ * ledger and a search by the search tick, whatever exemption either claims, and a
+ * value that is not on the closed list opens nothing.
+ */
+export function isExemptPersonalRead(
+  tool: DiagnosticsPersonalReadShape,
+): boolean {
+  return (
+    tool.surfacesPersonalData &&
+    tool.consentRecordArgKey === undefined &&
+    tool.operatorOnly !== true &&
+    tool.personalReadExemption !== undefined &&
+    DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS.includes(tool.personalReadExemption)
+  );
+}
+
+/**
+ * An exempt read is accepted only in the exact shape its gate bounds: personal data,
+ * no consent record, not a search, no second exemption, and ONE argument, the event
+ * reference. A second argument would let one lookup ask about something other than the
+ * event it was counted for.
+ *
+ * `acceptedArgKeys` is what the entry's Zod schema really accepts, or null when it is
+ * not a plain object; `inputSchema` is what the model is told. Both must say the same
+ * one thing.
+ */
+export function assertPersonalReadExemptionIsBounded(
+  spec: DiagnosticsDeclaringSpec & DiagnosticsPersonalReadShape,
+  acceptedArgKeys: readonly string[] | null,
+): void {
+  if (spec.personalReadExemption === undefined) return;
+  if (!isExemptPersonalRead(spec)) {
+    throw new Error(
+      `Diagnostics tool ${spec.id} declares personalReadExemption "${spec.personalReadExemption}" but is not an entry it can apply to: it must surface personal data, name no consent record, not be an operatorOnly search, and use a value on DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS.`,
+    );
+  }
+  if (spec.consentRecordExemption !== undefined) {
+    throw new Error(
+      `Diagnostics tool ${spec.id} declares BOTH a personalReadExemption and a consentRecordExemption. The free-text reason never allows a personal read, so it is either redundant or a mistake. Remove it.`,
+    );
+  }
+  const isOnlyTheEventRef = (keys: readonly string[] | null | undefined) =>
+    keys?.length === 1 && keys[0] === DIAGNOSTICS_EVENT_REF_ARG_KEY;
+  if (
+    !isOnlyTheEventRef(Object.keys(spec.inputSchema.properties)) ||
+    !isOnlyTheEventRef(spec.inputSchema.required) ||
+    !isOnlyTheEventRef(acceptedArgKeys)
+  ) {
+    throw new Error(
+      `Diagnostics tool ${spec.id} declares personalReadExemption but takes something other than one required "${DIAGNOSTICS_EVENT_REF_ARG_KEY}". An exempt read is counted per event, so it may be asked about one event and nothing else.`,
+    );
+  }
 }
 
 /**
@@ -106,11 +209,23 @@ interface DiagnosticsDeclaringSpec {
  * On any other entry the class would be a statement with no gate behind it — a search
  * is governed by gate 4a, and an entry that surfaces no personal data has no tick to
  * need.
+ *
+ * AN EXEMPT PERSONAL READ (ALP-946) NAMES SOMEBODY, SO ITS CLASS IS NOT A CHOICE: the
+ * tick is the consent it has in place of a selected record, and `identifiers_only`
+ * would be a claim that it needs none.
  */
 export function assertPersonalDetailIsDeclared(
   spec: DiagnosticsDeclaringSpec,
   hasRecord: boolean,
 ): void {
+  if (isExemptPersonalRead(spec)) {
+    if (spec.personalDetail !== "names_or_free_text") {
+      throw new Error(
+        `Diagnostics tool ${spec.id} declares personalReadExemption, so it must declare personalDetail: "names_or_free_text". The personal-details tick is what gates it in place of a selected record.`,
+      );
+    }
+    return;
+  }
   const needsPersonalDetail = spec.surfacesPersonalData && hasRecord;
   if (needsPersonalDetail !== (spec.personalDetail !== undefined)) {
     throw new Error(
@@ -175,7 +290,12 @@ export function assertSearchHitRefsAreExact(
  *  - an entry that surfaces no personal data never needs it;
  *  - a SEARCH never needs it: gate 4a and the search tick govern a search, and the two
  *    ticks are independent by the owner's Q2 decision (#2378, 11 Aug 2026);
- *  - a per-record entry needs it UNLESS it is declared `identifiers_only`.
+ *  - a per-record entry needs it UNLESS it is declared `identifiers_only`;
+ *  - an entry that surfaces personal data under EITHER exemption always needs it,
+ *    WHATEVER class it declares (ALP-946). It names no selected record, so "choosing
+ *    the record is consent" has nothing to stand on and the tick is the only consent
+ *    there is. Both exemptions are named although only one can be built, so the answer
+ *    does not rest on the definer having refused the other.
  *
  * FAIL-CLOSED ON THE UNDECLARED CASE. `defineDiagnosticsTool` refuses to build a
  * per-record personal entry with no class, so `undefined` cannot reach here from the
@@ -191,11 +311,64 @@ export function requiresPersonalDetailsTick(
     surfacesPersonalData: boolean;
     consentRecordArgKey?: string;
     personalDetail?: DiagnosticsPersonalDetailClass;
+    personalReadExemption?: DiagnosticsPersonalReadExemption;
+    consentRecordExemption?: string;
   },
 ): boolean {
   if (!tool.surfacesPersonalData) return false;
+  if (
+    tool.personalReadExemption !== undefined ||
+    tool.consentRecordExemption !== undefined
+  ) {
+    return true;
+  }
   if (tool.consentRecordArgKey === undefined) return false;
   return tool.personalDetail !== "identifiers_only";
+}
+
+/**
+ * Gate 4b for an exempt read (`isExemptPersonalRead`): why it may not run, or `null`
+ * when it may. THIS SPENDS A LOOKUP, so it is asked once per call, before the read.
+ *
+ * An audit event is not a record an operator can select, so the ledger has nothing to
+ * say and two other bounds stand in, in this order. THE TICK first, so a refused lookup
+ * costs nothing — and it must have been made under wording that says it covers people
+ * outside the selected records, which is what `unselectedPersonalReadsGranted` means. THEN
+ * THE COUNT, claimed before the read and spent whatever the read does: a claim handed
+ * back on failure would let a caller retry its way to a fourth name.
+ */
+export function exemptPersonalReadRefusal(
+  tool: Parameters<typeof requiresPersonalDetailsTick>[0],
+  request: {
+    unselectedPersonalReadsGranted: boolean;
+    session: Pick<DiagnosticsToolSession, "claimEventActorLookup">;
+  },
+): "sensitive_consent_required" | "event_actor_limit_reached" | null {
+  if (requiresPersonalDetailsTick(tool) && !request.unselectedPersonalReadsGranted) {
+    return "sensitive_consent_required";
+  }
+  const lookup = request.session.claimEventActorLookup();
+  return lookup.ok ? null : lookup.reason;
+}
+
+/**
+ * Tell the question's session what an exempt read RETURNED, so the line under the answer
+ * can own up to it (ALP-946). `invoke.ts` calls it once the read is audited; for any other
+ * entry it does nothing. It reads the projected row, and `actorName` is the fact itself:
+ * a name in the row is a member the answer was given.
+ */
+export function noteExemptPersonalRead(
+  tool: DiagnosticsPersonalReadShape,
+  rows: readonly DiagnosticsToolRow[],
+  session: Pick<DiagnosticsToolSession, "noteEventActor">,
+): void {
+  if (!isExemptPersonalRead(tool)) return;
+  for (const row of rows) {
+    session.noteEventActor({
+      eventRef: String(row[DIAGNOSTICS_EVENT_REF_ARG_KEY] ?? ""),
+      named: typeof row.actorName === "string" && row.actorName !== "",
+    });
+  }
 }
 
 /**

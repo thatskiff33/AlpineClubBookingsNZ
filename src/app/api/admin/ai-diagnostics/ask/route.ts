@@ -29,8 +29,8 @@ import {
 } from "@/lib/diagnostics/answer/contract";
 import { runDiagnosticsAnswer } from "@/lib/diagnostics/answer/loop";
 import { buildDiagnosticsProvenance } from "@/lib/diagnostics/answer/provenance";
-import { loadKnowledgeBundle } from "@/lib/diagnostics/knowledge/load";
-import { renderSourceEvidenceBlock, retrieveExcerpts } from "@/lib/diagnostics/knowledge/retrieve";
+import { DIAGNOSTICS_CONSENT_WORDING_VERSION } from "@/lib/diagnostics/consent-copy";
+import { gatherDeployedCodeEvidence } from "@/lib/diagnostics/knowledge/source-evidence";
 import { readFreshAdminPermissionMatrix } from "@/lib/diagnostics/page-context/authorize";
 import {
   matchDiagnosticsPageRoute,
@@ -165,6 +165,13 @@ const bodySchema = z
      */
     allowPeopleSearch: z.boolean(),
     allowRecordPersonalDetails: z.boolean(),
+    /**
+     * Which wording of the personal-details tick the operator read (ALP-946). OPTIONAL,
+     * unlike the ticks, because a tab opened before it existed does not send it, and that
+     * tab's question should still be answered: it is refused the one kind of read its
+     * wording did not cover (step 11), not the question.
+     */
+    consentWordingVersion: z.number().int().optional(),
     /**
      * The record the operator has open, when the page they are on is a LIST rather
      * than a detail URL.
@@ -308,6 +315,7 @@ export async function POST(request: Request) {
     transcript,
     allowPeopleSearch,
     allowRecordPersonalDetails,
+    consentWordingVersion,
     recordId,
     view,
   } = parsed.data;
@@ -449,34 +457,17 @@ export async function POST(request: Request) {
 
   const consent = createDiagnosticsConsentLedger({
     recordConsentGranted: allowRecordPersonalDetails,
+    // Only words that said so are consent to name somebody outside the selected records.
+    // The CURRENT words exactly: this server cannot know what any other version said.
+    unselectedPersonalReadsGranted:
+      allowRecordPersonalDetails &&
+      consentWordingVersion === DIAGNOSTICS_CONSENT_WORDING_VERSION,
     peopleSearchGranted: allowPeopleSearch,
     selectedRecords,
   });
   const session = createDiagnosticsToolSession();
 
-  // DEPLOYED-CODE EVIDENCE (AID-3), when this deployment carries a bundle. A missing
-  // bundle is the expected "diagnostics not provisioned" case and is NOT a refusal:
-  // the answer proceeds on runtime evidence alone, which is the issue's own
-  // "runtime evidence available while deployed-code evidence is not" state seen from
-  // the other side. `loadKnowledgeBundle` never throws.
-  let sourceBlock: string | undefined;
-  const bundle = await loadKnowledgeBundle();
-  if (bundle.ok) {
-    const excerpts = retrieveExcerpts(bundle.bundle, question);
-    if (excerpts.length > 0) sourceBlock = renderSourceEvidenceBlock(excerpts);
-  } else if (bundle.reason !== "missing") {
-    // An unverifiable bundle (malformed, tampered, placeholder commit) is a FAULT,
-    // not the expected "not provisioned" case, and it used to disappear without a
-    // trace: code knowledge was dropped while the provenance still said the answer
-    // was based on the deployed code (ALP-947). The answer's own line now says so
-    // (`codeEvidence` below); this makes it visible to whoever runs the deployment.
-    // Only the reason code, never `detail`, which can carry a parser message.
-    reportAiError({
-      tag: "diagnostics-knowledge-bundle-unusable",
-      message: "The AI Diagnostics knowledge bundle failed verification and was not used",
-      context: { reason: bundle.reason },
-    });
-  }
+  const { sourceBlock, codeEvidence } = await gatherDeployedCodeEvidence(question);
 
   // 12. ANSWER.
   const result = await runDiagnosticsAnswer({
@@ -505,7 +496,10 @@ export async function POST(request: Request) {
       matched?.route.recordButton === true,
     ),
     searchJoinedCount: consent.searchJoinedCount,
-    codeEvidence: bundle.ok ? "available" : "unavailable",
+    eventActors: session.eventActors(),
+    consentWordingOutdated:
+      consent.recordConsentGranted && !consent.unselectedPersonalReadsGranted,
+    codeEvidence,
   });
 
   if (!result.ok) {

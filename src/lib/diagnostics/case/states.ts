@@ -26,6 +26,7 @@
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT,
   DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
 } from "../consent-copy";
 import type {
@@ -103,10 +104,11 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
    */
   "provider_check_required",
   /**
-   * The record IS part of this question, but the evidence asked for can carry a name,
-   * an email address or typed text and the personal-details box was not ticked, so it
-   * was not retrieved (ADR-004 §1; split out by the owner's decision of 18 Dec 2026,
-   * ALP-945).
+   * The evidence asked for can carry a name, an email address or typed text and the
+   * personal-details box was not ticked, so it was not retrieved (ADR-004 §1; split out
+   * by the owner's decision of 18 Dec 2026, ALP-945). Either the record IS part of this
+   * question, or it was an audit event's recorded member, which is not a record in the
+   * question at all (ALP-946), so the sentence claims neither.
    *
    * ITS OWN STATE, BECAUSE ITS REMEDY IS ONE CONTROL. Until ALP-945 this and
    * `consent_required` were one state with four causes, and its sentence had to name
@@ -115,8 +117,8 @@ export const DIAGNOSTICS_EVIDENCE_STATES = [
    * cause and its sentence — and the provenance caveat built from it — names exactly
    * one control, by the label the checkbox itself carries.
    *
-   * Ordered BEFORE `consent_required` because it is the lesser withholding: the record
-   * was readable, and its state was.
+   * Ordered BEFORE `consent_required` because it is the lesser withholding: only the
+   * personal details were held back.
    */
   "personal_details_required",
   /**
@@ -223,7 +225,7 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
   // `consent_required` SAYS "ON A LIST THAT SHOWS ONE": the sentence is fixed per state
   // and is read on pages with no record button too (a member's own page), where
   // "choose it with its button" would name a control that is not on the screen.
-  personal_details_required: `The record is part of this question, but names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them.`,
+  personal_details_required: `Names, email addresses and typed text were not read. Tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” if what you asked for needs them. ${DIAGNOSTICS_CONSENT_WORDING_OUTDATED_HINT}`,
   consent_required: `The evidence behind this was not retrieved, because the record it is about is not part of this question. ${DIAGNOSTICS_INCLUDE_RECORD_SENTENCE}`,
   search_consent_required: `The assistant was not allowed to search for people or records, so it did not look. Tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” if you want it to.`,
   permission_denied:
@@ -263,8 +265,9 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
  *    `not_configured` and `not_ready` while the role's state was a whole-product
  *    readiness gate; now it limits one kind of tool, per call, and the three causes
  *    share one remedy — the next deploy creates or repairs the role.
- *  - `call_budget_exhausted` and `result_too_large` both become `limit_exceeded`:
- *    the operator's move for either is to ask a narrower question.
+ *  - `call_budget_exhausted`, `event_actor_limit_reached` and `result_too_large` all
+ *    become `limit_exceeded`: the operator's move for each is to ask for less in one
+ *    question.
  *  - `metering_unavailable`, `actor_read_failed` and `audit_unavailable` become
  *    `temporarily_unavailable` — all three are faults in a dependency that a later
  *    attempt may well not hit — while `redaction_failed` and `internal_error` become
@@ -298,6 +301,7 @@ const EVIDENCE_STATE_FOR_FAILURE: Record<
   unknown_tool: "unsupported",
   invalid_args: "unsupported",
   call_budget_exhausted: "limit_exceeded",
+  event_actor_limit_reached: "limit_exceeded",
   metering_unavailable: "temporarily_unavailable",
   actor_unresolved: "permission_denied",
   actor_blocked: "actor_blocked",
@@ -392,8 +396,9 @@ export function isWithheldEvidenceState(
 
 /**
  * True when the state means names, email addresses or typed text were withheld
- * because the personal-details box was not ticked, on a record that IS part of the
- * question (owner decision, 18 Dec 2026, ALP-945).
+ * because the personal-details box was not ticked: on a record that IS part of the
+ * question (owner decision, 18 Dec 2026, ALP-945), or on an audit event, which is never
+ * a record in the question at all (ALP-946).
  *
  * Its own predicate for the reason its siblings below have one: a caller reporting
  * withheld evidence has to name a remedy, and this one is a tick — not a record, not

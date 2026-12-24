@@ -420,13 +420,13 @@ The script also does not create the database, the app role, or any view.
 
 The allowlist lives in `SELECT_GRANTS` (`src/lib/diagnostics/tools/provision-role.ts`),
 in public code, so "which relations — and which columns of them — can Diagnostics
-read" is answerable by reading one file. As of AID-6B (#2376) it names
-**twenty-six** relations and **243 columns**, and **every one of them is granted by
+read" is answerable by reading one file. As of ALP-946 it names
+**twenty-seven** relations and **255 columns**, and **every one of them is granted by
 column, never wholesale**:
 
 | Relation | Granted | Read by |
 | --- | --- | --- |
-| `public."AuditLog"` | **9 columns**: `id`, `action`, `category`, `severity`, `outcome`, `entityType`, `entityId`, `requestId`, `createdAt` | the five audit-correlation tools ([tool-pack-support.md](tool-pack-support.md)), the finance audit-history tool ([tool-pack-finance.md](tool-pack-finance.md)), and the booking and membership audit-history tools ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)) |
+| `public."AuditLog"` | **10 columns**: `id`, `action`, `category`, `severity`, `outcome`, `entityType`, `entityId`, `actorMemberId`, `requestId`, `createdAt`. `actorMemberId` is read by the five event-actor tools alone, as a join, and is never returned | the five audit-correlation tools and the five event-actor tools ([tool-pack-support.md](tool-pack-support.md)), the finance audit-history tool ([tool-pack-finance.md](tool-pack-finance.md)), and the booking and membership audit-history tools ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)) |
 | `public."Payment"` | 22 columns | the finance searches, the payment summary, the refund state ([tool-pack-finance.md](tool-pack-finance.md)) |
 | `public."PaymentTransaction"` | 12 columns | the reference search, the attempt ledger |
 | `public."PaymentRefund"` | 10 columns | the reference search, the refund state |
@@ -438,8 +438,8 @@ column, never wholesale**:
 | `public."XeroInboundEvent"` | 9 columns | the webhook timeline |
 | `public."XeroObjectLink"` | 10 columns | the Xero invoice and contact linkage tools |
 | `public."XeroSyncOperation"` | 17 columns | the Xero invoice and contact linkage tools |
-| `public."Member"` | **24 columns** — widened by AID-6B from the two AID-6C granted. `email` is projected by one entry and is a search predicate; `deletedAt` is a deleted-account predicate only; `phoneCountryCode`, `phoneAreaCode` and `phoneNumber` are predicates only and are projected by nothing | the Xero contact linkage tool, the member search, the member summary, the family relationships ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)) |
-| `public."Booking"` | 24 columns | the booking search, the booking summary, a member's booking involvement ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)) |
+| `public."Member"` | **24 columns** — widened by AID-6B from the two AID-6C granted. `email` is projected by one entry and is a search predicate; `deletedAt` is a deleted-account predicate only; `phoneCountryCode`, `phoneAreaCode` and `phoneNumber` are predicates only and are projected by nothing | the Xero contact linkage tool, the member search, the member summary, the family relationships ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)); the event-actor tools, and the email delivery tool, to say whether the recipient's record still exists ([tool-pack-support.md](tool-pack-support.md)) |
+| `public."Booking"` | 24 columns | the booking search, the booking summary, a member's booking involvement ([tool-pack-booking-membership.md](tool-pack-booking-membership.md)); the email delivery tool, to say whether an email went to the booking's owner |
 | `public."Lodge"` | **2 columns**: `id`, `name` | the booking search, a member's booking involvement |
 | `public."BookingGuest"` | 15 columns (a guest's given and family name included; consent responder and expiry are classifier inputs only) | booking party state, guest counts, member-booking involvement and double-sharing evidence |
 | `public."MemberPartnerLink"` | 3 columns: canonical pair ids and status | the canonical double-bed-sharing verdict; raw pair ids are not projected |
@@ -452,6 +452,7 @@ column, never wholesale**:
 | `public."MemberSubscription"` | 11 columns (`manualPaymentNote` is **not** granted) | the member subscription state |
 | `public."FamilyGroupMember"` | **4 explicitly named columns** — all current columns, but not a table-wide grant; the relation has no `role` column | the member family relationships |
 | `public."FamilyGroup"` | **2 columns**: `id`, `name` | the member family relationships |
+| `public."EmailLog"` | **11 columns**: which booking and which member an email was recorded against (both compared, never returned), its template name, status, block reason, handover state, attempts and times. No address, subject line, body, error text or message id | the email delivery tool ([tool-pack-support.md](tool-pack-support.md#whether-a-bookings-emails-were-sent)) |
 
 The table above explains why each relation is present. The following block is the
 canonical exact column declaration for operators and reviewers. It is intentionally
@@ -461,7 +462,7 @@ while keeping the same count fails CI.
 
 <!-- ai-diagnostics-exact-grants:start -->
 ```text
-public."AuditLog": id, action, category, severity, outcome, entityType, entityId, requestId, createdAt
+public."AuditLog": id, action, category, severity, outcome, entityType, entityId, actorMemberId, requestId, createdAt
 public."Payment": id, bookingId, status, source, amountCents, refundedAmountCents, changeFeeCents, additionalAmountCents, creditAppliedCents, additionalPaymentStatus, reference, stripePaymentIntentId, additionalPaymentIntentId, xeroInvoiceId, xeroInvoiceNumber, xeroRefundCreditNoteId, internetBankingHoldSlots, internetBankingHoldUntil, internetBankingHoldReleasedAt, manuallyMarkedPaidAt, createdAt, updatedAt
 public."PaymentTransaction": id, paymentId, kind, source, status, amountCents, refundedAmountCents, reference, stripePaymentIntentId, xeroInvoiceNumber, createdAt, updatedAt
 public."PaymentRefund": id, paymentId, status, amountCents, currency, stripeRefundId, stripeChargeId, xeroRefundCreditNoteId, stripeCreatedAt, createdAt
@@ -487,6 +488,7 @@ public."PolicyExceptionReservationNight": changeRequestId
 public."MemberSubscription": id, memberId, seasonYear, status, xeroInvoiceId, xeroInvoiceNumber, paidAt, manuallyMarkedPaidAt, voidGeneration, createdAt, updatedAt
 public."FamilyGroupMember": id, familyGroupId, memberId, joinedAt
 public."FamilyGroup": id, name
+public."EmailLog": id, bookingId, bookingRecipientMemberId, templateName, status, deliveryBlockReason, handoverState, attempts, lastAttemptAt, sentAt, createdAt
 ```
 <!-- ai-diagnostics-exact-grants:end -->
 
@@ -496,13 +498,15 @@ stays permanently out of scope under ADR-007 §1, and `FamilyGroupJoinRequest`,
 which carries requester free text and children's dates of birth. `XeroToken` is
 gone, not a second live secret store. No tool pack may grant `IntegrationCredential`.
 
-So is every other **column** of the twenty-six. The grants are by column, so as the
+`EmailSuppression`, which is a list of addresses, is unreadable too.
+
+So is every other **column** of the twenty-seven. The grants are by column, so as the
 diagnostics role `SELECT "ipAddress" FROM "AuditLog"`,
 `SELECT "dateOfBirth" FROM "Member"`, `SELECT "notes" FROM "Booking"`,
 `SELECT "internalNotes" FROM "BookingChangeRequest"`,
-`SELECT "payload" FROM "XeroInboundEvent"` and `SELECT *` from any of them are all
-refused by PostgreSQL with `42501`. That is also why **no presence boolean is
-projected over an ungranted column**: a column privilege covers every reference to
+`SELECT "payload" FROM "XeroInboundEvent"`, `SELECT "to" FROM "EmailLog"` and
+`SELECT *` from any of them are all refused by
+PostgreSQL with `42501`. That is also why **no presence boolean is projected over an ungranted column**: a column privilege covers every reference to
 the column, `notes IS NOT NULL` included, so a `hasNotes` flag would have made every
 booking note readable in a `psql` session opened with this credential.
 
@@ -521,8 +525,8 @@ They survived two releases because the check that was supposed to catch them nev
 ran — the finance pack's suite built a correctly-keyed set of granted columns and
 never passed it to an assertion. `provision-role.test.ts` now reconciles the
 allowlist against **every registered statement in both directions**, with
-`alias -> relation` resolved per statement, and pins the census (twenty-six
-relations, 243 columns) so this page and the pack pages cannot drift from it again.
+`alias -> relation` resolved per statement, and pins the census (twenty-seven
+relations, 255 columns) so this page and the pack pages cannot drift from it again.
 
 **And the same property is now proved a second time against PostgreSQL itself.**
 The real-database suite
@@ -549,6 +553,14 @@ relation is one a shipped statement actually reads.
 
 The operator CLI prints the declared grants, columns and all, on every run and on
 `--dry-run`.
+
+**What ALP-946 added** (owner decision, 18 Dec 2026, quoted in
+[ADR-007](decisions/ADR-007-least-privilege-select-only-database-credential.md#addendum-18-dec-2026-the-audit-actor-and-email-delivery)):
+`AuditLog."actorMemberId"`, and the `EmailLog` relation at eleven columns. Nothing
+left the allowlist. The next deploy makes the grants; no command is needed.
+If the deploy's step is switched off or fails, the role lacks these two grants and every
+record lookup refuses with `database_grants_missing` until it is provisioned.
+[What the switch looks like](#adding-a-relation-grant-later) is below.
 
 **Upgrading to the AID-6B release needed a second step: deploy, then re-run
 `pnpm run diagnostics:provision-role`.** Since ALP-944 every deploy runs it; the rest
@@ -636,9 +648,19 @@ column list, the old colour's own check no longer matches, so its record lookups
 until cutover. If that deploy fails after the provisioning step, there is no cutover:
 the old colour keeps serving, and its record lookups stay refused until the next
 successful deploy. Each refusal is per call and fail-closed, and nothing else is affected.
-An old colour on a release from before the deploy set the role up is the one exception:
-that code counts the role in whole-product readiness, so it answers no question until
-cutover.
+
+**A release that WIDENS the list makes the old colour report `over_privileged`**, not
+`under_provisioned`: the role can now read a column the old code does not declare.
+Rolling back to the earlier release after such a deploy reads the same way. That is
+expected and is not a sign of a compromised credential. It clears at cutover, or, after
+a rollback, at the next successful deploy, which re-provisions the role to that
+release's own list. While it lasts, each refused lookup asks the server again and
+raises an error report (Sentry, if the club uses it), so a burst of reports during the
+switch has this cause. If `over_privileged` outlasts a successful deploy, investigate it.
+
+An old colour on a release from before the deploy set the role up (before ALP-944) is
+the one exception: that code counts the role in whole-product readiness, so it answers
+no question until cutover.
 
 Re-provisioning also **narrows**. PostgreSQL's `REVOKE` reference states that revoking
 a privilege on a table also revokes the corresponding column privileges, so a release
@@ -690,7 +712,7 @@ beside them describe the SELECT-only role and **never change `ready`**:
 | `misconfigured` | `AI_DIAGNOSTICS_DATABASE_URL` is written but unusable: not a valid `postgres://` URL, no username, the **same role** as `DATABASE_URL`, or one of the refused query parameters above. | Remove the line so the deploy uses the derived role, or correct it; then deploy. |
 | `unverified` | The server could not be asked — unreachable host, connection limit, or no answer inside the probe deadline. The role is **not** trusted. | Fix connectivity, then re-check. |
 | `under_provisioned` | Reachable and otherwise safe, but missing at least one declared relation or column grant. | Deploy again, or set it up by hand; then re-check readiness. |
-| `over_privileged` | Reachable, and the role holds a privilege ADR-007 forbids, can read an undeclared relation or column, or is not the configured role. | Deploy again and investigate privilege drift if it persists. A role named in `AI_DIAGNOSTICS_DATABASE_URL` that can write or create is left alone by the deploy. If the role name does not match `current_user`, fix the string. |
+| `over_privileged` | Reachable, and the role holds a privilege ADR-007 forbids, can read an undeclared relation or column, or is not the configured role. | During a deploy that widens the grants, or after a rollback from one, [this is expected](#adding-a-relation-grant-later). Otherwise deploy again, and investigate privilege drift if it persists. A role named in `AI_DIAGNOSTICS_DATABASE_URL` that can write or create is left alone by the deploy. If the role name does not match `current_user`, fix the string. |
 | `verified` | The server itself confirmed the named role is a non-superuser that can only `SELECT`, and only from the declared allowlist. | Nothing. |
 
 The response never contains the connection string, the password, or the role name.

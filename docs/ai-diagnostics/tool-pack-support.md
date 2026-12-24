@@ -2,11 +2,12 @@
 
 The first tool pack on the [SELECT-only substrate](tools.md): deployment,
 configuration and readiness evidence, plus bounded, sanitized audit correlation.
-Delivered under issue #2375 of epic #2369.
+Delivered under issue #2375 of epic #2369. ALP-946 added the last six entries below: who
+an audit event was recorded against, and whether a booking's emails were sent.
 
 Read [tools.md](tools.md) first. This page covers only what this pack adds — its
-permissions, its evidence sources, its projections, its bounds, and the one table
-grant it argues for.
+permissions, its evidence sources, its projections, its bounds, and the table
+grants it argues for.
 
 ## What an administrator can ask it
 
@@ -21,6 +22,8 @@ grant it argues for.
 | …around this membership problem? | `diagnostics.membership_event_correlation` | `support:view` **and** `membership:view` |
 | …around this payment or Xero problem? | `diagnostics.finance_event_correlation` | `support:view` **and** `finance:view` |
 | …around this rosters/chores/work-party problem? | `diagnostics.lodge_event_correlation` | `support:view` **and** `lodge:view` |
+| Who was one of those events recorded against? | `diagnostics.system_event_actor`, `booking_event_actor`, `membership_event_actor`, `finance_event_actor`, `lodge_event_actor` | the same areas as that domain's correlation row above, **and** the personal-details tick |
+| Was this booking's email sent? Did this member's booking email go out? | `diagnostics.email_delivery_state` | `support:view` **and** `bookings:view` **and** `membership:view`, and the record selected |
 
 Everything here is **read-only**. Nothing in this pack can create, modify, approve,
 refuse, refund, reconcile or configure anything, and no tool calls Stripe, Xero, a
@@ -373,9 +376,129 @@ were the first part of that work; the sweep that gave each of the 82 sites its c
 the second and has landed; the exact-action backfill of the historical null rows is the
 third and has not. Until it does, the disclosure above is the honest answer and stays.
 
+## Who an event was recorded against
+
+The correlation and audit-history entries say what was recorded and when. Five more
+entries, one per domain, answer the next question for **one event at a time**: who is
+the member recorded against it. The owner decided this on 18 Dec 2026
+([ADR-004](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#who-an-audit-event-was-recorded-against-owner-decision-18-december-2026)).
+
+**The name is the member recorded against the event, who may be the person it was
+about.** It is not proof that they did it. When code writes an audit row and names no
+actor, `createAuditLog` stores the row's member as the actor, and on some events that
+member is the subject. Nothing on the row says which happened, so the tool cannot
+either, and its description and scope line both say so.
+
+The one argument is `eventRef`, copied from an earlier correlation or audit-history
+result. The row carries that reference back with the action, category and time, and:
+
+| `actorState` | What it means |
+| --- | --- |
+| `named` | `actorName` holds the member's name. No other state carries one |
+| `not_recorded` | No acting member is stored in the field this tool reads (`actorMemberId`). That is usual for automatic jobs and payment-provider callbacks. The event may still concern a member, and an older entry may still show a name on the Audit Log |
+| `system` | It was written under a system name, not a member (the shared `system:` prefix, `src/lib/audit-system-actor.ts`). Few writers use one, so most automatic events read `not_recorded` |
+| `account_deleted` | They have since deleted their account. The query itself returns no name for them |
+| `member_record_missing` | The recorded id matches no member now |
+| `name_unavailable` | The member exists and their record holds no usable name |
+| `unrecognised_state` | A state this release does not know. Nothing is guessed |
+
+`not_recorded` says less than it seems to because the database role reads one column.
+`memberId`, which the Audit Log screen falls back to for rows written before
+`actorMemberId` existed, and `subjectMemberId`, which says whom the event is about, stay
+ungranted.
+
+What bounds it, since an audit event is not a record an operator can select:
+
+- **The personal-details tick**, which stays on for the conversation until it is
+  cleared. With it off, the lookup is refused as `sensitive_consent_required`. So is a
+  tick made in a tab opened before the wording beside it covered these lookups
+  ([the wording version](tools.md#the-one-read-that-names-no-record)).
+- **Three lookups a question, across all five entries together**
+  (`DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` in `src/lib/diagnostics/consent-copy.ts`). The
+  next one is refused as `event_actor_limit_reached`. A lookup counts even when it finds
+  nothing.
+- **The domain's own areas and categories.** Each entry matches the reference together
+  with its own categories, so a finance event asked of the booking entry finds nothing.
+  An event with no category is found by none.
+- **A name and nothing else.** The member id is joined on and never returned, so an
+  answer adds nobody to the investigation by itself. With the search tick on and access
+  to Membership, the name can be searched for, and an exact search on what that finds can
+  join the member, as one of the three it allows.
+
+The line under the answer counts the events whose member's name the assistant was given, because the person
+may be nobody the operator chose.
+
+What that does **not** bound: the event need not belong to a selected record, and the
+person named need not be one. See abuse case AC11 in the
+[threat model](threat-model.md#abuse-cases).
+
+## Whether a booking's emails were sent
+
+`diagnostics.email_delivery_state` takes `{ subject: "booking" | "member", recordId }`
+and lists the booking emails recorded for that selected record, newest first. A
+booking's emails are listed as far back as the club's retention setting keeps them; a
+member's are the last 180 days. Like every per-record read, it needs the record selected
+or found in that investigation.
+
+**It covers booking mail only.** Sign-in, membership, family-group and other account mail
+carries neither a booking nor a recipient member, so an empty result is never proof that
+nothing was sent. An email withheld by choice may be recorded without its member, and one
+sent to a member record that was later merged keeps the old record, so for either ask
+about the booking.
+
+**Two kinds of booking mail are recorded differently.** The invoice emails Xero sends for
+the club are recorded only when they were withheld: by the booking's "No emails" switch
+or, for a booking's own invoice, by the choice not to email the member. So having no row
+for one says nothing about whether it was sent. And an email about a dependant that went
+to a family adult is recorded against that adult, not the dependant: a chore roster sent to
+a parent's address, or a guest-consent or guest-added notice for a member with no login.
+For those, ask about the booking.
+
+| `outcome` | What happened |
+| --- | --- |
+| `accepted_by_mail_server` | The mail server took it. That is not delivery to an inbox, and not that it was read |
+| `waiting_to_send` | Recorded, and no send has started. More than a week after `createdAt` it was never sent, and will not be |
+| `handed_over_unconfirmed` | A send started, or on a row from an older release may have, and no result is recorded |
+| `may_have_been_sent_unconfirmed` | The send was cut off, so it may or may not have gone. An officer decides whether to resend |
+| `failed_below_retry_ceiling` | Recorded as failed, with attempts left. It may not have been tried yet, or it may be a cut-off send an officer asked to try again, which may already have arrived. This tool cannot tell whether the retry job will send it |
+| `failed_no_copy_to_resend` | It failed, or was stopped before it was sent, with attempts left, but the retry job never sends it: no copy of its wording is kept, because it carries a code or a link, or because the feature that sent it owns sending it again. The tool reads this from the template name through the app's own rule, `shouldPersistEmailHtml`. That feature may send its own again |
+| `failed_no_more_retries` | It will not be retried. That is not proof it was tried: an email the app could not send again is put here directly. Nor is it proof it never arrived: an earlier send may have been cut off after it went, and then tried again by an officer |
+| `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome except `unrecognised_state` |
+| `bounced_after_sending` | It was sent and came back |
+| `address_blocked_before_sending` | The address was already blocked, so it was not sent |
+| `bounced_or_address_blocked` | One of the last two; the row does not say which |
+| `withheld_by_choice` | The booking's "No emails" switch was on, or whoever created the booking chose not to email the member. The row does not say which. An earlier send that was cut off may still have arrived |
+| `withheld_test_site` | This is a test site, which sends no mail |
+| `unrecognised_state` | A stored value this release does not know |
+
+`recipient` is `booking_owner`, `another_member` (somebody other than the booking's
+owner, never who), `no_member_recorded`, `member_record_missing` (that member record was
+merged or removed) or `unrecognised_state`, usually because the booking is gone.
+`retryCounter` is a stored counter, **not how many times the email was tried**: it starts
+at 1 and is also set to its limit to stop retries. `template` is one of 32
+booking notices. Every other registered email, and the two invoice emails Xero sends,
+reads `other_notice`, because some names
+state a fact on their own: "saved-card-charge-failed" says a card was declined, and that
+is finance evidence. A name this release does not know reads `unrecognised_template`.
+`lastAttemptAt` is returned only beside `accepted_by_mail_server` and
+`bounced_after_sending`. On any other row the column does not mean "last tried": it is
+also set when the row is written, by the job that gives up on an email nobody sent, and
+when the app retires a row, and it is back-dated when an officer presses **Try again**.
+
+The outcome is not `keyedEmailRowState` (`src/lib/email/keyed-email-state.ts`), which
+decides whether a member counts as told. That rule needs the stored bodies, which this
+role cannot read.
+
+**Where to go for a failed email depends on its outcome.**
+**Admin → Help & system → Email Deliverability** lists a failed email only once it has no
+retries left, so it does not show `failed_below_retry_ceiling` or
+`failed_no_copy_to_resend`. A booking confirmation, a pre-arrival reminder or a guest
+payment link can be sent afresh from the booking's own page, when that page offers it
+([email-deliverability.md](../guides/email-deliverability.md#send-a-fresh-copy-of-a-booking-email)).
+
 ## Evidence sources
 
-Four of the nine entries read a **first-party calculation** rather than the
+Four of the fifteen entries read a **first-party calculation** rather than the
 SELECT-only database, and each has a specific reason:
 
 - **Readiness** combines the module flag, the encrypted dedicated-credential state,
@@ -449,14 +572,18 @@ tool must not make an outbound call, so `cronSchedulingEnabled` reflects **this
 container's** configuration. It is its own field, so it cannot silently change a
 job's verdict.
 
-## The table grant
+## The table grants
 
-This pack adds **one** relation to the `SELECT_GRANTS` allowlist in
-`provision-role.ts`, and it grants **columns, not the table**:
+### The audit trail
+
+AID-6A added **one** relation to the `SELECT_GRANTS` allowlist in
+`provision-role.ts`, and it grants **columns, not the table**. AID-6C added `entityId`
+and ALP-946 added `actorMemberId`:
 
 ```
 GRANT SELECT ("id","action","category","severity","outcome","entityType",
-              "requestId","createdAt") ON public."AuditLog"
+              "entityId","actorMemberId","requestId","createdAt")
+  ON public."AuditLog"
 ```
 
 | Column | Why the correlation tools need it |
@@ -466,12 +593,14 @@ GRANT SELECT ("id","action","category","severity","outcome","entityType",
 | `category` | The domain filter, and the field that keeps the five entries disjoint. |
 | `severity`, `outcome` | Closed server-side classifications. |
 | `entityType` | **What kind** of record the event concerned — never which one. |
+| `entityId` | AID-6C's, read as a predicate by the per-record audit histories. No entry in this pack reads it. |
+| `actorMemberId` | The event-actor entries join on it to find the recorded member. It is never returned, and no other entry reads it. |
 | `requestId` | The correlation key that ties one operator action to the events it produced. |
 | `createdAt` | The window predicate, and the projected instant. |
 
 `AuditLog` is exactly the relation #2375 says must not be granted wholesale: it also
 carries `ipAddress`, `userAgent`, `summary`, `details`, arbitrary `metadata` JSON,
-and `memberId` / `actorMemberId` / `subjectMemberId` / `targetId` / `entityId`. A
+and `memberId` / `subjectMemberId` / `targetId`. A
 column grant makes the projection a **server-enforced** boundary rather than an
 application one — as the diagnostics role, `SELECT "ipAddress" FROM "AuditLog"` is
 refused by PostgreSQL itself (42501), and so is `SELECT *`. A future tool, a
@@ -480,11 +609,10 @@ refusal.
 
 `entityId` was the deliberate omission to explain, and AID-6C (#2377) has since
 added it — under its own area permission and its own privacy review, exactly as this
-section said it would have to be. It is often a member id, and this pack's permission
-set is system-plus-domain rather than a per-record investigation with ADR-004's
-per-invocation personal-data opt-in, so **no entry in this pack projects it**: the
-correlation tools' eight projected fields are unchanged, and every entry here still
-reports `surfacesPersonalData: false` and means it. What the column buys is
+section said it would have to be. It is often a member id, and a correlation read is not
+about one selected record, so **no entry in this pack projects it**: the correlation
+tools' projected fields are unchanged, and they still report
+`surfacesPersonalData: false` and mean it. What the column buys is
 AID-6C's `diagnostics.finance_record_audit_history`, which uses it as a PREDICATE
 against an id the caller already holds, behind `finance:view`, and does not project
 it either. See [tool-pack-finance.md](tool-pack-finance.md).
@@ -493,7 +621,7 @@ The runtime self-check verifies the granted **columns** against the same allowli
 and refuses the role if a wider grant appears. That matters because a hand-added
 table-level `GRANT SELECT ON "AuditLog"` leaves the relation-level count at zero —
 the relation *is* declared — while the role gains every withheld column. Measured on
-PostgreSQL 16: with the eight-column grant, `has_table_privilege` is false and
+PostgreSQL 16: with a column grant, `has_table_privilege` is false and
 `has_any_column_privilege` is true, so a relation-level check cannot separate the two
 grants even in principle.
 
@@ -508,16 +636,37 @@ re-provisioning, and finding it refused.
 role. Until the role is re-provisioned, readiness reports `under_provisioned` or the
 correlation tools fail with a privilege error.
 
+### Email delivery
+
+ALP-946 added `EmailLog` at eleven columns:
+
+| Column | Why the email delivery tool needs it |
+| --- | --- |
+| `id` | Breaks ties, so the order is total. Never returned |
+| `bookingId`, `bookingRecipientMemberId` | Compared with the selected record, and with the booking's owner; the recipient also with `Member`, to see whether that record still exists. Never returned |
+| `templateName` | Which notice it was, through the allowlist above |
+| `status`, `deliveryBlockReason`, `handoverState`, `attempts`, `sentAt` | Together they are the outcome |
+| `createdAt` | When it was recorded. It is also the 180-day window |
+| `lastAttemptAt` | When the send that worked was started. Returned only for the two outcomes that prove one did |
+
+**Withheld, and refused by PostgreSQL:** both body columns (`htmlBody`,
+`bookingRetryHtmlBody`), `to`, `subject`, `errorMessage` (provider text that can quote an
+address), `messageId` and `providerMessageId`. An emptiness test on one of them would
+need the same grant, so "is a body still kept?" is not asked. `EmailSuppression`, which
+is keyed by address, is not granted at all.
+
 ## Bounds
 
 | Control | Value |
 | --- | --- |
 | Correlation window | Closed enum: `15m`, `1h` (default), `6h`, `24h`, `7d`. No other value parses. |
-| Correlation input | One optional **exact** request id, 3–128 characters, no whitespace or quotes. The predicate is `=`; there is no `LIKE`, no wildcard, nothing to enumerate with. |
+| Correlation input | Two optional **exact** filters, each 3–128 characters with no whitespace or quotes: a request id, and since ALP-946 an `actionCode` such as an earlier row printed. Together they must both match. The predicate is `=`; there is no `LIKE`, no wildcard, nothing to enumerate with. |
 | Correlation rows | 22, newest first, with truncation reported. |
 | Correlation bytes | 16 384, measured against 22 rows at the widest values the projection can emit. |
 | Job health rows | 18, **worst severity first**, with the registered job count on every row. |
 | Job health bytes | 16 384, measured the same way. |
+| Event-actor lookups | One row, 4 096 bytes, and three lookups a question across the five entries. |
+| Email delivery | 18 rows, newest first, 16 384 bytes. A member's emails go back 180 days. |
 | Single-row tools | Readiness, deployment and usage health return exactly one row. |
 | Server-owned read | The executor's outer race bounds the **wait**; job health carries its own deadline on the **work**, both derived from the one ladder in `types.ts` (#2804). Expiry and refusal are `evidence_unavailable`; a read that never got a connection is `evidence_database_busy`. |
 
@@ -584,7 +733,11 @@ contract withholds. No prompt, answer, tool argument, tool result or provider
 payload. No provider error **text** — `usage_health` returns the stable
 `latestFailureCode` and not the stored `errorMessage`. No job error text or job result
 payload. No stack trace. No IP address, user agent, event description, stored
-metadata, member id, booking id or payment id.
+metadata, member id, booking id or payment id. No email address, subject line or
+wording.
+
+**One person's name is the exception**, and only the five event-actor entries return it,
+under [the bounds above](#who-an-event-was-recorded-against).
 
 The projections are the enforcement: a field a registry entry does not name cannot
 reach the model even if its source starts returning it, and the tests hand each
@@ -644,6 +797,9 @@ instruction to obey.
 | `diagnostics.readiness` and the other `server_owned` tools answer, but record lookups refuse | The read-only database role is not usable; it is not a blocker | Read the `recordLookups` and `databaseRoleState` this tool returns; that is what it is for |
 | Readiness says `module_flags_unreadable`, and `moduleEnabled` is `null` | The club's module settings could not be read — a transient database timeout, or a deploy window where the running code expects a `ClubModuleSettings` column the database does not have yet | Do **not** switch the module on; it may already be on. Check application database health and re-check readiness. `module_off` is the code that means someone really did switch it off |
 | A correlation tool returns nothing for a request id you can see in the admin audit log | The event is older than the window | Re-ask with a wider window, up to `7d` |
+| "Who did this?" is refused as `sensitive_consent_required` | The personal-details tick was off | Tick it and ask again |
+| "Who did this?" stops with `event_actor_limit_reached` | Three events were already looked up in that question | Ask about the next event in a new question, or read **Admin → Help & system → Audit Log**, which shows every event with its actor |
+| An event-actor tool finds nothing for an event you can see | The event is filed in another domain's categories, or has no category | Read it in the audit log |
 | `evidence_unavailable` from a system tool | The application's own database or the deployed bundle could not be read | Check application health; this is not the diagnostics credential |
 | `knowledgeBundleState` is not `verified` | The deployed knowledge bundle is missing or failed verification | See [the bundle guide](../diagnostics/KNOWLEDGE_BUNDLE.md); code answers stay unavailable until it verifies |
 | Background-job health disagrees with Admin → Help & system → System Health about whether cron is enabled | This container's configuration differs from the cron leader's | Trust the screen for scheduling; the per-job classification is identical |

@@ -587,14 +587,14 @@ timestamps where present.
 
 ## The relation grants
 
-This pack adds **thirteen** relations to the `SELECT_GRANTS` allowlist — taking it
-from thirteen to **twenty-six** — and **widens `Member`** from the two columns
-AID-6C granted to twenty-four. Every relation on the allowlist is granted **by
+This pack added **thirteen** relations to the `SELECT_GRANTS` allowlist — taking it
+from thirteen to twenty-six — and **widens `Member`** from the two columns
+AID-6C granted to twenty-four. ALP-946 has since added one more, `EmailLog`. Every relation on the allowlist is granted **by
 column**, never wholesale.
 
 | Relation | Granted | Added by | Why |
 | --- | --- | --- | --- |
-| `AuditLog` | 9 columns | AID-6A, `entityId` by AID-6C | Stable codes and an instant for the two per-record audit-history entries. `entityId` is a predicate only. |
+| `AuditLog` | 10 columns | AID-6A, `entityId` by AID-6C, `actorMemberId` by ALP-946 | Stable codes and an instant for the two per-record audit-history entries. `entityId` is a predicate only. `actorMemberId` is read by the [event-actor tools](tool-pack-support.md#who-an-event-was-recorded-against) and by nothing in this pack. |
 | `Payment` | 22 columns | AID-6C | The finance pack's spine. |
 | `PaymentTransaction` | 12 columns | AID-6C | Charge attempts. |
 | `PaymentRefund` | 10 columns | AID-6C | Refunds Stripe actually made. |
@@ -620,14 +620,15 @@ column**, never wholesale.
 | `MemberSubscription` | 11 columns | **AID-6B** | One row per season. `xeroInvoiceId` is a presence test only; `manualPaymentNote`, `xeroOnlineInvoiceUrl` and `manuallyMarkedPaidByMemberId` are not granted. |
 | `FamilyGroupMember` | 4 explicitly named columns — all current columns | **AID-6B** | The authoritative family-group membership join. It has only four columns and **no `role` column**, but remains a column ACL: table-wide SELECT is refused so a future column cannot become readable silently. |
 | `FamilyGroup` | 2 columns (`id`, `name`) | **AID-6B** | The group's name beside a co-member. Member-supplied text, stripped and bounded on the way out. Nothing on `FamilyGroupJoinRequest` is granted at all — it carries requester free text and children's dates of birth. |
+| `EmailLog` | 11 columns | ALP-946 | The [email delivery tool](tool-pack-support.md#whether-a-bookings-emails-were-sent), which is not in this pack. No address, subject, body, error text or message id. |
 
-Twenty-six relations, 243 granted columns, and every omitted column is a
+Twenty-seven relations, 255 granted columns, and every omitted column is a
 decision. The operator CLI prints the declared grants, columns and all, on every
 run and on `--dry-run`. The canonical exact per-relation column sets are published
 in the [deployment guide](deployment.md#what-the-diagnostics-role-may-read-today),
 not just their counts. `provision-role.test.ts` parses that reviewed block and
 compares it bidirectionally with `SELECT_GRANTS`, so replacing one documented
-column with another while preserving 26 / 243 fails.
+column with another while preserving 27 / 255 fails.
 
 **Both directions of that claim are tested, and one of them against PostgreSQL
 itself.** `provision-role.test.ts` reconciles the allowlist against every
@@ -774,7 +775,7 @@ merely unprojected: they are **outside the grant**, so PostgreSQL refuses them
 - **Raw JSON snapshots.** `Booking."adultMemberHostingReview"`,
   `BookingChangeRequest."requestedChanges"`, `"proposalSnapshot"`,
   `"frozenEvidence"`, `AuditLog."metadata"`.
-- **People, as actor identifiers.** Every `*ById`/`*ByMemberId` column on every
+- **People, as actor identifiers.** No `*ById`/`*ByMemberId` column is granted on any
   relation the pack reads: `Booking."createdById"`, `"deletedById"`,
   `"adminReviewedById"`, `"adultMemberHostingReviewedById"`,
   `"adminCapacityHoldByMemberId"`, `"capacityOverriddenByMemberId"`,
@@ -782,7 +783,10 @@ merely unprojected: they are **outside the grant**, so PostgreSQL refuses them
   `BookingChangeRequest."reviewedByMemberId"`;
   `BedAllocation."approvedByMemberId"`;
   `MemberSubscription."manuallyMarkedPaidByMemberId"`; `AuditLog."memberId"`,
-  `"actorMemberId"`, `"subjectMemberId"`, `"targetId"`.
+  `"subjectMemberId"`, `"targetId"`. The one exception is `AuditLog."actorMemberId"`,
+  granted since ALP-946 (owner decision, 18 Dec 2026) for the five
+  [event-actor tools](tool-pack-support.md#who-an-event-was-recorded-against). No entry
+  in this pack reads it, and a test says so.
 - **Network and device identifiers.** `AuditLog."ipAddress"`, `"userAgent"`.
 - **Anything on a relation the allowlist does not name.** A group-booking join
   code, a verification token hash, a non-member joiner's contact details, a
@@ -1493,10 +1497,13 @@ Both entries project **stable codes and an instant only**: the audit row's own i
 the action, category, severity and outcome codes, the entity type, and when it
 happened. `entityId` is a predicate against an id the caller already supplied and
 is never projected — echoing the caller's own argument back on every row would
-only spend the byte ceiling. The three member-identifying columns, the free text,
-the arbitrary metadata JSON and the network fields all stay ungranted, so these
-entries can say that an event of this kind occurred on this record at this instant
-with this outcome, and cannot say who did it, from where, or what they typed. They
+only spend the byte ceiling. The member-identifying columns are read by neither
+entry, and the free text, the arbitrary metadata JSON and the network fields stay
+ungranted, so these entries can say that an event of this kind occurred on this record
+at this instant with this outcome, and cannot say who it was recorded against, from
+where, or what they typed. For the first of those, the
+[event-actor tools](tool-pack-support.md#who-an-event-was-recorded-against) take the
+`eventRef` of one of these rows and need `support:view` as well. The two entries
 are the only two entries in the pack that declare `surfacesPersonalData: false` —
 and both are still bound to the operator's investigation, because reading one named
 record's history is per-record evidence whether or not the row carries a name.
@@ -1689,7 +1696,7 @@ audit row — which now also records whether consent was granted or refused.
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
 | Every booking and membership tool fails; readiness says `over_privileged` | **THIS IS THE EXPECTED STATE OF AN UN-REPROVISIONED AID-6B DEPLOY, and it is not a security incident.** AID-6B does not only add grants — it also REMOVES seven columns AID-6C granted (`PaymentTransaction."xeroInvoiceId"`, `PaymentRefund."paymentTransactionId"`, `PaymentRefund."stripePaymentIntentId"`, `PaymentRecoveryOperation."bookingId"`, `ManualRefundTask."bookingId"`, `XeroInboundEvent."source"`, `XeroSyncOperation."entityType"`), forced by this branch's own no-exemption "reads every column it grants" test. During the deploy window the live role therefore holds seven columns the new declaration omits, excess privilege takes precedence over missing grants, and the state is `over_privileged` rather than `under_provisioned`. | Deploy again (every deploy re-provisions the role), or set it up by hand, then re-check readiness. Only escalate as privilege drift if it is STILL `over_privileged` after re-provisioning |
-| Every booking and membership tool fails; readiness says `under_provisioned` | The stale role's privileges are a strict SUBSET of the new declaration — the AID-6A path, whose nine `AuditLog` columns this release leaves untouched — and provisioning has not been re-run | Same: deploy again, or set it up by hand, then re-check readiness |
+| Every booking and membership tool fails; readiness says `under_provisioned` | The stale role's privileges are a strict SUBSET of the new declaration — the AID-6A path, whose nine `AuditLog` columns AID-6B left untouched — and provisioning has not been re-run | Same: deploy again, or set it up by hand, then re-check readiness |
 | A Booking Officer is told no diagnostics tool is available | Their access role has `bookings` but the module or the diagnostics credential is not set up | `diagnostics.readiness` (needs `support:view`) reports the blocker |
 | `booking_block_state` is refused while booking summary and capacity still work | The caller lacks `membership:view` | The denial names the missing area. The seven bookings-only entries continue; `booking_bed_allocation_state` is combined too, so it is withheld and denied without membership access |
 | `booking_bed_allocation_state` is refused while booking summary works | The sharing verdict needs live facts about both occupants, and the caller lacks `membership:view` | Fresh authorization may read the acting administrator's membership/access-role state. Denial occurs before any selected-booking occupant `Member` or `MemberPartnerLink` evidence row is read |
