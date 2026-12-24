@@ -1289,7 +1289,7 @@ describe("a stored payment event is told only while the payment stands (ALP-948)
 
   it("MUTATION: requires the stamp: a caller cannot leave it out and lose a hand-recorded payment's amount and date", () => {
     // @ts-expect-error `manuallyMarkedPaidAt` is required (`tsc -p tsconfig.test.json` holds this).
-    const without: NarrativePaymentTaken = { amountCents: 12000 };
+    const without: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]> = { amountCents: 12000 };
     // What leaving it out would cost: a genuine $120.00 reads only as a payment on record.
     const paid = { ...HAND_PAID, amountCents: 12000 };
     expect(narrate("PAID", [paid], without).message).toContain("A payment of $120.00 is recorded for it.");

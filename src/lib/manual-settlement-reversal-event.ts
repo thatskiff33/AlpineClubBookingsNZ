@@ -89,9 +89,8 @@ export interface ManualSettlementReversalEventSnapshot {
  * Write the reversal's marker, as the last write of the reversal's own
  * transaction (`reverseManualBookingPayment`). Un-swallowed (ALP-948,
  * `INV-PAY-177`): the narrative reads it to retire the payment events before
- * it, so no reversal may stand without one. Dated here, after the locks: the
- * column's default is the transaction's start, which can precede the payment
- * it reverses.
+ * it, so no reversal may stand without one. Dated here explicitly, after the
+ * locks, so it follows the payment it reverses.
  */
 export async function writeManualSettlementReversalEvent(
   tx: Pick<Prisma.TransactionClient, "bookingEvent">,
