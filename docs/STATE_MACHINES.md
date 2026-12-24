@@ -2554,8 +2554,23 @@ Both directions record an `AuditLog` naming the acting admin, and the reversal
 records a durable `BookingEvent` — a `CANCELLED` event carrying the
 `manual_mark_paid_reversed` discriminator
 (`src/lib/manual-settlement-reversal-event.ts`), which the shared narrative
-EXCLUDES so a later genuine cancellation is not misdated by it. The reciprocal
-inbound fence records its conflict the same way, under the
+EXCLUDES so a later genuine cancellation is not misdated by it. The same marker
+retires every payment event stored before it: no reader of the narrative quotes
+or dates a payment by one (ALP-948). The marker commits in the reversal's own
+transaction, dated after its locks. Before ALP-948 it was written best effort
+after the commit and could be lost, and a payment event is in any case told only
+where the payment itself says money was taken (`bookingPaymentTaken`,
+`INV-PAY-177`). A reversal whose marker was lost then is read from the payment:
+only the reversal clears `Payment.manuallyMarkedPaidAt`, and a settle refuses a
+payment that carries it. So with the column null no hand-recorded payment event
+(a mark-paid's, a paid import's or a deposit settle's) is told, and with it set
+only the last one is (`isHandRecordedPaymentEvent`). One limit: if the later
+settle's own event, a best-effort write after its commit, was lost as well, the
+first payment's is still told. The event's time is not compared with the stamp
+to catch that. A mark-paid's event stored before ALP-948, and a deposit settle's
+still, is dated by a second, later clock reading, so if the server's clock was
+set back between the two, the comparison would leave a genuine payment untold.
+The reciprocal inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 
 ### Released-credit card request lifecycle (#4253)

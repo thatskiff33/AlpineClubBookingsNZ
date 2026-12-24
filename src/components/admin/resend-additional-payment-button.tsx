@@ -3,6 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import {
+  RESEND_FAILED,
+  RESEND_SERVER_UNCONFIRMED,
+  RESEND_UNCONFIRMED,
+  RESEND_WORDED_5XX,
+} from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 
 /**
  * Re-send the "you still owe this" email for a booking's uncollected additional
@@ -36,25 +44,38 @@ export function ResendAdditionalPaymentButton({
     setError("");
     setDone("");
     try {
-      const res = await fetch(
-        `/api/admin/bookings/${bookingId}/additional-payment-reminder`,
-        { method: "POST", headers: { "content-type": "application/json" } },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data.error || "Unable to send the payment request right now.",
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/admin/bookings/${bookingId}/additional-payment-reminder`,
+          { method: "POST", headers: { "content-type": "application/json" } },
         );
+      } catch {
+        // A dropped connection may follow the send, so it never says it failed.
+        setError(RESEND_UNCONFIRMED);
+        return;
+      }
+      const body = await readApiErrorBody(res);
+      if (!res.ok) {
+        // The route words its 502 (could not send) and 503 (nothing was sent); any other server
+        // fault may follow the send (its audit row is written after it).
+        setError(
+          writeOutcomeSentence(res.status, body, {
+            failed: RESEND_FAILED,
+            unconfirmed: RESEND_SERVER_UNCONFIRMED,
+            worded: RESEND_WORDED_5XX,
+          }),
+        );
+        return;
+      }
+      if (jsonObjectOrNull(body) === null) {
+        // A success reply that cannot be read leaves the send unconfirmed.
+        setError(RESEND_UNCONFIRMED);
+        return;
       }
       setDone("Payment request emailed to the member.");
       // The panel shows when the member was last chased, so re-read it.
       router.refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to send the payment request right now.",
-      );
     } finally {
       setBusy(false);
     }

@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { MEMBER_SEARCH_UNAUTHORISED_REASON } from "@/hooks/member-search-refusal";
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 
 /**
@@ -173,5 +174,19 @@ export function itWordsAFullAdminWrite({
 
     expect(await screen.findAllByText(fallback)).not.toHaveLength(0);
     expect(screen.queryByText(/ECONNREFUSED/)).not.toBeInTheDocument();
+  });
+}
+
+/**
+ * The 401 both member search routes send an admin without Membership view, and
+ * anyone whose sign-in lapsed (#5347): both causes are named, and the raw word
+ * "Unauthorized" is not.
+ */
+export function itWordsARefusedMemberSearch({ submit }: Pick<FailedWriteCase, "submit">): void {
+  it("names both causes of the member search's 401, never the raw word", async () => {
+    await submit(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
+
+    expect(await screen.findAllByText(MEMBER_SEARCH_UNAUTHORISED_REASON)).not.toHaveLength(0);
+    expect(screen.queryByText("Unauthorized")).not.toBeInTheDocument();
   });
 }
