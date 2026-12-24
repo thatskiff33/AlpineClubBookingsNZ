@@ -216,7 +216,12 @@ edit door refuses `AWAITING_REVIEW` (#3500, `INV-MOD-013`); that release path cl
 capacity before it settles, honouring a persisted capacity override (#1771),
 and refuses with a 409 (election intact, nothing charged) when the beds are
 gone. `confirm-draft` only ever settles a $0 booking, where credit has nothing
-to pay, so it clears the election without consuming any. Switching to Internet
+to pay, so it clears the election without consuming any. Under its locks it asks
+again whether the booking is still a free draft with no open review, and whether
+the beds are still there. A refusal rolls back, so the draft is unchanged, and
+gives its reason: the first three in the same words and status as before the
+locks (`draftConfirmationRefusal`), a full lodge as a 409. Only an unexpected
+error is a 500 (ALP-1087). Switching to Internet
 Banking consumes the election too, so the Xero invoice is raised for what the
 member actually owes; when credit covers the whole price there is nothing to
 invoice, so the switch is refused and the booking is settled at $0 on the pay
