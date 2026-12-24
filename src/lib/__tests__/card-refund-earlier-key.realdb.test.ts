@@ -132,7 +132,7 @@ function stripe(debt: Debt, { lostReplies = 0, elsewhere = [] as Stripe.Refund[]
     if (++lost <= lostReplies) throw new Error("socket hang up");
     return refund;
   };
-  const listRefunds = vi.fn(async (_intentId: string) => [...made, ...elsewhere]);
+  const listRefunds = vi.fn(async () => [...made, ...elsewhere]);
   stripeRaceHooks.listRefunds = listRefunds;
   return { made, asked, elsewhere, listRefunds };
 }
@@ -362,7 +362,7 @@ async function resentTwice(debt: Debt) {
     expect(await run(debt.operationId)).toBe("failed");
     expect(provider.made).toMatchObject([{ amount: CHARGED }]);
     // The row waits only for its notice (no admin here can receive one), and no run of it asks Stripe again.
-    for (const _attempt of [2, 3]) {
+    for (let again = 0; again < 2; again++) {
       await run(debt.operationId);
       expect(await rowOf(debt.operationId)).toMatchObject({ lastError: expect.stringContaining("The superseded-payment refund was made") });
     }
