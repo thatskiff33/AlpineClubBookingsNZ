@@ -183,7 +183,8 @@ helpers and count each obligation once. The deduction order is:
    The rule also decides whether a stored payment event is told (ALP-948,
    `INV-PAY-177`). The event says when and how much; with no payment taken none
    is told, and a hand-recorded payment's reversal retires every payment event
-   before it;
+   before it, by its marker or by the payment's cleared
+   `manuallyMarkedPaidAt`;
 2. less open hand-backs (`openTaskOwedCents`), never a group organiser's
    (`isGroupOrganiserHandBackTask`, `INV-PAY-124`);
 3. less card refunds started and not yet paid, failed or owed — a

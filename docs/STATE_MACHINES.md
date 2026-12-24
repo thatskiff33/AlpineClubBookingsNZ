@@ -2551,8 +2551,13 @@ or dates a payment by one (ALP-948). The marker commits in the reversal's own
 transaction, dated after its locks. Before ALP-948 it was written best effort
 after the commit and could be lost, and a payment event is in any case told only
 where the payment itself says money was taken (`bookingPaymentTaken`,
-`INV-PAY-177`). A reversal whose marker was lost then, on a booking since paid
-again, still quotes the first payment's event. The reciprocal
+`INV-PAY-177`). A reversal whose marker was lost then is read from the payment:
+only the reversal clears `Payment.manuallyMarkedPaidAt`, and a settle refuses a
+payment that carries it. So with the column null no hand-recorded payment event
+(a mark-paid's or a paid import's) is told, and with it set only the last one
+is (`isHandRecordedPaymentEvent`). One limit: if the later mark-paid's own
+event, a best-effort write after its commit, was lost as well, the first
+payment's is still told. The reciprocal
 inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 

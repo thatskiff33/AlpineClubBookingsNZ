@@ -5136,14 +5136,14 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   nothing and never says confirmed. `unknown`, or no answer, names no amount
   and never "paid".
 - **One snapshot.** Each loader reads the events, `readBookingAmountOwed`
-  (`INV-PAY-119`, still the amount a pay step asks) and the cover through
-  `readBookingNarrativeMoneyFacts` inside one `withReadOnlySnapshot`, with
-  the cancelled-only reads beside them. No lock, no write. The pay link's
+  (`INV-PAY-119`) and the cover through `readBookingNarrativeMoneyFacts`
+  inside one `withReadOnlySnapshot`, with the cancelled-only reads beside them. No lock, no write. The pay link's
   burn (cohort G2) stays on status.
 - **Not a second paid reader.** `bookingPaymentTaken` (ALP-941) asks whether
   money was taken, gross; a cancelled booking's cover is `unknown`. Both build
-  on `netCollectedPaymentTookMoney`. Live, it picks wording only. With none
-  taken, or before a mark-paid's reversal, no payment event is told (ALP-948).
+  on `netCollectedPaymentTookMoney`. Live, it picks wording only. No
+  payment event is told with none taken, before a mark-paid's reversal, or,
+  if hand-recorded, once `manuallyMarkedPaidAt` is cleared (ALP-948).
 - **A linked guest is told no money state.** On the booking page they see
   "Booking confirmed" only where the state says so: `paid`, `balance_owing` or
   `payment_unconfirmed` on a `CONFIRMED`, `PAID` or `COMPLETED` stay
