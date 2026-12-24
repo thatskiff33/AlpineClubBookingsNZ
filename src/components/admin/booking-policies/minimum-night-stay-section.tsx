@@ -28,7 +28,12 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
-import { apiErrorMessageFromResponse, ApiRefusalError } from "@/lib/api-error-message"
+import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message"
+import {
+  minimumStayRowRefusalSentence,
+  minimumStayRowUnconfirmed,
+  type MinimumStayRowWrite,
+} from "./minimum-stay-row-refusals"
 import { dateOnlyFromIsoString } from "@/lib/date-only"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
@@ -560,16 +565,23 @@ export function MinimumNightStaySection() {
     rowActionRef.current = true
     setRowActionId(policy.id)
     try {
-      const res = await fetch(
-        `/api/admin/booking-policies/minimum-stay/${policy.id}`,
-        {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ version: policy.version }),
-        },
-      )
+      let res: Response
+      try {
+        res = await fetch(
+          `/api/admin/booking-policies/minimum-stay/${policy.id}`,
+          {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ version: policy.version }),
+          },
+        )
+      } catch {
+        // The request may have reached the route before the connection dropped.
+        setError(minimumStayRowUnconfirmed("delete"))
+        return
+      }
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, "Failed to deactivate")
+        const message = minimumStayRowRefusalSentence("delete", res.status, await readApiErrorBody(res))
         if (res.status === 409) {
           const refreshed = await refreshAfterMutation()
           setError(
@@ -579,7 +591,8 @@ export function MinimumNightStaySection() {
           )
           return
         }
-        throw new Error(message)
+        setError(message)
+        return
       }
       const body = await res.json().catch(() => null) as
         | { policy?: unknown }
@@ -619,17 +632,25 @@ export function MinimumNightStaySection() {
     const focusAnchor = rowFocus.capture(toggleKey(policy.id))
     rowActionRef.current = true
     setRowActionId(policy.id)
+    const write: MinimumStayRowWrite = policy.active ? "deactivate" : "activate"
     try {
-      const res = await fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          active: !policy.active,
-          version: policy.version,
-        }),
-      })
+      let res: Response
+      try {
+        res = await fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            active: !policy.active,
+            version: policy.version,
+          }),
+        })
+      } catch {
+        // The request may have reached the route before the connection dropped.
+        setError(minimumStayRowUnconfirmed(write))
+        return
+      }
       if (!res.ok) {
-        const message = await apiErrorMessageFromResponse(res, "Failed to update")
+        const message = minimumStayRowRefusalSentence(write, res.status, await readApiErrorBody(res))
         if (res.status === 409) {
           const refreshed = await refreshAfterMutation()
           setError(
@@ -639,7 +660,8 @@ export function MinimumNightStaySection() {
           )
           return
         }
-        throw new Error(message)
+        setError(message)
+        return
       }
       const saved = parseMinStayPolicy(await res.json().catch(() => null))
       if (saved) applyServerPolicy(saved)

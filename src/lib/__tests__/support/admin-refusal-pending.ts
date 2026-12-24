@@ -11,11 +11,6 @@
  * shared readers in `src/hooks/use-section-edit-state.ts` instead.
  */
 export const pending: Record<string, readonly string[]> = {
-  // One-off writes
-  "src/components/admin/booking-policies/minimum-night-stay-section.tsx": [
-    "generic: apiErrorMessageFromResponse(res, \"Failed to deactivate\")",
-    "generic: apiErrorMessageFromResponse(res, \"Failed to update\")",
-  ],
   // Local worded checks
   "src/components/admin/email-settings/email-message-settings-panel.tsx": [
     "generic: apiErrorMessageFromBody(body, fallback)",
