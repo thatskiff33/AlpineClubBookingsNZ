@@ -1435,7 +1435,9 @@ after the list.
   ids except a contact's id: Xero contact search and the link and push
   answers carry it so the app can link a member to that contact. The
   erased-member review carries no member or contact id. A refusal's text passes to the app
-  unchanged; a server fault on a change also says it may have been done.
+  unchanged. A server fault (a 5xx answer) on a change also says it may have
+  been done, except that a 503 the site worded itself, such as the busy one,
+  is passed on as it is.
 - `get_age_groups`, `get_booking_messages`, `list_committee` and
   `get_skifield_report`: information the club already publishes. Each
   committee entry carries a name, a role and the free-text description the

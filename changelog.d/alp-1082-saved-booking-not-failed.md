@@ -5,6 +5,7 @@
   member goes on to the booking. When the website has a fault while saving, the
   member now sees "We could not confirm whether your booking was created. Open
   My Bookings to check before trying again." instead of "Failed to create
-  booking". An AI app that asks for a change is told the same: it is not known
-  whether the change was made, so check before trying again. The "booking system
-  is busy" message is unchanged. Nothing to do after upgrading.
+  booking". When a change an AI app asked for is answered with a server fault (a
+  5xx answer), the app is told the same: it is not known whether the change was
+  made, so check before trying again. The "booking system is busy" message is
+  unchanged. Nothing to do after upgrading.

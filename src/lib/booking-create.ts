@@ -1661,7 +1661,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
           booking.guests.length,
           booking.nonMemberHoldUntil,
           booking.lodgeId,
-        ).catch((err) => logger.error({ err }, "Failed to send pending booking email"));
+        ).catch((err) => logger.error({ err, bookingId: booking.id }, "Failed to send pending booking email"));
       }
     }
 
@@ -2028,7 +2028,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
       newBooking.guests.length,
       position,
       newBooking.lodgeId,
-    ).catch((err) => logger.error({ err }, "Failed to send waitlist confirmation email"));
+    ).catch((err) => logger.error({ err, bookingId: newBooking.id }, "Failed to send waitlist confirmation email"));
 
     alertAdminsOfNewBooking(member, newBooking, input.format);
   }
