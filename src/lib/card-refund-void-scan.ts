@@ -57,6 +57,8 @@ export interface CardRefundVoidToAnswer {
   foundVoidedAt: string;
   /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero: boolean;
+  /** The refund was closed "Paid another way": the member was paid by bank, not by card. */
+  paidByBank: boolean;
 }
 
 /** The card payments with a voided note not marked done with, oldest first. */
@@ -116,6 +118,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
         noteAmountCents: note.amountCents,
         foundVoidedAt: note.link.updatedAt.toISOString(),
         retiredNotFoundInXero: retiredNotFoundInXero(note.link),
+        paidByBank: note.paidAnotherWayTaskId !== null,
       });
     }
   }

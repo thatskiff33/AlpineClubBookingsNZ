@@ -2,54 +2,56 @@
 
 import { useId } from "react";
 
-import {
-  BANK_REFUND_VOID_ANSWER_COPY,
-  BANK_REFUND_VOID_ANSWERS,
-  EXAMPLE_CREDIT_NOTE_NUMBER,
-  HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
-  type BankRefundVoidAnswer,
-} from "@/lib/bank-refund-void-follow-up-copy";
+import { EXAMPLE_CREDIT_NOTE_NUMBER, HAND_MADE_CREDIT_NOTE_NUMBER_MAX } from "@/lib/bank-refund-void-follow-up-copy";
 
 /**
- * #4162 (owner decision 17 Oct 2026, `INV-ADDPAY-042`): the two "yes" answers
- * to a bank refund back on the list because Xero voided its credit note. "Not
- * yet" is leaving the dialog, and "the club keeps it" is the row's Dismiss, so
- * neither is offered here. No answer is pre-chosen: the confirm stays disarmed
- * until one is, and the "already in Xero" answer until a number is typed.
+ * The answers to a refund whose Xero credit note was voided or retired, for the
+ * two dialogs that ask: a bank refund back on the refund list (#4162,
+ * `INV-ADDPAY-042`, where "not yet" is leaving the dialog and "the club keeps
+ * it" is the row's Dismiss) and a card refund on Stuck States (#6010,
+ * `INV-ADDPAY-069`). No answer is pre-chosen: the confirm stays disarmed until
+ * one is, and "recorded-in-xero" until a number is typed.
  */
-export function BankRefundVoidAnswerChoice({
+export function BankRefundVoidAnswerChoice<Answer extends string>({
+  name,
+  answers,
+  copy,
   answer,
   creditNoteNumber,
   disabled,
   onAnswer,
   onCreditNoteNumber,
 }: {
-  answer: BankRefundVoidAnswer | null;
+  /** The radio group's name, and the start of each radio's id. */
+  name: string;
+  answers: readonly Answer[];
+  copy: Record<Answer, { label: string; help: string }>;
+  answer: Answer | null;
   creditNoteNumber: string;
   disabled: boolean;
-  onAnswer: (answer: BankRefundVoidAnswer) => void;
+  onAnswer: (answer: Answer) => void;
   onCreditNoteNumber: (value: string) => void;
 }) {
   const numberId = useId();
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-medium">Your answer</legend>
-      {BANK_REFUND_VOID_ANSWERS.map((value) => {
-        const id = `bank-refund-void-answer-${value}`;
+      {answers.map((value) => {
+        const id = `${name}-${value}`;
         return (
           <label key={value} htmlFor={id} className="flex gap-2 rounded-md border border-border p-2 text-sm">
             <input
               type="radio"
               id={id}
-              name="bank-refund-void-answer"
+              name={name}
               className="mt-1"
               checked={answer === value}
               disabled={disabled}
               onChange={() => onAnswer(value)}
             />
             <span>
-              <span className="block font-medium">{BANK_REFUND_VOID_ANSWER_COPY[value].label}</span>
-              <span className="block text-xs text-muted-foreground">{BANK_REFUND_VOID_ANSWER_COPY[value].help}</span>
+              <span className="block font-medium">{copy[value].label}</span>
+              <span className="block text-xs text-muted-foreground">{copy[value].help}</span>
             </span>
           </label>
         );

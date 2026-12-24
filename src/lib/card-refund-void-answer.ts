@@ -76,7 +76,7 @@ export interface CardRefundVoidAnswered {
 const NOT_FOUND_MESSAGE = "Voided credit note not found.";
 const ALREADY_ANSWERED_MESSAGE = "This credit note has already been answered. The list has been refreshed.";
 const NOTHING_TO_ANSWER_MESSAGE = "No refund is waiting on this credit note any more, so nothing was recorded. The list has been refreshed.";
-const AMOUNT_MOVED_MESSAGE = "The refund waiting on this credit note changed, so nothing was recorded. Check the new amount in the list and answer again.";
+const AMOUNT_MOVED_MESSAGE = "The refund waiting on this credit note changed, so nothing was recorded. Check the new amount and answer again.";
 const NOTE_ON_ITS_WAY_MESSAGE =
   "Another credit note for this payment is on its way to Xero, so nothing was recorded. Wait until it has been sent, then answer again.";
 

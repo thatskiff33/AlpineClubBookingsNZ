@@ -269,19 +269,19 @@ export function cardRefundVoidAnswersFor(retiredNotFoundInXero: boolean): readon
   return retiredNotFoundInXero ? CARD_REFUND_VOID_ANSWERS.filter((answer) => answer !== "fresh-note") : CARD_REFUND_VOID_ANSWERS;
 }
 
+export const CARD_REFUND_VOID_ALREADY_MADE_LABEL = "I've already made one";
+
 /** Each answer as the dialog offers it. `amount` is formatted. */
 export function cardRefundVoidAnswerCopy(parts: { amount: string; retiredNotFoundInXero: boolean }): Record<CardRefundVoidAnswer, { label: string; help: string }> {
   return {
     "fresh-note": { label: "Make a new credit note", help: `Queues one new note for ${parts.amount}, dated today.` },
     "recorded-in-xero": {
       label: CARD_REFUND_VOID_ALREADY_MADE_LABEL,
-      help: parts.retiredNotFoundInXero ? "A different note, checked in Xero the same way." : "The app checks its number, contact and amount in Xero.",
+      help: parts.retiredNotFoundInXero ? "A different note. The app checks its number, contact and amount in Xero." : "The app checks its number, contact and amount in Xero.",
     },
     "none-needed": { label: "None is needed", help: "Give a reason. The app stops asking." },
   };
 }
-
-export const CARD_REFUND_VOID_ALREADY_MADE_LABEL = "I've already made one";
 
 /** The dialog's one question. A retired note's asks what Xero has, never whether to raise another. */
 export function cardRefundVoidQuestion(parts: { amount: string; retiredNotFoundInXero: boolean }): string {

@@ -17,6 +17,7 @@ export const MCP_STATIC_SIBLING_SEGMENTS: ReadonlySet<string> = new Set([
   "bulk-membership-type",
   "bulk-subscription-category",
   "bulk-update",
+  "card-refund-voids",
   "card-refunds",
   "cleanup",
   "corrections",
