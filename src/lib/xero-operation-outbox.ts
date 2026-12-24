@@ -94,8 +94,8 @@ import {
   liveChargeWhere,
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
-import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
-import { markBookingInvoiceCreatesAskedByEdit } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { readXeroInvoiceEmailInstruction, xeroInvoiceEmailIsAskedByEdit, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
+import { markBookingInvoiceCreatesAskedByEdit, markCreateAnEditOvertook } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
   readQueuedOutboxRequestFor,
@@ -575,13 +575,9 @@ export async function enqueueXeroBookingInvoiceOperation(
       operationType: "CREATE",
       localModel: "Payment",
       localId: booking.payment.id,
-      status: {
-        in: ["PENDING", "RUNNING"],
-      },
+      status: { in: ["PENDING", "RUNNING"] },
     },
-    orderBy: {
-      createdAt: "desc",
-    },
+    orderBy: { createdAt: "desc" },
   });
 
   await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, existingQueuedOperation, options.invoiceEmailDelivery);
@@ -607,12 +603,15 @@ export async function enqueueXeroBookingInvoiceOperation(
     },
     invoiceEmailDelivery:
       options.invoiceEmailDelivery ??
-      (await inheritedBookingInvoiceEmailInstruction({
-        correlationKey,
-        paymentId: booking.payment.id,
-      })),
+      (await inheritedBookingInvoiceEmailInstruction({ correlationKey, paymentId: booking.payment.id })),
     createdByMemberId: options?.createdByMemberId ?? null,
   });
+  if (xeroInvoiceEmailIsAskedByEdit(options.invoiceEmailDelivery)) {
+    await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
+  } else {
+    // #5603: an edit can have queued a create, and that one failed, before this insert.
+    await markCreateAnEditOvertook(bookingId, booking.payment.id, queuedOperation);
+  }
 
   return {
     queueOperationId: queuedOperation.id,

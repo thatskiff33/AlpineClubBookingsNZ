@@ -59,6 +59,7 @@ Guarded row claims and leases:
 [a refund-note repair's pointer (#4279)](#a-refund-note-repair-adopts-its-pointer-only-in-its-won-completion-4279) ·
 [a note's allocation, inbound or the app's own, decides its bank-transfer payment's total (#4449, #5289)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [two callers on one Xero row (#4356)](#two-callers-on-one-xero-operation-row-guarded-outcomes-4356) ·
+[an edit's mark on earlier invoice creates (#5552, #5603)](#a-booking-edit-marks-the-primary-invoice-creates-before-it-5552-5603) ·
 [a Xero row back on PENDING (#5228)](#a-xero-outbox-row-back-on-pending-and-the-stuck-row-release-compare-and-sets-no-advisory-key-5228) ·
 [Xero token refresh (#3454)](#the-xero-token-refresh-uses-a-row-lease-3454-3806) ·
 [data-key re-encrypt (#4456)](#the-data-key-re-encrypt-joins-the-row-claims-and-takes-no-advisory-key-4456) ·
@@ -812,6 +813,70 @@ change) through the real retry, inbound void and stale reset: lost claims
 after VOIDED and DELETED, a lost claim on a live note and its replay, a won
 claim after a stored void, Xero answering voided, live adoption, and the
 per-refund and refund-request roles.
+
+### A booking edit marks the primary invoice creates before it (#5552, #5603)
+
+A booking edit that asked the member itself (`INV-PAY-163`) marks the earlier
+primary invoice creates that can still run `ASKED_BY_EDIT`, after its own
+transaction has committed (`markBookingInvoiceCreatesAskedByEdit`), so Xero is
+not asked to email them. Two cases mark nothing, so an earlier create stays as it
+was and may still have Xero email it: an enqueue that finds the booking's create
+resolved by hand in Xero returns before the marking, and an edit saved while the
+Xero module is off (or its setting cannot be read) queues and marks nothing.
+
+Each mark is a status-guarded `updateMany` of
+`XeroSyncOperation.invoiceEmailDelivery` alone. It takes no advisory key and is
+in no tier (`INV-LOCK-001`), so there is no order to compose (`INV-LOCK-002`)
+and no site to register (`INV-LOCK-003`). No status, claim or money moves.
+
+| Counterpart writer | Its write | Why the mark holds |
+| --- | --- | --- |
+| Outbox claim | PENDING -> RUNNING | The mark's compare-and-set on PENDING lands before the claim, or misses and the every-create statement (`markCreatesThatCanRun`) marks the row as it runs. That statement runs either way: a create read as waiting can have failed and been given back before its mark, and another caller's create been inserted, and failed, in between |
+| The run's failure, or its give-back | RUNNING -> FAILED or PENDING | One statement covers PENDING, RUNNING and FAILED. If the mark waits on that write, PostgreSQL re-checks its guard on the row as written. If the mark lands first, the outcome never writes the column |
+| Officer's Retry, stale reset | FAILED -> RUNNING, RUNNING -> FAILED | Neither writes the column, and the Retry reads it after its claim. The failed creates are marked first, by a statement guarded on FAILED, so a Retry runs unemailed or has claimed already. If it has, the every-create statement marks it as it runs: it matches every create of the invoice, not only the one the edit found. A Retry that claims later still makes the edit's own insert lose, or claims once the edit's own create has failed; the marking runs again after the insert, over every create of the invoice, whatever row the insert was handed |
+| An insert by any caller but an edit that asked the member itself (the missing-invoices tool, booking creation, an edit that did not ask) | a new row, on the instruction it was given or inherited before the insert | The edit's create can be queued and fail in between, so the new row holds an instruction from before the edit. After its insert the caller asks whether any other create of the invoice records an edit's ask, not only the newest, and marks its own row, by id, in a status-guarded statement (`markCreateAnEditOvertook`). Only one create may be active, so where the ask is on the edit's own create, that one had ended before this insert and the read sees it |
+| The same insert, where the edit reused a create or was handed another caller's | the same | The ask is then only a mark on that create, and may not have committed when the caller reads: the insert and the mark can both be waiting on that create's failure. So the every-create statement is run once more when it marked any. An insert committed before that rerun began is marked by it; one committed after comes after the first mark, so the caller's read sees that |
+| The run itself | reads the column when it starts, before it decides the email, and again just before it asks Xero to send it | A mark committed before the last read withholds the email |
+
+Limits. The first three favour the email:
+
+- A mark that commits after the run's last read is too late for that run,
+  because no lock is held across a Xero call. The window is longer than one
+  request: `callXeroApi` can wait for a rate limit to clear, and retries a
+  rate-limited or briefly failing call, without reading the column again. A
+  retry of the whole create is still marked.
+- If the run's last read fails, it goes on what it read at the start and has
+  Xero email the member: withholding there could leave a member nobody asked with
+  no email at all. If only the middle read fails, the last can still withhold. If
+  the first fails, the create fails before any invoice exists.
+- A marking that fails beside a live create, or after the insert, is logged, not
+  thrown, so the edit still queues its credit allocation; so is a failed read, or
+  mark, after another caller's insert. A create of the invoice may then stay
+  unmarked and Xero may email it, on that run or a retry. The log gives the row
+  the caller was handed, its status and instruction, and the key all the
+  invoice's creates share, and tells the officer to check Xero and give the
+  member the net amount. Where only an earlier statement fails, over the failed
+  creates or the waiting one, nothing is lost: the every-create statement covers
+  both and still runs.
+- A marking that fails with no live create is thrown, and the edit queues
+  neither a create nor an allocation, as before this change.
+- If the process dies between the edit's commit and the mark, there is no mark,
+  no create and no allocation, as before this change.
+
+Run against real PostgreSQL by `ib-unlinked-fee-ask.realdb.test.ts`: a create
+running at the edit that then fails and is retried; one that succeeds; one whose
+failure, or give-back to PENDING, is being written as the mark lands; an older
+failed create that a Retry claims as the edit looks, or behind the edit's own;
+one inserted on an instruction read before the edit; one inserted while the
+edit's mark waits on the reused create's failure; one queued after a newer create
+that hides the edit's; one whose caller asked for the email; and a mark that fails
+beside a running create. Not every counterpart is the production writer there. In
+the being-written case, both older-failed-create cases and the last four, the test
+writes by hand whichever of the worker's claim, the run's outcome and the Retry's
+claim the case needs. In the inserted-while-waiting case it also holds the edit's
+first mark uncommitted until the other caller has looked. In the
+hidden-instruction case it also puts back the instruction on the newer create, as
+a mark that failed would have left it.
 
 ### Two callers on one Xero operation row: guarded outcomes (#4356)
 
@@ -8203,18 +8268,34 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   nothing moves. No new key or site. Proven in both orders against the real merge by
   `member-money-refund-appeal-merge.realdb.test.ts`.
 - **The reservation step** runs in its own short transaction on the root client,
-  before each keyed slice is sent, taking only the Payment row. It releases the
+  before each keyed slice is sent, taking only the Payment row. It takes that row
+  before anything else, for a booking outside the journal too, and refuses a slice
+  a live dashboard answer records as paid (#5535, `INV-PAY-176`): the answer is
+  written under the same row, so it is seen or it waits. It releases the
   same sender's superseded reservations with their funding (review F3: never
   another sender's), posts a deferred R05 (a superseded intent's or an
   automatic late capture's return) and the lazy refund successor, takes back
   the slice receipt's own collection for a shortfall, funds and reserves, under
   the key's next generation where an earlier one was released without a refund
-  (review F4). A refusal commits nothing; the door that committed earlier
-  stands, and the recovery runner stops the row dead without a retry.
-- **R12, an answer and R13** run inside `recordStripeRefundsAgainstTransaction`,
-  after its aggregate, under the Payment row it took first, before a failed-later
-  debt is kept. Every card refund row of the payment is read there, so a run
-  that missed one is caught up by the next.
+  (review F4). A refusal commits nothing, and the door that committed earlier
+  stands: the recovery runner, refused for a broken cap, stops the row dead
+  without a retry, while an inline send refused because a dashboard refund paid
+  the slice leaves the row `PENDING`, and the runner, with nothing else owed,
+  closes it `SUCCEEDED` without sending.
+- **R12, an answer and R13** run in the one cash writer (`postCardRefundCash`),
+  always under the Payment row, from four callers.
+  `recordStripeRefundsAgainstTransaction` runs it after its aggregate, under the
+  Payment row it took first, before a failed-later debt is kept. A dashboard
+  refund's answer and Undo run it after their plan claim (#5535,
+  `followDashboardAnswersInJournal`). The owner's `--reconcile` runs it for one
+  payment per transaction. `answerSupersededFirstRequest` (#4516) runs it in a
+  transaction of its own, taking the same Payment row, when a superseded
+  intent's refund row finds nothing outstanding and its first request's refund
+  was never answered.
+  Every card refund row of the payment is read there, so a run that missed one is
+  caught up by the next. The recorder's own transaction runs on
+  `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`, because its wait for the row counts
+  against its budget; joined to a caller's, it keeps the caller's.
 - **"Paid another way"** posts R14, its CLOSED_WITHOUT_REFUND releases and a
   kept rest's close-out under global → Payment (→ the late capture's approval
   task row), after its record and line.
@@ -8236,7 +8317,9 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   reads the family's refund-payable only under all three. A family closed
   already nets 0 on every successor and posts nothing; the store replays the key.
 - **The owner's command** (`member-money:refund-reservations`): `--reconcile`
-  runs the cash writer for one payment per transaction under its Payment row;
+  runs the cash writer for one payment per transaction under its Payment row
+  (`reconcileRefundReservations`): a payment that fails rolls back alone, is
+  reported, and the run carries on;
   an OPERATOR release takes only the Payment row and audits in the same
   transaction. `--repair-refund-families` (#5438) runs
   `repairBookingRefundFamilies` through `repairRefundFamilies`
@@ -9185,6 +9268,25 @@ An officer's answer and its undo (`answerDashboardRefund`,
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
 debts.
+
+All three, an answer of "pays none" included, then have the member-money
+journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
+transaction, through the one card-refund cash writer. It locks the same Payment
+row again and nothing else: no new advisory key, tier or order. The journal
+context is resolved before the transaction opens (`INV-LOCK-004`). Each answer,
+with its slice's reservation, and each reversal of one sits in a savepoint: what
+the journal's rules refuse takes back only what that step posted, and any other
+fault rolls back the caller's transaction. Every
+other caller of the cash writer holds the same Payment row, so an answer, its
+Undo and a refund recorded together post in turn, and each reads the live answer
+under that row. The sender's reservation takes it too, so a slice is either
+reserved before the answer or refused after it. Two settles, an Undo against a
+recorder, an officer's answer against a recorder, and a sender's reservation
+against the automatic answer are forced in both orders in
+`card-refund-dashboard-answer-journal.realdb.test.ts`. A slice reserved before
+the answer may still be sent, because no lock here reaches Stripe: the refund
+census lists that second refund when the booking is in the journal, and nothing
+lists it when the booking is not.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the

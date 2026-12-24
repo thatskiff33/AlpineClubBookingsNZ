@@ -15,7 +15,9 @@ import {
   SUBSCRIPTION_DATASET_QUERY_KEYS,
   withoutDatasetQueryKeys,
 } from "@/lib/admin-dataset-reset-state";
+import { XeroModuleOffError } from "@/hooks/xero-read-refusal";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
 import { financeLoadSentence, financeWriteSentence, SUBSCRIPTIONS_VIEW_FORBIDDEN } from "@/app/(admin)/admin/finance/_lib/finance-refusals";
 import { getAgeTierLabel, useAgeTierOptions } from "@/lib/use-age-tier-options";
@@ -91,6 +93,7 @@ import {
   type ManualPaymentSubmission,
   type ManualPaymentTarget,
 } from "./_components/manual-payment-dialog";
+import { XeroContactGroupFilter, type XeroContactGroup } from "./_components/xero-contact-group-filter";
 
 // THE ACKNOWLEDGED DEFERRALS THIS FILE CARRIED ARE CLOSED — the first two by
 // CT-4 group F1 (#2870), the third after it. There were three, not one.
@@ -146,7 +149,6 @@ interface Subscription {
 
 interface Summary { total: number; paid: number; unpaid: number; overdue: number; notInvoiced: number; notRequired: number; }
 const EMPTY_SUMMARY: Summary = { total: 0, paid: 0, unpaid: 0, overdue: 0, notInvoiced: 0, notRequired: 0 };
-interface XeroContactGroup { id: string; name: string; contactCount: number; }
 type MembershipSyncMode = "incremental" | "backfill";
 type SubscriptionSortBy =
   | "member"
@@ -284,6 +286,7 @@ export default function SubscriptionsPage() {
   const syncActionInFlight = useRef(false);
   const [syncMessage, setSyncMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [xeroContactGroupsList, setXeroContactGroupsList] = useState<XeroContactGroup[]>([]);
+  const [xeroContactGroupsError, setXeroContactGroupsError] = useState("");
   const [xeroContactGroupsLoaded, setXeroContactGroupsLoaded] = useState(true);
 
   async function handleSync(mode: MembershipSyncMode) {
@@ -406,7 +409,10 @@ export default function SubscriptionsPage() {
   useEffect(() => {
     loadAdminXeroContactGroups()
       .then((result) => setXeroContactGroupsList(result.groups))
-      .catch(() => setXeroContactGroupsList([]));
+      .catch((error: unknown) =>
+        // A club with Xero switched off has no filter to miss.
+        setXeroContactGroupsError(error instanceof XeroModuleOffError ? "" : refusalMessageOr(error, "Failed to load Xero contact groups")),
+      );
   }, []);
 
   const buildSubscriptionsSearchParams = useCallback(() => {
@@ -631,22 +637,12 @@ export default function SubscriptionsPage() {
                 </SelectContent>
               </Select>
             </div>
-            {xeroContactGroupsList.length > 0 && (
-              <div>
-                <Label htmlFor="subscriptions-filter-xero-group" className="text-xs">Xero Contact Group</Label>
-                <Select value={xeroContactGroup} onValueChange={(v) => { setXeroContactGroup(v); setPage(1); }}>
-                  <SelectTrigger id="subscriptions-filter-xero-group" className="w-56"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Xero Contact Groups</SelectItem>
-                    {xeroContactGroupsList.map((group) => (
-                      <SelectItem key={group.id} value={group.id}>
-                        {group.name} ({group.contactCount})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <XeroContactGroupFilter
+              groups={xeroContactGroupsList}
+              loadError={xeroContactGroupsError}
+              value={xeroContactGroup}
+              onChange={(value) => { setXeroContactGroup(value); setPage(1); }}
+            />
           </>
         }
       />

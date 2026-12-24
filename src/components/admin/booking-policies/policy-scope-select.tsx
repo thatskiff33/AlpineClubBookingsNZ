@@ -77,11 +77,14 @@ export function PolicyScopeSelect({
   options,
   value,
   onChange,
+  disabled = false,
   id = "policy-scope-select",
 }: {
   options: PolicyScopeOptions
   value: string | null
   onChange: (lodgeId: string | null) => void
+  /** While a write is running, so its outcome is not shown over another scope's list. */
+  disabled?: boolean
   id?: string
 }) {
   const { lodges, state, reload } = options
@@ -137,6 +140,7 @@ export function PolicyScopeSelect({
       <Label htmlFor={id}>Rules for</Label>
       <Select
         value={value ?? CLUB_WIDE}
+        disabled={disabled}
         onValueChange={(next) => onChange(next === CLUB_WIDE ? null : next)}
       >
         <SelectTrigger id={id} className="w-full">

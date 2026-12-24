@@ -39,7 +39,11 @@ export function MemberPicker({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
 
-  const { results: allMatches, searching: loading } = useDebouncedMemberSearch<
+  const {
+    results: allMatches,
+    searching: loading,
+    error: searchError,
+  } = useDebouncedMemberSearch<
     PickedMember & { role?: string; accessRoles?: string[] }
   >({
     query,
@@ -127,6 +131,11 @@ export function MemberPicker({
       {loading && (
         <p className="text-xs text-muted-foreground mt-1">Searching...</p>
       )}
+      {searchError && (
+        <p role="alert" className="text-sm text-danger-11 mt-1">
+          {searchError}
+        </p>
+      )}
       {showDropdown && results.length > 0 && (
         <div className="absolute z-50 mt-1 w-full bg-card border rounded-lg shadow-lg max-h-64 overflow-y-auto">
           {results.map((m) => (
@@ -150,7 +159,7 @@ export function MemberPicker({
           ))}
         </div>
       )}
-      {showDropdown && results.length === 0 && query.trim().length >= 2 && !loading && (
+      {showDropdown && results.length === 0 && query.trim().length >= 2 && !loading && !searchError && (
         <div className="absolute z-50 mt-1 w-full bg-card border rounded-lg shadow-lg p-3">
           <p className="text-sm text-muted-foreground">
             {onlyKioskMatches

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { readMemberSearch } from "@/hooks/member-search-refusal";
 
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 300;
@@ -17,7 +19,8 @@ const NO_RESULTS: never[] = [];
  * reach 2 characters (and `enabled` must hold) before anything is fetched; a
  * pending fetch is discarded when the query changes or the consumer unmounts,
  * so stale responses can never overwrite newer ones. A failed search clears
- * the results and surfaces its message via `error` ("" while healthy).
+ * the results and surfaces its message via `error` ("" while healthy), worded
+ * by `memberSearchRefusal`.
  *
  * `total` is the endpoint's own count of everything the query matched, not the
  * number of rows returned: a caller passing `pageSize` can compare the two to
@@ -55,12 +58,13 @@ const NO_RESULTS: never[] = [];
 export function useDebouncedMemberSearch<TMember>(options: {
   query: string;
   /**
-   * The endpoint to search. Defaults to `/api/admin/members`; the only other
-   * caller today is the family-group member lookup (#2568), which answers with a
-   * calculated age instead of a date of birth. Any alternative must keep the
-   * same response shape — a `members` array and an optional numeric `total`.
+   * The endpoint to search. Defaults to `/api/admin/members`; the other is the
+   * family-group member lookup (#2568), which answers with a calculated age
+   * instead of a date of birth. Both answer with a `members` array and an
+   * optional numeric `total`, and both need Membership view, which is what a
+   * refusal says (#5347): a third would need its own wording there.
    */
-  endpoint?: string;
+  endpoint?: "/api/admin/members" | "/api/admin/family-groups/member-search";
   /** Extra query parameters sent alongside `q`. */
   params?: Readonly<Record<string, string>>;
   /** Gate beyond the length check (e.g. only while an assign panel is open). */
@@ -125,10 +129,7 @@ export function useDebouncedMemberSearch<TMember>(options: {
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`${endpoint}?${paramsKey}`);
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || errorFallback);
-        }
+        const data = await readMemberSearch(res, errorFallback);
         if (!cancelled) {
           const members = (data.members ?? []) as TMember[];
           setResults(members);
@@ -145,7 +146,9 @@ export function useDebouncedMemberSearch<TMember>(options: {
         if (!cancelled) {
           setResults([]);
           setTotal(0);
-          setError(err instanceof Error ? err.message : errorFallback);
+          // A dropped connection rejects with the browser's own words
+          // ("Failed to fetch"); only a refusal's sentence is for the screen.
+          setError(refusalMessageOr(err, errorFallback));
         }
       } finally {
         if (!cancelled) {
