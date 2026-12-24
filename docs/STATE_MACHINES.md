@@ -6382,8 +6382,11 @@ same lock and the same guard, so it loses to, or shuts out, any of the three
 in the same way.
 
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
-#4516). A refused reservation sends nothing and stops the row as above; a
-reservation the re-plan's next key supersedes is released with its funding.
+#4516). A refused reservation sends nothing. The runner, refused for a broken
+cap, stops the row as above; an inline send refused because a dashboard refund
+paid the slice leaves it `PENDING`, and the runner, with nothing else owed,
+closes it `SUCCEEDED` without sending (#5535). A reservation the re-plan's next
+key supersedes is released with its funding.
 
 Before an ordinary charge-backed recovery sends any unmarked slice, its
 preflight reads Stripe once per involved intent, outside every transaction
