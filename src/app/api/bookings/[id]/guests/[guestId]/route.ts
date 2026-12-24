@@ -27,6 +27,7 @@ import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/l
 import logger from "@/lib/logger";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { guestRemovalPaymentRequestEdit, sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import {
   BookingGuestRemovalError,
   removeBookingGuestInTransaction,
@@ -333,18 +334,15 @@ export async function DELETE(
     // #3369: the owner as the transaction already resolved them — a school's
     // booking has no member row to re-read, and these are the person-shaped
     // projection the invented school member used to supply.
-    const member = {
-      email: result.memberEmail,
-      firstName: result.memberFirstName,
-    };
+    const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);
     if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
-      const additionalTerms = additionalAskEmailTerms({ ...result, paymentSource: result.booking.payment?.source ?? null }, additionalMint);
+      const additionalTerms = additionalAskEmailTerms(paymentRequestEdit, additionalMint);
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
-        email: member.email,
-        firstName: member.firstName,
+        email: result.memberEmail,
+        firstName: result.memberFirstName,
         modificationType: "GUEST_REMOVE",
         addedGuests: [], // #4030: adds nobody
         oldCheckIn: result.booking.checkIn,
@@ -371,11 +369,13 @@ export async function DELETE(
         // promo the remaining guests relied on (#1042). #4052: a card ask is
         // named as one even while its failed mint waits for its retry - never
         // as Internet Banking because no intent came back.
-        ...additionalTerms, paymentReference: result.booking.payment?.reference ?? null, // #5288: the only ask may be this email
+        ...additionalTerms, paymentReference: paymentRequestEdit.paymentReference, // #5288: the only ask may be this email
         billedToOrganiserCents: result.billedToOrganiserCents, // #4299
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
+    } else {
+      void sendSilentEditPaymentRequest({ edit: paymentRequestEdit, additionalMint, actorMemberId: session.user.id, ipAddress }, format); // `INV-LOCKOUT-073`: what is owing is still asked for
     }
 
     // #1372: removing the last adult from a paid booking blocks its lodge

@@ -6043,7 +6043,10 @@ and reference, durably and keyed on the Xero invoice id, before the row
 completes. It is not sent for an organiser's place (that is
 `group-organiser-extra-invoice` above), an invoice that records a card payment,
 or a change asked of a card (`changeCardAsksWhere`; a released-credit card
-request is not a change's ask). Xero does not email this invoice. While the
+request is not a change's ask). An increase billed on a primary invoice that did
+not exist yet is asked for by the edit instead: in "Booking Modified", or in
+`booking-change-payment-request`, sent as promptly, when the member is not sent
+that email (`INV-PAY-163`, `INV-LOCKOUT-073`). Xero does not email this invoice. While the
 Xero module is off, the edit's email and the booking card make no "will follow"
 promise (`isXeroInvoicingEnabled`). The edit still queues the invoice, and its
 immediate outbox kick checks only that Xero is connected, so a club that is

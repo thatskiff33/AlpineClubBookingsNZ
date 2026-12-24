@@ -6,7 +6,8 @@
  * right whenever it goes; for a few it stops being true once the thing it is
  * about has moved on (a waitlist offer that was confirmed, declined, cancelled
  * or lapsed states a deadline that no longer exists; an officers' complaint
- * alert reports a block that has since been lifted, #5568). Those templates register
+ * alert reports a block that has since been lifted, #5568; a payment request
+ * states an amount the booking may no longer owe). Those templates register
  * a check here, keyed by template name, and the job retires an unwanted row
  * instead of sending it. Every other template has no entry and is untouched.
  *
@@ -14,6 +15,7 @@
  * and never on the domain code that answers.
  */
 
+import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "@/lib/email/complaint-alert-template";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
@@ -35,6 +37,7 @@ export type EmailStillWantedCheck = (row: RetryCandidate) => Promise<true | stri
 const STILL_WANTED_CHECKS: ReadonlyMap<string, () => Promise<EmailStillWantedCheck>> = new Map<string, () => Promise<EmailStillWantedCheck>>([
   [WAITLIST_OFFER_TEMPLATE_NAME, async () => (await import("@/lib/waitlist-offer-email-state")).waitlistOfferEmailStillWanted],
   [EMAIL_COMPLAINT_TEMPLATE_NAME, async () => (await import("@/lib/email/complaint-alert-wanted")).complaintAlertStillWanted],
+  [BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, async () => (await import("@/lib/silent-edit-payment-request")).silentEditPaymentRequestStillWanted],
 ]);
 
 /** The templates that register a check. */
