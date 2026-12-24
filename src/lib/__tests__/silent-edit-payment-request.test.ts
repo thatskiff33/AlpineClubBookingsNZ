@@ -185,7 +185,7 @@ describe("silentEditPaymentRequestStillWanted", () => {
   });
 
   // Billed once the invoice was issued: the new invoice's notice asks for that change alone, and this
-  // body would still say it replaces every earlier amount. The officer is told nobody has asked for it.
+  // body would still say it replaces every earlier amount. The officer is told what to check.
   it("MUTATION: retires a request a later change with its own invoice made untrue, and says what to check", async () => {
     changes([-1, 5_000], [1, 3_000, {}]);
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(
