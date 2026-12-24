@@ -42,6 +42,7 @@ import {
   type DiagnosticsConsentLedger,
 } from "./consent";
 import type { DiagnosticsToolEntry, DiagnosticsToolInputSchema } from "./define";
+import { isExemptPersonalRead } from "./personal-detail";
 import { DIAGNOSTICS_TOOLS } from "./registry";
 
 export interface DiagnosticsToolProviderDefinition {
@@ -90,8 +91,12 @@ function isOfferableUnderConsent(
   if (declaresConsentRecord(tool)) {
     return consent.size > 0 || consent.peopleSearchGranted;
   }
+  // An event-actor lookup is about no record, so there is no ledger to wait for. It is
+  // offered with the personal-details tick OFF too, for the reason above: the refusal
+  // is what lets the answer say that a name was left out (ALP-946).
+  if (isExemptPersonalRead(tool)) return true;
   // Unreachable from the shipped registry — `define.ts` refuses a personal-data
-  // entry that is neither per-record nor a search — and never offered if it ever
+  // entry that is none of the three above — and never offered if it ever
   // is. Not a second reading of the personal-details tick: only
   // `requiresPersonalDetailsTick` decides what that tick is for (`INV-SSOT`).
   if (tool.surfacesPersonalData) return false;

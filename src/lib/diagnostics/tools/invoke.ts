@@ -17,7 +17,10 @@
  *   4b. CONSENT     an entry about one record runs only for a record that is part
  *                   of THIS investigation, and one that can return names, email
  *                   addresses or typed text also needs the personal-details tick
- *                   (ADR-004 §1; owner decision, 18 Dec 2026, ALP-945).
+ *                   (ADR-004 §1; owner decision, 18 Dec 2026, ALP-945). Naming the
+ *                   member recorded against one audit event is about no selectable
+ *                   record, so it needs the tick and one of the question's few
+ *                   lookups instead (owner decision, 18 Dec 2026, ALP-946).
  *   5. METERING     AID-2's circuit breaker must be closed (ADR-005 §5).
  *   6. CREDENTIAL   for a `select_only_sql` entry, the dedicated SELECT-only role
  *                   must be usable AND server-verified least-privilege (ADR-007).
@@ -79,7 +82,10 @@ import {
   type DiagnosticsToolEntry,
   type DiagnosticsToolRawRow,
 } from "./define";
-import { requiresPersonalDetailsTick } from "./personal-detail";
+import {
+  isExemptPersonalRead,
+  requiresPersonalDetailsTick,
+} from "./personal-detail";
 import { findDiagnosticsTool } from "./registry";
 import type { DiagnosticsToolSession } from "./session";
 import {
@@ -797,7 +803,40 @@ export async function invokeDiagnosticsTool(
     //     `null` record (an entry that lost its declaration, arguments that carry no
     //     id, or a subject whose kind the ledger cannot hold at all) is a REFUSAL,
     //     not a pass.
-    if (
+    //
+    //     ONE CLOSED EXCEPTION TO "NAME A RECORD", decided by `isExemptPersonalRead`
+    //     alone: naming the member recorded against one audit event (owner decision,
+    //     18 Dec 2026, ALP-946). The ledger has nothing to say about it — an audit
+    //     event is not a record an operator can select — so two other bounds stand in,
+    //     in this order. THE TICK first, so a refused lookup costs nothing. THEN THE
+    //     COUNT, claimed before the read and spent whatever the read does: a claim
+    //     handed back on failure would let a caller retry its way to a fourth name.
+    //     No record is resolved, so `consentRecordKind` and `consentRecordOrigin` stay
+    //     null and nothing joins the ledger afterwards.
+    if (isExemptPersonalRead(tool)) {
+      if (requiresPersonalDetailsTick(tool) && !recordConsentGranted) {
+        consentDecision = "refused";
+        return await fail("sensitive_consent_required", {
+          toolId: tool.id,
+          areasChecked: tool.requiredAreas,
+          authOutcome: "allowed",
+          argsHash,
+          roundIndex,
+        });
+      }
+      const lookup = input.session.claimEventActorLookup();
+      if (!lookup.ok) {
+        consentDecision = "refused";
+        return await fail(lookup.reason, {
+          toolId: tool.id,
+          areasChecked: tool.requiredAreas,
+          authOutcome: "allowed",
+          argsHash,
+          roundIndex,
+        });
+      }
+      consentDecision = "granted";
+    } else if (
       tool.operatorOnly !== true &&
       (tool.surfacesPersonalData || declaresConsentRecord(tool))
     ) {

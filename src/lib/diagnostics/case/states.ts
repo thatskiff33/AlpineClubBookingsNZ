@@ -263,8 +263,9 @@ export const DIAGNOSTICS_EVIDENCE_STATE_DESCRIPTIONS: Record<
  *    `not_configured` and `not_ready` while the role's state was a whole-product
  *    readiness gate; now it limits one kind of tool, per call, and the three causes
  *    share one remedy — the next deploy creates or repairs the role.
- *  - `call_budget_exhausted` and `result_too_large` both become `limit_exceeded`:
- *    the operator's move for either is to ask a narrower question.
+ *  - `call_budget_exhausted`, `event_actor_limit_reached` and `result_too_large` all
+ *    become `limit_exceeded`: the operator's move for each is to ask for less in one
+ *    question.
  *  - `metering_unavailable`, `actor_read_failed` and `audit_unavailable` become
  *    `temporarily_unavailable` — all three are faults in a dependency that a later
  *    attempt may well not hit — while `redaction_failed` and `internal_error` become
@@ -298,6 +299,7 @@ const EVIDENCE_STATE_FOR_FAILURE: Record<
   unknown_tool: "unsupported",
   invalid_args: "unsupported",
   call_budget_exhausted: "limit_exceeded",
+  event_actor_limit_reached: "limit_exceeded",
   metering_unavailable: "temporarily_unavailable",
   actor_unresolved: "permission_denied",
   actor_blocked: "actor_blocked",

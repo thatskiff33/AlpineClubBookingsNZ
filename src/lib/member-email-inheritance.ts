@@ -1,4 +1,5 @@
 import { createStructuredAuditLog } from "@/lib/audit";
+import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
@@ -358,11 +359,12 @@ export type EmailInheritanceReconcileOrigin = {
 /**
  * The synthetic actor id for cron/system-origin convergence. It is not a Member
  * row; the audit display renders every `system:`-prefixed actor as "System"
- * (`SYSTEM_ACTOR_ID_PREFIX`, `src/lib/audit-query.ts`), and `AuditLog.actorMemberId`
+ * (`SYSTEM_AUDIT_ACTOR_PREFIX`, `src/lib/audit-system-actor.ts`), and `AuditLog.actorMemberId`
  * carries no foreign key, so it stores as written — the same convention the
  * config-bootstrap importer uses (`system:config-bootstrap`).
  */
-export const SYSTEM_EMAIL_INHERITANCE_AUDIT_ACTOR = "system:email-inheritance";
+export const SYSTEM_EMAIL_INHERITANCE_AUDIT_ACTOR =
+  `${SYSTEM_AUDIT_ACTOR_PREFIX}email-inheritance`;
 
 /**
  * ONE stable action family for both a REPOINT and a CLEAR (#2822, owner

@@ -42,6 +42,7 @@ import {
 
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX,
   DIAGNOSTICS_INCLUDE_RECORD_SENTENCE,
 } from "../consent-copy";
 
@@ -279,6 +280,13 @@ export type DiagnosticsToolFailureReason =
   | "invalid_args"
   /** The session's per-round or per-session tool-call budget is spent. */
   | "call_budget_exhausted"
+  /**
+   * This question has already named the member recorded against
+   * `DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` audit events (ALP-946). Its own reason rather
+   * than `call_budget_exhausted`, because the call allowance is not spent: every other
+   * tool still answers.
+   */
+  | "event_actor_limit_reached"
   /** Diagnostics usage can no longer be metered (AID-2 circuit breaker). */
   | "metering_unavailable"
   /** The acting member row does not exist (a stale or forged acting member id). */
@@ -525,7 +533,10 @@ export interface DiagnosticsToolAudit {
    *    `identifiers_only` ENTRY NEEDS NO TICK (owner decision, 18 Dec 2026, ALP-945):
    *    choosing the record is the operator's inclusion of it, so such a row honestly
    *    reads `granted` beside `recordConsentTick: "withheld"` — the same shape a
-   *    search the operator ran themselves already has. For a SEARCH it means the
+   *    search the operator ran themselves already has. For an EVENT-ACTOR LOOKUP
+   *    (ALP-946), which is about no selectable record, it means the operator ticked
+   *    personal details and the question had a lookup left; `consentRecordKind` and
+   *    `consentRecordOrigin` are null beside it. For a SEARCH it means the
    *    operator ticked people-search, or ran the search themselves via an
    *    `invocationChannel: "operator_action"` call (a test-only channel today — AID-8
    *    F5 — with no production caller), which is their own inclusion act and is why
@@ -534,7 +545,8 @@ export interface DiagnosticsToolAudit {
    *    for that reason: `sensitive_consent_required` for a per-record entry whose
    *    record IS covered but whose names need the unticked box, `record_not_included`
    *    for a personal-data entry asked about a record the investigation does not
-   *    cover, `operator_action_required` for a search the operator did not allow the
+   *    cover, `event_actor_limit_reached` for a lookup past the number the tick's own
+   *    sentence allows, `operator_action_required` for a search the operator did not allow the
    *    model to run. All are ADR-004 §1 refusals of personal data; `failureReason`
    *    separates them, and an auditor counting §1 refusals wants all of them.
    *
@@ -556,7 +568,8 @@ export interface DiagnosticsToolAudit {
    * all, and a row that recorded one would be recording the wrong one.
    *
    * It is therefore `null` in three cases, and they are all the same fact — nobody
-   * established a kind: the entry names no record; the invocation was refused before
+   * established a kind: the entry names no record (an event-actor lookup never does,
+   * granted or refused); the invocation was refused before
    * the consent gate ran, so its arguments were never resolved (`sensitiveInclusion`
    * reads `not_reached` beside it); or the arguments named a subject no consent kind
    * covers. Reading the entry's static declaration onto a row whose arguments never
@@ -716,6 +729,7 @@ export const DIAGNOSTICS_TOOL_FAILURE_MESSAGES: Record<
     "The arguments for that diagnostics tool were not valid, so it was not run.",
   call_budget_exhausted:
     "This diagnostics session has used its allowance of tool calls. Ask a narrower question to start a fresh session.",
+  event_actor_limit_reached: `This question has already looked up the member recorded against ${DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX} audit events, which is the most one question may name, so this lookup was not run. Ask again about the other events in a new question.`,
   metering_unavailable:
     "Diagnostics usage cannot be recorded at the moment, so no tool was run.",
   actor_unresolved:

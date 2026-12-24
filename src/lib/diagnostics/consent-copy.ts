@@ -51,6 +51,17 @@
 export const DIAGNOSTICS_CONSENT_SEARCH_JOIN_MAX = 3;
 
 /**
+ * How many audit events may have their recorded member NAMED in one question (owner
+ * decision, 18 Dec 2026, ALP-946).
+ *
+ * The person recorded against an audit event may be nobody the operator selected, so
+ * neither the selected records nor the search cap above bounds these reads. This does,
+ * and it lives here for the same reason: the tick's own sentence tells the operator the
+ * number.
+ */
+export const DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX = 3;
+
+/**
  * The stethoscope button's name, up to the record it is about.
  *
  * `DiagnosticsRecordButton` renders it as its accessible name and tooltip, and the
@@ -156,9 +167,14 @@ export const DIAGNOSTICS_CONSENT_COPY = {
      * it was ticked for, so it covers a record chosen three questions later and a
      * record the assistant found by search. An operator who ticked it for one booking
      * has to be told that, in the sentence they read before ticking.
+     *
+     * AND IT SAYS IT NAMES PEOPLE OUTSIDE THE SELECTED RECORDS (ALP-946). The label is
+     * about "the records I selected", and an event-actor lookup is the one read behind
+     * this tick that is not: the member it names can be anybody an audit event was
+     * recorded against. The count is the bound, so the sentence gives it.
      */
     description:
-      "Only needed for names, email addresses and typed text — choosing a record is enough for the assistant to read its state. Off by default, and once ticked it stays on for this conversation until you clear it. While it is on, the assistant may read the personal details of every record in a question: the ones you chose, the records directly linked to them, such as the member who owns a booking you picked, and any record found by an exact search. That can name other people: a member's family details include their partner's, parents' and dependents' names, and a booking's party lists its guests. It also covers records you choose later in this conversation. Without this tick those reads are refused, and the answer says so rather than guessing.",
+      `Only needed for names, email addresses and typed text — choosing a record is enough for the assistant to read its state. Off by default, and once ticked it stays on for this conversation until you clear it. While it is on, the assistant may read the personal details of every record in a question: the ones you chose, the records directly linked to them, such as the member who owns a booking you picked, and any record found by an exact search. That can name other people: a member's family details include their partner's, parents' and dependents' names, and a booking's party lists its guests. It also covers records you choose later in this conversation. And it allows the assistant to name the member recorded against up to ${DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX} audit events per question: someone who is not one of the records you selected, and who may be the person the event was about rather than the person who acted. Without this tick those reads are refused, and the answer says so rather than guessing.`,
     badge: "Personal details: on for this conversation",
     clearLabel: "Clear personal details for this conversation",
   },

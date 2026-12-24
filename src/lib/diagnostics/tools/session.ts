@@ -12,6 +12,10 @@
  *    rounds alone do not bound the reads. `maxToolCallsPerRound` and
  *    `maxToolCallsPerSession` do.
  *
+ * A third bound is on PEOPLE: `claimEventActorLookup` counts the audit events whose
+ * recorded member may be named, because those reads are about no selected record and
+ * nothing else would bound them (owner decision, 18 Dec 2026, ALP-946).
+ *
  * The session is an explicit object rather than ambient state because the bound
  * must belong to ONE operator's ONE question. A module-level counter would either
  * leak between concurrent admins or reset per process, and both are the kind of
@@ -22,6 +26,7 @@
  */
 
 import { DIAGNOSTICS_MAX_TOOL_ROUNDS } from "@/lib/ai-diagnostics-usage";
+import { DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX } from "@/lib/diagnostics/consent-copy";
 
 import { DIAGNOSTICS_TOOL_BOUNDS } from "./types";
 
@@ -58,6 +63,16 @@ export interface DiagnosticsToolSession {
   claimToolCall():
     | { ok: true; roundIndex: number }
     | { ok: false; reason: "call_budget_exhausted" };
+  /**
+   * Claim one of this question's `DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX` event-actor
+   * lookups. ONE COUNT FOR ALL FIVE DOMAINS, because the promise the operator reads
+   * beside the tick is about the question, not about a tool. A claim is spent when it
+   * is granted, whether or not the read then succeeds. It is separate from the tool
+   * call the same invocation already claimed.
+   */
+  claimEventActorLookup():
+    | { ok: true }
+    | { ok: false; reason: "event_actor_limit_reached" };
   stats(): DiagnosticsToolSessionStats;
 }
 
@@ -94,6 +109,7 @@ export function createDiagnosticsToolSession(
   let roundsStarted = 0;
   let callsThisRound = 0;
   let callsThisSession = 0;
+  let eventActorLookups = 0;
 
   return {
     limits,
@@ -117,6 +133,13 @@ export function createDiagnosticsToolSession(
       callsThisRound += 1;
       callsThisSession += 1;
       return { ok: true, roundIndex };
+    },
+    claimEventActorLookup() {
+      if (eventActorLookups >= DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX) {
+        return { ok: false, reason: "event_actor_limit_reached" };
+      }
+      eventActorLookups += 1;
+      return { ok: true };
     },
     stats() {
       return { roundIndex, roundsStarted, callsThisRound, callsThisSession };
