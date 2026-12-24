@@ -139,10 +139,10 @@ export function unrowedReservedCentsByTransaction(
  *   what the stored-plan rows owe and the refunds in flight - if those send first, their charges hold
  *   that much less, so the derived plan lands past them. Each row placed holds
  *   back its cents from the next, as its made refund will;
- * - (#5535) what a match undone after its row closed owes beyond what its own
- *   charge still holds (the dashboard refund took that cash), placed on the
- *   other charges before any plan-less row, by the same planner: the debt is
- *   paid out of what the payment holds, so no plan may take it as free.
+ * - (#5535) what a debt an officer said a dashboard refund did not pay owes
+ *   beyond what its own charge still holds (that refund took the cash), placed
+ *   on the other charges before any plan-less row, by the same planner: the
+ *   debt is paid out of what the payment holds, so no plan may take it as free.
  * A slice naming no charge of the payment holds nothing.
  *
  * `planningOperationId` (ALP-1033) is the plan-less row the runner is deriving

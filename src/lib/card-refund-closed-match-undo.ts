@@ -54,14 +54,16 @@ function withPlan(payment: DeadCardRefundPayment, operationId: string, plan: rea
 /**
  * The refund that also paid the slice, or null: one Stripe made before the row closed, such as the app's own request
  * whose reply was lost. It is found as the owed figure finds it: with the match's mark off, the attribution gives the
- * slice that refund (`operationWindowTakes` leaves out one made after the close). One the app has a question on is not
- * it: an officer has yet to say what that one paid, and the row raised here is where they say it.
+ * slice that refund (`operationWindowTakes` leaves out one made after the close). One already placed on another debt
+ * while the match stands paid that debt, so it is not it. Nor is one the app has a question on: an officer has yet to
+ * say what that one paid, and the row raised here is where they say it.
  */
 function alsoPaidBy(payment: DeadCardRefundPayment, stripeRefundId: string, operationId: string, sliceIndex: number, unmarked: readonly RefundAllocationSlice[]): string | null {
-  const asked = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
+  const spokenFor = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
+  attributeRecordedRefunds(payment, (refund) => spokenFor.add(refund.stripeRefundId));
   let paidBy: string | null = null;
   attributeRecordedRefunds(onceUndone(payment, stripeRefundId, withPlan(payment, operationId, unmarked)), (refund, operation, index) => {
-    if (operation.id === operationId && index === sliceIndex && !asked.has(refund.stripeRefundId)) paidBy = refund.stripeRefundId;
+    if (operation.id === operationId && index === sliceIndex && !spokenFor.has(refund.stripeRefundId)) paidBy = refund.stripeRefundId;
   });
   return paidBy;
 }

@@ -908,9 +908,10 @@ Background Jobs for operations still retrying (#4959). Payment and money check
 view.
 Card refunds Stripe gave up on are settled on their row, never by a new Stripe
 dashboard refund (#4368): **Paid another way**, a confirmed **Try the card
-again**, or **Nothing left owed** once covered. Any may offer **Record the
-Stripe refund**. **Refunds matched automatically** (#5535): a confirmed **Undo
-match** owes the money again. All are view-only without Finance edit.
+again**, or **Nothing left owed** once a later Stripe refund, which its dialog
+names, covers it. A row may also offer **Record the Stripe refund**. **Refunds
+matched automatically** (#5535): a confirmed **Undo match** owes the money
+again. All are view-only without Finance edit.
 Voided card refund notes: read-only (#6010).
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)

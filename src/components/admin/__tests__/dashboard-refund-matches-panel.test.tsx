@@ -111,7 +111,7 @@ describe("the refunds matched automatically", () => {
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog")).toHaveTextContent("They are then owed $80.00 again.");
-    expect(screen.getByRole("dialog")).toHaveTextContent("The debt will be listed under Card refunds Stripe gave up on. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund. Otherwise pay the member back yourself, then close it there with Paid another way.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("The debt will be listed under Card refunds Stripe gave up on. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member back yourself, then close it there with Paid another way.");
     expect(screen.getByRole("dialog")).toHaveTextContent("Undoing sends nothing to the member or the card.");
     expect(screen.getByRole("dialog")).toHaveTextContent("You can't put the match back on this list. If you undo the wrong one, open Record the Stripe refund on its row under Card refunds Stripe gave up on, before any of it is paid back, and record that this refund paid it.");
 

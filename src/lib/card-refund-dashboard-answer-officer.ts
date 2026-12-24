@@ -196,17 +196,22 @@ async function oweClosedMatchAgain(
 /**
  * #5535: a dashboard refund made after the old row closed matched nothing then, so nobody was asked about it, yet it may
  * be the one that really paid the debt just owed again. Reading the charge's listing once more opens that question on the
- * new row, so an officer can record it before the member is paid twice. After the Undo has committed and outside every
- * transaction. Never throws: the Undo stands, and the next listing of the charge asks the same.
+ * new row, so an officer can record it before the member is paid twice. Only refunds the app has recorded are read: one
+ * it has not yet is asked about when its webhook records it, which also tells the app if Stripe failed it. A settle that
+ * lost a plan to the runner is run once more, since nothing else lists this charge. After the Undo has committed and
+ * outside every transaction. Never throws: the Undo stands.
  */
 async function askWhichOtherRefundPaid(charge: { paymentId: string; paymentTransactionId: string }): Promise<void> {
   try {
     const transaction = await prisma.paymentTransaction.findUnique({ where: { id: charge.paymentTransactionId }, select: { stripePaymentIntentId: true } });
     if (!transaction?.stripePaymentIntentId) return;
-    const settled = await settleListedDashboardRefunds({ ...charge, refunds: await listRefundsOnCardCharge(transaction.stripePaymentIntentId) });
+    const listed = await listRefundsOnCardCharge(transaction.stripePaymentIntentId);
+    const recorded = new Set((await prisma.paymentRefund.findMany({ where: { stripeRefundId: { in: listed.map((refund) => refund.id) } }, select: { stripeRefundId: true } })).map((refund) => refund.stripeRefundId));
+    const settle = () => settleListedDashboardRefunds({ ...charge, refunds: listed.filter((refund) => recorded.has(refund.id)) });
+    const settled = await settle().catch(settle);
     await sendDashboardRefundMatchedAlerts(settled?.matchedAnswerIds ?? []);
   } catch (error) {
-    logger.error({ err: error, ...charge }, "The charge's other Stripe refunds could not be read after an Undo; its next listing asks about them (INV-PAY-176)");
+    logger.error({ err: error, ...charge }, "The charge's other Stripe refunds could not be read or asked about after an Undo (INV-PAY-176)");
   }
 }
 

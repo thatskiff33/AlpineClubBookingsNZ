@@ -366,6 +366,9 @@ export async function keepFailedLaterCardRefundOwed(
         stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix),
         failedRefundIds: [...(slice.failedRefundIds ?? []), refund.id],
         ...(slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId }),
+        // #5535: a debt an Undo raised stays that debt: its cash held on the other charges, and counted from when it was first raised.
+        ...(slice.undoneRefundId === undefined ? {} : { undoneRefundId: slice.undoneRefundId }),
+        ...(slice.owedSince === undefined ? {} : { owedSince: slice.owedSince }),
       };
     });
     const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";

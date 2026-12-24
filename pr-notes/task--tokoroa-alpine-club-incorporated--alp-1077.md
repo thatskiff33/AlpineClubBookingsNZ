@@ -25,9 +25,10 @@ None
   read without a lock and only advise: the Undo decides again. An Undo names the answer its screen showed; any other live
   answer about that refund is refused.
 - Status-guarded claim and proof that a lost claim runs no side effect: The closed row's plan is written by compare-and-set on its status, attempts and plan (`writeAnsweredPlan`), the answer is closed by `updateMany` guarded on `undoneAt: null`, and the new row's key is unique to the undone answer. Any lost claim throws, so the whole transaction rolls back.
-  Nothing is sent by an Undo. The new row is born with its attempts spent, so the runner never claims it. The match's
+  An Undo sends no refund. The new row is born with its attempts spent, so the runner never claims it. The match's
   email is stored as owed in the match's transaction and sent only after it commits: by the refund webhook once its Xero
-  note is queued, or by the payments cron's sweep for a match the runner makes. Proved on real PostgreSQL by
+  note is queued, by the Undo for a match its one listing makes on another debt, or by the payments cron's sweep for a
+  match the runner makes. Proved on real PostgreSQL by
   `card-refund-dashboard-answer-journal.realdb.test.ts`: two officers undoing at once (one row, one reversal, one 409);
   an Undo and the runner, and an Undo and a refund failing later, each in both orders; and matching the refund to the new
   row beside "Paid another way" on that row, in both orders. A member merge is run first and the Undo after it, in
@@ -48,5 +49,5 @@ None
   older worker that closes a debt an Undo raised would leave that close unmatched in the journal, so the deploy note asks
   officers not to use Undo until only the new release runs, and not to close such a debt after a rollback. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None. After an Undo of a closed card refund commits, the
-  charge's Stripe refunds are read once with no transaction open, then handed to the automatic match's own transaction.
-  That read failing is logged and leaves the Undo standing.
+  charge's Stripe refunds are read once with no transaction open, and those the app has recorded are handed to the
+  automatic match's own transaction, which runs once more if it loses a plan to the runner. That read failing is logged and leaves the Undo standing.

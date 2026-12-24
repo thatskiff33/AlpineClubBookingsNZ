@@ -442,8 +442,9 @@ Some rows say why they can't be undone instead of offering the button:
   shows this refund.
 - **This card refund is being sent.** Wait until that finishes, then refresh.
 
-Where a match can't be undone and the member is still out of pocket, pay them
-another way and record it outside this list.
+Where a match can't be undone, check Stripe and the bank first, in case the
+member has already been paid. If they are still out of pocket, pay them another
+way and record it in your accounts: the app will not record it.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,
 or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under

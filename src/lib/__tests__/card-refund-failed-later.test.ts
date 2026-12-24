@@ -622,6 +622,17 @@ describe("#4166: a re-planned failed-later row keeps its recorded maker", () => 
   });
 });
 
+// #5535: the debt an Undo raised, its recorded refund failing later: still that debt, held on the payment's other
+// charges (`undoneMatchOwedByTransaction`) and counted from when it was first raised.
+describe("#5535: a re-planned row an Undo raised keeps what it is owed for and since when", () => {
+  it("MUTATION: the undone refund and the time survive the re-plan", async () => {
+    const undone = { undoneRefundId: "re_dash", owedSince: "2026-06-01T00:00:00.000Z" };
+    const tx = fakeTx({ rows: [row({ id: "op-again", idempotencyKey: "card_refund_still_owed_answer-ans1", stripeKeyPrefix: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1", ...undone }] })] });
+    expect(await keep(tx)).toMatchObject({ debt: { operationId: "op-again" } });
+    expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...undone }]);
+  });
+});
+
 // #4210 (`INV-PAY-142`; owner, #4361 decision 4): a refund whose row a "Paid
 // another way" close settled is never re-sent automatically: it is raised held
 // (attempts spent) for an officer, and alerted. The real-database proof is

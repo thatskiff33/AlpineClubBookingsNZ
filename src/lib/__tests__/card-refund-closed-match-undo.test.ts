@@ -82,6 +82,15 @@ describe("undoing a match after its card refund closed", () => {
     expect(undo({ ...both, refunds: [...payment().refunds, after] as DeadCardRefundPayment["refunds"] })).toMatchObject({ refusal: null, amountCents: 8_000 });
   });
 
+  // Two $80.00 debts closed on one charge: ours paid the first, the dashboard refund was matched to the second. Undoing
+  // that match lets ours fill either slice, but it had paid the first all along.
+  it("MUTATION: goes ahead where the other refund paid an equal debt of its own", () => {
+    const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };
+    const first = row({ id: "op-0", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: new Date(RAISED.getTime() - 60_000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }] });
+    const two = payment({ amountCents: 30_000, refundedAmountCents: 16_000, recoveryOperations: [first, row()], refunds: [...payment().refunds, own] as DeadCardRefundPayment["refunds"] });
+    expect(undo(two)).toMatchObject({ refusal: null, amountCents: 8_000 });
+  });
+
   it("MUTATION: refuses, and says why, when the payment has given everything back", () => {
     expect(undo(payment({ amountCents: 8_000 }))).toEqual({ refusal: CLOSED_MATCH_NOTHING_LEFT });
   });

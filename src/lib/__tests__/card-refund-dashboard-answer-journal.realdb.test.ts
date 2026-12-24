@@ -718,6 +718,30 @@ const unanswered = async (debt: Debt) => {
       expect(await owedAgain(debt)).toHaveLength(1);
     });
 
+    // Stripe may list a refund before its webhook records it; only a recorded one tells the app if it later fails.
+    it("asks about a refund the app has not recorded only once its webhook records it, and once more if the first ask lost a plan to the runner", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const other = { ...debt, refundId: `re_${debt.id}_real` };
+      const later = { ...listed(other), created: refundCreatedSeconds + 60 };
+      const askedAbout = () => db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: other.refundId, undoneAt: null, answered: false } });
+      stripeRaceHooks.listRefunds = async () => [listed(debt), later];
+      const settles = vi.spyOn(store, "settleListedDashboardRefunds").mockRejectedValueOnce(new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)"));
+      const frozenNow = new Date();
+      try {
+        vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
+        await undo(debt);
+        expect(settles.mock.calls.map(([input]) => input.refunds.map((refund) => refund.id))).toEqual([[debt.refundId], [debt.refundId]]);
+      } finally {
+        settles.mockRestore();
+        vi.setSystemTime(frozenNow);
+      }
+      expect(await askedAbout()).toBe(0);
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [later] });
+      await store.settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt), later] });
+      expect(await askedAbout()).toBe(1);
+      expect(await appOwes(debt)).toBe(OWED);
+    });
+
     it("stands when Stripe can't be read afterwards", async () => {
       const { debt } = await closedMatch();
       stripeRaceHooks.listRefunds = async () => { throw new Error("Stripe is unreachable"); };

@@ -201,6 +201,32 @@ describe("cardPlanHeldBackByTransaction: a match undone after its card refund cl
     expect(Object.fromEntries(heldFor([planless, undone("txn-emptied", 10_000)], [older, emptied, newest]))).toEqual({ "txn-emptied": 0, "txn-newest": 12_000, "txn-older": 4_000 });
   });
 
+  // T1 and T2 took $100.00 each; a dashboard refund of $100.00 came out of T1, and an officer said it did not pay the
+  // $100.00 still open on T1. A cancellation may send back the $100.00 of T2 only if nobody is owed it.
+  const paysNone = { stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null };
+  const undoneQuestion = { stripeRefundId: "re_dash", answered: false, source: "undo", paymentRecoveryOperationId: null };
+  const openRowHeld = (answer: { stripeRefundId: string; answered: boolean; source: string; paymentRecoveryOperationId: string | null }, over: { status?: string; madeMinute?: number; amountCents?: number } = {}) => {
+    const charges = [charge("txn-1", 10_000, 0, 10_000), charge("txn-2", 10_000, 5)];
+    const madeAt = new Date(at.getTime() + (over.madeMinute ?? 20) * 60_000);
+    const payment = {
+      ...owedPayment([owing("op-1", "txn-1", 10_000)], 20_000),
+      refundedAmountCents: 10_000,
+      dashboardRefundAnswers: [answer],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: over.amountCents ?? 10_000, status: over.status ?? "succeeded", createdAt: madeAt, stripeCreatedAt: madeAt }],
+    };
+    return Object.fromEntries(cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(), payment, charges }));
+  };
+
+  it.each([["undone while its row is open", undoneQuestion], ["answered as paying none", paysNone]])("MUTATION: a refund %s holds the debt on the payment's other charge", (_label, answer) => {
+    expect(openRowHeld(answer)).toEqual({ "txn-1": 0, "txn-2": 10_000 });
+  });
+
+  it("MUTATION: holds nothing elsewhere for a refund that failed, or that could not have paid the row by its time or amount", () => {
+    expect(openRowHeld(paysNone, { status: "failed" })).toEqual({ "txn-1": 0 });
+    expect(openRowHeld(paysNone, { madeMinute: 1 })).toEqual({ "txn-1": 0 });
+    expect(openRowHeld(paysNone, { amountCents: 9_000 })).toEqual({ "txn-1": 0 });
+  });
+
   it("any other row's plan stays on the charge it names", () => {
     const emptied = charge("txn-emptied", 10_000, 5, 10_000);
     expect(Object.fromEntries(heldFor([owing("op-1", "txn-emptied", 10_000)], [older, emptied]))).toEqual({ "txn-emptied": 0 });

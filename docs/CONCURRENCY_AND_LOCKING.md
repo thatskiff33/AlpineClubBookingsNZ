@@ -9318,15 +9318,18 @@ way are overlapped; the merge is run first and the undo after it.
 After an undo of a closed row commits, and with no lock held, the undo reads the
 charge's refunds from Stripe once and gives them to the automatic writer above,
 in that writer's own transaction (`askWhichOtherRefundPaid`). A dashboard refund
-made after the old row closed is then asked about on the new row. A failed read
-is logged and changes nothing.
+made after the old row closed is then asked about on the new row. Only refunds
+the app has recorded are handed over, so one Stripe later fails is always seen as
+a change. If the runner's claim beats the writer's compare-and-set, the writer
+runs once more. Any other failure is logged and changes nothing.
 
 The automatic writer stores the officers' alert as owed
 (`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by
 one insert on a key made from the answer it has just written, so no other writer
 can hold that key. The email is sent after the commit, with no lock held: by the
-refund webhook once its Xero note is queued, and for a match the runner makes just
-before it sends, by the payments cron's sweep, so neither waits on a mail provider.
+refund webhook once its Xero note is queued, by the undo for a match its one read
+makes on another debt, and for a match the runner makes just before it sends, by
+the payments cron's sweep, so neither waits on a mail provider.
 
 All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same

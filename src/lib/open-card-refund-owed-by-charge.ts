@@ -7,10 +7,14 @@
  * `unsentSliceCents`) and its one test of an open row
  * (`isOpenCardRefundOperationStatus`). Plain module, as the owed figure's is.
  */
+import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import {
   cardRefundSlicesByOperation,
+  isCountedCardRefund,
   isOpenCardRefundOperationStatus,
   openCardRefundOwedCents,
+  operationWindowTakes,
+  sliceTakes,
   SUPERSEDED_REFUND_OPERATION_TYPE,
   unsentSliceCents,
   type CardRefundOperationRow,
@@ -64,16 +68,21 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
 }
 
 /**
- * #5535 (`INV-PAY-176`): of that, what is owed for a dashboard refund whose match was undone (`undoneRefundId`), by the
- * charge the refund came out of. That refund's money has left the charge, so the charge alone may no longer cover the
- * debt: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other charges. Uncapped.
+ * #5535 (`INV-PAY-176`): of that, what is owed although a dashboard refund of its amount left the charge, because an
+ * officer said that refund did not pay it: on a row an Undo raised (`undoneRefundId`), or on a row still open, whose
+ * slice the refund would fill but for the officer's answer (`refundsPlacedByMarkOnly`). The charge alone may no longer
+ * cover the debt: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other charges. Uncapped.
  */
 export function undoneMatchOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
   const owed = new Map<string, number>();
+  const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
+  const setAside = payment.refunds.filter((refund) => isCountedCardRefund(refund) && byMarkOnly.has(refund.stripeRefundId));
   for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
-    if (!isOpenCardRefundOperationStatus(operation.status)) continue;
+    if (!isOpenCardRefundOperationStatus(operation.status) || !holdsCardPlanCash(operation)) continue;
+    const inWindow = setAside.filter((refund) => operationWindowTakes(operation, refund));
     for (const slice of slices) {
-      if (slice.undoneRefundId) owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
+      const besideRefund = slice.undoneRefundId !== undefined || (slice.exact && inWindow.some((refund) => sliceTakes(slice, refund, refund.amountCents)));
+      if (besideRefund) owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
     }
   }
   return owed;

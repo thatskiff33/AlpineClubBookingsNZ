@@ -123,7 +123,7 @@ describe("the officers' email of a match", () => {
     db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
     await send();
     const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
-    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${CLOSED_MATCH_NOTHING_LEFT} If the member is still out of pocket, pay them another way and record it outside this list. Do not make another refund in Stripe.`);
+    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${CLOSED_MATCH_NOTHING_LEFT} Check Stripe and the bank first, in case the member has already been paid. If they are still out of pocket, pay them another way and record it in your accounts: the app will not record it. Do not make another refund in Stripe.`);
   });
 
   it("MUTATION: is withdrawn when the match was undone before it went", async () => {
