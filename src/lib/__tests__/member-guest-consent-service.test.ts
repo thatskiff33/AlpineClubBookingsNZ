@@ -75,7 +75,7 @@ const h = vi.hoisted(() => {
     sendAnsweredEmail: vi.fn(),
     sendPaymentRequest: vi.fn(async (params: Record<string, unknown>) => {
       void params;
-      return { status: "queued", emailLogId: "log-1" } satisfies EmailSendOutcome;
+      return { status: "sent", emailLogId: "log-1", messageId: null } satisfies EmailSendOutcome;
     }),
     loggerError: vi.fn(),
     loggerWarn: vi.fn(),
@@ -1564,6 +1564,25 @@ describe("ALP-1069: a decline or expiry that leaves an Internet Banking booking 
 
     expect(h.sendPaymentRequest).toHaveBeenCalledTimes(1);
     expect(h.logAudit).toHaveBeenCalledWith(expect.objectContaining({ action: "booking.paymentRequest.sent", memberId: null }));
+  });
+
+  it.each<[string, () => Promise<never>]>([
+    ["fails", () => Promise.reject(new Error("Xero is down"))],
+    ["never answers", () => new Promise(() => {})],
+  ])("MUTATION: asks before the Xero step, so one that %s cannot lose the request", async (_how, xeroStep) => {
+    removeOnce(releasedPromotion());
+    const outcome = await respondToMemberGuestConsent({
+      format: CLUB_FORMAT_TEST, bookingId: BOOKING, guestId: GUEST, actorMemberId: TARGET, action: "DECLINE", now: NOW, delegateResolver: acceptDelegate,
+    });
+    let askedFirst = false;
+    h.queueXero.mockImplementationOnce(() => {
+      askedFirst = h.sendPaymentRequest.mock.calls.length === 1;
+      return xeroStep();
+    });
+
+    void finalise(outcome, TARGET);
+    await vi.waitFor(() => expect(h.queueXero).toHaveBeenCalledTimes(1));
+    expect(askedFirst).toBe(true);
   });
 
   it("a removal that lowers the price asks for nothing", async () => {

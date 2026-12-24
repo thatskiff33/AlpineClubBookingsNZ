@@ -142,8 +142,9 @@ describe("the payment request for an edit saved without emailing (`INV-LOCKOUT-0
       templateData: { firstName: "Sam", additionalAmount: "$50.00", paymentNote: NOTE },
       bookingContext: { bookingId: "booking-1", recipient: { kind: "member", memberId: "member-1" } },
       idempotencyKey: "modification-1:5000",
-      deferDelivery: true,
     });
+    // Sent with the save: only a send that failed is the email retry job's.
+    expect(lastCall()).not.toHaveProperty("deferDelivery");
     expect(lastCall().html).toContain("Payment Needed");
     expect(lastCall().html).toContain(NOTE);
     expect(lastCall().html).not.toContain("Booking Modified");

@@ -121,6 +121,12 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     expect(evidence).toMatchObject({ kind: "unpaid" });
   });
 
+  // MUTATION: drop `voided` and a payment request is sent for an invoice that no longer bills anything.
+  it.each([["VOIDED", true], ["DELETED", true], ["AUTHORISED", false], ["PAID", false]])("says whether an invoice Xero calls %s is voided", async (status, voided) => {
+    mocks.getInvoice.mockResolvedValue(invoiceResponse({ status, amountPaid: 0, amountDue: 300 }));
+    expect(await readHoldPaymentEvidence(HOLD)).toMatchObject({ kind: "unpaid", invoices: [{ voided }] });
+  });
+
   it("counts an applied overpayment as money paid (the inbound cash rule)", async () => {
     mocks.getInvoice.mockResolvedValue(
       invoiceResponse({ amountPaid: 0, amountDue: 200, overpayments: [{ appliedAmount: 100 }] }),

@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { balancedBrackets } from "@/lib/__tests__/support/balanced-brackets";
@@ -70,7 +70,7 @@ const ask = (overrides: Partial<SilentEditPaymentRequestEdit> = {}, additionalAs
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.send.mockResolvedValue({ status: "queued", emailLogId: LOG_ID(5_000) } satisfies EmailSendOutcome);
+  h.send.mockResolvedValue({ status: "sent", emailLogId: LOG_ID(5_000), messageId: null } satisfies EmailSendOutcome);
 });
 
 describe("sendSilentEditPaymentRequest", () => {
@@ -105,11 +105,43 @@ describe("sendSilentEditPaymentRequest", () => {
     expect(h.logAudit).not.toHaveBeenCalled();
   });
 
-  it("never fails the edit: a request that could not be queued is audited as not sent, for an officer to follow up", async () => {
+  it("MUTATION: never fails the edit: a send that threw before its row was written is audited as not sent, for an officer to follow up", async () => {
     h.send.mockRejectedValue(new Error("db down"));
     await expect(ask()).resolves.toBeUndefined();
     expect(h.logAudit).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ action: "booking.paymentRequest.notSent", severity: "important", outcome: "failure", metadata: { bookingId: "b1", amountCents: 5_000, reason: "send_failed" } }),
+    );
+  });
+
+  it("MUTATION: a send that threw with its row written is audited as delayed, because the email retry job has it", async () => {
+    h.send.mockImplementation(async ({ onAttemptLogged }: { onAttemptLogged: (id: string) => void }) => {
+      onAttemptLogged(LOG_ID(5_000));
+      throw new Error("the mail server refused the message");
+    });
+    await expect(ask()).resolves.toBeUndefined();
+    expect(h.logAudit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        action: "booking.paymentRequest.delayed",
+        severity: "info",
+        outcome: "failure",
+        summary: "Internet Banking payment request for $50.00 could not be sent yet; the email retry job will try again if it is still owing. The booking change email was not sent",
+        metadata: { bookingId: "b1", amountCents: 5_000, reason: "send_failed" },
+      }),
+    );
+  });
+
+  // Only what the retry job still holds is delayed; for the rest nothing more happens unless an officer acts.
+  it.each<[string, EmailSendOutcome, "delayed" | "notSent", string]>([
+    ["the No emails switch could not be read", { status: "withheld_for_booking", emailLogId: "log", bookingId: "b1", reason: "booking_flag_unreadable" }, "delayed", "booking_flag_unreadable"],
+    ["the hand-over was lost to another process", { status: "handover_lost", emailLogId: "log" }, "delayed", "handover_lost"],
+    ["No emails is on for the booking", { status: "withheld_for_booking", emailLogId: "log", bookingId: "b1", reason: "booking_no_emails" }, "notSent", "booking_no_emails"],
+    ["the owner has no email address", { status: "skipped_no_recipient", emailLogId: null, reason: "no_recipient" }, "notSent", "no_recipient"],
+    ["the owner's address is a placeholder", { status: "skipped_placeholder_recipient", emailLogId: null, reason: "placeholder_recipient" }, "notSent", "placeholder_recipient"],
+  ])("says so in the audit log when %s", async (_why, outcome, kind, reason) => {
+    h.send.mockResolvedValue(outcome);
+    await ask();
+    expect(h.logAudit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: `booking.paymentRequest.${kind}`, metadata: { bookingId: "b1", amountCents: 5_000, reason } }),
     );
   });
 });
@@ -136,7 +168,7 @@ describe("silentEditPaymentRequestStillWanted", () => {
     });
     changes([-1, 5_000]);
     h.unallocated.mockResolvedValue(10_000);
-    h.evidence.mockResolvedValue({ kind: "unpaid" });
+    h.evidence.mockResolvedValue({ kind: "no-invoice" });
   });
 
   it("is wanted while the booking still owes exactly what it asks for", async () => {
@@ -196,6 +228,85 @@ describe("silentEditPaymentRequestStillWanted", () => {
   it("MUTATION: reads Xero once, with no retry, because the next run can ask again", async () => {
     await silentEditPaymentRequestStillWanted(row());
     expect(h.evidence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "p1", bookingId: "b1" }), DEFERRABLE_XERO_READ);
+  });
+
+  describe("once the invoice is raised, asks Xero", () => {
+    /** The booking's primary invoice as Xero shows it: $150, its $100 credit applied, $50 due. */
+    const reading = (overrides: object = {}) => ({ invoiceId: "inv-1", invoiceNumber: "INV-1", hasCash: false, paidCents: 0, cashComplete: true, amountDueCents: 5_000, voided: false, ...overrides });
+    const unpaid = (overrides: object = {}) => h.evidence.mockResolvedValue({ kind: "unpaid", invoices: [reading(overrides)] });
+    const paid = (overrides: object, evidence: object = {}) =>
+      h.evidence.mockResolvedValue({ kind: "paid", invoices: [reading({ hasCash: true, ...overrides })], fromRecordedLinkOnly: false, paidInFull: false, ...evidence });
+    const decide = () => silentEditPaymentRequestStillWanted(row());
+
+    beforeEach(async () => {
+      const booking = await h.bookingFindUnique();
+      h.bookingFindUnique.mockResolvedValue({ ...booking, payment: { ...booking.payment, xeroInvoiceId: "inv-1", xeroInvoiceNumber: "INV-1" } });
+      h.applied.mockResolvedValue(10_000);
+      vi.setSystemTime(new Date(AT.getTime() + 60 * 60_000));
+      unpaid();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("sends while Xero shows at least what was asked: credit not yet allocated there only makes it more", async () => {
+      await expect(decide()).resolves.toBe(true);
+      unpaid({ amountDueCents: 15_000 });
+      await expect(decide()).resolves.toBe(true);
+    });
+
+    // The treasurer cleared the invoice by hand: no money arrived, so the evidence alone says "unpaid".
+    it("MUTATION: retires a request whose invoice shows less due than it asks for, and says to check Xero", async () => {
+      unpaid({ amountDueCents: 0 });
+      await expect(decide()).resolves.toBe("the booking's invoice shows $0.00 due in Xero, not the $50.00 asked for: check Xero, and ask the member yourself if it is still owing");
+      unpaid({ amountDueCents: 4_999 });
+      await expect(decide()).resolves.toContain("shows $49.99 due in Xero");
+    });
+
+    it("MUTATION: retires a request whose invoice is voided, whatever amount Xero still shows", async () => {
+      for (const amountDueCents of [5_000, null]) {
+        unpaid({ voided: true, amountDueCents });
+        await expect(decide()).resolves.toBe("the booking's invoice has been voided in Xero: check Xero, and ask the member yourself if it is still owing");
+      }
+    });
+
+    it("MUTATION: says what a part payment may have left owing", async () => {
+      paid({ paidCents: 2_000, amountDueCents: 3_000 });
+      await expect(decide()).resolves.toBe(
+        "$20.00 has arrived on the booking's invoice, so $30.00 of the $50.00 asked for may still be owing: check Xero, and ask the member for the rest yourself",
+      );
+      paid({ paidCents: 5_000, amountDueCents: 0 }, { paidInFull: true });
+      await expect(decide()).resolves.toBe("the booking's invoice has been paid");
+      // Paid here, with another of the booking's invoices still open.
+      paid({ paidCents: 5_000, amountDueCents: 0 });
+      await expect(decide()).resolves.toBe("the booking's invoice has been paid");
+    });
+
+    it("names no amount where Xero did not give one: a payment the sync recorded, or a figure it could not count", async () => {
+      const unclear = "money has arrived on the booking's invoice, and it is not clear how much of the $50.00 asked for is left: check Xero, and ask the member yourself if it is still owing";
+      h.evidence.mockResolvedValue({ kind: "paid", invoices: [], fromRecordedLinkOnly: true, paidInFull: false });
+      await expect(decide()).resolves.toBe(unclear);
+      paid({ paidCents: 2_000, cashComplete: false });
+      await expect(decide()).resolves.toBe(unclear);
+    });
+
+    it("waits for the next run when Xero gives no amount due, and stops after a day", async () => {
+      unpaid({ amountDueCents: null });
+      await expect(decide()).rejects.toThrow("Xero gave no amount due");
+      vi.setSystemTime(new Date(AT.getTime() + 24 * 60 * 60_000));
+      await expect(decide()).resolves.toBe("Xero could not say whether the booking's invoice has been paid: check Xero, and ask the member yourself if it is still owing");
+    });
+
+    // MUTATION: await the read alone and this never settles, which would stop every later run of the job.
+    it("MUTATION: a read that never settles is unreadable after 30 seconds, so the row waits for the next run", async () => {
+      vi.useFakeTimers({ now: new Date(AT.getTime() + 60 * 60_000) });
+      h.evidence.mockReturnValue(new Promise(() => {}));
+      let settled: unknown = "still waiting";
+      const run = decide().catch((err: Error) => { settled = err.message; });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).toBe("still waiting");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toContain("Xero did not answer within 30 seconds");
+      await run;
+    });
   });
 
   it("says to check the member was asked when less is owing, and nothing more when nothing is", async () => {
@@ -259,13 +370,34 @@ describe("the doors that can save an edit without emailing", () => {
     [DATES, /if \(result\.notifyMember\) \{\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,/],
     [BATCH, /if \(!result\.notifyMember\) \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,[^\n]*\n\s*return;\s*\}/, /sendBookingModifiedEmail\(/],
     [ADD, /if \(notifyMember !== false\) \{\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: result, additionalMint,/],
-    [REMOVE, /if \(notifyMember\) \{\s*const additionalTerms = [^\n]*\n\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: guestRemovalPaymentRequestEdit\(result\), additionalMint,/],
+    [REMOVE, /if \(notifyMember\) \{\s*const additionalTerms = additionalAskEmailTerms\(paymentRequestEdit, additionalMint\);\s*sendBookingModifiedEmail\(/, /\} else \{\s*void sendSilentEditPaymentRequest\(\{ edit: paymentRequestEdit, additionalMint,/],
   ])("MUTATION: %s sends Booking Modified or the request, never both and never neither", (file, first, second) => {
     const source = read(file);
     expect(source).toMatch(first);
     expect(source).toMatch(second);
     expect(callsOf(file, "sendSilentEditPaymentRequest")).toHaveLength(1);
   });
+
+  it("a guest removal reads its payment's source and reference once, for either email", () => {
+    const source = read(REMOVE);
+    expect(source).toContain("const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);");
+    expect(source).toContain("paymentReference: paymentRequestEdit.paymentReference,");
+    expect(source).not.toMatch(/result\.booking\.payment\?\.(source|reference)/);
+  });
+
+  // Every file that reaches Xero's edit settlement: one that hands it the value silences Xero's own email, so it
+  // must send one of the two. A new file here is read against that before it is added.
+  it("MUTATION: a new door that hands Xero an edit has to be read against the either/or", () => {
+    const REVIEW_LEG = "src/lib/edit-financial-review-xero-leg.ts";
+    const REMOVAL_LEG = "src/lib/booking-guest-removal-xero.ts";
+    const SETTLEMENT = "src/lib/xero-booking-edit-settlement.ts";
+    const callers = filesCalling("queueXeroBookingEditSettlement");
+    expect(callers).toEqual([ADD, BATCH, DATES, REPRICE, REMOVAL_LEG, REVIEW_LEG, SETTLEMENT].sort());
+    expect(filesCalling("queueGuestRemovalXeroSettlement")).toEqual([REMOVE, CONSENT].sort());
+    // The review's leg and a deferred supplementary invoice never hand it over, so they silence nothing.
+    const handOver = callers.filter((file) => callsOf(file, "queueXeroBookingEditSettlement").some((call) => call.includes("primaryInvoiceBillsIncrease")));
+    expect(handOver).toEqual([ADD, BATCH, DATES, REPRICE, REMOVAL_LEG].sort());
+  }, CENSUS_TIMEOUT_MS);
 
   it.each([DATES, BATCH, ADD])("MUTATION: %s hands Xero the same result's `primaryInvoiceBillsIncrease` as the request reads", (file) => {
     const [settlement, ...others] = callsOf(file, "queueXeroBookingEditSettlement");
