@@ -1403,8 +1403,8 @@ An answer, and the reversal of one no longer given, are catch-ups: a rule of the
 journal that refuses one takes back that step alone, and never stops a refund
 being recorded. R12 and R13 are the cash itself, so a refusal of either is the
 caller's. A refusal is logged as an error in a run that first recorded or
-answered the refund, undid an answer or reversed what no longer stands, and as a
-warning in every other.
+answered the refund, that undid an answer, or that had already reversed what no
+longer stands, and as a warning in every other.
 
 Two limits. An officer whose answer the journal refused sees no sign of it: the
 debt record they made stands and is right, only the journal's entry is missing,

@@ -9212,7 +9212,8 @@ recorder, an officer's answer against a recorder, and a sender's reservation
 against the automatic answer are forced in both orders in
 `card-refund-dashboard-answer-journal.realdb.test.ts`. A slice reserved before
 the answer may still be sent, because no lock here reaches Stripe: the refund
-census lists that second refund.
+census lists that second refund when the booking is in the journal, and nothing
+lists it when the booking is not.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the
