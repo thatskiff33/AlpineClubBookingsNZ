@@ -114,8 +114,9 @@
  *   holdExpiresAt, reviewedAt, cancelledAt,
  *   supersededByRequestId, linkedModificationId, createdAt, updatedAt.
  *  NOT READ, NOT GRANTED: `reviewedByMemberId` — it names the OFFICER who
- *  decided, and no officer id on a request is granted for exactly that reason (the one
- *  actor id the role may read is `AuditLog."actorMemberId"`, in `packs/audit-actor.ts`); `reviewedAt` already carries the fact that a
+ *  decided, and no officer id on a request is granted for exactly that reason
+ *  (the one actor id the role may read is `AuditLog."actorMemberId"`, in
+ *  `packs/audit-actor.ts`); `reviewedAt` already carries the fact that a
  *  decision was made, which is the half an operator can act on, and the officer
  *  queue shows who. Also `requestedChanges`, `proposalSnapshot` and
  *  `frozenEvidence` (raw Json); `reason`, `adminNotes`, `internalNotes`,

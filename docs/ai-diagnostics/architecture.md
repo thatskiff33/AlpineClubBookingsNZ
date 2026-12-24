@@ -182,7 +182,9 @@ Two independent layers decide what an investigation may see:
   refuses when that record is not in scope (`record_not_included`); one whose rows
   carry names or typed text also needs the personal-details tick
   (`sensitive_consent_required`), while one that returns identifiers only does
-  not; a model-invoked people search refuses without the search tick. The durable
+  not; a model-invoked people search refuses without the search tick. Naming the member
+  recorded against an audit event is the one personal read with no record: it needs
+  the personal-details tick and is limited to three a question (ALP-946). The durable
   `AuditLog` row records the decision, never the content.
 
 Only **approved metadata** is ever retained: tool id, areas checked, auth outcome,

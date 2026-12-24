@@ -166,6 +166,10 @@ now stays on until the operator clears it.
 - **Changing page or record does not clear a tick.** A held personal-details tick
   covers a record chosen three questions later, and a record the assistant found by
   search. The tick's own description says so before the operator ticks it.
+- **The personal-details tick also names people outside the question's records**
+  (ALP-946): the member recorded against up to three audit events a question. They may
+  be the person the event was about rather than the person who acted. The tick's
+  description says both.
 - A tick survives a refused or failed question too. D9 reset there so a permission was
   not reused silently; it is now reused in the open, behind its badge.
 - A reload loses the conversation and both ticks: they live in tab memory only. The
@@ -236,6 +240,7 @@ says where the state is produced and what the operator is told to do next.
 | 14 | people search not enabled | evidence state `search_consent_required` | `hasSearchWithheld` — names the search tick by its label |
 | 15 | record not part of the question | evidence state `consent_required` (tool reason `record_not_included`) | `hasConsentWithheld` — choose the record with its stethoscope button, or for a member ask from that member's own page. The tick has no say here |
 | 15a | personal details not ticked | evidence state `personal_details_required` (tool reason `sensitive_consent_required`) | `hasPersonalDetailsWithheld` — the record was in the question; names, emails and typed text were not read. Names the personal-details tick by its label |
+| 15b | a fourth audit event's recorded member asked for in one question | evidence state `limit_exceeded` (tool reason `event_actor_limit_reached`) | the collapsed line says some evidence could not be gathered. The model is given the reason's own sentence, which says three is the most and to ask about the others in a new question |
 | 16 | runtime evidence unavailable, deployed evidence available | evidence state `evidence_unavailable` beside `ok` sources | the answer still lands, with the gap named in the collapsed line |
 | 17 | session expired / access changed mid-conversation | the client, on a 401/403 | "your session no longer allows this — sign in again". Never rendered as a network fault |
 | 18 | transport failure | the client, when no response arrives at all | "check your connection" — the one state where that sentence is true |

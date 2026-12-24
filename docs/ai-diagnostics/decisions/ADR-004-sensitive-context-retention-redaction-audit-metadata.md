@@ -7,6 +7,8 @@ Accepted — the owner-ratified AID-1 foundation merged through PR #2529 on
 
 **Amended 18 December 2026** by owner decision (Sekreton ALP-945), relaxing D9 of
 12 August 2026: §1 below, and one new value in §4's consent-outcome enum.
+**Amended again the same day** by owner decision (Sekreton ALP-946): the name recorded
+against an audit event, [below](#who-an-audit-event-was-recorded-against-owner-decision-18-december-2026).
 
 **Governance:** no implementation child (#2371–#2379) may weaken the contract in
 this ADR without an owner decision recorded on-repo.
@@ -90,6 +92,30 @@ what it reaches with no tick is now wider, by a decision of its own (item 1):
 When a read is held back, the answer's provenance line names the one control that
 would have allowed it, using the same label constant the panel renders.
 
+#### Who an audit event was recorded against (owner decision, 18 December 2026)
+
+> DECIDED, 18 Dec 2026 (owner, decision pop-up in the Sekreton lane session): fix, loosen and simplify AI Diagnostics. This item relaxes the AuditLog actor exclusion and adds email delivery evidence, as the owner chose.
+
+That is a decision pop-up record, carried on Sekreton task ALP-946. There is no GitHub
+comment for it.
+
+An audit event is not a record an operator can choose, so inclusion cannot bound this
+read. One closed exemption (`personalReadExemption: "audit_event_actor"`, held by
+exactly five entries) puts these in its place:
+
+- the **personal-details tick**, which now also allows these lookups;
+- **three events a question**, across the five entries together, found or not;
+- the areas and audit categories of the event's own domain;
+- one name and no id, so the answer opens nothing else and joins nobody to the
+  question.
+
+**These bounds are the lane's choice, not the owner's wording**, and so is the hedge that
+every surface carries: the name is the member recorded against the event, who may be
+the person it was about.
+
+The same decision added email delivery evidence. That read needed no exception: it is
+an ordinary `identifiers_only` read of one record in the investigation.
+
 #### Still refused, and why
 
 | still refused | why |
@@ -97,6 +123,9 @@ would have allowed it, using the same label constant the panel renders.
 | any record that was not chosen, not found by an exact search, and not one hop from a chosen record | the investigation is bounded to what the operator pointed at; without the bound a question about one booking is a walk of the membership graph |
 | any automatic hop from a searched or derived record | one hop is the depth bound; a second hop has no natural stop. A linked record is read only if the operator chooses it or an exact search of its own finds it ([below](#what-the-gate-does-not-check)) |
 | names, email addresses and typed text without the personal-details tick | state explains why a booking is stuck; who the people are is a separate thing to send a provider, and the operator decides it |
+| a fourth audit event's recorded member in one question, or any of them without the personal-details tick | the read is outside the investigation, so the count and the tick are what bound it |
+| the member id behind that name, and an audit row's summary, details, metadata and network fields | the id would be a key into other reads; the rest is unbounded text, and the database role cannot read it |
+| an email's address, subject line, wording, error text and message ids | whether it was sent does not need them, and the database role cannot read them |
 | any search without the search tick | a search returns lists of people, and is how a model would otherwise choose its own subject |
 | joining the hits of a name, mobile, owner, lodge-night, bank-reference or amount search | none names one record: a prefix or an amount matches many, so joining them would be a bulk read by another name. One of them can still be found again by an exact search, inside the cap ([below](#what-the-gate-does-not-check)) |
 | a fourth searched record in one question | the cap is what bounds how far text somebody else wrote can steer the assistant |
@@ -118,6 +147,10 @@ would have allowed it, using the same label constant the panel renders.
   and is abuse case AC10 in the [threat model](../threat-model.md).
 - **A held tick also covers records chosen or found later** in the conversation.
   The badge is the control, and the tick's description says so before it is ticked.
+- By the owner's ALP-946 decision, inside the lane's bounds: with the personal-details
+  tick held, **up to three people a question can be named who are in no selected
+  record**, from any event id the assistant holds in a domain the caller may read.
+  They are on top of the three searched records. This is abuse case AC11.
 - The lane's choice, not the owner's: a searched record joins for **one question
   only**; a follow-up has to find it again or the operator has to choose it.
 
@@ -229,6 +262,13 @@ classed `identifiers_only` runs for a record in the investigation with the tick 
 and its audit row says so (`sensitiveInclusion: "granted"` beside
 `recordConsentTick: "withheld"`). A refused **search** has its own state,
 `search_consent_required`, naming the tick that would allow it.
+
+**The five event-actor entries name no record, so the gate asks them two other
+questions** (ALP-946): is the personal-details tick on, and has this question already
+made three such lookups. The first refusal is `sensitive_consent_required`; the second is
+`event_actor_limit_reached`, which maps to the evidence state `limit_exceeded`. That is a
+new value in the failure reason the audit row already stores: no new field, no new
+column. The row's record kind and origin are null, because there is no record.
 
 **The ledger is per QUESTION, over a bounded investigation, and enforced as such.**
 (The ticks hold for the conversation in the browser; the ledger does not.) A single

@@ -7,7 +7,8 @@ Accepted — the owner-ratified AID-1 foundation merged through PR #2529 on
 
 **Amended 18 Dec 2026** following two owner decision pop-ups, quoted in the
 [addendum](#addendum-18-dec-2026-the-deploy-provisions-the-role). Least privilege is
-unchanged.
+unchanged. A [second addendum](#addendum-18-dec-2026-the-audit-actor-and-email-delivery)
+records two grants added the same day (Sekreton ALP-946).
 
 **Governance:** no implementation child (#2371–#2379) may weaken the contract in
 this ADR without an owner decision recorded on-repo. In particular, AID-5
@@ -146,6 +147,29 @@ connects as the application.
   the old colour keeps serving and its record lookups stay refused until the next
   successful deploy. Each refusal is per call and fail-closed, and nothing else is
   affected.
+
+## Addendum (18 Dec 2026): the audit actor and email delivery
+
+> DECIDED, 18 Dec 2026 (owner, decision pop-up in the Sekreton lane session): fix, loosen and simplify AI Diagnostics. This item relaxes the AuditLog actor exclusion and adds email delivery evidence, as the owner chose.
+
+Recorded on Sekreton task ALP-946. The allowlist gained `AuditLog."actorMemberId"` and
+eleven columns of `EmailLog`, and lost nothing. The grants arrive the way the first
+addendum describes: on the next deploy, with no migration and no second path.
+
+- **What stays out.** On `AuditLog`: `memberId`, `subjectMemberId`, `targetId`, the
+  summary, details, metadata and network fields. On `EmailLog`: both bodies, `to`,
+  `subject`, `errorMessage` and both message ids. All of `EmailSuppression`, which is
+  keyed by address. No tool asks even whether one of them is empty, because that needs
+  the same grant.
+- **What a leaked credential could now do.** `Member` names and audit action, record id
+  and time were already readable. Joined on the new column they give each named
+  person's recorded activity, for as long as audit rows are kept. The tick, the limit
+  of three and the area checks are in the application, so they do not apply to a direct
+  connection. `EmailLog` adds which booking notices a member was sent and when, but no
+  address or wording.
+- **The old version during a switch** reads the wider role as `over_privileged` and
+  refuses its record lookups until cutover
+  ([deployment.md](../deployment.md#adding-a-relation-grant-later)).
 
 ## Related
 
