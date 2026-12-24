@@ -1585,6 +1585,18 @@ describe("ALP-1069: a decline or expiry that leaves an Internet Banking booking 
     expect(askedFirst).toBe(true);
   });
 
+  it("MUTATION: a mail server that never answers does not hold up the Xero step", async () => {
+    removeOnce(releasedPromotion());
+    const outcome = await respondToMemberGuestConsent({
+      format: CLUB_FORMAT_TEST, bookingId: BOOKING, guestId: GUEST, actorMemberId: TARGET, action: "DECLINE", now: NOW, delegateResolver: acceptDelegate,
+    });
+    h.sendPaymentRequest.mockImplementationOnce(() => new Promise(() => {}));
+
+    await finalise(outcome, TARGET);
+
+    expect(h.queueXero).toHaveBeenCalledTimes(1);
+  });
+
   it("a removal that lowers the price asks for nothing", async () => {
     removeOnce(removalResult({ appliedCreditGivenBackCents: 5_000 }));
     const outcome = await respondToMemberGuestConsent({
