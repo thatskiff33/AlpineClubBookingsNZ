@@ -820,13 +820,14 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
       },
     ]),
   ),
+  // A held email is the widest: it is the only outcome that carries its block reason.
   [DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID]: {
-    template_name: "whole-lodge-guest-names-reminder",
+    template_name: "booking-policy-exception-approved",
     delivery_status: "FAILED",
     block_reason: "CAPTURE_TRANSPORT_IN_PRODUCTION",
-    handover_state: "UNCONFIRMED",
+    handover_state: "PENDING",
     attempts: 999,
-    recipient: "no_member_recorded",
+    recipient: "member_record_missing",
     created_at: WIDEST_INSTANT,
     last_attempt_at: WIDEST_INSTANT,
     sent_at: WIDEST_INSTANT,
