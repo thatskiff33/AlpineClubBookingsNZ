@@ -1,6 +1,7 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import { redactTokenPaths } from "@/lib/token-bearing-url";
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
@@ -441,7 +442,7 @@ function redactJsonStringCandidate(
     return null;
   }
 
-  const prefix = trimmed.slice(0, firstBraceIndex);
+  const prefix = redactAddressSecrets(trimmed.slice(0, firstBraceIndex));
   const jsonCandidate = trimmed.slice(firstBraceIndex);
 
   let parsed: unknown;
@@ -490,17 +491,19 @@ function redactJsonStringCandidate(
   }
 }
 
-// Token-bearing paths can land in webserver, proxy, callbackUrl, and
-// observability access logs. Redact both literal paths and URL-encoded callback
-// paths so opaque action tokens do not leak through login redirects.
-// `lodge-maintenance` joins the list with #2780: the per-lodge QR sign carries a
-// 256-bit bearer token in the path, and it is the one token here that a stranger
-// can walk into a building and photograph, so keeping it out of proxy and Sentry
-// logs matters at least as much as for the emailed ones.
-const TOKEN_PATH_PATTERN =
-  /(\/(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)\/|\/booking-requests\/(?:verify|respond)\/|\/group-bookings\/join\/verify\/)[A-Za-z0-9_-]+/g;
-const ENCODED_TOKEN_PATH_PATTERN =
-  /(%2F(?:membership-cancellation|chores|nominations|pay|lodge-maintenance)%2F|%2Fbooking-requests%2F(?:verify|respond)%2F|%2Fgroup-bookings%2Fjoin%2Fverify%2F)[A-Za-z0-9_-]+/gi;
+/**
+ * Every secret an ADDRESS carries, in its path or its query, blanked out
+ * wherever in `value` the address stands.
+ * `redactSensitiveText` starts with this, on the text before any JSON too. A
+ * Sentry Replay recording stops here, because the rest judges whole log lines:
+ * one run of digits would blank a page's entire stylesheet.
+ */
+export function redactAddressSecrets(value: string): string {
+  return redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET).replace(
+    TOKEN_QUERY_VALUE_PATTERN,
+    `$1${REDACTED_SECRET}`
+  );
+}
 
 function redactSensitiveTextValue(
   value: string,
@@ -511,15 +514,12 @@ function redactSensitiveTextValue(
     return redactedJsonCandidate;
   }
 
-  const redactedValue = redactSensitiveQueryString(value)
-    .replace(TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
-    .replace(ENCODED_TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
+  const redactedValue = redactAddressSecrets(value)
     .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, quote: string, key: string) =>
       isSensitiveJsonKey(key)
         ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
         : match
     )
-    .replace(TOKEN_QUERY_VALUE_PATTERN, `$1${REDACTED_SECRET}`)
     .replace(TOKEN_KEY_VALUE_PATTERN, `$1$2${REDACTED_SECRET}`)
     .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
     .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);

@@ -7,6 +7,7 @@ import * as Sentry from "@sentry/nextjs";
 import { browserSentryReady } from "@/lib/observability/browser-sentry-client";
 import { SENTRY_REPLAY_POLICY_CHANGED, SENTRY_REPLAY_POLICY_PATH } from "@/lib/privacy-retention-replay";
 import { redactTokensInText } from "@/lib/sentry-privacy-options";
+import { startRedactedReplay } from "@/lib/sentry-replay-redaction";
 
 /** Whether the log redactor would blank out part of this page's address. */
 function addressHoldsSecret() {
@@ -53,25 +54,23 @@ export function SentryReplayPolicy({ enabled: supplied }: { enabled?: boolean })
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [supplied]);
-  // A recording stores the page's address, which masking does not cover. An
-  // emailed link waits for its button with the token still in that address
-  // (`INV-AUTH-017`), so nothing records there. Off until the address is read.
+  // An emailed link waits for its button with the token still in the page's
+  // address (`INV-AUTH-017`), so nothing records there. Off until the address is
+  // read. This runs only after a move, so it is not what keeps a token out of a
+  // recording: `startRedactedReplay` redacts every address before it is stored.
   const pathname = usePathname();
   const [tokenInAddress, setTokenInAddress] = useState(true);
   useEffect(() => setTokenInAddress(addressHoldsSecret()), [pathname]);
   const enabled = (supplied ?? resolved) && !tokenInAddress;
   useEffect(() => {
-    // Moving to such an address (Back to the waiting page) has already put it in
-    // the unsent part of the recording, so that part is dropped, not sent.
+    // Moving to such an address (Back to the waiting page) may already have put
+    // that page in the unsent part of the recording, so it is dropped, not sent.
     const stop = () => { void Sentry.getReplay()?.stop({ flush: !addressHoldsSecret() }); };
     if (!enabled || !dsn) {
       stop();
       return;
     }
-    if (!Sentry.getReplay()) {
-      Sentry.addIntegration(Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true }));
-    }
-    Sentry.getReplay()?.start();
+    startRedactedReplay();
     return stop;
   }, [enabled, dsn]);
   return null;

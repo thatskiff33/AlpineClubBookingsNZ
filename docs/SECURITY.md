@@ -128,9 +128,12 @@ and its purpose, including what information can leave the application for
 Sentry and the applicable retention. Review the Sentry project's retention and
 access settings as part of that disclosure. Ordinary error reporting and
 session replay are separate decisions; enabling error reporting does not
-constitute the club's Replay opt-in. A recording stores the page's address, which
-masking does not cover, so Replay does not run at an address the log redactor
-knows carries a token, such as an emailed link waiting for its button.
+constitute the club's Replay opt-in. A recording stores addresses, which masking
+does not cover: the page's own, the ones visited, and every link in the page. So
+`src/lib/sentry-replay-redaction.ts` redacts each one before the recording stores
+it, and the replay's summary before it is sent. Replay also does not run at an
+address the log redactor knows carries a token, such as an emailed link waiting
+for its button.
 
 Sentry's session tracking is a third thing, and it is off on the server and in
 the browser (#5262): the server sends Sentry no count of requests and no session
@@ -1363,6 +1366,8 @@ https://<host>/pay/<token>
 https://<host>/booking-requests/verify/<token>
 ```
 
+`TOKEN_PATH_PREFIXES` in `src/lib/token-bearing-url.ts` is the full list.
+
 URL paths are routinely captured by:
 
 - Next.js / Node access logs
@@ -1388,6 +1393,15 @@ value is emitted by the Pino logger or attached to an `err` payload. This
 covers structured request logs, captured error stacks, URL-encoded login
 callback paths, and any other observability surface that flows through
 `redactSensitiveText`.
+
+Caddy's log filter (`deploy/caddy/log-redaction.caddy`) cannot import that list,
+so it repeats it. `src/lib/__tests__/token-path-redaction.test.ts` reads every
+`[token]` page and API route from `src/app` and fails when either one misses a
+route, plain or URL-encoded, once or twice. It also fails on a dynamic segment
+name it has not been told is a secret or not, so a token under another name is
+noticed. A group booking's join code (`/join/<code>`) is deliberately not
+redacted: it is short, reusable and made to be shared, and its public lookup
+returns only summary fields.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
