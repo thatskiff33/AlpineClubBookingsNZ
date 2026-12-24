@@ -87,6 +87,7 @@ const NO_INVOICE_YET_MESSAGE =
   "The payment this refund was made from has not reached Xero yet, so your credit note cannot be checked against its invoice. Nothing was recorded. Wait until it has been sent, then answer again.";
 const REFUND_STILL_OWED_MESSAGE = `Nothing was recorded. A card refund on this payment failed, so the amount waiting on this credit note can still change. If that refund is listed on this page under "${DEAD_CARD_REFUNDS_TITLE}", settle it there. If it is already closed, its reversal invoice has not reached Xero yet: check the Xero operations list. Then answer again.`;
 const EARLIER_ANSWER_OVERTAKEN_MESSAGE = 'Nothing was recorded. An earlier "None is needed" answer on this payment was about more money than is waiting on it now, and tonight\'s credit check must settle that first. Answer again tomorrow.';
+const FRESH_RESOLVE_MESSAGE = "Nothing was recorded. A Xero operation on this payment was resolved by hand within the last hour, and that can still be taken back. Answer again in an hour.";
 
 /** The payment the note is on, read before any lock. */
 async function readVoidedNotePaymentId(linkId: string): Promise<string> {
@@ -116,6 +117,16 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   }
   if (earlierOvertaken) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
   return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
+}
+
+/**
+ * `trimNoneNeededVoids`, refused where it trims anything within an hour of an
+ * officer's resolve on the payment: a trim is for good, and the resolve it may
+ * rest on can still be withdrawn. So the resolve is looked for after the trim.
+ */
+async function trimUnlessResolvedJustNow(tx: Prisma.TransactionClient, paymentId: string, note: CardRefundVoidedNote, now: Date): Promise<void> {
+  const trimmed = await trimNoneNeededVoids(tx, paymentId, note);
+  if (trimmed > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(FRESH_RESOLVE_MESSAGE, 409);
 }
 
 /**
@@ -235,7 +246,7 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
     await lockVoidedNoteLinks(tx, notes);
     // An older "none needed" that other cover has since left holding nothing would take back what this answer frees.
-    const trimmedBefore = await trimNoneNeededVoids(tx, paymentId, note);
+    await trimUnlessResolvedJustNow(tx, paymentId, note, now);
     const amountCents = note.awaitingOfficerCents;
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: input.answer,
@@ -249,9 +260,7 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     if (input.answer !== "none-needed") await freezeOtherVoidShares(tx, notes, note);
     const queuedOperationId = input.answer === "fresh-note" ? await queueNewNote(tx, paymentId, note, input.actingMemberId) : null;
     if (made) await recordHandMadeNote(tx, paymentId, note, made);
-    const trimmed = trimmedBefore + (await trimNoneNeededVoids(tx, paymentId, note));
-    // A trim is for good, and an officer's fresh resolve, which it may rest on, can still be withdrawn. Looked for after both.
-    if (trimmed > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
+    await trimUnlessResolvedJustNow(tx, paymentId, note, now);
     const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
     await createAuditLog(
       {

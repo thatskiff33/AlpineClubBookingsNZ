@@ -601,10 +601,11 @@ the Xero operations list.
 Any answer about a card refund can be refused because "an earlier "None is
 needed" answer on this payment was about more money than is waiting on it now".
 That usually follows a return to an older version of the app, or an update. It
-can also follow a receipt voided in Xero, a refund total being put right, or a
-Xero operation someone has just resolved by hand. Nothing is wrong with your
-answer: the overnight check sorts out the earlier one, and may list it again.
-Answer the next day.
+can also follow a receipt voided in Xero, or a refund total being put right.
+Nothing is wrong with your answer: the overnight check sorts out the earlier
+one, and may list it again. Answer the next day. If the message says someone
+resolved a Xero operation on the payment within the last hour, answer again in
+an hour.
 
 What the app still does by itself:
 

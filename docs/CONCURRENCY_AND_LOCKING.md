@@ -10456,11 +10456,11 @@ may be recorded once only, on any payment. One transaction, in this order
    press or a second officer waits at step 1, then finds the marker at step 3
    and gets a 409 with nothing queued;
 6. the caps on the other notes, then the new note's outbox row or the link to
-   the officer's own note, then the same trim again. If either trim cut
-   anything, and an officer resolved a Xero operation on the payment within the
-   last hour, the answer is refused and all of it rolled back
-   (`resolvedJustNow`): that resolve can still be withdrawn, and a trim is for
-   good. Then the audit row, all in the same transaction.
+   the officer's own note, then the same trim again, then the
+   audit row, all in the same transaction. After each trim that cut anything, a
+   resolve by an officer on the payment within the last hour refuses the answer
+   and rolls all of it back (`resolvedJustNow`): that resolve can still be
+   withdrawn, and a trim is for good.
 
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
 again in a minute. An outbox row this transaction did not write itself, or one

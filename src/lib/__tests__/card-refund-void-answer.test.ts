@@ -392,7 +392,7 @@ describe("an answer about money that then moved (#6010)", () => {
       ["a capture's receipt was retired", () => ({ lateCaptureExcludedCents: 2_000 })],
       ["Xero has no receipt for a capture", () => ({ neverReceivedExcludedCents: 2_000 })],
       ["the refunded total falls short of the refund rows", () => void refundRows.push({ amountCents: 2_000, status: "succeeded" })],
-    ])("MUTATION: covered, but %s: the officer is asked again, about the whole $50 at most", async (_name, given) => {
+    ])("MUTATION: covered, but %s: the officer is asked again, about all it was about at most", async (_name, given) => {
       expect(await settled(given() ?? {})).toEqual(takenBack(5_000));
     });
 
@@ -512,6 +512,7 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
   describe("an earlier none needed about more than it holds now, usually an older release's doing", () => {
     const OVERTAKEN =
       'Nothing was recorded. An earlier "None is needed" answer on this payment was about more money than is waiting on it now, and tonight\'s credit check must settle that first. Answer again tomorrow.';
+    const JUST_RESOLVED = "Nothing was recorded. A Xero operation on this payment was resolved by hand within the last hour, and that can still be taken back. Answer again in an hour.";
     beforeEach(() => voided("n40", 4_000, { metadata: noneNeeded(4_000), updatedAt: new Date("2026-06-10T00:00:00.000Z") }));
 
     it("MUTATION: 409 for every answer while it still holds $10, or the money can come back to it", async () => {
@@ -532,7 +533,17 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
     it("MUTATION: 409 where it now holds nothing, within an hour of an officer's resolve on the payment, which can still be withdrawn", async () => {
       resolvedAt = [new Date("2026-06-30T23:30:00.000Z")];
       // The transaction undoes the trim, which this stand-in cannot: the real-PostgreSQL suite proves that.
-      await expect(answer("n50", FRESH)).rejects.toMatchObject({ status: 409, message: OVERTAKEN });
+      await expect(answer("n50", FRESH)).rejects.toMatchObject({ status: 409, message: JUST_RESOLVED });
+      expect(metadataOf("n50").bankRefundVoid).toBeUndefined();
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+      expect(mocks.audit).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: the same where the answer would trim itself, two notes standing for one $50 refund", async () => {
+      links = links.filter(({ id }) => id !== "n40");
+      voided("n50b", 5_000, { updatedAt: new Date("2026-06-10T00:00:00.000Z") });
+      resolvedAt = [new Date("2026-06-30T23:30:00.000Z")];
+      await expect(answer("n50", NONE)).rejects.toMatchObject({ status: 409, message: JUST_RESOLVED });
       expect(mocks.audit).not.toHaveBeenCalled();
     });
 

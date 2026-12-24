@@ -3745,9 +3745,9 @@ is usually an older release's doing, but a refunded total that falls short, or a
 capture's receipt retired in Xero, does it too. An answer about a close touches
 no card refund's note, so it is taken.
 
-Any answer, about a close too, is refused when it would trim an earlier "none
-needed" within an hour of an officer's resolve on the payment: the resolve can
-still be withdrawn, and the trim cannot.
+Any answer, about a close too, is refused when it would trim a "none needed",
+the one being given included, within an hour of an officer's resolve on the
+payment: the resolve can still be withdrawn, and the trim cannot.
 
 Locks:
 [An officer's answer about a voided card refund note](../CONCURRENCY_AND_LOCKING.md#an-officers-answer-about-a-voided-card-refund-note-6010).

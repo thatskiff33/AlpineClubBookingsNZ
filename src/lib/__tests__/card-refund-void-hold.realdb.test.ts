@@ -644,7 +644,7 @@ let f: CardRefundVoidRaceFixture;
           const row = await f.prisma.xeroSyncOperation.create({
             data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-byhand`, manuallyResolvedAt: new Date(NOW.getTime() - 5 * 60_000) },
           });
-          await expect(f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("tonight's credit check must settle that first") });
+          await expect(f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("resolved by hand within the last hour") });
           expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
 
           await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
