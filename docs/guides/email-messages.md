@@ -649,8 +649,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > marks every email to the address on a bounce or a complaint (a "not spam"
 > report included), as before, and sends no complaint alert.
 
-> **Upgrade note (#5535, matched Stripe refunds).** A new alert, **Admin
-> Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
+> **Upgrade note (#5535, matched Stripe refunds).** A new alert,
+> **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
 > officers each time the app decides by itself that a refund made in the Stripe
 > dashboard paid a card refund a member was owed (owner decision, 24 Dec 2026).
 > It gives the booking, the member, the amount and the Stripe refund, and leads

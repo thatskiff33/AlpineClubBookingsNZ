@@ -203,8 +203,8 @@ describe("cardPlanHeldBackByTransaction: a match undone after its card refund cl
 
   // T1 and T2 took $100.00 each; a dashboard refund of $100.00 came out of T1, and an officer said it did not pay the
   // $100.00 still open on T1. A cancellation may send back the $100.00 of T2 only if nobody is owed it.
-  const paysNone = { stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null };
-  const undoneQuestion = { stripeRefundId: "re_dash", answered: false, source: "undo", paymentRecoveryOperationId: null };
+  const paysNone = { stripeRefundId: "re_dash", answered: true, source: "officer" as const, paymentRecoveryOperationId: null };
+  const undoneQuestion = { stripeRefundId: "re_dash", answered: false, source: "undo" as const, paymentRecoveryOperationId: null };
   const setAsideHeld = (over: { answer?: typeof paysNone | typeof undoneQuestion; status?: string; refundCents?: number; onCharge?: string; supersededCents?: number; row?: Partial<CardRefundOperationRow> } = {}) => {
     const refundCents = over.refundCents ?? 10_000;
     const charges = [charge("txn-1", 10_000, 0, refundCents), charge("txn-2", 10_000, 5)];
