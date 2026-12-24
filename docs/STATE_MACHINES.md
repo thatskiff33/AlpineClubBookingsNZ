@@ -1691,8 +1691,10 @@ Every requester transition (accept, cancel, modification request, question) is
 written to AuditLog with `actor: "requester"`. Acceptance holds no new beds: the
 quote's `AWAITING_REVIEW` hold already holds them, so it has no capacity revert. The
 parent `BookingRequest` moves NEW -> VERIFIED -> QUOTED -> QUOTE_SENT -> ACCEPTED
-(requester accept), then APPROVED/CONVERTED only after officer review; it may instead move to
-CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. When an admin
+(requester accept), then APPROVED/CONVERTED only after officer review. It may instead
+move to CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. NEW -> VERIFIED
+happens only when the requester presses "Confirm my email" on the page the emailed link
+opens; opening the link changes nothing (`INV-AUTH-017`). When an admin
 sends a quote, the email-delivery result is recorded so the team can tell whether the
 requester actually received the link.
 
@@ -6943,7 +6945,8 @@ member requests link (POST /api/auth/magic-link) -> ALWAYS {success:true} (enume
   over the per-account request limit (#4613, INV-AUTH-005) -> silent no-op, zero email, decided before the module flag or any Member read
   module off, unknown, canLogin=false, inactive, or unverified -> silent no-op, zero email
   module on + active + verified -> old tokens deleted, one fresh token minted, link emailed (magic-link-login, sensitive-log redacted)
-click /login/magic?token=… -> signIn("magic-link") verify provider:
+open /login/magic?token=… -> page with a "Sign me in" button, nothing spent (INV-AUTH-017)
+press "Sign me in" -> signIn("magic-link") verify provider:
   bad format / missing / used / expired token -> rejected (generic failure)
   conditional claim updateMany({id, used:false}) count===1 -> claimed (two concurrent clicks -> at most one session)
   member gate: canLogin && active (else reject); unverified -> EMAIL_NOT_VERIFIED; forcePasswordChange -> refuse, point to Forgot password

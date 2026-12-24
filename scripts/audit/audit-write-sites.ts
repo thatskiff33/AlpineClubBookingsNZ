@@ -272,7 +272,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/app/api/admin/xero/webhook-health/route.ts::PUT#0": {"category":"xero","sink":"createAuditLog","action":"XERO_WEBHOOK_THRESHOLD_UPDATED"},
   "src/app/api/auth/[...nextauth]/route.ts::POST#0": {"category":"admin","sink":"createStructuredAuditLog","action":"ADMIN_PREVIEW_STOPPED"},
   "src/app/api/auth/change-password/route.ts::POST#0": {"category":"security","sink":"auditLog.create","action":"member.password.changed"},
-  "src/app/api/auth/confirm-email-change/route.ts::GET#0": {"category":"security","sink":"createStructuredAuditLog","action":"EMAIL_CHANGED"},
+  "src/app/api/auth/confirm-email-change/route.ts::POST#0": {"category":"security","sink":"createStructuredAuditLog","action":"EMAIL_CHANGED"},
   "src/app/api/auth/request-email-change/route.ts::POST#0": {"category":"security","sink":"createStructuredAuditLog","action":"EMAIL_CHANGE_REQUESTED"},
   "src/app/api/auth/reset-password/route.ts::POST#0": {"category":"security","sink":"auditLog.create","action":"member.password_reset.completed"},
   "src/app/api/bookings/[id]/arrival-time/route.ts::DELETE#0": {"category":"booking","sink":"logAudit","action":"booking.expected_arrival_time.cleared"},
