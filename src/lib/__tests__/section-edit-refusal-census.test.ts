@@ -41,14 +41,12 @@
 // (`src/lib/admin-query-error.ts`), which hands a 403 to
 // `wordedForbiddenRefusal` itself, is not one either.
 //
-// The sites that existed when the census was widened are listed, one by one,
-// in `support/admin-refusal-pending.ts`. The comparison is exact: a new site,
-// a second copy of a listed one, and an entry whose site has gone all fail.
-// Each area's migration removes its own entries; the list is never refreshed
-// from a scan, and the last migration deletes it and requires no site. No
-// entry excuses `ForbiddenSaveError`, or a `status`, `reason` or
-// `apiRefusalFromResponse` site in a file that calls `useSectionEditState`:
-// those were already refused before the list existed.
+// No site is excused. The sites that existed when the census was widened were
+// each moved to the shared readers, area by area, and the list that held them is
+// gone: a new site fails here with its file and line. Fix it by moving it to the
+// shared readers in `src/hooks/use-section-edit-state.ts`; never add an exception.
+// `ForbiddenSaveError` and a `status`, `reason` or `apiRefusalFromResponse` site
+// in a file that calls `useSectionEditState` were refused before any list.
 //
 // It reads the tree from disk, so `pnpm run test:related` cannot reach it — run
 // it by name (`pnpm run test:named`) when an admin file's error handling
@@ -58,7 +56,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { AST_CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
-import { pending } from "./support/admin-refusal-pending";
 import { adminRoots, differences, scanRefusals, type Site } from "./support/admin-refusal-scan";
 
 const HOOK = "src/hooks/use-section-edit-state.ts";
@@ -84,7 +81,7 @@ const scan = (text: string, file = card) => scanRefusals(file, text).sites;
 const refusal = "if (res.status === 403) setError(copy);";
 
 describe("section-edit refusal census (#5347)", () => {
-  it("keeps only reviewed sites until each area migrates, then retires the pending list", () => {
+  it("finds no site: every admin file reads a refused reply through the shared readers", () => {
     const sites: Site[] = [];
     // Each admin root is seen to hold both kinds of file, so neither half of
     // the census can go quiet because its files stopped being found.
@@ -99,7 +96,7 @@ describe("section-edit refusal census (#5347)", () => {
     }
     expect(adopters).toBeGreaterThanOrEqual(30);
     expect([...discovered].sort()).toEqual(adminRoots.flatMap(root => [`${root} hook card`, `${root} other`]).sort());
-    expect(differences(sites, pending), "INV-SSOT-001: remove migrated sites, never refresh the list").toEqual([]);
+    expect(differences(sites, {}), "INV-SSOT-001: move the site to the shared readers, never excuse it").toEqual([]);
   }, AST_CENSUS_TIMEOUT_MS);
 
   it.each(adminRoots.flatMap(root => [root + "page.tsx", root + "use-load.ts"]))(
