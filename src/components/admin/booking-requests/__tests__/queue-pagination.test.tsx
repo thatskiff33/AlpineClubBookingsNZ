@@ -692,7 +692,7 @@ describe("every booking queue shows no rows after a failed read", () => {
     global.fetch = vi.fn(async (input: unknown) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname !== route) return jsonResponse({});
-      if (pageOf(url) === "2") return jsonResponse({ error: "The queue is unavailable." }, 503);
+      if (pageOf(url) === "2") return jsonResponse({ error: "The queue is unavailable." }, 400);
       return jsonResponse(envelope([row], 1, 100));
     }) as unknown as typeof fetch;
     render(panel());
@@ -716,7 +716,7 @@ describe("every booking queue shows no rows after a failed read", () => {
       if (url.pathname !== route) return jsonResponse({});
       reads += 1;
       return reads === 1
-        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        ? jsonResponse({ error: "The queue is unavailable." }, 400)
         : jsonResponse(envelope([row], 1, 100));
     }) as unknown as typeof fetch;
     render(panel());
@@ -741,7 +741,7 @@ describe("every booking queue shows no rows after a failed read", () => {
       if (pageOf(url) !== "2") return jsonResponse(envelope([row], 1, 100));
       laterReads += 1;
       return laterReads === 1
-        ? jsonResponse({ error: "The queue is unavailable." }, 503)
+        ? jsonResponse({ error: "The queue is unavailable." }, 400)
         : jsonResponse(envelope([row], 2, 100));
     }) as unknown as typeof fetch;
     render(panel());
@@ -766,7 +766,7 @@ describe("every booking queue shows no rows after a failed read", () => {
         reads += 1;
         return reads === 1
           ? jsonResponse(envelope([booking, { ...booking, id: "booking-2" }], 1, 100))
-          : jsonResponse({ error: "The queue is unavailable." }, 503);
+          : jsonResponse({ error: "The queue is unavailable." }, 400);
       }
       if (url.pathname === "/api/admin/bookings/booking-1/review" && init?.method === "PATCH") {
         return jsonResponse({ success: true });
@@ -795,7 +795,7 @@ describe("every booking queue shows no rows after a failed read", () => {
         reads += 1;
         if (reads === 1) return jsonResponse(envelope([booking, { ...booking, id: "booking-2" }], 1, 100));
         return reads === 2
-          ? jsonResponse({ error: "The queue is unavailable." }, 503)
+          ? jsonResponse({ error: "The queue is unavailable." }, 400)
           : jsonResponse(envelope([{ ...booking, id: "booking-2" }], 1, 99));
       }
       if (url.pathname === "/api/admin/bookings/booking-1/review" && init?.method === "PATCH") {

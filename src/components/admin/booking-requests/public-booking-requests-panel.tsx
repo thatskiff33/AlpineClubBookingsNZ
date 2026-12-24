@@ -3,7 +3,8 @@ import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import { adminHref } from "@/lib/admin-hubs";
 import { amountFieldLabel, invalidAmountMessage } from "@/lib/amount-field-copy";
-import { apiRefusalFromResponse, refusalMessageOr } from "@/lib/api-error-message";
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import Link from "next/link";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -541,7 +542,7 @@ export function PublicBookingRequestsPanel({
     setError("");
     try {
       const response = await fetch(`/api/admin/booking-requests?status=${filter}&page=${page}`);
-      if (!response.ok) throw await apiRefusalFromResponse(response, LOAD_FALLBACK);
+      if (!response.ok) throw await refusals.requestsLoad(response, LOAD_FALLBACK);
       const data = await response.json();
       const rows: PublicBookingRequestData[] = Array.isArray(data?.data) ? data.data : [];
       const pinned = await fetchOffPageQueueRecord("/api/admin/booking-requests", "requestId", requestId, rows);
@@ -890,7 +891,7 @@ export function PublicBookingRequestsPanel({
         if (pricingMode === "OVERALL_TOTAL") {
           const totalCents = dollarsToCents(optionTotalInputValue(request, optionId));
           if (totalCents == null) {
-            throw new Error(invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} total` }));
+            throw new ApiRefusalError(invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} total` }));
           }
           return {
             id: optionId,
@@ -907,7 +908,7 @@ export function PublicBookingRequestsPanel({
             rateInputs[key] ?? suggestedRateDollars(request, combo),
           );
           if (rateCents == null) {
-            throw new Error(
+            throw new ApiRefusalError(
               invalidAmountMessage(format, { what: `the ${optionLabel(optionId).toLowerCase()} ${combo.ageTier} ${combo.isMember ? "member" : "non-member"} rate` })
             );
           }
@@ -937,9 +938,9 @@ export function PublicBookingRequestsPanel({
           ...(childCounts ? { childCounts } : {}),
         }),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to create quote");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        throw refusals.quoteSave(response, data);
       }
       // #3412: the numbers are now stored on the request, so drop the local
       // edit and let the boxes prefill from what was saved. Kept, the unsaved
@@ -955,7 +956,7 @@ export function PublicBookingRequestsPanel({
       toast.success("Quote saved");
       await fetchRequests();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to create quote");
+      showActionError(refusalMessageOr(err, refusals.QUOTE_SAVE_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -996,9 +997,9 @@ export function PublicBookingRequestsPanel({
             }
           : {}),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to send quote");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        throw refusals.quoteSend(response, data);
       }
       const deliveryError =
         data.emailDelivered === false
@@ -1010,7 +1011,7 @@ export function PublicBookingRequestsPanel({
       await fetchRequests();
       if (deliveryError) showActionError(deliveryError);
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to send quote");
+      showActionError(refusalMessageOr(err, refusals.QUOTE_SEND_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -1024,16 +1025,14 @@ export function PublicBookingRequestsPanel({
         `/api/admin/booking-requests/${request.id}/resend-attendee-confirmation`,
         { method: "POST" },
       );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to re-send the attendee link");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        throw refusals.resendLink(response, data);
       }
       toast.success(`Attendee confirmation link sent to ${data.sentTo}`);
       await fetchRequests();
     } catch (err) {
-      showActionError(
-        err instanceof Error ? err.message : "Failed to re-send the attendee link",
-      );
+      showActionError(refusalMessageOr(err, refusals.RESEND_LINK_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -1057,21 +1056,21 @@ export function PublicBookingRequestsPanel({
           ownerContactMemberId: mappedOwnerContactId(request),
         }),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (response.status === 409 && Array.isArray(data.fullNights)) {
-          throw new Error(
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        if (response.status === 409 && Array.isArray(data?.fullNights)) {
+          throw new ApiRefusalError(
             `The lodge is at capacity for: ${data.fullNights
               .map((d: string) => formatStayDate(d, format))
               .join(", ")}`
           );
         }
-        throw new Error(data.error || "Failed to hold slots");
+        throw refusals.holdSlots(response, data);
       }
       toast.success(data.reused ? "Slots were already held" : "Slots held");
       await fetchRequests();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to hold slots");
+      showActionError(refusalMessageOr(err, refusals.HOLD_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -1086,9 +1085,9 @@ export function PublicBookingRequestsPanel({
         `/api/admin/booking-requests/${request.id}/release-hold`,
         { method: "POST" }
       );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to release hold");
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        throw refusals.releaseHold(response, data);
       }
       toast.success("Hold released. You can now change the contact and re-hold.");
       setReleaseConfirmId(null);
@@ -1100,7 +1099,7 @@ export function PublicBookingRequestsPanel({
       });
       await fetchRequests();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to release hold");
+      showActionError(refusalMessageOr(err, refusals.RELEASE_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -1116,15 +1115,15 @@ export function PublicBookingRequestsPanel({
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`
       );
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to search members");
+      if (!response.ok || !Array.isArray(data.members)) {
+        throw refusals.memberSearch(response, data);
       }
       setMemberResults((prev) => ({
         ...prev,
-        [key]: Array.isArray(data.members) ? data.members : [],
+        [key]: data.members,
       }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to search members");
+      setError(refusalMessageOr(err, "Failed to search members"));
     }
   }
 
@@ -1248,7 +1247,7 @@ export function PublicBookingRequestsPanel({
         if (headcountRaw != null && headcountRaw.trim() !== "") {
           const headcount = Number(headcountRaw);
           if (!Number.isInteger(headcount) || headcount < 1) {
-            throw new Error("Enter a whole number of guests to price");
+            throw new ApiRefusalError("Enter a whole number of guests to price");
           }
           if (headcount !== request.guests.length) {
             payload.pricedHeadcount = headcount;
@@ -1258,7 +1257,7 @@ export function PublicBookingRequestsPanel({
         if (priceRaw != null && priceRaw.trim() !== "") {
           const cents = dollarsToCents(priceRaw);
           if (cents == null) {
-            throw new Error(invalidAmountMessage(format, { what: "the price override" }));
+            throw new ApiRefusalError(invalidAmountMessage(format, { what: "the price override" }));
           }
           payload.priceOverrideCents = cents;
         }
@@ -1283,16 +1282,16 @@ export function PublicBookingRequestsPanel({
             }
           : {}),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (response.status === 409 && Array.isArray(data.fullNights)) {
-          throw new Error(
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        if (response.status === 409 && Array.isArray(data?.fullNights)) {
+          throw new ApiRefusalError(
             `The lodge is at capacity for: ${data.fullNights
               .map((d: string) => formatStayDate(d, format))
               .join(", ")}`
           );
         }
-        throw new Error(data.error || "Failed to approve request");
+        throw refusals.approve(response, data);
       }
       if (data.type === "MEMBER_WHOLE_LODGE") {
         // #2263: the conflict list is ADMIN-ONLY and never reaches the member.
@@ -1346,7 +1345,7 @@ export function PublicBookingRequestsPanel({
       notifyAdminQueueChanged();
       await fetchRequests();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to approve request");
+      showActionError(refusalMessageOr(err, refusals.APPROVE_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }
@@ -1385,9 +1384,9 @@ export function PublicBookingRequestsPanel({
           notifyMember: notifyRequester,
         }),
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        if (data.requestDeclined === true) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
+        if (data?.requestDeclined === true) {
           const recoveryBase = data.holdReleasePending === true
             ? "The request was declined, but its capacity hold still needs to be released. Do not decline this request again."
             : data.holdReleaseStatusUnconfirmed === true
@@ -1419,7 +1418,7 @@ export function PublicBookingRequestsPanel({
           setRecoveryAttentionVersion((version) => version + 1);
           return;
         }
-        throw new Error(data.error || "Failed to decline request");
+        throw refusals.decline(response, data);
       }
       toast.success(
         "Request declined" +
@@ -1428,7 +1427,7 @@ export function PublicBookingRequestsPanel({
       notifyAdminQueueChanged();
       await fetchRequests();
     } catch (err) {
-      showActionError(err instanceof Error ? err.message : "Failed to decline request");
+      showActionError(refusalMessageOr(err, refusals.DECLINE_UNCONFIRMED));
     } finally {
       setActioningId(null);
     }

@@ -1,4 +1,5 @@
 "use client";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 
 import Link from "next/link";
@@ -143,7 +144,12 @@ export function useFinishedStayQuotes(onError: (message: string) => void) {
               ? data.nightDetails
               : null,
         });
-        onError(data.error || "Could not work out the figures for this change");
+        onError(refusals.figuresPreview(response.status, data));
+        return;
+      }
+      if (!data.quote) {
+        patch(id, { loading: false });
+        onError("Could not work out the figures for this change");
         return;
       }
       patch(id, {

@@ -1,4 +1,5 @@
 "use client";
+import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import { fetchWithRecentAuth } from "@/components/confirm-its-you";
 /**
  * CORRECT THIS REQUEST — the officer's form for #2936.
@@ -251,13 +252,13 @@ export function BookingRequestCorrectionEditor(props: {
           body: JSON.stringify(body),
         },
       );
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data) {
         // A correction that saved but could not free its beds is NOT a failed
         // save, and saying so is the difference between the officer re-typing
         // it and the officer releasing the hold.
-        props.onError(data.error || "Could not correct this request");
-        if (data.corrected) {
+        props.onError(refusals.correction(response, data));
+        if (data?.corrected) {
           setOpen(false);
           props.onCorrected("Correction saved; check this request's held beds");
         }
@@ -281,10 +282,8 @@ export function BookingRequestCorrectionEditor(props: {
       ].filter(Boolean);
       setOpen(false);
       props.onCorrected(parts.join("; "));
-    } catch (err) {
-      props.onError(
-        err instanceof Error ? err.message : "Could not correct this request",
-      );
+    } catch {
+      props.onError(refusals.CORRECTION_UNCONFIRMED); // no answer: a refused reply is worded above
     } finally {
       setSaving(false);
     }
