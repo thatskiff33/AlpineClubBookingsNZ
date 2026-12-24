@@ -2132,10 +2132,16 @@ hooks, `src/lib` request wrappers, and components that serve both an admin and a
 member) is worded through the same readers (#5347 step 14). `AuditTimeline`
 requires its view sentence, because its routes need different permissions, and
 the requested-room editor requires its `audience`; a member is told a sentence
-from `src/lib/member-refusal-copy.ts`, never "your admin role". Every member
-search reads a refusal through `src/hooks/member-search-refusal.ts`: both search
+from `src/lib/member-refusal-copy.ts`, never "your admin role". Every
+control that finds a member to pick through one of the two search routes
+(`GET /api/admin/members`, `GET /api/admin/family-groups/member-search`) reads a
+refusal through `src/hooks/member-search-refusal.ts`, most of them by way of
+`useDebouncedMemberSearch`, and never says that nobody was found beside it. Both
 routes answer an admin without Membership view with the same 401 as a lapsed
-sign-in, so that sentence names both causes. A Xero read keeps the worded 502 and
+sign-in, so that sentence names both causes. Two reads of the members route are
+not such a control and keep their own handling: the members list, and the audit
+log's look-up of the name for a member id already in the address, which falls
+back to a neutral label. A Xero read keeps the worded 502 and
 503 (`src/hooks/xero-read-refusal.ts`), and `admin-member-xero-actions.ts` sends
 its writes through `sendWrite` with the recovery flags kept. The census does not
 scan these roots: most of what it would find there is server code, or a member or
