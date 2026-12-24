@@ -50,9 +50,12 @@ import type { AdminPermissionArea } from "@/lib/admin-permissions";
 
 import {
   assertPersonalDetailIsDeclared,
+  assertPersonalReadExemptionIsBounded,
   assertSearchHitRefsAreExact,
   closedStringEnumOf,
+  isExemptPersonalRead,
   type DiagnosticsPersonalDetailClass,
+  type DiagnosticsPersonalReadExemption,
   type DiagnosticsSearchHitRefs,
 } from "./personal-detail";
 import {
@@ -226,9 +229,20 @@ interface DiagnosticsToolSpecBase<TArgs> {
    *
    * It may not travel with a consent record (the entry would then be gated anyway,
    * and the two declarations would disagree) or with `operatorOnly` (gate 4a governs a
-   * search, so there is nothing to be exempt from).
+   * search, so there is nothing to be exempt from). NOR MAY IT ALLOW A PERSONAL READ:
+   * an entry that surfaces personal data and names no record needs the closed
+   * `personalReadExemption` below.
    */
   consentRecordExemption?: string;
+  /**
+   * For an entry that names a person but is not about a record an operator can select:
+   * the closed reason it may (owner decision, 18 Dec 2026, ALP-946). Accepted only with
+   * `surfacesPersonalData`, `personalDetail: "names_or_free_text"`, no consent record,
+   * no `operatorOnly`, and one required `eventRef` as the whole input. Gate 4b then
+   * asks for the personal-details tick and counts the lookup. See
+   * `DiagnosticsPersonalReadExemption`.
+   */
+  personalReadExemption?: DiagnosticsPersonalReadExemption;
   /**
    * Argument keys whose ACCEPTED value is LOW-ENTROPY — a value an offline reader
    * of the audit metadata could enumerate and match against an unkeyed digest.
@@ -397,6 +411,8 @@ interface DiagnosticsToolEntryBase {
   searchHitRefs?: DiagnosticsSearchHitRefs;
   /** See the spec field: why this record-id-taking entry names no consent record. */
   consentRecordExemption?: string;
+  /** See the spec field: the closed reason this entry may name a person. */
+  personalReadExemption?: DiagnosticsPersonalReadExemption;
   /** See the spec field: a record SEARCH, gated on an operator act or their tick. */
   operatorOnly?: boolean;
   /** See the spec field: keys whose accepted value must not reach a durable digest. */
@@ -560,6 +576,11 @@ function hasReservedArgumentKey(raw: unknown): boolean {
  * operator allow searching at all" — and an entry that is neither would have no gate
  * at all.
  *
+ * ONE CLOSED THIRD ANSWER (owner decision, 18 Dec 2026, ALP-946): a
+ * `personalReadExemption`, for naming the member recorded against one audit event. Its
+ * gate is the personal-details tick plus a count, and the shape it may take is checked
+ * by `assertPersonalReadExemptionIsBounded`.
+ *
  * THE KIND MAY BE STATIC OR PER-INVOCATION, and exactly one of the two (#2785
  * review). `consentRecordKind` is the same kind every time; `consentRecordKindByArg`
  * is for the entries whose subject is chosen by an argument, and it must be
@@ -601,10 +622,16 @@ function assertConsentDeclarationIsComplete<TArgs>(
   if (spec.consentRecordKindByArg !== undefined) {
     assertConsentRecordKindMapIsExhaustive(spec);
   }
+  assertPersonalReadExemptionIsBounded(spec, acceptedArgKeys(spec));
   assertConsentRecordScopeIsDeclared(spec, hasRecord, isSearch);
-  if (spec.surfacesPersonalData && !hasRecord && !isSearch) {
+  if (
+    spec.surfacesPersonalData &&
+    !hasRecord &&
+    !isSearch &&
+    !isExemptPersonalRead(spec)
+  ) {
     throw new Error(
-      `Diagnostics tool ${spec.id} declares surfacesPersonalData but names neither the record it is about (a record kind + consentRecordArgKey) nor operatorOnly: true. ADR-004 §1's consent gate cannot be applied to it.`,
+      `Diagnostics tool ${spec.id} declares surfacesPersonalData but names neither the record it is about (a record kind + consentRecordArgKey) nor operatorOnly: true, and carries no personalReadExemption. ADR-004 §1's consent gate cannot be applied to it.`,
     );
   }
   if (isSearch && hasRecord) {
@@ -720,6 +747,14 @@ function assertReadOnlySeamDeclarationIsComplete<TArgs>(
 const CONSENT_RECORD_ID_PROBE = "clz0000000abcdefghijklmno";
 const NOT_A_RECORD_ID_PROBE = "not a record id!";
 
+/** Every key the entry's own schema accepts, or `null` when it is not a plain object. */
+function acceptedArgKeys<TArgs>(
+  spec: DiagnosticsToolSpec<TArgs>,
+): string[] | null {
+  const schema: unknown = spec.argsSchema;
+  return schema instanceof z.ZodObject ? Object.keys(schema.shape) : null;
+}
+
 /**
  * The REQUIRED arguments of this entry that take an exact identifier, or `null` when
  * the schema cannot be introspected at all.
@@ -775,7 +810,8 @@ function requiredRecordIdArgKeys<TArgs>(
  * So the rule is enforced from the ARGUMENT SCHEMA, which no author can forget to
  * write: an entry with a required argument that takes an exact identifier must either
  * name the record (a kind + `consentRecordArgKey`), declare itself a search
- * (`operatorOnly`, governed by gate 4a instead), or carry a reviewed
+ * (`operatorOnly`, governed by gate 4a instead), be an exempt personal read (one audit
+ * event, governed by the tick and a count), or carry a reviewed
  * `consentRecordExemption` saying why the thing it names is not a record an operator
  * could ever have included. It throws at module-body time, before `DIAGNOSTICS_TOOLS`
  * is assembled, for the reason the sibling assert does: a diagnostics feature that
@@ -813,7 +849,7 @@ function assertConsentRecordScopeIsDeclared<TArgs>(
     return;
   }
 
-  if (hasRecord || isSearch) return;
+  if (hasRecord || isSearch || isExemptPersonalRead(spec)) return;
   if (recordIdKeys !== null && recordIdKeys.length === 0) return;
 
   throw new Error(
@@ -889,6 +925,7 @@ export function defineDiagnosticsTool<TArgs>(
     personalDetail: spec.personalDetail,
     searchHitRefs: spec.searchHitRefs,
     consentRecordExemption: spec.consentRecordExemption,
+    personalReadExemption: spec.personalReadExemption,
     operatorOnly: spec.operatorOnly,
     lowEntropyArgKeys: spec.lowEntropyArgKeys,
     evidenceScope: spec.evidenceScope,

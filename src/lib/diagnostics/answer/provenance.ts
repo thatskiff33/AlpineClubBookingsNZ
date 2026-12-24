@@ -46,6 +46,7 @@ import {
   type DiagnosticsWithheldSummary,
 } from "../tools/definitions";
 import { diagnosticsToolRequiresProviderCheck } from "../tools/registry";
+import type { DiagnosticsEventActorCounts } from "../tools/session";
 import type { DiagnosticsAskProvenance, DiagnosticsAskSource } from "./contract";
 import { must } from "@/lib/indexed-access";
 
@@ -117,6 +118,35 @@ function agoPhrase(observedAt: string, now: Date): string {
   return hours === 1 ? "an hour ago" : `${hours} hours ago`;
 }
 
+/** What each no-record caveat sends the operator to, by what this page and caller have. */
+const NO_RECORD_CHOSEN_REMEDIES = {
+  /** The page has record buttons, and search could be ticked. */
+  noRecordChosenButtonOrSearch: `choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
+  /** This caller has no search to tick. */
+  noRecordChosenButton: `choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
+  /** Asked from a page with no record button. */
+  noRecordChosenSearch: `tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
+  /** No record button on this page, and this caller has no search to tick. */
+  noRecordChosenElsewhere: `ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
+} as const;
+
+/**
+ * "No record was chosen", and what that left unread.
+ *
+ * AN EVENT LOOKUP NEEDS NO RECORD (ALP-946), so "no record's data was read" stops being
+ * true the moment one returns an event: that is an event's data, and usually a member's
+ * name. The exception is then stated in the same sentence, whether or not the event
+ * named anybody. It gives no number: other tools list audit events too, so the lookups
+ * are not the total read. Who was named has its own caveat, and that one is counted.
+ */
+function noRecordChosenCaveat(
+  remedy: keyof typeof NO_RECORD_CHOSEN_REMEDIES,
+  eventsFound: number,
+): string {
+  const beyond = eventsFound === 0 ? "" : " beyond audit events";
+  return `no record was chosen, so no record's data was read${beyond} — ${NO_RECORD_CHOSEN_REMEDIES[remedy]}`;
+}
+
 /**
  * The caveats that name a consent control, each built from that control's shared
  * label. Exported so the tests compare the line against the same constants rather
@@ -124,19 +154,22 @@ function agoPhrase(observedAt: string, now: Date): string {
  */
 export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   personalDetailsWithheld: `names, email addresses and typed text were not read — tick “${DIAGNOSTICS_CONSENT_COPY.record.label}” to include them`,
+  /**
+   * The same refusal with the box ALREADY ticked, on a page older than the wording it
+   * now carries (ALP-946). "Tick it" would send the operator to a box that is ticked, and
+   * that page shows it under its old label, so the label is not quoted.
+   */
+  personalDetailsWordingOutdated: `who an audit event was recorded against was not read — this page was opened before the wording beside the personal-details box changed, so open this page again in a new tab and tick it there`,
   /** A record outside the question was refused, on a page whose rows have record buttons. */
   recordNotIncluded: `a record that is not part of this question was not read — choose it with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} to include it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   /** The same refusal, asked from a page with no record button to send the operator to. */
   recordNotIncludedElsewhere: `a record that is not part of this question was not read — to include it, ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE} for it (${DIAGNOSTICS_MEMBER_NO_BUTTON_HINT})`,
   searchWithheld: `a search was not run — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}” to allow it`,
-  /** No record on the question: the page has record buttons, and search could be ticked. */
-  noRecordChosenButtonOrSearch: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}, or tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”`,
-  /** No record on the question, and this caller has no search to tick. */
-  noRecordChosenButton: `no record was chosen, so no record's data was read — choose one with ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
-  /** No record on the question, asked from a page with no record button. */
-  noRecordChosenSearch: `no record was chosen, so no record's data was read — tick “${DIAGNOSTICS_CONSENT_COPY.search.label}”, or ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
-  /** No record, no record button on this page, and this caller has no search to tick. */
-  noRecordChosenElsewhere: `no record was chosen, so no record's data was read — ask from a list that has ${DIAGNOSTICS_RECORD_CONTROL_PHRASE}`,
+  // No record on the question, and no event looked up. One per remedy, above.
+  noRecordChosenButtonOrSearch: noRecordChosenCaveat("noRecordChosenButtonOrSearch", 0),
+  noRecordChosenButton: noRecordChosenCaveat("noRecordChosenButton", 0),
+  noRecordChosenSearch: noRecordChosenCaveat("noRecordChosenSearch", 0),
+  noRecordChosenElsewhere: noRecordChosenCaveat("noRecordChosenElsewhere", 0),
   /**
    * The deployed code could not be consulted (ALP-947): no knowledge bundle, or one that
    * failed verification and is therefore not used. Without this the line said an answer
@@ -145,6 +178,17 @@ export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
   codeUnavailable:
     "the deployed code could not be consulted, so nothing in this answer comes from it",
 } as const;
+
+/**
+ * "The assistant was given the name of the member recorded against 1 audit event",
+ * pluralised (ALP-946). Given, not "named": the count is of what a lookup returned, and
+ * the answer may not use it, or may never have arrived.
+ */
+export function diagnosticsEventActorsNamedCaveat(count: number): string {
+  return count === 1
+    ? "the assistant was given the name of the member recorded against 1 audit event"
+    : `the assistant was given the names of the members recorded against ${count} audit events`;
+}
 
 /** "1 record found by search joined this question", pluralised. */
 export function diagnosticsSearchJoinedCaveat(count: number): string {
@@ -165,6 +209,10 @@ export interface BuildDiagnosticsProvenanceInput {
   withheld?: DiagnosticsWithheldSummary;
   /** How many records an exact search added to this question's ledger (ALP-945). */
   searchJoinedCount?: number;
+  /** What this question's event-actor lookups returned, from its tool session (ALP-946). */
+  eventActors?: DiagnosticsEventActorCounts;
+  /** The personal-details box was ticked, under wording older than the current (ALP-946). */
+  consentWordingOutdated?: boolean;
   /**
    * Whether the deployed-code knowledge bundle was loaded and verified for this question
    * (ALP-947). Defaults to "available" so a caller with no bundle state keeps its line.
@@ -196,6 +244,8 @@ export function buildDiagnosticsProvenance(
   const hasConsentWithheld = input.summary.hasConsentWithheld;
   const withheld = input.withheld;
   const searchJoinedCount = Math.max(0, Math.trunc(input.searchJoinedCount ?? 0));
+  const eventActorsFound = Math.max(0, Math.trunc(input.eventActors?.found ?? 0));
+  const eventActorsNamedCount = Math.max(0, Math.trunc(input.eventActors?.named ?? 0));
   const hasSearchWithheld = input.summary.hasSearchWithheld;
   const hasPartialEvidence = sources.some((source) => isPartialState(source.state));
   const hasStaleEvidence = sources.some((source) => isStaleState(source.state));
@@ -281,7 +331,11 @@ export function buildDiagnosticsProvenance(
     );
   }
   if (hasPersonalDetailsWithheld) {
-    caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld);
+    caveats.push(
+      input.consentWordingOutdated === true
+        ? DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWordingOutdated
+        : DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
+    );
   }
   if (hasConsentWithheld) {
     // ONLY A PAGE THAT HAS THE BUTTON IS TOLD TO PRESS IT (ALP-945 review). A member's
@@ -303,20 +357,24 @@ export function buildDiagnosticsProvenance(
   // used to give the operator no hint that choosing a record would have got them a
   // real one. It names only controls this caller and this page actually have.
   if (withheld?.noRecordChosen && !withheld.noDataAccess) {
-    caveats.push(
-      withheld.pageHasRecordButton
-        ? withheld.searchOff
-          ? DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButtonOrSearch
-          : DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenButton
-        : withheld.searchOff
-          ? DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenSearch
-          : DIAGNOSTICS_PROVENANCE_CAVEATS.noRecordChosenElsewhere,
-    );
+    const remedy = withheld.pageHasRecordButton
+      ? withheld.searchOff
+        ? "noRecordChosenButtonOrSearch"
+        : "noRecordChosenButton"
+      : withheld.searchOff
+        ? "noRecordChosenSearch"
+        : "noRecordChosenElsewhere";
+    caveats.push(noRecordChosenCaveat(remedy, eventActorsFound));
   }
   // A COUNT, NEVER WHICH. With search on it is the assistant that picks which
   // exactly-searched record to read, so the operator is told that it did.
   if (searchJoinedCount > 0) {
     caveats.push(diagnosticsSearchJoinedCaveat(searchJoinedCount));
+  }
+  // THE SAME RULE FOR A PERSON (ALP-946). The one read behind the tick that is about no
+  // selected record, so its result is said here whatever else the line says.
+  if (eventActorsNamedCount > 0) {
+    caveats.push(diagnosticsEventActorsNamedCaveat(eventActorsNamedCount));
   }
   if (codeUnavailable) {
     caveats.push(DIAGNOSTICS_PROVENANCE_CAVEATS.codeUnavailable);
@@ -357,6 +415,7 @@ export function buildDiagnosticsProvenance(
     hasConsentWithheld,
     hasSearchWithheld,
     searchJoinedCount,
+    eventActorsNamedCount,
     hasPartialEvidence,
     hasStaleEvidence,
     hasProviderCheckRequired,

@@ -4042,8 +4042,10 @@ database role is cluster state, needs a secret the schema must never contain (th
 deploy derives it from the application's database password), and its `SELECT`
 allowlist is declared in public code so "which tables can Diagnostics read" is answerable by
 reading one file. The delivered support, booking/membership and finance packs
-(AID-6A/B/C, #2375–#2377) declare **26 relations and 243 columns**, every grant by
-column. `AuditLog` is limited to nine stable-code/correlation columns; credentials,
+(AID-6A/B/C, #2375–#2377, and ALP-946) declare **27 relations and 255 columns**, every
+grant by column. `AuditLog` is limited to ten: stable codes, correlation keys and the
+actor's id, which is joined on and never returned. `EmailLog` gives delivery state, never
+an address or a body; credentials,
 provider payloads, free text and undeclared personal fields remain unreadable. A
 column grant makes the refusal PostgreSQL's own, so `SELECT "ipAddress" FROM
 "AuditLog"` fails as the diagnostics role. The runtime self-check verifies both

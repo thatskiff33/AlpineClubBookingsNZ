@@ -34,6 +34,7 @@ import {
   listDiagnosticsToolDefinitions,
   summariseDiagnosticsWithheld,
 } from "../definitions";
+import { isExemptPersonalRead } from "../personal-detail";
 import { DIAGNOSTICS_SUBSTRATE_PROBE_TOOL_ID, DIAGNOSTICS_TOOLS } from "../registry";
 
 /** A record id of the shape the ledger holds, for the investigations below. */
@@ -268,8 +269,12 @@ describe("consent also decides what is worth OFFERING (#2785)", () => {
   const SEARCH_TOOL_IDS = DIAGNOSTICS_TOOLS.filter(
     (tool) => tool.operatorOnly === true,
   ).map((tool) => tool.id);
+  /** Named on the audit event, not on a selected record (ALP-946). */
+  const EVENT_ACTOR_TOOL_IDS = DIAGNOSTICS_TOOLS.filter(isExemptPersonalRead).map(
+    (tool) => tool.id,
+  );
   const PERSONAL_DATA_TOOL_IDS = DIAGNOSTICS_TOOLS.filter(
-    (tool) => tool.surfacesPersonalData && tool.operatorOnly !== true,
+    (tool) => tool.surfacesPersonalData && declaresConsentRecord(tool),
   ).map((tool) => tool.id);
   /** Every entry gate 4b's RECORD SCOPE governs, personal-data ones included. */
   const PER_RECORD_TOOL_IDS = DIAGNOSTICS_TOOLS.filter((tool) =>
@@ -294,6 +299,26 @@ describe("consent also decides what is worth OFFERING (#2785)", () => {
       PERSONAL_DATA_TOOL_IDS.length,
     );
     expect(NON_PERSONAL_PER_RECORD_TOOL_IDS.length).toBe(5);
+    expect(EVENT_ACTOR_TOOL_IDS.length).toBe(5);
+  });
+
+  it("offers the event-actor tools with the tick OFF and nothing selected, so the refusal is named (ALP-946)", () => {
+    // They are about no record, so there is no record to wait for; and withholding them
+    // while the tick is off would leave the answer no way to say a name was left out.
+    for (const consent of [
+      ledger(false, false),
+      ledger(true, false),
+      createDiagnosticsConsentLedger({
+        recordConsentGranted: false,
+        peopleSearchGranted: false,
+        selectedRecords: [],
+      }),
+    ]) {
+      const offered = listDiagnosticsToolDefinitions(ALL_AREAS, consent).map(
+        (definition) => definition.name,
+      );
+      for (const id of EVENT_ACTOR_TOOL_IDS) expect(offered, id).toContain(id);
+    }
   });
 
   it("withholds the SEARCH tools until the operator ticks people-search", () => {

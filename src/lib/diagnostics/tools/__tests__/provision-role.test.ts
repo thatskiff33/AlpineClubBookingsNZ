@@ -28,6 +28,7 @@ import {
   formatAiDiagnosticsProvisionNote,
   parseAiDiagnosticsProvisionNote,
 } from "../provision-note";
+import { DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS } from "../packs/audit-actor";
 import { DIAGNOSTICS_TOOLS } from "../registry";
 
 const base = {
@@ -805,19 +806,20 @@ describe("the SELECT-only grant allowlist matches what the statements read", () 
    * kept them together.
    */
   it("grants exactly the census the deployment and pack documents quote", () => {
-    expect(SELECT_GRANTS.length).toBe(26);
+    expect(SELECT_GRANTS.length).toBe(27);
     expect(
       SELECT_GRANTS.reduce(
         (total, grant) => total + (grant.columns?.length ?? 0),
         0,
       ),
       "update docs/ai-diagnostics/deployment.md and tool-pack-booking-membership.md in the same commit",
-    ).toBe(243);
+    ).toBe(255);
   });
 
   it("pins the documented column census for every relation, not only the total", () => {
     const expected = {
-      AuditLog: 9,
+      AuditLog: 10,
+      EmailLog: 11,
       Payment: 22,
       PaymentTransaction: 12,
       PaymentRefund: 10,
@@ -974,6 +976,52 @@ describe("the SELECT-only grant allowlist matches what the statements read", () 
         ).toContain(`${relation}."${column}"`);
       }
     }
+  });
+
+  it("grants the delivery facts of an email and nothing that says what it said or where it went (ALP-946)", () => {
+    // Named, not derived: these are the columns the owner's decision excludes by name,
+    // and `isEmpty`-style tests on them would need the same grant.
+    const emailLog = SELECT_GRANTS.find((grant) => grant.relation === "EmailLog");
+    expect([...(emailLog?.columns ?? [])].sort()).toEqual(
+      [
+        "id",
+        "bookingId",
+        "bookingRecipientMemberId",
+        "templateName",
+        "status",
+        "deliveryBlockReason",
+        "handoverState",
+        "attempts",
+        "lastAttemptAt",
+        "sentAt",
+        "createdAt",
+      ].sort(),
+    );
+    for (const withheld of [
+      "to",
+      "subject",
+      "htmlBody",
+      "bookingRetryHtmlBody",
+      "errorMessage",
+      "messageId",
+      "providerMessageId",
+    ]) {
+      expect(emailLog?.columns, withheld).not.toContain(withheld);
+    }
+    // Keyed by address, so no column of it is safe to grant.
+    expect(SELECT_GRANTS.map((grant) => grant.relation)).not.toContain(
+      "EmailSuppression",
+    );
+  });
+
+  it("lets ONLY the event-actor statement read the audit actor (ALP-946)", () => {
+    // The column is granted to a role every SQL entry shares, so PostgreSQL no longer
+    // refuses a history or correlation query that starts naming it. This does.
+    const readers = DIAGNOSTICS_TOOLS.filter(
+      (entry) =>
+        entry.source === "select_only_sql" && entry.sql.includes("actorMemberId"),
+    ).map((entry) => entry.id);
+    expect(readers).toEqual(Object.values(DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS));
   });
 
   it("publishes the exact grant sets bidirectionally, so a same-count swap fails", () => {

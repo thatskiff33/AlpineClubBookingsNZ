@@ -14,6 +14,7 @@ import {
   type DiagnosticsAskResponse,
   type DiagnosticsAskTurn,
 } from "@/lib/diagnostics/answer/contract";
+import { DIAGNOSTICS_CONSENT_WORDING_VERSION } from "@/lib/diagnostics/consent-copy";
 
 /**
  * The Diagnostics conversation, held in memory for as long as the tab is open
@@ -281,6 +282,11 @@ export function useDiagnosticsChat(): UseDiagnosticsChat {
           transcript,
           allowPeopleSearch: askedWithPeopleSearch,
           allowRecordPersonalDetails: askedWithPersonalDetails,
+          // Only beside the tick it qualifies. A server rolled back to a build without
+          // this field refuses the whole question over a key it does not know.
+          ...(askedWithPersonalDetails
+            ? { consentWordingVersion: DIAGNOSTICS_CONSENT_WORDING_VERSION }
+            : {}),
           ...(options.recordId ? { recordId: options.recordId } : {}),
           ...(options.view ? { view: options.view } : {}),
         };

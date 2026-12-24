@@ -37,6 +37,7 @@ import {
 } from "@/lib/diagnostics/answer/contract";
 import {
   DIAGNOSTICS_CONSENT_COPY,
+  DIAGNOSTICS_CONSENT_WORDING_VERSION,
   DIAGNOSTICS_NO_PAGE_CONTEXT_COPY,
   DIAGNOSTICS_SUBJECT_COPY,
   diagnosticsRecordButtonLabel,
@@ -66,6 +67,7 @@ function answered(overrides: Partial<DiagnosticsAskResponse> = {}) {
       hasConsentWithheld: false,
       hasSearchWithheld: false,
       searchJoinedCount: 0,
+      eventActorsNamedCount: 0,
       hasPartialEvidence: false,
       hasStaleEvidence: false,
       withheldAreas: [],
@@ -261,6 +263,22 @@ describe("the consent ticks hold for the conversation (ALP-945, relaxing D9)", (
       expect(screen.getByTestId(`diagnostics-consent-${tick}-badge`)).toBeTruthy();
     },
   );
+
+  it("says which wording the personal-details tick was made under, and only when it is on (ALP-946)", async () => {
+    // Sent with the tick off it would tell the server nothing, and a server rolled back
+    // to a build without the field refuses the whole question over the unknown key.
+    renderWidget();
+    openDiagnostics();
+    await ask("why is this pending?");
+    expect(sentBody(0)).not.toHaveProperty("consentWordingVersion");
+    await screen.findByTestId("diagnostics-message-assistant");
+
+    fireEvent.click(screen.getByTestId("diagnostics-consent-record"));
+    await ask("and who changed it?", 2);
+    expect(sentBody(1).consentWordingVersion).toBe(
+      DIAGNOSTICS_CONSENT_WORDING_VERSION,
+    );
+  });
 
   it.each(TICKS)(
     "clears the $tick tick on its OWN badge, and leaves the other one on",

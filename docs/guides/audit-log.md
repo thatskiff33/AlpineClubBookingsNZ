@@ -317,7 +317,9 @@ the new arrivals. Four things are worth an operator's attention:
   and then to `admin`, in the change described below. AI Diagnostics never returns
   the stored details of an entry — only the action, category, severity, outcome,
   what kind of record it concerned and when — so the recipient's email address in
-  those entries does not travel with them.
+  those entries does not travel with them. With the personal-details box ticked it can
+  also name the member recorded against an entry, for up to three entries a question
+  ([asking who did something](ai-diagnostics.md#asking-who-did-something-or-whether-an-email-was-sent)).
 - **An officer editing a member's record is now `admin` whichever screen they
   used**, and this is the one change in this release that takes something away
   from a member rather than from an operator. The same act used to be filed three

@@ -88,14 +88,19 @@ blocked (`bookings:view` **and** `membership:view`), per-night capacity
 entry in it requires `support:view`.** Full reference:
 [tool-pack-booking-membership.md](tool-pack-booking-membership.md).
 
-The `SELECT` grant allowlist therefore names **twenty-six** relations today, and
+ALP-946 has added **six more to the support pack**: five that name the member an audit
+event was recorded against, one per domain, and one that reports whether a booking's
+emails were sent. Full reference:
+[tool-pack-support.md](tool-pack-support.md#who-an-event-was-recorded-against).
+
+The `SELECT` grant allowlist therefore names **twenty-seven** relations today, and
 every one of them is granted **by column, never wholesale**: `public."AuditLog"`
-(nine columns), the twelve finance relations AID-6C argues for one at a time, and
+(ten columns), `public."EmailLog"` (eleven), the twelve finance relations AID-6C argues for one at a time, and
 the thirteen booking and membership relations AID-6B argues for one at a time — of
 which `public."PolicyExceptionReservationNight"` is now the narrowest, at a single
 column. `public."Member"` is the one entry two packs share: AID-6C granted `id` and
 `xeroContactId` for the Xero contact linkage, and AID-6B **widens** it to
-**twenty-three columns in total** — identity and membership lifecycle, plus
+**twenty-four columns in total** — identity and membership lifecycle, plus
 `email`, plus **all three** predicate-only phone parts (`phoneCountryCode`,
 `phoneAreaCode` and `phoneNumber`) — argued column by column on
 the grant itself and in the pack doc. Read the phone parts carefully: `SELECT` on
@@ -109,8 +114,9 @@ by the diagnostics role, including `IntegrationCredential` (encrypted provider
 secrets, including the Xero OAuth token set since #3454), which stays
 permanently out of scope under ADR-007 §1. `XeroToken` is gone, not a second
 live secret store. And so is every other column of the
-twenty-six: the grants are by column, so `SELECT "ipAddress" FROM "AuditLog"`,
-`SELECT "dateOfBirth" FROM "Member"`, `SELECT "notes" FROM "Booking"` and
+twenty-seven: the grants are by column, so `SELECT "ipAddress" FROM "AuditLog"`,
+`SELECT "dateOfBirth" FROM "Member"`, `SELECT "notes" FROM "Booking"`,
+`SELECT "to" FROM "EmailLog"` and
 `SELECT "payload" FROM "XeroInboundEvent"` are each refused by PostgreSQL itself.
 
 **A presence boolean is not a cheaper grant, and that is the finding from AID-6B
@@ -164,7 +170,7 @@ typed result carrying **no rows**.
 | 3 | **Authorize** | the caller's freshly re-read matrix lacks `view` on **any** area the tool declares, or their account is locked out |
 | 4 | **Arguments** | the entry's `.strict()` schema rejects them, or they carry a reserved key |
 | 4a | **Channel** | the entry is a record **search** (`operatorOnly`) and this is neither the operator's own record-picker action nor a request on which they ticked people-search |
-| 4b | **Consent** | first, the entry reads about **one named record** and this investigation does not cover that record (`record_not_included`); then, the entry can return a name, an email address or typed text and the operator did not tick personal details (`sensitive_consent_required`). An entry classed `identifiers_only` runs for a covered record with the tick off (ADR-004 §1; owner decision, 18 Dec 2026) |
+| 4b | **Consent** | first, the entry reads about **one named record** and this investigation does not cover that record (`record_not_included`); then, the entry can return a name, an email address or typed text and the operator did not tick personal details (`sensitive_consent_required`). An entry classed `identifiers_only` runs for a covered record with the tick off (ADR-004 §1; owner decision, 18 Dec 2026). An [exempt event-actor read](#the-one-read-that-names-no-record) names no record: it is refused without the tick, or when the tick was made under older wording (both `sensitive_consent_required`), and after three in one question (`event_actor_limit_reached`) |
 | 5 | **Metering** | AID-2's metering circuit breaker is open |
 | 6 | **Credential** | (`select_only_sql` only) the dedicated role is absent, malformed, carries a connection parameter that would redirect it, is the app's own role, is unverifiable, under-provisioned, or over-privileged (including table-wide SELECT on a column declaration) |
 | 7 | **Read** | the entry's parameters do not match the `$n` its SQL references, the statement fails, or the statement timeout cancels it — or, for a `server_owned` entry, its source refuses or misses its deadline |
@@ -222,7 +228,8 @@ Since ALP-945 the personal-details tick **no longer filters** the list. An entry
 returns names used to be hidden while the box was unticked, so the model never asked,
 nothing was refused, and the answer could not say a name had been left out. It is
 offered now and refused by gate 4b, and that refusal is what puts "tick personal
-details" in the provenance line. `summariseDiagnosticsWithheld` turns what the filter
+details" in the provenance line. The event-actor entries are offered the same way, on
+every question, since they need no record. `summariseDiagnosticsWithheld` turns what the filter
 did hold back into closed flags — never tool ids — so the line can also say "no record
 was chosen" and name the control for it.
 
@@ -258,14 +265,48 @@ in `personal-detail.ts`: the executor's gate asks it, the audit row records what
 gate decided, and nothing reads the field directly (`INV-SSOT`). An entry that leaves the class out does
 not build, and the function fails closed (tick required) for anything undeclared.
 
-| `identifiers_only` (9) | `names_or_free_text` (7) |
+| `identifiers_only` (10) | `names_or_free_text` (12) |
 |---|---|
-| `booking_block_state`, `booking_capacity_by_night`, `member_eligibility_state`, `booking_finance_state`, `booking_diagnostic_summary`, `booking_linked_state`, `booking_exception_request_state`, `member_subscription_state`, `xero_contact_linkage` | `booking_party_state`, `booking_bed_allocation_state`, `member_diagnostic_summary`, `member_family_state`, `member_booking_summary`, `payment_diagnostic_summary`, `payment_attempt_ledger` |
+| `booking_block_state`, `booking_capacity_by_night`, `member_eligibility_state`, `booking_finance_state`, `booking_diagnostic_summary`, `booking_linked_state`, `booking_exception_request_state`, `member_subscription_state`, `xero_contact_linkage`, `email_delivery_state` | `booking_party_state`, `booking_bed_allocation_state`, `member_diagnostic_summary`, `member_family_state`, `member_booking_summary`, `payment_diagnostic_summary`, `payment_attempt_ledger`, `system_event_actor`, `booking_event_actor`, `membership_event_actor`, `finance_event_actor`, `lodge_event_actor` |
 
 `registry.test.ts` pins both lists and drives every `identifiers_only` projection with
 a row holding a name in every column, so an entry cannot change class while its
 projection still hands a name back. **Moving an entry to `identifiers_only` is a
 privacy decision**: read its `project` function first.
+
+### The one read that names no record
+
+An audit event is not a record an operator can select, so the ledger cannot answer for
+the member it was recorded against. Owner decision, 18 Dec 2026 (ALP-946):
+`personalReadExemption: "audit_event_actor"` is the **one** way an entry may surface
+personal data while naming no record. It is a closed type with one value, held by the
+five event-actor entries, and `registry.test.ts` pins that list.
+
+`isExemptPersonalRead` (`personal-detail.ts`) decides it once, for the definer, the
+definition list and gate 4b. The definer accepts it only with
+`personalDetail: "names_or_free_text"`, no consent record, no `operatorOnly`, and one
+required `eventRef` as the whole input. Gate 4b then requires the personal-details tick
+and claims one of three lookups the question has across all five entries
+(`claimEventActorLookup` in `session.ts`). The claim comes before the read, so a lookup
+that finds nothing still counts. It joins nothing to the ledger.
+
+**The tick counts for these reads only under its current wording.** Naming somebody
+outside the selected records is something the operator has to have been told. The browser
+sends `consentWordingVersion` with the tick, and `ask/route.ts` grants
+`unselectedPersonalReadsGranted` only when it equals
+`DIAGNOSTICS_CONSENT_WORDING_VERSION` (`consent-copy.ts`). A tab opened before a change
+sends an old version or none: its question is answered and its tick still covers the
+selected records, but an event-actor lookup is refused before it spends one of the three.
+Change the label or description and `consent.test.ts` fails until somebody updates the
+wording it pins. Raise the version with it whenever the new words widen what the tick
+allows; the test cannot judge that.
+
+After a successful read, `noteExemptPersonalRead` tells the session how many events were
+found and how many named somebody. Those two counts are what the line under the answer
+reads; no name or id is kept.
+
+The free-text `consentRecordExemption` is a different thing and opens nothing: an entry
+carrying one can never surface personal data.
 
 An entry whose record KIND is itself an argument — `{subject, recordId}`,
 `{localModel, localId}` — declares `consentRecordKindByArg`, a map from every value
@@ -643,6 +684,11 @@ other because the move differs:
 | `personal_details_required` | `sensitive_consent_required` | the personal-details tick, by its label |
 | `search_consent_required` | `operator_action_required` | the search tick, by its label |
 
+`limit_exceeded` covers three reasons: the tool-call allowance is spent
+(`call_budget_exhausted`), the result was too large (`result_too_large`), or the question
+has used its three event-actor lookups (`event_actor_limit_reached`). None is withheld
+consent, and each keeps its own operator sentence.
+
 Before ALP-945 the first two shared `consent_required`, whose sentence had to name
 both controls and assert neither cause. Gate 4b now refuses for the record first and
 the tick second, so each state has one cause and each sentence names one control. The
@@ -783,8 +829,13 @@ never echoes caller input: `unknown_tool`, `invalid_args`,
 `database_not_configured`, `database_role_unsafe`, `database_grants_missing`, `query_failed`,
 `evidence_unavailable`, `evidence_database_busy`, `result_too_large`,
 `redaction_failed`,
-`audit_unavailable`, `internal_error`, `sensitive_consent_required`,
+`audit_unavailable`, `internal_error`, `event_actor_limit_reached`,
+`sensitive_consent_required`,
 `record_not_included`, `operator_action_required`.
+
+`event_actor_limit_reached` is ALP-946's. The question has already looked up the member
+recorded against three audit events, so the fourth lookup did not run; a new question
+starts a new count. It is not `call_budget_exhausted`, because other tools still run.
 
 `evidence_database_busy` is AID-7b's follow-up (#2804) and is deliberately NOT
 `evidence_unavailable`: that one means the first-party calculation ran and could not
@@ -873,7 +924,9 @@ The checklist a reviewer should hold you to:
    projection field by field, and add the entry to the census in `registry.test.ts`.
    A **search** entry whose exact modes should let a hit join the question declares
    `searchHitRefs` and lists those modes; the census there must account for every
-   mode as joining or never-joining. Separately —
+   mode as joining or never-joining. The event-actor entries are the closed exception to
+   naming a record; `consentRecordExemption` never allows a personal read
+   ([why](#the-one-read-that-names-no-record)). Separately —
    and whatever that flag says — an entry that reads **one named record** must say
    which: `consentRecordKind` + `consentRecordArgKey`, or `consentRecordKindByArg` +
    `consentRecordArgKey` when the kind is itself an argument, or `operatorOnly: true`
@@ -894,7 +947,7 @@ The checklist a reviewer should hold you to:
    module-body time. The detector is the schema probe rather than a `*Id` name
    convention, so `eventRef` or `subjectKey` cannot slip past it, and an OPTIONAL
    identifier does not trip it (the correlation entries read a window of events and
-   filter inside it). There is exactly one exemption in the tree — the finance webhook
+   filter inside it). There is exactly one `consentRecordExemption` in the tree — the finance webhook
    timeline, keyed on a provider event reference — and `registry.test.ts` pins both
    that population and, by a second and independent probe over `inputSchema.required`,
    that every per-record entry in the shipped registry answers the question.
@@ -960,7 +1013,7 @@ against a real PostgreSQL, connects as that role, and proves:
   membership as absent;
 - it can read nothing on the migrated schema outside the declared allowlist, and on
   a column-granted relation it can read **only** the declared columns — every other
-  column, and `SELECT *`, are refused with `42501`. **All twenty-six allowlisted
+  column, and `SELECT *`, are refused with `42501`. **All twenty-seven allowlisted
   relations are column-granted**, not one of them: the sentence used to say "the one
   column-granted relation" from the release when `AuditLog` was the only entry, and
   wholesale grants have not existed here since. Although PUBLIC leaves the role able
