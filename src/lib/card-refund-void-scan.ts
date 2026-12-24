@@ -20,7 +20,15 @@
  * hold nothing because another voided note took the gap, or because a refund
  * failed or a receipt was retired, so there is less for a note to answer. Such
  * a note stays unmarked, and may be asked about later: being asked twice is
- * the safer error (`readSpareNotes`).
+ * the safer error (`readTidyWork`).
+ *
+ * "NONE NEEDED" OUTLIVED. A "none needed" note keeps the amount it was about
+ * until something on this release trims it. An older release, back after a
+ * rollback or still running during a deploy, can raise a note for that money,
+ * or record a refund's failure, without trimming: the answer would then hold
+ * back the next refund, and nobody would be asked. So the same nightly run
+ * settles every such note (`settleOutlivedNoneNeeded`). A new
+ * refund that lands before that run is the stated limit.
  */
 import type { Prisma } from "@prisma/client";
 
@@ -59,6 +67,8 @@ export interface CardRefundVoidToAnswer {
   retiredNotFoundInXero: boolean;
   /** The member was paid back by bank, not by card (`CardRefundVoidedNote`). */
   paidByBank: boolean;
+  /** An officer said it was handed back in cash (`CardRefundVoidedNote.noteWording`). */
+  paidInCash: boolean;
   /** Why an officer said none was needed, before a refund on the payment failed and that answer was taken back; null when none was. */
   noneNeededBefore: { reason: string | null } | null;
 }
@@ -122,6 +132,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
         foundVoidedAt: note.link.updatedAt.toISOString(),
         retiredNotFoundInXero: retiredNotFoundInXero(note.link),
         paidByBank: note.paidByBank,
+        paidInCash: note.noteWording === "cash",
         noneNeededBefore: takenBack && { reason: takenBack.note ?? null },
       });
     }
@@ -174,27 +185,43 @@ async function ownNotesCoverClose(db: Reader, paymentId: string, closeId: string
   return share !== null && share.uncoveredCents === 0 && share.amountCents > share.cardNoteCoversCents;
 }
 
+interface TidyWork {
+  /** Replaced: its own pool (the card refunds, or its close) has no gap, and live notes are why. */
+  spares: CardRefundVoidedNote[];
+  /** The other card refunds' "none needed" notes, where the answer was about more than the note now holds. */
+  outlived: CardRefundVoidedNote[];
+  /** Refunds are left out of the gap for want of a receipt in Xero, which can still be recorded. */
+  cashMayReturn: boolean;
+}
+
+const NO_TIDY_WORK: TidyWork = { spares: [], outlived: [], cashMayReturn: false };
+
 /**
- * The notes the nightly run marks: turned off by #4161's heal, so the record is
- * final, and replaced - its own pool (the card refunds, or its close) has no
- * gap, and live notes are why. None at all while a card refund's reversal is on
- * its way to Xero (`INV-PAY-151`): it takes cover away when it lands, so it is
- * looked for before the cover is measured.
+ * What the nightly run does to one payment's voided notes, among those turned
+ * off by #4161's heal, whose record is final. Nothing at all while a card refund's
+ * reversal is on its way to Xero (`INV-PAY-151`): it takes cover away when it lands,
+ * so it is looked for before the cover is measured.
  */
-async function readSpareNotes(db: Reader, paymentId: string): Promise<CardRefundVoidedNote[]> {
-  if ((await readPendingCardRefundReversalCents(db, paymentId)) > 0) return [];
+async function readTidyWork(db: Reader, paymentId: string): Promise<TidyWork> {
+  if ((await readPendingCardRefundReversalCents(db, paymentId, { leaveOutResolvedByHand: true })) > 0) return NO_TIDY_WORK;
   const voids = await readPaymentVoids(db, paymentId);
-  if (!voids) return [];
+  if (!voids) return NO_TIDY_WORK;
   const covered = new Map<string | null, boolean>();
   const spares: CardRefundVoidedNote[] = [];
+  const outlived: CardRefundVoidedNote[] = [];
   for (const note of voids.notes) {
     if (note.link.active) continue;
     const pool = note.paidAnotherWayTaskId;
     if (!covered.has(pool)) covered.set(pool, pool === null ? await liveNotesCoverEveryCardRefund(db, voids) : await ownNotesCoverClose(db, paymentId, pool));
+    const answered = readBankRefundVoidMarker(note.link.metadata);
     if (covered.get(pool)) spares.push(note);
+    // A close's own record caps what its note can hold, so it never holds back a later refund.
+    else if (pool === null && answered && note.capCents !== note.noneNeededCents) outlived.push(note);
   }
-  return spares;
+  return { spares, outlived, cashMayReturn: voids.gap.lateCaptureExcludedCents + voids.gap.neverReceivedExcludedCents > 0 };
 }
+
+const hasTidyWork = ({ spares, outlived }: TidyWork) => spares.length + outlived.length > 0;
 
 /**
  * How long cover rests on an officer's fresh resolve before a note is marked
@@ -209,25 +236,28 @@ async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promis
 }
 
 /**
- * Mark one payment's spare voided notes, under `lock(1)` and its Payment row,
+ * Mark one payment's spare voided notes and settle its outlived "none needed"
+ * ones, under `lock(1)` and its Payment row,
  * its gap read again under both; each link row is taken `NOWAIT`, last
- * (`writeBankRefundVoidMarker`). A busy one leaves the whole payment to the
+ * (`writeBankRefundVoidMarker`, `settleOutlivedNoneNeeded`). A busy one leaves the whole payment to the
  * next run. Resolving a failed row that already names its note takes neither
  * lock (`claimResolvedInXeroMark`), nor does taking that back
  * (`withdrawResolvedInXeroMark`). So a fresh resolve is looked for after the
  * cover is read, which sees one that commits in between, and the cover is read
- * again after that, which sees one withdrawn in between: only a note spare in
- * both reads is marked.
- * Returns how many were marked. Exported for the realdb suite.
+ * again after that, which sees one withdrawn in between: only a note that is
+ * spare in both reads, or holds the same in both, is written.
+ * Returns how many were. Exported for the realdb suite.
  */
 export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: Date): Promise<number> {
   try {
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await lockPaymentForRefundedTotal(tx, paymentId);
-      const replaced = new Set((await readSpareNotes(tx, paymentId)).map(({ link }) => link.id));
-      if (replaced.size === 0 || (await resolvedJustNow(tx, paymentId, now))) return 0;
-      const spares = (await readSpareNotes(tx, paymentId)).filter(({ link }) => replaced.has(link.id));
+      const first = await readTidyWork(tx, paymentId);
+      if (!hasTidyWork(first) || (await resolvedJustNow(tx, paymentId, now))) return 0;
+      const again = await readTidyWork(tx, paymentId);
+      const spares = again.spares.filter(({ link }) => first.spares.some((note) => note.link.id === link.id));
+      const outlived = again.outlived.filter((note) => first.outlived.some(({ link, noneNeededCents }) => link.id === note.link.id && noneNeededCents === note.noneNeededCents));
       let marked = 0;
       for (const { link } of spares) {
         const answered = readBankRefundVoidMarker(link.metadata);
@@ -236,7 +266,10 @@ export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: 
         const written = await writeBankRefundVoidMarker(tx, link.id, spare, answered ? { replaces: answered.outcome } : undefined);
         if (written) marked += 1;
       }
-      return marked;
+      // A dynamic import: the settling reads this module's `readPaymentVoids`.
+      const { settleOutlivedNoneNeeded } = await import("@/lib/card-refund-void-settle");
+      await settleOutlivedNoneNeeded(tx, paymentId, outlived, again.cashMayReturn);
+      return marked + outlived.length;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   } catch (error) {
     if (!isPostgresLockNotAvailable(error)) throw error;
@@ -247,8 +280,9 @@ export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: 
 
 /**
  * THE NIGHTLY SPARE MARKING, over its own list: a payment its other notes
- * already cover never reaches the missing-note list. Each payment is read
- * unlocked first, so only one with a note to mark opens the locked
+ * already cover never reaches the missing-note list. It settles the outlived
+ * "none needed" notes too. Each payment is read
+ * unlocked first, so only one with a note to write opens the locked
  * transaction. One that fails is logged and left to the next run.
  */
 export async function markSpareCardRefundVoids(now: Date = new Date()): Promise<number> {
@@ -256,12 +290,12 @@ export async function markSpareCardRefundVoids(now: Date = new Date()): Promise<
   let marked = 0;
   for (const paymentId of await readCandidatePaymentIds(reader, { includeNoneNeeded: true })) {
     try {
-      if ((await readSpareNotes(reader, paymentId)).length === 0) continue;
+      if (!hasTidyWork(await readTidyWork(reader, paymentId))) continue;
       marked += await markSpareCardRefundVoidsOnPayment(paymentId, now);
     } catch (err) {
       logger.error({ err, paymentId }, "Could not mark a card payment's spare voided refund notes (#6010)");
     }
   }
-  if (marked > 0) logger.info({ marked }, "Marked voided card refund notes another note already covers (#6010)");
+  if (marked > 0) logger.info({ marked }, "Marked voided card refund notes another note already covers, or settled a \"none needed\" one (#6010)");
   return marked;
 }

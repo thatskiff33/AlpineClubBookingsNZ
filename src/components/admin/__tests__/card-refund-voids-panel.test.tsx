@@ -26,11 +26,13 @@ import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unv
  * the retired note's test fails. Drop `setAnswer(null)` where the amount moves
  * and the open dialog's test fails. Drop `reason.trim() !== ""` or the number check
  * from `complete` and the "waits for" test fails. Drop the 409's
- * `router.refresh()` and the moved-amount test fails.
+ * `router.refresh()` and the moved-amount test fails. Drop `onCloseAutoFocus`,
+ * or go back to the Answer button when there is a notice, and the focus tests
+ * fail.
  */
 const row = (overrides: Partial<CardRefundVoidPanelRow> = {}): CardRefundVoidPanelRow => ({
   linkId: "link-1", bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", heldCents: 4_000, noteAmountCents: 4_000,
-  foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: false, paidByBank: false, noneNeededBefore: null, ...overrides,
+  foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: false, paidByBank: false, paidInCash: false, noneNeededBefore: null, ...overrides,
 });
 const listed = () => within(screen.getByRole("list", { name: CARD_REFUND_VOIDS_TITLE })).getAllByRole("listitem");
 
@@ -58,7 +60,8 @@ describe("the voided card refund notes panel (#6010)", () => {
     expect(screen.getByTestId("card-refund-voids-intro")).toHaveTextContent(
       "The amount is the refund money waiting for an answer: it now has no credit note. That may include a refund made after the note, so check the payment's refunds before you answer.",
     );
-    expect(screen.getByTestId("card-refund-voids-intro")).toHaveTextContent("The app makes no new credit note by itself.");
+    // Money back, never "to the member": a joiner's refund goes to the organiser's card.
+    expect(screen.getByTestId("card-refund-voids-intro")).toHaveTextContent("The refunds stay recorded, because the money went back. The app makes no new credit note by itself.");
   });
 
   it("offers an answer on every row, and no longer says the buttons are still to come", () => {
@@ -86,8 +89,10 @@ describe("the voided card refund notes panel (#6010)", () => {
   });
 });
 
+/** That no answer sends money, and that it is final. */
+const FINAL = "nothing here sends money. You can answer once, and the answer cannot be changed here.";
 const FRESH = /Make a new credit note/;
-const MADE = /I've already made one/;
+const MADE = /^I've already made one/;
 const NONE = /None is needed/;
 
 async function openDialog(rows: CardRefundVoidPanelRow[] = [row()]) {
@@ -114,15 +119,22 @@ describe("the officer's answer (#6010)", () => {
   it("asks one question about the held amount, with no answer picked and nothing to press", async () => {
     const { dialog } = await openDialog([row({ heldCents: 3_000, noteAmountCents: 8_000 })]);
     expect(dialog.getByRole("heading")).toHaveTextContent("Does Xero need a credit note for this $30.00?");
-    expect(dialog.getByText("Booking B-123. The member was refunded by card; nothing here sends money.")).toBeInTheDocument();
+    expect(dialog.getByText(`Booking B-123. The refund went back to the card that paid; ${FINAL}`)).toBeInTheDocument();
     expect(dialog.getAllByRole("radio").map((option) => (option as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect(dialog.getByText("Queues one new note for $30.00, dated today.")).toBeInTheDocument();
+    expect(dialog.getByText("It must be for exactly $30.00. The app checks its number, contact and amount in Xero.")).toBeInTheDocument();
+    expect(dialog.getByText(
+      "Only if Xero should hold no credit note for this refund. If someone has made one, choose \"I've already made one\". Give a reason. The app asks again if another voided note covers the same refund, or if a card refund on this payment later fails.",
+    )).toBeInTheDocument();
     expect(record(dialog)).toBeDisabled();
   });
 
-  it("says a 'Paid another way' refund went back by bank transfer, never by card", async () => {
-    const { dialog } = await openDialog([row({ paidByBank: true })]);
-    expect(dialog.getByText("Booking B-123. The member was refunded by bank transfer; nothing here sends money.")).toBeInTheDocument();
+  it.each([
+    ["a 'Paid another way' refund went back by bank transfer", { paidByBank: true }, "went back by bank transfer"],
+    ["one handed back in cash was paid in cash", { paidByBank: true, paidInCash: true }, "was paid back in cash"],
+  ])("says %s, never by card", async (_name, given, wentBack) => {
+    const { dialog } = await openDialog([row(given)]);
+    expect(dialog.getByText(`Booking B-123. The refund ${wentBack}; ${FINAL}`)).toBeInTheDocument();
   });
 
   it("never offers a new note for a retired one, and asks what Xero has instead", async () => {
@@ -131,6 +143,7 @@ describe("the officer's answer (#6010)", () => {
     expect(dialog.getAllByRole("radio")).toHaveLength(2);
     expect(dialog.queryByRole("radio", { name: FRESH })).toBeNull();
     expect(dialog.getByText(/Do not raise another credit note for it/)).toBeInTheDocument();
+    expect(dialog.getByText("A different note. It must be for exactly $40.00. The app checks its number, contact and amount in Xero.")).toBeInTheDocument();
   });
 
   it("waits for the note's number, and for a reason that is not only spaces", async () => {
@@ -180,8 +193,8 @@ describe("the officer's answer (#6010)", () => {
 
   it("a note asked about again says what was answered before and why it is back", () => {
     render(<CardRefundVoidsPanel rows={[row({ noneNeededBefore: { reason: "Invoice voided too" } }), row({ linkId: "link-2", noneNeededBefore: { reason: null } })]} />);
-    expect(listed()[0]).toHaveTextContent('An officer said before that no credit note was needed ("Invoice voided too"). A card refund on this payment has failed since');
-    expect(listed()[1]).toHaveTextContent("no credit note was needed. A card refund");
+    expect(listed()[0]).toHaveTextContent('An officer said before that no credit note was needed ("Invoice voided too"). Since then a card refund on this payment failed, or its Xero receipt was voided, so check which refunds still stand and answer again.');
+    expect(listed()[1]).toHaveTextContent("no credit note was needed. Since then a card refund");
   });
 
   it("a note no longer on record reloads the list", async () => {
@@ -215,7 +228,24 @@ describe("the officer's answer (#6010)", () => {
     const { rerender } = await openDialog();
     rerender(<CardRefundVoidsPanel rows={[row({ linkId: "link-2", bookingReference: "B-124" })]} />);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(listNotice()).toHaveTextContent("That voided refund note no longer needs an answer, so its dialog was closed. The list is up to date.");
+    expect(listNotice()).toHaveTextContent(
+      "The voided refund note on booking B-123 no longer needs an answer, so its dialog was closed. If you had just pressed Record the answer, the audit log shows which answer was saved.",
+    );
+    // The Answer button that opened it is gone, so the line that says why has the focus.
+    await waitFor(() => expect(listNotice()).toHaveFocus());
+  });
+
+  it.each([
+    ["Escape", (dialog: Dialog) => fireEvent.keyDown(dialog.getByRole("heading"), { key: "Escape" })],
+    ["Cancel", (dialog: Dialog) => fireEvent.click(dialog.getByRole("button", { name: "Cancel" }))],
+  ])("%s goes back to the Answer button that opened the dialog, and says nothing", async (_name, close) => {
+    render(<CardRefundVoidsPanel rows={[row(), row({ linkId: "link-2", bookingReference: "B-124" })]} />);
+    const second = screen.getByRole("button", { name: /^Answer the.*B-124$/ });
+    fireEvent.click(second);
+    close(within(await screen.findByRole("dialog")));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(second).toHaveFocus());
+    expect(listNotice()).toBeEmptyDOMElement();
   });
 
   const { outcome, check } = BANK_REFUND_VOID_WRITES.cardAnswer;

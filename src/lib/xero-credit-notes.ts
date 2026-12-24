@@ -36,14 +36,13 @@ import { PaymentSource } from "@prisma/client";
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
-import { sizeCardRefundNote } from "@/lib/card-refund-note-size";
+import { sizeCardRefundNote, sizeCloseRefundNote } from "@/lib/card-refund-note-size";
 import {
   CardRefundNoteHeldError,
   paymentIdsWithVoidedNote,
-  readUnheldCloseGap,
   SKIPPED_AWAITING_OFFICER_KEY,
 } from "@/lib/card-refund-void-hold";
-import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
+import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
@@ -383,16 +382,14 @@ export async function createXeroCreditNote(
       // OWN notes cover (`readPaidAnotherWayCloseShare`), the figure the
       // enqueue used - never by the payment-wide gap, which other refunds'
       // notes can shrink or empty.
-      const share = await readPaidAnotherWayCloseShare(prisma, paymentId, paidAnotherWayTaskId);
+      // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back.
+      const share = await sizeCloseRefundNote(paymentId, paidAnotherWayTaskId);
       if (!share) {
         throw new Error(
           `Refusing to create a Xero refund credit note for payment ${paymentId}: its bank record ${paidAnotherWayTaskId} (a paid-another-way close, a shortfall, a re-confirmed refund or a completed hand-back) is not on this payment`
         );
       }
-      // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back, read after its cover.
-      ({ unheldCents: uncoveredCents, heldMessage } = await readUnheldCloseGap(prisma, paymentId, paidAnotherWayTaskId, share.uncoveredCents));
-      closeCoveredCents = share.coveredCents;
-      evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
+      ({ unheldCents: uncoveredCents, heldMessage, closeCoveredCents, evidenceLog } = share);
     } else if (cardRefundId !== null) {
       // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record; #5343: within a late capture's receipt.
       const share = await readCardRefundNoteRoom(prisma, paymentId, cardRefundId, lateCaptureIntent);

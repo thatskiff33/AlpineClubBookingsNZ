@@ -7,6 +7,16 @@ import type { Prisma } from "@prisma/client";
 
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 
+/**
+ * THE ONE READING of the amount a refund-note link itself records
+ * (`amountCents`, #1162), from its metadata alone: never negative, and null when
+ * it records none (`INV-SSOT-001`).
+ */
+export function readRefundNoteLinkRecordedCents(metadata: unknown): number | null {
+  const recorded = asRecord(metadata)?.amountCents;
+  return typeof recorded === "number" && Number.isFinite(recorded) ? Math.max(0, Math.round(recorded)) : null;
+}
+
 /** The link metadata key a handled-without-a-follow-up marker lives under. */
 export const BANK_REFUND_VOID_MARKER_KEY = "bankRefundVoid";
 

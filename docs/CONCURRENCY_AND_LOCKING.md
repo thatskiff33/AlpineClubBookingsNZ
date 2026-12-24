@@ -10390,6 +10390,11 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
 
+The same transaction settles the "none needed" answers that no longer fit, which
+an older release leaves behind (`settleOutlivedNoneNeeded`): it cuts each to what
+its note still holds, or takes it back so the officer is asked again. Only one
+that reads the same both times is written, its link row last and `NOWAIT` too.
+
 A busy link (55P03) rolls the payment back with nothing written, and the next
 night tries again. Each payment is read unlocked first, so only one with a note
 to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
@@ -10398,7 +10403,12 @@ to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
 and an officer's retry read the hold as they read coverage, with plain reads,
 coverage first. A void that commits between the two is counted as covered and
 also held: the door raises less than it could, and the next nightly check raises
-the rest. A void that commits after both reads is the ordinary case of voiding a
+the rest. The note's run reads the cover again after the hold and fails for a
+retry if it moved (`sizeCardRefundNote`, `sizeCloseRefundNote`): an officer's
+"I've already made one" adds cover and lifts the hold in one commit, and between
+the two reads it would otherwise be billed twice. An answer that commits after
+that last read leaves the run's amount right: it was sized without the held money.
+A void that commits after both reads is the ordinary case of voiding a
 note while another refund's is being made: the note being made was sized without
 the voided one's money. The run re-reads at execution, so a row queued before the
 void, or by an older release, is closed without a Xero call. A row from before
@@ -10409,7 +10419,8 @@ rather than replace a note voided in between.
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
 refund committing while the marking waits for `lock(1)` alone and for the Payment
 row alone, a resolve committing just before the cover is read, one
-withdrawn just after, a pending reversal, retries) and
+withdrawn just after, a pending reversal, retries, and a "none needed" an older
+release left whole) and
 `card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
 runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 
@@ -10466,8 +10477,10 @@ A busy link rolls that recording back; Stripe's resend or the next cron run
 records it.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
-same press twice, a refund or a failure committing while the answer waits for
-each lock, a busy link on both paths, and the sharing in dollar amounts; and by
+same press twice, a new refund and a failure each committing while the answer
+waits for `lock(1)` alone and for the Payment row alone, an answer committing
+between a run's two reads (a card note and a close's), a busy link on both paths,
+and the sharing in dollar amounts; and by
 `organiser-child-refund.realdb.test.ts` for a joiner's refund.
 Registered site: `answerVoidedCardRefundNote#1`.
 

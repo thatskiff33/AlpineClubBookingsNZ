@@ -570,13 +570,16 @@ you). None of them sends or takes back any money:
   the same invoice as the voided one. If it fails in Xero it is retried like any
   other; if it is voided too, the refund comes back here.
 - **I've already made one.** Give the credit note's number. The app reads it in
-  Xero first: it must be approved, for this member, for exactly the amount shown,
-  and set against the right invoice. It is then recorded as this refund's note.
-- **None is needed.** Say why: the reason goes in the audit log. The app does not
-  ask about this money again, unless a card refund on the payment fails later
-  and the app cannot tell which one you meant. The row then comes back with the
-  reason given before. A later refund on the same payment is still asked about,
-  or gets its own credit note.
+  Xero first: it must be approved or paid, for the same contact as the booking's
+  invoice, for exactly the amount shown, and not allocated to another invoice. It
+  is then recorded as this refund's note.
+- **None is needed.** Only if Xero should hold no credit note for this refund.
+  Say why: the reason goes in the audit log. The app does not ask about this
+  money again, with two exceptions. If another voided note covers the same
+  refund, that note is listed next: answer it too. If a card refund on the
+  payment fails later and the app cannot tell which one you meant, the row comes
+  back with the reason given before. A later refund on the same payment is still
+  asked about, or gets its own credit note.
 
 Each row is answered **once**. If someone else has answered it, or the amount
 has changed since you opened the page, nothing is recorded and the list
@@ -590,6 +593,8 @@ credit: make the note in Xero yourself, then choose **I've already made one**.
 is still being put right, because the amount shown can still change. When the
 payment has more than one voided note, so can the other two answers. Answer once
 that refund has been sent again or closed; it is on this page too if it is stuck.
+If you have already closed it, wait until its reversal invoice shows as sent on
+the Xero operations list.
 
 What the app still does by itself:
 

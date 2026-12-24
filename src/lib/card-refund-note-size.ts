@@ -1,14 +1,40 @@
 /**
- * How much a card refund's Xero credit note may be raised for when it runs
- * (`createXeroCreditNote`), and what the enqueue says when nothing is owed.
+ * How much a card refund's Xero credit note, or a "Paid another way" close's,
+ * may be raised for when it runs (`createXeroCreditNote`), and what the enqueue
+ * says when nothing is owed.
  */
-import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundGapCents, readUnheldCardRefundGap, type CardRefundVoidHolder, type UnheldGap } from "@/lib/card-refund-void-hold";
+import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
+import { cardRefundGapCents, readUnheldCardRefundGap, readUnheldCloseGap, type CardRefundVoidHolder, type UnheldGap } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
+import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
 
 /** #4104: how often a card note re-reads the closes' figure until it agrees with the cash read between. */
 const STABLE_CLOSE_READ_ATTEMPTS = 3;
+
+/**
+ * #6010 (`INV-ADDPAY-069`): a note's run takes no lock while it is sized, so an
+ * officer's "I've already made one" can commit between the cover read and the
+ * hold read. That one commit adds cover AND lets the held refund go: sized from
+ * the old cover, the run would raise a second note for it. So the cover is read
+ * again after the hold, and a run whose cover moved raises nothing and is retried.
+ */
+function coverMoved(paymentId: string): Error {
+  return new Error(`The notes covering payment ${paymentId} changed while its credit note was sized; the note will be retried`);
+}
+
+/** What a "Paid another way" close's own note may be raised for now, or null where the record is not on the payment. */
+export async function sizeCloseRefundNote(
+  paymentId: string,
+  closeId: string,
+): Promise<(UnheldGap & { closeCoveredCents: number; evidenceLog: Record<string, unknown> }) | null> {
+  const share = await readPaidAnotherWayCloseShare(prisma, paymentId, closeId);
+  if (!share) return null;
+  const gap = await readUnheldCloseGap(prisma, paymentId, closeId, share.uncoveredCents);
+  const after = await readPaidAnotherWayCloseShare(prisma, paymentId, closeId);
+  if (after?.coveredCents !== share.coveredCents || after.uncoveredCents !== share.uncoveredCents) throw coverMoved(paymentId);
+  return { ...gap, closeCoveredCents: share.coveredCents, evidenceLog: { paidAnotherWayTaskId: closeId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents } };
+}
 
 /**
  * What a card note may be raised for now, and why the rest is held.
@@ -24,9 +50,8 @@ const STABLE_CLOSE_READ_ATTEMPTS = 3;
  *
  * #6010 (`INV-ADDPAY-069`): less what a voided note holds back, so a
  * replacement queued before the hold existed, or before the void, raises
- * nothing an officer has not answered for. Read LAST, after coverage: a
- * void landing in between leaves the money counted covered and held
- * both, so this run raises too little and never the voided note again.
+ * nothing an officer has not answered for. Read after coverage, which is then
+ * read once more (`coverMoved`).
  */
 export async function sizeCardRefundNote(
   payment: { id: string; bookingId: string; refundedAmountCents: number },
@@ -47,6 +72,7 @@ export async function sizeCardRefundNote(
   const { evidence, eligibleCashCents } = eligible;
   const cardGapCents = cardRefundGapCents(eligibleCashCents - coveredCents, closesUncoveredCents);
   const gap = await readUnheldCardRefundGap(prisma, payment.id, cardGapCents);
+  if ((await sumRefundCreditNoteCoverageCents(payment.id, await readResolvedRefundCreditNoteCoverage(payment.id))) !== coveredCents) throw coverMoved(payment.id);
   const heldCents = cardGapCents - gap.unheldCents;
   return {
     ...gap,

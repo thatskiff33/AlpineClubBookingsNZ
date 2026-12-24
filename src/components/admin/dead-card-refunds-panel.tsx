@@ -32,6 +32,7 @@ import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-r
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import type { PaidAnotherWayXeroPromise } from "@/lib/card-refund-paid-another-way-xero";
 import { PAID_BACK_REST_CHOICES, PAID_BACK_REST_LABELS, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";
@@ -402,7 +403,7 @@ export function DeadCardRefundsPanel({
 
   if (!shown) return null;
   return (
-    <RefundListCard title="Card refunds Stripe gave up on">
+    <RefundListCard title={DEAD_CARD_REFUNDS_TITLE}>
       <div className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
         <p className="text-sm text-muted-foreground">
@@ -425,7 +426,7 @@ export function DeadCardRefundsPanel({
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No card refunds are waiting to be closed.</p>
         ) : null}
-        <ul className="space-y-2" aria-label="Card refunds Stripe gave up on">
+        <ul className="space-y-2" aria-label={DEAD_CARD_REFUNDS_TITLE}>
           {rows.map((row) => (
             <li
               key={row.operationId}

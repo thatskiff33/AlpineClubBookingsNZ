@@ -14,14 +14,19 @@
  * - a bank-paid close, and a late capture on a booking Xero was never invoiced
  *   for, are answered on their own record and invoice;
  * - a note made after an answer, by the app or by hand, is asked about again
- *   if it is voided too.
+ *   if it is voided too;
+ * - an answer waits for lock(1) and for the Payment row, and sees the refund or
+ *   the failure that committed meanwhile; one that commits while a queued note's
+ *   run is being sized has that run raise nothing.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
  * imports this file so CI reaches it; it owns and cleans its own `race-6010a-`
  * fixtures. No Stripe or Xero call is made.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Prisma } from "@prisma/client";
 
 import { cardRefundVoidRaceFixture, type CardRefundVoidRaceFixture, type FixtureAnswer } from "./support/card-refund-void-race-fixture";
 
@@ -29,6 +34,8 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const P = "race-6010a";
 const ALREADY_ANSWERED = "This credit note has already been answered";
 const NOTHING_TO_ANSWER = "No refund is waiting on this credit note any more";
+const AMOUNT_MOVED = "The refund waiting on this credit note changed";
+const REFUND_FAILED = "A card refund on this payment failed, so the amount waiting on this credit note can still change";
 
 const NEW_NOTE: FixtureAnswer = { answer: "fresh-note" };
 const NONE_NEEDED: FixtureAnswer = { answer: "none-needed", reason: "The treasurer corrected it in the accounts" };
@@ -153,6 +160,100 @@ let f: CardRefundVoidRaceFixture;
         await expect(f.answer(`${P}-n50`, NEW_NOTE, { heldCents: 5_000 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed") });
         expect(await f.noteRows()).toEqual([]);
         expect(await markerOf(`${P}-n50`)).toBeNull();
+      });
+    });
+
+    describe("MUTATION: the answer waits for each lock, and is about what the payment holds once it has it", () => {
+      /** Each lock on its own, as a writer that takes only that one holds it. */
+      const locks: Array<[string, (tx: Prisma.TransactionClient) => Promise<unknown>]> = [
+        ["lock(1)", (tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`],
+        ["the Payment row", async (tx) => (await import("@/lib/payment-transactions")).lockPaymentForRefundedTotal(tx, f.paymentId)],
+      ];
+      const failed = async (tx: Prisma.TransactionClient) => {
+        await tx.paymentRefund.update({ where: { stripeRefundId: `re_${P}_2` }, data: { status: "failed" } });
+        await tx.payment.update({ where: { id: f.paymentId }, data: { refundedAmountCents: { decrement: 3_000 } } });
+        await tx.paymentTransaction.updateMany({ where: { paymentId: f.paymentId }, data: { refundedAmountCents: { decrement: 3_000 } } });
+      };
+      const cases = locks.flatMap(([lock, take]) => [
+        { lock, take, lands: "another $20 refund", land: (tx: Prisma.TransactionClient) => f.cardRefund(2_000, tx), says: AMOUNT_MOVED, holds: 5_000 },
+        { lock, take, lands: "the $30 refund's failure", land: failed, says: NOTHING_TO_ANSWER, holds: 0 },
+      ]);
+
+      it.each(cases)("$lock: $lands commits while the answer waits, so the amount it was shown is refused and nothing is recorded", async ({ take, land, says, holds }) => {
+        // The $50 note was replaced, so all it holds is the $30 refund made since.
+        await voidedFifty();
+        await f.note({ id: `${P}-replacement`, cents: 5_000 });
+        await f.cardRefund(3_000);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 3_000 })]);
+
+        let answered!: Promise<unknown>;
+        await f.prisma.$transaction(async (tx) => {
+          await take(tx);
+          answered = f.answer(`${P}-n50`, NEW_NOTE, { heldCents: 3_000 }).then(() => "answered", (error: unknown) => error);
+          await blockedBackends(1);
+          await land(tx);
+        }, { timeout: 30_000 });
+        expect(await answered).toMatchObject({ status: 409, message: expect.stringContaining(says) });
+        expect(await f.noteRows()).toEqual([]);
+        expect(await markerOf(`${P}-n50`)).toBeNull();
+        expect(await audits()).toEqual([]);
+        expect((await f.asked()).map(({ heldCents }) => heldCents)).toEqual(holds ? [holds] : []);
+      });
+    });
+
+    describe("an answer that commits while a queued note's run is being sized", () => {
+      /** Run the queue, and have `answers` commit between the run's read of the cover and its read of the hold. */
+      const runWith = async (reader: "readUnheldCardRefundGap" | "readUnheldCloseGap", answers: () => Promise<unknown>) => {
+        const hold = await import("@/lib/card-refund-void-hold");
+        const realRead = hold[reader] as (...args: unknown[]) => Promise<never>;
+        const spy = vi.spyOn(hold, reader).mockImplementationOnce(async (...args: unknown[]) => {
+          await answers();
+          return realRead(...args);
+        });
+        try {
+          const result = await f.runQueuedNotes();
+          expect(spy).toHaveBeenCalled();
+          return result;
+        } finally {
+          spy.mockRestore();
+        }
+      };
+      const madeByHand = (noteId: string) => () => f.answer(noteId, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 5_000) }, { heldCents: 5_000 });
+
+      it("MUTATION: \"I've already made one\" for the $50 the run is about: the app makes no second $50 note, now or later", async () => {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        // Queued before the void was seen, as an older release's nightly run leaves it.
+        await f.enqueue(5_000);
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+        await runWith("readUnheldCardRefundGap", madeByHand(`${P}-n50`));
+        expect(madeCents()).toEqual([]);
+        expect(await f.noteRows()).toHaveLength(1);
+        expect((await f.noteRows()).at(-1)).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining("changed while its credit note was sized") });
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0, awaitingOfficerCents: 0, cardNoteRaisableCents: 0 });
+        expect((await f.enqueue(5_000)).queueOperationId).toBeNull();
+      });
+
+      it("MUTATION: the same for a \"Paid another way\" close's own note", async () => {
+        await f.cardPayment();
+        await f.closeWithVoidedNote(5_000);
+        await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "PENDING", correlationKey: `${P}-close-2`, idempotencyKey: `${P}-close-2` } });
+        await runWith("readUnheldCloseGap", madeByHand(`${P}-close`));
+        expect(madeCents()).toEqual([]);
+        expect(await f.noteRows()).toHaveLength(2);
+        expect((await f.noteRows()).at(-1)).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining("changed while its credit note was sized") });
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0, paidAnotherWayUncoveredCents: 0 });
+      });
+
+      it("a new note asked for there is one note: the run is sized from what the answer left", async () => {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        await f.enqueue(5_000);
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+        await runWith("readUnheldCardRefundGap", () => f.answer(`${P}-n50`, NEW_NOTE, { heldCents: 5_000 }));
+        await f.runQueuedNotes();
+        expect(madeCents()).toEqual([5_000]);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       });
     });
 
@@ -481,7 +582,7 @@ let f: CardRefundVoidRaceFixture;
         const heldCents = 5_000 - cents;
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: heldCents, noneNeededCents: 0, cardNoteRaisableCents: 0 });
         if (heldCents > 0) {
-          await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+          await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
           expect(await markerOf(`${P}-n50`)).toBeNull();
         }
 
@@ -499,16 +600,26 @@ let f: CardRefundVoidRaceFixture;
         await f.cardRefund(5_000);
         await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
         await f.failRefund(1);
-        await f.prisma.xeroSyncOperation.create({
-          data: {
-            direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "PENDING", queueType: "CARD_REFUND_REVERSAL_INVOICE",
-            requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: f.bookingId, paymentId: f.paymentId, closeTaskId: f.taskId, amountCents: 3_000, closedOn: "2026-06-30" },
-            correlationKey: `${P}-reversal`, idempotencyKey: `${P}-reversal`,
-          },
-        });
-        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+        const reversal = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(3_000, "PENDING") });
+        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
         expect(await audits()).toEqual([]);
+        // The same while Xero refuses it: it can still be retried, and lands then.
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED" } });
+        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
         expect(await f.answer(`${P}-n50`, NEW_NOTE)).toMatchObject({ amountCents: 2_000 });
+      });
+
+      it("MUTATION: that reversal invoice resolved by hand never comes, so it does not refuse the answer for good", async () => {
+        await f.cardPayment();
+        await f.cardRefund(3_000);
+        await f.note({ id: `${P}-live`, cents: 3_000 });
+        await f.cardRefund(5_000);
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+        await f.failRefund(1);
+        const { id } = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(3_000, "FAILED") });
+        const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        expect(await claimResolvedInXeroMark({ id, resolvedAt: new Date("2026-06-30T00:00:00.000Z"), reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
+        expect(await f.answer(`${P}-n50`, NONE_NEEDED)).toMatchObject({ amountCents: 2_000 });
       });
 
       it("MUTATION: two voided $50 notes beside a third $50 refund that failed, its own note live: while it is owed a new note or one already made is refused, and once it is sent again the officer is asked about each $50, never overruled", async () => {
@@ -520,7 +631,7 @@ let f: CardRefundVoidRaceFixture;
         await f.stripeFailsRefund(3, { byTheApp: true });
         expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-b50`, heldCents: 5_000 })]);
         for (const picked of [NEW_NOTE, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 5_000) } as const]) {
-          await expect(f.answer(`${P}-b50`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+          await expect(f.answer(`${P}-b50`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
         }
         expect(await markerOf(`${P}-b50`)).toBeNull();
         expect(await f.noteRows()).toEqual([]);
@@ -533,13 +644,18 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 5_000, cardNoteRaisableCents: 0 });
       });
 
-      it("MUTATION: Stripe telling us twice about one failure never takes back the answer given since", async () => {
+      it.each([
+        ["Stripe telling us twice about one failure", () => f.stripeFailsRefund(1, { byTheApp: true })],
+        ["the app sending the failed refund again and getting Stripe's first answer back", () => f.appReplaysRefund(1)],
+      ])("MUTATION: %s never takes back the answer given since", async (_, again) => {
         await voidedFifty();
         await f.answer(`${P}-n50`, NONE_NEEDED);
         await f.cardRefund(5_000);
-        await f.stripeFailsRefund(1);
+        // Made by the app, so its debt is planned: hearing of it again must not count as another failure.
+        await f.stripeFailsRefund(1, { byTheApp: true });
+        expect(await markerOf(`${P}-n50`)).toBeNull();
         await f.answer(`${P}-n50`, NONE_NEEDED);
-        await f.stripeFailsRefund(1);
+        await again();
         expect(await markerOf(`${P}-n50`)).toMatchObject({ outcome: "none-needed", amountCents: 5_000 });
         expect(await f.asked()).toEqual([]);
       });
@@ -580,6 +696,28 @@ let f: CardRefundVoidRaceFixture;
       });
     });
 
+    describe("a review refund an officer handed back in cash (`INV-PAY-116`)", () => {
+      const paidInCash = async () => {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        await f.note({ id: `${P}-cash`, cents: 5_000, state: "voided", metadata: { refundMethod: "internet-banking", noteWording: "cash" } });
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000, paidByBank: true, paidInCash: true })]);
+      };
+
+      it("MUTATION: the new note says cash, as the voided one did", async () => {
+        await paidInCash();
+        await f.answer(`${P}-cash`, NEW_NOTE);
+        expect((await f.noteRows())[0]!.requestPayload).toMatchObject({ refundAmountCents: 5_000, refundMethod: "internet-banking", noteWording: "cash" });
+      });
+
+      it("MUTATION: a note made by hand is still known as a cash refund's if it is voided too", async () => {
+        await paidInCash();
+        await f.answer(`${P}-cash`, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 5_000) });
+        await f.inboundVoid(`${P}-byhand`);
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-byhand`, paidInCash: true })]);
+      });
+    });
+
     describe("a bank-paid close on a card payment", () => {
       const closeOnCard = async () => {
         await f.cardPayment();
@@ -602,6 +740,31 @@ let f: CardRefundVoidRaceFixture;
         // Voided too, the close's $50 is asked about again.
         await f.inboundVoid(f.made()[0]!.id);
         expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000, paidByBank: true })]);
+      });
+
+      it("MUTATION: none needed on it stands beside a card refund that failed and is still owed: that refund is no part of what the bank paid", async () => {
+        await closeOnCard();
+        await f.cardRefund(2_000);
+        await f.stripeFailsRefund(2, { byTheApp: true });
+        expect(await f.answer(`${P}-close`, NONE_NEEDED)).toMatchObject({ amountCents: 5_000 });
+      });
+
+      it("MUTATION: a card refund failing after it takes no answer about the close back", async () => {
+        await closeOnCard();
+        await f.answer(`${P}-close`, NONE_NEEDED);
+        await f.stripeFailsRefund(1, { byTheApp: true });
+        expect(await markerOf(`${P}-close`)).toMatchObject({ outcome: "none-needed", amountCents: 5_000 });
+      });
+
+      it("MUTATION: an answer about the card's voided note caps nothing on the close's", async () => {
+        const { readCardRefundVoidShareCents } = await import("@/lib/bank-refund-void-marker");
+        await voidedFifty();
+        await f.note({ id: `${P}-other`, cents: 5_000, state: "voided", updatedAt: new Date("2026-06-20T00:00:00.000Z") });
+        await f.closeWithVoidedNote(4_000);
+        await f.answer(`${P}-n50`, NEW_NOTE);
+        // The card's other note is capped at the nothing it held; the close's is not capped at all.
+        expect(readCardRefundVoidShareCents((await f.linkOf(`${P}-other`)).metadata)).toBe(0);
+        expect(readCardRefundVoidShareCents((await f.linkOf(`${P}-close`)).metadata)).toBeNull();
       });
 
       it("already made one covers the close, not the card, and is asked about again if it is voided", async () => {

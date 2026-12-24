@@ -13,7 +13,7 @@ const NOW = new Date("2026-07-01T00:00:00.000Z");
 const ASKED = "the app asks an officer before making another";
 const NONE_NEEDED = "an officer said no other is needed";
 
-const mocks = vi.hoisted(() => ({ closesUncovered: vi.fn(), closeShare: vi.fn(), eligibleCash: vi.fn(), readGap: vi.fn() }));
+const mocks = vi.hoisted(() => ({ closesUncovered: vi.fn(), closeShare: vi.fn(), eligibleCash: vi.fn(), readGap: vi.fn(), covered: vi.fn() }));
 
 interface FakeLink {
   id: string;
@@ -46,10 +46,15 @@ vi.mock("@/lib/refund-note-eligible-cash", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/refund-note-eligible-cash")),
   resolveRefundNoteEligibleCash: mocks.eligibleCash,
 }));
+vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-resolved-in-xero-fences")),
+  readResolvedRefundCreditNoteCoverage: vi.fn(async () => []),
+  sumRefundCreditNoteCoverageCents: mocks.covered,
+}));
 vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: mocks.readGap }));
 
 import { CARD_REFUND_VOID_SHARE_KEY } from "@/lib/bank-refund-void-marker";
-import { sizeCardRefundNote } from "@/lib/card-refund-note-size";
+import { sizeCardRefundNote, sizeCloseRefundNote } from "@/lib/card-refund-note-size";
 import { readCardRefundVoidHold, readUnheldCardGap, readUnheldCloseGap } from "@/lib/card-refund-void-hold";
 import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 
@@ -81,6 +86,7 @@ beforeEach(() => {
   source = "STRIPE";
   mocks.closesUncovered.mockResolvedValue(0);
   mocks.closeShare.mockResolvedValue(null);
+  mocks.covered.mockReset().mockResolvedValue(0);
 });
 
 describe("how a payment's gap is shared among its voided notes (#6010)", () => {
@@ -178,6 +184,7 @@ describe("what a card note may be raised for when it runs (#6010)", () => {
   it("the uncovered cash less the closes' and less what a voided note holds, which it logs", async () => {
     mocks.eligibleCash.mockResolvedValue(cash(10_000));
     mocks.closesUncovered.mockResolvedValue(2_000);
+    mocks.covered.mockResolvedValue(1_000);
     voided("n", 5_000);
     expect(await sizeCardRefundNote(payment, 1_000)).toEqual({
       unheldCents: 2_000,
@@ -185,6 +192,30 @@ describe("what a card note may be raised for when it runs (#6010)", () => {
       heldBy: "officer",
       evidenceLog: { heldAfterVoidCents: 5_000, cashRefundCents: 10_000, cashEvidenceSource: "refund-ledger", paidAnotherWayUncoveredCents: 2_000 },
     });
+  });
+
+  it("MUTATION: raises nothing, and is retried, when the cover it was given has moved by the time the hold is read", async () => {
+    mocks.eligibleCash.mockResolvedValue(cash(5_000));
+    // "I've already made one" committed between the two: cover for the $50, and the hold let go.
+    mocks.covered.mockImplementation(async () => (db.xeroObjectLink.findMany.mock.calls.length > 0 ? 5_000 : 0));
+    await expect(sizeCardRefundNote(payment, 0)).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized; the note will be retried");
+  });
+
+  it("a Paid another way close: its uncovered share less its own voided note's hold, and nothing where its record is not on the payment", async () => {
+    const share = (coveredCents: number, uncoveredCents: number) => ({ amountCents: 8_000, coveredCents, cardNoteCoversCents: 0, uncoveredCents });
+    expect(await sizeCloseRefundNote("pay-1", "task-1")).toBeNull();
+    voided("close", 5_000);
+    raisedBy = { "note-close": { paidAnotherWayTaskId: "task-1" } };
+    mocks.closeShare.mockResolvedValue(share(1_000, 7_000));
+    expect(await sizeCloseRefundNote("pay-1", "task-1")).toEqual({
+      unheldCents: 2_000, heldMessage: expect.stringContaining(ASKED), heldBy: "officer", closeCoveredCents: 1_000,
+      evidenceLog: { paidAnotherWayTaskId: "task-1", closeAmountCents: 8_000, closeCoveredCents: 1_000 },
+    });
+    // MUTATION: a note recorded while it was sized, or the record gone, has the run raise nothing and be retried.
+    for (const after of [share(6_000, 2_000), null]) {
+      mocks.closeShare.mockReset().mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValue(after);
+      await expect(sizeCloseRefundNote("pay-1", "task-1")).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized");
+    }
   });
 
   it("reads the cash again when a close commits beside it, and gives up when it never settles", async () => {

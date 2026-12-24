@@ -32,6 +32,7 @@ import { creditNoteCreateRowsRecordingWhere, isRefundCreditNoteLinkCancelledInXe
 import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
+import type { RefundNoteWording } from "@/lib/xero-refund-method";
 import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
 import logger from "@/lib/logger";
 
@@ -538,13 +539,15 @@ export interface VoidedCardNoteReplaced {
   creditsInvoiceId: string | null;
   /** Set where the refund went by bank (`CardRefundVoidedNote.paidByBank`). */
   refundMethod: "internet-banking" | null;
+  /** Set where the officer said that refund was handed back in cash (`CardRefundVoidedNote.noteWording`). */
+  noteWording: RefundNoteWording | null;
 }
 
 /** What a hand-made note was recorded for: a follow-up, a resolved row, or a voided card note. */
 type HandMadeNoteRecords = { handBackTaskId: string } | { resolvedOperationId: string } | VoidedCardNoteReplaced;
 
 /** The other two kinds clear these; `paymentIntentId` is left, since an app-made note's link carries it too. */
-const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null, refundMethod: null } as const;
+const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null, refundMethod: null, noteWording: null } as const;
 
 /**
  * #4162 review (concurrency 1): after the completion commits, outside any

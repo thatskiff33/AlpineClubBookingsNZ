@@ -84,7 +84,8 @@ let f: CardRefundVoidRaceFixture;
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
       expect(madeCents()).toEqual([]);
-      expect((await f.noteRows()).map((row) => row.status)).toEqual(["CANCELLED"]);
+      // The cover it was sized from has moved, so the run is left to be retried rather than sized from it.
+      expect((await f.noteRows()).map((row) => row.status)).toEqual(["FAILED"]);
 
       expect(await f.missingNoteRow()).toMatchObject({ cardNoteRaisableCents: 3_000 });
       await f.enqueue(3_000);

@@ -46,7 +46,7 @@ import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
-import type { RefundMethod } from "@/lib/xero-refund-method";
+import { readRefundNoteWording, type RefundMethod, type RefundNoteWording } from "@/lib/xero-refund-method";
 import {
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteRaisingRow,
@@ -75,6 +75,8 @@ export interface CardRefundVoidedNote {
   creditsInvoiceId: string | null;
   /** The refund went by bank, whether as a close or as a cancellation's hand-back: a note in its place says so too. */
   paidByBank: boolean;
+  /** "cash" where an officer said the refund was handed back in cash (`INV-PAY-116`): a note in its place says so too. */
+  noteWording: RefundNoteWording | null;
 }
 
 export interface CardRefundVoidShares {
@@ -177,7 +179,10 @@ export function cardRefundGapCents(uncoveredCents: number, closesUncoveredCents:
  *
  * READ IT AFTER COVERAGE. A void landing between the two reads is then counted
  * as covered and also held, so a racing door raises too little, which the next
- * nightly check makes good, and never a replacement for the voided note.
+ * nightly check makes good, and never a replacement for the voided note. An
+ * answer landing there does the opposite: it adds cover and lets the held money
+ * go. So a note's own run, which takes no lock, reads the cover again after the
+ * hold and is retried when it moved (`card-refund-note-size.ts`).
  */
 export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, cardGapCents: number): Promise<CardRefundVoidHold> {
   const hold: CardRefundVoidHold = { card: { ...NOTHING }, closes: { ...NOTHING }, notes: [] };
@@ -193,7 +198,7 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
   if (payment?.source !== "STRIPE") return hold;
 
   const pools = new Map<string | null, NoteToShare[]>();
-  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId" | "paidByBank">>();
+  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId" | "paidByBank" | "noteWording">>();
   for (const link of voided) {
     const marker = readBankRefundVoidMarker(link.metadata);
     const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
@@ -201,8 +206,10 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
     const onLink = asRecord(link.metadata);
     const named = (key: string) => readString(raisedBy?.[key]) ?? readString(onLink?.[key]);
     const closeId = named("paidAnotherWayTaskId");
-    const paidByBank = closeId !== null || named("refundMethod") === ("internet-banking" satisfies RefundMethod);
-    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank });
+    const refundMethod = named("refundMethod");
+    const paidByBank = closeId !== null || refundMethod === ("internet-banking" satisfies RefundMethod);
+    const noteWording = readRefundNoteWording({ refundMethod, noteWording: named("noteWording") }) ?? null;
+    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank, noteWording });
     const pool = pools.get(closeId) ?? [];
     const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? amountCents;
     pool.push({ link, capCents, noneNeeded: marker !== null });
@@ -225,6 +232,7 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
         paymentIntentId: read.get(link.id)?.paymentIntentId ?? null,
         creditsInvoiceId: read.get(link.id)?.creditsInvoiceId ?? null,
         paidByBank: read.get(link.id)?.paidByBank ?? false,
+        noteWording: read.get(link.id)?.noteWording ?? null,
       });
     }
   }

@@ -8,7 +8,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { CARD_REFUND_VOID_ANSWERS, type CardRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
-import { readBankRefundVoidMarker, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
+import { readBankRefundVoidMarker, readRefundNoteLinkRecordedCents, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
 import { prisma } from "@/lib/prisma";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
@@ -223,14 +223,9 @@ function voidedNoteAnswersOf(links: readonly RefundNoteLinkRow[], voidedNoteIds:
     const marker = voidedNoteIds.has(link.xeroObjectId) ? readBankRefundVoidMarker(link.metadata) : null;
     const outcome = CARD_REFUND_VOID_ANSWERS.find((answer) => answer === marker?.outcome);
     if (!marker || !outcome) continue;
-    answers.set(link.xeroObjectId, { outcome, answeredCents: marker.amountCents ?? readRecordedNoteCents(link) ?? 0 });
+    answers.set(link.xeroObjectId, { outcome, answeredCents: marker.amountCents ?? readRefundNoteLinkRecordedCents(link.metadata) ?? 0 });
   }
   return answers;
-}
-
-function readRecordedNoteCents(link: RefundNoteLinkRow): number | null {
-  const cents = asRecord(link.metadata)?.amountCents;
-  return typeof cents === "number" && Number.isFinite(cents) ? Math.max(0, cents) : null;
 }
 
 /**
@@ -334,11 +329,10 @@ async function readLateCaptureCardNoteLinks(paymentId: string, paymentIntentId: 
   const inXeroByNote = new Map<string, number>();
   const voidedByNote = new Map<string, number>();
   for (const link of links) {
-    const metadata = link.metadata as { amountCents?: unknown; paymentIntentId?: unknown } | null;
-    if (metadata?.paymentIntentId !== paymentIntentId) continue;
+    if (asRecord(link.metadata)?.paymentIntentId !== paymentIntentId) continue;
     const byNote = live.has(link.xeroObjectId) ? inXeroByNote : voided.has(link.xeroObjectId) ? voidedByNote : null;
-    const amount = metadata?.amountCents;
-    if (typeof amount === "number" && Number.isFinite(amount)) byNote?.set(link.xeroObjectId, Math.max(0, amount));
+    const recordedCents = readRefundNoteLinkRecordedCents(link.metadata);
+    if (recordedCents !== null) byNote?.set(link.xeroObjectId, recordedCents);
   }
   return { inXeroByNote, voidedByNote, voidedNoteIds: voided, answers: voidedNoteAnswersOf(links, voided) };
 }

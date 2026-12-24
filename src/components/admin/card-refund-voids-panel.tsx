@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { FileX2 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { sendWrite } from "@/hooks/refused-write";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { focusAndKeepInView } from "@/hooks/use-scroll-to-feedback";
 import { adminHref, type AdminPageAnchor } from "@/lib/admin-hubs";
 import {
   BANK_REFUND_VOID_NOTES_ENDED,
@@ -31,6 +32,7 @@ import {
   cardRefundVoidAnsweredMessage,
   cardRefundVoidAnswersFor,
   cardRefundVoidAskedAgainMessage,
+  cardRefundVoidDialogClosedMessage,
   cardRefundVoidQuestion,
   cardRefundVoidQuestionContext,
   offeredHandMadeNoteNumber,
@@ -53,9 +55,11 @@ export interface CardRefundVoidPanelRow {
   noteAmountCents: number | null;
   foundVoidedAt: string;
   retiredNotFoundInXero: boolean;
-  /** The member was paid back by bank, not by card. */
+  /** The refund went back by bank, not by card. */
   paidByBank: boolean;
-  /** Set where an officer already said none is needed, and a refund on the payment failed since. */
+  /** An officer said the refund was handed back in cash. */
+  paidInCash: boolean;
+  /** Set where an officer already said none is needed, and the money may have come back since. */
   noneNeededBefore: { reason: string | null } | null;
 }
 
@@ -85,12 +89,12 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
   const [error, setError] = useState("");
   const [errorAttention, setErrorAttention] = useState(0);
   const [listNotice, setListNotice] = useState("");
-  const [answeredCount, setAnsweredCount] = useState(0);
   const noticeRef = useRef<HTMLParagraphElement>(null);
-  // Passive, as in `FocusedActionError`: the closing dialog's focus trap is released first.
-  useEffect(() => {
-    if (answeredCount > 0) noticeRef.current?.focus();
-  }, [answeredCount]);
+  const openerRef = useRef<HTMLElement | null>(null);
+  // The dialog has no trigger for Radix to go back to. Its handler runs once the dialog is gone, so the notice is read off the page.
+  function restoreFocus(event: Event) {
+    if (focusAndKeepInView(noticeRef.current?.textContent ? noticeRef.current : openerRef.current)) event.preventDefault();
+  }
 
   // The row as the list has it now. An answer is about the amount the officer chose it for: when a refresh moves
   // that, the choice is cleared and made again.
@@ -102,7 +106,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
   }
   if (target !== null && asked === null && !busy) {
     setTarget(null);
-    setListNotice(`That ${kindOf(target)} refund note no longer needs an answer, so its dialog was closed. The list is up to date.`);
+    setListNotice(cardRefundVoidDialogClosedMessage(target));
   }
   if (rows.length === 0 && listNotice === "") return null;
 
@@ -113,7 +117,8 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
     (answer === "recorded-in-xero" && offeredHandMadeNoteNumber(creditNoteNumber) !== undefined) ||
     (answer === "none-needed" && reason.trim() !== "");
 
-  function open(row: CardRefundVoidPanelRow) {
+  function open(row: CardRefundVoidPanelRow, opener: HTMLElement) {
+    openerRef.current = opener;
     setTarget(row);
     setAnswer(null);
     setCreditNoteNumber("");
@@ -146,7 +151,6 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
       toast.success(cardRefundVoidAnsweredMessage({ answer, amount, creditNoteNumber }));
       setListNotice(`The ${kindOf(shown)} refund note on booking ${shown.bookingReference} was answered.`);
       setTarget(null);
-      setAnsweredCount((count) => count + 1);
       router.refresh();
     } finally {
       setBusy(false);
@@ -167,8 +171,8 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
           <p className="text-sm text-muted-foreground" data-testid="card-refund-voids-intro">
             Each of these card payments had a refund credit note that {BANK_REFUND_VOID_NOTES_ENDED}. The amount is the
             refund money waiting for an answer: it now has no credit note. That may include a refund made after the note, so
-            check the payment&apos;s refunds before you answer. The refunds stay recorded, because the money went back to the
-            member. The app makes no new credit note by itself.
+            check the payment&apos;s refunds before you answer. The refunds stay recorded, because the money went back.
+            The app makes no new credit note by itself.
           </p>
         ) : null}
         <p ref={noticeRef} role="status" tabIndex={-1} className="text-sm text-muted-foreground outline-none empty:hidden">
@@ -202,7 +206,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                   </div>
                 ) : null}
                 {row.noneNeededBefore ? (
-                  <div className="text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.noneNeededBefore.reason)}</div>
+                  <div className="break-words text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.noneNeededBefore.reason)}</div>
                 ) : null}
               </div>
               <ViewOnlyActionButton
@@ -211,7 +215,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                 variant="outline"
                 size="sm"
                 aria-label={`Answer the ${kindOf(row)} card refund note ${row.creditNoteNumber ?? "with no number"} on booking ${row.bookingReference}`}
-                onClick={() => open(row)}
+                onClick={(event) => open(row, event.currentTarget)}
               >
                 Answer
               </ViewOnlyActionButton>
@@ -220,7 +224,7 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
         </ul>
 
         <Dialog open={target !== null} onOpenChange={(next) => !busy && !next && setTarget(null)}>
-          <DialogContent>
+          <DialogContent onCloseAutoFocus={restoreFocus}>
             <DialogHeader>
               <DialogTitle>{shown ? cardRefundVoidQuestion({ amount, ...shown }) : null}</DialogTitle>
               <DialogDescription>{shown ? cardRefundVoidQuestionContext(shown) : null}</DialogDescription>

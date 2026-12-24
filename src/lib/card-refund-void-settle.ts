@@ -18,6 +18,9 @@
  *   refunded. With any other refund there, noted, queued or neither, it is taken
  *   back and the officer asked again. Trimmed there, it would either swallow
  *   the other refund or have a note raised for money they said needs none.
+ * - `settleOutlivedNoneNeeded`: an older release, back after a rollback or still
+ *   running during a deploy, raises a note for money answered "none needed", or
+ *   records a failure, and does neither of the above. The nightly run does it.
  *
  * All run under the caller's Payment row and take link rows last, `NOWAIT`: a
  * busy one throws, and the caller's whole transaction rolls back. All write
@@ -29,6 +32,7 @@ import { Prisma } from "@prisma/client";
 import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, heldCentsOrNull, readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { readPaymentVoids } from "@/lib/card-refund-void-scan";
+import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 /** Take these voided notes' link rows, in id order; a busy one throws (`isPostgresLockNotAvailable`). */
@@ -110,11 +114,16 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   const voids = await readVoidsWithNoneNeeded(tx, paymentId);
   const noneNeeded = (voids?.noneNeeded ?? []).filter((note) => note.paidAnotherWayTaskId === null);
   if (!voids || noneNeeded.length === 0) return;
-  const markers = noneNeeded.map(({ link }) => ({ link, marker: readBankRefundVoidMarker(link.metadata) }));
-  const answeredCents = markers.reduce((sum, { marker }) => sum + (marker?.amountCents ?? 0), 0);
+  const answeredCents = noneNeeded.reduce((sum, { link }) => sum + (readBankRefundVoidMarker(link.metadata)?.amountCents ?? 0), 0);
   if (voids.gap.coveredCents === 0 && voids.gap.cardGapCents + failedCents <= answeredCents) return trimToHeld(tx, noneNeeded);
+  await takeAnswersBack(tx, noneNeeded);
+}
+
+/** Take these notes' "none needed" back, so the officer is asked again and told what was said. */
+async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: readonly CardRefundVoidedNote[]): Promise<void> {
   await lockVoidedNoteLinks(tx, noneNeeded);
-  for (const { link, marker } of markers) {
+  for (const { link } of noneNeeded) {
+    const marker = readBankRefundVoidMarker(link.metadata);
     const shareCents = heldCentsOrNull(marker?.amountCents);
     const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: marker, ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
     await tx.$executeRaw`
@@ -122,4 +131,20 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
          SET "metadata" = ("metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${askedAgain}::jsonb
        WHERE "id" = ${link.id} AND "metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'`;
   }
+}
+
+/**
+ * The nightly run's settling of `outlived`: the card refunds' "none needed"
+ * notes whose answer was about more than they now hold (`readTidyWork`,
+ * `card-refund-void-scan.ts`). Where only another note's cover can explain that,
+ * the answer is trimmed to what is left. Where a card refund on the payment has
+ * ever failed, or (`cashMayReturn`) one is left out only for want of a receipt
+ * in Xero, the money may come back, or the cover may be another refund's.
+ * Trimmed there, a note would be raised for money the officer said needs none,
+ * so the answer is taken back and they are asked: the safer error.
+ */
+export async function settleOutlivedNoneNeeded(tx: Prisma.TransactionClient, paymentId: string, outlived: readonly CardRefundVoidedNote[], cashMayReturn: boolean): Promise<void> {
+  if (outlived.length === 0) return;
+  if (cashMayReturn || (await tx.paymentRefund.count({ where: { paymentId, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } } })) > 0) return takeAnswersBack(tx, outlived);
+  await trimToHeld(tx, outlived);
 }

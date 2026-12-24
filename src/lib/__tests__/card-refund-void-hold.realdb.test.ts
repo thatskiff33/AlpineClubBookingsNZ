@@ -498,6 +498,118 @@ let f: CardRefundVoidRaceFixture;
       expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 3_000 })]);
     });
 
+    describe("a \"none needed\" answer an older release did not trim", () => {
+      const REASON = "The treasurer corrected it in the accounts";
+      const CREDIT: Array<[string, number]> = [["no account credit", 0], ["$20 of account credit", 2_000]];
+      /** $40 refunded, its note voided, and answered none needed, on a payment whose booking has `creditCents` of account credit. */
+      const fortyAnswered = async (creditCents: number) => {
+        await f.cardPayment();
+        if (creditCents > 0) await f.accountCredit(creditCents, { onTotal: true });
+        await f.cardRefund(4_000);
+        await f.note({ id: `${P}-n40`, cents: 4_000, state: "voided" });
+        await f.answer(`${P}-n40`, { answer: "none-needed", reason: REASON });
+      };
+      /** An older release records the failure: the refund is owed again, and no answer is settled. */
+      const olderReleaseRecordsFailure = async (nth: number, options?: { byTheApp?: boolean }) => {
+        const settle = await import("@/lib/card-refund-void-settle");
+        const spy = vi.spyOn(settle, "settleNoneNeededAfterFailure").mockResolvedValue(undefined);
+        try {
+          expect(await f.stripeFailsRefund(nth, options)).toBe("recorded");
+          expect(spy).toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      };
+      const sentAgain = async (cents: number) => {
+        await f.prisma.paymentRecoveryOperation.updateMany({ where: { paymentId: f.paymentId }, data: { status: "SUCCEEDED" } });
+        await f.cardRefund(cents);
+      };
+
+      it.each(CREDIT)("MUTATION: with %s, an older release raises the $40 all the same: the nightly run settles the answer, and the next $25 refund gets its note", async (_, creditCents) => {
+        await fortyAnswered(creditCents);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+        expect(await markSpares()).toBe(0);
+
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, awaitingOfficerCents: 0, noneNeededCents: 0, cardNoteRaisableCents: 2_500 });
+        await f.enqueue(2_500);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents)).toEqual([2_500]);
+      });
+
+      it.each(CREDIT)("MUTATION: with %s, an older release records that refund's failure: the nightly run takes the answer back, and once it is sent again an officer is asked, told why", async (_, creditCents) => {
+        await fortyAnswered(creditCents);
+        await olderReleaseRecordsFailure(1, { byTheApp: true });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBeNull();
+        expect(await markSpares()).toBe(0);
+        expect(await f.asked()).toEqual([]);
+
+        await sentAgain(4_000);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 4_000, awaitingOfficerCents: 4_000, noneNeededCents: 0, cardNoteRaisableCents: 0 });
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+        // Nothing holds back the refund after that.
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 2_500 });
+      });
+
+      it("MUTATION: an older release records the failure of another refund, whose own note is live: the $40 is asked about again, never trimmed to what is left and then raised", async () => {
+        await fortyAnswered(0);
+        await f.cardRefund(3_000);
+        await f.note({ id: `${P}-live`, cents: 3_000, metadata: { perDelta: true } });
+        await olderReleaseRecordsFailure(2);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 1_000, noneNeededCents: 1_000 });
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+        await f.cardRefund(3_000);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 0 });
+      });
+
+      it("MUTATION: only part of the $40 raised by an older release: the answer keeps the rest, and the next refund is raised whole", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 1_500 });
+        expect(await markSpares()).toBe(1);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, noneNeededCents: 2_500, cardNoteRaisableCents: 0 });
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ noneNeededCents: 2_500, cardNoteRaisableCents: 2_500 });
+      });
+
+      it("MUTATION: an answer nothing has outlived is left as it is", async () => {
+        await fortyAnswered(2_000);
+        const before = await f.linkOf(`${P}-n40`);
+        expect(await markSpares()).toBe(0);
+        expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+      });
+
+      it("MUTATION: nor is one settled on a resolve made within the hour, or while a card refund's reversal is on its way to Xero", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        const row = await f.prisma.xeroSyncOperation.create({
+          data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-older`, manuallyResolvedAt: new Date(NOW.getTime() - 5 * 60_000) },
+        });
+        expect(await markSpares()).toBe(0);
+        await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+
+        const reversal = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(4_000, "PENDING") });
+        expect(await markSpares()).toBe(0);
+        expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+        // Resolved by hand, that reversal never comes, and must not hold the nightly run off for ever.
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED", manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+      });
+
+      it("the nightly job itself reaches the payment, though its other notes cover it and no list names it", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        const { markSpareCardRefundVoids } = await import("@/lib/card-refund-void-scan");
+        expect(await markSpareCardRefundVoids(NOW)).toBeGreaterThanOrEqual(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+      });
+    });
+
     it("a late capture kept on a booking Xero was never invoiced for: its voided note is held, listed, and not marked spare", async () => {
       const { CANCELLED_BOOKING_LATE_CAPTURE_REASON } = await import("@/lib/cancellation-settled-money");
       const { KEPT_LATE_CAPTURE_INVOICE_ROLE } = await import("@/lib/late-capture-kept-xero-rules");
