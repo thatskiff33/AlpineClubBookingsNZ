@@ -17,6 +17,7 @@ import {
 } from "@/lib/xero-membership-sync";
 import { type XeroObjectLinkInput, upsertXeroObjectLink } from "@/lib/xero-sync";
 import { retiredCardRefundReversalLink } from "@/lib/xero-card-refund-reversal-outbox";
+import { cancelledSupplementaryInvoiceStamp } from "@/lib/xero-cancelled-invoice-status";
 import { syncAgeUpTopUpInvoices } from "@/lib/subscription-age-up-sync";
 import { type IncrementalInvoiceReconciliationResult, type IncrementalMembershipReconciliationResult } from "./types";
 import { invoicePaymentLinkMetadataFromXero } from "@/lib/xero-payment-link-metadata";
@@ -138,6 +139,8 @@ export async function reconcileXeroInvoice(
         ? { metadata: { [PRIMARY_INVOICE_CASH_ALLOCATIONS_KEY]: cashAllocationCount }, mergeMetadata: true }
         : {}),
       ...(retired ?? {}),
+      // A voided supplementary invoice's link records it, and stays active (`INV-PAY-180`).
+      ...(cancelledSupplementaryInvoiceStamp(link.role, invoice.status) ?? {}),
       role: link.role,
     });
   }

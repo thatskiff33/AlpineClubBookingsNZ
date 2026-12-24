@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { resolvedSupplementaryInvoiceOperationsWhere, supplementaryInvoiceStillComingWhere } from "@/lib/xero-supplementary-invoice-statuses";
 
 /**
@@ -10,6 +11,11 @@ import { resolvedSupplementaryInvoiceOperationsWhere, supplementaryInvoiceStillC
  * `notYetLinked` also counts an edit whose invoice is queued, failed or made by
  * hand in Xero: it bills the same money, but has no link. Those are read before
  * the links, so an invoice raised between the two reads is seen by one of them.
+ *
+ * #5561: an invoice Xero voided or deleted bills nothing, once an inbound sync
+ * has read the void and stamped the link. The link then answers for its edit:
+ * the operation that raised it, or a retry of it, is not read as one still to
+ * come. An invoice made by hand has no link, so its void is never seen.
  */
 export async function supplementaryBilledCents(
   tx: Prisma.TransactionClient,
@@ -38,9 +44,14 @@ export async function supplementaryBilledCents(
       role: "SUPPLEMENTARY_INVOICE",
       active: true,
     },
-    select: { localId: true },
+    select: { localId: true, metadata: true },
   });
-  const invoiced = new Set([...notYetLinked, ...links].map((row) => row.localId));
+  const linked = new Set(links.map((link) => link.localId));
+  const invoiced = new Set(
+    [...notYetLinked.filter((row) => row.localId !== null && !linked.has(row.localId)), ...links.filter((link) => !isInvoiceLinkCancelledInXero(link.metadata))].map(
+      (row) => row.localId,
+    ),
+  );
   return modifications
     .filter((modification) => invoiced.has(modification.id))
     .reduce((sum, modification) => sum + Math.max(0, modification.priceDiffCents + modification.changeFeeCents), 0);

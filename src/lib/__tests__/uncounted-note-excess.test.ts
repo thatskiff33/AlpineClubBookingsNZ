@@ -6,25 +6,40 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn() }));
+const mocks = vi.hoisted(() => ({ owed: vi.fn(), handBack: vi.fn(), invoiceIds: vi.fn(), transaction: vi.fn(), lock: vi.fn() }));
 vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed: mocks.owed }));
 vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents: mocks.handBack }));
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decisionInvoiceIdsOf: mocks.invoiceIds }));
+vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));
+vi.mock("@/lib/payment-transactions", () => ({ lockPaymentForRefundedTotal: mocks.lock, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 1, timeout: 2 } }));
 
 import type { Prisma } from "@prisma/client";
-import { IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, NOT_A_SETTLEMENT_MARKER_WHERE, settlementMarkerOf } from "@/lib/manual-settlement-reversal-event";
-import { lowersBankTransferRefundedTotal, recordUncountedNoteExcess, type UncountedNotePayment } from "@/lib/xero-inbound/uncounted-note-excess";
+import {
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+  NOT_A_SETTLEMENT_MARKER_WHERE,
+  settlementMarkerOf,
+  type IbUncountedNoteSnapshot,
+} from "@/lib/manual-settlement-reversal-event";
+import { lowersBankTransferRefundedTotal, recheckUncountedNoteExcess, recordUncountedNoteExcess, type UncountedNotePayment } from "@/lib/xero-inbound/uncounted-note-excess";
 
 const create = vi.fn();
 const findUniqueOrThrow = vi.fn();
+const findUnique = vi.fn();
+const updateMany = vi.fn();
 const edits = vi.fn();
 const supplementaryLinks = vi.fn();
 const supplementaryOperations = vi.fn();
+/** The payment's own refund-note and account-credit rows for a note, by role; every other link read is the supplementary one. */
+const ownNoteLinks = vi.fn();
 const tx = {
-  payment: { findUniqueOrThrow },
-  bookingEvent: { create },
+  payment: { findUniqueOrThrow, findUnique },
+  bookingEvent: { create, updateMany },
   bookingModification: { findMany: edits },
-  xeroObjectLink: { findMany: supplementaryLinks },
+  xeroObjectLink: {
+    findMany: (args: { where: { role: string } }) =>
+      args.where.role === "SUPPLEMENTARY_INVOICE" ? supplementaryLinks(args) : ownNoteLinks(args),
+  },
   xeroSyncOperation: { findMany: supplementaryOperations },
 } as unknown as Prisma.TransactionClient;
 
@@ -39,6 +54,8 @@ const payment: UncountedNotePayment = {
   booking: { organiserSettled: false },
 };
 const facts = {
+  id: "pay-1",
+  bookingId: "booking-1",
   changeFeeCents: 0,
   additionalAmountCents: 0,
   additionalPaymentStatus: null as string | null,
@@ -46,12 +63,20 @@ const facts = {
   booking: { status: "PAID", finalPriceCents: 20_000 },
   transactions: [{ kind: "PRIMARY", status: "SUCCEEDED", bookingModificationId: null as string | null }],
 };
-const record = (input: { payment?: Partial<UncountedNotePayment>; refundedAmountCents?: number; unprovenUnrefund?: "no-payment-records" } = {}) =>
-  recordUncountedNoteExcess(tx, {
-    payment: { ...payment, ...input.payment },
-    decided: { refundedAmountCents: input.refundedAmountCents ?? 0, unprovenUnrefund: input.unprovenUnrefund ?? null },
-    creditNoteId: "cn-1",
+const record = async (
+  input: { payment?: Partial<UncountedNotePayment>; refundedAmountCents?: number; unprovenUnrefund?: "no-payment-records"; creditNoteId?: string | null } = {},
+) => {
+  const recorded = { ...payment, ...input.payment };
+  const refundedAmountCents = input.refundedAmountCents ?? 0;
+  // The writer's claim has written the lowered total by now, so the payment's own row carries it.
+  const row = await findUniqueOrThrow();
+  findUniqueOrThrow.mockClear().mockResolvedValue({ ...row, amountCents: recorded.amountCents, refundedAmountCents });
+  return recordUncountedNoteExcess(tx, {
+    payment: recorded,
+    decided: { refundedAmountCents, unprovenUnrefund: input.unprovenUnrefund ?? null },
+    creditNoteId: input.creditNoteId === undefined ? "cn-1" : input.creditNoteId,
   });
+};
 const recordedExcess = () => create.mock.calls.map(([call]) => call.data.amountCents);
 
 beforeEach(() => {
@@ -60,7 +85,9 @@ beforeEach(() => {
   mocks.owed.mockResolvedValue({ dueCents: 20_000 });
   mocks.handBack.mockResolvedValue(0);
   edits.mockResolvedValue([]);
+  supplementaryLinks.mockResolvedValue([]);
   supplementaryOperations.mockResolvedValue([]);
+  ownNoteLinks.mockResolvedValue([]);
   mocks.invoiceIds.mockResolvedValue(new Map([["pay-1", "inv-1"]]));
 });
 
@@ -151,6 +178,22 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     expect(supplementaryOperations.mock.invocationCallOrder[0]!).toBeLessThan(supplementaryLinks.mock.invocationCallOrder[0]!);
   });
 
+  it.each([["VOIDED"], ["DELETED"]])("MUTATION: a rise whose supplementary invoice was cancelled in Xero (%s) bills nothing, whatever its own operation says", async (status) => {
+    // A cut and a rise of the same $100, both documents cancelled because they cancel out: the member paid $300 for $300.
+    billedRise();
+    supplementaryLinks.mockResolvedValue([{ localId: "rise-1", metadata: { status } }]);
+    supplementaryOperations.mockResolvedValue([{ localId: "rise-1" }]);
+    await record();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a rise with a cancelled supplementary invoice and a live one beside it is still billed", async () => {
+    billedRise();
+    supplementaryLinks.mockResolvedValue([{ localId: "rise-1", metadata: { status: "VOIDED" } }, { localId: "rise-1", metadata: { status: "AUTHORISED" } }]);
+    await record();
+    expect(recordedExcess()).toEqual([10_000]);
+  });
+
   it("MUTATION: a supplementary-billed rise the member is also asked for is taken off once, by the ask", async () => {
     billedRise();
     // $20 of the $100 still asked for (credit took the rest): $280 of what is owed is this receipt's.
@@ -207,8 +250,33 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     findUniqueOrThrow.mockResolvedValue({ ...facts, booking: { status: "CANCELLED", finalPriceCents: 30_000 } });
     mocks.owed.mockResolvedValue({ dueCents: 30_000 });
     await record();
-    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0 } });
+    // The refunded total it stands on is kept, for the recheck at the send: the price says nothing by then.
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0, uncountedNote: { cancelledRefundedCents: 0 } } });
     expect(mocks.owed).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: on a cancelled booking, never more than the payment still keeps", async () => {
+    findUniqueOrThrow.mockResolvedValue({ ...facts, booking: { status: "CANCELLED", finalPriceCents: 20_000 } });
+    mocks.handBack.mockResolvedValue(26_000);
+    await record();
+    expect(recordedExcess()).toEqual([4_000]);
+  });
+
+  // $300 paid, the price cut to $200, $100 sent back by hand and recorded with the payment's own note: voiding that note
+  // is followed up by itself (INV-ADDPAY-042), and this alert would ask the club to pay the same $100 again.
+  it.each([["REFUND_CREDIT_NOTE"], ["ACCOUNT_CREDIT_NOTE"]])("MUTATION: the payment's own %s records nothing, whichever writer lowered the total", async (role) => {
+    ownNoteLinks.mockImplementation(async ({ where }: { where: { role: string } }) =>
+      where.role === role ? [{ localId: "pay-1", active: false, metadata: { status: "VOIDED" } }] : [],
+    );
+    await record();
+    expect(ownNoteLinks).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ xeroObjectId: "cn-1" }) }));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("a writer that names no note has none of the payment's own to leave out", async () => {
+    await record({ creditNoteId: null });
+    expect(ownNoteLinks).not.toHaveBeenCalled();
+    expect(recordedExcess()).toEqual([10_000]);
   });
 
   it("names no invoice when no one invoice names the payment", async () => {
@@ -239,6 +307,97 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     await record(input);
     expect(findUniqueOrThrow).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  describe("rechecked at the send (#5561)", () => {
+    const snapshot = {
+      kind: "ib_settlement_figure_check",
+      invoiceId: "inv-1",
+      invoiceNumber: "INV-1",
+      refusal: null,
+      recordedCents: 30_000,
+      cashCents: null,
+      cashComplete: false,
+      owedCents: 20_000,
+      hasSupplementaryInvoice: false,
+      uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 },
+      alertSentAt: null,
+    } as IbUncountedNoteSnapshot;
+    const recheck = (now: { refundedAmountCents?: number; status?: string; cancelledRefundedCents?: number } = {}) => {
+      findUniqueOrThrow.mockResolvedValue({
+        ...facts,
+        amountCents: 30_000,
+        refundedAmountCents: now.refundedAmountCents ?? 0,
+        booking: { ...facts.booking, status: now.status ?? "PAID" },
+      });
+      return recheckUncountedNoteExcess({
+        id: "marker",
+        bookingId: "booking-1",
+        snapshot: {
+          ...snapshot,
+          uncountedNote: { ...snapshot.uncountedNote, ...(now.cancelledRefundedCents === undefined ? {} : { cancelledRefundedCents: now.cancelledRefundedCents }) },
+        },
+      });
+    };
+    beforeEach(() => {
+      mocks.transaction.mockImplementation((work: (client: Prisma.TransactionClient) => unknown) => work(tx));
+      findUnique.mockResolvedValue({ id: "pay-1" });
+    });
+
+    it("MUTATION: reads under the Payment row lock, and sends the figures that still stand unchanged", async () => {
+      expect(await recheck()).toEqual(snapshot);
+      expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "booking-1" } }));
+      expect(mocks.lock).toHaveBeenCalledWith(tx, "pay-1");
+      expect(mocks.lock.mock.invocationCallOrder[0]!).toBeLessThan(findUniqueOrThrow.mock.invocationCallOrder[0]!);
+      expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 1, timeout: 2 });
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: the note counted again closes the marker, only as it was read, and sends nothing", async () => {
+      expect(await recheck({ refundedAmountCents: 10_000 })).toBeNull();
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: "marker", reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, snapshot: { equals: snapshot } },
+        data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null },
+      });
+      const closed = { type: "CANCELLED" as const, reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, snapshot };
+      expect(settlementMarkerOf(closed)?.adminTitle).toBe("Bank-transfer amount no longer needs checking");
+      expect(NOT_A_SETTLEMENT_MARKER_WHERE.OR[1]).toEqual({ reason: { notIn: expect.arrayContaining([IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON]) } });
+    });
+
+    it("MUTATION: a refund recorded since is off the figure", async () => {
+      expect(await recheck({ refundedAmountCents: 4_000 })).toMatchObject({ uncountedNote: { excessCents: 6_000 } });
+    });
+
+    it("MUTATION: never more than the marker asked about, whatever else now stands above the booking", async () => {
+      mocks.owed.mockResolvedValue({ dueCents: 5_000 });
+      expect(await recheck()).toMatchObject({ owedCents: 5_000, uncountedNote: { excessCents: 10_000 } });
+    });
+
+    it("MUTATION: a price raised to cover it since closes the marker", async () => {
+      mocks.owed.mockResolvedValue({ dueCents: 30_000 });
+      expect(await recheck()).toBeNull();
+    });
+
+    it("MUTATION: a cancel since that refunded only the price keeps the excess, so it is still sent", async () => {
+      expect(await recheck({ refundedAmountCents: 20_000, status: "CANCELLED" })).toMatchObject({ owedCents: 0, uncountedNote: { excessCents: 10_000 } });
+    });
+
+    it("MUTATION: a cancel since that refunded everything recorded closes the marker", async () => {
+      expect(await recheck({ refundedAmountCents: 30_000, status: "CANCELLED" })).toBeNull();
+    });
+
+    it("MUTATION: on a booking already cancelled when the note stopped counting, the note counted again closes the marker although a policy kept the rest", async () => {
+      expect(await recheck({ refundedAmountCents: 15_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toBeNull();
+      expect(await recheck({ refundedAmountCents: 9_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toMatchObject({ uncountedNote: { excessCents: 6_000 } });
+      // A total that fell again since is another note's, which records its own.
+      expect(await recheck({ refundedAmountCents: 1_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toMatchObject({ uncountedNote: { excessCents: 10_000 } });
+    });
+
+    it("a payment no longer there has nothing to recheck, and the marker's own figures are sent", async () => {
+      findUnique.mockResolvedValue(null);
+      expect(await recheck()).toEqual(snapshot);
+      expect(mocks.lock).not.toHaveBeenCalled();
+    });
   });
 
   it("asks for the Payment row only where a bank transfer's total falls", () => {

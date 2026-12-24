@@ -21,6 +21,7 @@ import {
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
   asIbSettlementFigureCheckSnapshot,
   type IbSettlementFigureCheckEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
@@ -28,6 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import type { CashSettlementPlan, InvoiceCash } from "./settle-from-cash";
 import { supplementaryBilledCents } from "./supplementary-billed";
+import { recheckUncountedNoteExcess } from "./uncounted-note-excess";
 
 /** What the settle tells the operators about the figure it recorded. */
 export type CashSettlementNotice = {
@@ -219,11 +221,18 @@ export async function raiseCashSettlementAlert(input: {
   // existing cooldown claim, so neither repeats a sent or exhausted marker.
   const current = await prisma.bookingEvent.findUnique({
     where: { id: marker.id },
-    select: { snapshot: true },
+    select: { snapshot: true, reason: true },
   });
   const fresh = asIbSettlementFigureCheckSnapshot(current?.snapshot);
-  if (!fresh || fresh.alertSentAt || (fresh.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) return;
+  if (!fresh || current?.reason === IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON || fresh.alertSentAt || (fresh.alertUndeliveredCount ?? 0) >= CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED) return;
   snapshot = fresh;
+  // #5561: the note may be back on the invoice, or the booking changed, since the marker was written. The figures sent are
+  // the ones that stand now, and an ask with nothing left above the booking is closed instead. A failed recheck throws, for the next run.
+  if (fresh.uncountedNote) {
+    const rechecked = await recheckUncountedNoteExcess({ id: marker.id, bookingId: payment.bookingId, snapshot: fresh });
+    if (!rechecked) return;
+    snapshot = rechecked;
+  }
 
   // An uncounted note's marker reads no cash, so it says nothing about the member's payment (#5561).
   const owed =
@@ -259,11 +268,12 @@ export async function raiseCashSettlementAlert(input: {
     );
     await prisma.bookingEvent.updateMany({
       // A sender that outlived its cooldown cannot erase a newer sent stamp.
-      where: { id: marker.id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
+      // The marker keeps the figures it was written with, so the next recheck starts from them.
+      where: { id: marker.id, snapshot: { equals: fresh as unknown as Prisma.InputJsonValue } },
       data: {
         snapshot: {
-          ...snapshot,
-          alertUndeliveredCount: (snapshot.alertUndeliveredCount ?? 0) + 1,
+          ...fresh,
+          alertUndeliveredCount: (fresh.alertUndeliveredCount ?? 0) + 1,
         } as unknown as Prisma.InputJsonValue,
       },
     });
@@ -274,6 +284,7 @@ export async function raiseCashSettlementAlert(input: {
     .update({
       where: { id: marker.id },
       data: {
+        ...(snapshot.uncountedNote ? { amountCents: snapshot.uncountedNote.excessCents } : {}),
         snapshot: { ...snapshot, alertSentAt: new Date().toISOString() } as unknown as Prisma.InputJsonValue,
       },
     })

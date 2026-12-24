@@ -202,13 +202,22 @@ export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON =
 
 /**
  * #5561 (`INV-PAY-180`): the same marker's second reason. A credit note counted
- * as refunded on the booking's bank transfer stopped counting and left the
- * recorded payment above what the booking accounts for. One kind, because it is
- * one alert ("bank transfer amount needs checking") with one sender; its own
- * reason, because the settle's names a paid invoice that did not just happen.
+ * as refunded on the booking's bank transfer stopped counting, or counts for
+ * less, and left the recorded payment above what the booking accounts for. One
+ * kind, because it is one alert ("bank transfer amount needs checking") with one
+ * sender; its own reason, because the settle's names a paid invoice that did not
+ * just happen.
  */
 export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
-  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, so the recorded payment is now more than the booking accounts for. Check in Xero whether the member paid it. This note cancels nothing.";
+  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, or counts for less than it did, so the recorded payment is more than the booking accounts for. Check in Xero whether the member paid it, and whether it has already gone back to them. This note cancels nothing.";
+
+/**
+ * The reason that replaces it when the sender's recheck finds nothing left
+ * above the booking (`recheckUncountedNoteExcess`): the ask is closed, no email
+ * goes, and the staff timeline says why.
+ */
+export const IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON =
+  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking accounted for the recorded payment again. No email was sent and nothing is needed. This note cancels nothing.";
 
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;
@@ -239,12 +248,16 @@ interface IbSettleFigureSnapshot extends IbSettlementFigureCheckSnapshotBase {
 }
 
 /** #5561: an uncounted note's marker, which reads no cash and refuses nothing. */
-interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshotBase {
+export interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshotBase {
   refusal: null;
   cashCents: null;
   cashComplete: false;
-  /** The note that stopped counting, when one was named, and the cents it left above the booking. */
-  uncountedNote: { creditNoteId: string | null; excessCents: number };
+  /**
+   * The note that stopped counting, when one was named, and the cents it left
+   * above the booking. `cancelledRefundedCents` is the refunded total it left on
+   * a booking already cancelled, whose price no longer says when the note is back.
+   */
+  uncountedNote: { creditNoteId: string | null; excessCents: number; cancelledRefundedCents?: number };
 }
 
 export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;
@@ -335,7 +348,7 @@ export function asGroupJoinerPaysOwnSnapshot(
   return null;
 }
 
-/** What the settlement-figure marker is under either of its reasons (#3979, #5561). */
+/** What the settlement-figure marker is under any of its reasons (#3979, #5561). */
 const IB_SETTLEMENT_FIGURE_CHECK_MARKER = {
   kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   adminTitle: "Bank-transfer amount needs checking",
@@ -377,6 +390,7 @@ export const SETTLEMENT_MARKERS = [
   },
   { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON },
   { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
+  { ...IB_SETTLEMENT_FIGURE_CHECK_MARKER, reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, adminTitle: "Bank-transfer amount no longer needs checking" },
   {
     kind: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_KIND,
     reason: IB_KEPT_SETTLE_FLOOR_ALERT_EVENT_REASON,
@@ -414,8 +428,9 @@ export const NOT_A_SETTLEMENT_MARKER_WHERE = {
   OR: [{ reason: null }, { reason: { notIn: [...SETTLEMENT_MARKER_EVENT_REASONS] } }],
 } satisfies Prisma.BookingEventWhereInput;
 
+/** Each kind's first entry; a later entry of the same kind is picked by its reason alone. */
 const SETTLEMENT_MARKERS_BY_KIND = new Map<string, SettlementMarker>(
-  SETTLEMENT_MARKERS.map((marker) => [marker.kind, marker]),
+  [...SETTLEMENT_MARKERS].reverse().map((marker) => [marker.kind, marker]),
 );
 
 /**
@@ -426,15 +441,19 @@ const SETTLEMENT_MARKERS_BY_KIND = new Map<string, SettlementMarker>(
 export function settlementMarkerOf(event: {
   type: BookingEventType;
   snapshot: unknown;
+  reason?: string | null;
 }): SettlementMarker | null {
   if (event.type !== BookingEventType.CANCELLED) return null;
   const kind =
     event.snapshot && typeof event.snapshot === "object"
       ? (event.snapshot as { kind?: unknown }).kind
       : undefined;
-  return typeof kind === "string"
-    ? (SETTLEMENT_MARKERS_BY_KIND.get(kind) ?? null)
-    : null;
+  if (typeof kind !== "string") return null;
+  return (
+    SETTLEMENT_MARKERS.find((marker) => marker.kind === kind && marker.reason === event.reason) ??
+    SETTLEMENT_MARKERS_BY_KIND.get(kind) ??
+    null
+  );
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   asIbSettlementFigureCheckSnapshot,
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
 import {
@@ -16,6 +17,8 @@ import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
 const pendingMarkerWhere = {
   type: BookingEventType.CANCELLED,
   snapshot: { path: ["kind"], equals: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND },
+  // An uncounted note's ask the recheck closed is owed no email (#5561).
+  reason: { not: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON },
   AND: [{ snapshot: { path: ["alertSentAt"], equals: Prisma.JsonNull } }],
 } satisfies Prisma.BookingEventWhereInput;
 
@@ -66,9 +69,10 @@ export async function listExhaustedCashSettlementAlerts(take: number): Promise<E
 
 /**
  * Backstop for an invoice that is never delivered again (#4446, INV-INT-001),
- * and the only sender of an uncounted note's marker (#5561, INV-PAY-180).
- * No money or booking transition, transaction or new lock (INV-LOCK-001–003):
- * the sender's existing cooldown arbitrates against deliveries and other runs.
+ * and the only sender of an uncounted note's marker (#5561, INV-PAY-180), whose
+ * figures it rechecks under the Payment row alone (recheckUncountedNoteExcess).
+ * No money or booking transition and no advisory lock (INV-LOCK-001–003): the
+ * sender's existing cooldown arbitrates against deliveries and other runs.
  * Recent markers belong to their after-commit sender for ten minutes. A failed
  * row fails the recorded cron run, leaving its durable marker for another run.
  */
