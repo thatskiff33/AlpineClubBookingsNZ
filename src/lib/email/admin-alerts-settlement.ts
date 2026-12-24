@@ -123,6 +123,8 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
   owedCents: number | null;
   /** #5561 (`INV-PAY-180`): what a credit note that stopped counting left above the booking. */
   uncountedExcessCents: number | null;
+  /** #5561: the most this and an alert already emailed can be about together, where they may share money. */
+  uncountedWithEarlierAlertsCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
 },
@@ -156,6 +158,7 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
         owed: data.owed,
         hasSupplementaryInvoice: data.hasSupplementaryInvoice,
         uncountedExcess: data.uncountedExcessCents ? formatMoneyCents(data.uncountedExcessCents, format) : null,
+        uncountedWithEarlierAlerts: data.uncountedWithEarlierAlertsCents ? formatMoneyCents(data.uncountedWithEarlierAlertsCents, format) : null,
       }),
     },
     requirement: { area: "finance", level: "edit" },

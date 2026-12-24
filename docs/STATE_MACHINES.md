@@ -2339,8 +2339,10 @@ reason (#5561, `INV-PAY-180`):
 ```text
 note voided, taken off the invoice or cut -> refunded total falls, money kept above the booking
   -> total written -> marker in the same transaction (alertSentAt null)
-paid cancel keeps money above the price for a note no marker names (voided before #5561)
-  -> marker in the cancel's transaction (alertSentAt null)
+paid cancel, in its transaction
+  -> marker still unsent -> cut to what the cancel keeps above the price, or closed at nothing (terminal)
+  -> money kept above the price for note cents no marker reported (voided before #5561)
+     -> marker (alertSentAt null)
 marker over 10 minutes old, unsent -> inbound cron rechecks it under the Payment row
   -> money still above the booking -> alert at that figure -> alertSentAt set (terminal)
   -> nothing left (note back on the invoice, booking repriced, money refunded)

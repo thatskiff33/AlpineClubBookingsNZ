@@ -449,6 +449,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       cashCents: 20000,
       owedCents: null,
       uncountedExcessCents: null,
+      uncountedWithEarlierAlertsCents: null,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -481,11 +482,12 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     // #5561: a credit note that stopped counting names its excess, and reads no cash from Xero.
     mocks.sendUnmuteableAdminAlert.mockClear();
     await sendAdminBankTransferSettlementFigureAlert(
-      { ...alert, keptReason: null, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000 },
+      { ...alert, keptReason: null, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: 12000 },
       CLUB_FORMAT_TEST,
     );
     const excessRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
     expect(excessRendered).toContain("leaves $100.00 of the amount recorded above what the booking accounts for");
+    expect(excessRendered).toContain("Together they are about no more than $120.00");
     // The opening is true of every cause: this one follows no paid invoice.
     expect(excessRendered).not.toContain("invoice paid");
     expect(excessRendered).toContain("Cash Xero shows: check in Xero");

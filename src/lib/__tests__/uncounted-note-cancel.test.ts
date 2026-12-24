@@ -12,13 +12,14 @@ vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({ invoice
 vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decisionInvoiceIdsOf: mocks.invoiceIds }));
 vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readEditNoteIdsOfBookings: mocks.noteIds, readNoteAllocationLinks: mocks.allocations }));
 
-import { IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 
 const create = vi.fn();
 const asks = vi.fn();
+const update = vi.fn();
 const noteLinks = vi.fn();
-const tx = { bookingEvent: { create, findMany: asks }, xeroObjectLink: { findMany: noteLinks } } as unknown as Prisma.TransactionClient;
+const tx = { bookingEvent: { create, findMany: asks, updateMany: update }, xeroObjectLink: { findMany: noteLinks } } as unknown as Prisma.TransactionClient;
 
 const payment = {
   id: "pay-1", bookingId: "booking-1", source: "INTERNET_BANKING", amountCents: 30_000, refundedAmountCents: 0, xeroInvoiceId: "inv-1", xeroInvoiceNumber: "INV-1",
@@ -27,7 +28,17 @@ const allocation = (creditNoteId: string, amountCents: number, options: { active
   id: `${creditNoteId}-${amountCents}`, localId: "edit-1", xeroObjectId: `${creditNoteId}:${amountCents}`, role: "MODIFICATION_CREDIT_NOTE_ALLOCATION",
   active: options.active ?? false, updatedAt: new Date(options.at ?? 0), metadata: { creditNoteId, invoiceId: options.invoiceId ?? "inv-1", amountCents },
 });
-const standingAsk = (creditNoteId: string | null, excessCents: number) => ({ snapshot: { kind: "ib_settlement_figure_check", uncountedNote: { creditNoteId, excessCents } } });
+/** An ask already on the booking: emailed unless `sent` is false, and by default for all the cents its note stopped counting. */
+const standingAsk = (creditNoteId: string | null, excessCents: number, options: { sent?: boolean; stoppedCents?: number } = {}) => ({
+  id: `ask-${creditNoteId}`,
+  snapshot: {
+    kind: "ib_settlement_figure_check", alertSentAt: options.sent === false ? null : "2026-06-30T00:00:00.000Z",
+    uncountedNote: { creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: null },
+  },
+});
+const note = (creditNoteId: string | null, excessCents: number, options: { stoppedCents?: number; withEarlierAlertsCents?: number } = {}) => ({
+  creditNoteId, stoppedCents: options.stoppedCents ?? excessCents, excessCents, withEarlierAlertsCents: options.withEarlierAlertsCents ?? null,
+});
 const record = (input: { payment?: Partial<Payment>; organiserSettled?: boolean; paidAboveRefundableCents?: number } = {}) =>
   recordCancelKeptNoteExcess(tx, {
     payment: { ...payment, ...input.payment },
@@ -53,27 +64,27 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]![0].data).toMatchObject({
       bookingId: "booking-1", type: "CANCELLED", actorMemberId: null, amountCents: 10_000, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
-      snapshot: { invoiceId: "inv-1", invoiceNumber: "INV-1", recordedCents: 30_000, cashCents: null, owedCents: 0, uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 }, alertSentAt: null },
+      snapshot: { invoiceId: "inv-1", invoiceNumber: "INV-1", recordedCents: 30_000, cashCents: null, owedCents: 0, uncountedNote: note("cn-1", 10_000), alertSentAt: null },
     });
     expect(mocks.allocations).toHaveBeenCalledWith(["cn-1"], tx, { includeInactive: true });
   });
 
   it("MUTATION: never more than the cancel keeps above the price", async () => {
     await record({ paidAboveRefundableCents: 2_500 });
-    expect(recorded()).toEqual([{ creditNoteId: "cn-1", excessCents: 2_500 }]);
+    expect(recorded()).toEqual([note("cn-1", 2_500, { stoppedCents: 10_000 })]);
   });
 
   it("MUTATION: a voided note takes nothing off, even while its allocation is still on", async () => {
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true })]);
     noteLinks.mockResolvedValue([{ xeroObjectId: "cn-1", metadata: { status: "VOIDED" } }]);
     await record();
-    expect(recorded()).toEqual([{ creditNoteId: "cn-1", excessCents: 10_000 }]);
+    expect(recorded()).toEqual([note("cn-1", 10_000)]);
   });
 
   it("MUTATION: a cut note is asked about for the cents it no longer takes off, by the allocation written last", async () => {
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true, at: 1 }), allocation("cn-1", 6_000, { active: true, at: 2 })]);
     await record();
-    expect(recorded()).toEqual([{ creditNoteId: "cn-1", excessCents: 4_000 }]);
+    expect(recorded()).toEqual([note("cn-1", 4_000)]);
   });
 
   it("MUTATION: a note still counted in full, or one only ever on another invoice, explains nothing", async () => {
@@ -88,26 +99,105 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
     mocks.allocations.mockResolvedValue([allocation("cn-1", 3_000), allocation("cn-2", 4_000)]);
     await record();
-    expect(recorded()).toEqual([{ creditNoteId: null, excessCents: 7_000 }]);
+    expect(recorded()).toEqual([note(null, 7_000)]);
   });
 
-  it("MUTATION: a note a standing ask names is left out, and the cents that ask covers are off the rest", async () => {
+  it("MUTATION: cents a standing ask reported are not asked about again", async () => {
     asks.mockResolvedValue([standingAsk("cn-1", 10_000)]);
+    await record();
+    // Reported in full, though the price then covered part of it: only the rest was ever asked about.
+    asks.mockResolvedValue([standingAsk("cn-1", 6_000, { stoppedCents: 10_000 })]);
+    await record();
+    // An ask that named no note may have been about any of them.
+    asks.mockResolvedValue([standingAsk(null, 10_000)]);
     await record();
     expect(create).not.toHaveBeenCalled();
     expect(asks).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "booking-1", type: "CANCELLED", reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } }));
+  });
 
+  it("MUTATION: an ask already answered never hides another note's money", async () => {
+    // $100 of cn-1 asked about, given back and recorded: what is left above the price is cn-2's, which nothing reported.
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000)]);
+    mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
+    await record({ paidAboveRefundableCents: 5_000 });
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000 })]);
+  });
+
+  it("MUTATION: a note cut before the alert and voided after it is asked about for the cents only the cut took", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 6_000)]);
+    await record();
+    expect(recorded()).toEqual([note("cn-1", 4_000)]);
+  });
+
+  it("MUTATION: where an emailed ask may cover the same money, the total both can be about is recorded", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000)]);
     mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 12_000 });
-    expect(recorded()).toEqual([{ creditNoteId: "cn-2", excessCents: 2_000 }]);
+    await record({ paidAboveRefundableCents: 15_000 });
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 12_000 }), note("cn-2", 5_000)]);
+  });
+
+  it("MUTATION: an ask not yet emailed is cut to what the cancel keeps above the price, and closed where it keeps nothing", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000, { sent: false })]);
+    await record({ paidAboveRefundableCents: 4_000 });
+    expect(update).toHaveBeenLastCalledWith({
+      where: { id: "ask-cn-1", snapshot: { equals: standingAsk("cn-1", 10_000, { sent: false }).snapshot } },
+      data: { amountCents: 4_000, snapshot: expect.objectContaining({ uncountedNote: note("cn-1", 4_000, { stoppedCents: 10_000 }) }) },
+    });
+    await record({ paidAboveRefundableCents: 0 });
+    expect(update).toHaveBeenLastCalledWith({ where: expect.objectContaining({ id: "ask-cn-1" }), data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null } });
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an ask not yet emailed whose note is back on the invoice is closed, and leaves the money to the note it is for", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000, { sent: false })]);
+    mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true }), allocation("cn-2", 5_000)]);
+    await record({ paidAboveRefundableCents: 5_000 });
+    expect(update).toHaveBeenCalledWith({ where: expect.objectContaining({ id: "ask-cn-1" }), data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null } });
+    expect(recorded()).toEqual([note("cn-2", 5_000)]);
+  });
+
+  it("MUTATION: an ask not yet emailed is cut to what its note, part put back, still leaves", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000, { sent: false })]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-1", 7_000, { active: true })]);
+    await record();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ amountCents: 3_000 }) }));
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an ask naming a note the cancel can read nothing about is never closed for it", async () => {
+    asks.mockResolvedValue([standingAsk("cn-other", 10_000, { sent: false })]);
+    mocks.allocations.mockResolvedValue([]);
+    await record();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an ask already emailed, or one the cancel keeps in full, is left as it is", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000)]);
+    await record({ paidAboveRefundableCents: 0 });
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000, { sent: false })]);
+    await record({ paidAboveRefundableCents: 10_000 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: cents an ask not yet emailed holds are off what the rest can be asked about", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000, { sent: false })]);
+    mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
+    await record({ paidAboveRefundableCents: 12_000 });
+    expect(update).not.toHaveBeenCalled();
+    expect(recorded()).toEqual([note("cn-2", 2_000, { stoppedCents: 5_000 })]);
   });
 
   it.each([
     ["MUTATION: a cancel that keeps nothing above the price", { paidAboveRefundableCents: 0 }],
     ["MUTATION: a card payment", { payment: { source: "STRIPE" as const } }],
     ["MUTATION: a joiner the group organiser paid for", { organiserSettled: true }],
-  ])("%s records nothing, and reads nothing", async (_name, input) => {
+  ])("%s records nothing, and reads no note", async (_name, input) => {
     await record(input);
     expect(mocks.countingReceipt).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();

@@ -5,6 +5,7 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   type IbSettlementFigureCheckEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
 
@@ -111,7 +112,7 @@ it("selects only unsent settlement markers older than the in-flight window", asy
 /** #5561 (`INV-PAY-180`): what a credit note that stopped counting leaves, as its writer records it. */
 const uncountedNoteSnapshot = (invoiceId: string | null): IbSettlementFigureCheckEventSnapshot => ({
   ...snapshot, invoiceId, refusal: null, recordedCents: 30000, cashCents: null, cashComplete: false, owedCents: 20000,
-  uncountedNote: { creditNoteId: "cn-1", excessCents: 10000 },
+  uncountedNote: { creditNoteId: "cn-1", stoppedCents: 10000, excessCents: 10000, withEarlierAlertsCents: null },
 });
 
 it.each([["invoice"], [null]])("MUTATION (#5561): the sweep is what sends an uncounted note's marker, once, naming its excess (invoice %s)", async (invoiceId) => {
@@ -120,7 +121,7 @@ it.each([["invoice"], [null]])("MUTATION (#5561): the sweep is what sends an unc
   await cron();
   expect(mocks.send).toHaveBeenCalledTimes(1);
   expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
-    keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000,
+    keptReason: null, owed: null, recordedCents: 30000, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: null,
     xeroInvoiceUrl: invoiceId ? expect.stringContaining(invoiceId) : null,
   });
   expect(snapshot.alertSentAt).toBe("2026-07-01T00:00:00.000Z");
@@ -155,7 +156,15 @@ it("MUTATION (#5561): sends and records the rechecked figures, and a failed send
   await cron();
   expect(mocks.send.mock.lastCall?.[0]).toMatchObject({ uncountedExcessCents: 6000 });
   expect(snapshot).toMatchObject({ alertSentAt: "2026-07-01T00:11:00.000Z", uncountedNote: { excessCents: 6000 } });
-  expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ amountCents: 6000 }) }));
+  // A cancel that closed it while this send was under way must not leave "No email was sent" on a sent alert.
+  expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ amountCents: 6000, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON }) }));
+});
+
+it("MUTATION (#5561): the total an earlier alert may share reaches the email", async () => {
+  const shared = uncountedNoteSnapshot("invoice");
+  snapshot = { ...shared, uncountedNote: { ...shared.uncountedNote!, withEarlierAlertsCents: 12000 } } as IbSettlementFigureCheckEventSnapshot;
+  await cron();
+  expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({ uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: 12000 });
 });
 
 it("MUTATION (#5561): a settle's own marker is never rechecked, nor its recorded amount rewritten", async () => {
@@ -163,6 +172,7 @@ it("MUTATION (#5561): a settle's own marker is never rechecked, nor its recorded
   expect(mocks.recheck).not.toHaveBeenCalled();
   expect(mocks.send).toHaveBeenCalledTimes(1);
   expect(mocks.update.mock.calls[0]?.[0].data).not.toHaveProperty("amountCents");
+  expect(mocks.update.mock.calls[0]?.[0].data).not.toHaveProperty("reason");
 });
 
 it("MUTATION (#5561): a settle's own marker that names no invoice is still never sent", async () => {

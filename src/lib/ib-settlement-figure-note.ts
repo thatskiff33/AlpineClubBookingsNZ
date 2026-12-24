@@ -45,16 +45,23 @@ export function ibSettlementFigureParagraph(input: {
   hasSupplementaryInvoice: boolean;
   /** #5561: the money, already formatted, a credit note that stopped counting left above the booking. */
   uncountedExcess?: string | null;
+  /** #5561: the most this and an alert already emailed can be about together, already formatted, where they may share money. */
+  uncountedWithEarlierAlerts?: string | null;
 }): string {
   const parts: string[] = [];
   if (input.uncountedExcess) {
     parts.push(
-      `A Xero credit note the app had counted as money refunded on this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
+      `A Xero credit note that was taking money off this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
       "Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.",
     );
     if (input.hasSupplementaryInvoice) {
       parts.push(
         "This booking has a supplementary invoice the app counts as still owed or paid. If that supplementary invoice was cancelled in Xero, the figure may be too high, because the app may not have read that yet, and never learns it for an invoice made by hand.",
+      );
+    }
+    if (input.uncountedWithEarlierAlerts) {
+      parts.push(
+        `An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than ${input.uncountedWithEarlierAlerts}: take off anything given back for the earlier alert that was not recorded on the payment before the booking was cancelled.`,
       );
     }
     parts.push(

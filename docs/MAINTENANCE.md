@@ -4045,6 +4045,10 @@ next Xero sync from lowering it again (`INV-ADDPAY-021`). The booking ledger
 gets no line for a change made this way, so the nightly money check can then list
 the booking under **Booking money records disagree**
 ([stuck-states.md](guides/stuck-states.md#the-nightly-money-check-and-credit-faults)).
+A later Xero sync can also email that the refunds Xero accounts for are less than
+the club recorded: this refund has no credit note in Xero yet. The treasurer
+raises one for it by hand, once, as that email says for a refund whose credit
+note was never raised.
 
 ### Audit organiser-settled children's refunded mirrors (#3653)
 

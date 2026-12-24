@@ -22,6 +22,7 @@ import {
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
   asIbSettlementFigureCheckSnapshot,
   type IbSettlementFigureCheckEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
@@ -251,6 +252,7 @@ export async function raiseCashSettlementAlert(input: {
         cashCents: snapshot.cashCents,
         owedCents: snapshot.owedCents,
         uncountedExcessCents: snapshot.uncountedNote?.excessCents ?? null,
+        uncountedWithEarlierAlertsCents: snapshot.uncountedNote?.withEarlierAlertsCents ?? null,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         // Cross-lane #2283: Xero deep links are BUILT, never hand-rolled.
         xeroInvoiceUrl: input.invoiceId ? buildXeroInvoiceUrl(input.invoiceId) : null,
@@ -284,7 +286,8 @@ export async function raiseCashSettlementAlert(input: {
     .update({
       where: { id: marker.id },
       data: {
-        ...(snapshot.uncountedNote ? { amountCents: snapshot.uncountedNote.excessCents } : {}),
+        // A cancel can have closed the ask while this email was going out; it was sent, so the reason says so again.
+        ...(snapshot.uncountedNote ? { amountCents: snapshot.uncountedNote.excessCents, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } : {}),
         snapshot: { ...snapshot, alertSentAt: new Date().toISOString() } as unknown as Prisma.InputJsonValue,
       },
     })

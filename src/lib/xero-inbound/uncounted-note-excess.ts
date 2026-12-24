@@ -152,14 +152,15 @@ export async function recordUncountedNoteExcess(
   const above = await readAboveBooking(tx, facts);
   // Never more than this note uncovered: what stood above the booking before it
   // (money a policy kept on an earlier edit) is not this note's to explain.
-  const excessCents = Math.min(payment.refundedAmountCents - decided.refundedAmountCents, above.aboveCents);
+  const stoppedCents = payment.refundedAmountCents - decided.refundedAmountCents;
+  const excessCents = Math.min(stoppedCents, above.aboveCents);
   if (excessCents <= 0) return;
   await writeUncountedNoteMarker(tx, {
     payment,
     xeroInvoiceNumber: facts.xeroInvoiceNumber,
     owedCents: above.owedCents,
     hasSupplementaryInvoice: above.hasSupplementaryInvoice,
-    uncountedNote: { creditNoteId, excessCents },
+    uncountedNote: { creditNoteId, stoppedCents, excessCents, withEarlierAlertsCents: null },
   });
 }
 
@@ -207,8 +208,10 @@ export async function writeUncountedNoteMarker(
  * above the booking is that change's to report.
  *
  * On a cancelled booking the price says nothing, so all that is still kept
- * stands above it: where a cancellation policy kept money too, a note put back
- * since does not show, and the ask is still sent. It says nothing is needed then.
+ * stands above it. The cancel itself cut the ask to what it kept above the price
+ * (`uncounted-note-cancel.ts`), so money its policy kept is not asked about; but
+ * a note put back after a cancel whose policy kept money does not show, and the
+ * ask is still sent. It says nothing is needed then.
  *
  * Its transaction holds the Payment row alone, reads, and writes only the
  * marker, so it composes with no other tier. A note voided again after a close

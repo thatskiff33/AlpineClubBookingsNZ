@@ -10899,8 +10899,10 @@ No send runs inside; the inbound cron sends the marker's alert.
 Two more sites belong to that marker, both on locks above. The paid cancel's
 claim (`claimPaidCancellation`) calls `recordCancelKeptNoteExcess`
 (`uncounted-note-cancel.ts`) under every lock it already holds, global, lodge
-and then the `Payment` row: plain reads and at most one marker, written after
-its own claim is won, so a lost claim records nothing. And before a send the
+and then the `Payment` row: plain reads, a cut or close of this booking's unsent
+markers, each claimed on its snapshot as read (the sender stamps a sent one
+without the row), and at most one new marker, all after its own claim is won, so
+a lost claim records nothing. And before a send the
 inbound cron runs `recheckUncountedNoteExcess` in a transaction of its own
 (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`) that takes the `Payment` row through
 `lockPaymentForRefundedTotal`, first and alone, re-reads the figures and either

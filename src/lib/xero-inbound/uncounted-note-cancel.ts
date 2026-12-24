@@ -10,12 +10,23 @@
  * The cancel asks only about invoice corrections on this booking's own edits,
  * against a receipt recorded at the stored figure: the notes a kept settle
  * counts as refunded (`INV-PAY-126`). For each it is what the note once took off
- * the payment's invoice less what it still does, and never more than the cancel
- * keeps above the price. A note a standing ask already names is left out, and so
- * are the cents that ask covers, so no money is asked about twice.
+ * the payment's invoice less what it still does and less what a standing ask has
+ * already reported of it, and never more than the cancel keeps above the price.
+ *
+ * THE ASKS ALREADY ON THE BOOKING. One not yet emailed is cut to what the cancel
+ * keeps above the price, and closed at nothing: the rest was under the price, so
+ * the cancel's own policy has decided it. One already emailed cannot be: nothing
+ * says whether the officer has answered it. It never silences money another note
+ * left; where the two may be about the same cents, the new ask carries the most
+ * both can be about, and the email says so.
  */
 import { BookingEventType, PaymentSource, type Payment, type Prisma } from "@prisma/client";
-import { asIbSettlementFigureCheckSnapshot, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import {
+  asIbSettlementFigureCheckSnapshot,
+  IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+  type IbUncountedNoteSnapshot,
+} from "@/lib/manual-settlement-reversal-event";
 import { clearingAllocationOf, distinctClearingAllocations } from "@/lib/xero-clearing-allocations";
 import { isIncludedRefundCreditNoteStatus } from "@/lib/xero-refund-note-status";
 import { MODIFICATION_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -28,56 +39,96 @@ import { writeUncountedNoteMarker } from "./uncounted-note-excess";
 
 /**
  * Inside the paid cancel's claim, under every lock it holds, the Payment row
- * last: reads, and writes at most one marker, sent by the inbound cron. It moves
- * no money and changes none of the cancel's figures.
+ * last, which the sender's recheck takes too: settles the asks not yet emailed
+ * and writes at most one more, sent by the inbound cron. It moves no money and
+ * changes none of the cancel's figures.
  */
 export async function recordCancelKeptNoteExcess(
   tx: Prisma.TransactionClient,
   input: { payment: Payment; organiserSettled: boolean; paidAboveRefundableCents: number },
 ): Promise<void> {
   const { payment, paidAboveRefundableCents } = input;
-  if (paidAboveRefundableCents <= 0 || payment.source !== PaymentSource.INTERNET_BANKING || input.organiserSettled) return;
-  if (!(await paymentsCountingInvoiceCorrections([payment.id], tx)).has(payment.id)) return;
-  const invoiceId = (await decisionInvoiceIdsOf([payment], tx)).get(payment.id);
-  if (!invoiceId) return;
-  const corrections = await invoiceCorrectionNoteIds(await readEditNoteIdsOfBookings([payment.bookingId], tx), tx);
-  if (corrections.size === 0) return;
+  if (payment.source !== PaymentSource.INTERNET_BANKING || input.organiserSettled) return;
+  const asks = await readStandingAsks(tx, payment.bookingId);
+  const stopped = paidAboveRefundableCents > 0 ? await readStoppedNotes(tx, payment) : new Map<string, number>();
 
-  const standing = await tx.bookingEvent.findMany({
-    where: { bookingId: payment.bookingId, type: BookingEventType.CANCELLED, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
-    select: { snapshot: true },
-  });
-  const asks = standing.flatMap((event) => asIbSettlementFigureCheckSnapshot(event.snapshot)?.uncountedNote ?? []);
-  const askedCents = asks.reduce((sum, ask) => sum + ask.excessCents, 0);
-  const stopped = (await readStoppedCents(tx, [...corrections], invoiceId)).filter(
-    ({ creditNoteId }) => !asks.some((ask) => ask.creditNoteId === creditNoteId),
-  );
-  const excessCents = Math.min(
-    paidAboveRefundableCents - askedCents,
-    stopped.reduce((sum, note) => sum + note.cents, 0),
-  );
+  let leftCents = Math.max(0, paidAboveRefundableCents);
+  for (const { id, snapshot } of asks.filter((ask) => ask.snapshot.alertSentAt === null)) {
+    const { creditNoteId, excessCents } = snapshot.uncountedNote;
+    // What its note has put back on the invoice since is not that note's to explain.
+    const noteCents = (creditNoteId !== null ? stopped.get(creditNoteId) : undefined) ?? excessCents;
+    const keptCents = Math.min(excessCents, noteCents, leftCents);
+    leftCents -= keptCents;
+    if (keptCents === excessCents) continue;
+    // Only as it was read: the sender records a sent alert without the row lock, and that must stand.
+    await tx.bookingEvent.updateMany({
+      where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
+      data:
+        keptCents === 0
+          ? { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null }
+          : { amountCents: keptCents, snapshot: { ...snapshot, uncountedNote: { ...snapshot.uncountedNote, excessCents: keptCents } } as unknown as Prisma.InputJsonValue },
+    });
+  }
+
+  const reportedCents = (creditNoteId: string | null) =>
+    asks.reduce((sum, { snapshot: { uncountedNote } }) => sum + (uncountedNote.creditNoteId === creditNoteId ? uncountedNote.stoppedCents : 0), 0);
+  const unreported = [...stopped]
+    .map(([creditNoteId, cents]) => ({ creditNoteId, cents: cents - reportedCents(creditNoteId) }))
+    .filter(({ cents }) => cents > 0);
+  // An ask that named no note may have reported any of them.
+  const stoppedCents = unreported.reduce((sum, note) => sum + note.cents, 0) - reportedCents(null);
+  const excessCents = Math.min(leftCents, stoppedCents);
   if (excessCents <= 0) return;
+  const emailedCents = asks.reduce((sum, { snapshot }) => sum + (snapshot.alertSentAt === null ? 0 : snapshot.uncountedNote.excessCents), 0);
   await writeUncountedNoteMarker(tx, {
     payment,
     xeroInvoiceNumber: payment.xeroInvoiceNumber,
     owedCents: 0,
     hasSupplementaryInvoice: false,
-    uncountedNote: { creditNoteId: stopped.length === 1 ? stopped[0]!.creditNoteId : null, excessCents },
+    uncountedNote: {
+      creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null,
+      stoppedCents,
+      excessCents,
+      withEarlierAlertsCents: emailedCents + excessCents > leftCents && emailedCents > 0 ? leftCents : null,
+    },
   });
 }
 
-/** Of these notes, those that take less off this invoice than they once did, and how much less. A voided note takes off nothing. */
-async function readStoppedCents(tx: Prisma.TransactionClient, creditNoteIds: string[], invoiceId: string) {
+/** This booking's open asks, oldest first: emailed, or still to be. */
+async function readStandingAsks(tx: Prisma.TransactionClient, bookingId: string) {
+  const events = await tx.bookingEvent.findMany({
+    where: { bookingId, type: BookingEventType.CANCELLED, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, snapshot: true },
+  });
+  return events.flatMap((event): Array<{ id: string; snapshot: IbUncountedNoteSnapshot }> => {
+    const snapshot = asIbSettlementFigureCheckSnapshot(event.snapshot);
+    return snapshot?.uncountedNote ? [{ id: event.id, snapshot }] : [];
+  });
+}
+
+/** By note, for the invoice corrections this payment counts: how much less each takes off its invoice than it once did, 0 for one that takes off all of it. */
+async function readStoppedNotes(tx: Prisma.TransactionClient, payment: Payment): Promise<Map<string, number>> {
+  const none = new Map<string, number>();
+  if (!(await paymentsCountingInvoiceCorrections([payment.id], tx)).has(payment.id)) return none;
+  const invoiceId = (await decisionInvoiceIdsOf([payment], tx)).get(payment.id);
+  if (!invoiceId) return none;
+  const corrections = [...(await invoiceCorrectionNoteIds(await readEditNoteIdsOfBookings([payment.bookingId], tx), tx))];
+  if (corrections.length === 0) return none;
+  return readStoppedCents(tx, corrections, invoiceId);
+}
+
+/** A voided note takes off nothing; one never on this invoice is left out. */
+async function readStoppedCents(tx: Prisma.TransactionClient, creditNoteIds: string[], invoiceId: string): Promise<Map<string, number>> {
   const noteLinks = await tx.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", role: MODIFICATION_CREDIT_NOTE_ROLE, active: true, xeroObjectId: { in: creditNoteIds } },
     select: { xeroObjectId: true, metadata: true },
   });
   const voided = new Set(noteLinks.filter((link) => !isIncludedRefundCreditNoteStatus(asRecord(link.metadata)?.status)).map((link) => link.xeroObjectId));
   const links = (await readNoteAllocationLinks(creditNoteIds, tx, { includeInactive: true })).filter((link) => clearingAllocationOf(link)?.invoiceId === invoiceId);
-  return creditNoteIds.flatMap((creditNoteId) => {
+  return new Map(creditNoteIds.flatMap((creditNoteId): Array<[string, number]> => {
     const onceCents = Math.max(0, ...links.map(clearingAllocationOf).map((allocation) => (allocation?.creditNoteId === creditNoteId ? (allocation.amountCents ?? 0) : 0)));
     const [now] = voided.has(creditNoteId) ? [] : distinctClearingAllocations(links.filter((link) => link.active), { creditNoteId, requireAmount: true });
-    const cents = onceCents - (now?.amountCents ?? 0);
-    return cents > 0 ? [{ creditNoteId, cents }] : [];
-  });
+    return onceCents > 0 ? [[creditNoteId, Math.max(0, onceCents - (now?.amountCents ?? 0))]] : [];
+  }));
 }

@@ -97,7 +97,8 @@ $100, or has already had it back, so it gives nothing back by itself. It sends
 the same **Bank transfer amount needs checking** email, usually within half an
 hour, and puts a note on the booking's history. If the money is accounted for
 again before the email goes, for example because the credit note is back on the
-invoice, no email is sent. If the booking's price covers the whole recorded
+invoice or the booking was cancelled and its policy covered the money, no email
+is sent. If the booking's price covers the whole recorded
 amount, a cancel credits all of it under the policy and no email is sent.
 
 When the email arrives:
@@ -119,7 +120,10 @@ When the email arrives:
 If the booking has a supplementary invoice that was cancelled in Xero, the figure
 in the email can be too high: the app may not have read the cancellation yet, and
 never learns it for an invoice made by hand. A credit note cancelled before the
-app had this check is reported when the booking is cancelled in the app.
+app had this check is reported when the booking is cancelled in the app. If an
+earlier email about the same bank transfer may be about some of the same money,
+the new one gives the most the two can be about together: never give back more
+than that for both.
 
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to

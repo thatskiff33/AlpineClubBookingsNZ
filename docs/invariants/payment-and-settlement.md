@@ -5218,8 +5218,8 @@ One live answer per Stripe dashboard refund.
   change uncovered. An extra payment still asked for and what supplementary
   invoices bill come off that amount: neither is on this receipt. A voided one
   bills nothing once a sync stamps its link.
-- **A paid cancel asks** (`recordCancelKeptNoteExcess`) about voids read before
-  this release.
+- **A paid cancel** (`recordCancelKeptNoteExcess`) cuts unsent asks to what it
+  keeps above the price, then asks about cents none reported (older voids).
 - **A later cancel may return some or all of it**: its cap, price plus change
   fee, ignores extra payments, supplementary invoices and applied credit. A
   refund made outside the app is recorded on the payment and its bank-transfer
@@ -5232,7 +5232,7 @@ One live answer per Stripe dashboard refund.
   organiser-settled joiner.
 - **Limits.** A ledger recount drops a counted correction (ALP-1068). A card
   request in recovery reads as paid. A supplementary void unread since this
-  release, or of an invoice made by hand, still bills. The figure can be wrong
+  release, or of an invoice made by hand, still bills. The figure can err
   if one invoice bills several edits (ALP-1070), requests folded, or the primary
   invoice took in the rise. After a policy cancel, a note put back is still
   asked about.

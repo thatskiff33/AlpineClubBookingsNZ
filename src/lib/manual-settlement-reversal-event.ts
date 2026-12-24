@@ -209,15 +209,16 @@ export const IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON =
  * just happen.
  */
 export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
-  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, or counts for less than it did, so the recorded payment is more than the booking accounts for. Check in Xero whether the member paid it, and whether it has already gone back to them. This note cancels nothing.";
+  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counts for less than it did, so the recorded payment is more than the booking accounts for. Check in Xero whether the member paid it, and whether it has already gone back to them. This note cancels nothing.";
 
 /**
  * The reason that replaces it when the sender's recheck finds nothing left
- * above the booking (`recheckUncountedNoteExcess`): the ask is closed, no email
- * goes, and the staff timeline says why.
+ * above the booking (`recheckUncountedNoteExcess`), or a paid cancel keeps
+ * nothing above the price (`recordCancelKeptNoteExcess`): the ask is closed, no
+ * email goes, and the staff timeline says why.
  */
 export const IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON =
-  "A Xero credit note the app counted as refunded on this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking accounted for the recorded payment again. No email was sent and nothing is needed. This note cancels nothing.";
+  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking, or its cancellation, accounted for the recorded payment. No email was sent and nothing is needed. This note cancels nothing.";
 
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;
@@ -253,10 +254,12 @@ export interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshot
   cashCents: null;
   cashComplete: false;
   /**
-   * The note that stopped counting, when one was named, and the cents it left
-   * above the booking.
+   * The note that stopped counting, when one was named; the cents it stopped
+   * counting for; how many of them it left above the booking; and, where an
+   * alert already emailed may be about some of the same money, the most the two
+   * can be about together (a cancel's ask only).
    */
-  uncountedNote: { creditNoteId: string | null; excessCents: number };
+  uncountedNote: { creditNoteId: string | null; stoppedCents: number; excessCents: number; withEarlierAlertsCents: number | null };
 }
 
 export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;

@@ -417,13 +417,26 @@ function readQueuedOnCancelLocks(): Promise<number> {
 
 /** The REAL cancel once every writer has finished: everything back, so its credit is the payment's net. */
 async function expectCancelCredits(cents: number): Promise<void> {
+  expect(await cancelCredits()).toBe(cents);
+}
+/** The real cancel where the club's policy gives half back, whatever the notice. */
+async function expectHalfPolicyCancelCredits(cents: number): Promise<void> {
+  const cancellation = await import("@/lib/cancellation");
+  const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 50 }]);
+  try {
+    await expectCancelCredits(cents);
+  } finally {
+    policy.mockRestore();
+  }
+}
+async function cancelCredits(): Promise<number> {
   const result = await bookingCancel.cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
   expect(result.status).toBe(200);
   const credits = await prisma.memberCredit.findMany({
     where: { memberId: MEMBER_ID, sourceBookingId: BOOKING_ID, type: "CANCELLATION_REFUND" },
     select: { amountCents: true },
   });
-  expect(credits.reduce((sum, credit) => sum + credit.amountCents, 0)).toBe(cents);
+  return credits.reduce((sum, credit) => sum + credit.amountCents, 0);
 }
 
 /** The markers a voided or removed note's uncounted excess left (#5561), oldest first; the settle's own are not among them. */
@@ -888,7 +901,7 @@ async function paymentFigures() {
     expect(more).toEqual([]);
     expect(marker).toMatchObject({
       amountCents: 10_000,
-      snapshot: { invoiceId: INVOICE_ID, invoiceNumber: "INV-4449", recordedCents: 30_000, cashCents: null, owedCents: 20_000, uncountedNote: { creditNoteId: CORRECTION.noteId, excessCents: 10_000 }, alertSentAt: null },
+      snapshot: { invoiceId: INVOICE_ID, invoiceNumber: "INV-4449", recordedCents: 30_000, cashCents: null, owedCents: 20_000, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null }, alertSentAt: null },
     });
 
     const email = await import("@/lib/email");
@@ -1018,6 +1031,29 @@ async function paymentFigures() {
     expect(await sweptExcesses()).toEqual([10_000]);
   }, 60_000);
 
+  it("MUTATION (#5561) EXCESS ALERT, CANCELLED UNDER A POLICY BEFORE THE SEND: at a $300 price the 50% cancel decided the whole $300 paid, the $100 asked about with it, so nothing is emailed", async () => {
+    await keptWithCorrection(30_000);
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+    });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toHaveLength(1);
+    await expectHalfPolicyCancelCredits(15_000);
+    expect(await excessMarkers()).toEqual([]);
+    expect(await sweptExcesses()).toEqual([]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, CANCELLED UNDER A POLICY ABOVE THE PRICE: a 50% cancel at $250 keeps $50 the policy never decided, and only that is emailed", async () => {
+    await keptWithCorrection(20_000);
+    await voidNote(CORRECTION, 10_000);
+    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: 25_000, totalPriceCents: 25_000 } });
+    await expectHalfPolicyCancelCredits(12_500);
+    expect(await sweptExcesses()).toEqual([5_000]);
+  }, 60_000);
+
   it.each([
     { state: "voided", stop: () => voidNote(CORRECTION, 10_000), cents: 10_000 },
     { state: "taken off the invoice", stop: () => removeAllocation(CORRECTION, 10_000), cents: 10_000 },
@@ -1028,7 +1064,7 @@ async function paymentFigures() {
     // As a release before this alert left it: the total lowered and no marker.
     await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
     await expectCancelCredits(20_000);
-    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { invoiceId: INVOICE_ID, recordedCents: 30_000, owedCents: 0, uncountedNote: { creditNoteId: CORRECTION.noteId, excessCents: cents } } }]);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { invoiceId: INVOICE_ID, recordedCents: 30_000, owedCents: 0, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: cents, excessCents: cents, withEarlierAlertsCents: null } } }]);
     expect(await sweptExcesses()).toEqual([cents]);
   }, 60_000);
 

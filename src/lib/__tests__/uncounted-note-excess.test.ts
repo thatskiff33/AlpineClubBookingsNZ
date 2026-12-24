@@ -112,7 +112,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
         cashComplete: false,
         owedCents: 20_000,
         hasSupplementaryInvoice: false,
-        uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 },
+        uncountedNote: { creditNoteId: "cn-1", stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null },
         alertSentAt: null,
       },
     });
@@ -319,7 +319,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       cashComplete: false,
       owedCents: 20_000,
       hasSupplementaryInvoice: false,
-      uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 },
+      uncountedNote: { creditNoteId: "cn-1", stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null },
       alertSentAt: null,
     } as IbUncountedNoteSnapshot;
     const recheck = (now: { refundedAmountCents?: number; status?: string } = {}) => {

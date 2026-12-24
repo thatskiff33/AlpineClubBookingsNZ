@@ -328,11 +328,11 @@ describe("the alert's words (#3979)", () => {
   });
 
   it("#5561 (INV-PAY-180): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
-    const uncounted = (hasSupplementaryInvoice: boolean) =>
-      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice, uncountedExcess: "$100.00" });
+    const uncounted = (hasSupplementaryInvoice: boolean, uncountedWithEarlierAlerts: string | null = null) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice, uncountedExcess: "$100.00", uncountedWithEarlierAlerts });
     const text = uncounted(false);
     // A cut leaves part of the note still counting, so it never says the note no longer counts.
-    expect(text).toContain("has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
+    expect(text).toContain("A Xero credit note that was taking money off this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
     expect(text).not.toContain("no longer counts");
     expect(text).toContain("Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.");
     // The note may have recorded money that really went back, so the officer looks for that first.
@@ -347,6 +347,9 @@ describe("the alert's words (#3979)", () => {
     const stale = "If that supplementary invoice was cancelled in Xero, the figure may be too high";
     expect(text).not.toContain(stale);
     expect(uncounted(true)).toContain(stale);
+    // Two alerts about one bank transfer never add up to more than stands above it.
+    expect(text).not.toContain("An earlier alert");
+    expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00: take off anything given back for the earlier alert that was not recorded on the payment before the booking was cancelled.");
   });
 
   it("renders the figures through the club's format", () => {
@@ -362,7 +365,7 @@ describe("the alert's words (#3979)", () => {
         recordedCents: 30_000,
         cashCents: 20_000,
         owedCents: null,
-        uncountedExcessCents: null,
+        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null,
         xeroInvoiceNumber: "INV-1",
         xeroInvoiceUrl: null,
         bookingUrl: "https://club.test/bookings/b-1",

@@ -37,6 +37,8 @@ export function adminBankTransferSettlementFigureTemplate(data: {
   owedCents: number | null;
   /** #5561: what a credit note that stopped counting left above the booking. */
   uncountedExcessCents: number | null;
+  /** #5561: the most this and an alert already emailed can be about together, where they may share money. */
+  uncountedWithEarlierAlertsCents: number | null;
   xeroInvoiceNumber: string | null;
   xeroInvoiceUrl: string | null;
   bookingUrl: string;
@@ -58,6 +60,7 @@ export function adminBankTransferSettlementFigureTemplate(data: {
           owed: data.owed,
           hasSupplementaryInvoice: data.hasSupplementaryInvoice,
           uncountedExcess: data.uncountedExcessCents ? formatCents(data.uncountedExcessCents, format) : null,
+          uncountedWithEarlierAlerts: data.uncountedWithEarlierAlertsCents ? formatCents(data.uncountedWithEarlierAlertsCents, format) : null,
         }),
       )
     }
