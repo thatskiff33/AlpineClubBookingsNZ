@@ -17,6 +17,7 @@ import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way
 import { cardRefundVoidHeldMessage, heldShareCents, paymentIdsWithVoidedNote, readCloseVoidShares, SKIPPED_AWAITING_OFFICER_KEY, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
+import type { XeroFailureResolution } from "@/lib/xero-admin-failures";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
@@ -78,10 +79,15 @@ export function heldCardNoteFields(held: CardRefundNoteHeld | undefined): { supp
 
 /**
  * The listed rows a voided note holds back, by row id: failed ones Retry would
- * refuse, and ones the hold itself closed. A page asks one query for voided
- * notes, and measures only the payments that have one.
+ * refuse, and ones the hold itself closed. Retry would refuse a failure already
+ * repaired, or replaced by a newer attempt, too, but it waits for nobody: the
+ * caller hands over its `resolveFailedXeroOperationStates`. A page asks one
+ * query for voided notes, and measures only the payments that have one.
  */
-export async function readHeldCardNoteRows(rows: readonly NoteRow[]): Promise<Map<string, CardRefundNoteHeld>> {
+export async function readHeldCardNoteRows(
+  rows: readonly NoteRow[],
+  failures: ReadonlyMap<string, Pick<XeroFailureResolution, "state">>,
+): Promise<Map<string, CardRefundNoteHeld>> {
   const askByRow = new Map<string, NoteRowAsk>();
   for (const row of rows) {
     const closedByTheHold = row.status === "CANCELLED" && asRecord(row.responsePayload)?.[SKIPPED_AWAITING_OFFICER_KEY] === true;
@@ -98,7 +104,9 @@ export async function readHeldCardNoteRows(rows: readonly NoteRow[]): Promise<Ma
     const key = `${ask.paymentId}:${ask.closeId ?? ""}`;
     if (!heldByAsk.has(key)) heldByAsk.set(key, await readAskHeld(ask));
     const askHeld = heldByAsk.get(key);
-    if (askHeld) held.set(rowId, askHeld);
+    if (!askHeld) continue;
+    const waits = (failures.get(rowId)?.state ?? "ACTIVE") === "ACTIVE";
+    held.set(rowId, { ...askHeld, awaitingOfficer: askHeld.awaitingOfficer && waits });
   }
   return held;
 }

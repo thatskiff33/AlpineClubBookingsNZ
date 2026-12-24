@@ -95,7 +95,7 @@ describe("recordAndNoteRepairedLateCaptureRefunds (#3635 N4)", () => {
     expect(outcome.awaitingOfficer).toEqual(["pi_voided"]);
     expect([outcome.noted, outcome.alreadyNoted, outcome.noteFailed]).toEqual([[], [], []]);
     const said = describeRepairedLateCaptureRefund([{ paymentIntentId: "pi_voided", refundId: "re_1" }], outcome);
-    expect(said).toContain(`The Xero refund credit note for pi_voided was voided in Xero, so none was queued: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
+    expect(said).toContain(`The Xero refund credit note for pi_voided was voided or retired, so none was queued: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
     expect(said).not.toContain("already raised");
   });
 

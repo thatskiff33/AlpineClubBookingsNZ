@@ -44,7 +44,7 @@ export function isRefundNoteGapPayment(payment: {
  *   amount and no more (#3635, `INV-INT-025`), so a later refund beyond it is
  *   still pending however much was resolved by hand.
  * - `awaiting-officer` (#6010): all that is uncovered had a note that was
- *   voided in Xero. The app raises nothing until an officer answers.
+ *   voided or retired. The app raises nothing until an officer answers.
  * - `none-needed` (#6010): the same, and an officer said no note is needed.
  *   Closed: nobody is asked again.
  * - `resolved-by-hand`: nothing is uncovered, and a hand-resolved note is part

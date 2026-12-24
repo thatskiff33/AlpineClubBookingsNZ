@@ -304,7 +304,7 @@ async function alertOnCardRefundVoidsNightly(): Promise<void> {
     // Cron context: the scoped bridge logs at error AND pages Sentry (deduped).
     reportCronError({
       tag: "credit-reconciliation:card-refund-voids-to-answer",
-      message: `${waiting.length} card refund credit note(s) voided or retired in Xero are waiting for an officer's answer${unreadPaymentIds.length > 0 ? `, and ${unreadPaymentIds.length} payment(s) could not be checked` : ""}`,
+      message: `${waiting.length} card refund credit note(s) voided or retired are waiting for an officer's answer${unreadPaymentIds.length > 0 ? `, and ${unreadPaymentIds.length} payment(s) could not be checked` : ""}`,
       context: {
         alert: "CARD_REFUND_VOIDS_TO_ANSWER",
         count: waiting.length,

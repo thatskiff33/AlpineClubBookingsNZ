@@ -531,7 +531,7 @@ describe("reconcileCreditBalances", () => {
           unreadPaymentIds: [],
           href: adminAnchorHref("stuck-states", "card-refund-voids"),
         },
-        "3 card refund credit note(s) voided or retired in Xero are waiting for an officer's answer",
+        "3 card refund credit note(s) voided or retired are waiting for an officer's answer",
       );
       expect(Sentry.captureMessage).toHaveBeenCalledWith(
         expect.stringContaining("3 card refund credit note(s)"),

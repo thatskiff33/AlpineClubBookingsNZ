@@ -1078,7 +1078,7 @@ describe("voided card refund notes to answer (#6010)", () => {
       owner: "Finance",
       count: 1,
       href: adminAnchorHref("stuck-states", "card-refund-voids"),
-      summary: expect.stringContaining("1 card refund note was voided or retired in Xero"),
+      summary: expect.stringContaining("1 card refund note was voided or retired. The refunds stay recorded"),
     });
     const support = await getStuckStateDashboard({ deps, now: new Date("2026-06-22T00:00:00.000Z") });
     expect(support.items.find((item) => item.id === "xero-card-refund-voids-to-answer")?.href).toBe(adminHref("xero"));

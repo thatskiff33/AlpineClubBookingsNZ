@@ -91,7 +91,7 @@ export async function noteLateCaptureRefunds(params: {
     ];
     let queuedAny = false;
     let refused = false;
-    let held = false; // #6010 (`INV-ADDPAY-069`): its note was voided in Xero, and an officer answers first.
+    let held = false; // #6010 (`INV-ADDPAY-069`): its note was voided or retired, and an officer answers first.
     for (const ask of asks) {
       const queued = await enqueueXeroRefundCreditNoteOperation(paymentId, ask.cents, {
         refundMethod: "card",

@@ -320,14 +320,20 @@ let f: CardRefundVoidRaceFixture;
       await f.cardPayment();
       await f.cardRefund(5_000);
       await f.note({ id: `${P}-old`, cents: 5_000, state: "voided" });
+      // A create that made its note in Xero and failed before its link was written: resolving it covers the $50.
+      const row = await f.prisma.xeroSyncOperation.create({
+        data: {
+          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", queueType: "REFUND_CREDIT_NOTE", xeroObjectId: `${P}-made`,
+          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, watermarkCents: 5_000 },
+        },
+      });
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 5_000 });
+      const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
       const gaps = await import("@/lib/xero-refund-credit-note-gap");
       const realRead = gaps.readRefundCreditNoteGap;
       const spy = vi.spyOn(gaps, "readRefundCreditNoteGap").mockImplementationOnce(async (...args) => {
-        // On its own connection: an officer's resolve takes neither of the marking's locks.
-        await f.note({ id: `${P}-byhand`, cents: 5_000 });
-        await f.prisma.xeroSyncOperation.create({
-          data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-byhand`, manuallyResolvedAt: NOW },
-        });
+        // The officer's own write, on its own connection: it takes neither of the marking's locks.
+        expect(await claimResolvedInXeroMark({ id: row.id, resolvedAt: NOW, reason: "In Xero", resolvedById: `${P}-member` })).toBe(true);
         return realRead(...args);
       });
       try {
@@ -336,6 +342,7 @@ let f: CardRefundVoidRaceFixture;
       } finally {
         spy.mockRestore();
       }
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       expect(await outcomeOf(`${P}-old`)).toBeNull();
     });
 
@@ -450,7 +457,10 @@ let f: CardRefundVoidRaceFixture;
       }
       const listed = async (id: string) => {
         const { heldCardNoteFields, readHeldCardNoteRows } = await import("@/lib/card-refund-void-retry");
-        return heldCardNoteFields((await readHeldCardNoteRows([await f.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } })])).get(id));
+        const { resolveFailedXeroOperationStates } = await import("@/lib/xero-admin-failures");
+        const row = await f.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
+        const failures = await resolveFailedXeroOperationStates(row.status === "FAILED" ? [row] : []);
+        return heldCardNoteFields((await readHeldCardNoteRows([row], failures)).get(id));
       };
       const retry = async (id: string) => {
         const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
@@ -565,6 +575,29 @@ let f: CardRefundVoidRaceFixture;
 
         expect(f.made()).toEqual([]);
         expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+      });
+
+      it("MUTATION: a failed row a later run repaired, or a newer attempt replaced, is not said to wait for an officer, and Retry is still not offered", async () => {
+        const rowId = await failedNoteBesideTheVoid();
+        const row = await f.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: rowId } });
+        const { heldCardNoteFields, readHeldCardNoteRows } = await import("@/lib/card-refund-void-retry");
+        const { resolveFailedXeroOperationStates } = await import("@/lib/xero-admin-failures");
+        const again = await f.prisma.xeroSyncOperation.create({
+          data: {
+            direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", queueType: "REFUND_CREDIT_NOTE",
+            requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, watermarkCents: 5_000 }, correlationKey: row.correlationKey, createdAt: new Date(row.createdAt.getTime() + 60_000),
+          },
+        });
+        const failed = [row, again];
+        const states = await resolveFailedXeroOperationStates(failed);
+        expect(failed.map(({ id }) => states.get(id)?.state)).toEqual(["SUPERSEDED", "ACTIVE"]);
+        const held = await readHeldCardNoteRows(failed, states);
+        expect(heldCardNoteFields(held.get(row.id))).toEqual({ supported: false, reason: expect.stringContaining("on this payment"), awaitsRefundNoteAnswer: false });
+        expect(heldCardNoteFields(held.get(again.id))).toMatchObject({ awaitsRefundNoteAnswer: true });
+
+        // The same run finishing instead repairs the first row.
+        await f.prisma.xeroSyncOperation.update({ where: { id: again.id }, data: { status: "SUCCEEDED" } });
+        expect(await listed(row.id)).toMatchObject({ supported: false, awaitsRefundNoteAnswer: false });
       });
 
       it("a refund beside the held one is still the app's to raise, so Retry goes ahead and the row is not marked", async () => {

@@ -26,7 +26,7 @@ export interface RepairedLateCaptureXeroOutcome {
   noted: string[];
   /** A receipt exists, but every refunded cent is already noted: nothing queued. */
   alreadyNoted: string[];
-  /** #6010 (`INV-ADDPAY-069`): the note was voided in Xero, so an officer answers before another is raised. */
+  /** #6010 (`INV-ADDPAY-069`): the note was voided or retired, so an officer answers before another is raised. */
   awaitingOfficer: string[];
   /** A receipt exists, but the note could not be queued (logged): raise it by hand. */
   noteFailed: string[];

@@ -26,6 +26,6 @@ reason: the held close in the note's own run, the row closed as held, and the
   in its order; the sizing itself moved out.
 
 file: src/lib/xero-record-activity.ts
-lines: 824
-reason: one read of the held rows and one field spread, as the operations route
-  does, and their import.
+lines: 825
+reason: one read of the held rows with their failure states, and one field
+  spread, as the operations route does, and their imports.

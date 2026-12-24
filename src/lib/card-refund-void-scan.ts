@@ -185,8 +185,9 @@ async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promis
  * Mark one payment's spare voided notes, under `lock(1)` and its Payment row,
  * its gap read again under both; each link row is taken `NOWAIT`, last
  * (`writeBankRefundVoidMarker`). A busy one leaves the whole payment to the
- * next run. An officer's resolve takes neither lock, so a fresh one is looked
- * for after the cover is read: one that commits in between is then seen.
+ * next run. Resolving a failed row that already names its note takes neither
+ * lock (`claimResolvedInXeroMark`), so a fresh resolve is looked for after the
+ * cover is read: one that commits in between is then seen.
  * Returns how many were marked. Exported for the realdb suite.
  */
 export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: Date): Promise<number> {

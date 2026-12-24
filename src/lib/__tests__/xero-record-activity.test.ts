@@ -20,9 +20,11 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     member: {
       findUnique: mocks.findUniqueMember,
+      findMany: async () => [], // a failed row's repaired state
     },
     payment: {
       findUnique: mocks.findUniquePayment,
+      findMany: async () => [], // a failed row's repaired state
     },
     booking: {
       findUnique: mocks.findUniqueBooking,

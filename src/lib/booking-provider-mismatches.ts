@@ -414,7 +414,7 @@ export async function getBookingProviderMismatches(
         id: "xero-credit-note-voided",
         label: "Refunded, voided credit note needs an answer",
         description:
-          "This booking's refund had a Xero credit note, and it was voided or retired. The refund stays recorded, and the app will not make another note by itself: an officer decides whether one is needed.",
+          "A refund credit note on this booking's payment was voided or retired, and part of the payment's refunds now has no credit note. That may include a refund made after that note. The refunds stay recorded, and the app will not make another note by itself: an officer decides whether one is needed.",
         href: adminAnchorHref("stuck-states", "card-refund-voids"),
         linkLabel: "Open the voided notes list",
       });

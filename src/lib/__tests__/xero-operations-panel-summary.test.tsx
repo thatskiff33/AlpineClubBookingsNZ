@@ -177,7 +177,7 @@ describe("OperationItem credit-used-outside-the-app chip (#4220)", () => {
 });
 
 describe("OperationItem for a card note a voided note holds back (#6010)", () => {
-  const reason = "Not sent: this refund's credit note was voided in Xero, and the app asks an officer before making another.";
+  const reason = "Not sent: a refund credit note on this payment was voided or retired, and the app asks an officer before making another.";
 
   it("reads as waiting for an officer, not as failed or finished, and offers no Retry", () => {
     for (const operation of [
@@ -191,6 +191,14 @@ describe("OperationItem for a card note a voided note holds back (#6010)", () =>
       expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
       unmount();
     }
+  });
+
+  it.each([["REPAIRED", "Repaired"], ["SUPERSEDED", "Superseded"]] as const)("a %s row keeps its own chip, and still offers no Retry", (failureState, label) => {
+    // As `readHeldCardNoteRows` hands it over: held, but waiting for nobody.
+    renderItem(makeOperation({ status: "FAILED", entityType: "CREDIT_NOTE", failureState, supported: false, awaitsRefundNoteAnswer: false, reason }));
+    expect(screen.getByText(label)).toBeDefined();
+    expect(screen.queryByText("Waiting for an officer")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
   });
 
   it("is not said of any other failed or cancelled row", () => {

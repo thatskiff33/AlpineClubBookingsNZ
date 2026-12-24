@@ -163,7 +163,7 @@ export async function GET(request: NextRequest) {
 
     // #6010 (`INV-ADDPAY-069`): a card note a voided note holds back waits for
     // an officer: neither finished nor broken, and not worth a Retry.
-    const heldCardNotes = await readHeldCardNoteRows(operations);
+    const heldCardNotes = await readHeldCardNoteRows(operations, failureResolutions);
 
     return connectionJson(request, {
       data: operations.map((operation) => ({

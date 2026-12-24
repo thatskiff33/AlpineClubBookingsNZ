@@ -1094,7 +1094,7 @@ export async function getStuckStateDashboard(input?: {
       owner: "Finance",
       count: cardRefundVoidsToAnswer,
       href: input?.viewerCanViewFinance ? adminAnchorHref("stuck-states", "card-refund-voids") : adminHref("xero"),
-      summary: `${cardRefundVoidsToAnswer} card refund ${plural(cardRefundVoidsToAnswer, "note")} ${cardRefundVoidsToAnswer === 1 ? "was" : "were"} voided or retired in Xero. The refunds stay recorded, and the app makes no replacement by itself: an officer decides whether Xero needs one.`,
+      summary: `${cardRefundVoidsToAnswer} card refund ${plural(cardRefundVoidsToAnswer, "note")} ${cardRefundVoidsToAnswer === 1 ? "was" : "were"} voided or retired. The refunds stay recorded, and the app makes no replacement by itself: an officer decides whether Xero needs one.`,
     });
   }
 

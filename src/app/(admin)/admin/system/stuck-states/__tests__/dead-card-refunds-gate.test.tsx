@@ -208,12 +208,12 @@ describe("who sees the card refunds Stripe gave up on", () => {
     render(await AdminStuckStatesPage());
 
     expect(screen.getByText("Voided or retired card refund notes to answer")).toBeInTheDocument();
-    expect(screen.getByTestId("card-refund-voids-answers-coming")).toHaveTextContent("You cannot answer these here yet: the buttons are coming in the next update.");
+    expect(screen.getByTestId("card-refund-voids-answers-coming")).toHaveTextContent("You cannot answer these here yet: the answer buttons are coming in the next update.");
     const rows = screen.getByRole("list", { name: "Voided or retired card refund notes to answer" }).children;
     expect(rows[0]).toHaveTextContent("Booking B-123: $40.00");
-    expect(rows[0]).toHaveTextContent("Its Xero credit note CN-0456 was found voided on 30 Jun 2026.");
-    expect(rows[1]).toHaveTextContent("The note was for $80.00; other notes cover the rest.");
-    expect(rows[2]).toHaveTextContent("Its Xero credit note (no number)");
+    expect(rows[0]).toHaveTextContent("Xero credit note CN-0456 was found voided on 30 Jun 2026.");
+    expect(rows[1]).toHaveTextContent("The note was for $80.00. $30.00 of this payment's refunds now has no credit note.");
+    expect(rows[2]).toHaveTextContent("Xero credit note (no number)");
     expect(rows[2]).toHaveTextContent("The app cannot read the note's own amount");
     // #5678: a note Xero does not hold is never asked to be raised again.
     expect(rows[3]).toHaveTextContent("Do not raise another credit note for it");
