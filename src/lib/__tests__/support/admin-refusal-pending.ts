@@ -38,35 +38,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/booking-manual-payment-controls.tsx": [
     "raw: data?.error ?? \"Could not record this payment.\"",
   ],
-  "src/components/admin/booking-requests/booking-approvals-panel.tsx": [
-    "generic: apiRefusalFromResponse(response, LOAD_FALLBACK)",
-    "raw: data.error || \"Failed to record decision\"",
-  ],
-  "src/components/admin/booking-requests/booking-change-request-finished-stay.tsx": [
-    "raw: data.error || \"Could not work out the figures for this change\"",
-  ],
-  "src/components/admin/booking-requests/booking-change-requests-panel.tsx": [
-    "generic: apiRefusalFromResponse(response, LOAD_FALLBACK)",
-    "raw: data.error || \"Failed to review request\"",
-  ],
-  "src/components/admin/booking-requests/booking-request-correction-editor.tsx": [
-    "raw: data.error || \"Could not correct this request\"",
-  ],
-  "src/components/admin/booking-requests/policy-exception-requests-panel.tsx": [
-    "generic: apiRefusalFromResponse(response, LOAD_FALLBACK)",
-    "raw: data.error || \"The decision could not be recorded\"",
-  ],
-  "src/components/admin/booking-requests/public-booking-requests-panel.tsx": [
-    "generic: apiRefusalFromResponse(response, LOAD_FALLBACK)",
-    "raw: data.error || \"Failed to create quote\"",
-    "raw: data.error || \"Failed to send quote\"",
-    "raw: data.error || \"Failed to re-send the attendee link\"",
-    "raw: data.error || \"Failed to hold slots\"",
-    "raw: data.error || \"Failed to release hold\"",
-    "raw: data.error || \"Failed to search members\"",
-    "raw: data.error || \"Failed to approve request\"",
-    "raw: data.error || \"Failed to decline request\"",
-  ],
   "src/components/admin/booking-work-party-controls.tsx": [
     "generic: apiErrorMessageFromBody(data, \"Could not load the work parties for this booking.\")",
     "generic: apiErrorMessageFromBody(data, \"The booking could not be added to the work party.\")",

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { CORRECTION_NOT_RELOADED_MESSAGE } from "@/lib/booking-request-write-copy";
 import { z } from "zod";
 
 import { parseJsonRequestBody } from "@/lib/api-json";
@@ -138,7 +139,7 @@ export async function POST(
     const updated = await prisma.bookingRequest.findUnique({ where: { id } });
     if (!updated) {
       return NextResponse.json(
-        { error: "Corrected booking request could not be reloaded" },
+        { error: CORRECTION_NOT_RELOADED_MESSAGE },
         { status: 500 },
       );
     }
