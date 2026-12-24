@@ -7706,6 +7706,15 @@ model EmailLog {
   // row a crash left QUEUED is re-sent only when it provably never reached it.
   // NULL is a row the previous release wrote, or any row before #5298.
   handoverState                  EmailHandoverState?
+  // #5568 (INV-INT-044): the address block (`EmailSuppression`) an officers'
+  // complaint alert reports, so the retry job can tell that the block was lifted
+  // before it replays the copy. NULL for every other email, and for an alert the
+  // previous release wrote, which is replayed unchecked. A plain column, like
+  // `bookingId` above: no foreign key on this high-volume log table.
+  reportedSuppressionId          String?
+  // #5568: that block's `EmailSuppression.liftCount` when the copy was built: a
+  // different count now means the block it reports was lifted since.
+  reportedBlockLiftCount         Int?
   createdAt                      DateTime       @default(now())
   updatedAt                      DateTime       @updatedAt
 
@@ -7737,6 +7746,10 @@ model EmailSuppression {
   clearedAt                 DateTime?
   clearedById               String?
   clearReason               String?
+  /// How many times an officer has lifted a block of this address. Unlike
+  /// `clearedAt`, a later block keeps it, so an alert about an earlier block can
+  /// be told apart (#5568). Lifts by a release before #5568 are not counted.
+  liftCount                 Int                    @default(0)
   createdAt                 DateTime               @default(now())
   updatedAt                 DateTime               @updatedAt
 

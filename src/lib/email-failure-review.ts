@@ -13,7 +13,7 @@ import {
   isUnconfirmedDeliveryAwaitingOfficer,
   RETAINS_REPLAYABLE_EMAIL_BODY,
 } from "@/lib/email/retry-selection";
-import { normalizeEmailAddress } from "@/lib/email-suppression";
+import { ACTIVE_BLOCK_WHERE, normalizeEmailAddress } from "@/lib/email-suppression";
 import { prisma } from "@/lib/prisma";
 import { isTokenRecoveryTemplate } from "@/lib/token-email-recovery";
 
@@ -217,7 +217,7 @@ export async function getExhaustedEmailFailureReviewQueue(limit = 25) {
               })
             : Promise.resolve([]),
           prisma.emailSuppression.findMany({
-            where: { email: { in: recipientAddresses }, suppressedAt: { not: null }, clearedAt: null },
+            where: { email: { in: recipientAddresses }, ...ACTIVE_BLOCK_WHERE },
             select: { email: true },
           }),
         ])
