@@ -1,4 +1,5 @@
 import type { WriteWording } from "@/hooks/refused-write";
+import { CHECK_FORM, CHECK_LIST, savedNotReloaded } from "./policy-list-writes";
 
 /**
  * What the minimum stay screen says when its list cannot be read, or a write is
@@ -18,10 +19,6 @@ export const MIN_STAY_VIEW_FORBIDDEN =
 
 export type MinimumStayWrite = "create" | "update" | "delete" | "activate" | "deactivate";
 
-const CHECK_FORM =
-  "What you entered is still in the form. Note it down if you need it, then reload the page and check the list before trying again.";
-const CHECK_LIST = "Reload the page and check the list before trying again.";
-
 export const MINIMUM_STAY_WRITES: Record<MinimumStayWrite, WriteWording> = {
   create: { failed: "Failed to save", outcome: "the minimum stay policy was created", check: CHECK_FORM },
   update: { failed: "Failed to save", outcome: "the minimum stay policy was updated", check: CHECK_FORM },
@@ -37,4 +34,4 @@ export const MINIMUM_STAY_WRITES: Record<MinimumStayWrite, WriteWording> = {
 
 /** A write that was saved, when only the reload of the list after it failed. */
 export const minimumStaySavedNotReloaded = (write: MinimumStayWrite) =>
-  `Saved: ${MINIMUM_STAY_WRITES[write].outcome}. The list could not be reloaded, so try again below to see it.`;
+  savedNotReloaded(MINIMUM_STAY_WRITES[write], "so try again below to see it.");

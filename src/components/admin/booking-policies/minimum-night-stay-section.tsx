@@ -34,6 +34,7 @@ import {
   minimumStaySavedNotReloaded,
   type MinimumStayWrite,
 } from "./minimum-stay-refusals"
+import { reloadAfterSaved } from "./policy-list-writes"
 import { dateOnlyFromIsoString } from "@/lib/date-only"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
@@ -474,12 +475,15 @@ export function MinimumNightStaySection() {
   }, [fetchMinStay, policyScopeReady, scopeLodgeId])
 
   /** After a saved write: reload the list, and say it was saved if only the reload failed. */
-  const refreshAfterSaved = useCallback(async (write: MinimumStayWrite): Promise<boolean> => {
-    const refreshed = await refreshAfterMutation()
-    // A scope change drops the reload; the new scope's own load speaks for itself.
-    if (!refreshed && scopeRef.current === scopeLodgeId) setError(minimumStaySavedNotReloaded(write))
-    return refreshed
-  }, [refreshAfterMutation, scopeLodgeId])
+  const refreshAfterSaved = useCallback(
+    (write: MinimumStayWrite) =>
+      reloadAfterSaved(
+        refreshAfterMutation,
+        () => scopeRef.current === scopeLodgeId,
+        () => setError(minimumStaySavedNotReloaded(write)),
+      ),
+    [refreshAfterMutation, scopeLodgeId],
+  )
 
   /** After a 409: reload the list, then show the route's sentence, and say so if the reload failed. */
   const showConflict = useCallback(async (message: string) => {

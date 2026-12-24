@@ -23,11 +23,9 @@ import {
   usePolicyScopeOptions,
 } from "./policy-scope-select"
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
-import {
-  saveRefusalFromResponse,
-  useSectionEditState,
-} from "@/hooks/use-section-edit-state"
-import { ApiRefusalError } from "@/lib/api-error-message"
+import { sendWrite } from "@/hooks/refused-write"
+import { loadRefusalFromResponse, useSectionEditState } from "@/hooks/use-section-edit-state"
+import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message"
 import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
@@ -39,11 +37,17 @@ import {
   UNLOADED_SCOPE,
   type PeriodDraft,
 } from "./booking-period-draft"
+import {
+  PERIOD_WRITES,
+  periodSavedNotReloaded,
+  PERIODS_LOAD_FAILED,
+  PERIODS_VIEW_FORBIDDEN,
+  type PeriodWrite,
+} from "./booking-period-refusals"
+import { reloadAfterSaved } from "./policy-list-writes"
 import { formatStayDateOrNull } from "@/lib/club-time"
 import { useClubFormat } from "@/components/club-format-provider"
-import type { BookingPeriod, PolicyRule } from "./types"
-
-const SAVE_PERIOD_FALLBACK = "Failed to save period"
+import type { BookingPeriod } from "./types"
 
 function PeriodForm({
   periodId,
@@ -70,7 +74,7 @@ function PeriodForm({
     // The section renders its own `PolicyFeedback` above the list, so the
     // success copy is set by the parent when the form closes.
     successMessage: "",
-    saveErrorFallback: SAVE_PERIOD_FALLBACK,
+    saveErrorFallback: PERIOD_WRITES.update.failed,
     // #2143: an Edit -> Save that changed nothing must not reach the PUT, which
     // writes a `booking-period.update` audit entry with a `before`/`after` pair
     // unconditionally — identical halves and all — and busts the public-page
@@ -261,12 +265,12 @@ export function BookingPeriodsSection() {
    * rows with another's.
    */
   const fetchPeriods = useCallback(
-    async (options: { signal?: AbortSignal; scopeLoad?: boolean } = {}) => {
+    async (options: { signal?: AbortSignal; scopeLoad?: boolean } = {}): Promise<boolean> => {
       const { signal, scopeLoad = false } = options
       const scope = scopeLodgeId
       if (!policyScopeReady) {
         if (scopeLoad) setLoadingPeriods(false)
-        return
+        return false
       }
       if (scopeLoad) setLoadingPeriods(true)
       try {
@@ -276,9 +280,9 @@ export function BookingPeriodsSection() {
             : "/api/admin/booking-policies/periods",
           { signal }
         )
-        if (!res.ok) throw new Error("Failed to fetch periods")
+        if (!res.ok) throw await loadRefusalFromResponse(res, PERIODS_LOAD_FAILED, PERIODS_VIEW_FORBIDDEN)
         const data = await res.json()
-        if (scopeRef.current !== scope) return
+        if (scopeRef.current !== scope) return false
         setPeriods(
           data.map((period: BookingPeriod) => ({
             ...period,
@@ -286,10 +290,12 @@ export function BookingPeriodsSection() {
           }))
         )
         setLoadedScope(scope)
+        return true
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return
-        if (scopeRef.current !== scope) return
-        setError(err instanceof Error ? err.message : "Unknown error")
+        if (err instanceof DOMException && err.name === "AbortError") return false
+        if (scopeRef.current !== scope) return false
+        setError(refusalMessageOr(err, PERIODS_LOAD_FAILED))
+        return false
       } finally {
         if (scopeLoad && scopeRef.current === scope) setLoadingPeriods(false)
       }
@@ -299,6 +305,8 @@ export function BookingPeriodsSection() {
 
   useEffect(() => {
     scopeRef.current = scopeLodgeId
+    // A message about the list we are leaving is not true of the next one.
+    setError("")
     // An open editor belongs to the partition we are leaving, so a scope change
     // closes it. Its row id would otherwise stay pointed at the old partition.
     setShowPeriodForm(false)
@@ -340,10 +348,22 @@ export function BookingPeriodsSection() {
     setShowPeriodForm(true)
   }
 
+  /** After a saved write: reload the list, and say it was saved if only the reload failed. */
+  const refreshAfterSaved = useCallback(
+    (write: PeriodWrite) =>
+      reloadAfterSaved(
+        fetchPeriods,
+        () => scopeRef.current === scopeLodgeId,
+        () => setError(periodSavedNotReloaded(write)),
+      ),
+    [fetchPeriods, scopeLodgeId],
+  )
+
   /**
    * The open editor's transport. Throws so `useSectionEditState` surfaces the
-   * message; on success it closes the form and refreshes the list, which is why
-   * the returned value (the hook's re-seed) is never actually rendered again.
+   * message; a result that could not be confirmed is thrown too, so the editor
+   * stays open with what was typed. On success it closes the form and reloads
+   * the list, so the returned value (the hook's re-seed) is never rendered.
    */
   const submitPeriod = useCallback(
     async (draft: PeriodDraft): Promise<PeriodDraft> => {
@@ -355,10 +375,10 @@ export function BookingPeriodsSection() {
       const url = editingPeriodId
         ? `/api/admin/booking-policies/periods/${editingPeriodId}`
         : "/api/admin/booking-policies/periods"
-      const method = editingPeriodId ? "PUT" : "POST"
+      const write: PeriodWrite = editingPeriodId ? "update" : "create"
 
-      const res = await fetch(url, {
-        method,
+      const reply = await sendWrite(() => fetch(url, {
+        method: editingPeriodId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: draft.name,
@@ -370,44 +390,17 @@ export function BookingPeriodsSection() {
           // Partition is set at creation; edits keep the row's partition.
           ...(editingPeriodId ? {} : scopeLodgeId ? { lodgeId: scopeLodgeId } : {}),
         }),
-      })
-      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_PERIOD_FALLBACK)
-      const wasEditing = editingPeriodId !== null
-      // Parse the SERVER row into the re-seed value BEFORE closing the form, so
-      // a malformed response surfaces as a save error rather than after a
-      // success message has already been shown.
-      let reseeded: PeriodDraft
-      try {
-        const saved = await res.json()
-        reseeded = toDraft({
-          ...saved,
-          cancellationRules: (saved.cancellationRules ?? draft.rules).map(
-            (rule: PolicyRule) => normalizeCancellationRule(rule),
-          ),
-        })
-      } catch {
-        // The write ALREADY SUCCEEDED at this point, so what a parse failure
-        // may safely do depends on the verb. An edit is an idempotent PUT: keep
-        // the form open with the error and the natural retry re-writes the same
-        // row. A create is not: the row exists, but the form still has
-        // `periodId === null`, so the same retry would POST a SECOND row. There
-        // we swallow the parse failure, fall back to the submitted draft, and
-        // close the form — the list refresh below shows what was really stored.
-        if (wasEditing) {
-          throw new ApiRefusalError(
-            "The period was saved, but the server's reply could not be read. Reload the page to see what is stored.",
-          )
-        }
-        reseeded = draft
-      }
+      }), PERIOD_WRITES[write])
+      if (!reply.ok) throw new ApiRefusalError(reply.message)
       resetPeriodForm()
       // Focus goes back to the Add or row Edit that opened the editor (#4087).
       editorFocus.close()
-      void fetchPeriods()
-      setSuccess(wasEditing ? "Period updated" : "Period created")
-      return reseeded
+      if (await refreshAfterSaved(write)) {
+        setSuccess(write === "update" ? "Period updated" : "Period created")
+      }
+      return draft
     },
-    [editingPeriodId, scopeLodgeId, fetchPeriods, policyScopeReady, editorFocus],
+    [editingPeriodId, scopeLodgeId, refreshAfterSaved, policyScopeReady, editorFocus],
   )
 
   /**
@@ -423,15 +416,15 @@ export function BookingPeriodsSection() {
     const focusAnchor = rowFocus.capture(rowKey(id))
     let nextKey: string | null | undefined
     try {
-      const res = await fetch(`/api/admin/booking-policies/periods/${id}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete")
+      const reply = await sendWrite(
+        () => fetch(`/api/admin/booking-policies/periods/${id}`, { method: "DELETE" }),
+        PERIOD_WRITES.delete,
+      )
+      if (!reply.ok) return setError(reply.message)
       const index = periods.findIndex((period) => period.id === id)
       const neighbour = periods[index + 1] ?? periods[index - 1]
       nextKey = neighbour ? rowKey(neighbour.id) : null
-      await fetchPeriods()
-      setSuccess("Period deleted")
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error")
+      if (await refreshAfterSaved("delete")) setSuccess("Period deleted")
     } finally {
       rowFocus.close(focusAnchor, nextKey)
     }
@@ -461,16 +454,18 @@ export function BookingPeriodsSection() {
     const focusAnchor = rowFocus.capture(toggleKey(period.id))
     togglingRef.current = true
     setTogglingId(period.id)
+    const write: PeriodWrite = period.active ? "deactivate" : "activate"
     try {
-      const res = await fetch(`/api/admin/booking-policies/periods/${period.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ active: !period.active }),
-      })
-      if (!res.ok) throw new Error("Failed to update")
-      await fetchPeriods()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unknown error")
+      const reply = await sendWrite(
+        () => fetch(`/api/admin/booking-policies/periods/${period.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ active: !period.active }),
+        }),
+        PERIOD_WRITES[write],
+      )
+      if (!reply.ok) return setError(reply.message)
+      await refreshAfterSaved(write)
     } finally {
       togglingRef.current = false
       setTogglingId(null)

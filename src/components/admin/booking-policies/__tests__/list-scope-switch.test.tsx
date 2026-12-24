@@ -253,7 +253,7 @@ describe("BookingPeriodsSection scope switching (#2142 review)", () => {
     switchScopeTo("lodge-1");
     await waitFor(() =>
       expect(
-        screen.getByText(/Could not load the booking periods/i),
+        screen.getByText(/Could not load the booking periods for Lodge One/i),
       ).toBeTruthy(),
     );
 
@@ -448,7 +448,7 @@ describe("the feedback live regions are registered before they have content (#21
     [
       "BookingPeriodsSection",
       () => <BookingPeriodsSection />,
-      /Failed to fetch periods/i,
+      /Could not load the booking periods\./i,
     ],
     [
       "MinimumNightStaySection",
