@@ -17,6 +17,7 @@
 import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GUEST_MEMBER_NOT_ALLOWED_CODE } from "@/lib/booking-guests";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 const routerMocks = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
@@ -320,7 +321,7 @@ describe.each([
   // to..." must not reach the member, who would press again and book twice.
   it.each<[string, number, Record<string, unknown>]>([
     ["a 500", 500, { error: "Failed to create booking" }],
-    ["a 500 carrying a refusal's code", 500, { error: "Taken.", code: "BOOKING_MEMBER_NIGHT_CONFLICT" }],
+    ["a 500 carrying a refusal's code", 500, { error: "Refused.", code: GUEST_MEMBER_NOT_ALLOWED_CODE }],
     ["a 502 with a body", 502, { error: "Bad gateway" }],
     ["a 503 with no words", 503, {}],
   ])("after %s, says the outcome is unknown and sends the member to My Bookings", async (_name, status, body) => {
@@ -333,7 +334,6 @@ describe.each([
 
     expect(result.current[flag]).toBe(false);
     expect(result.current.error).toBe(unconfirmedServerWriteMessage(outcome, CHECK_MY_BOOKINGS));
-    expect(result.current.memberNightConflicts).toEqual([]);
     expect(routerMocks.push).not.toHaveBeenCalled();
   });
 

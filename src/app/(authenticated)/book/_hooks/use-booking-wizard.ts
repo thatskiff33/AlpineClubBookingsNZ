@@ -1401,9 +1401,7 @@ export function useBookingWizard() {
     // Family-scope adds keep both detailed branches unchanged.
     if (data.code === MEMBER_GUEST_NOT_ADDABLE_CODE) {
       const message =
-        typeof data.error === "string"
-          ? data.error
-          : MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE;
+        typeof data.error === "string" ? data.error : MEMBER_GUEST_CROSS_FAMILY_REFUSAL_MESSAGE;
       setMemberGuestAddError(message);
       // WHERE THIS RENDERS, and why the step is consulted (correctness review of
       // MG3 #2308, HIGH-1). On the guests step the refusal belongs in the find
