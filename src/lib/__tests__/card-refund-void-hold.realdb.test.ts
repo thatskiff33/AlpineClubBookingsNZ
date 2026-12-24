@@ -147,7 +147,7 @@ let f: CardRefundVoidRaceFixture;
       await f.cardPayment();
       await f.closeWithVoidedNote(5_000);
 
-      expect(await f.enqueue(5_000, { paidAnotherWayTaskId: f.taskId })).toMatchObject({ queueOperationId: null, heldByVoidedNote: true });
+      expect(await f.enqueue(5_000, { paidAnotherWayTaskId: f.taskId })).toMatchObject({ queueOperationId: null, heldBy: "officer" });
       const queued = await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "PENDING", correlationKey: `${P}-again`, idempotencyKey: `${P}-again` } });
       await f.runQueuedNotes();
       expect(f.made()).toEqual([]);
@@ -171,10 +171,9 @@ let f: CardRefundVoidRaceFixture;
       expect(await outcomeOf(`${P}-old`)).toBeNull();
       expect(await f.asked()).toHaveLength(1);
 
-      // Any answer PR 2 records settles it: "make a new note" frees exactly the $30.
-      const { writeBankRefundVoidMarker } = await import("@/lib/bank-refund-void-follow-up");
-      const link = await f.linkOf(`${P}-old`);
-      expect(await f.prisma.$transaction((tx) => writeBankRefundVoidMarker(tx, link.id, { outcome: "fresh-note", at: NOW.toISOString() }))).toBe(true);
+      // The officer's answer settles it: "make a new note" queues exactly the $30.
+      await f.answer(`${P}-old`, { answer: "fresh-note" });
+      expect((await f.noteRows()).map((row) => row.requestPayload)).toEqual([expect.objectContaining({ refundAmountCents: 3_000 })]);
       expect(await f.gap()).toMatchObject({ uncoveredCents: 3_000, awaitingOfficerCents: 0, cardNoteRaisableCents: 3_000 });
       expect(await f.asked()).toEqual([]);
     });
@@ -207,13 +206,6 @@ let f: CardRefundVoidRaceFixture;
       expect(await outcomeOf(`${P}-none`)).toBe("spare");
     });
 
-    /** An officer's answer on a voided note, as PR 2 writes it. */
-    const answer = async (noteId: string, outcome: "fresh-note" | "none-needed") => {
-      const { writeBankRefundVoidMarker } = await import("@/lib/bank-refund-void-follow-up");
-      const link = await f.linkOf(noteId);
-      expect(await f.prisma.$transaction((tx) => writeBankRefundVoidMarker(tx, link.id, { outcome, at: NOW.toISOString() }))).toBe(true);
-    };
-
     it("MUTATION: a $50 refund failed and a $30 one stands, both notes voided: neither is marked spare, and answering the $50 note asks about the $30 one", async () => {
       await f.cardPayment();
       await f.cardRefund(5_000);
@@ -227,7 +219,7 @@ let f: CardRefundVoidRaceFixture;
       expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-b30`)).toBeNull();
 
-      await answer(`${P}-a50`, "none-needed");
+      await f.answer(`${P}-a50`, { answer: "none-needed", reason: "Corrected in the accounts" });
       expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-b30`, heldCents: 3_000 })]);
       expect(await markSpares()).toBe(0);
       expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 3_000, cardNoteRaisableCents: 0 });
