@@ -1019,6 +1019,14 @@ describe("marks and listed answers", () => {
         dashboardRefunds: [{ stripeRefundId: "re_dash", amountCents: 4_000, state: "ask" }],
       });
       expect(rows[1]).toEqual({ operationId: "op-none", label: "clear" });
+      // #5535: the row an Undo raised names that refund; the rest a part close of it left does not, though its slice still does.
+      const plan = [{ paymentTransactionId: "txn-1", amountCents: 4_000, undoneRefundId: "re_undone" }];
+      const [undone, rest] = await withListedDashboardRefunds(
+        ["card_refund_still_owed_answer-ans9", "card_refund_still_owed_task9"].map((idempotencyKey) => ({ ...operation({ id: idempotencyKey, idempotencyKey, allocationPlan: plan }), paymentId: "pay-none" })),
+        [{ operationId: "card_refund_still_owed_answer-ans9" }, { operationId: "card_refund_still_owed_task9" }],
+      );
+      expect(undone).toEqual({ operationId: "card_refund_still_owed_answer-ans9", undoneRefundId: "re_undone" });
+      expect(rest).toEqual({ operationId: "card_refund_still_owed_task9" });
     } finally {
       findAnswers.mockRestore();
       findRefunds.mockRestore();

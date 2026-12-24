@@ -13,6 +13,7 @@ import { describeHostingCoverageIncidentCause } from "@/lib/adult-member-hosting
 import { formatDateOnly } from "@/lib/date-only";
 import { addCalendarDays } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import { getAdminAlertDeliveryEscalations } from "@/lib/email-admin-alert-escalation";
 import { getExhaustedEmailFailureReviewQueue } from "@/lib/email-failure-review";
 import { getEmailDeliverabilityTelemetry } from "@/lib/email-suppression";
@@ -356,7 +357,7 @@ function buildPaymentItems(
     summary: `${counts.exhaustedFailed} payment recovery ${plural(
       counts.exhaustedFailed,
       "operation",
-    )} reached ${MAX_PAYMENT_RECOVERY_ATTEMPTS} attempts, or stopped on a failure a retry cannot fix, and need manual reconciliation. A card refund among them that the member was paid another way can be closed under "Card refunds Stripe gave up on" on this page (Finance view).`,
+    )} reached ${MAX_PAYMENT_RECOVERY_ATTEMPTS} attempts, or stopped on a failure a retry cannot fix, and need manual reconciliation. A card refund among them that the member was paid another way can be closed under "${DEAD_CARD_REFUNDS_TITLE}" on this page (Finance view).`,
     details: details?.exhaustedFailed,
   });
   addItem(items, {

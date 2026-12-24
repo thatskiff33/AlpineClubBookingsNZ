@@ -421,7 +421,7 @@ Some rows say why they can't be undone instead of offering the button:
 
 - **Everything this payment took has already gone back to the member**, or what
   it still holds does not cover the amount, and the card refund has closed. The app cannot owe the member money
-  the payment no longer holds. If they are still out of pocket, that is a
+  the payment no longer holds. If the member is still out of pocket, that is a
   payment to make and record outside this list.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer

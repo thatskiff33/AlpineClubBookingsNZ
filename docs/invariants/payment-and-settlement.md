@@ -4210,16 +4210,15 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   `SUCCEEDED` would send (`reArmWouldSendCents`), held or dead included; while a
   `CANCEL_PAYMENT_INTENT` is in flight, all its captured charge; and what open
   rows owe again after Stripe later failed one. Capped at the charge.
-- **Read under the Payment row** with the plan, and off any paid figure with the
-  open hand-backs. No card plan, credit, mirror fold or hand-back takes it. An
-  empty reading changes nothing. A stored plan is never rewritten. A missing plan
-  the hold-back or a bank charge would shrink, against recorded refunds alone,
-  keeps the debt.
+- **Read under the Payment row** with the plan or allocation, and off any paid
+  figure with the open hand-backs. No card plan, credit, mirror fold or hand-back
+  takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
+  is never rewritten. A missing plan the hold-back or a bank charge would shrink,
+  against recorded refunds alone, keeps the debt.
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
-  skip cash open card refunds owe** (ALP-1033, ALP-1047, ALP-1035, ALP-1048,
-  ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
-  duplicate capture's (#5955). An undone match's debt (`INV-PAY-176`) spills
-  onto other charges. Caps keep the superseded figure; short edit-review and
+  skip cash open card refunds owe** (ALP-1033 to ALP-1063,
+  `readCardPlanHeldBack`), bar a duplicate capture's (#5955). Undone-match
+  debt (`INV-PAY-176`) spills onto others. Caps keep the superseded figure; short edit-review and
   late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan, an edit
   review's; a refund request and its ceilings; a
@@ -5092,35 +5091,37 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-Officers are told of an automatic answer and can undo it (owner, 24 Dec 2026).
+Officers are told of an automatic answer and can undo it (owner, #5535).
 
-- One live `CardRefundDashboardAnswer` row (`undoneAt` null) per refund.
-- Automatic only when exactly one candidate matches and no other unanswered
-  outside-app refund of that amount has it. A candidate is an unmarked slice
-  of the refund's amount on this charge, its debt raised at or before the
-  refund's whole second. Off-charge and empty plans are not guessed. Anything
-  else is one open question; older than every open debt, ignored.
-- A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
+- One live answer (`CardRefundDashboardAnswer`, `undoneAt` null) per dashboard
+  refund.
+- Automatic only with exactly one candidate, which no other unanswered
+  outside-app refund of that amount has. A candidate is an unmarked slice
+  of the refund's amount on this charge, its debt raised by the refund's
+  whole second. Off-charge and empty plans are not guessed. Anything
+  else is one open question, never settled by id, time or amount; older than
+  every open debt, ignored.
+- A PROCESSING debt, and one re-sending a failed refund, stay a
   question. The runner holds on a live answer whose mark is not on its plan;
   INV-PAY-145's hold clears for an adopted refund.
-- An officer names the debt or "pays none"; neither re-queues or closes the
-  row. An answered slice is never sent (INV-MONEY-048).
-- **Owed:** a refund that "pays none", or was undone, pays a planned slice by
-  mark only (`refundsPlacedByMarkOnly`).
+- An officer names the debt or "pays none"; neither re-queues nor closes the
+  row (Nothing left owed does, INV-PAY-149). An answered slice is never sent
+  (INV-MONEY-048).
+- **Owed:** one that "pays none", or was undone, pays by mark only
+  (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
-  open row is unmarked, its hold restored.
-  A closed row stays closed: its debt moves to a dead row,
-  `card_refund_still_owed_answer-<answer>`, which an officer may answer.
-  Refused unless the payment then owes exactly the slice more; an open row's
-  never.
+  open row's, never refused, unmarks it and restores its hold. A closed row
+  stays closed, its debt on a dead row
+  (`card_refund_still_owed_answer-<answer>`); refused unless the payment then
+  owes exactly the slice more.
 - **Told:** an automatic match stores its alert in its transaction
-  (INV-INT-042), withdrawn once undone. No send or note waits on it. Stuck
-  States lists 90 days.
+  (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
-  owed on its own row (INV-PAY-142). A canceled one's mark clears unless
-  another row owes it.
-- The journal follows in the same transaction; Undo reverses it once, the
-  cash stands.
+  owed on its own row (INV-PAY-142). A canceled one's mark clears, on status
+  alone, unless another row owes it.
+- The journal follows in the transaction: `refund-answer:<id>` pays the
+  debt through the slice's own reservation; Undo reverses both once, the cash
+  stands. The census lists disagreement.
 - The automatic writer takes the Payment row, an officer's `lock(1)` first. A
   lost claim writes nothing.
 - Pinned by `card-refund-dashboard-answer.test.ts` and siblings.

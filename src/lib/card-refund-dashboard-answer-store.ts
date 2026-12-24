@@ -26,6 +26,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
   cardRefundSliceFailedRefundIds,
@@ -471,7 +472,7 @@ export interface DashboardRefundRowFacts {
 
 /** Each listed row with those facts. */
 export async function withListedDashboardRefunds<T extends { operationId: string }>(
-  operations: readonly (Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt"> & { paymentId: string })[],
+  operations: readonly (Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt" | "idempotencyKey"> & { paymentId: string })[],
   rows: readonly T[],
 ): Promise<Array<T & DashboardRefundRowFacts>> {
   const choices = await dashboardRefundChoicesByOperation(
@@ -481,8 +482,11 @@ export async function withListedDashboardRefunds<T extends { operationId: string
       debt: debtView(operation),
     })),
   );
+  // A part close's rest keeps its slice's `undoneRefundId`, but the close raised that row, not the Undo.
   const undone = new Map(
-    operations.map((operation) => [operation.id, parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId]),
+    operations
+      .filter((operation) => cardRefundStillOwedSource(operation.idempotencyKey)?.kind === "undone-answer")
+      .map((operation) => [operation.id, parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId]),
   );
   return rows.map((row) => {
     const dashboardRefunds = choices.get(row.operationId);

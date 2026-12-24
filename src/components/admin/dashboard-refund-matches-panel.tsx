@@ -17,7 +17,6 @@ import {
 import { AdminViewOnlySectionBanner, ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-refund-list-card";
 import { useConfirmedAction } from "@/components/admin/dead-card-refund-row-actions";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/components/admin/dead-card-refunds-panel";
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
@@ -28,6 +27,7 @@ import {
   DASHBOARD_REFUND_MATCHES_TITLE,
 } from "@/lib/dashboard-refund-match-note";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import { formatCents } from "@/lib/utils";
 
 /**
@@ -116,7 +116,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
                       {" - "}
                       {formatCents(row.amountCents, format)}
                     </span>
-                    <Badge variant="outline">{row.closed ? "Refund closed" : "Refund still open"}</Badge>
+                    <Badge variant="outline">{row.closed ? "Card refund closed" : "Card refund still open"}</Badge>
                   </div>
                   <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     Stripe refund {row.stripeRefundId}
@@ -163,7 +163,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
                 ? "Its card refund stays open, and the app sends nothing for it until someone says which Stripe refund paid it."
                 : `It will be listed under ${DEAD_CARD_REFUNDS_TITLE}, for you to settle there.`}{" "}
               {target?.holdsLess
-                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. If they are still out of pocket, that is a payment to make and record outside this list. "
+                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. If the member is still out of pocket, that is a payment to make and record outside this list. "
                 : null}
               Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
             </p>

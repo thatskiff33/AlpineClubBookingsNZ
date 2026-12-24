@@ -73,6 +73,7 @@ import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardA
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import logger from "@/lib/logger";
 import { cardRefundPaidAnotherWayClosesWhere } from "@/lib/manual-refund-task-settlement-rules";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
@@ -126,9 +127,10 @@ export type FailedLaterCardRefundDebt = {
    * cutoff; `raised-after-paid-another-way` (#4210): the row that made it was
    * closed "Paid another way"; `re-planned-dead`: moved on a row whose retries
    * are already spent; `not-resent`: not the club's refund for this booking -
-   * nothing is owed here.
+   * nothing is owed here; `not-resent-answered` (#5535): one an officer said
+   * paid no debt here, so a debt it was once matched to is owed on its own.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "re-planned" | "re-planned-dead" | "not-resent";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -150,7 +152,7 @@ export class FailedLaterRefundHeldError extends Error {
 }
 
 /** Where the treasurer closes a row the app will not ask Stripe for again (#4104 review, D1). */
-const CLOSE_IT_WHERE = 'close it under "Card refunds Stripe gave up on" on the Stuck states page';
+const CLOSE_IT_WHERE = `close it under "${DEAD_CARD_REFUNDS_TITLE}" on the Stuck states page`;
 
 /**
  * #4368 (#4361 decision 7): how a refund the app will not ask Stripe for again
@@ -390,7 +392,8 @@ export async function keepFailedLaterCardRefundOwed(
 
   // #5535: one an officer said paid no debt (an Undo, or "paid none of these") owes nothing by failing, whatever it
   // names: the debt it was taken for is already owed again.
-  if (!owner.answered && (refund.metadata?.bookingId !== payment.bookingId || refundsPlacedByMarkOnly(answersBefore).has(refund.id))) {
+  const paidNoDebt = !owner.answered && refundsPlacedByMarkOnly(answersBefore).has(refund.id);
+  if (paidNoDebt || (!owner.answered && refund.metadata?.bookingId !== payment.bookingId)) {
     // Not the club's to re-send: made by hand in the Stripe dashboard (and
     // never answered as paying a debt here), or a legacy group refund that
     // names no booking. The officers are told once,
@@ -405,14 +408,14 @@ export async function keepFailedLaterCardRefundOwed(
         category: "payment",
         severity: "important",
         outcome: "failure",
-        summary: `Stripe reported card refund ${refund.id} failed after accepting it; the app did not make it for this booking, so it is not asked for again`,
+        summary: `Stripe reported card refund ${refund.id} failed after accepting it; ${paidNoDebt ? "an officer recorded that it paid none of this booking's card refunds" : "the app did not make it for this booking"}, so it is not asked for again`,
         metadata: { stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount },
       },
       tx,
     );
     return {
       debt: {
-        outcome: "not-resent",
+        outcome: paidNoDebt ? "not-resent-answered" : "not-resent",
         operationId: null,
         bookingId: payment.bookingId,
         paymentIntentId,
@@ -505,6 +508,10 @@ export async function keepFailedLaterCardRefundsOwed(
   return decisions;
 }
 
+/** What a failed refund the app does not ask for again means in Xero. */
+const NO_SECOND_XERO_NOTE =
+  "Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it, and a second note would credit the member twice. If they are no longer owed, the Xero reconciliation report lists that note as refund coverage above the refunded total, for you to correct in Xero.";
+
 function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
   switch (debt.outcome) {
     case "raised":
@@ -520,7 +527,9 @@ function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
       return `Stripe reported a card refund of ${amount} failed after the card refund that made it was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK}.`;
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.
-      return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it, and a second note would credit the member twice. If they are no longer owed, the Xero reconciliation report lists that note as refund coverage above the refunded total, for you to correct in Xero.`;
+      return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
+    case "not-resent-answered":
+      return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. An officer had recorded that it paid none of this booking's card refunds, or undone its match to one, so it is not asked for again. A card refund it was once matched to is owed, or already settled, on its own: settle that one where Refunds owed lists it, and do not pay it a second time because of this message. If this refund was made for something else the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
   }
 }
 

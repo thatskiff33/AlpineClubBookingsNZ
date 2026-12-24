@@ -101,6 +101,9 @@ export type DeadCardRefundOperation = Prisma.PaymentRecoveryOperationGetPayload<
   select: typeof DEAD_CARD_REFUND_OPERATION_SELECT;
 }>;
 
+/** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`undoneMatchOwedByTransaction`). */
+export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string };
+
 /** What one dead card refund still has to send: its own unsent slices, and what the figures say is owed. */
 export interface DeadCardRefundStillOwed {
   /** Its own unsent slices, before any cap. */
@@ -110,7 +113,7 @@ export interface DeadCardRefundStillOwed {
   /** The transactions its unsent slices are on, in its plan's order. */
   unsentTransactionIds: string[];
   /** #4516: its unsent slices, what each still had to send, in its plan's order (a still-owed rest's plan). */
-  unsent: { paymentTransactionId: string; amountCents: number }[];
+  unsent: UnsentCardRefundSlice[];
 }
 
 /**
@@ -148,7 +151,11 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
     unsentTransactionIds: [
       ...new Set(unsent.map((slice) => slice.paymentTransactionId).filter((id) => id !== "")),
     ],
-    unsent: unsent.map((slice) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: unsentSliceCents(slice) })),
+    unsent: unsent.map((slice) => ({
+      paymentTransactionId: slice.paymentTransactionId,
+      amountCents: unsentSliceCents(slice),
+      ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+    })),
   };
 }
 

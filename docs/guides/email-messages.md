@@ -646,7 +646,9 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > kept and tried again until an officer has it, for up to 7 days: every 15
 > minutes after a send that failed, and a day later when nobody could receive
 > it. It is dropped for good if the match is undone, or Stripe fails that
-> refund, before it goes.
+> refund, before any officer has it. If one officer already has it, a copy that
+> failed for another can still arrive afterwards; Stuck States shows whether the
+> match still stands.
 >
 > During the switch to this version, a server still running the version before
 > does not know this alert. A match it makes sends no email, and one still

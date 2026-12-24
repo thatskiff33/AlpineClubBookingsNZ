@@ -344,9 +344,12 @@ describe("a dashboard refund an officer has said paid no debt (#5535)", () => {
     ["one recorded as paying none", { answered: true, source: "officer" }],
   ])("MUTATION: %s owes nothing more by failing, though the debt it fits is open and it names the booking", async (_case, answer) => {
     const tx = answeredTx(answer);
-    expect(await keep(tx, { ...REFUND, metadata: { bookingId: "booking-1" } })).toMatchObject({ debt: { outcome: "not-resent", operationId: null } });
+    expect(await keep(tx, { ...REFUND, metadata: { bookingId: "booking-1" } })).toMatchObject({ debt: { outcome: "not-resent-answered", operationId: null } });
     expect(tx.paymentRecoveryOperation.createMany).not.toHaveBeenCalled();
     expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ summary: expect.stringContaining("an officer recorded that it paid none of this booking's card refunds") }),
+    }));
   });
 
   it("CONTROL: with only the app's own open question it is owed again, as before", async () => {
@@ -520,6 +523,8 @@ describe("the officers' alert", () => {
     ["raised-after-paid-another-way", /\$40\.00 failed after the card refund that made it was closed "Paid another way"\. .*not asked for again automatically\. Check whether the member is still owed anything: after a part close the figure can include what that close recorded as no longer owed, so check its record before paying\. .*settle it with "Paid another way", never with a new refund in the Stripe dashboard\. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs\/MAINTENANCE\.md\.$/],
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
+    // #5535: a debt it was once matched to is owed on its own, so this message never asks for it again.
+    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, or undone its match to one, .*do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
   ] as const)("says what a %s decision means, once", async (outcome, words) => {
     await alertFailedLaterCardRefunds([{ ...debt, outcome } as FailedLaterCardRefundDebt]);
     expect(alertPaymentRecoveryOfficers).toHaveBeenCalledTimes(1);

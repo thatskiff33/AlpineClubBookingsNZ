@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import type { UnsentCardRefundSlice } from "@/lib/card-refund-dead-row";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -42,9 +43,10 @@ export function paidBackRestRefusal(paidBack: PaidBackChoice, rest: PaidBackRest
 
 /**
  * The slices of what is left after a part close: the unsent slices in the plan's order, less the paid amount from
- * the front, totalling exactly the rest (the owed figure can be capped below the slices, never above).
+ * the front, totalling exactly the rest (the owed figure can be capped below the slices, never above). #5535: what is
+ * left of an undone match's debt still says so.
  */
-export function stillOwedRestSlices(unsent: ReadonlyArray<{ paymentTransactionId: string; amountCents: number }>, paidCents: number, restCents: number): RefundAllocationSlice[] {
+export function stillOwedRestSlices(unsent: ReadonlyArray<UnsentCardRefundSlice>, paidCents: number, restCents: number): RefundAllocationSlice[] {
   const slices: RefundAllocationSlice[] = [];
   let skip = paidCents;
   let left = restCents;
@@ -54,7 +56,7 @@ export function stillOwedRestSlices(unsent: ReadonlyArray<{ paymentTransactionId
     skip -= skipped;
     const cents = Math.min(left, slice.amountCents - skipped);
     if (cents <= 0 || slice.paymentTransactionId === "") continue;
-    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents });
+    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents, ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}) });
     left -= cents;
   }
   return slices;
@@ -94,7 +96,7 @@ export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, jour
   operation: { id: string; type: string; idempotencyKey: string; bookingId: string; paymentId: string; paymentIntentId: string; amountCents: number;
     stripeKeyPrefix: string | null; allocationPlan: Prisma.JsonValue };
   recordId: string; amountCents: number; owedCents: number; paidBack: PaidBackChoice; rest: PaidBackRestChoice | null;
-  unsent: ReadonlyArray<{ paymentTransactionId: string; amountCents: number }>; unsentTransactionIds: readonly string[]; closedAt: Date; actingMemberId: string;
+  unsent: ReadonlyArray<UnsentCardRefundSlice>; unsentTransactionIds: readonly string[]; closedAt: Date; actingMemberId: string;
 }): Promise<{ restCents: number; stillOwedOperationId: string | null }> {
   const { operation } = input;
   const restCents = input.owedCents - input.amountCents;

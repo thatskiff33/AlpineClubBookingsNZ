@@ -6,8 +6,10 @@
 
   **Stuck States** has a new list, **Refunds matched automatically**, with the matches of the last 90 days. Each has an
   **Undo match** button, for officers with Finance edit, that keeps working after the card refund has closed. The money
-  is then owed again, once, under **Card refunds Stripe gave up on**, for you to settle there. Undoing never sends money.
-  Where the payment has nothing left to owe from, the row says why it can't be undone.
+  is owed again, once. If the card refund had closed, it is listed under **Card refunds Stripe gave up on** for you to
+  settle there. If it was still open, it goes on being owed, and the app sends nothing for it until someone records which
+  Stripe refund paid it. Undoing never sends money. Where the card refund has closed and the payment has nothing left to
+  owe it from, the row says why it can't be undone.
 
   Once a match has been undone, or a dashboard refund is recorded as paying none of the debts, **Refunds owed** and
   **Net Collected** no longer count that refund as paying the debt it happens to fit. Those figures can change for a

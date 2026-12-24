@@ -32,6 +32,7 @@ import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-r
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import type { PaidAnotherWayXeroPromise } from "@/lib/card-refund-paid-another-way-xero";
 import { PAID_BACK_REST_CHOICES, PAID_BACK_REST_LABELS, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";
@@ -82,9 +83,6 @@ export interface DeadCardRefundPanelRow {
   /** #5535: the Stripe refund whose undone match raised this row; absent for any other row. */
   undoneRefundId?: string;
 }
-
-/** The list's heading, which the undo of an automatic match names. */
-export const DEAD_CARD_REFUNDS_TITLE = "Card refunds Stripe gave up on";
 
 function isGroupCardRefund(row: { settleKind?: string }): boolean {
   return row.settleKind === "organiser-child" || row.settleKind === "legacy-group";

@@ -274,13 +274,20 @@ describe("#5535: a dashboard refund's match undone after the appeal's card refun
     expect(await outcomeOf(store)).toMatchObject({ cardRefundState: "dead", cardRefundOwedCents: 1_000 });
   });
 
-  it("MUTATION: closed as paid another way in part, its unpaid rest counts once, and a rest left still owed is not added to it", async () => {
+  it("MUTATION: closed as paid another way in part, a rest left still owed is owed on its own row", async () => {
     const paid = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: new Date("2026-06-22T00:00:00.000Z") });
     const rest = operation({ id: "op-rest", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_still_owed_taskclose1", amountCents: 700, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 700 }] });
-    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-ans1", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 300, raisedAmountCents: 1_000 }];
+    // #4516: the record of a close that leaves the rest owed closes exactly what it paid.
+    const tasks = [{ id: "taskclose1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-ans1", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 300, raisedAmountCents: 300 }];
     const outcome = await outcomeOf(db({ operations: [closedRow, paid, rest], answers, tasks }));
-    expect(outcome).toMatchObject({ cardRefundOwedCents: 0, cardRefundClosedUnpaidCents: 700 });
+    expect(outcome).toMatchObject({ cardRefundState: "dead", cardRefundOwedCents: 700, cardRefundClosedUnpaidCents: 0 });
     expect(approvedAppealRefundedCents(2_500, outcome ?? {})).toBe(1_800);
+  });
+
+  it("closed as paid another way in part, a rest the club keeps counts once", async () => {
+    const paid = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: new Date("2026-06-22T00:00:00.000Z") });
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-ans1", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 300, raisedAmountCents: 1_000 }];
+    expect(await outcomeOf(db({ operations: [closedRow, paid], answers, tasks }))).toMatchObject({ cardRefundOwedCents: 0, cardRefundClosedUnpaidCents: 700 });
   });
 
   it("MUTATION: where both rows were closed as paid another way in part, both unpaid rests count", async () => {

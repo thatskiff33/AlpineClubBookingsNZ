@@ -71,10 +71,10 @@ describe("the refunds matched automatically", () => {
     const list = screen.getByRole("list", { name: "Refunds matched automatically" });
     const [first, second] = [...list.children] as HTMLElement[];
     expect(first).toHaveTextContent("Booking ABCDEF12 - Jane Example - $80.00");
-    expect(first).toHaveTextContent("Refund closed");
+    expect(first).toHaveTextContent("Card refund closed");
     expect(first).toHaveTextContent("Stripe refund re_dash, made 20 Jun 2026. Matched 20 Jun 2026");
     expect(within(first!).getByRole("link", { name: "Booking ABCDEF12" })).toHaveAttribute("href", servedAdminPathname("/admin/bookings/b-1"));
-    expect(second).toHaveTextContent("Refund still open");
+    expect(second).toHaveTextContent("Card refund still open");
     expect(second).toHaveTextContent("Stripe refund re_two. Matched 20 Jun 2026");
   });
 

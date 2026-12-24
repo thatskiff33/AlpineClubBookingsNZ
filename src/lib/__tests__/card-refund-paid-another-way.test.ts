@@ -224,6 +224,8 @@ vi.mock("@/lib/prisma", () => {
       groupBookingSettlement: { findMany: vi.fn().mockResolvedValue([]) },
       manualRefundTask: { findMany: mocks.listRecords, findUnique: (...args: unknown[]) => mocks.findApprovalTask(...args) },
       paymentTransaction: { findFirst: (...args: unknown[]) => mocks.findCapture(...args), findMany: async () => [] },
+      // #5535: an undone match's row reads the row it came off through its answer; none is on file here.
+      cardRefundDashboardAnswer: { findUnique: async () => null },
     },
   };
 });
@@ -733,6 +735,15 @@ describe("closing a dead card refund as paid another way", () => {
         summary: expect.stringContaining("the rest is still owed to the member"),
         metadata: expect.objectContaining({ rest: "still-owed", stillOwedCents: 5_000, noLongerOwedCents: 0, stillOwedOperationId: "op-rest" }),
       }), expect.anything());
+    });
+
+    it("MUTATION (#5535): the rest of an undone match's debt still says so, so its cash stays held on the payment's other charges", async () => {
+      const undone = { ...deadOperation(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
+      mocks.findOperation.mockResolvedValue(undone);
+      mocks.findPayment.mockResolvedValue(payment(undone));
+      await close(10_000, "Bank transfer", "partial", 15_000, "still-owed");
+      const [{ data }] = mocks.createStillOwedRow.mock.calls[0] as unknown as [{ data: { allocationPlan: unknown } }];
+      expect(data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 5_000, undoneRefundId: "re_dash" }]);
     });
 
     it("the club keeps it: no row for the rest, and the record keeps what was owed, as before", async () => {
@@ -1470,7 +1481,7 @@ describe("the list on the stuck-states page", () => {
   });
 
   it("MUTATION: #5535: names the Stripe refund whose undone match raised a row, and no other row's", async () => {
-    const raised = { ...deadOperation(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
+    const raised = { ...deadOperation(), idempotencyKey: "card_refund_still_owed_answer-ans1", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
     mocks.listOperations.mockResolvedValue([{ ...raised, payment: payment(raised) }]);
     expect(await listDeadCardRefunds()).toEqual([expect.objectContaining({ owedCents: 15_000, undoneRefundId: "re_dash" })]);
     const ordinary = deadOperation();

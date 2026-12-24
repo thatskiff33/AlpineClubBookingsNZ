@@ -15,7 +15,7 @@ None
   journal, all in that one transaction. On an open one it writes what it wrote before. The journal context is read before the transaction
   (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
   its email as owed in that same transaction. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds an
-  undone match's debt on other charges where its own is spent: a read under the locks its callers already hold. The
+  undone match's debt, and what a part close leaves of it, on other charges where its own is spent: a read under the locks its callers already hold. The
   failed-later writer takes the Payment row as before and reads the payment's answers
   under it. No lock site is added or moved, so the inventory (`INV-LOCK-003`) and `advisory-lock-guard.test.ts` are
   unchanged.
@@ -42,5 +42,7 @@ None
   members' own, and the journal finds the debtor along the committed merge. Old and new releases side by side: a match
   the older release makes is never emailed, and its sweep does not know the new email and drops one it finds owed, with
   an error log. That exposes, for those minutes, a match still waiting for its email: the first send failed or never
-  started, nobody was eligible, or the runner made it and the sweep was to send it. Each still shows in the list. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
+  started, nobody was eligible, or the runner made it and the sweep was to send it. Each still shows in the list. An
+  older worker that closes a debt an Undo raised would leave that close unmatched in the journal, so the deploy note asks
+  officers not to use Undo until only the new release runs. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
