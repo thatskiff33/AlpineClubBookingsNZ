@@ -5135,19 +5135,19 @@ One live answer per Stripe dashboard refund. Never by time and amount.
   nothing and never says confirmed. `unknown`, or no answer, names no amount
   and never "paid".
 - **One snapshot.** Each loader reads the events, `readBookingAmountOwed`
-  (`INV-PAY-119`, still the amount a pay step asks) and the cover through
-  `readBookingNarrativeMoneyFacts` inside one `withReadOnlySnapshot`, with
-  the cancelled-only reads beside them. No lock, no write. The pay link's
+  (`INV-PAY-119`) and the cover through `readBookingNarrativeMoneyFacts`
+  inside one `withReadOnlySnapshot`, with the cancelled-only reads beside them. No lock, no write. The pay link's
   burn (cohort G2) stays on status.
 - **Not a second paid reader.** `bookingPaymentTaken` (ALP-941) asks whether
-  money was ever taken, gross, for a sentence to quote; a cancelled booking's
-  cover is `unknown`. Both build on `netCollectedPaymentTookMoney`. In a live
-  booking's narrative it picks wording only.
+  money was taken, gross; a cancelled booking's cover is `unknown`. Both build
+  on `netCollectedPaymentTookMoney`. Live, it picks wording only. No
+  payment event is told with none taken, before a mark-paid's reversal, or,
+  if hand-recorded, once `manuallyMarkedPaidAt` is cleared (ALP-948).
 - **A linked guest is told no money state.** On the booking page they see
-  "Booking confirmed" only where the state's own wording says so: `paid`,
-  `balance_owing` or `payment_unconfirmed` on a `CONFIRMED`, `PAID` or
-  `COMPLETED` stay (`narrativeStayConfirmed`). `NARRATIVE_BANNER_AUDIENCE`
-  holds every state's audience.
+  "Booking confirmed" only where the state says so: `paid`, `balance_owing` or
+  `payment_unconfirmed` on a `CONFIRMED`, `PAID` or `COMPLETED` stay
+  (`narrativeStayConfirmed`). `NARRATIVE_BANNER_AUDIENCE` holds every state's
+  audience.
 - **One tone per state** on both surfaces: `bookingNarrativeTone`
   (`booking-narrative-tone-one-home.test.ts`).
 - **No pay card beside `organiser_pays`** (`resolveBookingDetailPayment`):

@@ -64,6 +64,7 @@ const mocks = vi.hoisted(() => ({
   enqueuePaymentIntentCancellationRecovery: vi.fn(),
   reconcileBedAllocationsForBooking: vi.fn(),
   recordBookingEvent: vi.fn(),
+  bookingEventCreate: vi.fn(),
   createAuditLog: vi.fn(),
   cancelPaymentIntentIfCancellable: vi.fn(),
 }));
@@ -179,13 +180,17 @@ vi.mock("@/lib/financial-year-server", () => ({}));
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import {
+  MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
+  MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
+} from "@/lib/manual-settlement-reversal-event";
+import {
   markBookingPaymentManuallySettled,
   reverseManualBookingPayment,
   settleBookingByDeposit,
 } from "@/lib/payment-reconciliation";
 import { DEPOSIT_BALANCE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
-import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/deposit-settle";
+import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
@@ -252,6 +257,8 @@ const tx = {
   auditLog: {
     findFirst: (...args: unknown[]) => mocks.auditLogFindFirst(...args),
   },
+  // ALP-948: the reversal's marker commits with the reversal, on its client.
+  bookingEvent: { create: (...args: unknown[]) => mocks.bookingEventCreate(...args) },
 };
 
 const ADMIN_ID = "admin-1";
@@ -338,6 +345,7 @@ beforeEach(() => {
   mocks.paymentRefundCount.mockResolvedValue(0);
   mocks.reconcileBedAllocationsForBooking.mockResolvedValue(undefined);
   mocks.recordBookingEvent.mockResolvedValue(undefined);
+  mocks.bookingEventCreate.mockResolvedValue({ id: "event-1" });
   mocks.createAuditLog.mockResolvedValue(undefined);
   mocks.cancelPaymentIntentIfCancellable.mockResolvedValue(true);
   primeNoXeroEvidence();
@@ -501,6 +509,22 @@ describe("#2262 guard 1 — the manual settlement runs the ONE settlement body",
         reason: "manual_mark_paid",
       })
     );
+  });
+
+  it("dates that fact by the settle, however late it is written, so a reversal's marker always follows it (ALP-948)", async () => {
+    const settledAt = new Date();
+    vi.mocked(settleHostingCoverageAfterCommit).mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date(settledAt.getTime() + 60_000));
+      return { claimed: 0, processed: 0, incidentsOpened: 0, incidentsUpdated: 0, incidentsResolved: 0, notified: 0, failed: 0 };
+    });
+    try {
+      await settle();
+    } finally {
+      vi.setSystemTime(settledAt);
+    }
+
+    expect(settleHostingCoverageAfterCommit).toHaveBeenCalledTimes(1);
+    expect(mocks.recordBookingEvent).toHaveBeenCalledWith(expect.objectContaining({ occurredAt: settledAt }));
   });
 
   it("REFUSES on a capacity failure and writes nothing (no cancel, no refund machinery)", async () => {
@@ -1788,6 +1812,50 @@ describe("#2262 — the reversal (direction unpaid)", () => {
         reason: "manual_mark_paid_reversed",
       },
     });
+  });
+
+  it("writes the reversal's marker in its own transaction, dated by the reversal and not the column default (ALP-948)", async () => {
+    primeReversal();
+    let inTransaction = false;
+    mocks.transaction.mockImplementation(async (fn: (store: typeof tx) => Promise<unknown>) => {
+      inTransaction = true;
+      const result = await fn(tx);
+      inTransaction = false;
+      return result;
+    });
+    mocks.bookingEventCreate.mockImplementation(async () => {
+      expect(inTransaction).toBe(true);
+    });
+
+    await reverse();
+
+    expect(mocks.bookingEventCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.bookingEventCreate).toHaveBeenCalledWith({
+      data: {
+        bookingId: "booking-1",
+        type: "CANCELLED",
+        occurredAt: new Date(),
+        actorMemberId: ADMIN_ID,
+        amountCents: 10000,
+        reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
+        snapshot: {
+          kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND,
+          storedPreviousStatus: BookingStatus.PAYMENT_PENDING,
+          restoredStatus: BookingStatus.PAYMENT_PENDING,
+          closedRecoveryOperationIds: [],
+          clearedInternetBankingHold: false,
+          note: null,
+        },
+      },
+    });
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalled();
+  });
+
+  it("fails the reversal when its marker cannot be written, so no reversal stands without one (ALP-948)", async () => {
+    primeReversal();
+    mocks.bookingEventCreate.mockRejectedValue(new Error("insert failed"));
+
+    await expect(reverse()).rejects.toThrow("insert failed");
   });
 
   it("refuses when a card payment has since settled the booking", async () => {

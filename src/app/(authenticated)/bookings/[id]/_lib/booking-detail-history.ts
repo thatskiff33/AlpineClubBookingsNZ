@@ -8,6 +8,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
+  narrativePaymentTaken,
   paymentEventTime,
   resolveBookingNarrative,
   type NarrativeEvent,
@@ -134,7 +135,7 @@ export async function loadBookingDetailHistory({
   // Cancellation Outcome's "Original payment" line reads the page's earlier
   // load: a payment or cancellation landing between the two reads can leave
   // them apart until the page is reloaded (display only).
-  const paymentTaken = bookingPaymentTaken(facts.booking);
+  const paymentTaken = narrativePaymentTaken(bookingPaymentTaken(facts.booking), facts.booking.payment);
   const narrativeEvents = bookingEvents.map(
     (event): NarrativeEvent => ({
       type: event.type,
@@ -236,7 +237,7 @@ export async function loadBookingDetailHistory({
       : null,
     // ALP-941: the same answer the headline was handed, with the time of the
     // paid fact the headline opens with - the only stored time for it.
-    paymentTaken: paymentTaken && { ...paymentTaken, paidAt: paymentEventTime(narrativeEvents) },
+    paymentTaken: paymentTaken && { amountCents: paymentTaken.amountCents, paidAt: paymentEventTime(narrativeEvents, paymentTaken) },
     modifications: booking.modifications,
     refundRequests: booking.refundRequests,
     auditLogs: bookingAuditLogs,

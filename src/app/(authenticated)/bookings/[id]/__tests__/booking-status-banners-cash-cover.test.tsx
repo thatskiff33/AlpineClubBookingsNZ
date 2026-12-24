@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import type { BookingCashCover } from "@/lib/booking-cash-evidence";
-import { resolveBookingNarrative } from "@/lib/booking-narrative";
+import { resolveBookingNarrative, type NarrativePaymentTaken } from "@/lib/booking-narrative";
 import { bindClubTime, requireClubTimeZone } from "@/lib/club-time";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
@@ -17,7 +17,7 @@ import { BookingStatusBanners } from "../_components/booking-status-banners";
  */
 const club = bindClubTime(requireClubTimeZone("Pacific/Auckland"), CLUB_FORMAT_TEST);
 
-function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerCredit = true, pageStatus = status, paymentTaken: { amountCents: number } | null = { amountCents: 3000 }, adminReviewStatus: string | null = null) {
+function render(status: string, cashCover: BookingCashCover | null, canSeeOwnerCredit = true, pageStatus = status, paymentTaken: NarrativePaymentTaken | null = { amountCents: 3000, manuallyMarkedPaidAt: null }, adminReviewStatus: string | null = null) {
   const bookingNarrative = resolveBookingNarrative(
     {
       paymentTaken,
@@ -90,7 +90,7 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
   // The owner is asked to pay, or to finish, to confirm the booking: a guest is not told it is confirmed.
   it("a linked guest is not told 'confirmed' while the owner is still asked to pay or finish to confirm", () => {
     for (const [state, cover, paymentTaken] of [
-      ["payable", { kind: "owes", cents: 3000 }, { amountCents: 3000 }],
+      ["payable", { kind: "owes", cents: 3000 }, { amountCents: 3000, manuallyMarkedPaidAt: null }],
       ["nothing_to_pay", { kind: "covered" }, null],
     ] as const) {
       const guest = render("CONFIRMED", cover, false, "CONFIRMED", paymentTaken);
@@ -123,7 +123,7 @@ describe("the booking page banner for each cash-cover state (#4069 stage 2)", ()
     ["declined", "AWAITING_REVIEW", "REJECTED", "Booking request declined"],
     ["cancelled_post_payment", "CANCELLED", null, "Booking cancelled"],
   ] as const)("a linked guest reads the %s banner in its own wording", (state, status, review, headline) => {
-    const guest = render(status, null, false, status, { amountCents: 3000 }, review);
+    const guest = render(status, null, false, status, { amountCents: 3000, manuallyMarkedPaidAt: null }, review);
     expect(guest.state).toBe(state);
     expect(guest.html).toContain(headline);
     expect(guest.html).not.toContain("This stay is confirmed.");

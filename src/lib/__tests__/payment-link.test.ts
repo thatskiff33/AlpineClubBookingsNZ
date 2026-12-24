@@ -192,6 +192,7 @@ import {
   prepareSplitGuestPaymentLinkReissue,
 } from "@/lib/payment-link-split-guest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { BOOKING_ALREADY_PAID_CODE, SWITCHED_TO_INTERNET_BANKING_BODY } from "@/lib/payment-recovery-contract";
 import { UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE } from "@/lib/stripe-charge-currency";
 
@@ -728,6 +729,64 @@ describe("getPaymentLinkContext", () => {
     expect(context.narrative.message).not.toContain("No payment had been taken");
   });
 
+  // ALP-948: a hand-recorded payment that was reversed is never told here, with
+  // its reversal marker or with the marker lost (before ALP-948 it could be).
+  describe("a hand-recorded payment that was reversed (ALP-948)", () => {
+    const stored = (type: BookingEventType, at: string, amountCents: number | null, reason: string | null = null, snapshot: unknown = null) =>
+      ({ id: at, type, occurredAt: new Date(at), amountCents, reason, snapshot });
+    const HAND_PAID = stored("MEMBER_PAID", "2026-05-02T00:00:00.000Z", 25000, "manual_mark_paid");
+    const REVERSED = stored("CANCELLED", "2026-05-03T00:00:00.000Z", 25000, null, { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND });
+    const CARD_PAID = stored("MEMBER_PAID", "2026-05-04T00:00:00.000Z", 12000);
+    const CANCEL = stored("CANCELLED", "2026-05-05T00:00:00.000Z", null);
+    const CARD_PAYMENT = { ...CAPTURED_CARD_PAYMENT, manuallyMarkedPaidAt: null };
+    async function messageFor(status: BookingStatus, payment: object, events: object[]) {
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status, organiserSettled: false, payment }) }) as never);
+      mockedUpdate.mockResolvedValue({} as never);
+      mockedBookingEventFindMany.mockResolvedValue(events as never);
+      const { state, narrative } = await getPaymentLinkContext(RAW_TOKEN);
+      return { state, message: narrative.message };
+    }
+
+    it.each([["with its marker", [REVERSED]], ["with its marker lost", []]])(
+      "MUTATION: %s, then cancelled unpaid: no payment had been taken, and no amount is named",
+      async (_case, marker) => {
+        // What the reversal leaves (PENDING), then the unpaid cancel (FAILED).
+        const payment = {
+          ...CARD_PAYMENT, source: "INTERNET_BANKING", status: PaymentStatus.FAILED, amountCents: 25000, _count: { transactions: 0 }, transactions: [],
+        };
+        expect(await messageFor(BookingStatus.CANCELLED, payment, [HAND_PAID, ...marker, CANCEL])).toEqual({
+          state: "cancelled_pre_payment",
+          message: "This booking for 1 Aug 2026 to 3 Aug 2026 was cancelled on 5 May 2026. No payment had been taken, so there is nothing to refund.",
+        });
+      },
+    );
+
+    it.each([["with its marker", [REVERSED]], ["with its marker lost", []]])(
+      "MUTATION: %s, then paid by card for a different amount: only the card payment is told",
+      async (_case, marker) => {
+        const events = [HAND_PAID, ...marker, CARD_PAID];
+        const live = await messageFor(BookingStatus.PAID, CARD_PAYMENT, events);
+        expect(live.state).toBe("paid");
+        expect(live.message).toContain("we've received your payment of $120.00 on 4 May 2026");
+        expect(live.message).not.toContain("$250.00");
+
+        const cancelled = await messageFor(BookingStatus.CANCELLED, CARD_PAYMENT, [...events, CANCEL]);
+        expect(cancelled.state).toBe("cancelled_post_payment");
+        expect(cancelled.message).toContain("after paying $120.00 on 4 May 2026");
+        expect(cancelled.message).not.toContain("$250.00");
+      },
+    );
+
+    it("CONTROL: MUTATION: a hand-recorded payment that still stands is told", async () => {
+      const payment = {
+        ...CAPTURED_CARD_PAYMENT, source: "INTERNET_BANKING", manuallyMarkedPaidAt: HAND_PAID.occurredAt,
+        transactions: [{ ...CAPTURED_CARD_PAYMENT.transactions[0], stripePaymentIntentId: null, source: "INTERNET_BANKING", reason: "manual_mark_paid" }],
+      };
+      const { message } = await messageFor(BookingStatus.PAID, payment, [{ ...HAND_PAID, amountCents: 12000 }]);
+      expect(message).toContain("we've received your payment of $120.00 on 2 May 2026");
+    });
+  });
+
   // #3924: a never-paid Internet Banking invoice a Xero credit note folded to
   // PARTIALLY_REFUNDED took no money, so it needs the captured-row count.
   it("still says no payment was taken for a never-paid Internet Banking payment", async () => {
@@ -801,7 +860,7 @@ describe("getPaymentLinkContext", () => {
 
   // #4097 (`INV-PAY-129`): the parts of a card refund shortfall that are done read as done here too.
   it("MUTATION: reads a cancelled booking's card refund shortfall parts, so a part paid back says so", async () => {
-    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
     mockedBookingEventFindMany.mockResolvedValue([
       { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
       {
@@ -825,7 +884,7 @@ describe("getPaymentLinkContext", () => {
   // #4125: a card refund no REFUNDED event records says where its recovery row
   // stands - a dead capacity-race refund is the club's to follow up, never "on its way".
   it("MUTATION: reads a cancelled booking's card refund row, so a dead refund says the club will be in touch", async () => {
-    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+    mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
     mockedBookingEventFindMany.mockResolvedValue([
       { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
       {
@@ -867,7 +926,7 @@ describe("getPaymentLinkContext", () => {
       ["while the rest is still owed", false, "$40.00 could not go back to your card and was paid back to you another way and $80.00 is being refunded to you; the club will be in touch about the card refund."],
       ["once a later close paid the rest", true, "$120.00 could not go back to your card and was paid back to you another way."],
     ] as const)("MUTATION: says what was paid back %s", async (_when, restClosed, said) => {
-      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED }) }) as never);
+      mockedFindUnique.mockResolvedValue(baseLink({ booking: baseBooking({ status: BookingStatus.CANCELLED, payment: CAPTURED_CARD_PAYMENT }) }) as never);
       mockedBookingEventFindMany.mockResolvedValue([
         { type: BookingEventType.MEMBER_PAID, occurredAt: new Date("2026-05-02T00:00:00.000Z"), amountCents: 12000, reason: null, snapshot: null },
         {
