@@ -302,6 +302,20 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.gap()).toMatchObject({ uncoveredCents: 6_000, awaitingOfficerCents: 2_000, cardNoteRaisableCents: 4_000 });
       });
 
+      it("MUTATION: the other note's link held by another writer refuses the answer at once, and nothing is recorded", async () => {
+        const { isPostgresLockNotAvailable } = await import("@/lib/prisma-errors");
+        await thirtyFailed();
+        const { id } = await f.linkOf(`${P}-a50`);
+        await f.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" = ${id} FOR UPDATE`;
+          const answered = f.answer(`${P}-b30`, NEW_NOTE).then(() => null, (error: unknown) => error);
+          const waited = new Promise((resolve) => setTimeout(() => resolve("waited"), 3_000));
+          expect(isPostgresLockNotAvailable(await Promise.race([answered, waited]))).toBe(true);
+        }, { timeout: 30_000 });
+        expect(await f.noteRows()).toEqual([]);
+        expect(await audits()).toEqual([]);
+      });
+
       it("the first holding $0: it cannot be answered, and none needed on the other asks about it instead", async () => {
         await f.cardPayment();
         await f.cardRefund(5_000);
