@@ -10,6 +10,9 @@ import {
 } from "@/lib/breached-password-endpoint";
 import {
   dropBreachedPasswordRangeBreadcrumb,
+  redactTokensInJson,
+  redactTokensInText,
+  ROUTER_ADDRESS_HEADERS,
   scrubBreachedPasswordRange,
   scrubBreachedPasswordRangeDeep,
   scrubBreachedPasswordRangeSpan,
@@ -43,6 +46,12 @@ describe("Sentry 11 collects no more than v10 did (#3892, INV-INT-005, INV-PRIV-
       expect(list).toEqual(expect.arrayContaining(["forwarded", "-ip", "remote-", "via", "-user"]));
     }
     expect(attachStacktrace).toBe(false);
+  });
+
+  // Next's client router sends the page's own address in both (#5954).
+  it("never collects the router headers that repeat the page's address", () => {
+    const { request } = SENTRY_PRIVACY_INIT_OPTIONS.dataCollection.httpHeaders;
+    expect(request.deny).toEqual(expect.arrayContaining(["next-url", "next-router-state-tree"]));
   });
 
   it.each(SENTRY_INIT_FILES)("%s spreads the options as the first thing its Sentry.init sets", (file) => {
@@ -125,7 +134,8 @@ describe("Sentry never carries the breached-password range prefix (#4610)", () =
     });
     const before = JSON.stringify(other);
     expect(JSON.stringify(scrubBreachedPasswordRangeSpan(other))).toBe(before);
-    expect(SENTRY_PRIVACY_INIT_OPTIONS.beforeSendSpan).toBe(scrubBreachedPasswordRangeSpan);
+    const sent = SENTRY_PRIVACY_INIT_OPTIONS.beforeSendSpan(span(`GET ${RANGE}`, { "url.path": `/range/${PREFIX}`, "url.domain": host }));
+    expect(JSON.stringify(sent)).not.toContain(PREFIX);
   });
 
   it("drops a fetch breadcrumb to the range, and returns others unchanged", () => {
@@ -284,5 +294,92 @@ describe("Sentry never carries the breached-password range prefix (#4610)", () =
     expect(source).toMatch(/return scrubBreachedPasswordRangeDeep\(event\);\n\s*\},/);
     // A later key would replace the shared span filters.
     expect(source).not.toMatch(/\b(?:ignoreSpans|beforeSendSpan)\s*:/);
+  });
+});
+
+// Spans never pass through `beforeSend`, and Next's root span carries the raw
+// request URL. An emailed link's token is live until its button is pressed.
+describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
+  const TOKEN = "a1b2c3d4".repeat(8);
+  const PATH_LINK = `/booking-requests/verify/${TOKEN}`;
+  type Span = Parameters<typeof SENTRY_PRIVACY_INIT_OPTIONS.beforeSendSpan>[0];
+  const sent = (name: string, attributes: Record<string, unknown>) =>
+    SENTRY_PRIVACY_INIT_OPTIONS.beforeSendSpan({ name, attributes } as unknown as Span);
+
+  it.each([
+    ["http.target", `/login/magic?token=${TOKEN}`],
+    ["http.target", `/verify-email?token=${TOKEN}`],
+    ["http.target", `/confirm-email-change?token=${TOKEN}`],
+    ["http.target", PATH_LINK],
+    ["url.full", `https://club.test${PATH_LINK}`],
+    ["url.path", PATH_LINK],
+    ["url.path", `/api${PATH_LINK}`],
+    ["url.query", `?token=${TOKEN}`],
+    ["http.target", `/verify-email?token=${TOKEN}&x=[1]`],
+    ["url.full", `https://club.test${PATH_LINK}#{}`],
+  ])("scrubs %s %s", (key, value) => {
+    const span = sent("GET /page", { [key]: value });
+    expect(JSON.stringify(span)).not.toContain(TOKEN);
+    expect(span.attributes[key]).toContain("[REDACTED]");
+  });
+
+  it("scrubs the span name and header lists", () => {
+    const span = sent(`GET ${PATH_LINK}`, {
+      "http.request.header.referer": [`https://club.test/verify-email?token=${TOKEN}`, 1],
+    });
+    expect(JSON.stringify(span)).not.toContain(TOKEN);
+    expect(span.attributes["http.request.header.referer"]).toHaveLength(2);
+  });
+
+  it("leaves ordinary spans as they were", () => {
+    const ordinary = {
+      "http.target": "/admin/bookings?from=2026-07-01&status=PAID",
+      "url.full": "https://club.test/bookings/cmf3k2x9a0001l208h3v7q2zz",
+      "http.route": "/booking-requests/verify/[token]",
+      "db.query.text": 'SELECT "id" FROM "Booking" WHERE "lodgeId" = $1',
+      "sentry.op": "http.server",
+      "http.response.status_code": 200,
+      "http.request.header.accept": ["text/html"],
+      // The redactor reads `20100101` as a phone number.
+      "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0",
+    };
+    const span = sent("GET /booking-requests/verify/[token]", { ...ordinary });
+    expect(span.name).toBe("GET /booking-requests/verify/[token]");
+    expect(span.attributes).toEqual(ordinary);
+  });
+
+  it.each(ROUTER_ADDRESS_HEADERS)("Caddy's log filter drops %s as well", (header) => {
+    const filter = readFileSync(path.join(ROOT, "deploy/caddy/log-redaction.caddy"), "utf8");
+    expect(filter.toLowerCase()).toMatch(new RegExp(`^\\s*request>headers>${header} delete$`, "m"));
+  });
+
+  it("redactTokensInJson redacts by field name too, and keeps the rest as it was", () => {
+    const url = `/verify-email?token=${TOKEN}&x=[1]`;
+    expect(redactTokensInJson({ password: "hunter2", list: [url, 3, null, true], at: "/bookings?x=[1]" })).toEqual({
+      password: "[REDACTED]",
+      list: ["/verify-email?token=[REDACTED]&x=[1]", 3, null, true],
+      at: "/bookings?x=[1]",
+    });
+    expect(redactTokensInJson(redactTokensInJson(url))).toBe("/verify-email?token=[REDACTED]&x=[1]");
+  });
+
+  // A redirect to the page that holds the button carries the unspent token.
+  it("Caddy's log filter treats a response's Location as it treats the address", () => {
+    const filter = readFileSync(path.join(ROOT, "deploy/caddy/log-redaction.caddy"), "utf8");
+    const rule = (field: string) =>
+      filter.split("\n").flatMap((line) => {
+        const start = `\t${field} regexp `;
+        return line.startsWith(start) ? [line.slice(start.length)] : [];
+      });
+    expect(rule("request>uri")).toEqual([expect.stringContaining("token|state|code")]);
+    expect(rule("resp_headers>Location")).toEqual(rule("request>uri"));
+  });
+
+  it("redacts what comes before a bracket", () => {
+    expect(redactTokensInText(`/verify-email?token=${TOKEN}&x=[1]`)).toBe("/verify-email?token=[REDACTED]&x=[1]");
+    expect(redactTokensInText(`/verify-email?token=${TOKEN}`)).toBe("/verify-email?token=[REDACTED]");
+    expect(redactTokensInText(` /verify-email?token=${TOKEN}&x=[1]\n`)).not.toContain(TOKEN);
+    expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
+    expect(redactTokensInText("[1]")).toBe("[1]");
   });
 });

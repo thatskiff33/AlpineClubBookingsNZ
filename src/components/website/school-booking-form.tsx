@@ -263,8 +263,8 @@ export function SchoolBookingForm({ club }: { club: ClubIdentity }) {
             <p className="font-medium">Thanks, {contactFirstName} — almost there.</p>
           </div>
           <p className="text-sm text-muted-foreground">
-            We&apos;ve sent a confirmation email to {contactEmail}. Please click the link inside to
-            confirm your email address. Once confirmed, your request will join our review queue and
+            We&apos;ve sent a confirmation email to {contactEmail}. Please open the link inside and
+            press Confirm my email. Once confirmed, your request will join our review queue and
             {" "}{selectedLodge?.name ?? club.lodgeName} will send a quote for your school to
             review.
           </p>

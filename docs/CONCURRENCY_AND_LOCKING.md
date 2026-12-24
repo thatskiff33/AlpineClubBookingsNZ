@@ -303,14 +303,16 @@ Retiring a replayable `FAILED` offer email once the offer is over
 bodies), and the retry cron claims a row the same way, from `FAILED` to
 `QUEUED`, so of the two only one can win and a lost retirement changes nothing.
 Three writers use it: the retry job itself, after its "still wanted?" check
-(`email/retry-still-wanted.ts`) finds the offer over, or a silent edit's payment
-request no longer owed as asked (its check reads the booking and, outside any
-transaction, Xero; it writes nothing), with no advisory key; a
+(`email/retry-still-wanted.ts`) finds the offer over, the block a complaint
+alert reports lifted (#5568), or a silent edit's payment request no longer owed
+as asked (its check reads the booking and, outside any transaction, Xero; it
+writes nothing), with no advisory key; a
 sweep that finds the offer moved on, with none; and `expireStaleOffers`, inside
 its lock(1) and lodge-key transaction and before it decides who was told: a
 database-only read and write by primary key, adding no key and no provider
 call. Stated limit: a replay the job claimed between its check and its send
-still goes, stating the deadline it was rendered with.
+still goes, stating the deadline it was rendered with, or the block an officer
+lifted in that moment.
 
 The cross-lodge confirm claims the entry in its second and third transactions
 on the row its first one read, `updatedAt` and the deadline included, so a
@@ -3370,6 +3372,13 @@ mispricing a booking.
   own exact stamp, as before; a sweep delete and either one can at worst both
   match the same unsent claim, and only one deletes it. Proved on PostgreSQL by
   `admin-alert-once-sweep.realdb.test.ts` (each order, behind a held row).
+
+  A complaint alert's key names the report and, once the address's block has
+  been lifted, how many lifts it had seen (`emailComplaintAlertKey`, #5568). So
+  a redelivered report that blocks the address again claims and stores its own
+  row, and no sweep, claim or spool file of the earlier block's alert can
+  settle it. The sequence, not a forced interleaving, is proved on PostgreSQL
+  by `complaint-alert-replay.realdb.test.ts`.
 
 #### Owed admin alert spool (#5297)
 

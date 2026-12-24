@@ -168,6 +168,7 @@ vi.mock("@sentry/nextjs", () => ({
   captureCheckIn: vi.fn(() => "check-in-id"),
   captureException: vi.fn(),
   init: vi.fn(),
+  getClient: vi.fn(),
   nativeNodeFetchIntegration: vi.fn(() => ({ name: "NodeFetch" })),
 }));
 

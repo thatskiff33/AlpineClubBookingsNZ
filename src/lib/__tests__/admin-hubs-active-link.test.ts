@@ -388,6 +388,10 @@ describe("no admin active-state check compares raw hrefs", () => {
       kind: "path-agnostic",
       why: "public website chrome only, and isAnalyticsEligiblePath refuses every admin path",
     },
+    "src/components/sentry-replay-policy.tsx": {
+      kind: "path-agnostic",
+      why: "only an effect dependency saying the address changed: never rendered or compared, and the check it starts reads window.location",
+    },
   };
 
   it("classifies every usePathname() reader in production code", () => {

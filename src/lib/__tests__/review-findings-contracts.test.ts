@@ -1949,12 +1949,9 @@ describe("review finding source/schema contracts", () => {
     const sentryEdge = readRepoFile("sentry.edge.config.ts");
 
     expect(loggerSource).toMatch(/redact:|redactSensitiveJson|serializers:/);
-    expect(sentryServer).toMatch(
-      /redactSensitiveJson|stripeToken|stripe_token|access_token|refresh_token/
-    );
-    expect(sentryEdge).toMatch(
-      /redactSensitiveJson|stripeToken|stripe_token|access_token|refresh_token/
-    );
+    // `redactSensitiveJson` plus the pass for what comes before a bracket.
+    expect(sentryServer).toContain("redactTokensInJson(event.extra)");
+    expect(sentryEdge).toContain("redactTokensInJson(event.extra)");
   });
 
   it("keeps the active Caddy upstream file consistent if reload fails", () => {
