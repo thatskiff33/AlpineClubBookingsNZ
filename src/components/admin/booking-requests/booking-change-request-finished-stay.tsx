@@ -149,7 +149,7 @@ export function useFinishedStayQuotes(onError: (message: string) => void) {
       }
       if (!data.quote) {
         patch(id, { loading: false });
-        onError("Could not work out the figures for this change");
+        onError(refusals.FIGURES_FAILED);
         return;
       }
       patch(id, {
@@ -163,7 +163,7 @@ export function useFinishedStayQuotes(onError: (message: string) => void) {
     } catch {
       if (stale()) return;
       patch(id, { loading: false });
-      onError("Could not work out the figures for this change");
+      onError(refusals.FIGURES_FAILED);
     }
   }
   return {

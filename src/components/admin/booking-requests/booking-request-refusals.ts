@@ -29,6 +29,10 @@ export const REQUESTS_VIEW_FORBIDDEN = `Your admin role cannot view booking requ
 export const FIGURES_PREVIEW_FORBIDDEN = `Your admin role cannot check the figures for this change. Bookings edit access is required. ${PERMISSIONS}`;
 export const MEMBER_SEARCH_FORBIDDEN = `Your admin role cannot search members. Membership view access is required. ${PERMISSIONS}`;
 
+// The screen's own message for a preview or a search that did not answer.
+export const FIGURES_FAILED = "Could not work out the figures for this change";
+export const MEMBER_SEARCH_FAILED = "Failed to search members";
+
 // A dropped connection, a success reply that cannot be read, or a server fault
 // leaves the outcome unknown: several of these writes create bookings, move
 // money or send email, some of it after the commit. None says it failed.
@@ -72,18 +76,16 @@ export const requestsLoad = (response: Response, fallback: string) =>
  * the route's busy 503 is kept over the screen's own message.
  */
 export function figuresPreview(status: number, body: unknown): string {
-  const failed = "Could not work out the figures for this change";
   return status === 503
-    ? contendedWriteRefusalSentence(status, body, failed)
-    : loadRefusalFromBody(status, body, failed, FIGURES_PREVIEW_FORBIDDEN).message;
+    ? contendedWriteRefusalSentence(status, body, FIGURES_FAILED)
+    : loadRefusalFromBody(status, body, FIGURES_FAILED, FIGURES_PREVIEW_FORBIDDEN).message;
 }
 
 /** The member search: a load, guarded by Membership view. */
 export function memberSearch(response: Response, body: unknown): ApiRefusalError {
-  const failed = "Failed to search members";
   return response.ok
-    ? new ApiRefusalError(failed)
-    : loadRefusalFromBody(response.status, body, failed, MEMBER_SEARCH_FORBIDDEN);
+    ? new ApiRefusalError(MEMBER_SEARCH_FAILED)
+    : loadRefusalFromBody(response.status, body, MEMBER_SEARCH_FAILED, MEMBER_SEARCH_FORBIDDEN);
 }
 
 /*
@@ -151,14 +153,17 @@ export function exceptionDecision(response: Response, body: unknown): ApiRefusal
 
 /**
  * A refused correction. A reply marked `corrected` was saved and says what did
- * not happen afterwards, whatever its status, so its sentence is kept, as is the
- * 500 for a correction that could not be read back.
+ * not happen afterwards, whatever its status, so its sentence is kept. So is the
+ * 500 for a correction that could not be read back, with the next step.
  */
 export function correction(response: Response, body: unknown): string {
   const reply = jsonObjectOrNull(body);
-  if (reply?.corrected === true || reply?.error === CORRECTION_NOT_RELOADED_MESSAGE) {
-    const { status } = response;
+  const { status } = response;
+  if (reply?.corrected === true) {
     return keptWordedSentence(status, body, CORRECTION_UNCONFIRMED, status) ?? CORRECTION_UNCONFIRMED;
+  }
+  if (status === 500 && reply?.error === CORRECTION_NOT_RELOADED_MESSAGE) {
+    return `${CORRECTION_NOT_RELOADED_MESSAGE}. Reload the queue and check this request before saving again.`;
   }
   return contendedWrite(response, body, "Could not correct this request", CORRECTION_UNCONFIRMED).message;
 }

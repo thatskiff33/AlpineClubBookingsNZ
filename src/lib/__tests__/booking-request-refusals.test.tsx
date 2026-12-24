@@ -16,7 +16,7 @@ import { PolicyExceptionRequestsPanel } from "@/components/admin/booking-request
 import { PublicBookingRequestsPanel } from "@/components/admin/booking-requests/public-booking-requests-panel";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
-import { REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
+import { CORRECTION_NOT_RELOADED_MESSAGE, REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
 import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 
 vi.mock("next/navigation", () => ({
@@ -26,6 +26,18 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a>,
+}));
+// Radix Select needs jsdom polyfills, so the pricing mode is a native select.
+vi.mock("@/components/ui/select", () => ({
+  Select: ({ children, value, onValueChange }: { children: ReactNode; value?: string; onValueChange?: (next: string) => void }) => (
+    <select data-testid="select" value={value} onChange={(event) => onValueChange?.(event.target.value)}>
+      {children}
+    </select>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SelectItem: ({ children, value }: { children: ReactNode; value: string }) => <option value={value}>{children}</option>,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/club-identity-provider", () => ({
@@ -41,6 +53,8 @@ const bare403 = () => Response.json({ error: "Forbidden" }, { status: 403 });
 const fault = () => Response.json({ error: "PrismaClientKnownRequestError" }, { status: 500 });
 const page200 = () => new Response("<html></html>", { status: 200 });
 const busy = () => Response.json({ error: TRANSACTION_CONTENDED_MESSAGE }, { status: 503 });
+const WORDED = "Two-factor verification required";
+const worded403 = () => Response.json({ error: WORDED }, { status: 403 });
 const dropped = () => {
   throw new TypeError("Failed to fetch");
 };
@@ -63,6 +77,12 @@ describe.each([
   ["exceptions", <PolicyExceptionRequestsPanel key="e" />, refusals.EXCEPTIONS_VIEW_FORBIDDEN],
   ["public requests", <PublicBookingRequestsPanel key="p" />, refusals.REQUESTS_VIEW_FORBIDDEN],
 ])("%s load", (_name, panel, viewForbidden) => {
+  it("keeps a worded 403", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => worded403()));
+    render(panel);
+    expect(await screen.findByText(WORDED)).toBeInTheDocument();
+  });
+
   it("names the permission on a bare 403", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => bare403()));
     render(panel);
@@ -130,6 +150,7 @@ const publicSites: Site[] = [
 
 describe.each(publicSites)("public request: %s", (_name, row, act, unconfirmed) => {
   it.each([
+    ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, ADMIN_FORBIDDEN_SAVE_REASON],
     ["a server fault", fault, unconfirmed],
     ["a dropped connection", dropped, unconfirmed],
@@ -144,6 +165,7 @@ describe.each(publicSites)("public request: %s", (_name, row, act, unconfirmed) 
 
 describe("public request: member search", () => {
   it.each([
+    ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, refusals.MEMBER_SEARCH_FORBIDDEN],
     ["a success that cannot be read", page200, "Failed to search members"],
     ["a dropped connection", dropped, "Failed to search members"],
@@ -216,6 +238,7 @@ const otherSites: [name: string, row: object, panel: ReactNode, act: () => Promi
 
 describe.each(otherSites)("%s", (_name, row, panel, act, unconfirmed) => {
   it.each([
+    ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, ADMIN_FORBIDDEN_SAVE_REASON],
     ["a server fault", fault, unconfirmed],
     ["a dropped connection", dropped, unconfirmed],
@@ -230,6 +253,7 @@ describe.each(otherSites)("%s", (_name, row, panel, act, unconfirmed) => {
 
 describe("finished-stay figures preview", () => {
   it.each([
+    ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, refusals.FIGURES_PREVIEW_FORBIDDEN],
     ["a server fault", fault, "Could not work out the figures for this change"],
     ["a success that cannot be read", page200, "Could not work out the figures for this change"],
@@ -252,6 +276,7 @@ describe("request correction", () => {
   };
 
   it.each([
+    ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, ADMIN_FORBIDDEN_SAVE_REASON],
     ["a server fault", fault, refusals.CORRECTION_UNCONFIRMED],
     ["a dropped connection", dropped, refusals.CORRECTION_UNCONFIRMED],
@@ -264,6 +289,90 @@ describe("request correction", () => {
     fireEvent.change(await screen.findByLabelText("Why are you correcting it?"), { target: { value: "Dates." } });
     await press(/^Save correction$/);
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expected));
+  });
+});
+
+const wholeLodge = {
+  ...schoolRequest, type: "GENERAL", schoolName: null, teachers: [],
+  requestedByMemberId: "m-1", requestedByMemberName: "Ada Lovelace", exclusivityRequested: true,
+};
+const fullLodge = () => Response.json({ error: "The lodge is at capacity", fullNights: ["2026-08-01"] }, { status: 409 });
+
+async function approveWholeLodge(label: RegExp, value: string) {
+  fireEvent.change(await screen.findByLabelText(label, { selector: "input" }), { target: { value } });
+  await press(/^Approve & hold the whole lodge$/);
+}
+
+describe("public request: the screen's own refusals keep their words", () => {
+  it.each<[name: string, row: object, act: () => Promise<void>, expected: RegExp]>([
+    [
+      "a missing guest-night rate",
+      schoolRequest,
+      async () => {
+        const mode = (await screen.findAllByTestId("select")).find((node) => node.textContent?.includes("Per guest-night"));
+        fireEvent.change(mode!, { target: { value: "PER_GUEST_NIGHT" } });
+        await press(/^Save quote$/);
+      },
+      /catered ADULT non-member rate/,
+    ],
+    ["a headcount that is not whole", wholeLodge, () => approveWholeLodge(/guests to price|headcount/i, "0"), /Enter a whole number of guests to price/],
+    ["a price override that is not money", wholeLodge, () => approveWholeLodge(/Total price override/, "abc"), /the price override/],
+    ["a full lodge on hold", schoolRequest, () => press(/^Hold slots$/), /The lodge is at capacity for:/],
+    ["a full lodge on approve", schoolRequest, () => press(/^Approve & invoice school$/), /The lodge is at capacity for:/],
+  ])("words %s", async (_case, row, act, expected) => {
+    serve([row], fullLodge);
+    render(<PublicBookingRequestsPanel />);
+    await act();
+    expect(await screen.findByText(expected)).toBeInTheDocument();
+  });
+});
+
+describe("exception decision: the hosting override question", () => {
+  it("asks the officer to confirm the private override", async () => {
+    serve([exception], () =>
+      Response.json(
+        {
+          error: "Other bookings would lose cover.",
+          code: "SAME_OWNER_COVERAGE_OVERRIDE_REQUIRED",
+          requiresOverrideReason: true,
+          strandedStateKey: `v1:${"a".repeat(64)}`,
+          strandedBookings: [{ bookingId: "bk-2", reference: "BK-2", lodgeName: "Lodge", nights: ["2026-08-01"] }],
+        },
+        { status: 409 },
+      ),
+    );
+    render(<PolicyExceptionRequestsPanel />);
+    await press(/Decide this request/);
+    fireEvent.click(screen.getByLabelText(/I have read the proposal above/));
+    await press(/Approve and apply/);
+    expect(
+      await screen.findByText("Review the affected bookings and nights, then explicitly confirm the private override."),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("request correction: what follows a save", () => {
+  it("keeps the saved-but-held-beds sentence on the real panel after its reload", async () => {
+    const sentence = "The correction was saved, but this request's held beds could not be released.";
+    const general = {
+      ...schoolRequest, type: "GENERAL", schoolName: null, teachers: [], version: 4, pendingAdultsWriteEnabled: true,
+    };
+    serve([general], () => Response.json({ error: sentence, corrected: true }, { status: 409 }));
+    render(<PublicBookingRequestsPanel />);
+    await press(/^Correct this request$/);
+    fireEvent.change(await screen.findByLabelText("Why are you correcting it?"), { target: { value: "Dates." } });
+    await press(/^Save correction$/);
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    // The reload has finished (the card is back) and the sentence still stands.
+    await screen.findByRole("button", { name: "Correct this request" });
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+  });
+
+  it("gives the next step when the saved request could not be reloaded", () => {
+    const body = { error: CORRECTION_NOT_RELOADED_MESSAGE };
+    expect(refusals.correction(Response.json(body, { status: 500 }), body)).toBe(
+      `${CORRECTION_NOT_RELOADED_MESSAGE}. Reload the queue and check this request before saving again.`,
+    );
   });
 });
 

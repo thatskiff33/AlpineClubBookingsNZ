@@ -1123,7 +1123,7 @@ export function PublicBookingRequestsPanel({
         [key]: data.members,
       }));
     } catch (err) {
-      setError(refusalMessageOr(err, "Failed to search members"));
+      setError(refusalMessageOr(err, refusals.MEMBER_SEARCH_FAILED));
     }
   }
 

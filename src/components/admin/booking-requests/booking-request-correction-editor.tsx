@@ -257,11 +257,12 @@ export function BookingRequestCorrectionEditor(props: {
         // A correction that saved but could not free its beds is NOT a failed
         // save, and saying so is the difference between the officer re-typing
         // it and the officer releasing the hold.
-        props.onError(refusals.correction(response, data));
         if (data?.corrected) {
           setOpen(false);
           props.onCorrected("Correction saved; check this request's held beds");
         }
+        // After `onCorrected`: the reload it starts clears the panel's error.
+        props.onError(refusals.correction(response, data));
         return;
       }
       const parts = [
