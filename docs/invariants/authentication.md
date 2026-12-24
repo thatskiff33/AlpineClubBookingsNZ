@@ -450,9 +450,13 @@ This file holds only the rules.
 - **One press, one request.** Each page drops a second press while the first is
   in flight. The server still claims or deletes the token as before; the button
   is not the single-use guard.
-- **An answer that says nothing about the link keeps the button.** On the three
-  confirmation pages a 405, a rate limit, or a lost connection asks the person
-  to try again and never calls the link invalid.
+- **An answer that says nothing about the link keeps the button.** A 405, a rate
+  limit, a server error or a lost connection asks the person to try again and
+  never calls the link invalid. The account endpoints' 500 names no
+  `redirectTo`; the sign-in page keeps the token in memory.
+- **The token waits in the page's address, so records of it are redacted:**
+  Caddy's log filter, and Sentry's events and spans. Replay does not run there,
+  and each page renders `NoReferrerMeta`.
 - `src/app/__tests__/email-link-click-to-spend.test.tsx` holds the pages and
   `src/lib/__tests__/email-link-token-spend.test.ts` the endpoints. A new
   emailed link that acts belongs in both.

@@ -3,8 +3,8 @@ import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-const { signIn } = vi.hoisted(() => ({ signIn: vi.fn() }));
-vi.mock("next-auth/react", () => ({ signIn }));
+const { signIn, getProviders } = vi.hoisted(() => ({ signIn: vi.fn(), getProviders: vi.fn() }));
+vi.mock("next-auth/react", () => ({ signIn, getProviders }));
 // Follow the live URL, as Next does after replaceState, so the scrubbed token is
 // gone from the search params and only the page's in-memory copy can retry it.
 vi.mock("next/navigation", () => ({
@@ -16,6 +16,7 @@ import { ADDRESS_THROTTLED_CODE, ADDRESS_THROTTLED_MESSAGE } from "@/lib/login-t
 
 beforeEach(() => {
   vi.resetAllMocks();
+  getProviders.mockResolvedValue({ "magic-link": {} });
   window.history.replaceState(null, "", "/login/magic?token=unused-test-token");
 });
 

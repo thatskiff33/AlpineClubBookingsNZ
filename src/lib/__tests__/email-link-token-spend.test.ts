@@ -13,9 +13,15 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => {
   const prismaCalls: string[] = [];
   // One live token row. Deleting it is what "spent" means for both links.
-  const state = { row: null as Record<string, unknown> | null };
+  const state = { row: null as Record<string, unknown> | null, failNextRead: false };
   const answers: Record<string, () => unknown> = {
-    findUnique: () => state.row,
+    findUnique: () => {
+      if (state.failNextRead) {
+        state.failNextRead = false;
+        throw new Error("connection lost");
+      }
+      return state.row;
+    },
     delete: () => {
       state.row = null;
       return {};
@@ -174,6 +180,16 @@ describe.each(ACCOUNT_LINKS)("$page", ({ page, route, row, done, refused }) => {
     const response = await press({ token: TOKEN });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ redirectTo: refused("expired") });
+  });
+
+  // `INV-AUTH-017`: the page keeps its button when an answer names no page.
+  it("a server fault names no outcome page, and the link still works", async () => {
+    mocks.state.failNextRead = true;
+    const failed = await press({ token: TOKEN });
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: "Internal server error" });
+    expect(mocks.state.row).not.toBeNull();
+    expect((await press({ token: TOKEN })).status).toBe(200);
   });
 
   it("a press over the rate limit spends nothing", async () => {

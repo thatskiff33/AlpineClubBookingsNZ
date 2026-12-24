@@ -14,6 +14,7 @@ import {
 import logger from "@/lib/logger";
 import { hashActionToken } from "@/lib/action-tokens";
 import {
+  emailLinkFault,
   readPressedEmailLinkToken,
   redirectToEmailLinkPage,
   refuseEmailLink,
@@ -161,7 +162,7 @@ export async function POST(request: NextRequest) {
       // names as some OTHER constraint is a genuine failure, and telling the
       // member their new address is taken would send them off to change an
       // address that is perfectly fine. It falls through to the outer handler
-      // and the honest `emailChangeError=error`.
+      // and its honest 500.
       //
       // A P2002 that names NOTHING is still read as the address clash, because
       // the email writes are the only unique-bearing statements this transaction
@@ -234,6 +235,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ redirectTo: "/profile?emailChanged=true" });
   } catch (err) {
     logger.error({ err }, "Error confirming email change");
-    return refuseEmailLink("confirm-email-change", "error");
+    return emailLinkFault();
   }
 }

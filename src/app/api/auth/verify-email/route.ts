@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
 import { hashActionToken } from "@/lib/action-tokens";
 import {
+  emailLinkFault,
   readPressedEmailLinkToken,
   redirectToEmailLinkPage,
   refuseEmailLink,
@@ -61,6 +62,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ redirectTo: "/login?verified=true" });
   } catch (err) {
     logger.error({ err }, "Error verifying email");
-    return refuseEmailLink("verify-email", "error");
+    return emailLinkFault();
   }
 }

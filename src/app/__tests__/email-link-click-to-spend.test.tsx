@@ -22,10 +22,14 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
   assign: vi.fn(),
   signIn: vi.fn(),
+  getProviders: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => mocks.searchParams }));
-vi.mock("next-auth/react", () => ({ signIn: mocks.signIn }));
+vi.mock("next-auth/react", () => ({
+  signIn: mocks.signIn,
+  getProviders: mocks.getProviders,
+}));
 
 import ConfirmEmailChangePage from "../(public)/confirm-email-change/page";
 import MagicLinkPage from "../(public)/login/magic/page";
@@ -67,6 +71,9 @@ async function openLink(page: ReactElement) {
   });
 }
 
+const referrerPolicy = () =>
+  document.head.querySelector('meta[name="referrer"]')?.getAttribute("content");
+
 const button = (name: string) => screen.getByRole("button", { name });
 
 const answer = (status: number, body: unknown) =>
@@ -94,6 +101,11 @@ describe.each([
     expect(window.location.href).toBe("http://localhost/");
   });
 
+  it("keeps the token out of the Referer header", async () => {
+    await openLink(page);
+    expect(referrerPolicy()).toBe("no-referrer");
+  });
+
   it("a double press sends the token once and follows the answer", async () => {
     mocks.fetch.mockResolvedValue(answer(200, { redirectTo: done }));
     await openLink(page);
@@ -113,7 +125,7 @@ describe.each([
   });
 
   it("is usable again when Back restores the page as it was left", async () => {
-    mocks.fetch.mockImplementation(async () => answer(500, { redirectTo: done }));
+    mocks.fetch.mockImplementation(async () => answer(200, { redirectTo: done }));
     await openLink(page);
     const press = button(label);
     fireEvent.click(press);
@@ -137,6 +149,7 @@ describe.each([
   it.each([
     ["405 from an older server", () => Promise.resolve(new Response("", { status: 405 }))],
     ["429", () => Promise.resolve(answer(429, { error: "Too many requests" }))],
+    ["500", () => Promise.resolve(answer(500, { error: "Internal server error" }))],
     ["network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["address on another site", () => Promise.resolve(answer(200, { redirectTo: "//evil.test" }))],
   ])("%s keeps the button and says to try again", async (_case, outcome) => {
@@ -163,6 +176,11 @@ describe("/booking-requests/verify/[token]", () => {
     await openLink(page);
     expect(button(label)).toBeEnabled();
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the token out of the Referer header", async () => {
+    await openLink(page);
+    expect(referrerPolicy()).toBe("no-referrer");
   });
 
   it("a double press confirms once and announces the outcome", async () => {
@@ -221,6 +239,7 @@ describe("/login/magic", () => {
 
   beforeEach(() => {
     replaceState = vi.spyOn(window.history, "replaceState");
+    mocks.getProviders.mockResolvedValue({ "magic-link": {} });
   });
 
   /** Answers the two reads the page makes once `signIn` has succeeded. */
@@ -234,10 +253,16 @@ describe("/login/magic", () => {
   it("does nothing on load", async () => {
     await openLink(<MagicLinkPage />);
     expect(button(label)).toBeEnabled();
+    expect(mocks.getProviders).not.toHaveBeenCalled();
     expect(mocks.signIn).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.assign).not.toHaveBeenCalled();
     expect(replaceState).not.toHaveBeenCalled();
+  });
+
+  it("keeps the token out of the Referer header", async () => {
+    await openLink(<MagicLinkPage />);
+    expect(referrerPolicy()).toBe("no-referrer");
   });
 
   it("a double press scrubs the address, signs in once and goes to the landing page", async () => {
@@ -263,6 +288,56 @@ describe("/login/magic", () => {
     fireEvent.click(button(label));
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/login/verify"));
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the request fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["there is no result", () => Promise.resolve(undefined)],
+    ["the server fails", () => Promise.resolve({ error: "Configuration" })],
+  ])("when %s, it keeps the link and offers another press", async (_case, outcome) => {
+    mocks.signIn.mockImplementationOnce(outcome);
+    await openLink(<MagicLinkPage />);
+    fireEvent.click(button(label));
+    expect(await screen.findByText(EMAIL_LINK_RETRY_MESSAGE)).toBeVisible();
+    expect(screen.queryByText(/didn't work|already been used/)).toBeNull();
+
+    signedInWith({ required: false });
+    fireEvent.click(button("Try again"));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
+    expect(mocks.signIn).toHaveBeenLastCalledWith("magic-link", { token: TOKEN, redirect: false });
+  });
+
+  // `signIn` itself leaves for the Auth.js error page when the site is not
+  // answering, which would take the token in memory with it.
+  it("does not start signing in while the site is not answering", async () => {
+    mocks.getProviders.mockResolvedValueOnce(null);
+    await openLink(<MagicLinkPage />);
+    fireEvent.click(button(label));
+    expect(await screen.findByText(EMAIL_LINK_RETRY_MESSAGE)).toBeVisible();
+    expect(mocks.signIn).not.toHaveBeenCalled();
+    // The link still works after a reload.
+    expect(replaceState).not.toHaveBeenCalled();
+
+    signedInWith({ required: false });
+    fireEvent.click(button("Try again"));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
+  });
+
+  it.each(["CredentialsSignin", "AccessDenied"])("%s is final", async (error) => {
+    mocks.signIn.mockResolvedValue({ error });
+    await openLink(<MagicLinkPage />);
+    fireEvent.click(button(label));
+    expect(await screen.findByText("This sign-in link didn't work")).toBeVisible();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("never offers the spent link again once signed in", async () => {
+    signedInWith({});
+    mocks.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await openLink(<MagicLinkPage />);
+    fireEvent.click(button(label));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("announces what replaces the button", async () => {

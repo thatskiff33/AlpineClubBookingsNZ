@@ -16,16 +16,21 @@ const REFUSED_AT = {
 
 type AccountEmailLink = keyof typeof REFUSED_AT;
 
-type Refusal = "missing" | "invalid" | "expired" | "taken" | "error";
+type Refusal = "missing" | "invalid" | "expired" | "taken";
 
 const refusedAt = (link: AccountEmailLink, reason: Refusal) => `${REFUSED_AT[link]}${reason}`;
 
 /** The POST answer when the token was not accepted: where the reason is shown. */
 export function refuseEmailLink(link: AccountEmailLink, reason: Refusal) {
-  return NextResponse.json(
-    { redirectTo: refusedAt(link, reason) },
-    { status: reason === "error" ? 500 : 400 },
-  );
+  return NextResponse.json({ redirectTo: refusedAt(link, reason) }, { status: 400 });
+}
+
+/**
+ * The POST answer when the site failed. It names no page, because it says
+ * nothing about the link: the button stays (`INV-AUTH-017`).
+ */
+export function emailLinkFault() {
+  return NextResponse.json({ error: "Internal server error" }, { status: 500 });
 }
 
 function readToken(value: unknown): { token: string } | { refused: "missing" | "invalid" } {

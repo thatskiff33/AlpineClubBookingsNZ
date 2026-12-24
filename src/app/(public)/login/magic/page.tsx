@@ -2,8 +2,10 @@
 
 import { Suspense, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { signIn } from "next-auth/react";
+import { getProviders, signIn } from "next-auth/react";
 import Link from "next/link";
+import { EMAIL_LINK_RETRY_MESSAGE } from "@/components/email-link-action-card";
+import { NoReferrerMeta } from "@/components/no-referrer-meta";
 import { ADDRESS_THROTTLED_CODE, ADDRESS_THROTTLED_MESSAGE } from "@/lib/login-throttle-policy";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,11 +56,13 @@ async function resolvePostAuthLanding(): Promise<string> {
 // deep link, so the detour carries NO callbackUrl — the default landing is
 // re-resolved server-side at /login/enroll and /login/verify from the
 // fully-authed session, never a raced post-signIn resolver fetch.
+// No answer also means null: the link is spent by now, so there is nothing to
+// retry, and the server sends an open challenge to its page either way.
 async function resolveTwoFactorPath(): Promise<string | null> {
   const response = await fetch("/api/auth/2fa/status", {
     credentials: "same-origin",
-  });
-  if (!response.ok) return null;
+  }).catch(() => null);
+  if (!response?.ok) return null;
   const twoFactorStatus = (await response.json()) as {
     required?: boolean;
     verified?: boolean;
@@ -77,7 +81,28 @@ async function resolveTwoFactorPath(): Promise<string | null> {
   return twoFactorStatus.enrolled ? "/login/verify" : "/login/enroll";
 }
 
-type Status = "ready" | "verifying" | "error" | "password-change" | "throttled";
+type Status = "ready" | "verifying" | "error" | "password-change" | "throttled" | "retry";
+
+// The Auth.js errors that answer for the link or its account. Any other error
+// is the site failing, which says nothing about the link.
+const LINK_REFUSED = new Set(["CredentialsSignin", "AccessDenied"]);
+
+/**
+ * `signIn`, or null when no usable answer came back. `signIn` leaves this page
+ * for the Auth.js error page when the site does not answer its first request,
+ * which would lose the token held in memory, so that request is tried first.
+ */
+async function trySignIn(token: string) {
+  try {
+    if (!(await getProviders())) return null;
+    // Remove the token from the visible URL / history so the single-use secret
+    // does not linger in the address bar or the back/forward stack.
+    window.history.replaceState(null, "", "/login/magic");
+    return (await signIn("magic-link", { token, redirect: false })) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function MagicSignIn() {
   const searchParams = useSearchParams();
@@ -95,48 +120,44 @@ function MagicSignIn() {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
 
-    // Remove the token from the visible URL / history so the single-use secret
-    // does not linger in the address bar or the back/forward stack.
-    window.history.replaceState(null, "", "/login/magic");
     setStatus("verifying");
 
-    try {
-      const result = await signIn("magic-link", {
-        token,
-        redirect: false,
-      });
+    const result = await trySignIn(token);
 
-      if (!result || result.error) {
-        if (result?.code === ADDRESS_THROTTLED_CODE) {
-          // The one refusal that leaves the token unspent, so it can be retried.
-          inFlightRef.current = false;
-          setStatus("throttled");
-        } else if (
-          result?.code === "PASSWORD_CHANGE_REQUIRED" ||
-          result?.error === "PASSWORD_CHANGE_REQUIRED"
-        ) {
-          setStatus("password-change");
-        } else {
-          // Invalid / expired / already-used / unverified all collapse to the
-          // same generic message — nothing about which case applies leaks.
-          setStatus("error");
-        }
-        return;
+    if (!result || result.error) {
+      if (result?.code === ADDRESS_THROTTLED_CODE) {
+        // Refused before the link was looked at, so it can be retried.
+        inFlightRef.current = false;
+        setStatus("throttled");
+      } else if (
+        result?.code === "PASSWORD_CHANGE_REQUIRED" ||
+        result?.error === "PASSWORD_CHANGE_REQUIRED"
+      ) {
+        setStatus("password-change");
+      } else if (result?.error && LINK_REFUSED.has(result.error)) {
+        // Invalid / expired / already-used / unverified / sign-in links turned
+        // off all collapse to the same generic message — nothing about which
+        // case applies leaks.
+        setStatus("error");
+      } else {
+        // The link is probably unspent, but an answer can also be lost after it
+        // was spent. Pressing again finds out.
+        inFlightRef.current = false;
+        setStatus("retry");
       }
-
-      // Signed in. Check the 2FA gate FIRST (#2090): when a challenge is open
-      // the detour (/login/enroll or /login/verify) re-resolves the default
-      // landing server-side, so we skip the client landing resolver on that
-      // path. Only a directly-authenticated member (no challenge) resolves the
-      // landing here. Full document navigation (never router.push) sends the
-      // fresh session cookie and avoids the logged-out RSC cache bounce (#1669).
-      const twoFactorPath = await resolveTwoFactorPath();
-      window.location.assign(
-        twoFactorPath ?? (await resolvePostAuthLanding()),
-      );
-    } catch {
-      setStatus("error");
+      return;
     }
+
+    // Signed in. Check the 2FA gate FIRST (#2090): when a challenge is open
+    // the detour (/login/enroll or /login/verify) re-resolves the default
+    // landing server-side, so we skip the client landing resolver on that
+    // path. Only a directly-authenticated member (no challenge) resolves the
+    // landing here. Full document navigation (never router.push) sends the
+    // fresh session cookie and avoids the logged-out RSC cache bounce (#1669).
+    const twoFactorPath = await resolveTwoFactorPath();
+    window.location.assign(
+      twoFactorPath ?? (await resolvePostAuthLanding()),
+    );
   }
 
   // Pressing the button replaces the card it sits in, so the wrapper stays
@@ -209,6 +230,26 @@ function SignInCard({ status, onPress }: { status: Status; onPress: () => void }
     );
   }
 
+  if (status === "retry") {
+    return (
+      <Card>
+        <CardHeader className="space-y-1">
+          <CardTitle headingLevel={1} className="text-center text-2xl font-bold">
+            You&apos;re not signed in yet
+          </CardTitle>
+          <CardDescription className="text-center">
+            {EMAIL_LINK_RETRY_MESSAGE}
+          </CardDescription>
+        </CardHeader>
+        <CardFooter>
+          <Button className="w-full" onClick={onPress}>
+            Try again
+          </Button>
+        </CardFooter>
+      </Card>
+    );
+  }
+
   if (status === "password-change") {
     return (
       <Card>
@@ -253,9 +294,7 @@ function SignInCard({ status, onPress }: { status: Status; onPress: () => void }
 export default function MagicLinkPage() {
   return (
     <>
-      {/* Keep the single-use token out of the Referer header on any outbound
-          navigation or subresource load from this page. */}
-      <meta name="referrer" content="no-referrer" />
+      <NoReferrerMeta />
       <Suspense
         fallback={
           <Card className="w-full max-w-md">
