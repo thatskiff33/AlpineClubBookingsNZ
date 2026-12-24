@@ -28,8 +28,6 @@ import {
   BookingStatus,
   ManualRefundTaskKind,
   type Payment,
-  PaymentSource,
-  PaymentStatus,
   type Prisma,
 } from "@prisma/client";
 import {
@@ -126,7 +124,7 @@ import { loadBookingClearingCoverage, unpaidInvoiceClearingAmountCents, type Inv
 import { cancelRefundDisposition, type CancelRefundMethod } from "@/lib/cancel-refund-method";
 import { disputedRefundSentence, ownCardRefundWithShortfallSentence } from "@/lib/booking-modified-email-copy";
 import { alertCancelCardShortfall, cancelRaisesCardShortfall, raiseCancelCardShortfallHandBack, type CancelCardShortfall } from "@/lib/cancel-card-refund-shortfall";
-import { writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
+import { foldRefundedTransferCorrection, readRefundedTransferHeldBack, writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
 import {
   alertManualPartPaymentCancel,
   kickClearingNoteForUnpaidRest,
@@ -1240,15 +1238,8 @@ async function cancelUncapturedPaidBooking(
       ? await queryPaymentCaptureEvidence({ ...fresh, payment: lockedPayment }, tx)
       : false;
 
-    // ALP-1068 (`INV-PAY-126`): a paid bank transfer already refunded in full
-    // can hold an invoice correction no row carries, and the paid claim, which
-    // folds one onto the rows, refuses it. Folded here for the same reason: once
-    // the booking is CANCELLED a recount reads the correction off the rows. Live
-    // superseded captures are read before the flip, as the paid claim reads them.
-    const refundedTransferHeldBack =
-      lockedPayment?.source === PaymentSource.INTERNET_BANKING && lockedPayment.status === PaymentStatus.REFUNDED && !fresh.organiserSettled
-        ? await readSupersededCaptureHeldBack(tx, lockedPayment.id)
-        : null;
+    // ALP-1068 (`INV-PAY-126`): read before the flip, as the paid claim reads it.
+    const refundedTransferHeldBack = lockedPayment && !fresh.organiserSettled ? await readRefundedTransferHeldBack(tx, lockedPayment) : null;
 
     // Status-guarded release (#1881): claim only while still in the
     // never-captured cancellable set. The loser gate above plus lock(1)
@@ -1278,9 +1269,7 @@ async function cancelUncapturedPaidBooking(
     // Between the claim and the ask below, and nowhere else: a lost claim
     // returns without rolling back, so an earlier fold would commit on a live
     // booking and be counted twice, and retiring the ask recounts the rows.
-    if (lockedPayment && refundedTransferHeldBack) {
-      await writeMirrorRefundIntoLedger(tx, lockedPayment, refundedTransferHeldBack.byTransaction, { acceptFullyRefunded: true });
-    }
+    if (lockedPayment && refundedTransferHeldBack) await foldRefundedTransferCorrection(tx, lockedPayment, refundedTransferHeldBack);
     // #4316: only a won claim moves money (review round 3, C2). The ask is
     // retired by the paid claim's own routine (mirror and row FAILED, a
     // durable CANCEL_PAYMENT_INTENT), read under the row lock this claim
