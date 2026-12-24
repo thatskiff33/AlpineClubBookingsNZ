@@ -1420,7 +1420,9 @@ describe("the list on the stuck-states page", () => {
     const listedWith = async (lastError: string | null) => {
       const own = deadOperation({ lastError });
       mocks.listOperations.mockResolvedValue([{ ...own, payment: payment(own) }]);
-      return (await listDeadCardRefunds())[0]!.refundsToCheck;
+      const [listed] = await listDeadCardRefunds();
+      expect(listed!.stripeMayHaveRefunded).toBe(lastError === "socket hang up");
+      return listed!.refundsToCheck;
     };
     expect(await listedWith(new AppRefundBeforeResendError(["re_own"]).message)).toEqual(["re_own"]);
     expect(await listedWith(new UnattributedCardRefundBeforeResendError(["re_a", "re_b"]).message)).toEqual(["re_a", "re_b"]);

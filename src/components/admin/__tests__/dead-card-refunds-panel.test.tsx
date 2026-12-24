@@ -284,9 +284,10 @@ describe("the Paid another way dialog", () => {
     expect(within(screen.getByRole("dialog")).getByText(/re_own, re_other/)).toBe(named[1]);
   });
 
-  it("names no Stripe refund on a row nothing held", () => {
+  it("warns of nothing on a row nothing held and no timeout stopped", () => {
     openDialog(row({ refundsToCheck: [] }));
     expect(screen.queryByText(/The app sent nothing/)).toBeNull();
+    expect(screen.queryByText(STRIPE_MAY_HAVE_REFUNDED_WARNING)).toBeNull();
   });
 
   it("MUTATION: sends 'full' with the whole amount, then thanks with the Xero outcome and refreshes", async () => {
