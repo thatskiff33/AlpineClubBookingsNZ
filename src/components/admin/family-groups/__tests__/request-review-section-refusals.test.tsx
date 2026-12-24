@@ -11,9 +11,11 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
-import { afterEach, describe, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  htmlErrorPage,
   itShowsEveryAnsweredRefusal,
+  itWordsARefusedMemberSearch,
   itKeepsAWordedForbiddenLoad,
   itWordsABareForbiddenLoad,
   itWordsA403Save,
@@ -38,10 +40,10 @@ vi.mock("@/components/admin/family-groups/request-review-card", () => ({
   ),
 }));
 
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal";
 import { FamilyGroupRequestReviewSection } from "@/components/admin/family-groups/request-review-section";
 
-const SEARCH_FORBIDDEN =
-  "Your admin role cannot search members. Membership view access is required. Refresh the page to see the latest permissions.";
+const SEARCH_FALLBACK = "Failed to search member records.";
 
 const REQUEST: FamilyGroupRequest = {
   id: "req-child",
@@ -81,9 +83,22 @@ afterEach(() => {
 });
 
 describe("Request review: a refused member search", () => {
-  itWordsABareForbiddenLoad({ submit: search, viewForbidden: SEARCH_FORBIDDEN });
+  itWordsABareForbiddenLoad({ submit: search, viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON });
   itKeepsAWordedForbiddenLoad({ submit: search });
-  itShowsEveryAnsweredRefusal({ fallback: "Failed to search member records.", submit: search });
+  itShowsEveryAnsweredRefusal({ fallback: SEARCH_FALLBACK, submit: search });
+  itWordsARefusedMemberSearch({ submit: search });
+
+  // Neither is an answer, so neither may read as "no member records found",
+  // which invites the officer to create a second record for the same person.
+  it.each([
+    ["a 200 that is not JSON", () => htmlErrorPage(200)],
+    ["a request that never gets an answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("shows its own message for %s, never no matches", async (_name, answer) => {
+    await search(answer);
+
+    expect(await screen.findByText(SEARCH_FALLBACK)).toBeInTheDocument();
+    expect(screen.queryByText(/No eligible member records|Failed to fetch/)).not.toBeInTheDocument();
+  });
 });
 
 describe("Request review: a refused review", () => {

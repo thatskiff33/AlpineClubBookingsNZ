@@ -14,18 +14,9 @@ import { MemberPicker, type PickedMember } from "@/components/admin/member-picke
 import { useClubTime } from "@/components/club-time-provider";
 import { formatMergeFieldValue } from "@/lib/member-merge-field-kinds";
 import { rowValueKind, type MergePreview } from "./merge-preview";
+import { useDuplicateSuggestions, type MemberBasic } from "./use-duplicate-suggestions";
 
 import { adminHref, adminLink } from "@/lib/admin-hubs";
-type MemberBasic = {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  ageTier?: string;
-  active?: boolean;
-  archivedAt?: string | null;
-};
-
 export default function MemberMergePage({
   params,
 }: {
@@ -47,7 +38,7 @@ export default function MemberMergePage({
 
   const [master, setMaster] = useState<MemberBasic | null>(null);
   const [loser, setLoser] = useState<PickedMember | null>(null);
-  const [suggestions, setSuggestions] = useState<MemberBasic[]>([]);
+  const { suggestions, suggestionsError } = useDuplicateSuggestions(masterId, master?.lastName);
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [confirmationText, setConfirmationText] = useState("");
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -77,28 +68,6 @@ export default function MemberMergePage({
       cancelled = true;
     };
   }, [masterId]);
-
-  // Load duplicate-candidate suggestions (same last name).
-  useEffect(() => {
-    if (!master?.lastName) return;
-    let cancelled = false;
-    (async () => {
-      const qs = new URLSearchParams({
-        q: master.lastName,
-        pageSize: "8",
-        active: "true",
-      });
-      const res = await fetch(`/api/admin/members?${qs.toString()}`);
-      const data = await res.json().catch(() => ({}));
-      if (!cancelled && res.ok) {
-        const members = (data.members ?? []) as MemberBasic[];
-        setSuggestions(members.filter((m) => m.id !== masterId));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [master?.lastName, masterId]);
 
   // Honour a preselected loser (from a swap).
   useEffect(() => {
@@ -288,6 +257,11 @@ export default function MemberMergePage({
               resetPreview();
             }}
           />
+          {suggestionsError && (
+            <p role="alert" className="text-sm text-destructive">
+              Possible duplicates could not be listed. {suggestionsError}
+            </p>
+          )}
           {suggestions.length > 0 && (
             <div>
               <p className="text-xs font-medium text-muted-foreground">

@@ -1,4 +1,5 @@
 import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
+import { memberSearchRefusal } from "@/hooks/member-search-refusal";
 import { contendedWriteRefusalSentence, keptWordedSentence, writeOutcomeSentence } from "@/hooks/refused-write";
 import {
   loadRefusalFromBody,
@@ -20,13 +21,12 @@ const PERMISSIONS = "Refresh the page to see the latest permissions.";
 
 // A bare 403 on a read or preview writes nothing, so the sentence is about
 // viewing and names what the route guards on: Bookings view for the four queues,
-// Bookings edit for the figures preview, Membership view for the member search.
+// Bookings edit for the figures preview.
 export const APPROVALS_VIEW_FORBIDDEN = `Your admin role cannot view booking approvals. Bookings view access is required. ${PERMISSIONS}`;
 export const CHANGE_REQUESTS_VIEW_FORBIDDEN = `Your admin role cannot view booking change requests. Bookings view access is required. ${PERMISSIONS}`;
 export const EXCEPTIONS_VIEW_FORBIDDEN = `Your admin role cannot view exception requests. Bookings view access is required. ${PERMISSIONS}`;
 export const REQUESTS_VIEW_FORBIDDEN = `Your admin role cannot view booking requests. Bookings view access is required. ${PERMISSIONS}`;
 export const FIGURES_PREVIEW_FORBIDDEN = `Your admin role cannot check the figures for this change. Bookings edit access is required. ${PERMISSIONS}`;
-export const MEMBER_SEARCH_FORBIDDEN = `Your admin role cannot search members. Membership view access is required. ${PERMISSIONS}`;
 
 // The screen's own message for a preview or a search that did not answer.
 export const FIGURES_FAILED = "Could not work out the figures for this change";
@@ -83,11 +83,11 @@ export function figuresPreview(status: number, body: unknown): string {
     : loadRefusalFromBody(status, body, FIGURES_FAILED, FIGURES_PREVIEW_FORBIDDEN).message;
 }
 
-/** The member search: a load, guarded by Membership view. */
+/** The member search: worded by the one shared rule for both search routes. */
 export function memberSearch(response: Response, body: unknown): ApiRefusalError {
   return response.ok
     ? new ApiRefusalError(MEMBER_SEARCH_FAILED)
-    : loadRefusalFromBody(response.status, body, MEMBER_SEARCH_FAILED, MEMBER_SEARCH_FORBIDDEN);
+    : memberSearchRefusal(response.status, body, MEMBER_SEARCH_FAILED);
 }
 
 /*

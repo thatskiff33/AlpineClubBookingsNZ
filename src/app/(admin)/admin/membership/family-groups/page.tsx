@@ -28,6 +28,7 @@ import {
   type FamilyGroupSummary,
   type MemberIdentityOption,
 } from "@/lib/admin-family-group-ui-helpers";
+import { useFamilyGroupMemberSearch } from "@/components/admin/family-groups/use-family-group-member-search";
 import { useClubTime } from "@/components/club-time-provider";
 import { formatPayloadInstantDate } from "../../_lib/payload-instant";
 import { useRevealAttention } from "@/hooks/use-scroll-to-feedback";
@@ -88,9 +89,8 @@ function FamilyGroupsTab() {
   const [memberSearch, setMemberSearch] = useState("");
   // #2568: candidates and the pending set both carry the calculated age — the
   // new-group form is where members are LINKED, an identity-sensitive action.
-  const [searchResults, setSearchResults] = useState<MemberIdentityOption[]>([]);
   const [selectedMembers, setSelectedMembers] = useState<MemberIdentityOption[]>([]);
-  const [searching, setSearching] = useState(false);
+  const { searchResults, searching, searchError } = useFamilyGroupMemberSearch(memberSearch, selectedMembers);
   const [submitting, setSubmitting] = useState(false);
   // A refused create or edit is an action, so it is focused and re-announced (#4975).
   const saveFailure = useActionFailure();
@@ -152,51 +152,6 @@ function FamilyGroupsTab() {
     return [] as FamilyGroupSummary[];
   }, []);
 
-  // Debounced member search
-  useEffect(() => {
-    if (memberSearch.length < 2) {
-      setSearchResults([]);
-      return;
-    }
-
-    let cancelled = false;
-    setSearching(true);
-
-    const timer = setTimeout(async () => {
-      try {
-        // #2568: the family-group lookup, which answers with each candidate's
-        // calculated age and no date of birth, and applies the active /
-        // non-archived / ten-row limits itself.
-        const res = await fetch(
-          `/api/admin/family-groups/member-search?q=${encodeURIComponent(memberSearch)}`
-        );
-        if (res.ok && !cancelled) {
-          const data = await res.json();
-          // Filter out already selected members
-          const selectedIds = new Set(selectedMembers.map((m) => m.id));
-          setSearchResults(
-            data.members
-              .filter((m: MemberIdentityOption) => !selectedIds.has(m.id))
-              .map((m: MemberIdentityOption) => ({
-                id: m.id,
-                firstName: m.firstName,
-                lastName: m.lastName,
-                email: m.email,
-                ageLabel: m.ageLabel,
-              }))
-          );
-        }
-      } finally {
-        if (!cancelled) setSearching(false);
-      }
-    }, 300);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [memberSearch, selectedMembers]);
-
   // P3.1: Client-side filtering
   const filteredGroups = useMemo(() => {
     let result = groups;
@@ -253,7 +208,6 @@ function FamilyGroupsTab() {
     setFormName("");
     setSelectedMembers([]);
     setMemberSearch("");
-    setSearchResults([]);
     clearSaveFailure();
     clearDeleteFailure();
     setShowForm(true);
@@ -268,7 +222,6 @@ function FamilyGroupsTab() {
         .map((m) => ({ id: m.id, firstName: m.firstName, lastName: m.lastName, email: m.email }))
     );
     setMemberSearch("");
-    setSearchResults([]);
     clearSaveFailure();
     clearDeleteFailure();
     setShowForm(true);
@@ -309,7 +262,6 @@ function FamilyGroupsTab() {
     if (!canEditMembership) return;
     setSelectedMembers((prev) => [...prev, member]);
     setMemberSearch("");
-    setSearchResults([]);
   }
 
   function removeMember(id: string) {
@@ -719,6 +671,9 @@ function FamilyGroupsTab() {
                       <div className="absolute right-3 top-2.5 text-xs text-muted-foreground">
                         Searching...
                       </div>
+                    )}
+                    {searchError && (
+                      <p role="alert" className="mt-1 text-sm text-destructive">{searchError}</p>
                     )}
                     {searchResults.length > 0 && (
                       <div className="absolute z-10 mt-1 w-full bg-card border rounded-md shadow-lg max-h-48 overflow-y-auto">

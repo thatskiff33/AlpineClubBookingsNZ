@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { xeroWriteSentence } from "../../_lib/xero-refusals"
-import { fetchJson, postJson, XERO_ACTION_NETWORK_ERROR, type ActionResponse } from "./api"
+import { fetchJson, postJson, XERO_ACTION_NETWORK_ERROR, XeroRequestError, type ActionResponse } from "./api"
+import { memberSearchRefusal } from "@/hooks/member-search-refusal"
 import { SectionCard, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
 import type { ForceSyncBookingOption, ForceSyncMemberOption, ForceSyncXeroContactOption, SyncResult } from "./types"
@@ -24,6 +25,12 @@ import { adminHref } from "@/lib/admin-hubs";
 type ForceSyncType = "CONTACT" | "INVOICE" | "MEMBERSHIP"
 
 const IMPORT_FALLBACK = "Failed to import Xero contact"
+const MEMBER_SEARCH_FALLBACK = "Failed to search members"
+
+/** A refused member search is worded by its own rule, not as a read of Xero; anything else is the fallback (#5347). */
+function memberSearchMessage(err: unknown): string {
+  return err instanceof XeroRequestError ? memberSearchRefusal(err.status, err.body, MEMBER_SEARCH_FALLBACK).message : MEMBER_SEARCH_FALLBACK
+}
 
 export function ContactSyncPanel({
   connected,
@@ -115,7 +122,7 @@ export function ContactSyncPanel({
     setMemberSearching(true)
     const timer = window.setTimeout(async () => {
       try {
-        const data = await fetchJson<{ members?: ForceSyncMemberOption[] }>(`/api/admin/members?q=${encodeURIComponent(query)}&pageSize=8`, undefined, "Failed to search members")
+        const data = await fetchJson<{ members?: ForceSyncMemberOption[] }>(`/api/admin/members?q=${encodeURIComponent(query)}&pageSize=8`, undefined, MEMBER_SEARCH_FALLBACK)
         if (!cancelled) {
           setMemberResults(
             (data.members ?? []).map((member) => ({
@@ -131,7 +138,7 @@ export function ContactSyncPanel({
       } catch (err) {
         if (!cancelled) {
           setMemberResults([])
-          showActionError(err instanceof Error ? err.message : "Failed to search members")
+          showActionError(memberSearchMessage(err))
         }
       } finally {
         if (!cancelled) setMemberSearching(false)
@@ -440,7 +447,7 @@ export function ContactSyncPanel({
               setSelectedBooking={setSelectedBooking}
               bookingResults={bookingResults}
               setBookingResults={setBookingResults}
-              clearError={clearActionError}
+              clearError={clearActionError} searchFailed={error !== ""}
               disabled={recoveryActive}
             />
             <Button
@@ -490,6 +497,8 @@ function ForceSyncPicker(props: {
   bookingResults: ForceSyncBookingOption[]
   setBookingResults: (bookings: ForceSyncBookingOption[]) => void
   clearError: () => void
+  /** An error is showing, so an empty list is not an answer: never "no matches" beside it (#5347). */
+  searchFailed: boolean
   disabled: boolean
 }) {
   if (props.type === "INVOICE") return <BookingPicker {...props} />
@@ -505,6 +514,7 @@ function BookingPicker({
   bookingResults,
   setBookingResults,
   clearError,
+  searchFailed,
   disabled,
 }: Parameters<typeof ForceSyncPicker>[0]) {
   return (
@@ -539,7 +549,7 @@ function BookingPicker({
               ))}
             </div>
           ) : null}
-          {bookingSearch.trim().length >= 2 && !bookingSearching && bookingResults.length === 0 ? <p className="mt-1 text-xs text-muted-foreground">No matching bookings found yet.</p> : null}
+          {bookingSearch.trim().length >= 2 && !bookingSearching && !searchFailed && bookingResults.length === 0 ? <p className="mt-1 text-xs text-muted-foreground">No matching bookings found yet.</p> : null}
         </div>
       )}
     </div>
@@ -551,6 +561,7 @@ function MemberPicker(props: Parameters<typeof ForceSyncPicker>[0]) {
   const noResults =
     props.memberSearch.trim().length >= 2 &&
     !searching &&
+    !props.searchFailed &&
     props.memberResults.length === 0 &&
     props.xeroContactResults.length === 0
 

@@ -289,7 +289,7 @@ export function MemberParentLinkDialog({
               )}
             </div>
           ) : search.trim().length >= 2 && !searching ? (
-            <p className="text-sm text-muted-foreground">No eligible active members found.</p>
+            error ? null : <p className="text-sm text-muted-foreground">No eligible active members found.</p>
           ) : (
             <p className="text-sm text-muted-foreground">Start typing at least 2 characters to search.</p>
           )}

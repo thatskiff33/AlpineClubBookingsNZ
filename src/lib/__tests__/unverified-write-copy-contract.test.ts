@@ -494,7 +494,8 @@ describe("unverified-write copy contract (#2668)", () => {
       mustContain?: string;
     }> = [
       {
-        file: "src/components/requested-room-editor.tsx",
+        // The editor's wording is a `WriteWording`; `sendWrite` builds the sentence.
+        file: "src/components/requested-room-refusals.ts",
         outcome: "your room request was saved",
         bannedPhrase: "Your room request was not saved",
       },
@@ -571,7 +572,7 @@ describe("unverified-write copy contract (#2668)", () => {
         ).toBe(true);
       }
       expect(
-        source.includes("unverifiedWriteMessage"),
+        /unverifiedWriteMessage|: WriteWording = /.test(source),
         `${fixed.file} no longer builds its unverified message from the shared ` +
           "helper, so its wording can now drift from every other surface's",
       ).toBe(true);

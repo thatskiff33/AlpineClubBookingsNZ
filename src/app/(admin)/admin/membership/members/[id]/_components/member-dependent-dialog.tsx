@@ -529,7 +529,7 @@ export function MemberDependentDialog({
                     </button>
                   ))}
                 </div>
-              ) : linkSearch.trim().length >= 2 && !linkSearching ? (
+              ) : linkSearch.trim().length >= 2 && error ? null : linkSearch.trim().length >= 2 && !linkSearching ? (
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">
                     {linkIneligibleMatches.length > 0
