@@ -114,7 +114,9 @@ run = "pnpm install --frozen-lockfile --prefer-offline && pnpm run docs:linkchec
 
 # The unit tests that import a file this change touches against origin/main
 # (ALP-1029). Prints SKIPPED below 7 GiB, with no non-deleted changes or
-# when Vitest finds no related tests. PR CI runs the full suite either way. Last,
-# because on a large change it can take over ten minutes.
+# when Vitest finds no related tests. Over 2,000 related test files it prints
+# NARROWED and runs only those that changed or import a changed file directly
+# (ALP-1073). PR CI runs the full suite either way. Last, because on a large
+# change it can take about 17 minutes.
 [jobs.related-tests]
 run = "pnpm install --frozen-lockfile --prefer-offline && bash scripts/ci/sekreton-prepare-base.sh && bash scripts/ci/sekreton-related-tests.sh"

@@ -589,7 +589,12 @@ the code.
 - **set React Testing Library's async window to 4,000ms** under jsdom — the
   section below.
 
-It also names one **global** setup, `vitest.global-setup.ts`, which runs once
+A setup file imports only what it needs, from the narrowest module that has it.
+Vitest counts every test as related to every file the setup loads, so one broad
+import makes an edit to a common file select the whole suite (ALP-1073).
+`vitest-setup-import-graph.test.ts` holds the list of files the setup may load.
+
+The config also names one **global** setup, `vitest.global-setup.ts`, which runs once
 per run in the main process, not in every worker, so it has no place in that
 order. It clears the scratch folders Vitest leaks into the system temp directory
 (#3671). Vitest never removes its root `os.tmpdir()/<nanoid>` folder, so every
