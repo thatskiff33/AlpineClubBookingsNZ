@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   isEffectiveModuleEnabled: vi.fn(),
   loadMemberGuestSettings: vi.fn(),
   sendNotifications: vi.fn(),
+  senderLoads: vi.fn(),
   logAudit: vi.fn(),
   loggerError: vi.fn(),
   familyGroupMemberFindMany: vi.fn(),
@@ -52,7 +53,10 @@ vi.mock("@/lib/member-guest-settings", () => ({
   loadMemberGuestSettings: h.loadMemberGuestSettings,
 }));
 vi.mock("@/lib/member-guest-consent-notifications", () => ({
-  sendMemberGuestAddNotifications: h.sendNotifications,
+  get sendMemberGuestAddNotifications() {
+    h.senderLoads();
+    return h.sendNotifications;
+  },
 }));
 vi.mock("@/lib/audit", () => ({ logAudit: h.logAudit }));
 vi.mock("@/lib/logger", () => ({
@@ -109,6 +113,8 @@ function sourceBooking() {
 beforeEach(() => {
   vi.clearAllMocks();
   h.order.length = 0;
+  h.senderLoads.mockReset();
+  h.logAudit.mockReset();
   h.isEffectiveModuleEnabled.mockResolvedValue(true);
   h.loadMemberGuestSettings.mockResolvedValue({
     approvalRequired: true,
@@ -219,10 +225,26 @@ describe("admin booking copy — consent is not transitive", () => {
     );
   });
 
-  it("a notification failure neither fails nor rolls back the copy", async () => {
-    // The dispatcher is documented never to reject; this proves the call site does
-    // not depend on that promise being kept.
-    h.sendNotifications.mockRejectedValue(new Error("mailer exploded"));
+  /*
+    ALP-1092: every step of the notice runs after the draft is saved, so none may
+    turn the answer into a failure: the officer pressed Copy again and made a
+    second draft. Mutation: move the match or the import out of the `try` in
+    `noticeMemberGuestsAdded` and its case goes red.
+  */
+  it.each<[string, () => void]>([
+    ["the rows cannot be matched", () => {
+      h.createDraftBooking.mockResolvedValue({ id: "bk-copy", status: "DRAFT", guests: null });
+    }],
+    ["the notifier cannot be loaded", () => {
+      h.senderLoads.mockImplementation(() => {
+        throw new Error("module could not be loaded");
+      });
+    }],
+    ["the notifier throws", () => {
+      h.sendNotifications.mockRejectedValue(new Error("mailer exploded"));
+    }],
+  ])("answers with the saved copy, audited, when %s", async (_name, breakNotice) => {
+    breakNotice();
 
     await expect(
       copyBookingToDraft({
@@ -230,8 +252,32 @@ describe("admin booking copy — consent is not transitive", () => {
         targetCheckIn: "2026-09-10",
         adminMemberId: ADMIN,
       }),
-    ).resolves.toMatchObject({ bookingId: "bk-copy" });
-    expect(h.loggerError).toHaveBeenCalled();
+    ).resolves.toMatchObject({ bookingId: "bk-copy", status: "DRAFT" });
+
+    expect(h.logAudit).toHaveBeenCalledTimes(1);
+    expect(h.logAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking.copy.created", entityId: "bk-copy" }),
+    );
+    // This file's bare prisma mock logs a settings read of its own; one line names the booking.
+    expect(h.loggerError.mock.calls.filter(([context]) => "bookingId" in context)).toEqual([
+      [
+        { err: expect.any(Error), bookingId: "bk-copy" },
+        "Failed to dispatch member-guest add notifications",
+      ],
+    ]);
+  });
+
+  // ALP-1092. Mutation: move `logAudit` back below the notice and this goes red.
+  it("audits the copy before it tells anybody", async () => {
+    h.logAudit.mockImplementation(() => h.order.push("audit"));
+
+    await copyBookingToDraft({
+      sourceBookingId: "bk-source",
+      targetCheckIn: "2026-09-10",
+      adminMemberId: ADMIN,
+    });
+
+    expect(h.order).toEqual(["commit", "audit", "send"]);
   });
 
   it("writes no consent columns and tells nobody when the module is off", async () => {

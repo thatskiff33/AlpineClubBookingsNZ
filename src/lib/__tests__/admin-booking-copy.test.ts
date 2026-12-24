@@ -89,7 +89,17 @@ vi.mock("@/lib/member-guest-consent-notifications", () => ({
 }));
 
 import { copyBookingToDraft } from "@/lib/admin-booking-copy";
+import { ApiError } from "@/lib/api-error";
+import { BookingLodgeError } from "@/lib/booking-create-types";
+import { BookingGuestValidationError } from "@/lib/booking-guests";
+import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conflicts";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
+import {
+  MembershipTypeBookingPolicyError,
+  type MembershipTypeBookingPolicyBlock,
+} from "@/lib/membership-type-policy";
+import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /**
  * `copyBookingToDraft` refuses a target check-in that is already in the past,
@@ -115,12 +125,12 @@ const FIXED_NOW = new Date("2026-07-01T00:00:00.000Z"); // NZ 2026-07-01 12:00
  * The zone the boundary dates below are derived in (#3123).
  *
  * `copyBookingToDraft` compares the target check-in against
- * `clubTodayDateOnlyInstant()` (`admin-booking-copy.ts:58`), the club's PERSISTED
- * zone. This suite mocks no `ClubTimeSettings` row, so that resolver falls back
- * to `APP_TIME_ZONE` — `Pacific/Auckland` under test, and the same day this
- * constant names. Naming it means the fixture no longer moves with the runner's
- * `TZ`; it does mean the suite assumes the environment has not been forced to
- * some other zone, which is `docs/TESTING.md` rule 6 and is assumed tree-wide.
+ * `clubTodayDateOnlyInstant()`, the club's PERSISTED zone. This suite mocks no
+ * `ClubTimeSettings` row, so that resolver falls back to `APP_TIME_ZONE` —
+ * `Pacific/Auckland` under test, and the same day this constant names. Naming
+ * it means the fixture no longer moves with the runner's `TZ`; it does mean the
+ * suite assumes the environment has not been forced to some other zone, which
+ * is `docs/TESTING.md` rule 6 and is assumed tree-wide.
  *
  * `Atlantic/Azores` — where this derivation is NOT the identity — is covered by
  * the sibling `admin-booking-copy-stored-day.test.ts`.
@@ -167,6 +177,21 @@ function makeSourceBooking(overrides: Record<string, unknown> = {}) {
       },
     ],
     ...overrides,
+  };
+}
+
+function blockedBy(
+  scope: MembershipTypeBookingPolicyBlock["scope"],
+  name: string,
+): MembershipTypeBookingPolicyBlock {
+  return {
+    scope,
+    memberId: "blocked-member",
+    name,
+    seasonYear: 2026,
+    membershipTypeKey: "SOCIAL",
+    membershipTypeName: "Social",
+    bookingBehavior: "BLOCK_BOOKING",
   };
 }
 
@@ -317,6 +342,83 @@ describe("copyBookingToDraft", () => {
       status: 400,
     });
     expect(mocks.createDraftBooking).not.toHaveBeenCalled();
+  });
+
+  // ALP-1092: the create refuses these before it saves anything. Left untyped they
+  // reach the route's last catch, whose 500 says the copy may have been made.
+  // Mutation: drop any one branch of `toApiError` and its case goes red.
+  it.each<[string, Error, number, RegExp]>([
+    [
+      "a member already booked on one of the nights",
+      new BookingMemberNightConflictError(
+        [
+          {
+            memberId: "guest-member",
+            memberName: "Aroha Ngata",
+            conflictingNights: ["2026-09-10"],
+            isOwnBooking: false,
+            canOpenBooking: false,
+            canSelfRemove: false,
+            isSelfGuest: false,
+          },
+        ],
+        CLUB_FORMAT_TEST,
+      ),
+      409,
+      /^Aroha Ngata is already on a booking for .+ or choose different dates\.$/,
+    ],
+    ["a guest who may not be booked", new BookingGuestValidationError("Not that guest.", 403), 403, /^Not that guest\.$/],
+    [
+      "a closed lodge, not in the create's own words",
+      new BookingLodgeError("Unknown or inactive lodgeId"),
+      400,
+      /^This booking cannot be copied, because its lodge is not open for bookings\.$/,
+    ],
+    [
+      "a booking member whose membership type may not book, without calling the officer \"you\"",
+      new MembershipTypeBookingPolicyError([blockedBy("BOOKING_OWNER", "Hine Rewi")]),
+      403,
+      /^The booking member's 2026\/2027 membership type \(Social\) does not allow lodge bookings\.$/,
+    ],
+    [
+      "a member guest whose membership type may not book",
+      new MembershipTypeBookingPolicyError([blockedBy("MEMBER_GUEST", "Aroha Ngata")]),
+      403,
+      /^The following member guests cannot be booked for the .+ season: Aroha Ngata\.$/,
+    ],
+    [
+      "a night with no rate, not in the pricing engine's own words",
+      new MissingNightlyRateError("ADULT", "type-1", parseDateOnly("2026-09-10")),
+      400,
+      /^This booking cannot be copied to those dates, because a guest has no nightly rate/,
+    ],
+  ])("keeps the refusal of %s", async (_name, refusal, status, words) => {
+    mocks.bookingFindUnique.mockResolvedValue(makeSourceBooking());
+    mocks.createDraftBooking.mockRejectedValue(refusal);
+
+    const error = await copyBookingToDraft({
+      sourceBookingId: "source-booking",
+      targetCheckIn: "2026-09-10",
+      adminMemberId: "admin-1",
+    }).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status, message: expect.stringMatching(words) });
+    expect(mocks.logAudit).not.toHaveBeenCalled();
+  });
+
+  it("hands an unexpected fault on as it was thrown", async () => {
+    const fault = new Error("connection lost");
+    mocks.bookingFindUnique.mockResolvedValue(makeSourceBooking());
+    mocks.createDraftBooking.mockRejectedValue(fault);
+
+    await expect(
+      copyBookingToDraft({
+        sourceBookingId: "source-booking",
+        targetCheckIn: "2026-09-10",
+        adminMemberId: "admin-1",
+      }),
+    ).rejects.toBe(fault);
   });
 
   it("rejects deleted source bookings", async () => {
