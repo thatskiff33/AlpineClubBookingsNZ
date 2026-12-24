@@ -8,7 +8,7 @@ None
 
 ## Concurrency And Lock Impact
 
-- [x] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook, cron, or concurrency-sensitive writer changed.
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook, cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: None. The six new diagnostics entries only read, through the SELECT-only role and its existing read-only transaction. No lock tier, key or site is added or changed (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 - Immutable pre-lock key source and mutable under-lock re-read: Not applicable, because nothing takes a lock.
 - Status-guarded claim and proof that a lost claim runs no side effect: No database claim. The limit of three event-actor lookups is a counter in one request's in-memory session, taken before the read with no `await` between the check and the count.
