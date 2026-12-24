@@ -16,8 +16,8 @@ import {
   resolveLinkedBookingMembersWithBoundary,
   type ResolvedLinkedBookingMembers,
 } from "@/lib/booking-guests";
+import { buildBookingMemberNightConflictMessage } from "@/lib/booking-member-night-conflict-messages";
 import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conflicts";
-import { LodgeBookingEligibilityError } from "@/lib/lodge-access";
 import {
   loadMemberGuestAddPolicy,
   planMemberGuestConsentWrites,
@@ -30,6 +30,7 @@ import {
   formatDateOnly,
   parseDateOnly,
 } from "@/lib/date-only";
+import type { ClubDateFormat } from "@/lib/club-time";
 import { clubTodayDateOnlyInstant } from "@/lib/club-time/server";
 import { prisma } from "@/lib/prisma";
 import { resolveBookingGuestDietarySeeding } from "@/lib/member-dietary-booking-writes";
@@ -49,19 +50,36 @@ function dayDiff(start: Date, end: Date) {
  * before the draft commits, so none may reach the route's last catch: its 500
  * says the copy may have been made (ALP-1092).
  */
-function toApiError(error: unknown) {
-  if (
-    error instanceof BookingGuestValidationError ||
-    error instanceof MembershipTypeBookingPolicyError ||
-    error instanceof LodgeBookingEligibilityError
-  ) {
+function toApiError(error: unknown, format: ClubDateFormat) {
+  if (error instanceof MembershipTypeBookingPolicyError) {
+    // The shared message says "Your" to a blocked owner; the reader here is the
+    // officer.
+    const [block, ...otherBlocks] = error.blockedMembers;
+    const onlyOwnerBlocked =
+      block?.scope === "BOOKING_OWNER" && otherBlocks.length === 0;
+    return new ApiError(
+      onlyOwnerBlocked
+        ? `The booking member's membership type (${block.membershipTypeName}) does not allow lodge bookings.`
+        : error.message,
+      error.status,
+    );
+  }
+  if (error instanceof BookingGuestValidationError) {
     return new ApiError(error.message, error.status);
   }
   if (error instanceof BookingMemberNightConflictError) {
-    return new ApiError(error.message, 409);
+    return new ApiError(
+      buildBookingMemberNightConflictMessage(error.conflicts, format, {
+        canChooseDifferentDates: true,
+      }),
+      409,
+    );
   }
   if (error instanceof BookingLodgeError) {
-    return new ApiError(error.message, 400);
+    return new ApiError(
+      "This booking cannot be copied, because its lodge is not open for bookings.",
+      400,
+    );
   }
   if (error instanceof MissingNightlyRateError) {
     return new ApiError(
@@ -206,7 +224,7 @@ export async function copyBookingToDraft({
       },
     );
   } catch (error) {
-    throw toApiError(error);
+    throw toApiError(error, format);
   }
   const linkedMembers = resolved.members;
 
@@ -294,7 +312,7 @@ export async function copyBookingToDraft({
     // booking's values are not carried. Read before the create's transaction.
     guestDietarySeeding: await resolveBookingGuestDietarySeeding(),
   }).catch((error: unknown) => {
-    throw toApiError(error);
+    throw toApiError(error, format);
   });
 
   // Before the notices: the draft is saved, so its record is written whatever

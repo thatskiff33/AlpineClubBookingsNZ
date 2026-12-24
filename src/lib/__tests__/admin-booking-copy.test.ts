@@ -93,9 +93,11 @@ import { ApiError } from "@/lib/api-error";
 import { BookingLodgeError } from "@/lib/booking-create-types";
 import { BookingGuestValidationError } from "@/lib/booking-guests";
 import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conflicts";
-import { LodgeBookingEligibilityError } from "@/lib/lodge-access";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
-import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
+import {
+  MembershipTypeBookingPolicyError,
+  type MembershipTypeBookingPolicyBlock,
+} from "@/lib/membership-type-policy";
 import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -123,12 +125,12 @@ const FIXED_NOW = new Date("2026-07-01T00:00:00.000Z"); // NZ 2026-07-01 12:00
  * The zone the boundary dates below are derived in (#3123).
  *
  * `copyBookingToDraft` compares the target check-in against
- * `clubTodayDateOnlyInstant()` (`admin-booking-copy.ts:58`), the club's PERSISTED
- * zone. This suite mocks no `ClubTimeSettings` row, so that resolver falls back
- * to `APP_TIME_ZONE` — `Pacific/Auckland` under test, and the same day this
- * constant names. Naming it means the fixture no longer moves with the runner's
- * `TZ`; it does mean the suite assumes the environment has not been forced to
- * some other zone, which is `docs/TESTING.md` rule 6 and is assumed tree-wide.
+ * `clubTodayDateOnlyInstant()`, the club's PERSISTED zone. This suite mocks no
+ * `ClubTimeSettings` row, so that resolver falls back to `APP_TIME_ZONE` —
+ * `Pacific/Auckland` under test, and the same day this constant names. Naming
+ * it means the fixture no longer moves with the runner's `TZ`; it does mean the
+ * suite assumes the environment has not been forced to some other zone, which
+ * is `docs/TESTING.md` rule 6 and is assumed tree-wide.
  *
  * `Atlantic/Azores` — where this derivation is NOT the identity — is covered by
  * the sibling `admin-booking-copy-stored-day.test.ts`.
@@ -175,6 +177,21 @@ function makeSourceBooking(overrides: Record<string, unknown> = {}) {
       },
     ],
     ...overrides,
+  };
+}
+
+function blockedBy(
+  scope: MembershipTypeBookingPolicyBlock["scope"],
+  name: string,
+): MembershipTypeBookingPolicyBlock {
+  return {
+    scope,
+    memberId: "blocked-member",
+    name,
+    seasonYear: 2026,
+    membershipTypeKey: "SOCIAL",
+    membershipTypeName: "Social",
+    bookingBehavior: "BLOCK_BOOKING",
   };
 }
 
@@ -333,19 +350,42 @@ describe("copyBookingToDraft", () => {
   it.each<[string, Error, number, RegExp]>([
     [
       "a member already booked on one of the nights",
-      new BookingMemberNightConflictError([], CLUB_FORMAT_TEST),
+      new BookingMemberNightConflictError(
+        [
+          {
+            memberId: "guest-member",
+            memberName: "Aroha Ngata",
+            conflictingNights: ["2026-09-10"],
+            isOwnBooking: false,
+            canOpenBooking: false,
+            canSelfRemove: false,
+            isSelfGuest: false,
+          },
+        ],
+        CLUB_FORMAT_TEST,
+      ),
       409,
-      /./,
+      /^Aroha Ngata is already on a booking for .+ or choose different dates\.$/,
     ],
     ["a guest who may not be booked", new BookingGuestValidationError("Not that guest.", 403), 403, /^Not that guest\.$/],
     [
-      "a lodge the member may not book",
-      new LodgeBookingEligibilityError(),
-      403,
-      /^This member cannot book the selected lodge\.$/,
+      "a closed lodge, not in the create's own words",
+      new BookingLodgeError("Unknown or inactive lodgeId"),
+      400,
+      /^This booking cannot be copied, because its lodge is not open for bookings\.$/,
     ],
-    ["a closed lodge", new BookingLodgeError("Unknown or inactive lodgeId"), 400, /^Unknown or inactive lodgeId$/],
-    ["a membership type that may not book", new MembershipTypeBookingPolicyError([]), 403, /./],
+    [
+      "a booking member whose membership type may not book, without calling the officer \"you\"",
+      new MembershipTypeBookingPolicyError([blockedBy("BOOKING_OWNER", "Hine Rewi")]),
+      403,
+      /^The booking member's membership type \(Social\) does not allow lodge bookings\.$/,
+    ],
+    [
+      "a member guest whose membership type may not book",
+      new MembershipTypeBookingPolicyError([blockedBy("MEMBER_GUEST", "Aroha Ngata")]),
+      403,
+      /^The following member guests cannot be booked for the .+ season: Aroha Ngata\.$/,
+    ],
     [
       "a night with no rate, not in the pricing engine's own words",
       new MissingNightlyRateError("ADULT", "type-1", parseDateOnly("2026-09-10")),
