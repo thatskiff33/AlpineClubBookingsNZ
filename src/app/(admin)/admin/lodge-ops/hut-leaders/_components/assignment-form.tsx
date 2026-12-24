@@ -140,6 +140,21 @@ interface AssignmentFormProps {
   onCustodianChange: (isCustodian: boolean) => void;
 }
 
+/** Why there is nobody to choose: the list could not be read (#5347), or nobody is staying. */
+function NoMembersToChoose({ loadError }: { loadError: string | null }) {
+  return loadError ? (
+    <p role="alert" className="text-sm text-danger-11">
+      {loadError} This does not mean nobody is staying. The &quot;Any member&quot;
+      tab can still be used to assign someone.
+    </p>
+  ) : (
+    <p className="text-sm text-warning">
+      No adult members have bookings during this date range. Use the &quot;Any
+      member&quot; tab to assign someone else.
+    </p>
+  );
+}
+
 export function AssignmentForm({
   hutLeaderLabel,
   lodgeId,
@@ -299,16 +314,8 @@ export function AssignmentForm({
               {memberTab === "staying" ? (
                 loadingMembers ? (
                   <p className="text-sm text-muted-foreground">Loading eligible members...</p>
-                ) : membersLoadError ? (
-                  <p role="alert" className="text-sm text-danger-11">
-                    {membersLoadError} This does not mean nobody is staying. The
-                    &quot;Any member&quot; tab can still be used to assign someone.
-                  </p>
-                ) : eligibleMembers.length === 0 ? (
-                  <p className="text-sm text-warning">
-                    No adult members have bookings during this date range. Use the
-                    &quot;Any member&quot; tab to assign someone else.
-                  </p>
+                ) : membersLoadError || eligibleMembers.length === 0 ? (
+                  <NoMembersToChoose loadError={membersLoadError} />
                 ) : (
                   <div className="space-y-3">
                     {eligibleMembers.map((m) => {
