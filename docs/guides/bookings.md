@@ -327,7 +327,7 @@ member yourself if they still owe the money.
 | It was to be tried again, but by then the booking had been paid or cancelled, its invoice was reduced or voided in Xero, or another change had altered what is owing | **Admin → Help & system → Email Deliverability**, with the reason and what to check |
 | Every try failed | **Email Deliverability** |
 | The app stopped while it was being sent, so it may or may not have arrived | **Email Deliverability**, as "Delivery not confirmed" |
-| The app stopped just after the change was saved, before the request was recorded | Nowhere. If the **Audit Log** shows the change but no payment request beside it, check whether the member still owes the money |
+| The app stopped just after the change was saved, before the request was recorded | Nowhere, and the change itself may be missing from the **Audit Log** too. If the app stopped around the time a change was saved, and there is no payment request for that change, check whether the member still owes the money |
 | The member has no email address, or the request could not be recorded | **Audit Log** only, as "was not sent to the member" |
 | The member's address is blocked after a bounce or a complaint | The address is listed under **Active suppressions** on **Email Deliverability**. The **Audit Log** says it was not sent, unless the block came between the first try and the next |
 | The booking's **No emails** switch is on | The withheld emails listed on the booking. With the switch on you are not asked whether to email the member, so what is listed for your own change is **Booking Modified**, which names the amount; a payment request is listed only for a guest's approval that was declined or ran out |
