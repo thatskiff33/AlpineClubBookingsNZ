@@ -10424,8 +10424,8 @@ rather than replace a note voided in between.
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
 refund committing while the marking waits for `lock(1)` alone and for the Payment
 row alone, a resolve committing just before the cover is read, one
-withdrawn just after, a pending reversal, retries, and a "none needed" an older
-release left whole) and
+withdrawn just after (for a spare and for a "none needed" alike), a pending
+reversal, retries, and a "none needed" an older release left whole) and
 `card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
 runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 
@@ -10446,7 +10446,8 @@ may be recorded once only, on any payment. One transaction, in this order
    note is already answered, holds nothing, or holds another amount than the
    officer was shown. An answer about a card refund is refused too while an
    earlier "none needed" on the payment has been overtaken and must be
-   asked about again (`readOutlivedNoneNeeded`): the nightly run settles that;
+   asked about again (`readOutlivedNoneNeeded`): the nightly run settles that.
+   So is one that rests on a fresh resolve (below);
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
 5. the trim of any "none needed" note that shares the answered note's money (the
@@ -10457,11 +10458,19 @@ may be recorded once only, on any payment. One transaction, in this order
    and gets a 409 with nothing queued;
 6. the caps on the other notes, then the new note's outbox row or the link to
    the officer's own note, then the same trim again, then the
-   audit row, all in the same transaction. After each trim that cut anything, a
-   resolve by an officer on the payment within the last hour refuses the answer
-   and rolls all of it back (`resolvedJustNow`): that resolve can still be
-   withdrawn, and a trim is for good. A resolve withdrawn in the moment between
-   a trim's own read and that look is not seen: a stated limit.
+   audit row, all in the same transaction.
+
+**A fresh resolve.** An officer's resolve on the payment can still be withdrawn
+for a while after it is made, and neither the resolve nor the withdrawal takes
+these locks. So one made within the last hour (`resolvedJustNow`) refuses the
+answer, and rolls back anything it wrote, in two places: after step 3, where
+another note covers part of what is refunded and "none needed" would be about
+less than the note could hold, or either other answer would cap another note
+below what that one could; and after each trim that cut anything, since a trim
+is for good. Were the resolve withdrawn, the money left out would be raised with
+nobody asked. An answer that leaves nothing out rests on no resolve and is taken.
+Stated limit: a resolve withdrawn in the moment between the answer's own read
+and the look that follows it is not seen.
 
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
 again in a minute. An outbox row this transaction did not write itself, or one
@@ -10491,7 +10500,8 @@ records it.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
 same press twice, a new refund and a failure each committing while the answer
-waits for `lock(1)` alone and for the Payment row alone, an answer committing
+waits for `lock(1)` alone and for the Payment row alone, a reversal and a failed
+replacement note each resolved by hand within the hour, an answer committing
 between a run's two reads (a card note and a close's), a busy link on both paths,
 and the sharing in dollar amounts; and by
 `organiser-child-refund.realdb.test.ts` for a joiner's refund.

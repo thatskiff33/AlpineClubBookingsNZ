@@ -547,6 +547,21 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
       expect(mocks.audit).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: the same where the note shows $20 of its $50, or a new note would cap another at nothing, and never where the answer leaves nothing out", async () => {
+      links = links.filter(({ id }) => id !== "n40");
+      resolvedAt = [new Date("2026-06-30T23:30:00.000Z")];
+      refunded(5_000, 3_000);
+      asItStands();
+      await refused(answer("n50", NONE, 2_000), 409, JUST_RESOLVED);
+      refunded(8_000, 3_000);
+      voided("n30", 3_000, { updatedAt: new Date("2026-06-10T00:00:00.000Z") });
+      asItStands();
+      await refused(answer("n50", FRESH), 409, JUST_RESOLVED);
+      // Alone, the note shows its whole $50.
+      links.pop();
+      expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
+    });
+
     it("taken once that resolve is more than an hour old", async () => {
       resolvedAt = [new Date("2026-06-30T22:30:00.000Z")];
       expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });

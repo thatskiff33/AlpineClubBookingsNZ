@@ -35,6 +35,7 @@ const P = "race-6010a";
 const ALREADY_ANSWERED = "This credit note has already been answered";
 const NOTHING_TO_ANSWER = "No refund is waiting on this credit note any more";
 const AMOUNT_MOVED = "The refund waiting on this credit note changed";
+const JUST_RESOLVED = "resolved by hand within the last hour";
 const REFUND_FAILED = "A card refund on this payment failed, so the amount waiting on this credit note can still change";
 
 const NEW_NOTE: FixtureAnswer = { answer: "fresh-note" };
@@ -625,6 +626,61 @@ let f: CardRefundVoidRaceFixture;
         const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
         expect(await claimResolvedInXeroMark({ id, resolvedAt: new Date("2026-06-30T00:00:00.000Z"), reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
         expect(await f.answer(`${P}-n50`, NONE_NEEDED)).toMatchObject({ amountCents: 2_000 });
+      });
+
+      it("MUTATION: resolved by hand within the hour, that can still be taken back: none needed on the $20 shown of $50 is refused, a new note for it is taken, and none needed on a note holding all it can is too", async () => {
+        await f.cardPayment();
+        await f.cardRefund(3_000);
+        await f.note({ id: `${P}-live`, cents: 3_000 });
+        await f.cardRefund(5_000);
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+        await f.failRefund(1);
+        const { id } = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(3_000, "FAILED") });
+        const { claimResolvedInXeroMark, withdrawResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        const resolvedAt = new Date();
+        expect(await claimResolvedInXeroMark({ id, resolvedAt, reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
+        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(JUST_RESOLVED) });
+        expect(await markerOf(`${P}-n50`)).toBeNull();
+        expect(await audits()).toEqual([]);
+
+        // Taken back, the reversal is on its way again, and that refuses the answer.
+        await withdrawResolvedInXeroMark(id, resolvedAt);
+        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
+
+        // Neither of these leaves money out, so neither rests on the resolve.
+        expect(await claimResolvedInXeroMark({ id, resolvedAt, reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
+        expect(await f.answer(`${P}-n50`, NEW_NOTE)).toMatchObject({ amountCents: 2_000 });
+        await f.runQueuedNotes();
+        await f.cardRefund(4_000);
+        await f.note({ id: `${P}-n40`, cents: 4_000, state: "voided" });
+        expect(await f.answer(`${P}-n40`, NONE_NEEDED)).toMatchObject({ amountCents: 4_000 });
+      });
+
+      it("MUTATION: a $50 note's failed replacement resolved by hand within the hour: a new note for another $30 would cap the $50 one at nothing, so it is refused; the resolve taken back, the officer is asked about the $50", async () => {
+        await voidedFifty();
+        // A replacement an older release raised: Xero made it, and the row failed before its link was written.
+        const { id } = await f.prisma.xeroSyncOperation.create({
+          data: {
+            direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", queueType: "REFUND_CREDIT_NOTE", xeroObjectId: `${P}-again`,
+            requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, watermarkCents: 5_000 },
+          },
+        });
+        await f.cardRefund(3_000);
+        await f.note({ id: `${P}-n30`, cents: 3_000, state: "voided", updatedAt: new Date("2026-07-02T00:00:00.000Z") });
+        const { claimResolvedInXeroMark, withdrawResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        const resolvedAt = new Date();
+        expect(await claimResolvedInXeroMark({ id, resolvedAt, reason: "In Xero", resolvedById: f.memberId })).toBe(true);
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n30`, heldCents: 3_000 })]);
+        for (const picked of [NEW_NOTE, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 3_000) } as const]) {
+          await expect(f.answer(`${P}-n30`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(JUST_RESOLVED) });
+        }
+        expect(await markerOf(`${P}-n30`)).toBeNull();
+        expect(await audits()).toEqual([]);
+
+        await withdrawResolvedInXeroMark(id, resolvedAt);
+        await f.answer(`${P}-n30`, NEW_NOTE);
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n50`, heldCents: 5_000 })]);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 5_000 });
       });
 
       it("MUTATION: two voided $50 notes beside a third $50 refund that failed, its own note live: while it is owed a new note or one already made is refused, and once it is sent again the officer is asked about each $50, never overruled", async () => {

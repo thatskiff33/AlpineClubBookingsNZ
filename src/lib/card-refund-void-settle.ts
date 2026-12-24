@@ -22,6 +22,11 @@
  *   running during a deploy, raises a note for money answered "none needed", or
  *   records a failure, and does neither of the above. The nightly run settles it.
  *
+ * STATED LIMIT: a cap is measured from the refunded total as it stands. Two $50
+ * refunds, both notes voided, with the total $50 short (#3640): answering one
+ * with a new note, or one already made, caps the other at $0, and once the
+ * total is put right the app raises the other $50 with nobody asked.
+ *
  * All run under the caller's Payment row and take link rows last, `NOWAIT`: a
  * busy one throws, and the caller's whole transaction rolls back. All write
  * only their own keys and leave the link's `updatedAt` alone, which is when the
@@ -45,13 +50,16 @@ export async function lockVoidedNoteLinks(tx: Prisma.TransactionClient, notes: r
 const othersToFreeze = (notes: readonly CardRefundVoidedNote[], answered: CardRefundVoidedNote) =>
   notes.filter((note) => note.link.id !== answered.link.id && note.paidAnotherWayTaskId === answered.paidAnotherWayTaskId && !readBankRefundVoidMarker(note.link.metadata));
 
+/** Whether a note holds less now than it could still come to hold. */
+export const couldHoldMore = (note: CardRefundVoidedNote): boolean => note.capCents === null || note.awaitingOfficerCents < note.capCents;
+
 /**
  * Whether `freezeOtherVoidShares` would cap a card refund's note below what it
  * could still come to hold. A close's pool never grows with the card refunds.
  */
 export function freezeCutsOtherShares(notes: readonly CardRefundVoidedNote[], answered: CardRefundVoidedNote): boolean {
   if (answered.paidAnotherWayTaskId !== null) return false;
-  return othersToFreeze(notes, answered).some((note) => note.capCents === null || note.awaitingOfficerCents < note.capCents);
+  return othersToFreeze(notes, answered).some(couldHoldMore);
 }
 
 /**

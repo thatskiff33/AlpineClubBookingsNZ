@@ -43,7 +43,7 @@ import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";
 import { readOutlivedNoneNeeded, readPaymentVoids, resolvedJustNow } from "@/lib/card-refund-void-cover";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
-import { freezeCutsOtherShares, freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
+import { couldHoldMore, freezeCutsOtherShares, freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { cardRefundRowFailedRefundIds, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
@@ -109,24 +109,32 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   if (note.awaitingOfficerCents <= 0) throw new BankRefundVoidAnswerRefusal(NOTHING_TO_ANSWER_MESSAGE, 409);
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
   // A close's note is about what the bank paid, which no card refund's failure changes.
-  const leavesMoneyUnasked = note.paidAnotherWayTaskId === null && voids.gap.coveredCents > 0 && (input.answer === "none-needed" || freezeCutsOtherShares(voids.notes, note));
+  const besideCover = note.paidAnotherWayTaskId === null && voids.gap.coveredCents > 0;
+  const holdsTooLittle = besideCover && (input.answer === "none-needed" ? couldHoldMore(note) : freezeCutsOtherShares(voids.notes, note));
+  const leavesMoneyUnasked = holdsTooLittle || (besideCover && input.answer === "none-needed");
   // Any answer about a card refund trims the card refunds' "none needed" notes, and one that has been overtaken may need asking about instead.
   const earlierOvertaken = note.paidAnotherWayTaskId === null && (await readOutlivedNoneNeeded(db, voids)).some(({ askAgain }) => askAgain);
   if ((leavesMoneyUnasked || earlierOvertaken) && (await failedRefundStillOwed(db, paymentId))) {
     throw new BankRefundVoidAnswerRefusal(REFUND_STILL_OWED_MESSAGE, 409);
   }
   if (earlierOvertaken) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
-  return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
+  return { note, notes: voids.notes, bookingId: voids.payment.bookingId, holdsTooLittle };
 }
 
 /**
- * `trimNoneNeededVoids`, refused where it trims anything within an hour of an
- * officer's resolve on the payment: a trim is for good, and the resolve it may
- * rest on can still be withdrawn. So the resolve is looked for after the trim.
+ * Refuse an answer that may rest on an officer's resolve on the payment made
+ * within the hour, which can still be withdrawn. Looked for after what may rest
+ * on it is read: the cover that has a note hold less than it could
+ * (`holdsTooLittle`), a reversal invoice left out as resolved
+ * (`failedRefundStillOwed`), and each trim.
  */
+async function refuseResolvedJustNow(tx: Prisma.TransactionClient, paymentId: string, now: Date): Promise<void> {
+  if (await resolvedJustNow(tx, paymentId, now)) throw new BankRefundVoidAnswerRefusal(FRESH_RESOLVE_MESSAGE, 409);
+}
+
+/** `trimNoneNeededVoids`, refused where it trims anything on a fresh resolve: a trim is for good. */
 async function trimUnlessResolvedJustNow(tx: Prisma.TransactionClient, paymentId: string, note: CardRefundVoidedNote, now: Date): Promise<void> {
-  const trimmed = await trimNoneNeededVoids(tx, paymentId, note);
-  if (trimmed > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(FRESH_RESOLVE_MESSAGE, 409);
+  if ((await trimNoneNeededVoids(tx, paymentId, note)) > 0) await refuseResolvedJustNow(tx, paymentId, now);
 }
 
 /**
@@ -144,7 +152,7 @@ async function failedRefundStillOwed(db: Reader, paymentId: string): Promise<boo
   const owed = await db.paymentRecoveryOperation.findMany({ where: { ...OPEN_CARD_REFUND_OPERATION_WHERE, paymentId }, select: { idempotencyKey: true, allocationPlan: true } });
   // An organiser child's refund is owed again on the row that first made it, under its own mark.
   const failed = owed.some((operation) => cardRefundRowFailedRefundIds(operation).length > 0 || organiserChildRefundWasReopened(operation.allocationPlan));
-  // A reversal invoice resolved by hand takes no cover away later, so it never blocks the answer.
+  // A reversal invoice resolved by hand takes no cover away later, so it never blocks the answer; within the hour, `refuseResolvedJustNow` does.
   return failed || (await readPendingCardRefundReversalCents(db, paymentId, { leaveOutResolvedByHand: true })) > 0;
 }
 
@@ -243,7 +251,9 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
   const answered = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     await lockPaymentForRefundedTotal(tx, paymentId);
-    const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
+    const { note, notes, bookingId, holdsTooLittle } = await readNoteToAnswer(tx, paymentId, input);
+    // Were that resolve withdrawn, the money this answer leaves out would be raised with nobody asked.
+    if (holdsTooLittle) await refuseResolvedJustNow(tx, paymentId, now);
     await lockVoidedNoteLinks(tx, notes);
     // An older "none needed" that other cover has since left holding nothing would take back what this answer frees.
     await trimUnlessResolvedJustNow(tx, paymentId, note, now);
