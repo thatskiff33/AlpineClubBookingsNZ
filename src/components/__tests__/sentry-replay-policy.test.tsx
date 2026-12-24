@@ -43,7 +43,7 @@ describe("club opt-in for Sentry Replay", () => {
     view.rerender(<SentryReplayPolicy enabled={false} />);
     expect(replay?.stop).toHaveBeenCalledWith({ flush: true });
   });
-  it.each(["/login/magic?token=t", "/verify-email?token=t", "/confirm-email-change?token=t", "/booking-requests/verify/t"])(
+  it.each(["/login/magic?token=t", "/verify-email?token=t", "/confirm-email-change?token=t", "/booking-requests/verify/t", "/verify-email?token=t&x=[1]", "/booking-requests/verify/t#{}"])(
     "never records while the address holds a token: %s", async (address) => {
       window.history.replaceState(null, "", address);
       const view = render(<SentryReplayPolicy enabled />);
@@ -53,7 +53,7 @@ describe("club opt-in for Sentry Replay", () => {
       await act(async () => { view.rerender(<SentryReplayPolicy enabled />); });
       expect(sentry.replay?.start).toHaveBeenCalledOnce();
     });
-  it.each(["/bookings/cmf3k2x9a0001l208h3v7q2zz", "/admin/bookings?from=2026-07-01&status=PAID", "/login?callbackUrl=%2Fdashboard"])(
+  it.each(["/bookings/cmf3k2x9a0001l208h3v7q2zz", "/admin/bookings?from=2026-07-01&status=PAID", "/login?callbackUrl=%2Fdashboard", "/dashboard?x=[1]"])(
     "still records at an ordinary address: %s", async (address) => {
       window.history.replaceState(null, "", address);
       render(<SentryReplayPolicy enabled />);
