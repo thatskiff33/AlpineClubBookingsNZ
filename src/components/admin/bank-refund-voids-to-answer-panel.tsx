@@ -34,12 +34,8 @@ import {
 import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
-import {
-  BANK_REFUND_ANSWER_UNCONFIRMED,
-  BANK_REFUND_PICK_UNCONFIRMED,
-  bankRefundVoidRefusalSentence,
-} from "@/components/admin/bank-refund-void-refusals";
-import { readApiErrorBody } from "@/lib/api-error-message";
+import { sendWrite } from "@/hooks/refused-write";
+import { BANK_REFUND_VOID_WRITES } from "@/components/admin/bank-refund-void-refusals";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { formatCents } from "@/lib/utils";
 import type { AdminPageAnchor } from "@/lib/admin-hubs";
@@ -164,15 +160,16 @@ export function BankRefundVoidsToAnswerPanel({
     setError("");
     try {
       const pick = target.mode === "pick";
-      const res = await fetchWithRecentAuth(`/api/admin/payments/bank-refund-voids/${target.row.linkId}/${pick ? "pick" : "answered"}`, {
+      const url = `/api/admin/payments/bank-refund-voids/${target.row.linkId}/${pick ? "pick" : "answered"}`;
+      const reply = await sendWrite(() => fetchWithRecentAuth(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(pick ? { lineId: pickedLineId, confirmed: true } : { note, confirmed: true }),
-      });
-      if (!res.ok) {
-        setError(bankRefundVoidRefusalSentence(target.mode, res.status, await readApiErrorBody(res)));
+      }), BANK_REFUND_VOID_WRITES[target.mode]);
+      if (!reply.ok) {
+        setError(reply.message);
         setErrorAttention((count) => count + 1);
-        if (res.status === 409) router.refresh();
+        if (reply.status === 409) router.refresh();
         return;
       }
       toast.success(
@@ -183,10 +180,6 @@ export function BankRefundVoidsToAnswerPanel({
       setListNotice(`The ${kindOf(target.row)} refund note on booking ${target.row.bookingReference} was dealt with.`);
       setTarget(null);
       router.refresh();
-    } catch {
-      // The request may have reached the route before the connection dropped.
-      setError(target.mode === "pick" ? BANK_REFUND_PICK_UNCONFIRMED : BANK_REFUND_ANSWER_UNCONFIRMED);
-      setErrorAttention((count) => count + 1);
     } finally {
       setBusy(false);
     }

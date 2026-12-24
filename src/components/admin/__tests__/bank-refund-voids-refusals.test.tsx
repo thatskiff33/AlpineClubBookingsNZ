@@ -14,15 +14,10 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 }));
 
 import { BankRefundVoidsToAnswerPanel, type BankRefundVoidToAnswerRow } from "@/components/admin/bank-refund-voids-to-answer-panel";
-import {
-  BANK_REFUND_ANSWER_SERVER_UNCONFIRMED,
-  BANK_REFUND_ANSWER_UNCONFIRMED,
-  BANK_REFUND_PICK_SERVER_UNCONFIRMED,
-  BANK_REFUND_PICK_UNCONFIRMED,
-  BANK_REFUND_VOID_FAILED,
-} from "@/components/admin/bank-refund-void-refusals";
-import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
+import { BANK_REFUND_VOID_WRITES } from "@/components/admin/bank-refund-void-refusals";
 import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
+import { recentAuthRefusalBody } from "@/lib/recent-auth";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
  * #5347 step 13: the Stuck States panel for voided bank refund notes records an
@@ -32,12 +27,12 @@ import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-ca
  * fault may follow a saved pick or answer. A worded 403 keeps its sentence, a bare
  * 403 shows the shared save reason, a 4xx shows the route's sentence (every 409 also
  * reloads the list), the busy 503 keeps "nothing was saved, try again", and every
- * other server fault, a dropped connection included, says the result could not be
- * confirmed and to check before pressing again. A 2xx is saved, whatever its body.
+ * other server fault, a dropped connection and a 2xx that cannot be read included,
+ * says the result could not be confirmed and to check before pressing again.
  *
  * MUTATION PROOF. Put `typeof data.error === "string" ? data.error : "Could not
  * record that."` back in the panel and the bare 403, the 5xx and the busy 503 cases
- * fail.
+ * fail. Read an unreadable 2xx as saved in `sendWrite` and its case fails.
  */
 
 afterEach(() => {
@@ -72,6 +67,8 @@ const answerRow: BankRefundVoidToAnswerRow = {
   pickableLines: [],
 };
 
+const TYPED_NOTE = "Checked in Xero, nothing to take back.";
+
 /** Opens the dialog for the row and presses its action, which posts to `pick` or `answered`. */
 async function submit(mode: "pick" | "answer") {
   const row = mode === "pick" ? pickRow : answerRow;
@@ -80,7 +77,7 @@ async function submit(mode: "pick" | "answer") {
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`${mode === "pick" ? "Pick the refund for" : "Answer"} the voided refund note on booking ${row.bookingReference}`) }));
   const dialog = within(await screen.findByRole("dialog"));
   if (mode === "pick") fireEvent.click(dialog.getByRole("radio"));
-  else fireEvent.change(dialog.getByLabelText(/What did you find/), { target: { value: "Checked in Xero, nothing to take back." } });
+  else fireEvent.change(dialog.getByLabelText(/What did you find/), { target: { value: TYPED_NOTE } });
   fireEvent.click(dialog.getByRole("button", { name: mode === "pick" ? "Take this refund back" : "Record the answer" }));
   return dialog;
 }
@@ -92,7 +89,7 @@ const alertSays = async (dialog: ReturnType<typeof within>, expected: string) =>
 };
 
 function stub(answer: () => Response) {
-  const fetchMock = vi.fn(async () => answer());
+  const fetchMock = vi.fn(async (_url: string) => answer());
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -100,9 +97,13 @@ function stub(answer: () => Response) {
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 
 describe.each([
-  ["pick", BANK_REFUND_PICK_SERVER_UNCONFIRMED, BANK_REFUND_PICK_UNCONFIRMED, "link-pick/pick"],
-  ["answer", BANK_REFUND_ANSWER_SERVER_UNCONFIRMED, BANK_REFUND_ANSWER_UNCONFIRMED, "link-answer/answered"],
-] as const)("the %s write", (mode, serverUnconfirmed, droppedUnconfirmed, path) => {
+  ["pick", "link-pick/pick"],
+  ["answer", "link-answer/answered"],
+] as const)("the %s write", (mode, path) => {
+  const { failed, outcome, check } = BANK_REFUND_VOID_WRITES[mode];
+  const serverUnconfirmed = unconfirmedServerWriteMessage(outcome, check);
+  const unread = unverifiedWriteMessage(outcome, check);
+
   it.each(contendedRefusalCases(serverUnconfirmed))("%s", async (_name, answer, expected) => {
     const fetchMock = stub(answer);
     const dialog = await submit(mode);
@@ -124,7 +125,7 @@ describe.each([
   it("shows a 4xx with no sentence as the screen's own failure", async () => {
     stub(() => reply(400, {}));
     const dialog = await submit(mode);
-    await alertSays(dialog, BANK_REFUND_VOID_FAILED);
+    await alertSays(dialog, failed);
   });
 
   it.each([
@@ -141,13 +142,31 @@ describe.each([
   it("says a dropped connection could not be confirmed, never failed or 'Failed to fetch'", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     const dialog = await submit(mode);
-    await alertSays(dialog, droppedUnconfirmed);
-    expect(dialog.getByRole("alert").textContent).not.toContain(BANK_REFUND_VOID_FAILED);
+    await alertSays(dialog, unread);
+    expect(dialog.getByRole("alert").textContent).not.toContain(failed);
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it("treats a 2xx as saved even when its body cannot be read", async () => {
-    stub(() => new Response("<html>OK</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+  it("says a 2xx that cannot be read is unconfirmed, never saved, and keeps the dialog as it was", async () => {
+    stub(() => new Response("<html>Sign in</html>", { status: 200, headers: { "Content-Type": "text/html" } }));
+    const dialog = await submit(mode);
+    await alertSays(dialog, unread);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    if (mode === "pick") expect(dialog.getByRole("radio")).toBeChecked();
+    else expect(dialog.getByLabelText(/What did you find/)).toHaveValue(TYPED_NOTE);
+  });
+
+  it("keeps the server's own 403 sentence when the officer cancels the confirm prompt", async () => {
+    // No confirm dialog is mounted here, which `fetchWithRecentAuth` answers as a cancel.
+    const fetchMock = stub(() => reply(403, recentAuthRefusalBody()));
+    const dialog = await submit(mode);
+    await alertSays(dialog, "Confirm it's you before continuing.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the dialog and reloads the list once the route says it was saved", async () => {
+    stub(() => reply(200, { success: true }));
     await submit(mode);
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1));
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
@@ -157,17 +176,15 @@ describe.each([
 });
 
 describe("the sentences an officer reads", () => {
-  it("tells the officer to check before pressing again, and never claims the write failed or was kept", () => {
-    for (const sentence of [
-      BANK_REFUND_PICK_SERVER_UNCONFIRMED,
-      BANK_REFUND_PICK_UNCONFIRMED,
-      BANK_REFUND_ANSWER_SERVER_UNCONFIRMED,
-      BANK_REFUND_ANSWER_UNCONFIRMED,
-    ]) {
-      expect(sentence).toMatch(/Reload this page/);
-      expect(sentence).toMatch(/before (picking|recording it) again|check before recording it again/);
-      expect(sentence).not.toMatch(/not saved|nothing was|failed/i);
-    }
-    expect(ADMIN_FORBIDDEN_SAVE_REASON).toMatch(/not saved/);
+  it("sends a pick to the reloaded list first, and to Money to settle to finish the job", () => {
+    expect(BANK_REFUND_VOID_WRITES.pick.check).toBe(
+      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, the pick was recorded: finish the job on Money to settle, where the refund waits to be re-confirmed.",
+    );
+  });
+
+  it("says to copy a typed answer before reloading, and that another officer may have answered", () => {
+    expect(BANK_REFUND_VOID_WRITES.answer.check).toBe(
+      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, an answer was recorded, by you or by another officer.",
+    );
   });
 });

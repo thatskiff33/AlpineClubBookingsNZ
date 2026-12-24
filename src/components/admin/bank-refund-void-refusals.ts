@@ -1,38 +1,38 @@
-import { writeOutcomeSentence } from "@/hooks/refused-write";
-import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import type { WriteWording } from "@/hooks/refused-write";
 
 /**
- * The sentences the Stuck States panel for voided bank refund notes shows when a
- * pick or an answer is refused or its outcome is unknown (#5347 step 13).
+ * What the Stuck States panel for voided bank refund notes says when a pick or an
+ * answer is refused or its outcome is unknown (#5347 step 13), for `sendWrite`.
  *
  * Both routes (`bank-refund-voids/[id]/pick` and `.../answered`) write in one
  * transaction and revalidate pages after it commits, so a server fault, like a
- * dropped connection, may follow a saved pick or answer. Neither says it failed.
- * Each sends the officer to check first: a pick takes a bank refund out of the
- * payment's records and puts a refund to re-confirm on Money to settle, and an
- * answer is recorded once (a second one is refused), so neither repeats
- * harmfully, but the officer should know which happened.
+ * dropped connection or a reply that cannot be read, may follow a saved pick or
+ * answer. Neither says it failed, and neither repeats harmfully: a refund picked
+ * once is no longer a live line to pick, and a second answer is refused.
+ *
+ * The reloaded list is what shows whether a pick landed. A saved pick reverses
+ * the refund's line, so the refund is no longer offered, and the note leaves the
+ * list with its last pick. Money to settle cannot show it on its own: an earlier
+ * pick for the same note leaves the same kind of item there. Another officer may
+ * have answered the note, so a note that has gone proves an answer, not whose.
  */
 
 /** A refusal with no sentence of its own, as the panel has always worded it. */
-export const BANK_REFUND_VOID_FAILED = "Could not record that.";
+const FAILED = "Could not record that.";
 
-const PICKED = "the refund was taken back out of the payment's records";
-const CHECK_PICK =
-  "Reload this page, then check Money to settle for a refund to re-confirm on this booking, and the payment's records, before picking again.";
-export const BANK_REFUND_PICK_UNCONFIRMED = unverifiedWriteMessage(PICKED, CHECK_PICK);
-export const BANK_REFUND_PICK_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage(PICKED, CHECK_PICK);
-
-const ANSWERED = "your answer was recorded";
-const CHECK_ANSWER = "Reload this page. If the note has left the list, the answer was recorded; check before recording it again.";
-export const BANK_REFUND_ANSWER_UNCONFIRMED = unverifiedWriteMessage(ANSWERED, CHECK_ANSWER);
-export const BANK_REFUND_ANSWER_SERVER_UNCONFIRMED = unconfirmedServerWriteMessage(ANSWERED, CHECK_ANSWER);
-
-/** What a refused pick or answer shows: the shared write rule, with the busy 503 kept. */
-export function bankRefundVoidRefusalSentence(mode: "pick" | "answer", status: number, body: unknown): string {
-  return writeOutcomeSentence(status, body, {
-    failed: BANK_REFUND_VOID_FAILED,
-    unconfirmed: mode === "pick" ? BANK_REFUND_PICK_SERVER_UNCONFIRMED : BANK_REFUND_ANSWER_SERVER_UNCONFIRMED,
+export const BANK_REFUND_VOID_WRITES: Record<"pick" | "answer", WriteWording> = {
+  pick: {
+    failed: FAILED,
+    outcome: "the refund was taken back out of the payment's records",
+    check:
+      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, the pick was recorded: finish the job on Money to settle, where the refund waits to be re-confirmed.",
     contended: true,
-  });
-}
+  },
+  answer: {
+    failed: FAILED,
+    outcome: "your answer was recorded",
+    check:
+      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, an answer was recorded, by you or by another officer.",
+    contended: true,
+  },
+};
