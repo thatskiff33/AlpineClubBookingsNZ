@@ -106,7 +106,7 @@ async function searchAuditLog(answer: Answer) {
 async function searchFamilyGroups(answer: Answer) {
   stubSearch(answer);
   render(<FamilyGroupsPage />);
-  fireEvent.click((await screen.findAllByRole("button", { name: /(Create|Add|New) (Family )?Group/i }))[0]);
+  fireEvent.click((await screen.findAllByRole("button", { name: /(Create|Add|New) (Family )?Group/i }))[0]!);
   type(await screen.findByPlaceholderText("Search members by name or email..."));
 }
 

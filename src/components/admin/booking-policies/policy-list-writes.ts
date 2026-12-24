@@ -16,7 +16,7 @@ import type { WriteWording } from "@/hooks/refused-write";
 export const afterReload = (lodgeSelected: boolean) =>
   lodgeSelected ? 'reload the page, choose the same lodge under "Rules for" again' : "reload the page";
 
-const sentence = (words: string) => words[0].toUpperCase() + words.slice(1);
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** The check for a write from the open editor, which keeps what was typed. */
 export const checkForm = (lodgeSelected: boolean) =>
