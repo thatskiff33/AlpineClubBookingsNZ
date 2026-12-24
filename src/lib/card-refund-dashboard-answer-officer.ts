@@ -9,7 +9,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
-import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, dashboardMatchUndoRefusal } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
@@ -25,6 +25,7 @@ import {
   DEAD_CARD_REFUND_PAYMENT_SELECT,
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
+  type DeadCardRefundPayment,
 } from "@/lib/card-refund-dead-row";
 import { DASHBOARD_REFUND_BEING_SENT } from "@/lib/dashboard-refund-match-note";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
@@ -43,13 +44,17 @@ const RESENDS_FAILURE =
   "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
 const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
 
+async function paymentUnderLock(tx: Prisma.TransactionClient, paymentId: string): Promise<DeadCardRefundPayment> {
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  if (!payment) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  return payment;
+}
+
 async function owedNow(tx: Prisma.TransactionClient, operation: { id: string; idempotencyKey: string; amountCents: number; paymentId: string }): Promise<number> {
   if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) {
     return operation.amountCents;
   }
-  const payment = await tx.payment.findUnique({ where: { id: operation.paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
-  if (!payment) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
-  return deadCardRefundStillOwed(payment, operation.id).owedCents;
+  return deadCardRefundStillOwed(await paymentUnderLock(tx, operation.paymentId), operation.id).owedCents;
 }
 
 /**
@@ -170,10 +175,8 @@ async function oweClosedMatchAgain(
   prior: StoredAnswer,
   operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue; bookingId: string; paymentId: string; paymentIntentId: string },
 ): Promise<string> {
-  const payment = await tx.payment.findUnique({ where: { id: prior.paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
-  if (!payment) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
   const now = new Date();
-  const undo = closedMatchUndo(payment, { answerId: prior.id, operationId: operation.id, stripeRefundId: prior.stripeRefundId }, now);
+  const undo = closedMatchUndo(await paymentUnderLock(tx, prior.paymentId), { answerId: prior.id, operationId: operation.id, stripeRefundId: prior.stripeRefundId }, now);
   if (undo.refusal !== null) throw new DeadCardRefundActionError(undo.refusal, 409);
   if (!(await writeAnsweredPlan(tx, operation, undo.closedPlan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
   return createStillOwedCardRefundRow(tx, {
@@ -184,6 +187,15 @@ async function oweClosedMatchAgain(
     lastError: "Owed again after an officer undid the Stripe dashboard refund recorded as paying it (#5535). Nothing has been sent. Close it as paid another way when it is paid.",
     raisedAt: now,
   });
+}
+
+/**
+ * An open row's match is refused where the list offers no Undo for it (`dashboardMatchUndoRefusal`): a payment that
+ * cannot owe the amount again would leave the member owed it in the journal and not in the app's figure.
+ */
+async function refuseOpenMatchNotUndoable(tx: Prisma.TransactionClient, prior: StoredAnswer, operationId: string): Promise<void> {
+  const refusal = dashboardMatchUndoRefusal(await paymentUnderLock(tx, prior.paymentId), { answerId: prior.id, operationId, stripeRefundId: prior.stripeRefundId }, new Date());
+  if (refusal !== null) throw new DeadCardRefundActionError(refusal, 409);
 }
 
 /**
@@ -222,6 +234,7 @@ export async function undoDashboardRefundAnswer(input: {
     const closed = operation.status === "SUCCEEDED";
     // A "paid none" answer has no debt to owe again, and the URL's row must be one its charge can still show.
     if (closed && !prior.paymentRecoveryOperationId) throw new DeadCardRefundActionError(CLOSED_MATCH_NOT_UNDOABLE, 409);
+    if (!closed && prior.paymentRecoveryOperationId) await refuseOpenMatchNotUndoable(tx, prior, operation.id);
     const owedAgainOperationId = closed ? await oweClosedMatchAgain(tx, prior, operation) : null;
     const plan = closed ? null : parseRefundAllocationPlan(operation.allocationPlan);
     if (plan?.some((slice) => slice.madeRefundId === prior.stripeRefundId)) {

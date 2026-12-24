@@ -367,6 +367,18 @@ vi.mock("@/lib/card-refund-status-sync", () => ({
   recordRefusedCardRefund: (...args: unknown[]) => mockRecordRefusedCardRefund(...args),
 }));
 
+// #5535: the settle finds no answer table on this file's store; one case below has it match a refund.
+const mockSettleListedDashboardRefunds = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ matchedAnswerIds: string[] } | null>>(async () => null));
+const mockSendDashboardRefundMatchedAlerts = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined));
+vi.mock("@/lib/card-refund-dashboard-answer-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/card-refund-dashboard-answer-store")>()),
+  settleListedDashboardRefunds: (...args: unknown[]) => mockSettleListedDashboardRefunds(...args),
+}));
+vi.mock("@/lib/dashboard-refund-match-alert", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/dashboard-refund-match-alert")>()),
+  sendDashboardRefundMatchedAlerts: (...args: unknown[]) => mockSendDashboardRefundMatchedAlerts(...args),
+}));
+
 // #3639: the late-capture Xero correction reads the token store directly.
 vi.mock("@/lib/xero-token-store", () => ({
   isXeroConnected: (...args: unknown[]) => mockIsXeroConnected(...args),
@@ -1232,6 +1244,37 @@ describe("Stripe webhook Xero alerting", () => {
       "payment-3",
       3800
     );
+  });
+
+  // #5535: a mail provider that hangs must not keep the refund's note out of Xero's queue.
+  it.each([
+    ["with a note to queue", 3_800, 1],
+    ["with no note to queue", 0, 0],
+  ])("MUTATION: emails the officers of a match it made only after the refund's note is queued, %s", async (_case, refundDeltaCents, notes) => {
+    mockConstructWebhookEvent.mockReturnValue({
+      id: "evt_refund_matched",
+      type: "charge.refunded",
+      data: { object: { id: "ch_matched", payment_intent: "pi_matched", amount_refunded: 3_800 } },
+    } as any);
+    mockListRefundsForCharge.mockResolvedValue([]);
+    mockSyncRefundsFromStripeCharge.mockResolvedValue({
+      paymentId: "payment-3",
+      transactionId: "txn-3",
+      refundDeltaCents,
+      newlyCountedRefundIds: [],
+      payment: { id: "payment-3", amountCents: 5_000, refundedAmountCents: 3_800 },
+    });
+    mockIsXeroConnected.mockResolvedValue(false);
+    mockSettleListedDashboardRefunds.mockResolvedValueOnce({ matchedAnswerIds: ["ans-1"] });
+    mockSendDashboardRefundMatchedAlerts.mockClear();
+    let notesQueuedBefore = -1;
+    mockSendDashboardRefundMatchedAlerts.mockImplementationOnce(async () => {
+      notesQueuedBefore = mockEnqueueXeroRefundCreditNoteOperation.mock.calls.length;
+    });
+
+    expect((await POST(makeRequest())).status).toBe(200);
+    expect(mockSendDashboardRefundMatchedAlerts.mock.calls).toEqual([[["ans-1"]]]);
+    expect(notesQueuedBefore).toBe(notes);
   });
 
   // #3953 (`INV-PAY-139`): a change's capture its own receipt recorded against

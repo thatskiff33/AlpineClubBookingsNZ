@@ -48,7 +48,7 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
   };
 }
 
-const UNDO = { name: "Undo the match of Stripe refund re_dash on booking ABCDEF12" };
+const UNDO = { name: "Undo match of Stripe refund re_dash on booking ABCDEF12" };
 const dialog = () => within(screen.getByRole("dialog"));
 function respond(status: number, body: unknown) {
   mocks.fetch.mockResolvedValueOnce({ ok: status >= 200 && status < 300, status, json: async () => body });

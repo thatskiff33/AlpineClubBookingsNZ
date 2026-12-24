@@ -37,6 +37,7 @@ function db({
   refunds = [
     { stripeRefundId: "re_made", paymentTransactionId: "txn-new", amountCents: 1_500, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT },
   ] as Array<Record<string, unknown>>,
+  answers = [] as Array<{ id: string; paymentRecoveryOperationId: string }>,
 } = {}) {
   return {
     payment: {
@@ -54,6 +55,7 @@ function db({
     },
     auditLog: { findMany: vi.fn(async () => audits) },
     manualRefundTask: { findMany: vi.fn(async () => tasks.map((task) => ({ status: "OPEN", ...task }))) },
+    cardRefundDashboardAnswer: { findMany: vi.fn(async () => answers) },
   };
 }
 
@@ -235,6 +237,57 @@ describe("an approved appeal with no recovery row", () => {
     for (const metadata of [{ cardRefundOwedCents: 2_500, cardRefundQueued: true }, { cardRefundOwedCents: 2_500, cardRefundQueued: false }]) {
       expect(await outcomeOf(db({ operations: [], audits: [{ entityId: "rq-1", metadata }] }))).toMatchObject({ cardRefundState: "made", cardRefundOwedCents: 0 });
     }
+  });
+});
+
+describe("#5535: a dashboard refund's match undone after the appeal's card refund closed", () => {
+  // A $25 appeal closed on two refunds; the officer undid the $10 dashboard refund's match, so a row of its own owes it.
+  const closedRow = operation({
+    status: "SUCCEEDED",
+    succeededAt: new Date("2026-06-21T00:00:00.000Z"),
+    allocationPlan: [
+      { paymentTransactionId: "txn-new", amountCents: 1_500, madeRefundId: "re_made" },
+      { paymentTransactionId: "txn-old", amountCents: 1_000, owedAgain: true },
+    ],
+  });
+  const owedAgain = (answerId: string, over: Record<string, unknown> = {}) =>
+    operation({
+      id: `op-${answerId}`,
+      attempts: 5,
+      nextRetryAt: null,
+      idempotencyKey: `card_refund_still_owed_answer-${answerId}`,
+      amountCents: 1_000,
+      allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 1_000, undoneRefundId: "re_dash" }],
+      ...over,
+    });
+  const answers = [{ id: "ans1", paymentRecoveryOperationId: "op-1" }];
+
+  it("MUTATION: the appeal reads that part as still owed, not refunded in full", async () => {
+    const outcome = await outcomeOf(db({ operations: [closedRow, owedAgain("ans1")], answers }));
+    expect(outcome).toMatchObject({ cardRefundState: "dead", cardRefundOwedCents: 1_000, cardRefundClosedUnpaidCents: 0 });
+    expect(approvedAppealRefundedCents(2_500, outcome ?? {})).toBe(1_500);
+  });
+
+  it("MUTATION: follows a match on the new row undone in its turn", async () => {
+    const first = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: AT, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 1_000, owedAgain: true }] });
+    const store = db({ operations: [closedRow, first, owedAgain("ans2")], answers: [...answers, { id: "ans2", paymentRecoveryOperationId: "op-ans1" }] });
+    expect(await outcomeOf(store)).toMatchObject({ cardRefundState: "dead", cardRefundOwedCents: 1_000 });
+  });
+
+  it("MUTATION: closed as paid another way in part, its unpaid rest counts once, and a rest left still owed is not added to it", async () => {
+    const paid = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: new Date("2026-06-22T00:00:00.000Z") });
+    const rest = operation({ id: "op-rest", attempts: 5, nextRetryAt: null, idempotencyKey: "card_refund_still_owed_taskclose1", amountCents: 700, allocationPlan: [{ paymentTransactionId: "txn-old", amountCents: 700 }] });
+    const tasks = [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-ans1", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 300, raisedAmountCents: 1_000 }];
+    const outcome = await outcomeOf(db({ operations: [closedRow, paid, rest], answers, tasks }));
+    expect(outcome).toMatchObject({ cardRefundOwedCents: 0, cardRefundClosedUnpaidCents: 700 });
+    expect(approvedAppealRefundedCents(2_500, outcome ?? {})).toBe(1_800);
+  });
+
+  it("another card refund's undone match is not this appeal's, and nothing more is read where no debt is owed again", async () => {
+    expect(await outcomeOf(db({ operations: [closedRow, owedAgain("ans1")], answers: [{ id: "ans1", paymentRecoveryOperationId: "op-other" }] }))).toMatchObject({ cardRefundState: "made", cardRefundOwedCents: 0 });
+    const store = db();
+    await outcomeOf(store);
+    expect(store.cardRefundDashboardAnswer.findMany).not.toHaveBeenCalled();
   });
 });
 

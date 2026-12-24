@@ -30,13 +30,20 @@
  *   back - read from the close's task, as a dismissed hand-back is (#4120),
  *   less any card refund Stripe made for it that was recorded after the close
  *   (`cardRefundSentAfterPaidAnotherWay`, the paid-twice reading).
+ * - Owed again (#5535, `INV-PAY-176`): a dashboard refund's match undone after
+ *   the row closed raised that debt on a row of its own, read exactly as the
+ *   appeal's own row is. What a part close left still owed
+ *   (`card_refund_still_owed_<record>`) is not read again: the close's own
+ *   unpaid rest already counts it.
  *
- * Read-only, three queries for a page of requests, and a fourth, for any
- * paid-another-way close, when one of the appeals' card refunds has SUCCEEDED.
+ * Read-only, three queries for a page of requests; a fourth, for any
+ * paid-another-way close, when one of the appeals' card refunds has SUCCEEDED;
+ * and one for the undone answers when a payment has a debt owed again.
  */
 import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/client";
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
@@ -96,7 +103,35 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
   return key === buildRefundRequestRefundRecoveryIdempotencyKey(requestId) || key === buildOrganiserChildAppealRefundKey(requestId);
 }
 
-type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask">;
+type OutcomeStore = Pick<PrismaClient, "payment" | "auditLog" | "manualRefundTask" | "cardRefundDashboardAnswer">;
+
+/** The row each debt owed again after an undone match was first owed on, by the new row's id (#5535). */
+async function undoneFromByRow(db: OutcomeStore, operations: ReadonlyArray<{ id: string; idempotencyKey: string }>): Promise<Map<string, string>> {
+  const answerIdByRow = new Map(
+    operations.flatMap(({ id, idempotencyKey }) => {
+      const source = cardRefundStillOwedSource(idempotencyKey);
+      return source?.kind === "undone-answer" ? [[id, source.answerId] as const] : [];
+    }),
+  );
+  if (answerIdByRow.size === 0) return new Map();
+  const answers = await db.cardRefundDashboardAnswer.findMany({
+    where: { id: { in: [...answerIdByRow.values()] } },
+    select: { id: true, paymentRecoveryOperationId: true },
+  });
+  return new Map(
+    [...answerIdByRow].flatMap(([rowId, answerId]) => {
+      const from = answers.find((answer) => answer.id === answerId)?.paymentRecoveryOperationId;
+      return from ? [[rowId, from] as const] : [];
+    }),
+  );
+}
+
+/** A row, and every row that owes its undone matches again (one of those can be matched and undone in turn). */
+function withOwedAgain<T extends { id: string }>(row: T, operations: readonly T[], undoneFrom: ReadonlyMap<string, string>): T[] {
+  const rows = [row];
+  for (const each of rows) rows.push(...operations.filter((next) => undoneFrom.get(next.id) === each.id));
+  return rows;
+}
 
 export async function readApprovedAppealOutcomes(
   db: OutcomeStore,
@@ -138,6 +173,8 @@ export async function readApprovedAppealOutcomes(
     }),
   ]);
 
+  const undoneFrom = await undoneFromByRow(db, payments.flatMap((payment) => payment.recoveryOperations));
+
   // #4120: an appeal's card refund closed as paid another way is SUCCEEDED; its close's task says how much.
   const closedRows = new Map<string, { requestId: string; cardAfterCloseCents: number }>();
   for (const payment of payments) {
@@ -151,10 +188,13 @@ export async function readApprovedAppealOutcomes(
     }
     const owing = { ...payment, recoveryOperations: [...payment.recoveryOperations, ...unqueued.values()] };
     const slicesById = new Map(cardRefundSlicesByOperation(owing).map(({ operation, slices }) => [operation.id, slices]));
+    const rowsOf = (requestId: string) => {
+      const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, requestId));
+      return row ? withOwedAgain(row, payment.recoveryOperations, undoneFrom) : [];
+    };
     const succeeded = new Map<string, string>();
     for (const request of appeals) {
-      const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, request.id));
-      if (row?.status === PaymentRecoveryOperationStatus.SUCCEEDED) succeeded.set(row.id, request.id);
+      for (const row of rowsOf(request.id)) if (row.status === PaymentRecoveryOperationStatus.SUCCEEDED) succeeded.set(row.id, request.id);
     }
     // A refund Stripe made before a close and recorded after it went back by card too (paid twice).
     const cardAfterClose = succeeded.size ? cardRefundSentAfterPaidAnotherWay(owing, new Set(succeeded.keys())) : new Map<string, number>();
@@ -162,10 +202,9 @@ export async function readApprovedAppealOutcomes(
     // The per-payment cap, shared by the payment's appeals in list order.
     let capLeftCents = openCardRefundOwedCents(owing);
     for (const request of appeals) {
-      const row = payment.recoveryOperations.find((each) => isAppealRefundRow(each, request.id));
-      const operation = row ?? unqueued.get(request.id);
-      if (!operation || (row && row.status === PaymentRecoveryOperationStatus.SUCCEEDED)) continue;
-      const slices = slicesById.get(operation.id) ?? [];
+      const open = rowsOf(request.id).filter((row) => row.status !== PaymentRecoveryOperationStatus.SUCCEEDED);
+      const audited = unqueued.get(request.id);
+      const slices = [...open, ...(audited ? [audited] : [])].flatMap((operation) => slicesById.get(operation.id) ?? []);
       const owedCents = Math.min(capLeftCents, slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0));
       capLeftCents -= owedCents;
       if (owedCents <= 0) continue;
@@ -175,9 +214,9 @@ export async function readApprovedAppealOutcomes(
       );
       outcomes.set(request.id, {
         ...NOTHING_OWED,
-        cardRefundState: !row ? "not_queued" : isPaymentRecoveryOperationInFlight(row) ? "retrying" : "dead",
+        cardRefundState: audited ? "not_queued" : open.some(isPaymentRecoveryOperationInFlight) ? "retrying" : "dead",
         cardRefundOwedCents: owedCents,
-        ...(row ? {} : { cardRefundRefusedCents: refusedCents, cardRefundUnansweredCents: owedCents - refusedCents }),
+        ...(!audited ? {} : { cardRefundRefusedCents: refusedCents, cardRefundUnansweredCents: owedCents - refusedCents }),
       });
     }
   }
@@ -195,7 +234,8 @@ export async function readApprovedAppealOutcomes(
       .filter((close) => close.occurrenceKey !== null && keys.includes(close.occurrenceKey))
       .reduce((sum, close) => sum + paidAnotherWayUnpaidCents(close), 0);
     const unpaidCents = Math.max(0, closedUnpaidCents - cardAfterCloseCents);
-    if (unpaidCents > 0) outcomes.set(requestId, { ...(outcomes.get(requestId) ?? NOTHING_OWED), cardRefundClosedUnpaidCents: unpaidCents });
+    const outcome = outcomes.get(requestId) ?? NOTHING_OWED;
+    if (unpaidCents > 0) outcomes.set(requestId, { ...outcome, cardRefundClosedUnpaidCents: outcome.cardRefundClosedUnpaidCents + unpaidCents });
   }
 
   for (const request of approved) {

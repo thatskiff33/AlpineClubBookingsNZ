@@ -131,7 +131,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
                     describeReason={false}
                     variant="outline"
                     size="sm"
-                    aria-label={`Undo the match of Stripe refund ${row.stripeRefundId} on booking ${row.bookingReference}`}
+                    aria-label={`Undo match of Stripe refund ${row.stripeRefundId} on booking ${row.bookingReference}`}
                     onClick={() => open(row)}
                   >
                     Undo match

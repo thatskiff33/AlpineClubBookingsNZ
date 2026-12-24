@@ -1,8 +1,8 @@
 /**
  * #5535 (owner decision, 24 Dec 2026: "Email, plus a list with Undo"; `INV-PAY-176`, `INV-INT-042`): THE OFFICERS ARE
  * TOLD ONCE OF EACH DASHBOARD REFUND THE APP MATCHED BY ITSELF. The match's own transaction stores the alert as owed, so
- * a match never commits without it; once committed, the alert is sent, and a send that fails or never starts is the
- * payments cron's sweep's to repeat. It is keyed by the answer, so a redelivered webhook, which matches nothing new,
+ * a match never commits without it. The refund webhook sends it once its Xero note is queued; a match the refund runner
+ * makes just before it sends, and any send that fails or never starts, are the payments cron's sweep's. It is keyed by the answer, so a redelivered webhook, which matches nothing new,
  * sends nothing. Only the answer's id is stored: the names and amount are read when it is sent.
  */
 import type { Prisma } from "@prisma/client";
@@ -34,7 +34,7 @@ export async function oweDashboardRefundMatchedAlerts(tx: Pick<Prisma.Transactio
   }
 }
 
-/** Once the match has committed. Never throws. */
+/** Once the match has committed, and after the caller's own money work: a slow mail provider must hold up neither. Never throws. */
 export async function sendDashboardRefundMatchedAlerts(answerIds: readonly string[]): Promise<void> {
   for (const answerId of answerIds) {
     await sendReplayableAdminAlertOnceEver({

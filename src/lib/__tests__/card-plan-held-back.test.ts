@@ -166,6 +166,47 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
   });
 });
 
+// #5535 (`INV-PAY-176`): a match undone after its row closed. The dashboard refund took that cash out of the charge the
+// row's slice names, so what the debt will be paid from is on the payment's other charges.
+describe("cardPlanHeldBackByTransaction: a match undone after its card refund closed", () => {
+  const undone = (transactionId: string, cents: number) =>
+    row({
+      id: "op-undone",
+      idempotencyKey: "card_refund_still_owed_answer-ans1",
+      amountCents: cents,
+      allocationPlan: [{ paymentTransactionId: transactionId, amountCents: cents, undoneRefundId: "re_dash" }],
+    });
+  const older = charge("txn-older", 20_000, 0);
+
+  it("MUTATION: holds the debt on the charges that still have cash, so a cancellation never plans it as free", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    const held = heldFor([undone("txn-emptied", 10_000)], [older, emptied]);
+    // MUTATION: place nothing beyond the slice's own charge and nothing of the older charge is held: $200 is then planned back while $100 is owed.
+    expect(Object.fromEntries(held)).toEqual({ "txn-emptied": 0, "txn-older": 10_000 });
+    expect(planCardRefundFromLedger([older, emptied], 20_000, held).plannedAmountCents).toBe(10_000);
+  });
+
+  it("holds each cent once: its own charge as far as that charge covers it, the rest elsewhere", () => {
+    const partly = charge("txn-partly", 10_000, 5, 7_000);
+    expect(Object.fromEntries(heldFor([undone("txn-partly", 8_000)], [older, partly]))).toEqual({ "txn-partly": 3_000, "txn-older": 5_000 });
+    const covers = charge("txn-covers", 10_000, 5, 2_000);
+    expect(Object.fromEntries(heldFor([undone("txn-covers", 8_000)], [older, covers]))).toEqual({ "txn-covers": 8_000 });
+  });
+
+  it("a plan-less row is placed past it", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    const newest = charge("txn-newest", 12_000, 10);
+    const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m9", amountCents: 6_000 });
+    // The $100 takes the newest charge first; the plan-less $60 takes its last $20, then $40 of the oldest.
+    expect(Object.fromEntries(heldFor([planless, undone("txn-emptied", 10_000)], [older, emptied, newest]))).toEqual({ "txn-emptied": 0, "txn-newest": 12_000, "txn-older": 4_000 });
+  });
+
+  it("any other row's plan stays on the charge it names", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    expect(Object.fromEntries(heldFor([owing("op-1", "txn-emptied", 10_000)], [older, emptied]))).toEqual({ "txn-emptied": 0 });
+  });
+});
+
 describe("cardPlanHeldBack (ALP-1033)", () => {
   const chargeB = charge("txn-b", 20_000, 0);
   const chargeA = charge("txn-a", 30_000, 5);

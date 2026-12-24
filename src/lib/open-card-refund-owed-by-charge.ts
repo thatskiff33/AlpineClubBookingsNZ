@@ -64,6 +64,22 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
 }
 
 /**
+ * #5535 (`INV-PAY-176`): of that, what is owed for a dashboard refund whose match was undone (`undoneRefundId`), by the
+ * charge the refund came out of. That refund's money has left the charge, so the charge alone may no longer cover the
+ * debt: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other charges. Uncapped.
+ */
+export function undoneMatchOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
+  const owed = new Map<string, number>();
+  for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
+    if (!isOpenCardRefundOperationStatus(operation.status)) continue;
+    for (const slice of slices) {
+      if (slice.undoneRefundId) owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
+    }
+  }
+  return owed;
+}
+
+/**
  * ALP-1024 review F2: what each open plan-less card refund row (not a
  * superseded intent's) still has to send, oldest raised first
  * (`compareCardRefundOperations`, the attribution's order). The runner derives

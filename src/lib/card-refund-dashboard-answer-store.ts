@@ -26,7 +26,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
-import { oweDashboardRefundMatchedAlerts, sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
+import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
   cardRefundSliceFailedRefundIds,
   isOwedCardRefundOperation,
@@ -60,7 +60,7 @@ export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;
   adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number }[]>;
-  /** The answer each of those matches was recorded as: the officers are told once of each (#5535). */
+  /** The answer each of those matches was recorded as: the officers are told once of each (`dashboard-refund-match-alert.ts`, #5535). */
   matchedAnswerIds: readonly string[];
 };
 
@@ -416,7 +416,7 @@ export async function followDashboardAnswersInJournal(
 
 /**
  * The charge's listing, in its own Payment-row transaction. Null when the table is absent. Each match's email is stored
- * in that transaction and sent once it has committed (#5535); a send that fails changes nothing here.
+ * in that transaction and never sent here (#5535): a caller about to move money must not wait on a mail provider.
  */
 export async function settleListedDashboardRefunds(input: {
   paymentId: string;
@@ -427,7 +427,7 @@ export async function settleListedDashboardRefunds(input: {
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
-  const settled = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, input.paymentId);
     const applied = await applyDashboardRefundAnswers(tx, input);
     const justAnswered = new Set([...applied.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
@@ -435,8 +435,6 @@ export async function settleListedDashboardRefunds(input: {
     await oweDashboardRefundMatchedAlerts(tx, applied.matchedAnswerIds);
     return applied;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
-  await sendDashboardRefundMatchedAlerts(settled.matchedAnswerIds);
-  return settled;
 }
 
 /** Every Stripe refund a live answer records as paying this debt. */

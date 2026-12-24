@@ -1,7 +1,7 @@
 /**
  * #5535 (`INV-PAY-176`): `closedMatchUndo`, the one reading of whether a dashboard-refund match can be undone after its
- * card refund closed. The Undo runs it under its locks (the real-PostgreSQL suites); the list and the email run it to
- * offer the Undo or say why not, so the three can never disagree.
+ * card refund closed, and `dashboardMatchUndoRefusal`, the reading for a match on any row. The Undo runs them under its
+ * locks (the real-PostgreSQL suites); the list and the email say the second, so the three can never disagree.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -101,6 +101,11 @@ describe("what the list and the email say of a match", () => {
     expect(refusal(open())).toBeNull();
     expect(refusal(open({ amountCents: 8_000 }))).toBe(CLOSED_MATCH_NOTHING_LEFT);
     expect(refusal(open({ amountCents: 15_000 }))).toBe(CLOSED_MATCH_TOO_LITTLE_LEFT);
+  });
+
+  it("MUTATION: never refuses a whole-group refund's open row by this payment's figure, which its money is no part of", () => {
+    const group = row({ status: "FAILED", succeededAt: null, idempotencyKey: "group_settlement_refund_recovery_set-1" });
+    expect(refusal(open({ recoveryOperations: [group] }))).toBeNull();
   });
 
   it("offers the Undo on an open card refund whose mark is already gone: the Undo still drops the answer", () => {

@@ -9,7 +9,7 @@ vi.mock("@/lib/dashboard-refund-match-alert", async (original) => ({
   sendDashboardRefundMatchedAlerts: sendMatched,
 }));
 
-import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import {
@@ -59,7 +59,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
       rows[0] ?? null,
   );
   const refundFindUnique = vi.fn(async () => ({ paymentId: "pay-1", stripeCreatedAt: new Date(CREATED * 1000) as Date | null }));
-  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string } | null> => ({ bookingId: "booking-1" }));
+  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string | null; recoveryOperations: unknown[] } | null> => ({ bookingId: "booking-1", recoveryOperations: rows }));
   const tx = {
     paymentRecoveryOperation: {
       findMany,
@@ -700,6 +700,34 @@ describe("an officer's answer", () => {
     spy.mockRestore();
   });
 
+  // #5535 review: the list offers no Undo here, so neither does the server.
+  it("MUTATION: refuses to undo an open row's match the payment can no longer owe again, and writes nothing", async () => {
+    const op = {
+      ...operation({ status: "FAILED" }),
+      paymentId: "pay-1",
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }],
+    };
+    const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
+    const paid = (amountCents: number) => ({
+      bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents, refundedAmountCents: 4_000, additionalAmountCents: 0,
+      additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
+      booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+      recoveryOperations: [{ ...op, succeededAt: null }], dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 4_000, status: "succeeded", createdAt: new Date(CREATED * 1000), stripeCreatedAt: new Date(CREATED * 1000) }],
+    });
+    const undo = async (amountCents: number) => {
+      const harness = txFor([op], [prior]);
+      harness.findUnique.mockResolvedValue(op);
+      harness.tx.payment.findUnique.mockResolvedValue(paid(amountCents));
+      const spy = withTransaction(harness.tx);
+      const done = await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1" }).then(() => null, (error: Error) => error.message);
+      spy.mockRestore();
+      return { done, wrote: harness.updates.length + harness.created.length };
+    };
+    expect(await undo(4_000)).toEqual({ done: CLOSED_MATCH_NOTHING_LEFT, wrote: 0 });
+    expect(await undo(9_000)).toEqual({ done: null, wrote: 2 });
+  });
+
   it("undoes the answer without an audit when the booking is already gone", async () => {
     const op = {
       ...operation({ status: "FAILED", bookingId: undefined, idempotencyKey: "group_settlement_refund_recovery_set-1" }),
@@ -709,7 +737,7 @@ describe("an officer's answer", () => {
     const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
     const { tx, created, audits, findUnique } = txFor([op], [prior]);
     findUnique.mockResolvedValue(op);
-    tx.payment.findUnique.mockResolvedValue(null);
+    tx.payment.findUnique.mockResolvedValueOnce({ bookingId: "booking-1", recoveryOperations: [op] }).mockResolvedValue(null);
     const spy = withTransaction(tx);
     await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1" });
     expect(created[0]).toMatchObject({ answered: false, source: "undo" });
@@ -922,25 +950,20 @@ describe("marks and listed answers", () => {
 
   // #5535 (owner decision, 24 Dec 2026): the officers are emailed once of each match the app makes by itself.
   describe("the officers' email", () => {
-    const settle = async (harness: ReturnType<typeof txFor>, refunds = [refund()], commit = true) => {
-      const sentBefore = sendMatched.mock.calls.length;
-      const spy = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (client: object) => Promise<unknown>) => {
-        const result = await fn(harness.tx);
-        expect(sendMatched).toHaveBeenCalledTimes(sentBefore);
-        if (!commit) throw new Error("commit failed");
-        return result;
-      }) as never);
+    const settle = async (harness: ReturnType<typeof txFor>) => {
+      const spy = vi.spyOn(prisma, "$transaction").mockImplementation(((fn: (client: object) => Promise<unknown>) => fn(harness.tx)) as never);
       try {
-        return await settleListedDashboardRefunds({ paymentId: "pay-1", paymentTransactionId: "txn-1", refunds });
+        return await settleListedDashboardRefunds({ paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()] });
       } finally {
         spy.mockRestore();
       }
     };
     afterEach(() => sendMatched.mockClear());
 
-    it("MUTATION: is stored with the match by its answer's id only, and sent once the match has committed", async () => {
+    // The webhook sends it after its Xero note (stripe-webhook-alerts.test.ts); a match the runner makes is the sweep's.
+    it("MUTATION: is stored with the match by its answer's id only, which the settle hands back and never sends itself", async () => {
       const harness = txFor([operation()]);
-      await settle(harness);
+      expect((await settle(harness))?.matchedAnswerIds).toEqual(["ans-1"]);
       expect(harness.owed).toEqual([
         {
           key: "once-ever-owed:dashboard-refund-matched:ans-1",
@@ -948,25 +971,19 @@ describe("marks and listed answers", () => {
           replayAlert: { label: "dashboard refund matched alert", alert: { kind: "dashboard-refund-matched", answerId: "ans-1" } },
         },
       ]);
-      expect(sendMatched.mock.calls).toEqual([[["ans-1"]]]);
-    });
-
-    it("MUTATION: is not sent when the match did not commit", async () => {
-      await expect(settle(txFor([operation()]), [refund()], false)).rejects.toThrow("commit failed");
       expect(sendMatched).not.toHaveBeenCalled();
     });
 
     it("MUTATION: is not raised for a question, nor for a refund already answered when the webhook comes again", async () => {
       const question = txFor([operation(), operation({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2" })]);
-      await settle(question);
+      expect((await settle(question))?.matchedAnswerIds).toEqual([]);
       const marked = operation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] });
       const stored = { id: "ans-1", stripeRefundId: "re_dash", amountCents: 4_000, answered: true, paymentId: "pay-1", paymentTransactionId: "txn-1", paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
       const replayed = txFor([marked], [stored]);
-      await settle(replayed);
+      expect((await settle(replayed))?.matchedAnswerIds).toEqual([]);
       expect(question.created).toHaveLength(1);
       expect(replayed.created).toEqual([]);
       expect([...question.owed, ...replayed.owed]).toEqual([]);
-      expect(sendMatched.mock.calls).toEqual([[[]], [[]]]);
     });
   });
 
