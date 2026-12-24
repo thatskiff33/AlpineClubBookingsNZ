@@ -339,8 +339,7 @@ async function resentTwice(debt: Debt) {
     it("holds the row when nothing proves which edit the failed refund paid", async () => {
       const { debt, refunds } = await twoEdits();
       // Made before slices carried their key, so the recorded maker is all there is.
-      const { [REFUND_SLICE_KEY_METADATA]: _key, ...unstamped } = refunds[0]!.metadata!;
-      const failing = { ...refunds[0]!, metadata: unstamped };
+      const failing = { ...refunds[0]!, metadata: Object.fromEntries(Object.entries(refunds[0]!.metadata!).filter(([name]) => name !== REFUND_SLICE_KEY_METADATA)) };
       const provider = stripe(debt, { elsewhere: [failing, refunds[1]!] });
       await webhook(debt, provider.elsewhere);
       provider.elsewhere[0] = { ...failing, status: "failed" };
