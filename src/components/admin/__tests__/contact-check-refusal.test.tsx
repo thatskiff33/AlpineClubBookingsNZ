@@ -157,6 +157,21 @@ describe("non-member owner form: the duplicate check", () => {
     typeEmail("");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("ignores a refusal that lands after the officer has typed something else", async () => {
+    let refuse!: () => void;
+    const slow = new Promise<Response>((resolve) => { refuse = () => resolve(refused()); });
+    const answers: Answer[] = [() => slow, found];
+    renderForm(() => answers.shift()!());
+    typeEmail("ridge@example.tes");
+    await waitFor(() => expect(answers).toHaveLength(1));
+    typeEmail("ridge@example.test");
+    await screen.findByText("Ridge School");
+    await act(async () => refuse());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Ridge School")).toBeInTheDocument();
+  });
 });
 
 it("names the access each route asks for", () => {

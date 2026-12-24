@@ -16,7 +16,7 @@ import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases"
 import type { CalendarEventDTO } from "@/lib/calendar-events";
 import { requireCalendarDate } from "@/lib/club-time";
 import { MEMBER_CALENDAR_CHANGE_FORBIDDEN, MEMBER_MEETING_JOIN_FORBIDDEN } from "@/lib/member-refusal-copy";
-import { ADMIN_MEETING_JOIN_FORBIDDEN, MEETING_JOIN_FAILED } from "../calendar-event-refusals";
+import { ADMIN_EVENT_CREATE_FORBIDDEN, ADMIN_MEETING_JOIN_FORBIDDEN, MEETING_JOIN_FAILED } from "../calendar-event-refusals";
 import { EventDialog } from "../event-dialog";
 
 type Answer = () => Response | Promise<Response>;
@@ -88,12 +88,19 @@ describe("adding an event", () => {
     },
     outcome: "the event was added",
     memberForbidden: MEMBER_CALENDAR_CHANGE_FORBIDDEN,
+    adminForbidden: ADMIN_EVENT_CREATE_FORBIDDEN,
     expectUnsaved: () => {
       expect(lastRequest()).toEqual(["/api/calendar/events", expect.objectContaining({ method: "POST" })]);
       expectDialogKept();
       expect(screen.getByLabelText("Title")).toHaveValue("Winter working bee");
     },
   });
+});
+
+it("names both ways in for adding an event and joining a meeting", () => {
+  for (const sentence of [ADMIN_EVENT_CREATE_FORBIDDEN, ADMIN_MEETING_JOIN_FORBIDDEN]) {
+    expect(sentence).toContain("It needs Lodge edit access or an active committee role.");
+  }
 });
 
 describe("editing an event", () => {

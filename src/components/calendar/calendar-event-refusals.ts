@@ -3,6 +3,15 @@ import { writeForAudience, type RefusalAudience, type WriteWording } from "@/hoo
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
 import { MEMBER_CALENDAR_CHANGE_FORBIDDEN, MEMBER_MEETING_JOIN_FORBIDDEN } from "@/lib/member-refusal-copy";
 
+/** What the create and join routes let in: committee members too, so Lodge edit is not the only way. */
+const COMMITTEE_OR_LODGE_EDIT =
+  "It needs Lodge edit access or an active committee role. Refresh the page to see the latest permissions.";
+
+/** Edit and delete ask for Lodge edit alone, so they keep the shared admin reason. */
+export const ADMIN_EVENT_CREATE_FORBIDDEN = `You cannot add this event. ${COMMITTEE_OR_LODGE_EDIT}`;
+
+export const ADMIN_MEETING_JOIN_FORBIDDEN = `You cannot open this meeting. ${COMMITTEE_OR_LODGE_EDIT}`;
+
 /**
  * How the calendar event dialog words a refused or unanswered request (#5347).
  *
@@ -20,6 +29,7 @@ const CALENDAR_WRITES = {
     failed: "Could not save the event. Please try again.",
     outcome: "the event was added",
     check: "Reload the calendar and look for the event before adding it again, or it may be added twice.",
+    bareForbidden: ADMIN_EVENT_CREATE_FORBIDDEN,
   },
   edit: {
     failed: "Could not save the event. Please try again.",
@@ -37,10 +47,6 @@ export const calendarWrite = (audience: RefusalAudience, write: keyof typeof CAL
   writeForAudience(audience, { ...CALENDAR_WRITES[write], moduleGated: true }, MEMBER_CALENDAR_CHANGE_FORBIDDEN);
 
 export const MEETING_JOIN_FAILED = "Could not open the meeting. Please try again.";
-
-/** The join route lets in committee members too, so Lodge edit is not the only way. */
-export const ADMIN_MEETING_JOIN_FORBIDDEN =
-  "You cannot open this meeting. It needs Lodge edit access or an active committee role. Refresh the page to see the latest permissions.";
 
 /**
  * The join link for one meeting, or the reason there is none. The route saves

@@ -8,7 +8,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@/lib/__tests__/support/club-time-render";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HutLeadersPage from "@/app/(admin)/admin/lodge-ops/hut-leaders/page";
 import { ELIGIBLE_MEMBERS_VIEW_FORBIDDEN_REASON } from "@/app/(admin)/admin/lodge-ops/hut-leaders/_components/use-eligible-members";
@@ -67,5 +67,21 @@ describe("Hut Leaders: who is staying on the picked nights", () => {
 
     expect(await screen.findByText(NOBODY)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("ignores a refusal for earlier nights that lands after other nights answered", async () => {
+    let refuse!: () => void;
+    const slow = new Promise<Response>((resolve) => {
+      refuse = () => resolve(Response.json({ error: "Forbidden" }, { status: 403 }));
+    });
+    const answers: Answer[] = [() => slow, () => Response.json({ members: [] })];
+    await pickNights(() => answers.shift()!());
+    await waitFor(() => expect(answers).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Last night"), { target: { value: "2099-07-13" } });
+    await screen.findByText(NOBODY);
+    await act(async () => refuse());
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText(NOBODY)).toBeInTheDocument();
   });
 });
