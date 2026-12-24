@@ -1691,10 +1691,10 @@ Every requester transition (accept, cancel, modification request, question) is
 written to AuditLog with `actor: "requester"`. Acceptance holds no new beds: the
 quote's `AWAITING_REVIEW` hold already holds them, so it has no capacity revert. The
 parent `BookingRequest` moves NEW -> VERIFIED -> QUOTED -> QUOTE_SENT -> ACCEPTED
-(requester accept), then APPROVED/CONVERTED only after officer review. NEW -> VERIFIED
+(requester accept), then APPROVED/CONVERTED only after officer review. It may instead
+move to CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. NEW -> VERIFIED
 happens only when the requester presses "Confirm my email" on the page the emailed link
-opens; opening the link changes nothing (`INV-AUTH-017`). It may instead move to
-CANCELLED (cancel), MODIFICATION_REQUESTED, or QUERY_PENDING. When an admin
+opens; opening the link changes nothing (`INV-AUTH-017`). When an admin
 sends a quote, the email-delivery result is recorded so the team can tell whether the
 requester actually received the link.
 

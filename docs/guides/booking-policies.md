@@ -145,8 +145,8 @@ rules — see
    member commits to nights: making a booking, changing the dates of an existing
    one, and joining a group booking — including a non-member signing up through
    a group's public link, who is checked both when they ask to join and again
-   when they click the confirmation email, so a rule you tighten in between is
-   honoured, and accepting a waitlist offer — including an offer for a different
+   when they press the button on the page the confirmation email opens, so a
+   rule you tighten in between is honoured, and accepting a waitlist offer — including an offer for a different
    lodge, which is checked against that lodge's own rules. Admins and booking
    officers can still override the rule when booking or editing **on behalf of**
    a member; an admin booking for themselves is held to it like anyone else.
