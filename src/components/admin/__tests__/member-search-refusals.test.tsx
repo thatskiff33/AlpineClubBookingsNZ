@@ -15,8 +15,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemberPicker } from "@/components/admin/member-picker";
 import { FamilyGroupEditor } from "@/components/admin/family-group-editor";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
-import { htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
+import { MEMBER_SEARCH_FORBIDDEN_REASON, MEMBER_SEARCH_UNAUTHORISED_REASON } from "@/hooks/member-search-refusal";
+import { htmlErrorPage, itWordsARefusedMemberSearch } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("@/components/admin/family-groups/request-review-section", () => ({
   FamilyGroupRequestReviewSection: () => <div />,
@@ -94,14 +94,7 @@ describe.each(surfaces)("Member search in the $name", ({ render: open }) => {
     expect(screen.queryByText("Forbidden")).not.toBeInTheDocument();
   });
 
-  it("shows the view sentence for the 401 these two routes send an admin who lacks Membership view", async () => {
-    await type(() => Response.json({ error: "Unauthorized" }, { status: 401 }));
-
-    const shown = (await screen.findByRole("alert")).textContent ?? "";
-    expect(shown).toContain(MEMBER_SEARCH_FORBIDDEN_REASON);
-    expect(shown).toContain("Your sign-in may have expired.");
-    expect(screen.queryByText("Unauthorized")).not.toBeInTheDocument();
-  });
+  itWordsARefusedMemberSearch({ submit: async (search) => void (await type(search)) });
 
   it("keeps a worded 403's own sentence", async () => {
     await type(() => Response.json({ error: WORDED }, { status: 403 }));
@@ -157,5 +150,13 @@ describe("Member picker: a refusal after a good search", () => {
 
     expect(await screen.findByText("No members found")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("the sentence for the member search's 401", () => {
+  it("claims neither cause as fact, and says what to do", () => {
+    expect(MEMBER_SEARCH_UNAUTHORISED_REASON).toBe(
+      "The member search was refused. Either your sign-in has expired or your admin role does not have Membership view access. Refresh the page, and sign in again if you are asked to.",
+    );
   });
 });

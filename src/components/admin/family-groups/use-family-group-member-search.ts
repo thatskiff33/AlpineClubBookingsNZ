@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo } from "react";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
 import type { MemberIdentityOption } from "@/lib/admin-family-group-ui-helpers";
 
@@ -22,7 +21,6 @@ export function useFamilyGroupMemberSearch(query: string, selectedMembers: Membe
   } = useDebouncedMemberSearch<MemberIdentityOption>({
     query,
     endpoint: "/api/admin/family-groups/member-search",
-    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
   });
   const searchResults = useMemo(() => {
     const selectedIds = new Set(selectedMembers.map((member) => member.id));

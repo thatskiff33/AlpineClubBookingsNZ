@@ -8,7 +8,6 @@ import {
   shouldDefaultLinkSideEffects,
 } from "@/lib/admin-member-detail-helpers";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import {
   NZ_COUNTRY_NAME,
   withDefaultNzCountry,
@@ -118,7 +117,7 @@ export function useMemberDependentDialog({
     query: linkDependentSearch,
     enabled: dependentOpen && dependentMode === "link" && Boolean(memberId),
     params: { pageSize: "8", dependentLinkEligibleFor: memberId ?? "" },
-    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
+    errorFallback: "Failed to search members",
     // #2254: the two empty-state signals live beside `members` in the response,
     // and neither may be inferred from the rendered list (it is filtered
     // client-side below). `onResponse` hands over the whole body for exactly

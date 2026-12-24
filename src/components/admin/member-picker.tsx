@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { isLodgeKioskAccount } from "@/lib/member-roles";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 
 export interface PickedMember {
   id: string;
@@ -49,7 +48,6 @@ export function MemberPicker({
   >({
     query,
     params: { active: "true", pageSize: "8" },
-    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
     // Every completed search opens the dropdown, even an empty one — the
     // "No members found" panel needs it.
     onResults: () => setShowDropdown(true),

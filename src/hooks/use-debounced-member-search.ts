@@ -1,34 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ApiRefusalError, jsonObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
-import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import { refusalMessageOr } from "@/lib/api-error-message";
+import { readMemberSearch } from "@/hooks/member-search-refusal";
 
 const MIN_QUERY_LENGTH = 2;
 const DEBOUNCE_MS = 300;
 
 // Stable identity so the inactive state doesn't churn consumers' memos.
 const NO_RESULTS: never[] = [];
-
-/**
- * How a refused search reads (#5347). A worded 403 keeps its own sentence; the
- * bare word "Forbidden" shows the caller's `viewForbiddenReason`. The two
- * member search routes answer an admin who lacks Membership view with a 401
- * ("Unauthorized"), not a 403, and that 401 is also what a lapsed sign-in
- * gets, so a 401 shows the same sentence behind a note that the sign-in may
- * have expired. A 5xx, or a reply with no sentence, shows the screen's
- * `fallback`.
- */
-export function memberSearchRefusal(
-  status: number,
-  body: unknown,
-  fallback: string,
-  viewForbiddenReason: string,
-): ApiRefusalError {
-  return status === 401
-    ? loadRefusalFromBody(403, null, fallback, `Your sign-in may have expired. ${viewForbiddenReason}`)
-    : loadRefusalFromBody(status, body, fallback, viewForbiddenReason);
-}
 
 /**
  * Debounced admin member search against GET /api/admin/members — the shared
@@ -39,7 +19,8 @@ export function memberSearchRefusal(
  * reach 2 characters (and `enabled` must hold) before anything is fetched; a
  * pending fetch is discarded when the query changes or the consumer unmounts,
  * so stale responses can never overwrite newer ones. A failed search clears
- * the results and surfaces its message via `error` ("" while healthy).
+ * the results and surfaces its message via `error` ("" while healthy), worded
+ * by `memberSearchRefusal`.
  *
  * `total` is the endpoint's own count of everything the query matched, not the
  * number of rows returned: a caller passing `pageSize` can compare the two to
@@ -77,12 +58,13 @@ export function memberSearchRefusal(
 export function useDebouncedMemberSearch<TMember>(options: {
   query: string;
   /**
-   * The endpoint to search. Defaults to `/api/admin/members`; the only other
-   * caller today is the family-group member lookup (#2568), which answers with a
-   * calculated age instead of a date of birth. Any alternative must keep the
-   * same response shape — a `members` array and an optional numeric `total`.
+   * The endpoint to search. Defaults to `/api/admin/members`; the other is the
+   * family-group member lookup (#2568), which answers with a calculated age
+   * instead of a date of birth. Both answer with a `members` array and an
+   * optional numeric `total`, and both need Membership view, which is what a
+   * refusal says (#5347): a third would need its own wording there.
    */
-  endpoint?: string;
+  endpoint?: "/api/admin/members" | "/api/admin/family-groups/member-search";
   /** Extra query parameters sent alongside `q`. */
   params?: Readonly<Record<string, string>>;
   /** Gate beyond the length check (e.g. only while an assign panel is open). */
@@ -96,12 +78,6 @@ export function useDebouncedMemberSearch<TMember>(options: {
   onResponse?: (payload: unknown) => void;
   /** `error` message when a failure carries no message of its own. */
   errorFallback?: string;
-  /**
-   * What a refused search says when the server sends the bare "Forbidden": the
-   * permission the endpoint needs, in the caller's words. Required, so a new
-   * caller cannot leave it out and show the raw word (#5347).
-   */
-  viewForbiddenReason: string;
 }): {
   results: TMember[];
   searching: boolean;
@@ -115,7 +91,6 @@ export function useDebouncedMemberSearch<TMember>(options: {
     enabled = true,
     endpoint = "/api/admin/members",
     errorFallback = "Failed to search members",
-    viewForbiddenReason,
   } = options;
   const [results, setResults] = useState<TMember[]>([]);
   const [total, setTotal] = useState(0);
@@ -154,13 +129,7 @@ export function useDebouncedMemberSearch<TMember>(options: {
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`${endpoint}?${paramsKey}`);
-        const data = await res.json().catch(() => null);
-        if (!res.ok) {
-          throw memberSearchRefusal(res.status, data, errorFallback, viewForbiddenReason);
-        }
-        // A good status with a page that is not JSON is no answer, and must not
-        // read as "no members matched".
-        if (jsonObjectOrNull(data) === null) throw new ApiRefusalError(errorFallback);
+        const data = await readMemberSearch(res, errorFallback);
         if (!cancelled) {
           const members = (data.members ?? []) as TMember[];
           setResults(members);
@@ -192,7 +161,7 @@ export function useDebouncedMemberSearch<TMember>(options: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active, endpoint, paramsKey, errorFallback, viewForbiddenReason]);
+  }, [active, endpoint, paramsKey, errorFallback]);
 
   // Derive the inactive state at render time (the effect's own clear only
   // lands after paint): clearing the query — e.g. a picker resetting itself

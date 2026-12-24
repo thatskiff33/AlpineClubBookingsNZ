@@ -2,7 +2,6 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import type { EmailInheritanceSearchResult } from "../_types";
 
 interface UseInheritEmailSearchParams {
@@ -37,7 +36,6 @@ export function useInheritEmailSearch({
       excludeId: memberId ?? "",
     },
     errorFallback: "Failed to search eligible adult members",
-    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
   });
 
   const results = useMemo(

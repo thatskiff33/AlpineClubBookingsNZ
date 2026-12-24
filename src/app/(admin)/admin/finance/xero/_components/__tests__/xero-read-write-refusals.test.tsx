@@ -20,7 +20,9 @@ import {
   itShowsEveryAnsweredRefusal,
   itWordsA403Save,
   itWordsABareForbiddenLoad,
+  itWordsARefusedMemberSearch,
 } from "@/lib/__tests__/support/failed-write-cases"
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal"
 import { financeViewForbidden } from "../../../_lib/finance-refusals"
 
 const session = vi.hoisted(() => ({
@@ -83,16 +85,7 @@ async function searchContacts(answer: Answer) {
 
 const CONTACT = { contactId: "xero-1", name: "Riley Chen", firstName: "Riley", lastName: "Chen", email: "riley@example.org", canImportAsMember: true }
 
-async function importContact(answer: Answer) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string) => {
-      const url = String(input)
-      if (url.startsWith("/api/admin/members?")) return Response.json({ members: [] })
-      if (url.startsWith("/api/admin/xero/search-contacts?")) return Response.json({ contacts: [CONTACT] })
-      return answer()
-    }),
-  )
+function renderSyncPanel() {
   render(
     <ContactSyncPanel
       connected
@@ -109,6 +102,29 @@ async function importContact(answer: Answer) {
     />,
   )
   fireEvent.change(screen.getByPlaceholderText(/Search local members and Xero contacts/i), { target: { value: "Riley" } })
+}
+
+async function searchMembers(answer: Answer) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) =>
+      String(input).startsWith("/api/admin/members?") ? answer() : Response.json({ contacts: [] }),
+    ),
+  )
+  renderSyncPanel()
+}
+
+async function importContact(answer: Answer) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith("/api/admin/members?")) return Response.json({ members: [] })
+      if (url.startsWith("/api/admin/xero/search-contacts?")) return Response.json({ contacts: [CONTACT] })
+      return answer()
+    }),
+  )
+  renderSyncPanel()
   fireEvent.click(await screen.findByRole("button", { name: "Import" }, { timeout: 5000 }))
 }
 
@@ -126,6 +142,14 @@ describe("the Stripe fee card's reads", () => {
     itKeepsAWordedForbiddenLoad({ submit })
     itShowsEveryAnsweredRefusal({ submit, fallback })
   })
+})
+
+describe("the contact sync panel's member search", () => {
+  // Finance admins open this panel, and the search route needs Membership view.
+  itWordsABareForbiddenLoad({ submit: searchMembers, viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON })
+  itKeepsAWordedForbiddenLoad({ submit: searchMembers })
+  itWordsARefusedMemberSearch({ submit: searchMembers })
+  itShowsEveryAnsweredRefusal({ submit: searchMembers, fallback: "Failed to search members" })
 })
 
 describe("importing a Xero contact as a member", () => {

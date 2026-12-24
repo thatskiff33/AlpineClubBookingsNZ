@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { xeroWriteSentence } from "../../_lib/xero-refusals"
-import { fetchJson, postJson, XERO_ACTION_NETWORK_ERROR, type ActionResponse } from "./api"
+import { fetchJson, postJson, XERO_ACTION_NETWORK_ERROR, XeroRequestError, type ActionResponse } from "./api"
+import { memberSearchRefusal } from "@/hooks/member-search-refusal"
 import { SectionCard, type ToggleSection } from "./shared"
 import { xeroSectionId } from "./types"
 import type { ForceSyncBookingOption, ForceSyncMemberOption, ForceSyncXeroContactOption, SyncResult } from "./types"
@@ -24,6 +25,13 @@ import { adminHref } from "@/lib/admin-hubs";
 type ForceSyncType = "CONTACT" | "INVOICE" | "MEMBERSHIP"
 
 const IMPORT_FALLBACK = "Failed to import Xero contact"
+const MEMBER_SEARCH_FALLBACK = "Failed to search members"
+
+/** A refused member search is worded by its own rule, not as a read of Xero (#5347). */
+function memberSearchMessage(err: unknown): string {
+  if (err instanceof XeroRequestError) return memberSearchRefusal(err.status, err.body, MEMBER_SEARCH_FALLBACK).message
+  return err instanceof Error ? err.message : MEMBER_SEARCH_FALLBACK
+}
 
 export function ContactSyncPanel({
   connected,
@@ -115,7 +123,7 @@ export function ContactSyncPanel({
     setMemberSearching(true)
     const timer = window.setTimeout(async () => {
       try {
-        const data = await fetchJson<{ members?: ForceSyncMemberOption[] }>(`/api/admin/members?q=${encodeURIComponent(query)}&pageSize=8`, undefined, "Failed to search members")
+        const data = await fetchJson<{ members?: ForceSyncMemberOption[] }>(`/api/admin/members?q=${encodeURIComponent(query)}&pageSize=8`, undefined, MEMBER_SEARCH_FALLBACK)
         if (!cancelled) {
           setMemberResults(
             (data.members ?? []).map((member) => ({
@@ -131,7 +139,7 @@ export function ContactSyncPanel({
       } catch (err) {
         if (!cancelled) {
           setMemberResults([])
-          showActionError(err instanceof Error ? err.message : "Failed to search members")
+          showActionError(memberSearchMessage(err))
         }
       } finally {
         if (!cancelled) setMemberSearching(false)
