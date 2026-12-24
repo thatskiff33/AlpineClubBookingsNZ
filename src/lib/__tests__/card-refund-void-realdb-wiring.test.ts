@@ -15,7 +15,7 @@ const read = (path: string) => readFileSync(resolve(__dirname, "../../..", path)
 describe("the voided card refund note proofs stay wired into CI (#6010)", () => {
   it.each([
     ["card-refund-void-hold", "MUTATION: Retry on a note held in full is refused with the reason and queues nothing, and the list says it waits for an officer"],
-    ["card-refund-void-queued-note", "MUTATION: voided between the run's coverage read and its hold read: nothing is made, and the $30 is still listed and raised next"],
+    ["card-refund-void-queued-note", "MUTATION: voided between the run's coverage read and its hold read: nothing is made, and the next run makes the $30"],
     ["card-refund-void-answer", "MUTATION: %s ask for a new note at once: one answer is recorded"],
   ])("%s is imported by the race harness CI runs against a real database, and listed in kept-change-realdb", (suite, proof) => {
     expect(read("src/lib/__tests__/concurrency-lock-races.realdb.test.ts")).toContain(`import "./${suite}.realdb.test";`);
