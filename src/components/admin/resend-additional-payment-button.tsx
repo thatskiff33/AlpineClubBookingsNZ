@@ -57,7 +57,7 @@ export function ResendAdditionalPaymentButton({
       }
       const body = await readApiErrorBody(res);
       if (!res.ok) {
-        // The route words its 502 and 503 ("nothing was sent"); any other server
+        // The route words its 502 (could not send) and 503 (nothing was sent); any other server
         // fault may follow the send (its audit row is written after it).
         setError(
           writeOutcomeSentence(res.status, body, {

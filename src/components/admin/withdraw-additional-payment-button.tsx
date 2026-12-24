@@ -59,7 +59,7 @@ export function WithdrawAdditionalPaymentButton({
       }
       const body = await readApiErrorBody(res);
       if (!res.ok) {
-        // The route words its 502 ("nothing was changed") and its busy 503 ("check
+        // The route words its 502 (not confirmed, nothing owing changed) and its busy 503 ("check
         // the status first"); any other server fault may follow the card
         // request's cancellation, which runs before the ledger write.
         setError(

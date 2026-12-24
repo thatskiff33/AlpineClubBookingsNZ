@@ -77,7 +77,7 @@ export function BookingImportDialog({
   const [mapping, setMapping] = useState<BookingImportColumnMapping>({})
   const [dateFormat, setDateFormat] = useState<MemberImportDateFormat>(DEFAULT_MEMBER_IMPORT_DATE_FORMAT)
   const [preview, setPreview] = useState<Preview | null>(null)
-  const [progress, setProgress] = useState<{ imported: number; refused: number; remaining: number } | null>(null)
+  const [progress, setProgress] = useState<{ imported: number; refused: number; remaining: number } | "starting" | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -139,8 +139,8 @@ export function BookingImportDialog({
     if (!preview) return
     setBusy(true)
     setError("")
-    const totals = { imported: 0, refused: 0, remaining: preview.plan.importTotals.bookings }
-    setProgress(totals)
+    // No figures until the first slice answers: on a resume, bookings are already imported.
+    setProgress("starting")
     try {
       // One slice per call; the batch key resumes the same batch each time.
       for (;;) {
@@ -172,10 +172,7 @@ export function BookingImportDialog({
           return
         }
         // The route reports the batch's figures to date, so each slice replaces the last.
-        totals.imported = slice.imported
-        totals.refused = slice.refused
-        totals.remaining = slice.remaining
-        setProgress({ ...totals })
+        setProgress({ imported: slice.imported, refused: slice.refused, remaining: slice.remaining })
         if (slice.remaining === 0) {
           onOpenChange(false)
           await onImported(slice.batchId)
@@ -186,6 +183,7 @@ export function BookingImportDialog({
       setError(IMPORT_DROPPED)
     } finally {
       setBusy(false)
+      setProgress(null)
     }
   }
 
@@ -284,7 +282,9 @@ export function BookingImportDialog({
         ) : null}
         {progress && busy ? (
           <p role="status" className="text-sm text-muted-foreground">
-            Imported {progress.imported}, refused {progress.refused}; {progress.remaining} still to do.
+            {progress === "starting"
+              ? "Importing..."
+              : `Imported ${progress.imported}, refused ${progress.refused}; ${progress.remaining} still to do.`}
           </p>
         ) : null}
 

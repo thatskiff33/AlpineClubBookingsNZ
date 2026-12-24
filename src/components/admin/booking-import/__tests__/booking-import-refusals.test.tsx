@@ -158,6 +158,16 @@ describe("import dialog: the confirm", () => {
     expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was written");
   });
 
+  it("shows no figures until the first slice answers, so a resumed import never says 'Imported 0'", async () => {
+    let release: (answer: Response) => void = () => {};
+    serveImport({ confirm: () => new Promise<Response>((resolve) => (release = resolve)) });
+    await reachConfirm();
+    expect(await screen.findByRole("status")).toHaveTextContent(/^Importing\.\.\.$/);
+    release(reply(500, { error: "PrismaClientKnownRequestError" }));
+    await says(IMPORT_STOPPED);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("shows the batch's figures to date as each slice reports them, not a running sum", async () => {
     // The route returns the whole batch's imported and refused counts every time.
     const slices = [
@@ -206,7 +216,7 @@ describe("import dialog: the confirm", () => {
     expect(screen.getByRole("alert")).not.toHaveTextContent(IMPORT_DROPPED);
   });
 
-  it("says a later slice's server fault stopped it, with the earlier progress kept", async () => {
+  it("says a later slice's server fault stopped it, and to confirm again", async () => {
     let calls = 0;
     serveImport({
       confirm: () => (++calls === 1 ? reply(200, { batchId: "batch-1", imported: 1, refused: 0, remaining: 1 }) : reply(500, { error: "PrismaClientKnownRequestError" })),
@@ -281,7 +291,7 @@ describe("import batch page: the reversal", () => {
     await waitFor(() => expect(dialog).toHaveTextContent(REVERSE_DROPPED));
     await waitFor(() => expect(loads).toBe(2));
     // The load error sits beside the page; the dialog still offers to reverse again.
-    expect(await screen.findByText(/The import batch could not be loaded/)).toBeInTheDocument();
+    expect(await screen.findByText(/The import batch could not be loaded.*The figures below are from before this/)).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toHaveTextContent(REVERSE_DROPPED);
     expect(screen.getAllByRole("button", { name: "Reverse batch" }).at(-1)).toBeEnabled();
     expect(screen.getByText("Lodge")).toBeInTheDocument();

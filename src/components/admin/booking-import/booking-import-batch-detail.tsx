@@ -129,10 +129,11 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
   }
 
   // Once the batch has been shown, a failed reload (after a reversal) keeps the page
-  // and the dialog, and shows its error beside them.
+  // and the dialog, and shows its error beside them, saying the figures are old.
   const loadAlert = loadError ? (
     <p role="alert" className="text-sm text-destructive">
       {loadError}
+      {detail ? " The figures below are from before this and may be out of date." : null}
     </p>
   ) : null
   if (!detail) return loadAlert ?? <p className="text-sm text-muted-foreground">Loading...</p>
