@@ -250,8 +250,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
     findUniqueOrThrow.mockResolvedValue({ ...facts, booking: { status: "CANCELLED", finalPriceCents: 30_000 } });
     mocks.owed.mockResolvedValue({ dueCents: 30_000 });
     await record();
-    // The refunded total it stands on is kept, for the recheck at the send: the price says nothing by then.
-    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0, uncountedNote: { cancelledRefundedCents: 0 } } });
+    expect(create.mock.calls[0]![0].data).toMatchObject({ amountCents: 10_000, snapshot: { owedCents: 0 } });
     expect(mocks.owed).not.toHaveBeenCalled();
   });
 
@@ -323,7 +322,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 },
       alertSentAt: null,
     } as IbUncountedNoteSnapshot;
-    const recheck = (now: { refundedAmountCents?: number; status?: string; cancelledRefundedCents?: number } = {}) => {
+    const recheck = (now: { refundedAmountCents?: number; status?: string } = {}) => {
       findUniqueOrThrow.mockResolvedValue({
         ...facts,
         amountCents: 30_000,
@@ -333,10 +332,7 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
       return recheckUncountedNoteExcess({
         id: "marker",
         bookingId: "booking-1",
-        snapshot: {
-          ...snapshot,
-          uncountedNote: { ...snapshot.uncountedNote, ...(now.cancelledRefundedCents === undefined ? {} : { cancelledRefundedCents: now.cancelledRefundedCents }) },
-        },
+        snapshot,
       });
     };
     beforeEach(() => {
@@ -384,13 +380,6 @@ describe("the excess a credit note that stopped counting leaves on a bank transf
 
     it("MUTATION: a cancel since that refunded everything recorded closes the marker", async () => {
       expect(await recheck({ refundedAmountCents: 30_000, status: "CANCELLED" })).toBeNull();
-    });
-
-    it("MUTATION: on a booking already cancelled when the note stopped counting, the note counted again closes the marker although a policy kept the rest", async () => {
-      expect(await recheck({ refundedAmountCents: 15_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toBeNull();
-      expect(await recheck({ refundedAmountCents: 9_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toMatchObject({ uncountedNote: { excessCents: 6_000 } });
-      // A total that fell again since is another note's, which records its own.
-      expect(await recheck({ refundedAmountCents: 1_000, status: "CANCELLED", cancelledRefundedCents: 5_000 })).toMatchObject({ uncountedNote: { excessCents: 10_000 } });
     });
 
     it("a payment no longer there has nothing to recheck, and the marker's own figures are sent", async () => {

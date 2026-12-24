@@ -142,6 +142,7 @@ import { CANCEL_REFUND_REFUSED_MESSAGE, CancelRefundRefusedError } from "@/lib/b
 import { appendReturnedCreditSentence } from "@/lib/booking-cancel-credit-sentence";
 import type { CancelBookingResponse } from "@/lib/booking-cancel-result";
 import { bookingNoCardRefundAtRaiseContext } from "@/lib/hand-back-no-card-refund-at-raise";
+import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 
 // The no-payment / holding statuses the shared cancel path may flip straight to
 // CANCELLED with no refund and no external-provider (Stripe/Xero) work. A strict
@@ -1851,6 +1852,9 @@ async function claimPaidCancellation(
         cardShortfall = await raiseCancelCardShortfallHandBack(tx, { bookingId, paymentId: payment.id, refundAmountCents, plannedCardRefundCents, format, journal, actorMemberId: sessionUserId });
       }
     }
+
+    // #5561 (`INV-PAY-180`): what this keeps above the price for a credit note whose void nothing reported, asked about.
+    await recordCancelKeptNoteExcess(tx, { payment, organiserSettled: fresh.organiserSettled, paidAboveRefundableCents: money.paidAboveRefundableCents });
 
     // #3611: the stay is taken back and what the policy keeps posts as one
     // CANCELLATION_FEE, from the figures frozen above — under the lock(1) this

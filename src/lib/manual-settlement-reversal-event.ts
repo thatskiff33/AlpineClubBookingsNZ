@@ -254,10 +254,9 @@ export interface IbUncountedNoteSnapshot extends IbSettlementFigureCheckSnapshot
   cashComplete: false;
   /**
    * The note that stopped counting, when one was named, and the cents it left
-   * above the booking. `cancelledRefundedCents` is the refunded total it left on
-   * a booking already cancelled, whose price no longer says when the note is back.
+   * above the booking.
    */
-  uncountedNote: { creditNoteId: string | null; excessCents: number; cancelledRefundedCents?: number };
+  uncountedNote: { creditNoteId: string | null; excessCents: number };
 }
 
 export type IbSettlementFigureCheckEventSnapshot = IbSettleFigureSnapshot | IbUncountedNoteSnapshot;

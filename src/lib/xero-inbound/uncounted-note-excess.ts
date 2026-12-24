@@ -102,7 +102,7 @@ type PaymentFacts = Awaited<ReturnType<typeof readPaymentFacts>>;
 async function readAboveBooking(tx: Prisma.TransactionClient, facts: PaymentFacts) {
   // Cash an open hand-back already promises is on its way to the member (`INV-PAY-117`).
   const keptCents = facts.amountCents - facts.refundedAmountCents - (await openNonCancellationHandBackCents(tx, facts.id));
-  if (facts.booking.status === BookingStatus.CANCELLED) return { cancelled: true, aboveCents: keptCents, owedCents: 0, hasSupplementaryInvoice: false };
+  if (facts.booking.status === BookingStatus.CANCELLED) return { aboveCents: keptCents, owedCents: 0, hasSupplementaryInvoice: false };
   const { dueCents: owedCents } = await readBookingAmountOwed(
     { id: facts.bookingId, finalPriceCents: facts.booking.finalPriceCents, payment: { changeFeeCents: facts.changeFeeCents } },
     tx,
@@ -118,7 +118,6 @@ async function readAboveBooking(tx: Prisma.TransactionClient, facts: PaymentFact
     notYetLinked: true,
   });
   return {
-    cancelled: false,
     aboveCents: keptCents - Math.max(0, owedCents - askedCents - supplementaryCents),
     owedCents,
     hasSupplementaryInvoice: supplementaryCents > 0,
@@ -160,7 +159,7 @@ export async function recordUncountedNoteExcess(
     xeroInvoiceNumber: facts.xeroInvoiceNumber,
     owedCents: above.owedCents,
     hasSupplementaryInvoice: above.hasSupplementaryInvoice,
-    uncountedNote: { creditNoteId, excessCents, ...(above.cancelled ? { cancelledRefundedCents: decided.refundedAmountCents } : {}) },
+    uncountedNote: { creditNoteId, excessCents },
   });
 }
 
@@ -207,9 +206,9 @@ export async function writeUncountedNoteMarker(
  * marker has been closed. Its excess can only shrink: money another change left
  * above the booking is that change's to report.
  *
- * On a booking cancelled before the note stopped counting the price says
- * nothing, so what the refunded total has risen by since is taken off instead:
- * the note back on the invoice, or a refund recorded.
+ * On a cancelled booking the price says nothing, so all that is still kept
+ * stands above it: where a cancellation policy kept money too, a note put back
+ * since does not show, and the ask is still sent. It says nothing is needed then.
  *
  * Its transaction holds the Payment row alone, reads, and writes only the
  * marker, so it composes with no other tier. A note voided again after a close
@@ -221,15 +220,13 @@ export async function recheckUncountedNoteExcess(marker: {
   snapshot: IbUncountedNoteSnapshot;
 }): Promise<IbUncountedNoteSnapshot | null> {
   const { snapshot } = marker;
-  const { excessCents, cancelledRefundedCents } = snapshot.uncountedNote;
   return prisma.$transaction(async (tx) => {
     const payment = await tx.payment.findUnique({ where: { bookingId: marker.bookingId }, select: { id: true } });
     if (!payment) return snapshot;
     await lockPaymentForRefundedTotal(tx, payment.id);
     const facts = await readPaymentFacts(tx, payment.id);
     const above = await readAboveBooking(tx, facts);
-    const refundedSinceCents = cancelledRefundedCents === undefined ? 0 : Math.max(0, facts.refundedAmountCents - cancelledRefundedCents);
-    const leftCents = Math.min(excessCents - refundedSinceCents, above.aboveCents);
+    const leftCents = Math.min(snapshot.uncountedNote.excessCents, above.aboveCents);
     if (leftCents <= 0) {
       await tx.bookingEvent.updateMany({
         where: { id: marker.id, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
