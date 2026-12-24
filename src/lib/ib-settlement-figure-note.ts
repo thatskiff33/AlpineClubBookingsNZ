@@ -51,7 +51,7 @@ export function ibSettlementFigureParagraph(input: {
     parts.push(
       `A Xero credit note the app had counted as money refunded on this bank transfer no longer counts, usually because it was cancelled in Xero or taken off the invoice. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
       "Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.",
-      `The app does not know whether the member paid that ${input.uncountedExcess}. The app has not given that money back, and a cancellation may not: check the invoice in Xero. If the member paid it, refund or credit it.`,
+      `The app does not know whether the member paid that ${input.uncountedExcess}. The app has not given that money back, and a cancellation may not: check the invoice in Xero. If the member paid it, refund or credit it. If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.`,
       `${NO_SCREEN_TO_CORRECT_A_BANK_PAYMENT}.`,
     );
   }

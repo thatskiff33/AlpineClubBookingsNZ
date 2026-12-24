@@ -5206,19 +5206,19 @@ One live answer per Stripe dashboard refund. Never by time and amount.
 **Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
 
 - **A credit note that stops counting, leaving a bank transfer above its
-  booking, is put to an officer** (#5561). A kept receipt counts an invoice
+  booking, goes to an officer** (#5561). A kept receipt counts an invoice
   correction as refunded (`INV-PAY-126`), so voiding or unapplying the note
   raises the money kept, and a cancel keeps any above the price and change fee.
 - **It moves nothing**: the app cannot tell if the member paid it.
-- **What is asked about** (`recordUncountedNoteExcess`): on a live booking, what
-  the payment keeps beyond the amount owed (`INV-PAY-119`) and any open
+- **Asked about** (`recordUncountedNoteExcess`): on a live booking, what the
+  payment keeps beyond the amount owed (`INV-PAY-119`) and any open
   hand-back. Off that amount come an extra payment still asked for and what a
   supplementary invoice bills, sent, paid or not: neither is on this receipt;
   an edit with its own extra payment is counted by it alone. Never more than
   this change uncovered; once cancelled, all of that.
 - **The ask** is `INV-PAY-125`'s marker and unmuteable alert under a second
-  reason, written with the lowered total, after its claim, under its `Payment`
-  row (`INV-LOCK-001`). The inbound cron sends it.
+  reason, written with the lowered total, under its `Payment` row
+  (`INV-LOCK-001`). The inbound cron sends it, even if the note counts again.
 - **Not asked:** a sync of the payment's own refund or account-credit note
   (`INV-ADDPAY-042` follows its void up), a payment with no proof of capture
   (`INV-PAY-126` alerts), an organiser-settled joiner. After a cancel,

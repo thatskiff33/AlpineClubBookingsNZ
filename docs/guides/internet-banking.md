@@ -95,8 +95,10 @@ policy, and never the other $100. The app cannot tell whether the member paid
 that $100, so it gives nothing back by itself. It sends the same **Bank transfer
 amount needs checking** email, usually within half an hour, and puts a note on the
 booking's history. Check the invoice in Xero. If the member paid it, refund or
-credit it. If the booking's price covers the whole recorded amount, a cancel
-credits all of it under the policy and no email is sent.
+credit it. If the credit note has since been put back on the invoice in full, the
+app counts it again and nothing is needed for that email. If the booking's price
+covers the whole recorded amount, a cancel credits all of it under the policy and
+no email is sent.
 
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to

@@ -20,6 +20,9 @@
  * that lowered the total, so it commits or rolls back with it, and sent by the
  * inbound cron's sweep (`retryCashSettlementAlerts`) - never from here. A
  * repeated decision lowers nothing, so it writes nothing.
+ * A note counted again before that sweep is still asked about: a total that
+ * rose back may be a refund on a price since lowered, not the note, and an
+ * unneeded email costs less than money kept in silence.
  *
  * Reads and writes on the caller's client, under the Payment row lock the
  * caller holds; it takes no lock of its own (`INV-LOCK-001`).

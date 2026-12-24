@@ -333,6 +333,7 @@ describe("the alert's words (#3979)", () => {
     expect(text).toContain("Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.");
     expect(text).toContain("The app does not know whether the member paid that $100.00");
     expect(text).toContain("The app has not given that money back");
+    expect(text).toContain("If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.");
     expect(text).toContain("the owner or a developer");
     expect(text).not.toContain("kept the amount");
     expect(text).not.toContain("audit-ib-settled-cash");
