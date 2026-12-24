@@ -1956,8 +1956,8 @@ and **`INV-PAY-147`** (slice evidence).
   listing. Amount, charge, time and edit metadata are never matching evidence.
 - **Held, never taken** (#5535), as another debt may have used it: a match
   another row used (`refundSpentOnAnotherRow`); and
-  (`earlierKeyRefundsToHold`) any generation of the slice's key under this row
-  or one its debt came from, its own keyless refund, or, the move
+  (`earlierKeyRefundsToHold`) one under an earlier generation of this row's key,
+  or any of a row its debt came from, its own keyless refund, or, the move
   unproved, an equal one no row explains.
 - "Nothing left owed" (`INV-PAY-149`) marks a slice one refund of its cents
   fills, bar one re-sending a failure (#4312).

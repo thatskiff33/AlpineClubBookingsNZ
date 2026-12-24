@@ -54,12 +54,15 @@ export class AnotherRefundSizesSupersededRowError extends UnattributedCardRefund
  * #5535: the hold for the app's own refund that may already have paid this debt,
  * or another one: made under an earlier key of the debt (`earlierKeyRefundsToHold`),
  * or under the present key and already used by another row (`refundSpentOnAnotherRow`).
+ * `outsideAppRefundIds` are refunds made outside the app that hold the row too.
  */
 export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeResendError {
-  constructor(stripeRefundIds: string[]) {
+  constructor(appRefundIds: readonly string[], outsideAppRefundIds: readonly string[] = []) {
+    const outsideOnly = outsideAppRefundIds.filter((id) => !appRefundIds.includes(id));
     super(
-      stripeRefundIds,
-      "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there.",
+      [...appRefundIds, ...outsideOnly],
+      "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there."
+        + (outsideOnly.length === 0 ? "" : ` Made outside the app, not by it: ${outsideOnly.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`),
     );
   }
 }
@@ -209,8 +212,8 @@ export async function preflightCardRefundResend({
     }
     // Conclusive evidence must hold the row even if another charge's read
     // would fail. No further provider reads are needed to refuse every slice.
-    // The app's own refund may be one the money already went on, so its message wins, with every refund to check.
-    if (held.length > 0) throw new AppRefundBeforeResendError([...new Set([...held, ...unexpected])]);
+    // The app's own refund may be one the money already went on, so its message wins, and says which of them the app did not make.
+    if (held.length > 0) throw new AppRefundBeforeResendError(held, unexpected);
     if (unexpected.length > 0) throw new UnattributedCardRefundBeforeResendError(unexpected);
     if (markError) throw markError;
   }

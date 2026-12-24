@@ -233,7 +233,9 @@ describe("card refund preflight", () => {
       ["a closed row with no close time counted it", [closed({ succeededAt: null })], [ledgerRow("re_test")]],
     ])("holds when %s", async (_when, others, refunds) => {
       evidence([ownRow(), ...others], refunds);
-      await expect(checkCardRefundResend(args)).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test"] });
+      const checked = checkCardRefundResend(args);
+      await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test"] });
+      await expect(checked).rejects.not.toThrow("Made outside the app");
       expect(updateMany).not.toHaveBeenCalled();
     });
 
@@ -241,7 +243,10 @@ describe("card refund preflight", () => {
       list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: presentKey } }), refund({ id: "re_dashboard" })]);
       liveAnswered.mockResolvedValue(["re_test"]);
       evidence([ownRow(), closed({ allocationPlan: [{ ...args.plan[0], madeRefundId: "re_test" }] })], [ledgerRow("re_test"), ledgerRow("re_dashboard")]);
-      await expect(checkCardRefundResend(args)).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test", "re_dashboard"] });
+      const checked = checkCardRefundResend(args);
+      await expect(checked).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test", "re_dashboard"] });
+      // The officer is told which of the two the app did not make (INV-PAY-145).
+      await expect(checked).rejects.toThrow(/^Stripe refunds to check: re_test, re_dashboard\. The app made .* Made outside the app, not by it: re_dashboard\. .*record which one it paid on Stuck States\.$/);
     });
 
     it.each([

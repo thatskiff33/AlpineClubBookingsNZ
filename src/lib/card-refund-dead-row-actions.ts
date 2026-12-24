@@ -29,7 +29,7 @@ import {
   ORGANISER_CARD_REFUND_WRONG_BUTTON_REFUSAL,
 } from "@/lib/card-refund-repair-copy";
 import logger from "@/lib/logger";
-import { attributeRecordedRefunds, parseRefundAllocationPlan, type RecordedCardRefundRow } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 import { cardRefundFailedLaterRefundId } from "@/lib/payment-recovery-keys";

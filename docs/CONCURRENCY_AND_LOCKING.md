@@ -9345,9 +9345,12 @@ mark (no mark, nothing sent). A door or the runner that marks or closes a row
 without this lock does so with refunds Stripe made under that row's own key, so
 it uses no other row's. `charge.refunded` marks a dead row without it too, and
 pairs by the row's metadata, charge, cents and window under the #4312 rules.
-Limits: a refund Stripe makes after the listing was read is not seen, and a
-slice another refund has already paid is not checked, because nothing is sent
-for it.
+Limits: a refund Stripe makes after the listing was read is not seen. A slice
+another refund has already paid is not checked, because nothing is sent for it.
+And a refund a script made through Stripe's API, naming the booking but no
+`reason`, reads as made outside the app; the Stripe dashboard cannot make one.
+If it fails later and nothing recorded which debt it paid, the row raised for it
+does not know the row before it, so an earlier refund by that row is not found.
 
 Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
 #5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the
