@@ -15,6 +15,10 @@
 import type { XeroSearchResult } from "@/components/admin/xero-suggested-contact-card";
 import type { XeroPartialSuccessKind } from "@/lib/xero-partial-success";
 import { apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
+import {
+  XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
+  xeroReadRefusal,
+} from "@/components/admin/xero-read-refusal";
 
 interface XeroEntranceFeeInvoicePushOptions {
   createEntranceFeeInvoice: boolean;
@@ -138,7 +142,15 @@ export async function searchXeroContacts(query: string): Promise<XeroSearchResul
     `/api/admin/xero/search-contacts?q=${encodeURIComponent(query)}`,
   );
   if (!res.ok) {
-    throw await readActionError(res, "Failed to search Xero contacts");
+    // A read: a bare 403 says the officer cannot search, not that a save failed.
+    throw new AdminMemberXeroActionError(
+      xeroReadRefusal(
+        res.status,
+        await readApiErrorBody(res),
+        "Failed to search Xero contacts",
+        XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
+      ).message,
+    );
   }
   const data = (await res.json()) as { contacts?: XeroSearchResult[] };
   return data.contacts ?? [];

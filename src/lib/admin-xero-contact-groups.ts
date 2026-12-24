@@ -1,3 +1,11 @@
+import { ApiRefusalError } from "@/lib/api-error-message";
+import {
+  XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
+  xeroReadRefusal,
+} from "@/components/admin/xero-read-refusal";
+
+const CONTACT_GROUPS_FALLBACK = "Failed to load Xero contact groups";
+
 interface AdminXeroContactGroup {
   id: string;
   name: string;
@@ -13,6 +21,7 @@ interface ContactGroupsResponsePayload {
 
 type ContactGroupsFetchResponse = {
   ok: boolean;
+  status: number;
   json(): Promise<ContactGroupsResponsePayload | null>;
 };
 
@@ -48,12 +57,25 @@ async function requestContactGroups(
   }
   const query = params.toString();
   const suffix = query ? `?${query}` : "";
-  const response = await fetchImpl(`/api/admin/xero/contact-groups${suffix}`);
+  // A dropped connection rejects with the browser's own words ("Failed to
+  // fetch"), which the callers show as they find them (#5347).
+  const response = await fetchImpl(`/api/admin/xero/contact-groups${suffix}`).catch(() => {
+    throw new ApiRefusalError(CONTACT_GROUPS_FALLBACK);
+  });
   const payload = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new Error(payload?.error ?? "Failed to load Xero contact groups");
+    throw xeroReadRefusal(
+      response.status,
+      payload,
+      CONTACT_GROUPS_FALLBACK,
+      XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
+    );
   }
+
+  // A good status with a page that is not JSON is no answer: it must not read
+  // as "Xero has no contact groups".
+  if (!payload) throw new ApiRefusalError(CONTACT_GROUPS_FALLBACK);
 
   return {
     groups: Array.isArray(payload?.groups) ? payload.groups : [],
