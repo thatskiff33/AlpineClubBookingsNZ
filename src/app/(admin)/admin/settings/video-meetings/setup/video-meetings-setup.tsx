@@ -30,12 +30,10 @@ import {
   useAdminAreaEditAccess,
   ADMIN_FULL_ADMIN_ONLY_ACTION_REASON,
 } from "@/hooks/use-admin-area-edit-access";
-import {
-  saveRefusalFromResponse,
-  useSectionEditState,
-} from "@/hooks/use-section-edit-state";
-import { jsonObjectOrNull } from "@/lib/api-error-message";
-import { sendVideoMeetingWrite } from "./video-meetings-refusals";
+import { sendWrite } from "@/hooks/refused-write";
+import { useSectionEditState } from "@/hooks/use-section-edit-state";
+import { ApiRefusalError } from "@/lib/api-error-message";
+import { VIDEO_MEETING_SETTINGS_WRITE, videoMeetingWrite } from "./video-meetings-refusals";
 // `mirotalk-settings-shared`, never `mirotalk-config`: the latter is
 // `server-only`, and importing a VALUE from it here fails `pnpm run build` with
 // "'server-only' cannot be imported from a Client Component module". See that
@@ -57,8 +55,6 @@ import {
   type MirotalkSettingField,
   type MirotalkSettingsDraft,
 } from "@/lib/mirotalk-settings-shared";
-
-const SAVE_FALLBACK = "Could not save these settings.";
 
 /**
  * Video meetings (MiroTalk) setup — the club-editable half of the
@@ -204,13 +200,13 @@ export function VideoMeetingsSetup({
   const section = useSectionEditState<MirotalkSettingsDraft>({
     initial: initialSettings,
     save: async (draft) => {
-      const res = await fetchWithRecentAuth(SETTINGS_ENDPOINT, {
+      const reply = await sendWrite(() => fetchWithRecentAuth(SETTINGS_ENDPOINT, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(draft),
-      });
-      if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
-      const payload = (await res.json()) as SettingsPayload;
+      }), VIDEO_MEETING_SETTINGS_WRITE);
+      if (!reply.ok) throw new ApiRefusalError(reply.message);
+      const payload = reply.body as unknown as SettingsPayload;
       setStatus(payload.status);
       setSettingsUpdatedAt(payload.settingsUpdatedAt);
       // Moving the address drops the stored host sign-in, because those values
@@ -224,7 +220,7 @@ export function VideoMeetingsSetup({
       return payload.settings;
     },
     successMessage: "Video meeting settings saved.",
-    saveErrorFallback: SAVE_FALLBACK,
+    saveErrorFallback: VIDEO_MEETING_SETTINGS_WRITE.failed,
     // Both text fields are optional — empty means "use the environment" — so a
     // draft is invalid only when something was typed and is wrong.
     isValid: (draft) =>
@@ -271,25 +267,23 @@ export function VideoMeetingsSetup({
     setBusySecret(key);
     setSecretMessage(null);
     try {
-      const reply = await sendVideoMeetingWrite(key, "store", () =>
-        fetchWithRecentAuth(CREDENTIALS_ENDPOINT, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            key,
-            value,
-            // What this screen was told is stored. The server turns it into the
-            // write expectation, so a second administrator who saved in between
-            // makes this lose rather than silently overwriting them.
-            version: stored?.version ?? null,
-          }),
+      const reply = await sendWrite(() => fetchWithRecentAuth(CREDENTIALS_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key,
+          value,
+          // What this screen was told is stored. The server turns it into the
+          // write expectation, so a second administrator who saved in between
+          // makes this lose rather than silently overwriting them.
+          version: stored?.version ?? null,
         }),
-      );
+      }), videoMeetingWrite(key, "store"));
       if (!reply.ok) {
         setSecretMessage({ kind: "err", text: reply.message });
         return;
       }
-      const warning = jsonObjectOrNull(reply.body)?.warning;
+      const { warning } = reply.body;
       setSecretDrafts((current) => ({ ...current, [key]: "" }));
       setSecretMessage(
         typeof warning === "string" && warning
@@ -308,12 +302,8 @@ export function VideoMeetingsSetup({
     setBusySecret(key);
     setSecretMessage(null);
     try {
-      const reply = await sendVideoMeetingWrite(key, "clear", () =>
-        fetchWithRecentAuth(
-          `${CREDENTIALS_ENDPOINT}?key=${encodeURIComponent(key)}&version=${encodeURIComponent(version)}`,
-          { method: "DELETE" },
-        ),
-      );
+      const url = `${CREDENTIALS_ENDPOINT}?key=${encodeURIComponent(key)}&version=${encodeURIComponent(version)}`;
+      const reply = await sendWrite(() => fetchWithRecentAuth(url, { method: "DELETE" }), videoMeetingWrite(key, "clear"));
       if (!reply.ok) {
         setSecretMessage({ kind: "err", text: reply.message });
         return;

@@ -14,25 +14,24 @@ vi.mock("@/hooks/use-effective-is-full-admin", () => ({ useEffectiveIsFullAdmin:
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 import { MIROTALK_CREDENTIAL_KEYS, MIROTALK_CREDENTIAL_LABELS, type MirotalkConfigurationStatus } from "@/lib/mirotalk-settings-shared";
 import { VideoMeetingsSetup } from "../video-meetings-setup";
-import {
-  VIDEO_MEETING_CLEAR_FAILED,
-  VIDEO_MEETING_STORE_FAILED,
-  videoMeetingServerUnconfirmed,
-  videoMeetingUnconfirmed,
-} from "../video-meetings-refusals";
+import { recentAuthRefusalBody } from "@/lib/recent-auth";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
+import { VIDEO_MEETING_SETTINGS_WRITE, videoMeetingWrite } from "../video-meetings-refusals";
 
 /**
- * #5347 step 13: storing and clearing a host sign-in value (Full Admin only) read
- * a refused request the one shared way. A worded 403 keeps its sentence, a bare
- * 403 says the write needs Full Admin access (never "Forbidden"), a 4xx shows the
- * route's sentence (the out-of-date 409 included), and any server fault or dropped
- * connection says the result could not be confirmed, because the route's 500 can
- * follow a committed write. No message ever holds the typed value: the tests type
+ * #5347 step 13: storing and clearing a host sign-in value, and saving the
+ * settings (all Full Admin only), read a refused request the one shared way. A
+ * worded 403 keeps its sentence, a bare 403 says the write needs Full Admin access
+ * (never "Forbidden"), a 4xx shows the route's sentence (the out-of-date 409
+ * included), and any server fault, dropped connection or 2xx that cannot be read
+ * says the result could not be confirmed, because the route's 500 can follow a
+ * committed write. No message ever holds the typed value: the tests type
  * an obviously fake one and check it never appears.
  *
  * MUTATION PROOF. Put `throw new Error(data?.error ?? "Could not store that
  * value.")` back in either handler and its bare 403, its 5xx and its dropped
- * connection cases fail.
+ * connection cases fail. Send the store back to the badge and its sentence fails:
+ * after a replacement the badge reads "stored" either way.
  */
 
 afterEach(() => {
@@ -69,9 +68,11 @@ const panel: ReactElement = (
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 const html = (status: number) => new Response("<html>Gateway</html>", { status, headers: { "Content-Type": "text/html" } });
 
-/** Answers the credentials write with `answer`; any status read after it is a fresh status. */
+/** Answers every write with `answer`; any status read after it is a fresh status. */
 function serve(answer: () => Response | Promise<Response>) {
-  const fetchMock = vi.fn(async (url: string) => (String(url).includes("/credentials") ? answer() : reply(200, { status, settingsUpdatedAt: null })));
+  const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method ? answer() : reply(200, { status, settingsUpdatedAt: null }),
+  );
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
@@ -81,6 +82,12 @@ async function store() {
   const input = screen.getByLabelText(new RegExp(LABEL));
   fireEvent.change(input, { target: { value: FAKE_VALUE } });
   fireEvent.click(input.closest("div.space-y-2")!.querySelector("button")!);
+}
+async function saveSettings() {
+  render(panel);
+  fireEvent.click(screen.getAllByRole("button", { name: /Edit/ })[0]);
+  fireEvent.change(screen.getByLabelText(/address/i), { target: { value: "https://meet.example.org" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
 }
 async function clear() {
   render(panel);
@@ -98,10 +105,12 @@ const WORDED_403 = "Full admin access is required.";
 const STALE_409 = "Somebody else changed the signing key first, so this change was not applied. Reload the page to see what is stored now.";
 
 describe.each([
-  ["storing a value", store, "store", VIDEO_MEETING_STORE_FAILED],
-  ["clearing a value", clear, "clear", VIDEO_MEETING_CLEAR_FAILED],
-] as const)("%s", (_name, act, action, failed) => {
-  const unconfirmed = videoMeetingServerUnconfirmed(KEY, action);
+  ["storing a value", store, videoMeetingWrite(KEY, "store")],
+  ["clearing a value", clear, videoMeetingWrite(KEY, "clear")],
+  ["saving the settings", saveSettings, VIDEO_MEETING_SETTINGS_WRITE],
+] as const)("%s", (_name, act, { failed, outcome, check }) => {
+  const unconfirmed = unconfirmedServerWriteMessage(outcome, check);
+  const unread = unverifiedWriteMessage(outcome, check);
 
   it.each([
     ["a worded 403 keeps its own sentence", () => reply(403, { error: WORDED_403 }), WORDED_403],
@@ -120,17 +129,51 @@ describe.each([
   it("says a dropped connection could not be confirmed, never failed or 'Failed to fetch'", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
     await act();
-    await says(videoMeetingUnconfirmed(KEY, action));
+    await says(unread);
     expect(screen.getByRole("alert").textContent).not.toContain(failed);
+  });
+
+  it("says a 2xx that cannot be read is unconfirmed, never saved, and keeps what was typed", async () => {
+    const fetchMock = serve(() => html(200));
+    await act();
+    await says(unread);
+    for (const saved of [`${LABEL} stored.`, `${LABEL} cleared.`, "Video meeting settings saved."]) {
+      expect(screen.queryByText(saved)).not.toBeInTheDocument();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    if (act === store) expect(screen.getByLabelText(new RegExp(LABEL))).toHaveValue(FAKE_VALUE);
+    if (act === saveSettings) expect(screen.getByLabelText(/address/i)).toHaveValue("https://meet.example.org");
+  });
+
+  it("keeps the server's own 403 sentence when the officer cancels the confirm prompt", async () => {
+    // No confirm dialog is mounted here, which `fetchWithRecentAuth` answers as a cancel.
+    const fetchMock = serve(() => reply(403, recentAuthRefusalBody()));
+    await act();
+    await says("Confirm it's you before continuing.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("the sentences name the value by its label only", () => {
-  it("say what may have happened and to check the badge", () => {
-    expect(videoMeetingServerUnconfirmed(KEY, "store")).toBe(
-      "We could not confirm whether the signing key was stored. Reload the page: the badge beside the value shows whether it is stored, before you try again.",
+  const sentence = (action: "store" | "clear") => {
+    const { outcome, check } = videoMeetingWrite(KEY, action);
+    return unconfirmedServerWriteMessage(outcome, check);
+  };
+
+  it("send a store to the time it was last changed, which a replacement moves and the badge does not show", () => {
+    expect(sentence("store")).toBe(
+      'We could not confirm whether the signing key was stored. Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, it was stored.',
     );
-    expect(videoMeetingUnconfirmed(KEY, "clear")).toContain("whether the signing key was cleared");
+    // The words and the badge the sentences point at are the ones on screen.
+    render(panel);
+    expect(screen.getByText(/Last changed/)).toBeInTheDocument();
+    expect(screen.getAllByText("not set").length).toBeGreaterThan(0);
+  });
+
+  it("send a clear to the badge, which does answer it", () => {
+    expect(sentence("clear")).toBe(
+      'We could not confirm whether the signing key was cleared. Reload the page before you try again. If the badge beside the value says "not set", or that it comes from the environment, it was cleared.',
+    );
   });
 });
 

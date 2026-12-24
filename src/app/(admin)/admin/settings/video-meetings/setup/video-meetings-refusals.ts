@@ -1,85 +1,44 @@
-import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
-import { readApiErrorBody } from "@/lib/api-error-message";
+import type { WriteWording } from "@/hooks/refused-write";
 import { MIROTALK_CREDENTIAL_LABELS, type MirotalkCredentialKey } from "@/lib/mirotalk-settings-shared";
-import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
- * The sentences the video meetings setup screen shows when storing or clearing
- * one of the three host sign-in values is refused or its outcome is unknown
- * (#5347 step 13). Both writes are Full Admin only. Every sentence names the
- * value by its label and never by what was typed or stored: a value is never read
- * back, and none may reach a message.
+ * What the video meetings setup screen says when a write is refused or its
+ * outcome is unknown (#5347 step 13), for `sendWrite`: storing or clearing one of
+ * the three host sign-in values, and saving the settings. All are Full Admin only.
+ * A sentence names a value by its label and never by what was typed or stored: a
+ * value is never read back, and none may reach a message.
  *
- * The credentials route writes the value and its audit row in one transaction and
- * answers a 500 with generic text, which can follow a write that committed, so a
- * server fault and a dropped connection both say the result could not be
- * confirmed. A repeat is safe, because every write carries the version it saw:
- * a second attempt is refused as out of date, never applied twice.
+ * The credentials route writes the value and its audit row in one transaction, and
+ * its 500 can follow a write that committed. A repeat is safe, because each write
+ * carries the version the screen saw: a repeated store is refused as out of date,
+ * and a repeated clear finds nothing to remove and succeeds.
+ *
+ * After a store the badge reads "stored" whether or not the value was replaced, so
+ * the officer checks the time in "Last changed", which every store moves and a
+ * first store adds. After a clear the badge does answer it.
  */
 
-export const VIDEO_MEETING_STORE_FAILED = "Could not store that value.";
-export const VIDEO_MEETING_CLEAR_FAILED = "Could not clear that value.";
+const CHECK_STORE =
+  'Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, it was stored.';
+const CHECK_CLEAR =
+  'Reload the page before you try again. If the badge beside the value says "not set", or that it comes from the environment, it was cleared.';
 
-type Action = "store" | "clear";
-
-const CHECK = "Reload the page: the badge beside the value shows whether it is stored, before you try again.";
-
-function outcome(key: MirotalkCredentialKey, action: Action): string {
+export function videoMeetingWrite(key: MirotalkCredentialKey, action: "store" | "clear"): WriteWording {
   const label = MIROTALK_CREDENTIAL_LABELS[key].toLowerCase();
-  return action === "store" ? `the ${label} was stored` : `the ${label} was cleared`;
-}
-
-/** A dropped connection, where the browser's own words never show. */
-export function videoMeetingUnconfirmed(key: MirotalkCredentialKey, action: Action): string {
-  return unverifiedWriteMessage(outcome(key, action), CHECK);
-}
-
-/** A server fault, which may follow the commit. */
-export function videoMeetingServerUnconfirmed(key: MirotalkCredentialKey, action: Action): string {
-  return unconfirmedServerWriteMessage(outcome(key, action), CHECK);
+  return action === "store"
+    ? { failed: "Could not store that value.", outcome: `the ${label} was stored`, check: CHECK_STORE, fullAdmin: true }
+    : { failed: "Could not clear that value.", outcome: `the ${label} was cleared`, check: CHECK_CLEAR, fullAdmin: true };
 }
 
 /**
- * What a refused store or clear shows. A worded 403 ("Full admin access is
- * required.") keeps its sentence, a bare one says the write needs Full Admin
- * access, a 4xx shows the route's sentence (the out-of-date 409 among them), and
- * any server fault is unconfirmed.
+ * The settings save. Moving the address clears the stored host sign-in values
+ * before the settings are written, so a fault between the two leaves only those
+ * changed: the officer checks both.
  */
-export function videoMeetingRefusalSentence(
-  key: MirotalkCredentialKey,
-  action: Action,
-  status: number,
-  body: unknown,
-): string {
-  const failed = action === "store" ? VIDEO_MEETING_STORE_FAILED : VIDEO_MEETING_CLEAR_FAILED;
-  return fullAdminWriteRefusalSentence(
-    status,
-    body,
-    status >= 500 ? videoMeetingServerUnconfirmed(key, action) : failed,
-  );
-}
-
-/** What sending a credential write came to: the reply body, or the sentence to show. */
-export type VideoMeetingReply = { ok: true; body: unknown } | { ok: false; message: string };
-
-/**
- * Sends a store or a clear and words every way it can fail (#5347). The body of a
- * good reply is handed back unread, because the store's reply may carry a warning.
- */
-export async function sendVideoMeetingWrite(
-  key: MirotalkCredentialKey,
-  action: Action,
-  send: () => Promise<Response>,
-): Promise<VideoMeetingReply> {
-  let response: Response;
-  try {
-    response = await send();
-  } catch {
-    // The request may have reached the route before the connection dropped.
-    return { ok: false, message: videoMeetingUnconfirmed(key, action) };
-  }
-  const body = await readApiErrorBody(response);
-  return response.ok
-    ? { ok: true, body }
-    : { ok: false, message: videoMeetingRefusalSentence(key, action, response.status, body) };
-}
+export const VIDEO_MEETING_SETTINGS_WRITE: WriteWording = {
+  failed: "Could not save these settings.",
+  outcome: "these settings were saved",
+  check:
+    "What you entered is still in the form. Note it down if you need it, then reload the page to see which settings and host sign-in values are stored now.",
+  fullAdmin: true,
+};
