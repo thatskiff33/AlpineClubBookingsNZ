@@ -506,7 +506,14 @@ describe("mandatory audit category (#2581)", () => {
     // to break the business operation they are recording, so the assertion has
     // to surface as a log line rather than as a throw.
     expect(() =>
-      logAudit({ action: "contract.fire", category: "nope" as never }),
+      logAudit({
+        action: "contract.fire",
+        category: "nope" as never,
+        targetId: "booking-1",
+        entityType: "Booking",
+        entityId: "booking-1",
+        details: "Ana Reid",
+      }),
     ).not.toThrow();
 
     await Promise.resolve();
@@ -514,7 +521,14 @@ describe("mandatory audit category (#2581)", () => {
 
     expect(vi.mocked(prisma.auditLog.create)).not.toHaveBeenCalled();
     expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
-      expect.objectContaining({ err: expect.any(AuditCategoryError) }),
+      // Names the record by its ids alone, never by `details` or `metadata`.
+      {
+        err: expect.any(AuditCategoryError),
+        action: "contract.fire",
+        targetId: "booking-1",
+        entityType: "Booking",
+        entityId: "booking-1",
+      },
       "Failed to write audit log",
     );
   });

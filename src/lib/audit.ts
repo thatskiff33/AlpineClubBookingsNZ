@@ -929,6 +929,7 @@ export async function createStructuredAuditLog(
 export function logAudit(params: AuditLogParams): void {
   void createAuditLog(params)
     .catch((err) => {
-      logger.error({ err }, "Failed to write audit log");
+      const { action, targetId, entityType, entityId } = params;
+      logger.error({ err, action, targetId, entityType, entityId }, "Failed to write audit log");
     });
 }
