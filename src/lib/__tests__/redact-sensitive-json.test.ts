@@ -272,6 +272,11 @@ describe("redact-sensitive-json", () => {
       redactSensitiveText(`GET /login?callbackUrl=${encoded}${token} 302`)
     ).toBe(`GET /login?callbackUrl=${encoded}[REDACTED] 302`);
 
+    // JSON after the address does not shield it.
+    expect(redactSensitiveText(`GET ${prefix}${token} {"status":200}`)).toBe(
+      `GET ${prefix}[REDACTED] {"status":200}`
+    );
+
     // The page above it is not a token link.
     expect(redactSensitiveText(`GET ${prefix.slice(0, -1)} 200`)).toBe(
       `GET ${prefix.slice(0, -1)} 200`

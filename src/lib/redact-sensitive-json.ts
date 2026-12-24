@@ -442,7 +442,7 @@ function redactJsonStringCandidate(
     return null;
   }
 
-  const prefix = trimmed.slice(0, firstBraceIndex);
+  const prefix = redactAddressSecrets(trimmed.slice(0, firstBraceIndex));
   const jsonCandidate = trimmed.slice(firstBraceIndex);
 
   let parsed: unknown;
@@ -494,9 +494,9 @@ function redactJsonStringCandidate(
 /**
  * Every secret an ADDRESS carries, in its path or its query, blanked out
  * wherever in `value` the address stands.
- * `redactSensitiveText` starts with this. A Sentry Replay recording stops here,
- * because the rest judges whole log lines: one run of digits would blank a
- * page's entire stylesheet.
+ * `redactSensitiveText` starts with this, on the text before any JSON too. A
+ * Sentry Replay recording stops here, because the rest judges whole log lines:
+ * one run of digits would blank a page's entire stylesheet.
  */
 export function redactAddressSecrets(value: string): string {
   return redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET).replace(
