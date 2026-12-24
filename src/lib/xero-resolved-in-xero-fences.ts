@@ -53,7 +53,7 @@ function toResolved(
  * in `sumCoveredRefundCreditNoteCents` - and its amount is never read, so an
  * unreadable one refuses nothing. Its id is still reported, but never its key:
  * the voided refund may still get a fresh note, once an officer asks for one
- * (#6010, `INV-ADDPAY-041`), and that note's key can equal it when the voided
+ * (#6010, `INV-ADDPAY-069`), and that note's key can equal it when the voided
  * note's executed watermark differs from its queued one, so a key fence would
  * refuse the fresh note for good.
  *

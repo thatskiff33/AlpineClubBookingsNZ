@@ -218,7 +218,7 @@ export default async function AdminStuckStatesPage() {
   // money), finance:edit to answer.
   // The list is read once: a finance viewer's dashboard count is its length (review, security 7).
   // #4959: the dead card refunds too, so an exhausted row can point at this list.
-  // #6010 (`INV-ADDPAY-041`): and the voided card refund notes, under the same gate.
+  // #6010 (`INV-ADDPAY-069`): and the voided card refund notes, under the same gate.
   const [bankRefundVoidsToAnswer, deadCardRefunds, cardRefundVoidsToAnswer] = viewerCanViewFinance
     ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds(), listCardRefundVoidsToAnswer()])
     : [[], [], []];

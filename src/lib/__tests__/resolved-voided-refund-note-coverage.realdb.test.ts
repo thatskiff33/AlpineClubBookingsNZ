@@ -14,7 +14,7 @@
  * - its id is still reported but never its key (review, money P2), and an
  *   unreadable amount on it no longer refuses anything;
  * - the $250 gap waits for an officer (#6010, owner decision 24 Dec 2026,
- *   `INV-ADDPAY-041`): the self-heal's list leaves it out and the enqueue
+ *   `INV-ADDPAY-069`): the self-heal's list leaves it out and the enqueue
  *   raises nothing. Once an officer has answered that the app should make a new
  *   note (the `fresh-note` marker, written here as the answer writes it), the
  *   list shows the gap and the enqueue queues a fresh card note under an

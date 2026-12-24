@@ -113,7 +113,7 @@ describe("XeroRecordActivityPanel", () => {
     expect(container.querySelector("details")?.textContent).toContain("Retry after 4140 seconds");
   });
 
-  // #6010 (`INV-ADDPAY-041`): a card note held back by a voided note reads as waiting, with the reason.
+  // #6010 (`INV-ADDPAY-069`): a card note held back by a voided note reads as waiting, with the reason.
   it.each([[true, 1], [false, 0]])("a cancelled card note that waits for an officer (%s) says so", (awaitsRefundNoteAnswer, labels) => {
     const data = makeActivityData();
     data.operations = [{ ...failedOperation, id: "op-held", entityType: "CREDIT_NOTE", status: "CANCELLED", lastErrorCode: null, lastErrorMessage: null, reason: "Not sent: the app asks an officer.", awaitsRefundNoteAnswer }];

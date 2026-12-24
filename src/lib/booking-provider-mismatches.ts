@@ -407,7 +407,7 @@ export async function getBookingProviderMismatches(
           refundedAmountCents: booking.payment.refundedAmountCents,
         })
       : null;
-    // #6010 (`INV-ADDPAY-041`): said beside "pending" where one refund's note
+    // #6010 (`INV-ADDPAY-069`): said beside "pending" where one refund's note
     // was voided and another's was never raised, not instead of it.
     if (refundNoteGap && refundNoteGap.awaitingOfficerCents > 0) {
       mismatches.push({

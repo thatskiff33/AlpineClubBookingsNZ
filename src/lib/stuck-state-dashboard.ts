@@ -1082,7 +1082,7 @@ export async function getStuckStateDashboard(input?: {
       href: input?.viewerCanViewFinance ? adminAnchorHref("stuck-states", "bank-refund-voids") : adminHref("xero"),
       summary: `${bankRefundVoidsToAnswer} bank ${plural(bankRefundVoidsToAnswer, "refund")} had ${bankRefundVoidsToAnswer === 1 ? "its" : "their"} Xero credit note voided, and the app could not tell which refund the note recorded (or another note has held it back for over a week). Pick the refund on this page and the app takes it back out of the records for the treasurer to re-confirm.`,
     });
-    // #6010 (`INV-ADDPAY-041`): voided card refund notes, which the app never
+    // #6010 (`INV-ADDPAY-069`): voided card refund notes, which the app never
     // replaces by itself. Counted with no grace period, never-invoiced bookings
     // included.
     const cardRefundVoidsToAnswer = await deps.countCardRefundVoidsToAnswer();

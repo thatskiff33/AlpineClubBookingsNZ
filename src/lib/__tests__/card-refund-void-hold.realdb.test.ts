@@ -1,6 +1,6 @@
 /**
  * Real-PostgreSQL proof of #6010 (owner decision, 24 Dec 2026,
- * `INV-ADDPAY-041`): a card refund whose Xero credit note was voided waits for
+ * `INV-ADDPAY-069`): a card refund whose Xero credit note was voided waits for
  * an officer, and is never raised again by itself. In dollars, over the real
  * gap reader, enqueue, missing-note list, officer's list and spare marking:
  *

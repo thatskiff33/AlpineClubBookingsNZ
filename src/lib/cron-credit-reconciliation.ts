@@ -32,7 +32,7 @@ import {
  * - refunded card payments with no Xero refund credit note recorded locally,
  *   and re-queues the note each one is missing;
  * - card refunds whose Xero credit note was voided, which wait for an officer
- *   and are never re-queued (#6010, `INV-ADDPAY-041`).
+ *   and are never re-queued (#6010, `INV-ADDPAY-069`).
  * When Xero is connected it also logs how many credit rows carry a Xero credit
  * note id, for a person to review. That count is not a comparison.
  *
@@ -64,7 +64,7 @@ export async function reconcileCreditBalances(): Promise<{
   // read after it is already right.
   const lateCaptureLostRecordChecks = await recoverLostLateCaptureRecordsNightly();
 
-  // #6010 (`INV-ADDPAY-041`): a voided note the payment's other notes already
+  // #6010 (`INV-ADDPAY-069`): a voided note the payment's other notes already
   // cover is marked spare before the gaps are read, so it cannot hold back the
   // payment's next refund.
   await alertOnCardRefundVoidsNightly();
@@ -112,7 +112,7 @@ export async function reconcileCreditBalances(): Promise<{
     // the payment, a close's or a card one, until an officer resolves it by
     // hand. It stays in the alert below.
     //
-    // #6010 (`INV-ADDPAY-041`): nor is a note a person voided in Xero made
+    // #6010 (`INV-ADDPAY-069`): nor is a note a person voided in Xero made
     // again. What it holds back is out of the ask (`cardNoteRaisableCents`), and
     // a payment with nothing else to raise is not in this list at all: an
     // officer answers for it on Stuck States.
@@ -291,7 +291,7 @@ export async function reconcileCreditBalances(): Promise<{
 }
 
 /**
- * #6010 (`INV-ADDPAY-041`): the nightly half of the card refunds whose Xero
+ * #6010 (`INV-ADDPAY-069`): the nightly half of the card refunds whose Xero
  * credit note was voided. Marks the spare ones, then alerts on those an officer
  * has not answered. The alert carries a count and payment ids only: never a
  * member's name or email, nor any note's text. Never throws.

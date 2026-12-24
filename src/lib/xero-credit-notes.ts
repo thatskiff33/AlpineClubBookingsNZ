@@ -400,7 +400,7 @@ export async function createXeroCreditNote(
     const coveredCents = await sumRefundCreditNoteCoverageCents(paymentId, resolvedCoverage);
     const paidAnotherWayTaskId = options?.paidAnotherWayTaskId ?? null;
     let uncoveredCents: number;
-    // #6010 (`INV-ADDPAY-041`): why, when a voided note holds refund money back.
+    // #6010 (`INV-ADDPAY-069`): why, when a voided note holds refund money back.
     let heldMessage: string | null = null;
     let evidenceLog: Record<string, unknown>;
     if (paidAnotherWayTaskId !== null) {
@@ -451,7 +451,7 @@ export async function createXeroCreditNote(
       }
       const { evidence, eligibleCashCents } = eligible;
       const cardGapCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
-      // #6010 (`INV-ADDPAY-041`): less what a voided note holds back, so a
+      // #6010 (`INV-ADDPAY-069`): less what a voided note holds back, so a
       // replacement queued before the hold existed, or before the void, raises
       // nothing an officer has not answered for. Read LAST, after coverage: a
       // void landing in between leaves the money counted covered and held

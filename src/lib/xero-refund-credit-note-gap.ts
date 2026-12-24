@@ -60,7 +60,7 @@ export interface RefundCreditNoteGap {
  * (`paidAnotherWayUncoveredCents`, by the same coverage). A caller that sizes a
  * CARD note takes it off; only each close's own note answers it.
  *
- * #6010 (`INV-ADDPAY-041`): and how much of it a voided note holds back
+ * #6010 (`INV-ADDPAY-069`): and how much of it a voided note holds back
  * (`readCardRefundVoidHold`, read after coverage): waiting on an officer's
  * answer, or answered "none needed". `cardNoteRaisableCents` is the card gap
  * less both, so nobody sizes a card note from the gap by hand.

@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of #6010 (`INV-ADDPAY-041`): a card refund's Xero
+ * Real-PostgreSQL proof of #6010 (`INV-ADDPAY-069`): a card refund's Xero
  * credit note voided while another of the payment's notes is queued or running
  * never makes the app raise the voided one again.
  *

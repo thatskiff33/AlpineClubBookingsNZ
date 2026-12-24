@@ -1,5 +1,5 @@
 /**
- * #6010 (`INV-ADDPAY-041`): the card payment, its Stripe refunds and its Xero
+ * #6010 (`INV-ADDPAY-069`): the card payment, its Stripe refunds and its Xero
  * refund notes, for the real-PostgreSQL proofs of what a voided note holds
  * back (`card-refund-void-hold.realdb.test.ts`,
  * `card-refund-void-queued-note.realdb.test.ts`). One home, so both suites

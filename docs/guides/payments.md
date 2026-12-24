@@ -742,10 +742,17 @@ Nothing is sent to the member and nothing is raised in Xero until you answer:
 If the voided note was only a **duplicate** - Xero still has live notes for
 every bank refund on that payment - nothing changes and nothing is asked.
 
-**A card refund's voided note is different** (#4250). Stripe shows the money
-went out, so each night the app raises a fresh credit note for it, even if the
-voided note was one you had marked *Resolved in Xero*. Don't make a replacement
-note by hand as well: Xero would then have two.
+**A card refund's voided note is different** (#6010). Stripe shows the money
+went out, so the refund stays recorded and nobody asks whether the member was
+paid. The app does not make another credit note by itself: it waits for an
+officer. The refund is listed on **Stuck States** under **Voided or retired
+card refund notes to answer**
+([guide](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)). The
+answer buttons arrive in the next update; until then the row stays there. If you
+make a credit note in Xero by hand meanwhile, keep its number so you can record
+it when they do.
+Refunds on the same payment that never had a note, or whose note failed, still
+get theirs overnight.
 
 A voided note the app cannot match to a single refund (an older note that
 covered several refunds at once, or one whose amount it cannot read) appears on

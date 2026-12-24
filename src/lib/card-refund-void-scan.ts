@@ -1,5 +1,5 @@
 /**
- * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): THE CARD REFUNDS
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): THE CARD REFUNDS
  * WHOSE XERO CREDIT NOTE WAS VOIDED OR RETIRED - who is still to be asked, and
  * the nightly tidy-up of the notes nobody needs to be asked about.
  * `card-refund-void-hold.ts` says how much of a payment's gap each note holds

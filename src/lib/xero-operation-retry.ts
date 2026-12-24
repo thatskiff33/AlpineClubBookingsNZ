@@ -1281,7 +1281,7 @@ export async function retryXeroSyncOperation(
     throw new XeroOperationRetryError(retryMeta.reason ?? "This Xero operation cannot be retried.");
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
-  const heldRefusal = await heldCardNoteRetryRefusal(operation); // #6010 (`INV-ADDPAY-041`)
+  const heldRefusal = await heldCardNoteRetryRefusal(operation); // #6010 (`INV-ADDPAY-069`)
   if (heldRefusal) throw new CardRefundNoteHeldError(heldRefusal);
 
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);

@@ -149,6 +149,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [heal (#4161)](#refund-note-link-heal-4161) ·
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
+[voided card refund (#6010)](#marking-a-voided-card-refund-note-spare-6010) ·
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [retiring a note Xero cannot find (#5233)](#retiring-a-refund-note-xero-cannot-find-5233) ·
@@ -10222,6 +10223,43 @@ that recorded two refunds (both undone, then a third refused), and picks of
 another payment's line, a reversed one, one larger than what is left or one
 its own live note records in full or in part refused. The order is pinned by
 `bank-refund-void-follow-up.test.ts`.
+
+## Marking a voided card refund note spare (#6010)
+
+`markSpareCardRefundVoidsOnPayment` (`src/lib/card-refund-void-scan.ts`,
+`INV-ADDPAY-069`) is the nightly credit check's one write for card refunds whose
+Xero credit note was voided. It marks the voided notes the payment's other notes
+already cover, so they never hold back a later refund. It moves no money, but
+"covers" is read from the refunded detail, the "Paid another way" closes and
+every note on the payment, which global-cohort writers change, so it joins that
+cohort (`INV-LOCK-001`). One short transaction per payment, in this order
+(`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`), which every refunded-total
+   writer without `lock(1)` takes first;
+3. the gap and the hold read again under both;
+4. each spare note's link row, last and `FOR UPDATE NOWAIT`, through the bank
+   follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
+   writes only over the marker it was decided on.
+
+A busy link (55P03) rolls the payment back with nothing written, and the next
+night tries again. Each payment is read unlocked first, so only one with a note
+to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
+
+**The doors take no new lock.** The enqueue, the note's run, the nightly check
+and an officer's retry read the hold as they read coverage, with plain reads,
+coverage first. A void that commits between the two is counted as covered and
+also held: the door raises less than it could, and the next nightly check raises
+the rest. A void that commits after both reads is the ordinary case of voiding a
+note while another refund's is being made: the note being made was sized without
+the voided one's money. The run re-reads at execution, so a row queued before the
+void, or by an older release, is closed without a Xero call.
+
+Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
+refund committing while the marking waits, retries) and
+`card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
+runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 
 ## Resolve by hand records the refund note: `lock(1)`, then the Payment row (#4421)
 

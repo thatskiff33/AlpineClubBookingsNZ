@@ -116,8 +116,11 @@ does not record a refund (#4315).
    though the repair tool still lists it for information. You cannot resolve
    one while a retry of it is running, or an applied-credit allocation at all
    (retry those). If you later void a card refund's credit note in Xero, even
-   one you resolved, don't replace it by hand: the app raises a fresh one
-   overnight (#4250).
+   one you resolved, the app does not make another: it lists the refund on
+   [Stuck States](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)
+   for an officer (#6010). A credit note operation held back this way is marked
+   **Waiting for an officer** here, with the reason and no Retry button:
+   it has neither finished nor failed, and retrying it would change nothing.
    Choosing **Failed** under **Status** also picks **Active only** under
    **Failure**, so a row that was repaired later, superseded or marked resolved
    stops crowding out the ones that still need you. A line above the list says

@@ -15,7 +15,7 @@ export const BANK_REFUND_VOID_MARKER_KEY = "bankRefundVoid";
  * a person on Stuck States, or picked in full by a person (each pick raised its
  * own follow-up; the marker says no more picks are owed).
  *
- * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): on a CARD payment the
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): on a CARD payment the
  * marker is an officer's answer instead - `fresh-note` (the app makes a new
  * one), `recorded-in-xero` (they made one by hand, recorded with its number) or
  * `none-needed` - or `spare`, a void the payment's other notes already cover

@@ -1,5 +1,5 @@
 /**
- * #6010 (`INV-ADDPAY-041`): A CARD NOTE HELD BACK BY A VOID, where operations
+ * #6010 (`INV-ADDPAY-069`): A CARD NOTE HELD BACK BY A VOID, where operations
  * are retried and listed. Retrying a row whose whole ask an officer must
  * answer for raises nothing, and it is neither finished nor broken, so Retry
  * refuses it with the reason and both lists say what it waits for.

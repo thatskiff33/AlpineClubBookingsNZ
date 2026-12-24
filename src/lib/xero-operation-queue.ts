@@ -118,7 +118,7 @@ export async function enqueueXeroSyncOperationRetry(
   // skips it with the reason. A retry queued before the note went unrecorded waits at the create instead.
   const unrecordedRefusal = await unrecordedRefundNoteRetryRefusal(operation);
   if (unrecordedRefusal) throw new XeroOperationRetryError(unrecordedRefusal, 409);
-  // #6010 (`INV-ADDPAY-041`): nor while a voided note holds the row's whole refund back.
+  // #6010 (`INV-ADDPAY-069`): nor while a voided note holds the row's whole refund back.
   const heldRefusal = await heldCardNoteRetryRefusal(operation);
   if (heldRefusal) throw new XeroOperationRetryError(heldRefusal, 409);
 

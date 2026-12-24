@@ -1,5 +1,5 @@
 /**
- * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): WHAT A CARD REFUND'S
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): WHAT A CARD REFUND'S
  * VOIDED NOTE HOLDS BACK. When someone voids a card refund's credit note in
  * Xero, the app asks an officer first and never makes another by itself. This
  * replaces the 21 Oct 2026 decision on #4250, which raised it again overnight.

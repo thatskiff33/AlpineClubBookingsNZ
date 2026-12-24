@@ -1177,7 +1177,7 @@ describe("runBookingXeroRepair", () => {
     });
   });
 
-  // `INV-ADDPAY-041`: the app never replaces a voided card note by itself, so the
+  // `INV-ADDPAY-069`: the app never replaces a voided card note by itself, so the
   // automatic arm asks for the rest alone.
   describe("#6010: a cancelled card booking whose $50 refund note was voided", () => {
     it.each([

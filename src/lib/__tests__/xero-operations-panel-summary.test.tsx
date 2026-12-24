@@ -83,7 +83,7 @@ describe("OperationItem summary + raw toggle", () => {
     expect(screen.queryByRole("button", { name: "Mark non-replayable" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolve (fixed in Xero)" })).toBeNull();
   });
-  // #6010 (`INV-ADDPAY-041`): held back by a voided note is neither finished nor failed.
+  // #6010 (`INV-ADDPAY-069`): held back by a voided note is neither finished nor failed.
   it.each(["CANCELLED", "FAILED"] as const)("a %s card note waiting on an officer's answer says so, with the reason and no Retry", (status) => {
     renderItem(makeOperation({ status, entityType: "CREDIT_NOTE", replayable: status === "FAILED", awaitsRefundNoteAnswer: true, reason: "Not sent: the app asks an officer." }));
     expect(screen.getByText("Waiting for an officer")).toBeDefined();

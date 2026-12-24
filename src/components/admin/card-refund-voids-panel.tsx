@@ -31,7 +31,7 @@ export interface CardRefundVoidPanelRow {
 }
 
 /**
- * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-041`): card refunds whose
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): card refunds whose
  * Xero credit note was voided or retired. The app raises nothing in its place
  * until an officer answers. `finance:view` to see. Read-only: the three answers
  * come in the next release, and the panel says so rather than leave an officer

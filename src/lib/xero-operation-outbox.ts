@@ -979,7 +979,7 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // #3635 round-3 R1: the cash a note may answer, which leaves out refunds of
       // late captures the app never recorded in Xero (`INV-PAY-110`).
       const { eligibleCashCents } = await resolveRefundNoteEligibleCash(payment, db);
-      // #6010 (`INV-ADDPAY-041`): less what a voided note holds back, for every
+      // #6010 (`INV-ADDPAY-069`): less what a voided note holds back, for every
       // caller, a later refund of the same payment included.
       const gap = await readUnheldCardGap(db, paymentId, eligibleCashCents - coveredCents);
       noteAmountCents = Math.max(0, Math.min(refundAmountCents, gap.unheldCents));

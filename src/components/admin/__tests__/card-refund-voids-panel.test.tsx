@@ -8,7 +8,7 @@ import { CardRefundVoidsPanel, type CardRefundVoidPanelRow } from "@/components/
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 
 /**
- * #6010 (`INV-ADDPAY-041`): what an officer reads about a card refund whose
+ * #6010 (`INV-ADDPAY-069`): what an officer reads about a card refund whose
  * Xero credit note was voided, before the answer buttons ship.
  */
 const row = (overrides: Partial<CardRefundVoidPanelRow> = {}): CardRefundVoidPanelRow => ({
