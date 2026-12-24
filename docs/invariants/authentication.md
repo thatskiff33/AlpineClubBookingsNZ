@@ -453,7 +453,8 @@ This file holds only the rules.
 - **An answer that says nothing about the link keeps the button.** A 405, a rate
   limit, a server error or a lost connection asks the person to try again and
   never calls the link invalid. The account endpoints' 500 names no
-  `redirectTo`; the sign-in page keeps the token in memory.
+  `redirectTo`; the sign-in page keeps the token in memory. Once the work is
+  committed, a later failure is logged and the answer is still success.
 - **The token waits in the page's address, so records of it are redacted:**
   Caddy's log filter, and Sentry's events and spans. Replay does not run there,
   and each page renders `NoReferrerMeta`.

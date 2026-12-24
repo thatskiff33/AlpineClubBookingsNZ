@@ -394,10 +394,8 @@ shared privacy options every `Sentry.init` spreads
 (`src/lib/sentry-privacy-options.ts`, keyed on the endpoint constant) drop any
 span naming the range URL, scrub the prefix from any span that still reaches
 `beforeSendSpan`, drop the fetch breadcrumb, and scrub it from every error
-event. The same `beforeSendSpan` runs the log redactor over every span's name
-and text attributes, so the token of an emailed link waiting for its button
-(`INV-AUTH-017`) is not sent either. Deployments that restrict outbound traffic must
-allow HTTPS to `api.pwnedpasswords.com`
+event. Deployments that restrict outbound traffic must allow HTTPS to
+`api.pwnedpasswords.com`
 ([`CONFIGURATION.md`](../CONFIGURATION.md#outbound-network-access)).
 
 **Club setting.** On by default. A Support & System editor can switch it off
@@ -1393,6 +1391,13 @@ callback paths, and any other observability surface that flows through
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
+
+Sentry gets the same redaction, so an emailed link waiting for its button
+(`INV-AUTH-017`) is not sent live. Every `Sentry.init` runs it over each error
+event and breadcrumb (`redactTokensInText`, `redactTokensInJson`), and the shared
+`beforeSendSpan` over each span's name and text attributes. The SDK then writes
+the root span's name again, on the sent spans and in the envelope's header, so
+`redactSentSegmentNames` redacts both as each envelope leaves.
 
 ### Operator checklist
 

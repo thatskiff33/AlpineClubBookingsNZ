@@ -8,6 +8,5 @@
   the page and press the button there; wording your club has customised is not
   changed. A guest who opens a booking-request link but does not press
   **Confirm my email** stays under "Awaiting verification". The waiting page's
-  link is kept out of session recordings, web server logs and Sentry
-  performance traces. Links already sent keep working. Nothing to do after
-  upgrading.
+  link is kept out of session recordings, web server logs and what is sent to
+  Sentry. Links already sent keep working. Nothing to do after upgrading.
