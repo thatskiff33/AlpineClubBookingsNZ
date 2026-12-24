@@ -1,7 +1,9 @@
 "use client";
 
 import { useId, useState } from "react";
+import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 import { TimePicker } from "./time-picker";
 import { formatArrivalTime, isValidArrivalTime } from "@/lib/arrival-time";
@@ -10,6 +12,8 @@ interface ArrivalTimeEditorProps {
   bookingId: string;
   initialTime: string | null;
   canEdit: boolean;
+  /** Who reads a refusal here (#5347): the member, or an officer acting for them. */
+  audience: RefusalAudience;
 }
 
 /**
@@ -38,6 +42,7 @@ export function ArrivalTimeEditor({
   bookingId,
   initialTime,
   canEdit,
+  audience,
 }: ArrivalTimeEditorProps) {
   // `savedTime` is what the server last confirmed; `time` is what the member is
   // currently proposing. Keeping them apart is the whole point: a failed save
@@ -82,31 +87,28 @@ export function ArrivalTimeEditor({
     // while the request is in flight, and confirming the wrong one is exactly
     // the class of lie this rewrite exists to remove.
     const submitted = time;
-    try {
-      const res = submitted
-        ? await fetch(`/api/bookings/${bookingId}/arrival-time`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ expectedArrivalTime: submitted }),
-          })
-        : await fetch(`/api/bookings/${bookingId}/arrival-time`, {
-            method: "DELETE",
-          });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error || "Failed to save arrival time");
-      }
+    const reply = await sendWrite(
+      () =>
+        submitted
+          ? fetch(`/api/bookings/${bookingId}/arrival-time`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ expectedArrivalTime: submitted }),
+            })
+          : fetch(`/api/bookings/${bookingId}/arrival-time`, { method: "DELETE" }),
+      bookingWrite(audience, "arrivalTime"),
+    );
+    if (reply.ok) {
       setSavedTime(submitted);
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch (err) {
+    } else {
       // The staged value stays on screen so the member can retry or correct it;
       // only `savedTime` is authoritative, and it has not moved.
-      setError(err instanceof Error ? err.message : "Failed to save arrival time");
-    } finally {
-      setSaving(false);
-      focusReturn.release();
+      setError(reply.message);
     }
+    setSaving(false);
+    focusReturn.release();
   }
 
   if (!canEdit) {

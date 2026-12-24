@@ -62,6 +62,7 @@ export default async function MemberCalendarPage() {
       <CalendarView
         canManage={canManage}
         allowEditExisting={false}
+        audience="member"
         workPartyLink={
           modules.workParties && canViewWorkParties(session.user)
             ? "member"

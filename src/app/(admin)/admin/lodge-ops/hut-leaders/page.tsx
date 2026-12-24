@@ -67,6 +67,7 @@ import {
   buildLeaderCalendarOverlay,
   coveredNightsByDate,
 } from "./_components/leader-calendar-overlay";
+import { useEligibleMembers } from "./_components/use-eligible-members";
 import type { HutLeaderOnNight } from "@/lib/hut-leader-handover";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { apiQuestionCodeFromBody, readApiObjectOrEmpty } from "@/lib/api-error-message";
@@ -111,7 +112,6 @@ export default function HutLeadersPage() {
   // lodge:edit, so a lodge:view admin sees this screen read-only (#1940).
   const canEdit = useAdminAreaEditAccess("lodge");
   const [assignments, setAssignments] = useState<HutLeaderAssignment[]>([]);
-  const [eligibleMembers, setEligibleMembers] = useState<EligibleMember[]>([]);
   const [unassignedDates, setUnassignedDates] = useState<UnassignedDate[]>([]);
   const [loading, setLoading] = useState(true);
   // #4961: why each read failed, or null. A failed read used to render as "No
@@ -120,7 +120,6 @@ export default function HutLeadersPage() {
   const [assignmentsLoadError, setAssignmentsLoadError] = useState<string | null>(null);
   const [unassignedLoadError, setUnassignedLoadError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [loadingMembers, setLoadingMembers] = useState(false);
   const [resettingPinId, setResettingPinId] = useState<string | null>(null);
   const [pinMessage, setPinMessage] = useState<{
     memberName: string;
@@ -412,7 +411,6 @@ export default function HutLeadersPage() {
     setUnassignedDates([]);
     setAssignmentsLoadError(null);
     setUnassignedLoadError(null);
-    setEligibleMembers([]);
     setRedDatesByMonth({});
     setGuestNightsByMonth({});
     setCoveredNightsByMonth({});
@@ -434,41 +432,7 @@ export default function HutLeadersPage() {
     fetchUnassignedDates();
   }, [fetchAssignments, fetchUnassignedDates]);
 
-  // Fetch eligible members whenever the picked range changes.
-  useEffect(() => {
-    if (
-      !lodgeScopeReady ||
-      !selection.startDate ||
-      !selection.endDate ||
-      selection.startDate > selection.endDate
-    ) {
-      setEligibleMembers([]);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingMembers(true);
-
-    fetch(
-      `/api/admin/hut-leaders/eligible-members?startDate=${selection.startDate}&endDate=${selection.endDate}&lodgeId=${encodeURIComponent(scopedLodgeId)}`,
-    )
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => {
-        if (!cancelled) {
-          setEligibleMembers(Array.isArray(data?.members) ? data.members : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setEligibleMembers([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingMembers(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [selection.startDate, selection.endDate, lodgeScopeReady, scopedLodgeId]);
+  const eligible = useEligibleMembers(selection.startDate, selection.endDate, scopedLodgeId);
 
   // Step 1 — picking new nights always drops any selected target.
   function handlePickNights(next: { startDate: string; endDate: string }) {
@@ -1020,8 +984,9 @@ export default function HutLeadersPage() {
         onVisibleMonthChange={handleVisibleMonthChange}
         overlayByDate={overlayByDate}
         overlayLegend={overlayLegend}
-        eligibleMembers={eligibleMembers}
-        loadingMembers={loadingMembers}
+        eligibleMembers={eligible.members}
+        loadingMembers={eligible.loading}
+        membersLoadError={eligible.loadError}
         target={target}
         onSelectEligible={handleSelectEligible}
         onSelectAnyMember={handleSelectAnyMember}

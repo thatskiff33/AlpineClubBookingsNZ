@@ -18,6 +18,9 @@ vi.mock("sonner", () => ({
 }));
 
 import { MemberPhotoEditor } from "@/components/member-photo-editor";
+import type { RefusalAudience } from "@/hooks/refused-write";
+import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
+import { MEMBER_PHOTO_CHANGE_FORBIDDEN } from "@/lib/member-refusal-copy";
 
 const fetchMock = vi.fn();
 
@@ -222,6 +225,111 @@ describe("MemberPhotoEditor — cropper keyboard accessibility (M2)", () => {
     await waitFor(() => {
       const after = drawCalls[drawCalls.length - 1]!.offsetX;
       expect(after).toBeLessThan(before);
+    });
+  });
+});
+
+/**
+ * #5347: a member on their own profile and an officer on a member's page use
+ * the same control, so a refusal is worded for whichever of them reads it.
+ */
+describe("MemberPhotoEditor: a refused save or remove", () => {
+  const expectToast = async (sentence: string | RegExp) => {
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledOnce());
+    const shown = String(mocks.toastError.mock.lastCall?.[0]);
+    if (typeof sentence === "string") expect(shown).toBe(sentence);
+    else expect(shown).toMatch(sentence);
+  };
+
+  function renderEditor(audience: RefusalAudience, answer: () => Response | Promise<Response>) {
+    fetchMock.mockImplementation(async () => answer());
+    return render(
+      <MemberPhotoEditor
+        mode={audience === "admin" ? "admin" : "self"}
+        canEdit
+        memberId="mem-1"
+        memberName="Ada Lovelace"
+        initialHasPhoto
+        initialPhotoVersion="v1"
+      />,
+    );
+  }
+
+  const expectUnchanged = () => {
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    // The dialog stays open over the photo that was there.
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByAltText("Ada Lovelace's profile photo").getAttribute("src")).toContain("v1");
+  };
+
+  describe("removing", () => {
+    const remove = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      fireEvent.click(screen.getByRole("button", { name: "Remove photo" }));
+    };
+
+    itWordsASharedWrite({
+      submit: async (audience, answer) => {
+        renderEditor(audience, answer);
+        remove();
+      },
+      outcome: "the photo was removed",
+      memberForbidden: MEMBER_PHOTO_CHANGE_FORBIDDEN,
+      expectShown: expectToast,
+      expectUnsaved: expectUnchanged,
+    });
+
+    it("drops the photo once the server says it is gone", async () => {
+      renderEditor("member", () => Response.json({ photoUrl: null }));
+      remove();
+
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Profile photo removed."));
+      expect(screen.queryByAltText("Ada Lovelace's profile photo")).toBeNull();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("saving", () => {
+    // jsdom decodes and draws no image, so the crop step is stood in for.
+    beforeEach(() => {
+      vi.stubGlobal("Image", class {
+        onload: (() => void) | null = null;
+        naturalWidth = 512;
+        naturalHeight = 256;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      });
+      Object.assign(URL, { createObjectURL: () => "blob:mock", revokeObjectURL: () => {} });
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ clearRect() {}, drawImage() {} } as never);
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob(["x"])));
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    async function save(container: HTMLElement) {
+      const file = new File(["x"], "photo.png", { type: "image/png" });
+      fireEvent.change(fileInput(container)!, { target: { files: [file] } });
+      fireEvent.click(await screen.findByRole("button", { name: "Save photo" }));
+    }
+
+    itWordsASharedWrite({
+      submit: async (audience, answer) => {
+        const { container } = renderEditor(audience, answer);
+        await save(container);
+      },
+      outcome: "the photo was saved",
+      memberForbidden: MEMBER_PHOTO_CHANGE_FORBIDDEN,
+      expectShown: expectToast,
+      expectUnsaved: expectUnchanged,
+    });
+
+    it("shows the new photo once the server says it was saved", async () => {
+      const { container } = renderEditor("admin", () => Response.json({ photoUrl: "/x", updatedAt: "v2" }, { status: 201 }));
+      await save(container);
+
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Profile photo updated."));
+      expect(screen.getByAltText("Ada Lovelace's profile photo").getAttribute("src")).toContain("v2");
     });
   });
 });

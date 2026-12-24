@@ -27,7 +27,7 @@ export function BookingStayPreferences({
   access: BookingDetailEditAccess;
   memberArrivalInstructions: EmailMessageSettings | null;
 }) {
-  const { canManageBooking, canAdminEditBookings, canSeeAdminTools } = viewer;
+  const { canManageBooking, canAdminEditBookings, canSeeAdminTools, refusalAudience } = viewer;
   const {
     isDeleted,
     showArrivalTime,
@@ -50,6 +50,7 @@ export function BookingStayPreferences({
               bookingId={booking.id}
               initialTime={booking.expectedArrivalTime}
               canEdit={(canManageBooking || canAdminEditBookings) && editPolicy.mode === "future"}
+              audience={refusalAudience}
             />
           </CardContent>
         </Card>
