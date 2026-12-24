@@ -86,8 +86,8 @@ type CatchUp = (stripeRefundId: string, post: () => Promise<number>) => Promise<
  * THE ONE CATCH-UP STEP (#5535): post all of it or none. What the journal's rules refuse (`MemberMoneyPlanError`: a broken
  * cap, a slice another refund pays) takes back what this step posted and goes no further, so one answer that cannot be
  * posted never stops the payment's other refunds being recorded; any other fault is the caller's. A refusal is an
- * error in a run that first recorded or answered the refund, that undid an answer, or that had already reversed what no
- * longer stands, and a warning in every other: a cap that never clears is refused on every run.
+ * error in a run that first recorded or answered the refund or undid an answer, and for an answer tried after this run's
+ * reversals posted one; otherwise it is a warning, because a cap that never clears is refused on every run.
  */
 function catchUpStep(tx: Db, bookingId: string, isNew: (stripeRefundId: string) => boolean): CatchUp {
   return async (stripeRefundId, post) => {
