@@ -360,7 +360,7 @@ describe("ProfilePage pending requests (#4956)", () => {
       const html = await renderProfilePage();
 
       expect(html).not.toContain("new-address@example.test");
-      expect(html).not.toContain("waiting for you to click the link");
+      expect(html).not.toContain("waiting for you to open the link");
     });
 
     it("names the newest link when the member has more than one unexpired row", async () => {
@@ -394,7 +394,7 @@ describe("ProfilePage pending requests (#4956)", () => {
       const html = await renderProfilePage({ emailChanged: "true" });
 
       expect(html).toContain("Your email address has been updated successfully.");
-      expect(html).not.toContain("waiting for you to click the link");
+      expect(html).not.toContain("waiting for you to open the link");
     });
 
     describe("when the confirm link was refused", () => {
@@ -413,7 +413,7 @@ describe("ProfilePage pending requests (#4956)", () => {
         const html = await renderProfilePage({ emailChangeError: "taken" });
 
         expect(html).toContain("That email address is already in use.");
-        expect(html).not.toContain("waiting for you to click the link");
+        expect(html).not.toContain("waiting for you to open the link");
         expect(html).not.toContain("new-address@example.test");
       });
 
@@ -422,7 +422,7 @@ describe("ProfilePage pending requests (#4956)", () => {
 
         const html = await renderProfilePage({ emailChangeError: "error" });
 
-        expect(html).toContain("waiting for you to click the link");
+        expect(html).toContain("waiting for you to open the link");
         expect(html).toContain("new-address@example.test");
       });
     });

@@ -2,6 +2,7 @@ import type { EmailBookingContext } from "@/lib/booking-email-contract";
 import type { Prisma } from "@prisma/client";
 import { confirmAlertCooldownSend } from "@/lib/alert-cooldown";
 import { hasBookingDetailHref } from "@/lib/booking-email-html";
+import type { ReportedEmailBlock } from "@/lib/email-suppression";
 import logger from "@/lib/logger";
 import { OnceEverClaimRefusedError, type OnceEverClaimHandle } from "@/lib/once-ever-claim-context";
 import { prisma } from "@/lib/prisma";
@@ -43,6 +44,7 @@ export async function recordEmailAttempt(params: {
   idempotencyKey?: string;
   deferDelivery?: boolean;
   onceEverClaim?: OnceEverClaimHandle;
+  reportedBlock?: ReportedEmailBlock;
 }): Promise<EmailAttemptLogResult> {
   const { bookingContext, persistHtmlBody, deferDelivery, idempotencyKey, onceEverClaim } = params;
   if (deferDelivery && (!idempotencyKey || !persistHtmlBody || params.hasAttachments)) {
@@ -79,6 +81,10 @@ export async function recordEmailAttempt(params: {
     // withheld ones — the retry cron re-evaluates the switch from this
     // column before it replays a FAILED row.
     bookingId: bookingContext === "none" ? null : bookingContext.bookingId,
+    // #5568: the block a complaint alert reports, re-read before a replay.
+    ...(params.reportedBlock
+      ? { reportedSuppressionId: params.reportedBlock.suppressionId, reportedBlockLiftCount: params.reportedBlock.liftCount }
+      : {}),
     // #2362: retries must repeat the current authority check from a durable
     // identity. `to` is deliberately never treated as proof of access.
     // The nullable override flag doubles as the provenance marker: null is

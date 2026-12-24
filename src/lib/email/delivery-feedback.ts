@@ -256,7 +256,7 @@ export async function applyDeliveryFeedback(event: DeliveryFeedbackEvent) {
     for (const recipient of recipients) {
       const suppression = await getActiveEmailSuppression(recipient);
       if (!suppression) continue;
-      await alertOfficersOfComplaint({ event, suppressionId: suppression.id, complainedEmailLogId });
+      await alertOfficersOfComplaint({ event, block: { suppressionId: suppression.id, liftCount: suppression.liftCount }, complainedEmailLogId });
     }
   }
 

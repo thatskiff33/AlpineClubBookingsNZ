@@ -2222,7 +2222,9 @@ ONLY for an existing active member whose email is verified — deliberately
 stricter than forgot-password, so a magic link is never an email-verification
 bypass. The link (`/login/magic?token=…`) is emailed through the club's own SES
 pipeline as the `magic-link-login` template, whose rendered HTML is never
-persisted in `EmailLog` (sensitive-log redaction). Clicking it signs in through a
+persisted in `EmailLog` (sensitive-log redaction). The link opens a page with a
+**Sign me in** button, so a mail scanner that opens it does not use it up
+(`INV-AUTH-017`). The button signs in through a
 second Auth.js Credentials provider that replicates every password-login gate,
 claims the token single-use via a conditional `updateMany` (so two concurrent
 clicks mint at most one session), refuses members with a pending forced password

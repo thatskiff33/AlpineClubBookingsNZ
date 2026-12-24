@@ -79,6 +79,7 @@ const installedSdk = () => nextjs.require("@sentry/react") as InstalledBrowserSd
 const sentryInit = vi.hoisted(() => vi.fn());
 vi.mock("@sentry/nextjs", () => ({
   init: sentryInit,
+  getClient: () => undefined,
   breadcrumbsIntegration: (options: object) => installedSdk().breadcrumbsIntegration(options),
   captureRouterTransitionStart: () => undefined,
 }));

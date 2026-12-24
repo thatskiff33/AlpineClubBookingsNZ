@@ -128,7 +128,9 @@ and its purpose, including what information can leave the application for
 Sentry and the applicable retention. Review the Sentry project's retention and
 access settings as part of that disclosure. Ordinary error reporting and
 session replay are separate decisions; enabling error reporting does not
-constitute the club's Replay opt-in.
+constitute the club's Replay opt-in. A recording stores the page's address, which
+masking does not cover, so Replay does not run at an address the log redactor
+knows carries a token, such as an emailed link waiting for its button.
 
 Sentry's session tracking is a third thing, and it is off on the server and in
 the browser (#5262): the server sends Sentry no count of requests and no session
@@ -392,8 +394,8 @@ shared privacy options every `Sentry.init` spreads
 (`src/lib/sentry-privacy-options.ts`, keyed on the endpoint constant) drop any
 span naming the range URL, scrub the prefix from any span that still reaches
 `beforeSendSpan`, drop the fetch breadcrumb, and scrub it from every error
-event. Deployments that restrict outbound traffic must
-allow HTTPS to `api.pwnedpasswords.com`
+event. Deployments that restrict outbound traffic must allow HTTPS to
+`api.pwnedpasswords.com`
 ([`CONFIGURATION.md`](../CONFIGURATION.md#outbound-network-access)).
 
 **Club setting.** On by default. A Support & System editor can switch it off
@@ -1390,6 +1392,13 @@ callback paths, and any other observability surface that flows through
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
 
+Sentry gets the same redaction, so an emailed link waiting for its button
+(`INV-AUTH-017`) is not sent live. Every `Sentry.init` runs it over each error
+event and breadcrumb (`redactTokensInText`, `redactTokensInJson`), and the shared
+`beforeSendSpan` over each span's name and text attributes. The SDK then writes
+the root span's name again, on the sent spans and in the envelope's header, so
+`redactSentSegmentNames` redacts both as each envelope leaves.
+
 ### Operator checklist
 
 When reviewing observability dashboards or proxy access logs that are
@@ -1410,7 +1419,7 @@ Two things keep it out of the results, and they pull against each other:
   elsewhere, and it hides the page's `noindex`.
 
 Token pages say `noindex`. We normally let crawlers fetch them, but keep
-sign-in actions and pages that require a session off limits:
+pages that require a session off limits:
 
 | Page | Says `noindex` | Crawler may fetch | Why |
 | --- | --- | --- | --- |
@@ -1419,11 +1428,10 @@ sign-in actions and pages that require a session off limits:
 | `/family-invite/<token>` | Yes | Yes | The signed-out view shows the invited email address. Opening the link does not claim the invitation. |
 | `/chores/<token>` | Yes | Yes | The guest roster is read-only. Fetching it lets crawlers see `noindex`. |
 | `/membership-cancellation/<token>`, `/nominations/<token>` | Yes | **No** | Signed-out visitors get a login redirect, not the page with `noindex`. |
-| `/login/magic?token=…` | Yes | **No** | The script calls `signIn` on load, using the link without a click. |
+| `/login/magic?token=…` | Yes | Yes | "Sign me in" uses the link; loading the page does not. `/login` itself stays disallowed. |
 | `/register` | In metadata only | Yes | It carries no token and answers with a redirect to `/join/apply`, which may be a bare 307 that never sends the page's metadata, so the `noindex` is a backstop, not a promise. Allowing the fetch is what lets a crawler follow the redirect rather than list the old address. |
-| `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | **No** | The page's script goes straight to a GET under `/api/auth/` that spends the token, with no click. A crawler that runs scripts would have only `Disallow: /api/` between it and the token. |
-| `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
-| `/booking-requests/verify/<token>` | Yes | Yes | Open since ALP-1031, although its script calls a GET under `/api/` that marks the request verified. `Disallow: /api/` is the only guard. |
+| `/verify-email?token=…`, `/confirm-email-change?token=…` | Yes | Yes | A button POSTs the token. The GET under `/api/auth/` only redirects to the page. |
+| `/booking-requests/verify/<token>`, `/booking-requests/respond/<token>`, `/school-bookings/confirm/<token>`, `/lodge-maintenance/<token>`, `/join/verify/<token>` | Yes | Yes | Loading the page only reads; a button does the rest. |
 
 The emailed payment link has no Stripe return parameters. A URL with a
 `payment_intent` and a `redirect_status` of `succeeded` or `processing` can
@@ -1433,15 +1441,21 @@ check can POST to the payment-intent API and create an intent without a click.
 
 `src/app/__tests__/robots.test.ts` reads every page and layout under `src/app`
 and fails when a page that says `noindex` is disallowed, unless it requires
-sign-in or is on the list of pages that spend a token on load. A person keeps that
-list: a page comes off it only after someone has read what the page and its
-imports do on load. The test adds one tripwire, and it works one way only: a
+sign-in or is on the list of pages that spend a token on load. That list is
+empty. A person keeps it, so anyone adding a token page reads what the page and
+its imports do on load. The test adds one tripwire, and it works one way only: a
 `noindex` page whose own page file sets `location` or `location.href`, or
 calls `location.assign`, `location.replace`, `router.push` or `router.replace`,
 with an address under `/api/` written out, must be on the list. It does not see
 `fetch`, a sign-in call, an address built elsewhere, or a component the page
-imports, which is how `/booking-requests/verify/<token>` gets past it, so
-passing it is not proof that a page spends nothing.
+imports, so passing it is not proof that a page spends nothing.
+
+Mail scanners and link previews open emailed links too, and do not read
+`robots.txt`. So the email verification, email change, booking request and
+sign-in links do nothing until their button is pressed (`INV-AUTH-017`):
+`src/app/__tests__/email-link-click-to-spend.test.tsx` mounts each page and
+`src/lib/__tests__/email-link-token-spend.test.ts` checks each endpoint. A
+scanner that presses buttons could still spend a link.
 
 `src/app/__tests__/token-link-pages-noindex.test.ts` finds each page from
 `TOKEN_LINK_PATHS` in `src/lib/email-token-links.ts`. Only the signed calendar
@@ -1453,12 +1467,14 @@ The test rejects dynamic or indirect metadata it cannot verify.
 
 Disallowed links can still appear as bare addresses. Email verification and
 email change tokens are single-use and expire (`EMAIL_VERIFICATION_TTL_MS`
-and `EMAIL_CHANGE_TTL_MS` in `src/lib/verification-tokens.ts`). ALP-1041
-covers moving those two actions and booking request verification behind buttons.
+and `EMAIL_CHANGE_TTL_MS` in `src/lib/verification-tokens.ts`).
 
 `Referrer-Policy: strict-origin-when-cross-origin` is set on every page
 (`src/lib/csp.ts`), so a link from one of these pages to another site sends
-the origin only, never the token.
+the origin only, never the token. The four pages that wait for a button also
+render `NoReferrerMeta`, which stops their own later requests sending it. Files
+the browser asks for before it reads that tag still do; the log filter and
+Sentry redact it there.
 
 ## Secret scanning in CI (#5673)
 

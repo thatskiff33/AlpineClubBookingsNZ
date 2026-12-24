@@ -1153,6 +1153,7 @@ headings the index keeps verbatim.
 | `INV-AUTH-014` | An authenticator code is accepted once, by one guarded claim |
 | `INV-AUTH-015` | Email single-use links built on configured origin; templates place them alone |
 | `INV-AUTH-016` | Passkey sign-in needs no email and counts as both steps |
+| `INV-AUTH-017` | Four emailed links spend their token only on a button press |
 
 ## AI App Connections
 

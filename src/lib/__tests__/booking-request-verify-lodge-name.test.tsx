@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BookingRequestVerifyClient } from "@/app/(website-dynamic)/booking-requests/verify/[token]/booking-request-verify-client";
@@ -48,6 +48,7 @@ describe("booking-request verify screen names the requested lodge", () => {
     render(
       <BookingRequestVerifyClient token="tok-1" clubLodgeName="Default Lodge" />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "Confirm my email" }));
 
     const prose = await screen.findByText(/Thanks for your booking request with/);
     expect(prose.textContent).toContain("Second Lodge");
@@ -67,6 +68,7 @@ describe("booking-request verify screen names the requested lodge", () => {
     render(
       <BookingRequestVerifyClient token="tok-2" clubLodgeName="Default Lodge" />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "Confirm my email" }));
 
     await waitFor(() => {
       expect(
