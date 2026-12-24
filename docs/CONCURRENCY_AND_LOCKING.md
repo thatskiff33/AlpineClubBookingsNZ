@@ -6698,7 +6698,8 @@ the pre-#4217 code). Now:
   same row first (#4449, #5289 B, below), so whichever commits second counts
   the correction, and its links and the total commit together: a writer queued
   on `lock(1)` never reads one without the other. After it commits, outside
-  every lock, a keep or a replay with an applied correction still triggers the inbound recount, which takes no advisory lock
+  every lock, a keep or a replay with an applied correction still triggers the
+  inbound recount, which takes no advisory lock
   (`repairRefundedPaymentBusinessState`, no note of its own) as a backstop,
   whose claim on the row as read loses to any writer in between; it adds no
   key. Both run only when exactly one payment matches the invoice
