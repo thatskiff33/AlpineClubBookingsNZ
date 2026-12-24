@@ -372,6 +372,60 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
       });
 
+      /** The payment's one $50 refund, with an older release's failed row for it, retried. */
+      async function olderRowRetried(before: () => Promise<unknown>) {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        const rowId = (await f.enqueue(5_000)).queueOperationId!;
+        await f.prisma.xeroSyncOperation.update({
+          where: { id: rowId },
+          data: { status: "FAILED", lastErrorMessage: "Xero refused the credit note", queueType: null, correlationKey: null, requestPayload: { allocation: { amount: 50 } } },
+        });
+        await before();
+        await retry(rowId);
+      }
+      const runRetries = async () => {
+        const { processQueuedXeroOperationRetries } = await import("@/lib/xero-operation-queue");
+        return f.withFakeXero(() => processQueuedXeroOperationRetries({ limit: 1 }, CLUB_FORMAT_TEST));
+      };
+
+      it("MUTATION: an older release's $50 row makes nothing once its voided note is marked spare on cover an officer resolved by hand", async () => {
+        await olderRowRetried(async () => {
+          await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided", marker: { outcome: "spare", at: NOW.toISOString() } });
+          // Resolved by hand naming no note: it covers the $50, and there is no live note to find.
+          await f.prisma.xeroSyncOperation.create({
+            data: {
+              direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "SUCCEEDED", queueType: "REFUND_CREDIT_NOTE",
+              requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, watermarkCents: 5_000 }, manuallyResolvedAt: new Date("2026-06-02T00:00:00.000Z"),
+            },
+          });
+          expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+        });
+
+        // Finished as covered, not left failing.
+        expect(await runRetries()).toMatchObject({ processed: 1, succeeded: 1 });
+        expect(f.made()).toEqual([]);
+      });
+
+      it("MUTATION: a $50 note voided while an older release's row looks for it is not replaced: the run fails, and the refund waits for an officer", async () => {
+        await olderRowRetried(() => f.note({ id: `${P}-n50`, cents: 5_000 }));
+        const holdModule = await import("@/lib/card-refund-void-hold");
+        const realRead = holdModule.paymentIdsWithVoidedNote;
+        const spy = vi.spyOn(holdModule, "paymentIdsWithVoidedNote").mockImplementationOnce(async (...args) => {
+          const before = await realRead(...args);
+          await f.inboundVoid(`${P}-n50`);
+          return before;
+        });
+        try {
+          expect(await runRetries()).toMatchObject({ processed: 1, succeeded: 0 });
+        } finally {
+          spy.mockRestore();
+        }
+
+        expect(f.made()).toEqual([]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+      });
+
       it("a refund beside the held one is still the app's to raise, so Retry goes ahead and the row is not marked", async () => {
         const rowId = await failedNoteBesideTheVoid();
         await f.cardRefund(3_000);

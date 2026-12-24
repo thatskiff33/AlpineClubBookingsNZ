@@ -14,13 +14,12 @@ import type { XeroSyncOperation } from "@prisma/client";
 
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
-import { cardRefundVoidHeldMessage, heldShareCents, readCloseVoidShares, SKIPPED_AWAITING_OFFICER_KEY, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
+import { cardRefundVoidHeldMessage, heldShareCents, paymentIdsWithVoidedNote, readCloseVoidShares, SKIPPED_AWAITING_OFFICER_KEY, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { isPaymentRefundNoteCreateRow } from "@/lib/xero-refund-note-in-flight";
-import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 type NoteRow = Pick<
   XeroSyncOperation,
@@ -47,15 +46,6 @@ function noteRowAsk(row: NoteRow): NoteRowAsk | null {
   return cardRefundIdOfNoteRow(row) ? null : { paymentId: row.localId, closeId: null };
 }
 
-/** Which of these payments has a voided refund note at all: only their gaps are worth measuring. */
-async function paymentIdsWithVoidedNote(paymentIds: Iterable<string>): Promise<Set<string>> {
-  const links = await prisma.xeroObjectLink.findMany({
-    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: { in: [...new Set(paymentIds)] } },
-    select: { localId: true, metadata: true },
-  });
-  return new Set(links.filter((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.localId));
-}
-
 /** What holds back the whole of an ask, or null when its note may still raise something, or nothing is owed. */
 async function readAskHeld({ paymentId, closeId }: NoteRowAsk): Promise<CardRefundNoteHeld | null> {
   let shares: CardRefundVoidShares;
@@ -77,7 +67,7 @@ async function readAskHeld({ paymentId, closeId }: NoteRowAsk): Promise<CardRefu
 /** Why Retry (single, Requeue and Retry all) refuses this row, or null when it may go ahead. */
 export async function heldCardNoteRetryRefusal(row: NoteRow): Promise<string | null> {
   const ask = noteRowAsk(row);
-  if (ask === null || !(await paymentIdsWithVoidedNote([ask.paymentId])).has(ask.paymentId)) return null;
+  if (ask === null || !(await paymentIdsWithVoidedNote(prisma, [ask.paymentId])).has(ask.paymentId)) return null;
   return (await readAskHeld(ask))?.reason ?? null;
 }
 
@@ -101,7 +91,7 @@ export async function readHeldCardNoteRows(rows: readonly NoteRow[]): Promise<Ma
   }
   const held = new Map<string, CardRefundNoteHeld>();
   if (askByRow.size === 0) return held;
-  const withVoidedNote = await paymentIdsWithVoidedNote([...askByRow.values()].map((ask) => ask.paymentId));
+  const withVoidedNote = await paymentIdsWithVoidedNote(prisma, [...askByRow.values()].map((ask) => ask.paymentId));
   const heldByAsk = new Map<string, CardRefundNoteHeld | null>();
   for (const [rowId, ask] of askByRow) {
     if (!withVoidedNote.has(ask.paymentId)) continue;

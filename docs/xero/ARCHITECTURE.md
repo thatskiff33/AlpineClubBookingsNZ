@@ -3623,10 +3623,12 @@ limit), the booking repair tool, and an officer's retry
 (`src/lib/card-refund-void-retry.ts`, refused with a 409 when nothing is left to
 raise). A close's voided note holds back that close alone (`readCloseVoidShares`),
 at the enqueue, the run and the retry. A row from before per-refund notes, which
-records no watermark, is sized as a further refund's note on a payment with a
-held note, so its run raises only what is not held. A run held in full closes its row `CANCELLED` with
-`skippedAwaitingOfficer`, and the operations list labels a row **Waiting for an
-officer** for as long as its payment is held.
+records no watermark, is sized as a further refund's note on a payment with any
+voided note, marked spare or not, so its run raises only what is uncovered and
+not held; if its note is voided while it runs, the run fails and is retried. A
+run held in full closes its row `CANCELLED` with `skippedAwaitingOfficer`, and
+the operations list labels a row **Waiting for an officer** for as long as its
+payment is held.
 
 **Spares** (`src/lib/card-refund-void-scan.ts`). Each night, before the
 missing-note list is read, every voided note that holds nothing is marked

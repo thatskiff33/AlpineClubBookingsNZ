@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { heldShareCents, readCardRefundVoidHold, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
+import { cardRefundGapCents, heldShareCents, readCardRefundVoidHold, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { refundNoteUncoveredCents, resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
@@ -101,7 +101,7 @@ export async function readRefundCreditNoteGap(
   const uncoveredCents = refundNoteUncoveredCents(eligibleCashCents, coveredCents);
   const paidAnotherWayUncoveredCents =
     uncoveredCents > 0 ? Math.min(uncoveredCents, await readPaidAnotherWayUncoveredCents(db, payment.id)) : 0;
-  const cardGapCents = uncoveredCents - paidAnotherWayUncoveredCents;
+  const cardGapCents = cardRefundGapCents(uncoveredCents, paidAnotherWayUncoveredCents);
   const hold = uncoveredCents > 0 ? await readCardRefundVoidHold(db, payment.id, cardGapCents) : null;
   const cardHold = hold?.card ?? { awaitingOfficerCents: 0, noneNeededCents: 0 };
   // The closes' shares stay within the closes' part of the gap, as that part does.

@@ -10257,7 +10257,10 @@ also held: the door raises less than it could, and the next nightly check raises
 the rest. A void that commits after both reads is the ordinary case of voiding a
 note while another refund's is being made: the note being made was sized without
 the voided one's money. The run re-reads at execution, so a row queued before the
-void, or by an older release, is closed without a Xero call.
+void, or by an older release, is closed without a Xero call. A row from before
+per-refund notes looks for the payment's one note instead of measuring cover; if
+it finds none it reads the voided notes again and fails the run for a retry
+rather than replace a note voided in between.
 
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
 refund committing while the marking waits, retries) and

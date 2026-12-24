@@ -130,6 +130,20 @@ function readableCents(cents: number | null | undefined): number | null {
   return typeof cents === "number" && Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
+/** Which of these payments has a voided or retired refund note at all, whatever its marker says. */
+export async function paymentIdsWithVoidedNote(db: Pick<HoldStore, "xeroObjectLink">, paymentIds: Iterable<string>): Promise<Set<string>> {
+  const links = (await db.xeroObjectLink.findMany({
+    where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: { in: [...new Set(paymentIds)] } },
+    select: { localId: true, metadata: true },
+  })) ?? [];
+  return new Set(links.filter((link) => isRefundCreditNoteLinkCancelledInXero(link.metadata)).map((link) => link.localId));
+}
+
+/** THE card gap: the refund money no note covers, less what only a "Paid another way" close's own note may answer. */
+export function cardRefundGapCents(uncoveredCents: number, closesUncoveredCents: number): number {
+  return Math.max(0, uncoveredCents - closesUncoveredCents);
+}
+
 /**
  * What the voided refund notes on one card payment hold back. `cardGapCents`
  * is the card refund money no note covers: the payment's gap less its closes'
@@ -209,7 +223,7 @@ export async function readUnheldCardGap(
   uncoveredCents: number,
 ): Promise<{ unheldCents: number; held: CardRefundVoidShares | null }> {
   if (uncoveredCents <= 0) return { unheldCents: 0, held: null };
-  const cardGapCents = Math.max(0, uncoveredCents - (await readPaidAnotherWayUncoveredCents(db, paymentId)));
+  const cardGapCents = cardRefundGapCents(uncoveredCents, await readPaidAnotherWayUncoveredCents(db, paymentId));
   const hold = await readCardRefundVoidHold(db, paymentId, cardGapCents);
   const heldCents = heldShareCents(hold.card);
   return heldCents > 0 ? { unheldCents: cardGapCents - heldCents, held: hold.card } : { unheldCents: uncoveredCents, held: null };

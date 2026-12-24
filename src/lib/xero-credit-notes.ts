@@ -43,8 +43,10 @@ import logger from "@/lib/logger";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import {
   CardRefundNoteHeldError,
+  cardRefundGapCents,
   cardRefundVoidHeldMessage,
   heldShareCents,
+  paymentIdsWithVoidedNote,
   readCloseVoidShares,
   readCardRefundVoidHold,
   SKIPPED_AWAITING_OFFICER_KEY,
@@ -279,11 +281,11 @@ export async function createXeroCreditNote(
   // would have folded into, never a payment-wide delta); it is a delta note all the same, sized on its refund.
   const ownNoteWatermarkCents = options?.watermarkCents ?? (options?.cardRefundId && !options.paidAnotherWayTaskId ? 0 : undefined);
   // #6010 (`INV-ADDPAY-069`): a card row from before per-refund notes names no watermark, and the single-note
-  // branch below neither sizes its note from the gap nor reads the hold. With a voided note on the payment it is
-  // sized as a delta, so it raises only what no officer must answer for.
-  const watermarkCents =
-    ownNoteWatermarkCents ??
-    (refundRequestId === null && (await readCardRefundVoidHold(prisma, paymentId, 0)).notes.length > 0 ? 0 : undefined);
+  // branch below neither sizes its note from the gap nor reads the hold. With a voided note on the payment, marked
+  // or not, it is sized as a delta, so it raises only what is uncovered and no officer must answer for.
+  const isUnsizedCardRow = ownNoteWatermarkCents === undefined && refundRequestId === null && payment.source === PaymentSource.STRIPE;
+  const hasVoidedNote = async () => (await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId);
+  const watermarkCents = ownNoteWatermarkCents ?? (isUnsizedCardRow && (await hasVoidedNote()) ? 0 : undefined);
   // #3827 (D-3813-8): a refund request's own note is never per-delta.
   const isDeltaMode =
     refundRequestId === null &&
@@ -460,7 +462,7 @@ export async function createXeroCreditNote(
         eligible = await resolveRefundNoteEligibleCash({ id: payment.id, bookingId: payment.bookingId, refundedAmountCents: payment.refundedAmountCents });
       }
       const { evidence, eligibleCashCents } = eligible;
-      const cardGapCents = Math.max(0, eligibleCashCents - coveredCents - closesUncoveredCents);
+      const cardGapCents = cardRefundGapCents(eligibleCashCents - coveredCents, closesUncoveredCents);
       // #6010 (`INV-ADDPAY-069`): less what a voided note holds back, so a
       // replacement queued before the hold existed, or before the void, raises
       // nothing an officer has not answered for. Read LAST, after coverage: a
@@ -557,6 +559,10 @@ export async function createXeroCreditNote(
     existingCreditNoteId = canonicalRefundCreditNote?.xeroObjectId ?? null;
     existingCreditNoteNumber =
       canonicalRefundCreditNote?.xeroObjectNumber ?? null;
+    // #6010: its note was voided since this run chose the single note, so another would replace it unasked.
+    if (existingCreditNoteId === null && isUnsizedCardRow && (await hasVoidedNote())) {
+      throw new Error(`The refund credit note of payment ${paymentId} was voided in Xero while this one was being made; the note will be retried`);
+    }
   }
   const noteLinkRole = refundRequestId !== null ? REFUND_REQUEST_CREDIT_NOTE_ROLE : "REFUND_CREDIT_NOTE";
 
