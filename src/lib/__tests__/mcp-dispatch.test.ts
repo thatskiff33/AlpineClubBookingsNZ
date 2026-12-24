@@ -276,6 +276,74 @@ describe("runMcpAction: what it returns and records", () => {
     expect(audit).toHaveBeenCalledTimes(1);
   });
 
+  describe("a server fault (ALP-1082)", () => {
+    const UNKNOWN = "so it is not known whether this was done. Check before trying again.";
+    const BUSY = "The booking system is busy right now. Nothing was saved, so please try again in a moment.";
+    const cancel = ["cancel_my_booking", { id: "booking-1", refundMethod: "credit" }] as const;
+    const hold = ["set_booking_no_emails", { id: "booking-1", noEmails: true }] as const;
+    const draft = [
+      "create_draft_booking",
+      {
+        checkIn: "2026-08-01",
+        checkOut: "2026-08-03",
+        guests: [{ firstName: "Ana", lastName: "Reid", ageTier: "ADULT", isMember: true }],
+      },
+    ] as const;
+
+    it("uses one change of each kind", () => {
+      expect([action(draft[0]).kind, action(cancel[0]).kind]).toEqual(["write", "destructive"]);
+    });
+
+    it.each([draft, cancel, hold])("says a change may have been made: %s", async (id, args) => {
+      send.mockResolvedValue(answer(500, { error: "Failed to create booking" }));
+      const outcome = await runMcpAction(action(id), args, caller);
+      expect(outcome.isError).toBe(true);
+      expect(outcome.text).toBe(
+        `The club website had a fault (HTTP 500), ${UNKNOWN} The website said: {"error":"Failed to create booking"}`,
+      );
+      expect(audit.mock.calls[0][0]).toMatchObject({ succeeded: false, metadata: { status: 500 } });
+    });
+
+    it("says so for a proxy's page too, without repeating the page", async () => {
+      send.mockResolvedValue(answer(502, "<html>Bad gateway</html>", { contentType: "text/html" }));
+      const outcome = await runMcpAction(action(draft[0]), draft[1], caller);
+      expect(outcome).toEqual({ isError: true, text: `The club website had a fault (HTTP 502), ${UNKNOWN}` });
+    });
+
+    it("says a long fault was cut", async () => {
+      send.mockResolvedValue(answer(500, "x", { truncated: true }));
+      expect((await runMcpAction(action(draft[0]), draft[1], caller)).text).toContain("was cut");
+    });
+
+    it("never contradicts a 503 the route worded", async () => {
+      send.mockResolvedValue(answer(503, { error: BUSY, code: "BOOKING_CREATE_CONTENDED" }));
+      const outcome = await runMcpAction(action(draft[0]), draft[1], caller);
+      expect(outcome.isError).toBe(true);
+      expect(outcome.text).toContain(BUSY);
+      expect(outcome.text).not.toContain("not known whether");
+    });
+
+    it.each([
+      ["no words", answer(503, {})],
+      ["a body that is not JSON", answer(503, "upstream", { contentType: "application/json" })],
+      ["a page", answer(503, "<html></html>", { contentType: "text/html" })],
+    ])("does not trust a 503 with %s", async (_name, reply) => {
+      send.mockResolvedValue(reply);
+      expect((await runMcpAction(action(draft[0]), draft[1], caller)).text).toContain(UNKNOWN);
+    });
+
+    it("leaves a read, and a refusal the route made, as they were", async () => {
+      send.mockResolvedValue(answer(500, { error: "Failed to list" }));
+      expect((await runMcpAction(action("list_my_bookings"), {}, caller)).text).toBe(
+        'The club website refused this (HTTP 500). {"error":"Failed to list"}',
+      );
+      send.mockResolvedValue(answer(409, { error: "Dates are full" }));
+      expect((await runMcpAction(action(draft[0]), draft[1], caller)).text).toBe(
+        'The club website refused this (HTTP 409). {"error":"Dates are full"}',
+      );
+    });
+  });
+
   it("ends the internal sign-in value when the call answers and when it fails", async () => {
     await runMcpAction(action("get_my_booking"), { id: "booking-1" }, caller);
     expect(release).toHaveBeenCalledTimes(1);

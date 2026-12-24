@@ -1436,7 +1436,9 @@ after the list.
   ids except a contact's id: Xero contact search and the link and push
   answers carry it so the app can link a member to that contact. The
   erased-member review carries no member or contact id. A refusal's text passes to the app
-  unchanged.
+  unchanged. A server fault (a 5xx answer) on a change also says it may have
+  been done, except that a 503 the site worded itself, such as the busy one,
+  is passed on as it is.
 - `get_age_groups`, `get_booking_messages`, `list_committee` and
   `get_skifield_report`: information the club already publishes. Each
   committee entry carries a name, a role and the free-text description the
@@ -1729,6 +1731,7 @@ permanent reason.
 | "Verify your email address before connecting an AI app" | The member's email is not verified | The member verifies their email first |
 | A connected app suddenly asks the member to connect again | The connection ended: the member's sign-in expired, their password changed, a refresh token was reused, or someone disconnected it | The member connects again |
 | Every action answers "The club website did not answer" | The server cannot reach itself on `127.0.0.1:$PORT` | Check `PORT` and that the server listens on loopback |
+| A change answers "The club website had a fault (HTTP 500), so it is not known whether this was done" | The site failed while it handled the change, and the change may already have been saved | Look at the booking or record on the club website before trying again. The busy answer, "Nothing was saved, so please try again in a moment", is safe to repeat |
 | A change is refused as view-only | The connection, or the club's limit, is **View only** | Raise the club's limit if wanted; the member reconnects choosing **View and change** |
 
 ## Related links
