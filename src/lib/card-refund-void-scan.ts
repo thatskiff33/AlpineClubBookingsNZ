@@ -11,10 +11,16 @@
  * SPARES. A voided note the payment's other notes already cover holds nothing
  * today, but it would hold back the payment's NEXT refund, and an officer would
  * be asked about a note long since replaced. So each night, before the
- * missing-note list is read, every voided note holding nothing is marked
- * `spare` (`markSpareCardRefundVoids`), "none needed" ones included: that
- * answer was about a refund another note now covers. Until that run, a new
- * refund on such a payment may be asked about rather than raised.
+ * missing-note list is read, such a note is marked `spare`
+ * (`markSpareCardRefundVoids`), "none needed" ones included: that answer was
+ * about a refund another note now covers. Until that run, a new refund on such
+ * a payment may be asked about rather than raised.
+ *
+ * HOLDING NOTHING IS NOT BEING COVERED, and the mark is for good. A note can
+ * hold nothing because another voided note took the gap, or because a refund
+ * failed or a receipt was retired, so there is less for a note to answer. Such
+ * a note stays unmarked, and may be asked about later: being asked twice is
+ * the safer error (`readSpareNotes`).
  */
 import type { Prisma } from "@prisma/client";
 
@@ -22,14 +28,17 @@ import { writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { readVoidedBankRefundNoteLinkIds } from "@/lib/bank-refund-void-scan";
 import { formatBookingReference } from "@/lib/booking-reference";
+import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { readCardRefundVoidHold, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
+import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
+import { readPendingCardRefundReversalCents } from "@/lib/xero-card-refund-reversal-outbox";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
-import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
+import { readRefundCreditNoteGap, type RefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 
 type Reader = Prisma.TransactionClient;
 
@@ -63,12 +72,12 @@ async function readCandidatePaymentIds(db: Reader, options?: { includeNoneNeeded
 }
 
 /** A payment's voided notes and what each holds, measured from its gap as it stands. */
-async function readPaymentVoids(db: Reader, paymentId: string): Promise<{ bookingId: string; notes: CardRefundVoidedNote[] } | null> {
+async function readPaymentVoids(db: Reader, paymentId: string): Promise<{ bookingId: string; gap: RefundCreditNoteGap; notes: CardRefundVoidedNote[] } | null> {
   const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
   if (!payment) return null;
   const gap = await readRefundCreditNoteGap(payment, db);
   const hold = await readCardRefundVoidHold(db, paymentId, gap.cardGapCents);
-  return { bookingId: payment.bookingId, notes: hold.notes };
+  return { bookingId: payment.bookingId, gap, notes: hold.notes };
 }
 
 /**
@@ -119,9 +128,45 @@ export async function countCardRefundVoidsToAnswer(): Promise<number> {
   return (await listCardRefundVoidsToAnswer()).length;
 }
 
-/** The notes the nightly run marks: nothing held back, and turned off by #4161's heal, so its record is final. */
-function spareNotes(notes: readonly CardRefundVoidedNote[]): CardRefundVoidedNote[] {
-  return notes.filter((note) => !note.link.active && note.awaitingOfficerCents === 0 && note.noneNeededCents === 0);
+/**
+ * Whether live notes cover every card refund the payment ever made: no card
+ * gap, and cover enough for the refunds no note answers any more too - failed
+ * ones, and those of captures Xero has no receipt for. Without those a gap
+ * that closed because its refund went away would read as one a note filled.
+ */
+async function liveNotesCoverEveryCardRefund(db: Reader, paymentId: string, gap: RefundCreditNoteGap): Promise<boolean> {
+  if (gap.cashRefundCents <= 0 || gap.cardGapCents > 0) return false;
+  const failed = await db.paymentRefund.aggregate({ where: { paymentId, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } }, _sum: { amountCents: true } });
+  const noLongerNotedCents = (failed._sum.amountCents ?? 0) + gap.lateCaptureExcludedCents + gap.neverReceivedExcludedCents;
+  return gap.coveredCents + gap.paidAnotherWayUncoveredCents >= gap.cashRefundCents + noLongerNotedCents;
+}
+
+/** Whether a "Paid another way" close's own live notes answer all of what it paid back. */
+async function ownNotesCoverClose(db: Reader, paymentId: string, closeId: string): Promise<boolean> {
+  const share = await readPaidAnotherWayCloseShare(db, paymentId, closeId);
+  return share !== null && share.uncoveredCents === 0 && share.amountCents > share.cardNoteCoversCents;
+}
+
+/**
+ * The notes the nightly run marks: turned off by #4161's heal, so the record is
+ * final, and replaced - its own pool (the card refunds, or its close) has no
+ * gap, and live notes are why. None at all while a card refund's reversal is on
+ * its way to Xero (`INV-PAY-151`): it takes cover away when it lands, so it is
+ * looked for before the cover is measured.
+ */
+async function readSpareNotes(db: Reader, paymentId: string): Promise<CardRefundVoidedNote[]> {
+  if ((await readPendingCardRefundReversalCents(db, paymentId)) > 0) return [];
+  const voids = await readPaymentVoids(db, paymentId);
+  if (!voids) return [];
+  const covered = new Map<string | null, boolean>();
+  const spares: CardRefundVoidedNote[] = [];
+  for (const note of voids.notes) {
+    if (note.link.active) continue;
+    const pool = note.paidAnotherWayTaskId;
+    if (!covered.has(pool)) covered.set(pool, pool === null ? await liveNotesCoverEveryCardRefund(db, paymentId, voids.gap) : await ownNotesCoverClose(db, paymentId, pool));
+    if (covered.get(pool)) spares.push(note);
+  }
+  return spares;
 }
 
 /**
@@ -140,16 +185,19 @@ async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promis
  * Mark one payment's spare voided notes, under `lock(1)` and its Payment row,
  * its gap read again under both; each link row is taken `NOWAIT`, last
  * (`writeBankRefundVoidMarker`). A busy one leaves the whole payment to the
- * next run. Returns how many were marked. Exported for the realdb suite.
+ * next run. An officer's resolve takes neither lock, so a fresh one is looked
+ * for after the cover is read: one that commits in between is then seen.
+ * Returns how many were marked. Exported for the realdb suite.
  */
 export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: Date): Promise<number> {
   try {
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await lockPaymentForRefundedTotal(tx, paymentId);
-      if (await resolvedJustNow(tx, paymentId, now)) return 0;
+      const spares = await readSpareNotes(tx, paymentId);
+      if (spares.length === 0 || (await resolvedJustNow(tx, paymentId, now))) return 0;
       let marked = 0;
-      for (const { link } of spareNotes((await readPaymentVoids(tx, paymentId))?.notes ?? [])) {
+      for (const { link } of spares) {
         const answered = readBankRefundVoidMarker(link.metadata)?.outcome;
         const written = await writeBankRefundVoidMarker(tx, link.id, { outcome: "spare", at: now.toISOString() }, answered ? { replaces: answered } : undefined);
         if (written) marked += 1;
@@ -174,7 +222,7 @@ export async function markSpareCardRefundVoids(now: Date = new Date()): Promise<
   let marked = 0;
   for (const paymentId of await readCandidatePaymentIds(reader, { includeNoneNeeded: true })) {
     try {
-      if (spareNotes((await readPaymentVoids(reader, paymentId))?.notes ?? []).length === 0) continue;
+      if ((await readSpareNotes(reader, paymentId)).length === 0) continue;
       marked += await markSpareCardRefundVoidsOnPayment(paymentId, now);
     } catch (err) {
       logger.error({ err, paymentId }, "Could not mark a card payment's spare voided refund notes (#6010)");

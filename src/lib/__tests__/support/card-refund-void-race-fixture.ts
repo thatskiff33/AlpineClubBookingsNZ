@@ -94,16 +94,23 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   }
 
   /** A refund Stripe confirmed, on the ledger and the payment's total. */
-  async function cardRefund(cents: number) {
+  async function cardRefund(cents: number, db: Prisma.TransactionClient = prisma) {
     refunds += 1;
-    await prisma.paymentRefund.create({
+    await db.paymentRefund.create({
       data: {
         paymentId, paymentTransactionId: transactionId, stripeRefundId: `re_${prefix}_${refunds}`, stripePaymentIntentId: intentId,
         amountCents: cents, currency: "nzd", status: "succeeded", stripeCreatedAt: new Date("2026-06-01T00:00:00.000Z"),
       },
     });
-    await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
-    await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+    await db.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+    await db.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+  }
+
+  /** Stripe takes the payment's `nth` refund back, as the webhook records it: the row stays, `failed`, and the totals fall. */
+  async function failRefund(nth: number) {
+    const { amountCents } = await prisma.paymentRefund.update({ where: { stripeRefundId: `re_${prefix}_${nth}` }, data: { status: "failed" } });
+    await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { decrement: amountCents } } });
+    await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { decrement: amountCents } } });
   }
 
   const linkOf = (noteId: string) => prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: paymentId, xeroObjectId: noteId } });
@@ -225,7 +232,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   }
 
   return {
-    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, note, linkOf, inboundVoid,
+    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, note, linkOf, inboundVoid,
     gap, asked, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,

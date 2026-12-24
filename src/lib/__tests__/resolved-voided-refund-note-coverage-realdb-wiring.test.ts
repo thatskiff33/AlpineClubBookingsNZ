@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 
 /**
  * #4250: the real-PostgreSQL proof that a refund note resolved by hand in Xero
- * and later voided covers nothing, and that the card self-heal then re-raises
- * it, self-skips without `RUN_CONCURRENCY_RACE_TESTS`. Hosted CI reaches it
+ * and later voided covers nothing, and that (#6010, `INV-ADDPAY-069`) nothing
+ * raises it again until an officer asks for a new note, self-skips without `RUN_CONCURRENCY_RACE_TESTS`. Hosted CI reaches it
  * only because the race harness imports it. Lose that import and the proof
  * silently becomes a no-op while every suite stays green, so the edge is pinned
  * here, as `xero-refund-request-note-void-realdb-wiring.test.ts` pins #4195's.
@@ -20,6 +20,8 @@ describe("the resolved-then-voided refund note's real-database proof stays wired
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain("covers nothing; its id is still reported, never its key");
     expect(suite).toContain("the re-raise takes its old key and is still queued");
-    expect(suite).toContain("the nightly card self-heal lists the $250 gap and queues a fresh card note under an after-void key");
+    // #6010, both halves: the gap waits and nothing is raised, then a fresh note only after the officer's answer.
+    expect(suite).toContain("nothing raises the $250 again until an officer asks for a new note, and it is then listed and queued under an after-void key");
+    expect(suite).toContain("an officer is still asked, and the answered gap is still listed and queued");
   });
 });

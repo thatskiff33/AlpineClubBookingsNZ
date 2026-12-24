@@ -14,8 +14,9 @@
  * payment's voided notes, each up to its own amount: the ones nobody has
  * answered first, newest void first, then those answered "none needed". What
  * is left was never raised, or its note failed, and is raised as before. A
- * voided note whose amount cannot be read takes all that is left: it errs
- * towards asking. A marker (`readBankRefundVoidMarker`) takes a note out: a
+ * voided note whose amount cannot be read takes all that is left - it errs
+ * towards asking - so it goes after those that can be read, whose own money it
+ * would otherwise take. A marker (`readBankRefundVoidMarker`) takes a note out: a
  * `spare` holds nothing, and a `fresh-note` or `recorded-in-xero` answer left
  * its refund to another note.
  *
@@ -54,6 +55,8 @@ export interface CardRefundVoidedNote {
   noneNeededCents: number;
   /** The "Paid another way" close whose own note this was, or null for a card refund's. */
   paidAnotherWayTaskId: string | null;
+  /** The late capture whose refund this note answered, where its create row names one. */
+  paymentIntentId: string | null;
 }
 
 export interface CardRefundVoidShares {
@@ -78,11 +81,11 @@ export function heldShareCents(shares: CardRefundVoidShares): number {
 }
 
 /** What the enqueue, the retry doors and the operations list say of a card note held for an officer. */
-const CARD_REFUND_VOID_ASKED_MESSAGE = `Not sent: this refund's credit note was voided in Xero, and the app asks an officer before making another. Retrying will not change that. It is listed on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`;
+const CARD_REFUND_VOID_ASKED_MESSAGE = `Not sent: a refund credit note on this payment was voided or retired, and the app asks an officer before making another. Retrying will not change that. It is listed on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`;
 
 /** The same, where every voided note holding the refund back was answered "none needed". */
 const CARD_REFUND_VOID_NONE_NEEDED_MESSAGE =
-  "Not sent: this refund's credit note was voided in Xero, and an officer said no other is needed.";
+  "Not sent: a refund credit note on this payment was voided or retired, and an officer said no other is needed.";
 
 /** Why a card note was not raised, for a hold that left nothing to raise. */
 export function cardRefundVoidHeldMessage(shares: CardRefundVoidShares): string {
@@ -107,9 +110,9 @@ interface NoteToShare {
   noneNeeded: boolean;
 }
 
-/** Newest void first: the link's last write is when the app found the note voided. */
-function newestVoidFirst(a: VoidedLink, b: VoidedLink): number {
-  return b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id < b.id ? 1 : -1);
+/** Notes whose amount can be read, then newest void first: the link's last write is when the app found the note voided. */
+function sharingOrder(a: NoteToShare, b: NoteToShare): number {
+  return Number(a.capCents === null) - Number(b.capCents === null) || b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1);
 }
 
 /** Share one gap among its voided notes (see the module comment), keyed by link id. */
@@ -117,7 +120,7 @@ function shareGap(gapCents: number, notes: readonly NoteToShare[]): Map<string, 
   const held = new Map<string, number>();
   let left = Math.max(0, gapCents);
   for (const noneNeeded of [false, true]) {
-    for (const note of notes.filter((candidate) => candidate.noneNeeded === noneNeeded).sort((a, b) => newestVoidFirst(a.link, b.link))) {
+    for (const note of notes.filter((candidate) => candidate.noneNeeded === noneNeeded).sort(sharingOrder)) {
       const cents = Math.min(left, note.capCents ?? left);
       held.set(note.link.id, cents);
       left -= cents;
@@ -167,12 +170,12 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
   if (payment?.source !== "STRIPE") return hold;
 
   const pools = new Map<string | null, NoteToShare[]>();
-  const amounts = new Map<string, number | null>();
+  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId">>();
   for (const link of voided) {
     const marker = readBankRefundVoidMarker(link.metadata);
     const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
-    amounts.set(link.id, amountCents);
     const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
+    read.set(link.id, { amountCents, paymentIntentId: readString(raisedBy?.paymentIntentId) });
     const closeId = readString(raisedBy?.paidAnotherWayTaskId);
     const pool = pools.get(closeId) ?? [];
     pool.push({ link, capCents: readableCents(marker?.amountCents) ?? amountCents, noneNeeded: marker !== null });
@@ -187,10 +190,11 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
       shares[noneNeeded ? "noneNeededCents" : "awaitingOfficerCents"] += cents;
       hold.notes.push({
         link,
-        amountCents: amounts.get(link.id) ?? null,
+        amountCents: read.get(link.id)?.amountCents ?? null,
         awaitingOfficerCents: noneNeeded ? 0 : cents,
         noneNeededCents: noneNeeded ? cents : 0,
         paidAnotherWayTaskId: closeId,
+        paymentIntentId: read.get(link.id)?.paymentIntentId ?? null,
       });
     }
   }

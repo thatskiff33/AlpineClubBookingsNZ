@@ -27,6 +27,8 @@ import { paidAnotherWayCloseXeroNote } from "@/lib/manual-refund-task-settlement
 import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
+import { paymentIdsWithVoidedNote, readCardRefundVoidHold } from "@/lib/card-refund-void-hold";
+import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 
 /**
  * #1350 / #3639 / #3635: the Xero correction that follows a refund of a late
@@ -56,7 +58,9 @@ import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefun
  * and a Xero outage must not undo or replay that. It says what it did (#3635
  * N4) so a caller reporting to an operator claims no note it did not queue:
  * `queued`, `nothing-owed` (no receipt, or every refunded cent already noted),
- * or `failed` (logged; the note must be raised by hand).
+ * `awaiting-officer` (#6010, `INV-ADDPAY-069`: its note was voided or retired,
+ * so nothing is left to ask for here, but an officer still has to answer), or
+ * `failed` (logged; the note must be raised by hand).
  *
  * #4312 (`INV-ADDPAY-047`): ON A BANK-TRANSFER PAYMENT the same ask is split
  * (`planLateCaptureCardNotes`): each refund made since the cutover gets its
@@ -76,7 +80,7 @@ export async function noteLateCaptureRefunds(params: {
     if (!notable) return "nothing-owed";
     const counted = notable.refunds;
     const askCents = notable.notableCents - (await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId));
-    if (askCents <= 0) return "nothing-owed";
+    if (askCents <= 0) return (await voidedCaptureNoteAwaitsOfficer(paymentId, paymentIntentId)) ? "awaiting-officer" : "nothing-owed";
     const clubZone = await readClubTimeZoneOutsideRequest();
     const dayOf = (refunds: typeof counted) =>
       xeroDocumentDateFromInstant(refunds.map((refund) => refund.stripeCreatedAt ?? refund.createdAt).reduce((max, at) => (at > max ? at : max)), clubZone);
@@ -113,6 +117,15 @@ export async function noteLateCaptureRefunds(params: {
     );
     return "failed";
   }
+}
+
+/** #6010: whether a voided or retired note of THIS capture's holds refund money back for an officer. */
+async function voidedCaptureNoteAwaitsOfficer(paymentId: string, paymentIntentId: string): Promise<boolean> {
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+  if (!payment || !(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return false;
+  const { cardGapCents } = await readRefundCreditNoteGap(payment);
+  const { notes } = await readCardRefundVoidHold(prisma, paymentId, cardGapCents);
+  return notes.some((note) => note.paymentIntentId === paymentIntentId && note.awaitingOfficerCents > 0);
 }
 
 /**
