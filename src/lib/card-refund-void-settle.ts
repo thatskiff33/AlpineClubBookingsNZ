@@ -32,7 +32,7 @@ import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } 
 export async function lockVoidedNoteLinks(tx: Prisma.TransactionClient, notes: readonly CardRefundVoidedNote[]): Promise<void> {
   if (notes.length === 0) return;
   const ids = notes.map(({ link }) => link.id);
-  await tx.$queryRaw`SELECT "id" FROM "XeroObjectLink" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE NOWAIT`;
+  await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE NOWAIT`;
 }
 
 /**

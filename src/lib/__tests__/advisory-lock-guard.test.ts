@@ -567,6 +567,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "answerVoidedCardRefundNote#1",
+    tier: "GLOBAL",
+    reason:
+      "#6010 (owner decision 24 Dec 2026, INV-ADDPAY-069): an officer's one answer about a card payment's voided or retired refund note: make a new note, I've already made one, or none is needed. It moves no money, but the refund it answers is sized from the refunded detail, the 'Paid another way' closes and every note on the payment, which global-cohort writers change, and a hand-made note is recorded once on any payment under this key (recordHistoricalCardRefundNote#1, claimResolveRecordingRefundNote#1). First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal), then the gap and hold read again under both, then ALL the payment's voided link rows in id order, last and NOWAIT (lockVoidedNoteLinks), since it also freezes and trims the other notes' shares: a busy link rolls back. The marker is the once-only claim, written before the note row is queued through the enqueue's store or the hand-made link is written, so a second press or a second officer re-reads it and gets a 409. The Xero check (verifyHandMadeRefundNote) runs before the transaction and its re-read after the commit. No provider call, no new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
     site: "recordHistoricalCardRefundNote#1",
     tier: "GLOBAL",
     reason:
@@ -1542,6 +1549,10 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // write, #4161's heal) never wait on it, and a busy link defers the note.
   // #6010's nightly marking of a spare card note goes through it, same order.
   "src/lib/bank-refund-void-follow-up.ts": 1,
+  // #6010: an officer's answer about a voided card refund note, and a card
+  // refund seen to have failed, take the payment's voided link rows in id order,
+  // `FOR UPDATE NOWAIT`, after the Payment row (`lockVoidedNoteLinks`).
+  "src/lib/card-refund-void-settle.ts": 1,
   // #2595 reviewed moves lock every selected/destination/old-bed counterpart
   // tuple after the advisory tiers and before their authoritative re-read.
   "src/lib/bed-allocation-move.ts": 1,

@@ -3655,10 +3655,58 @@ withdrawn. Locks:
 has a Xero invoice, and the nightly credit check alerts
 (`CARD_REFUND_VOIDS_TO_ANSWER`: a count and payment ids, no name or note text; a
 payment that could not be checked is named too, and hides no other).
-There is no email of its own. There is no environment gate:
-`XERO_ENABLE_BANK_REFUND_VOID_WRITES` is the bank follow-up's only. The three
-answers (a new note, one already made, none needed) come in the next release;
-the marker outcomes they write are already read here.
+There is no email of its own.
+
+**An officer's answer** (`answerVoidedCardRefundNote`,
+`src/lib/card-refund-void-answer.ts`), once per note, from Stuck States. No
+answer changes a refund row, the refunded total or the money ledger: Stripe
+proves the money left. There is no environment gate:
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` is the bank follow-up's only.
+
+| Answer | What is recorded | What the note holds afterwards |
+| --- | --- | --- |
+| **Make a new credit note** | the marker, and one outbox row for exactly the held amount, naming what the voided note answered (its payment intent, or its "Paid another way" close) and crediting the same invoice | nothing |
+| **I've already made one** | the marker, and a refund-note link to the officer's note, naming the voided link (`voidedLinkId`), its payment intent or close (`paymentIntentId`, `paidAnotherWayTaskId`) and the invoice it credits (`creditsInvoiceId`) | nothing: the new link covers it |
+| **None is needed** | the marker, with the officer's reason | the amount answered, for good, and never asked about again |
+
+The marker is `bankRefundVoid` on the voided link, with that answer as its
+outcome (`fresh-note`, `recorded-in-xero`, `none-needed`), and is the claim: a
+second press, or a second officer, gets a 409 and queues nothing. The answer is
+also refused unless the note still holds the amount the officer was shown.
+**Make a new credit note** is refused for a note retired because Xero does not
+hold it, for a refund with no Xero invoice or receipt to credit, and while
+another note for the payment is on its way in its place. **I've already made
+one** reads the officer's note from Xero first (`verifyHandMadeRefundNote`):
+authorised or paid, this member's, for exactly the held amount and crediting the
+right invoice, not one the app already holds. It is read again after the commit,
+so a later void is caught. A new note that fails is raised as any failed note
+is; one that is itself voided is asked about again. Every refusal records
+nothing.
+
+**One answer never decides another refund's money**
+(`src/lib/card-refund-void-settle.ts`). The gap is shared afresh each time it is
+read, so:
+
+- a new note, or one already made, first caps every other unanswered note in the
+  same pool at what it holds then (`cardRefundVoidShareCents` on its link), or it
+  would take the money the new note is for. An answer of none needed caps no other: being
+  asked twice is the safer error;
+- a note answered "none needed" is trimmed to what it still holds, and becomes a
+  spare at nothing, after every answer on the payment and when a card refund on
+  it is seen to have failed (`keepFailedLaterCardRefundsOwed`). Left whole, it
+  would swallow the next refund and nobody would be asked. This works on the
+  payments whose voids are never marked spare, too.
+
+Two limits, both from the gap being one figure for the whole payment. When some
+*other* refund on the payment fails, the app cannot tell which one "none needed"
+was about, and trims to what is still owed. And while another note for the
+payment is still queued, its money reads as uncovered, so a trim made in those
+minutes can leave a "none needed" larger than it should be; the queued note
+then comes out short, and the next answer or failure on the payment trims
+again.
+
+Locks:
+[An officer's answer about a voided card refund note](../CONCURRENCY_AND_LOCKING.md#an-officers-answer-about-a-voided-card-refund-note-6010).
 
 **Deploying.** No migration and no backfill: notes voided earlier are read by the
 same rule. A replacement already queued is stopped by the note's own run, once
@@ -3667,30 +3715,58 @@ replacement for a refund whose note was voided: the old 5:00 am credit check, on
 up to 50 payments; an old worker, for a row already queued; and an officer's
 Retry on an old page. A later nightly run then marks those voids spare.
 
-**Rolling back.** The old release's credit check raises a new note for a voided
-card note again, and it cannot see one an officer made by hand: with one $50
-refund and a $50 note made by hand, Xero would end up holding $100 of credit.
-This release has nowhere to record such a note, so the panel asks officers to
-wait for the answer buttons and, if they have already made one, to keep its
-number. Void a note made by hand only once the old release's own note is there,
-because it does not raise one for every refund on the panel:
+**Rolling back.** A release from before the officer is asked raises a new note
+for a voided card note again. It cannot read an answer, only the notes recorded
+on the payment, so what it does depends on the answer:
 
-1. Before rolling back, ask the officers for the credit notes made by hand for
-   the payments listed on Stuck States under **Voided or retired card refund
-   notes to answer**. Write down each booking, note number and amount: the old
-   release has no such panel.
-2. Roll back in the ordinary way
+| On the payment | What that older release does |
+| --- | --- |
+| Not answered | Raises a new note |
+| **Make a new credit note** | Nothing more: the new note is recorded |
+| **I've already made one** | Nothing more: the officer's note is recorded, so keep it |
+| **None is needed** | Raises a new note, because it cannot read that none is needed |
+| A note made by hand that nobody recorded | Raises a new note, so Xero holds two for one refund |
+
+It raises none at all for a booking with no Xero invoice, nor again for the note
+of a "Paid another way" close. So a note made by hand is voided only after the
+rollback, once the old release's own note is there:
+
+1. Before rolling back, ask the officers to answer everything on Stuck States
+   under **Voided or retired card refund notes to answer**, and to choose
+   **I've already made one** for each note they made by hand. That is the one
+   answer that stops the older release making a second note.
+2. Write down the booking, note number and amount of any hand-made note the app
+   would not record, and the booking and amount of each refund answered **No
+   credit note is needed**: the audit log lists them under
+   `booking-payment.card-refund.void-answered`. The older release has no such
+   panel.
+3. Roll back in the ordinary way
    ([Rollback](../../DEPLOYMENT.md#rollback)). Scheduled jobs stay on.
-3. The old 5:00 am credit check then raises one note for all of a payment's
+4. The old 5:00 am credit check then raises one note for all of a payment's
    refund money that has none, on up to 50 payments a night. It leaves a payment
-   alone until 24 hours after its last change. Until step 4 is done, Xero holds
+   alone until 24 hours after its last change. Until step 5 is done, Xero holds
    both notes.
-4. Each morning, look in Xero for the old release's note on each booking you
-   wrote down. When it is there, void the note made by hand. If its amount is
-   not what you expect, check the payment's refunds first.
-5. Keep the note made by hand where the old release raises none: a booking
+5. Each morning, look in Xero for the older release's note on each booking you
+   wrote down for a hand-made note. When it is there, void the note made by
+   hand. If its amount is not what you expect, check the payment's refunds
+   first. Never void one recorded with **I've already made one**: the older
+   release would replace it.
+6. Keep the note made by hand where the older release raises none: a booking
    with no Xero invoice, or the note of a "Paid another way" close. Voiding it
    there would leave that refund with no credit note.
+7. Leave the older release's note for a refund answered **None is
+   needed** until you upgrade again: voided before then, it is made again the
+   next night. Void it after the upgrade, and answer again.
+
+A hand-made note recorded for a "Paid another way" close is not read as that
+close's by an older release, so it can lower what that release raises for the
+payment's other card refunds. Check such a payment's notes against its refunds.
+
+A release that asks the officer but has no answer buttons reads all three
+answers and raises nothing by itself, so nothing above applies to it. It ignores
+the cap on the other notes and never trims a "none needed", so it can ask about
+more than it should, and a later refund on a payment whose refund failed after
+"none needed" can go without a note until you upgrade again.
 
 ### A later refund folded into the first note (#4230)
 
