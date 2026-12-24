@@ -86,6 +86,9 @@ async function resolveTwoFactorPath(): Promise<string | null> {
   return twoFactorStatus.enrolled ? "/login/verify" : "/login/enroll";
 }
 
+// This page's address without its token.
+const MAGIC_LINK_PATH = "/login/magic";
+
 type Status = "ready" | "verifying" | "error" | "password-change" | "throttled" | "retry";
 
 // The Auth.js errors that answer for the link or its account. Any other error
@@ -101,11 +104,17 @@ const LINK_REFUSED = new Set(["CredentialsSignin", "AccessDenied"]);
 async function trySignIn(token: string) {
   try {
     if (!(await getProviders())) return null;
-    const result = await signIn("magic-link", { token, redirect: false });
+    // Auth.js keeps `redirectTo` in a cookie, and it defaults to this page's
+    // address, token included.
+    const result = await signIn("magic-link", {
+      token,
+      redirect: false,
+      redirectTo: MAGIC_LINK_PATH,
+    });
     if (!result) return null;
     // Remove the token from the visible URL / history so the single-use secret
     // does not linger in the address bar or the back/forward stack.
-    window.history.replaceState(null, "", "/login/magic");
+    window.history.replaceState(null, "", MAGIC_LINK_PATH);
     return result;
   } catch {
     return null;

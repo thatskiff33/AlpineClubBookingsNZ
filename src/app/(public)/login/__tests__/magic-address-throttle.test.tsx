@@ -35,7 +35,7 @@ it("shows a network wait and lets the member retry the unconsumed token from mem
   expect(signIn).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Set a new password to continue")).toBeTruthy();
-  expect(signIn).toHaveBeenNthCalledWith(2, "magic-link", { token: "unused-test-token", redirect: false });
+  expect(signIn).toHaveBeenNthCalledWith(2, "magic-link", expect.objectContaining({ token: "unused-test-token" }));
 });
 
 it("still describes an invalid token as invalid", async () => {

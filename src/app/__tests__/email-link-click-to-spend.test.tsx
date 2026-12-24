@@ -235,6 +235,8 @@ describe("/booking-requests/verify/[token]", () => {
 
 describe("/login/magic", () => {
   const label = "Sign me in";
+  // Without `redirectTo`, Auth.js keeps this page's address, token and all, in a cookie.
+  const SIGN_IN = { token: TOKEN, redirect: false, redirectTo: "/login/magic" };
   let replaceState: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
@@ -275,7 +277,7 @@ describe("/login/magic", () => {
     });
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
     expect(mocks.signIn).toHaveBeenCalledTimes(1);
-    expect(mocks.signIn).toHaveBeenCalledWith("magic-link", { token: TOKEN, redirect: false });
+    expect(mocks.signIn).toHaveBeenCalledWith("magic-link", SIGN_IN);
     expect(replaceState).toHaveBeenCalledWith(null, "", "/login/magic");
     expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.assign.mock.invocationCallOrder[0]!,
@@ -306,7 +308,7 @@ describe("/login/magic", () => {
     signedInWith({ required: false });
     fireEvent.click(button("Try again"));
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));
-    expect(mocks.signIn).toHaveBeenLastCalledWith("magic-link", { token: TOKEN, redirect: false });
+    expect(mocks.signIn).toHaveBeenLastCalledWith("magic-link", SIGN_IN);
   });
 
   // `signIn` itself leaves for the Auth.js error page when the site is not
