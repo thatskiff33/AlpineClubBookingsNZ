@@ -7,5 +7,6 @@
   invoice in either case, once the change is recorded against it, moments after
   the edit is saved. If Xero is already being asked to send the email by then,
   that email can still go. An invoice waiting to be created, or that had already
-  failed, behaves as before. An edit saved without emailing the member still
-  sends no request for payment.
+  failed, behaves as before. If the edit was saved without emailing the member,
+  Xero no longer emails that invoice either, so the member may get no request
+  for payment. That gap is being fixed separately.

@@ -111,15 +111,19 @@ export async function markBookingInvoiceCreatesAskedByEdit(
 }
 
 /**
- * A create inserted for a caller with no instruction of its own (#5603), on the
- * one it inherited before the insert. A booking edit can have queued its own
- * create in between, and that one failed, so this row holds an instruction from
- * before the edit, and the edit's markings were too early for it. One create may
- * be active per invoice, so the edit's had ended when this one was inserted, and
- * a read now sees it. It asks whether ANY other create records an edit's ask, not
- * what the newest one records: a create a marking missed can be newer than the
- * edit's and would hide it. The create is queued by now, so a failure is logged,
- * never thrown.
+ * A create inserted for any caller but an edit (#5603), on the instruction it
+ * was given (booking creation) or inherited before the insert (the
+ * missing-invoices tool). A booking edit can have queued its own create in
+ * between, and that one failed, so this row holds an instruction from before the
+ * edit, and the edit's markings were too early for it. One create may be active
+ * per invoice, so the edit's had ended when this one was inserted, and a read now
+ * sees it. Where the edit instead reused a create, or was handed another
+ * caller's, its ask is only a mark, which may not have committed yet: the edit
+ * then marks this row itself (`markCreatesThatCanRun`).
+ *
+ * It asks whether ANY other create records an edit's ask, not what the newest
+ * one records: a create a marking missed can be newer than the edit's and would
+ * hide it. The create is queued by now, so a failure is logged, never thrown.
  */
 export async function markCreateAnEditOvertook(
   bookingId: string,
@@ -219,16 +223,20 @@ async function markWaitingCreate(live: LiveCreate): Promise<boolean> {
  * back, while this waits on the row is re-checked as that write left it, so the
  * mark lands either way. It writes the instruction alone, never the status or
  * claim, so the run's own outcome write is unaffected.
+ *
+ * Run once more when it marked any. While it waited, that same write can have
+ * let another caller insert a create, which this statement's snapshot is too old
+ * to see, and whose own look for an edit's ask (`markCreateAnEditOvertook`) can
+ * have come before the mark committed. A create committed before the second
+ * statement began is marked by it; one committed after sees the first's mark.
  */
 async function markCreatesThatCanRun(bookingId: string, paymentId: string, live: LiveCreate | null) {
-  const marked = await prisma.xeroSyncOperation.updateMany({
-    where: { ...createsXeroWouldEmail(bookingId, paymentId), status: { in: CAN_STILL_RUN } },
-    data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
-  });
+  let creates = await markEveryCreateNow(bookingId, paymentId);
+  if (creates > 0) creates += await markEveryCreateNow(bookingId, paymentId);
   const read = { bookingId, operationId: live?.id, statusRead: live?.status };
-  if (marked.count > 0) {
+  if (creates > 0) {
     logger.info(
-      { ...read, creates: marked.count },
+      { ...read, creates },
       "A booking edit asked the member itself while this booking's primary Xero invoice create could still run, so no later run of it will have Xero email the invoice, nor will one under way unless it has already (#5603)",
     );
   } else if (live && !xeroEmailsNothingOn(readXeroInvoiceEmailInstruction(live.invoiceEmailDelivery))) {
@@ -237,6 +245,15 @@ async function markCreatesThatCanRun(bookingId: string, paymentId: string, live:
       "A booking edit asked the member itself, but the primary Xero invoice create it reuses was not there to mark: it finished, or was marked or failed, after it was read. If it finished, Xero may have emailed that invoice before the applied credit is allocated (#5552)",
     );
   }
+}
+
+/** The one statement of `markCreatesThatCanRun`; answers how many it marked. */
+async function markEveryCreateNow(bookingId: string, paymentId: string): Promise<number> {
+  const marked = await prisma.xeroSyncOperation.updateMany({
+    where: { ...createsXeroWouldEmail(bookingId, paymentId), status: { in: CAN_STILL_RUN } },
+    data: { invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT },
+  });
+  return marked.count;
 }
 
 /**

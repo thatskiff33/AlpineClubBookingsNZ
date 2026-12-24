@@ -26,8 +26,11 @@ export async function kickQueuedXeroOperation(queued: { queueOperationId: string
  * worth as due. The booking-changed email has already asked for what is due
  * after the credit, and is the only ask. A known gap, not the intended rule: when
  * the officer saves the edit without notifying the member, neither email goes,
- * so the member is sent no payment request. `INV-LOCKOUT-073` (#1705) says
- * Internet Banking payment instructions are always sent. Filed separately.
+ * so the member may be sent no payment request. `INV-LOCKOUT-073` (#1705) says
+ * Internet Banking payment instructions are always sent. #5603 extends the gap to
+ * a create already running at the edit, which it marks too. It is not absolute:
+ * if that run had built the invoice before the edit and it succeeds, the gap
+ * invoice for the increase still sends its own notice. Sekreton ALP-1069.
  *
  * A create already waiting or running is reused, and takes the edit's
  * instruction; so does a failed one an officer may yet Retry (#5552, #5603,

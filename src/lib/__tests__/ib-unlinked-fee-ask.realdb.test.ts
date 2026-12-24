@@ -559,6 +559,19 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     });
   }, 120_000);
 
+  /** Until PostgreSQL has a statement of that kind on the operations table waiting for another transaction. */
+  async function untilWaitingOnTheRow(kind: "UPDATE" | "INSERT") {
+    const started = process.hrtime.bigint();
+    for (;;) {
+      const [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: bigint }>>`
+        SELECT count(*) AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ${`${kind}%XeroSyncOperation%`}`;
+      if (waiting > 0n) return;
+      if (realElapsedMs(started) > 10_000) throw new Error(`no ${kind} waited on the run's write`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
   beforeEach(async () => {
     await clean();
     await setXeroModule(true);
@@ -650,15 +663,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     await prisma.$transaction(async (tx) => {
       await tx.xeroSyncOperation.updateMany({ where: { id, status: "RUNNING" }, data: written });
       edit = moveByDates().then(drainXeroWork);
-      const started = process.hrtime.bigint();
-      for (;;) {
-        const [{ waiting }] = await prisma.$queryRaw<Array<{ waiting: bigint }>>`
-          SELECT count(*) AS waiting FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'UPDATE%XeroSyncOperation%'`;
-        if (waiting > 0n) break;
-        if (realElapsedMs(started) > 10_000) throw new Error("the edit's marking never waited on the run's write");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await untilWaitingOnTheRow("UPDATE");
     }, { timeout: 30_000 });
     await edit;
 
@@ -758,6 +763,76 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     expect(await emailAskedCents()).toBe(FEE_CENTS);
   }, 60_000);
 
+  it("a create inserted as the edit's mark waits on the reused one's failure is raised unemailed (#5603)", async () => {
+    const reused = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+    await prisma.xeroSyncOperation.update({ where: { id: reused }, data: { status: "FAILED" } });
+
+    const insert = prisma.xeroSyncOperation.create.bind(prisma.xeroSyncOperation);
+    const mark = prisma.xeroSyncOperation.updateMany.bind(prisma.xeroSyncOperation);
+    let edit: Promise<unknown> | undefined;
+    // The missing-invoices tool has read that no create records an instruction, and is about to insert.
+    const insertSpy = vi.spyOn(prisma.xeroSyncOperation, "create").mockImplementationOnce((async (args: Parameters<typeof insert>[0]) => {
+      expect(args.data).toMatchObject({ invoiceEmailDelivery: null });
+      await mark({ where: { id: reused, status: "FAILED" }, data: { status: "RUNNING", startedAt: new Date() } });
+      let inserted: Promise<unknown> | undefined;
+      // The Retry's failure holds the row, uncommitted, until the edit's marking and this insert both wait on it.
+      await prisma.$transaction(async (tx) => {
+        await tx.xeroSyncOperation.updateMany({ where: { id: reused, status: "RUNNING" }, data: { status: "FAILED" } });
+        edit = moveByDates().then(drainXeroWork);
+        await untilWaitingOnTheRow("UPDATE");
+        inserted = insert(args).then((row) => row);
+        await untilWaitingOnTheRow("INSERT");
+      }, { timeout: 30_000 });
+      return inserted;
+    }) as never);
+    // The order under test: the edit's mark on the reused create commits only once the tool has looked for it.
+    let toolHasLooked = () => {};
+    const looked = new Promise<void>((resolve) => { toolHasLooked = resolve; });
+    let held = false;
+    const markSpy = vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementation((async (args: Parameters<typeof mark>[0]) => {
+      if (held || typeof args?.where?.status !== "object") return mark(args);
+      held = true;
+      return prisma.$transaction(async (tx) => {
+        const marked = await tx.xeroSyncOperation.updateMany(args);
+        await looked;
+        return marked;
+      }, { timeout: 30_000 });
+    }) as never);
+    let inserted: string;
+    try {
+      inserted = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
+      // The tool saw no edit's ask, so only the edit can mark its create.
+      expect((await primaryInvoiceOps()).map((create) => create.invoiceEmailDelivery)).toEqual([null, null]);
+      toolHasLooked();
+      await edit;
+    } finally {
+      toolHasLooked();
+      insertSpy.mockRestore();
+      markSpy.mockRestore();
+    }
+
+    const creates = await primaryInvoiceOps();
+    expect(creates).toHaveLength(2);
+    expect(creates).toEqual(expect.arrayContaining([
+      { id: reused, status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+      { id: inserted, status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+    ]));
+    expect(await withFakeXero(() => runOutboxRow(prisma, inserted, "race-5288-"))).toMatchObject({ invoiceEmails: 0 });
+  }, 60_000);
+
+  it("a booking's first create, queued to be emailed after a quick edit's own failed, is raised unemailed (#5603)", async () => {
+    await moveByDates();
+    await drainXeroWork();
+    const [edits] = await primaryInvoiceOps();
+    await prisma.xeroSyncOperation.update({ where: { id: edits!.id }, data: { status: "FAILED" } });
+
+    // As booking creation queues it, after its commit, when the officer chose to email the member.
+    const first = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "SEND" })).queueOperationId!;
+
+    expect((await primaryInvoiceOps()).find(({ id }) => id === first)).toEqual({ id: first, status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" });
+    expect(await withFakeXero(() => runOutboxRow(prisma, first, "race-5288-"))).toMatchObject({ invoiceEmails: 0 });
+  }, 60_000);
+
   it("a create queued after the edit's own is raised unemailed, though a newer one hides the edit's instruction (#5603)", async () => {
     await moveByDates();
     await drainXeroWork();
@@ -766,7 +841,7 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     await prisma.xeroSyncOperation.update({ where: { id: edits!.id }, data: { status: "FAILED", createdAt: new Date("2026-06-30T00:00:00.000Z") } });
     // One a marking missed: newer than the edit's, and still recorded as to be sent.
     const missed = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "SEND" })).queueOperationId!;
-    await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "FAILED" } });
+    await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "FAILED", invoiceEmailDelivery: "SEND" } });
 
     const later = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: null })).queueOperationId!;
 

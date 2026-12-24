@@ -779,7 +779,8 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
 
       expect(waitingCreateMarkings()).toEqual([]);
-      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
+      // Twice, as it marked one: another caller's create can have been inserted while the first waited.
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
     });
 
     it("marks a create a worker claimed after it was read waiting (#5603)", async () => {
@@ -789,18 +790,19 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
       expect(waitingCreateMarkings()).toHaveLength(1);
-      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
     });
 
     it("marks another caller's create when its insert won the race (#5603)", async () => {
       // `startXeroSyncOperation` answers the winner's row, without the edit's instruction.
       mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_waiting", status: "RUNNING", invoiceEmailDelivery: null });
-      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+      // Nothing to mark before the insert, and the row it was handed after it.
+      mocks.updateManyOperation.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 });
 
       await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
-      // Once before the insert, and again on the row it was handed.
-      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
+      // Once before the insert, as it marked none, and twice after it.
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking], [runningCreateMarking]]);
     });
 
     it("answers the queued create when the marking after its insert fails, so the edit still queues its credit (#5603)", async () => {
@@ -839,7 +841,7 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
 
       // The one statement over every create that can still run, so the failed ones as well.
-      expect(mocks.updateManyOperation.mock.calls).toEqual([[failedCreatesMarking], [runningCreateMarking]]);
+      expect(mocks.updateManyOperation.mock.calls).toEqual([[failedCreatesMarking], [runningCreateMarking], [runningCreateMarking]]);
       expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
     });
 
@@ -873,7 +875,7 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
     });
 
-    describe("a create queued with no instruction of its own, that an edit overtakes (#5603)", () => {
+    describe("a create queued by a caller that is not an edit, that an edit overtakes (#5603)", () => {
       // The inherited instruction as read before the insert, then after it.
       function inheritedReads(before: string | null, after: string | null | Error) {
         let reads = 0;
@@ -900,6 +902,20 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
         expect(lateReads()).toEqual([
           [{ where: { correlationKey, direction, entityType, operationType, localModel, localId, id: { not: "op_new" }, invoiceEmailDelivery: "ASKED_BY_EDIT" }, select: { id: true } }],
         ]);
+        expect(mocks.updateManyOperation.mock.calls).toEqual([
+          [{ ...runningCreateMarking, where: { ...runningCreateMarking.where, id: "op_new" } }],
+        ]);
+      });
+
+      it("is marked too when its caller asked for the email, as booking creation does", async () => {
+        mocks.findFirstOperation.mockImplementation(async (args: { where?: Record<string, unknown> }) =>
+          args?.where?.invoiceEmailDelivery === "ASKED_BY_EDIT" ? { id: "op_edit" } : null,
+        );
+        mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_new", status: "PENDING", invoiceEmailDelivery: "SEND" });
+        mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+
+        await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "SEND" });
+
         expect(mocks.updateManyOperation.mock.calls).toEqual([
           [{ ...runningCreateMarking, where: { ...runningCreateMarking.where, id: "op_new" } }],
         ]);
@@ -1123,9 +1139,10 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
     );
     expect(
       mocks.findFirstOperation.mock.calls.some(
-        (call) => call[0]?.where?.invoiceEmailDelivery,
+        // The inheritance lookup, not the later look for an edit's ask (#5603), which names one value.
+        (call) => call[0]?.where?.invoiceEmailDelivery?.not === null,
       ),
-      "an officer's stated choice must not cost a second query",
+      "an officer's stated choice must not be looked up again",
     ).toBe(false);
   });
 

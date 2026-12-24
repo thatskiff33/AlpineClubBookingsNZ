@@ -92,7 +92,7 @@ import {
   liveChargeWhere,
   membershipChargeNeedsNoInvoice,
 } from "@/lib/subscription-charge-already-paid";
-import { readXeroInvoiceEmailInstruction, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
+import { readXeroInvoiceEmailInstruction, xeroInvoiceEmailIsAskedByEdit, type XeroInvoiceEmailInstruction } from "@/lib/xero-invoice-email-instruction";
 import { markBookingInvoiceCreatesAskedByEdit, markCreateAnEditOvertook } from "@/lib/xero-booking-invoice-asked-by-edit";
 import {
   getQueuedOutboxExpectedOperation,
@@ -604,11 +604,11 @@ export async function enqueueXeroBookingInvoiceOperation(
       (await inheritedBookingInvoiceEmailInstruction({ correlationKey, paymentId: booking.payment.id })),
     createdByMemberId: options?.createdByMemberId ?? null,
   });
-  if (options.invoiceEmailDelivery === null) {
-    // #5603: an edit can have queued a create, and that one failed, since the read above.
-    await markCreateAnEditOvertook(bookingId, booking.payment.id, queuedOperation);
-  } else {
+  if (xeroInvoiceEmailIsAskedByEdit(options.invoiceEmailDelivery)) {
     await markBookingInvoiceCreatesAskedByEdit(bookingId, booking.payment.id, queuedOperation, options.invoiceEmailDelivery);
+  } else {
+    // #5603: an edit can have queued a create, and that one failed, before this insert.
+    await markCreateAnEditOvertook(bookingId, booking.payment.id, queuedOperation);
   }
 
   return {
