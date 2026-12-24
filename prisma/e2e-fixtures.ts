@@ -304,10 +304,10 @@ export const WAITLISTER = {
 // Members who ask for booking-rule exceptions, one per Playwright attempt
 // (e2e/member-policy-exception-requests.spec.ts, ALP-1097). The product allows
 // each member five exception requests in 24 hours and one full run of that spec
-// sends all five, so a retry signed in as the first attempt's member is refused
-// whatever it was retrying. Seeded exactly like WAITLISTER; no other spec signs
-// in as them. The surname sorts last on purpose: admin-member-detail.spec.ts
-// finds its members on the first page of the member list.
+// sends all five, so a retry signed in as the first attempt's member runs out
+// part way. Seeded exactly like WAITLISTER; no other spec signs in as them. The
+// surname sorts last on purpose: admin-member-detail.spec.ts finds its members on
+// the first page of the member list.
 export const EXCEPTION_REQUESTERS = [
   { email: demoEmail("esme-waiver"), firstName: "Esme", lastName: "Waiver" },
   { email: demoEmail("ezra-waiver"), firstName: "Ezra", lastName: "Waiver" },

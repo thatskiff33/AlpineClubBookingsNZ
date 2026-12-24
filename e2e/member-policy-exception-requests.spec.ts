@@ -85,9 +85,9 @@ import { must } from "../src/lib/indexed-access";
  * hours, counted whether or not they are accepted, and one full attempt sends
  * exactly five: the first request, the deliberate duplicate, the replacement, the
  * one that is approved and the modification. A retry signed in as the same member
- * is therefore refused with a 429, so each attempt signs in as its own
- * `EXCEPTION_REQUESTERS` member, whom no other spec uses. A sixth send in this
- * file needs another member, not a higher limit.
+ * would run out part way and be refused with a 429, so each attempt signs in as
+ * its own `EXCEPTION_REQUESTERS` member, whom no other spec uses. A sixth send in
+ * this file needs another member, not a higher limit.
  */
 
 test.describe.configure({ mode: "serial" });
