@@ -1235,7 +1235,7 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
       await refundNote(`${P}-r-note-2`, 1_000, true);
       const second = await refundNote(`${P}-r-note-3`, 2_000);
       expect(await gap()).toEqual({ awaitingOfficerCents: 2_000, noneNeededCents: 0, cardNoteRaisableCents: 0 });
-      await expect(noneNeeded(second.id, 2_000)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+      await expect(noneNeeded(second.id, 2_000)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("A card refund on this payment failed, so the amount waiting on this credit note can still change") });
 
       // Sent again, it is raised a note of its own, and the second may be answered.
       forgetKey(first!.idempotencyKey);
