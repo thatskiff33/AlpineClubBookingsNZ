@@ -245,6 +245,17 @@ describe("card refund preflight", () => {
     });
 
     it.each([
+      ["an earlier generation", (key: string) => `${key}_refused1`, "re_test"],
+      ["another debt of a longer prefix", (key: string) => `${key}_1_refused1`, undefined],
+    ])("reads a refused2 slice's refund under the key of %s", async (_which, keyFor, madeRefundId) => {
+      const twice = { ...args.plan[0]!, stripeKeySuffix: "refused2" };
+      list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: keyFor(original) } })]);
+      refundsOnLedger.mockResolvedValue([{ stripeRefundId: "re_test", status: "succeeded" }]);
+      await expect(checkCardRefundResend({ ...input, plan: [twice], operation: { ...args.operation, allocationPlan: [twice] } }))
+        .resolves.toEqual([madeRefundId ? { ...twice, madeRefundId } : twice]);
+    });
+
+    it.each([
       ["there are two", [made("re_one"), made("re_two")], [{ stripeRefundId: "re_one", status: "succeeded" }, { stripeRefundId: "re_two", status: "succeeded" }], ["re_one", "re_two"]],
       ["the ledger does not have it", [made("re_test")], [], ["re_test"]],
       ["its cents differ", [refund({ ...made("re_test"), amount: 3999 })], [{ stripeRefundId: "re_test", status: "succeeded" }], ["re_test"]],
