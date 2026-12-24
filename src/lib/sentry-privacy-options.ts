@@ -320,4 +320,6 @@ export const SENTRY_PRIVACY_INIT_OPTIONS = {
   // dropBreachedPasswordRangeBreadcrumb and scrubBreachedPasswordRangeDeep.
   ignoreSpans: BREACHED_PASSWORD_RANGE_IGNORE_SPANS,
   beforeSendSpan: scrubSpan,
+  // Set, so SENTRY_TRACE_LIFECYCLE=static cannot make the SDK skip beforeSendSpan.
+  traceLifecycle: "stream",
 } satisfies Partial<SentryInitOptions>;

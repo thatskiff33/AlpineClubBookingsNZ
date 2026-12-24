@@ -5,6 +5,7 @@ import {
   resolvePublicRequestLodgeName,
   verifyBookingRequest,
 } from "@/lib/booking-request";
+import logger from "@/lib/logger";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 
 /**
@@ -37,10 +38,18 @@ export async function POST(
     case "verified":
     case "already_verified": {
       // Presentation-only lodge context (ADR-002): omitted for requests with
-      // no explicit lodge and for single-lodge clubs.
+      // no explicit lodge and for single-lodge clubs. The request is already
+      // confirmed, so a failed read is logged and the name left out
+      // (`INV-AUTH-017`).
       const lodgeName = await resolvePublicRequestLodgeName(
         result.request.lodgeId
-      );
+      ).catch((err: unknown) => {
+        logger.error(
+          { err, bookingRequestId: result.request.id },
+          "Failed to read the lodge name of a confirmed booking request"
+        );
+        return null;
+      });
       return NextResponse.json({
         outcome: result.outcome,
         checkIn: result.request.checkIn.toISOString(),

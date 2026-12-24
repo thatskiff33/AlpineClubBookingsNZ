@@ -61,6 +61,8 @@ describe("no sent span carries an emailed link's token (INV-AUTH-017)", () => {
   beforeAll(async () => {
     // Never contacted: `.invalid` cannot resolve, and the transport above is in memory.
     vi.stubEnv("SENTRY_DSN", "https://public@sentry.invalid/1");
+    // Would make the SDK skip `beforeSendSpan`, if the shared options let it.
+    vi.stubEnv("SENTRY_TRACE_LIFECYCLE", "static");
     await import("../../../sentry.server.config");
     Sentry = await import("@sentry/nextjs");
   });

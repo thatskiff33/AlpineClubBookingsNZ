@@ -13,7 +13,7 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => {
   const prismaCalls: string[] = [];
   // One live token row. Deleting it is what "spent" means for both links.
-  const state = { row: null as Record<string, unknown> | null, failNext: "" };
+  const state = { row: null as Record<string, unknown> | null, failNext: "", claims: 0 };
   const answers: Record<string, () => unknown> = {
     findUnique: () => state.row,
     delete: () => {
@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => {
     },
     findFirst: () => null,
     findMany: () => [],
-    updateMany: () => ({ count: 0 }),
+    updateMany: () => ({ count: state.claims }),
   };
   // Every model and every method exists and is recorded, so a GET that starts
   // reading or writing any table shows up here, not only the ones used today.
@@ -59,6 +59,7 @@ const mocks = vi.hoisted(() => {
     applyRateLimit: vi.fn(),
     isXeroConnected: vi.fn(),
     updateXeroContact: vi.fn(),
+    emailOfficers: vi.fn(),
   };
 });
 
@@ -74,6 +75,11 @@ vi.mock("@/lib/audit", () => ({
   createStructuredAuditLog: vi.fn(),
   getAuditEmailDomain: vi.fn(),
   getAuditRequestContext: vi.fn(),
+  logAudit: vi.fn(),
+}));
+vi.mock("@/lib/email", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/email")),
+  sendAdminBookingRequestPendingEmail: mocks.emailOfficers,
 }));
 vi.mock("@/lib/member-email-inheritance", () => ({
   reconcileEmailInheritanceForMemberChange: vi
@@ -116,6 +122,8 @@ const ACCOUNT_LINKS = [
 beforeEach(() => {
   mocks.prismaCalls.length = 0;
   mocks.state.failNext = "";
+  mocks.state.claims = 0;
+  mocks.emailOfficers.mockReset().mockResolvedValue(undefined);
   mocks.applyRateLimit.mockReset().mockResolvedValue(null);
   mocks.isXeroConnected.mockReset().mockResolvedValue(false);
   vi.mocked(logger.error).mockClear();
@@ -269,6 +277,41 @@ describe("a finished change is reported as finished (INV-AUTH-017)", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ redirectTo: "/login?verified=true" });
     expect(mocks.state.failNext).toBe("");
+  });
+
+  it("when a booking request is confirmed but its lodge's name can't be read", async () => {
+    mocks.state.row = {
+      id: "req1",
+      status: "NEW",
+      lodgeId: "lodge-2",
+      verificationTokenExpiresAt: new Date("2999-01-01"),
+      checkIn: new Date("2026-08-01"),
+      checkOut: new Date("2026-08-03"),
+      guests: [],
+    };
+    mocks.state.claims = 1;
+    mocks.state.failNext = "count";
+    const response = await verifyBookingRequestRoute.POST(
+      new NextRequest(`http://localhost/api/booking-requests/verify/${TOKEN}`, { method: "POST" }),
+      { params: Promise.resolve({ token: TOKEN }) },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      outcome: "verified",
+      checkIn: "2026-08-01T00:00:00.000Z",
+      checkOut: "2026-08-03T00:00:00.000Z",
+      guestCount: 0,
+    });
+    expect(mocks.prismaCalls).toEqual([
+      "bookingRequest.findUnique",
+      "bookingRequest.updateMany",
+      "lodge.count",
+    ]);
+    expect(mocks.emailOfficers).toHaveBeenCalledOnce();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ bookingRequestId: "req1" }),
+      "Failed to read the lodge name of a confirmed booking request",
+    );
   });
 });
 
