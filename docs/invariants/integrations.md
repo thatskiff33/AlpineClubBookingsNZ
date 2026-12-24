@@ -1141,8 +1141,8 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **Limits.** Rows with no stored id match only by header. The previous
   release marks every row during a switchover. Old marks stay. No alert
   for a muted template or empty audience; a crash
-  before the store, after the redeliveries end, loses it. Alerts
-  raised, or lifts made, before #5568 can still let one go.
+  before the store, after the redeliveries end, loses it. Lifts
+  before #5568 are uncounted: alerts can go wrongly or be missed.
 
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,

@@ -4766,17 +4766,20 @@ none. A redelivered report can block the address again after a lift (it is
 counted as new when it names no message, or when another report for the
 address was recorded in between); that is another block, so it raises its own
 alert, whatever became of the first one (the once-only key counts the lifts).
-An officer's **Try again** puts the row back to the retry job and so is asked
-too. A copy written by the release before #5568 names no block and is replayed
-unasked, and an owed alert that release stored carries no lift count, so a
-lift undone by a new block goes unnoticed for it, as does such a lift made on
-the old release during a switchover; none is lost. **Stated limit:** a lift
-that commits between that check and the send misses the copy being sent, as
-for a waitlist offer. If the alert can neither be stored nor sent, the webhook
-answers with an error and SNS delivers the report again. A "not spam" report
-(SES's `not-spam` complaint type, the recipient moving a club email out of
-spam) changes nothing: no block, no mark, no alert
-(D5). A complaint whose type is missing or not recognised is a complaint,
+If another report had already blocked it again, officers hear of that block
+from both. An officer's **Try again** puts the row back to the retry job and
+so is asked too. A copy written by the release before #5568 names no block and
+is replayed unasked, and an owed alert that release stored carries no lift
+count, so a lift undone by a new block goes unnoticed for it and it is sent. A
+lift made on the old release during a switchover is not counted: an alert can
+go after such a lift and a new block, and a redelivered report that blocks the
+address again then shares the first block's claim, so officers may not hear of
+the second block. **Stated limit:** a lift that commits between that check and
+the send misses the copy being sent, as for a waitlist offer. If the alert can
+neither be stored nor sent, the webhook answers with an error and SNS delivers
+the report again. A "not spam" report (SES's `not-spam` complaint type, the
+recipient moving a club email out of spam) changes nothing: no block, no mark,
+no alert (D5). A complaint whose type is missing or not recognised is a complaint,
 and the alert says which of the two. Every other
 row to the address keeps its status. Nothing more of this site's own email is
 sent to a suppressed address because the email core and the retry cron check

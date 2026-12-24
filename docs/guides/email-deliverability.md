@@ -72,7 +72,8 @@ permanent bounce, and from the second temporary bounce (a full mailbox, say).
   email: the email arrived, so it keeps showing as sent. Officers who receive
   **Reported issues** alerts (owner decision D4) get one **Admin Email
   Complaint** alert per complaint report for each address it names (owner
-  decision D6), with the address,
+  decision D6), and again if the report is redelivered after an officer lifted
+  the block and the address is blocked again by then. It gives the address,
   the complaint's type, the members whose record uses the address, which email
   it was about if the app can tell, and a link back here.
 - **A "not spam" report**, the recipient moving a club email out of their spam

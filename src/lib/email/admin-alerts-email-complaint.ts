@@ -33,8 +33,9 @@ const MAX_MEMBER_NAMES = 5;
  * the service's id for the report. A report delivered again after its block
  * was lifted can block the address again; that is another block, whose alert
  * the first one's claim must not swallow, so each lift the block has seen makes
- * a new key (#5568). A block never lifted keeps the previous release's key, so
- * that release's claims still count.
+ * a new key (#5568). If something else blocked it again first, officers hear of
+ * that block twice: a second true alert, rather than a lost one. A block never
+ * lifted keeps the previous release's key, so that release's claims still count.
  */
 function emailComplaintAlertKey({ suppressionId, liftCount }: ReportedEmailBlock, event: ComplaintFeedbackEvent): string {
   const reportKey = `email-complaint:${suppressionId}:${event.reportId ?? event.providerMessageId ?? "no-report-id"}`;
@@ -52,9 +53,11 @@ function emailComplaintAlertKey({ suppressionId, liftCount }: ReportedEmailBlock
  * which stores it first and lets the payments cron's sweep re-send it until an
  * officer has it (`INV-INT-042`), so a send that fails, reaches nobody for a
  * passing reason, or whose claim cannot be given back is not lost; a
- * redelivered report finds the claim kept and sends nothing. Throws only when
- * the alert could not even be stored and was not kept (`throwIfUnstored`), so
- * the webhook answers with an error and SNS delivers the report again.
+ * redelivered report finds the claim kept and sends nothing, unless the block
+ * was lifted in between and the address is blocked again (#5568). Throws
+ * only when the alert could not even be stored and was not kept
+ * (`throwIfUnstored`), so the webhook answers with an error and SNS delivers
+ * the report again.
  */
 export async function alertOfficersOfComplaint({
   event,

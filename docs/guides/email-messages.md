@@ -588,8 +588,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 >
 > - A new alert, **Admin Email Complaint** (`admin-email-complaint`), sent once
 >   per complaint report for each address it names (owner decision D6), and
->   again only if the same report, delivered twice, blocks the address again
->   after an officer lifted the block. It gives the address, the
+>   again if the same report is delivered again after an officer lifted the
+>   block and the address is blocked again by then. It gives the address, the
 >   complaint's type in plain words, the members whose record uses the address
 >   (five by name and a count of the rest, or that no member record does),
 >   which email the complaint was about and when it was sent (or that the app
