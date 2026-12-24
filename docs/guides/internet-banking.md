@@ -137,11 +137,14 @@ kept above the booking's price. Before refunding anything:
    that lowered the price, and compare that drop, less any change fee, with what
    was given back for it. The history does not show what was given back. Look at
    **Account Credit** on the member's page, or at the credit notes in Xero.
-2. Leave out the change the cancelled credit note was for. It lowered an invoice
-   that was not yet paid, so nothing was given back for it, and its drop is not
-   money a policy kept.
-3. Take what the policy kept off the total. What is left, up to the amount the
-   email asks about, is the most that can be owed. Then check it as above.
+2. Leave out any change made before the invoice was paid, including the one the
+   cancelled credit note was for. Its credit note in Xero says "Invoice
+   correction". It only lowered the invoice, so nothing was given back for it,
+   and its drop is not money a policy kept.
+3. Take off the total what the policy kept, and any money given back for an
+   earlier alert that was not recorded on the payment before the booking was
+   cancelled. What is left, up to the amount the email asks about, is the most
+   that can be owed. Then check it as above.
 
 Two examples, each with $300 recorded and a $100 correction that is cancelled:
 

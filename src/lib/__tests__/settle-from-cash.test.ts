@@ -356,14 +356,17 @@ describe("the alert's words (#3979)", () => {
     const uncounted = (uncountedKeptAbove?: string | null, uncountedWithEarlierAlerts?: string) =>
       ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00", uncountedKeptAbove, uncountedWithEarlierAlerts });
     const onlyThisChange = "It covers only this change: money an earlier change left above the booking is not in it.";
-    const ofTheTotal = "The app worked it out when the booking was cancelled. In all, $150.00 was kept above the booking's price and any change fee, and that can include money the club's own policy kept on an earlier change, which is not owed back. Before refunding anything, take what a policy kept off that $150.00: what is left, up to $100.00, is the most this email can be about. To find what a policy kept, look in the booking's history for any earlier change that lowered the price, and compare that drop, less any change fee, with what was given back for it: the difference may be money the policy kept. The history does not show what was given back, so look at the member's account credit, or at the credit notes in Xero. Leave out the change this credit note was for: it only lowered the invoice, so that drop is not money a policy kept.";
+    const ofTheTotal = `The app worked it out when the booking was cancelled. In all, $150.00 was kept above the booking's price and any change fee, and that can include money the club's own policy kept on an earlier change, which is not owed back. Before refunding anything, take off that $150.00 what a policy kept, and any money given back for an earlier alert that was not recorded on the payment before the booking was cancelled: what is left, up to $100.00, is the most this email can be about. To find what a policy kept, look in the booking's history for any earlier change that lowered the price, and compare that drop, less any change fee, with what was given back for it: the difference may be money the policy kept. The history does not show what was given back, so look at the member's account credit, or at the credit notes in Xero. Leave out any change made before the invoice was paid, including the one this credit note was for. Its credit note in Xero says "Invoice correction". It only lowered the invoice, so that drop is not money a policy kept.`;
     // An ask with no total reads as a live void's.
     expect(uncounted()).toBe(uncounted(null));
     expect(uncounted(null)).toContain(onlyThisChange);
     // The one sentence is all that differs.
     expect(uncounted("$150.00")).toBe(uncounted(null).replace(onlyThisChange, () => ofTheTotal));
-    // Beside an earlier alert, both come off the same total.
-    expect(uncounted("$150.00", "$150.00")).toContain("take it off that $150.00 as well as what a policy kept: what is left");
+    // Beside an earlier alert, money given back for it comes off once: in the sum above, or here where there is none.
+    const both = uncounted("$150.00", "$150.00");
+    expect(both).toContain("Together they are about no more than $150.00, less what a policy kept. The sum above already takes off any money given back for the earlier alert, so do not take it off a second time.");
+    expect(both).not.toContain("take it off that");
+    expect(both.split("not recorded on the payment before the booking was cancelled")).toHaveLength(2);
     expect(uncounted(null, "$150.00")).toContain("take it off that $150.00: what is left");
   });
 

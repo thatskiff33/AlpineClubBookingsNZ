@@ -528,7 +528,7 @@ async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAb
   const html = adminBankTransferSettlementFigureTemplate({ ...alerts[0]!, bookingUrl: "https://club.test/booking", reviewUrl: "https://club.test/payments" }, CLUB_FORMAT_TEST);
   expect(html).toContain(`that leaves ${excess} of the amount recorded above what the booking accounts for`);
   expect(html).toContain(`In all, ${keptAbove} was kept above the booking's price`);
-  expect(html).toContain(`take what a policy kept off that ${keptAbove}: what is left, up to ${excess}, is the most this email can be about`);
+  expect(html).toContain(`take off that ${keptAbove} what a policy kept, and any money given back for an earlier alert that was not recorded on the payment before the booking was cancelled: what is left, up to ${excess}, is the most this email can be about`);
   expect(html).not.toContain("It covers only this change");
 }
 
