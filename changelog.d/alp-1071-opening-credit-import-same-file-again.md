@@ -1,0 +1,2 @@
+- **Importing opening credits: a corrected file can always be chosen again (ALP-1071).**
+  When the preview listed rows to fix, Safari ignored the corrected file if it was saved under the same name, and the old preview stayed. The file box now empties once your file is taken, so the corrected file is previewed straight away. The box itself may then say no file is chosen; the name of the file you are previewing still shows under it. Nothing to do after upgrading.
