@@ -2741,13 +2741,32 @@ on whether a row writer or a note's sync ran last.
 | Split over two bookings' invoices | All of it on its edit's payment. The other payment holds only a leftover, which moves at its own next recount or note sync. |
 
 A card payment, and a transfer not yet paid, keep the sum of the rows and read no
-link. A cancelled booking's payment adds no correction to its rows, because its
-cancel already put it there; its total is the rows, or what its links count if
-that is more. A payment with no live note link makes one read and stops. The recount sends no floor alert and writes no officer marker: the
-note's own sync does both.
+link. A payment with no live note link makes one read and stops. The recount
+sends no floor alert, logs no floor warning and writes no officer marker: the
+note's own sync does all three.
+
+**Once the booking is cancelled** no correction is added beside the rows, because
+it is on them by then. The total is the rows, or what the links count in all
+where that is higher: $300 of notes on $250 of rows is $300. Four writers put it
+on the rows, each in the transaction that leaves, or finds, the booking
+cancelled:
+
+- the paid cancel;
+- the group cancel's refund of a child booking;
+- the cancel of a transfer already refunded in full, which gives nothing back
+  but would otherwise let the total fall and offer the correction for refund;
+- cash settled for an organisation's booking already cancelled, beside the
+  hand-back task it raises.
+
+**Limits.** Three corrections are never put on the rows: one first counted after
+the cancel, one counted when cash is settled for a member's cancelled booking
+(that cash becomes account credit and writes no row), and one on a transfer
+refunded in full that an earlier release cancelled. Nothing shows unless a refund
+is later written to a row; the total then reads low until that refund's own note
+is in Xero. A correction voided in Xero after it went onto the rows stays there.
 
 Payments an earlier release left short are put right by their next recount or
-note sync, unless the booking was cancelled since:
+note sync, unless the booking was cancelled first:
 [the refunded-total audit](../MAINTENANCE.md#audit-refunded-totals-left-short-by-the-old-refund-arithmetic-3640)
 lists them. Pinned by `recounted-refunded-total.realdb.test.ts`,
 `recounted-refunded-total.test.ts` and `payment-transactions-refunds.test.ts`.

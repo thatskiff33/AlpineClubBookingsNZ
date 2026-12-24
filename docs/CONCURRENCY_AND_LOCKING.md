@@ -6659,12 +6659,31 @@ the pre-#4217 code). Now:
   count (ALP-1068, `INV-PAY-126`, `readRecountedRefundedTotal`): plain reads after
   the caller's last lock, with no `FOR UPDATE`, new key or provider call, so
   nothing new waits. One read ends it when no live note link could reach the
-  payment, which is most transfers; otherwise it makes 20 to 30. Every writer
-  that changes what a correction counts takes the same `Payment` row before it
-  writes, so whichever commits second decides on what the first left.
+  payment, which is most transfers; otherwise it makes 20 to 30. When nothing
+  matches, that read tests every live note allocation the club has, because an
+  allocation names its invoice only in unindexed `metadata`: it grows with the
+  club's history, one row per note applied to an invoice. The syncs that change
+  what a correction counts take the same `Payment` row before they write, so
+  whichever commits second decides on what the first left.
   `recounted-refunded-total.realdb.test.ts` drives a void against a card ask in
-  both orders. It locks no second payment: the leftover of a note split over two
+  both orders, each held open while the other queues. Two writes do not take it:
+  - the Xero booking repair backfills a missing note link
+    (`xero-booking-repair-passes.ts`) with no `Payment` lock and no recount. That
+    note's next sync counts it, and so does the payment's next recount;
+  - an edit's note applied to **another** booking's invoice: its status write
+    locks the payments its allocations name, not the edit's own. The same sync
+    then recounts the edit's own payment, under that payment's row.
+
+  It locks no second payment: the leftover of a note split over two
   bookings' invoices moves at the other payment's own next recount or note sync.
+- A counted correction goes onto the rows (`foldMirrorRefundIntoLedger`) only in
+  a transaction that leaves, or finds, the booking `CANCELLED`, under `lock(1)`
+  and the `Payment` row it already holds: the paid cancel, the group cancel's
+  child refund, the cancel of a bank transfer already refunded in full, and cash
+  settled for an organisation's booking already cancelled
+  (`foldCorrectionBesideHandBack`). The third folds after its status claim is
+  won, because a lost claim returns without rolling back, and before it retires
+  the card ask, whose recount already reads the booking as cancelled.
 - `upsertPaymentIntentTransaction`, `writeRaisedAdditionalRequestAmount`,
   `recordInternetBankingPaymentTransaction`,
   `markPaymentIntentTransactionSucceeded` and

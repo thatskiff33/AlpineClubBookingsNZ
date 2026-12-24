@@ -3551,7 +3551,7 @@ DATABASE_URL=<non-prod copy> pnpm run payments:audit-refunded-total --json
 
 The expected figure is a floor, not an identity: a stored total above it is
 normal (pre-ledger card refunds and folded modification credit notes have no
-row), and only a shortfall is reported. The report keeps two sections apart:
+row). A shortfall is reported in one of two sections:
 the part the old arithmetic can explain (at most the smaller of a payment's card
 refunds and its credit, and only with a card refund), and a shortfall with
 another cause - typically a credit that was never folded into the total, such as
@@ -3579,10 +3579,26 @@ the booking:
   right. A cancel made before that would credit the correction again, so do not
   wait where one is likely: replay the correction's `CREDITNOTE` event (Xero,
   Inbound events, Replay), then run the audit again.
-- **Cancelled:** the cancel may have credited the member the correction a second
-  time, by up to the shortfall shown. The app takes nothing back and repairs
-  nothing. Check the booking's account credit and its credit notes in Xero, and
-  take what you find to the club's owner to decide.
+- **Cancelled:** measured against the refunds on the payment's own records, shown
+  as `refunds on its payment records`, so it stays listed after the cancel's own
+  credit note reaches Xero. It has two readings, and the figures alone do not say
+  which:
+  - the cancel credited the correction a second time, by up to the shortfall; or
+  - the cancel was right, and was made before the app had read the correction.
+
+  To tell, take the captured amount, less the invoice corrections, less anything
+  handed back before the cancel. Apply the refund share of the cancellation
+  policy that applied. Credit equal to that was right: nothing is owed. Credit
+  above it was given twice. $300 paid and $100 corrected at a 100% refund makes
+  $200 right and $250 wrong by $50. The app takes nothing back; take an excess to
+  the club's owner to decide.
+
+A third section lists **cancelled bookings whose stored total the next recount
+would lower**. An earlier release cancelled a transfer already refunded in full
+without putting its correction on the payment's records. The total is right now;
+once a recount lowers it, the difference looks like money that can still be
+refunded. Do not refund it. A payment a recount has **already** lowered cannot be
+told apart from any other cancelled payment, so the report does not list it.
 
 Rolling the application back past ALP-1068 lets a recount drop corrections again.
 

@@ -2388,10 +2388,14 @@ Nor does `reconcilePaymentAggregates` (ALP-1068): no row carries the correction,
 so on a paid bank transfer it adds the corrections the links count to the rows'
 refunds, up to the payment's amount. A card ask, a card payment, a bank
 hand-back or an undone refund note therefore changes the total by its own amount
-only. Once the booking is CANCELLED it adds nothing to the rows, because the cancel
-put the correction on them first (`foldMirrorRefundIntoLedger`). No other status
-does that, COMPLETED and BUMPED included (`ROWS_CARRY_THE_CORRECTION`, which a
-new booking status must be added to).
+only. Once the booking is CANCELLED it adds nothing beside the rows, because the
+correction is on them by then (`foldMirrorRefundIntoLedger`): the paid cancel, a
+group cancel's child refund, the cancel of a transfer already refunded in full,
+and cash settled for an organisation's booking already cancelled each put it
+there. The total is still never below what the links count in all: $300 of notes
+on $250 of rows stores $300. No other status does that, COMPLETED and BUMPED
+included (`ROWS_CARRY_THE_CORRECTION`, which a new booking status must be added
+to).
 The repair writes through a claim on the row it read (status, totals and
 `updatedAt`, which the settle touches at every transition), re-runs once from
 scratch when it loses that claim, and never un-refunds a payment whose PRIMARY
