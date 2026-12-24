@@ -115,7 +115,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     let paymentReads = 0;
     const db = {
       paymentRecoveryOperation: { findMany },
-      payment: { findUnique: async () => { paymentReads += 1; return { status: "SUCCEEDED", amountCents: 6_500, refundedAmountCents: 0, recoveryOperations: [], refunds: [] }; } },
+      payment: { findUnique: async () => { paymentReads += 1; return { status: "SUCCEEDED", amountCents: 6_500, refundedAmountCents: 0, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] }; } },
       paymentTransaction: { findMany: async () => [charge("sup", 6_500)] },
     };
     expect(await readSupersededCaptureHeldBack(db as never, PAYMENT)).toEqual({ byTransaction: new Map(), totalCents: 0, owedAgainByTransaction: new Map() });
@@ -137,7 +137,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
     const madeAt = new Date("2026-06-10T00:00:00.000Z");
     const superseded = { id: "r", type: "REFUND_SUPERSEDED_PAYMENT", status: "SUCCEEDED", paymentId: PAYMENT, paymentIntentId: "pi_sup", paymentTransactionId: "sup", idempotencyKey: "payment_recovery_refund_sup_pi_sup", attempts: 1, nextRetryAt: null, amountCents: 5_000, allocationPlan: null, createdAt: madeAt, succeededAt: madeAt };
     const failedLater = { id: "fl", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", paymentId: PAYMENT, paymentIntentId: "pi_sup", paymentTransactionId: null, idempotencyKey: "card_refund_failed_later_re_sup", attempts: 0, nextRetryAt: null, amountCents: 5_000, allocationPlan: [{ paymentTransactionId: "sup", amountCents: 5_000, madeByOperationId: "r" }], createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null };
-    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, recoveryOperations: [superseded, failedLater], refunds: [] };
+    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, dashboardRefundAnswers: [], recoveryOperations: [superseded, failedLater], refunds: [] };
     const db = {
       paymentRecoveryOperation: { findMany: async () => [superseded, failedLater] },
       payment: { findUnique: async () => payment },
@@ -157,7 +157,7 @@ describe("supersededCaptureHeldBack (#4866)", () => {
   // inside it: both come off ($150 - $50 - $10 = $90), never $100.
   it("an appeal cap keeps an ordinary card refund owed on a held charge: only superseded and owed-again rows overlap", () => {
     const refused = { id: "op-refused", type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", idempotencyKey: "refund_request_refund_rr0", amountCents: 1_000, allocationPlan: [{ paymentTransactionId: "sup", amountCents: 1_000, stripeKeySuffix: "refused1" }], paymentTransactionId: null, createdAt: new Date("2026-06-20T00:00:00.000Z"), succeededAt: null };
-    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, recoveryOperations: [refused], refunds: [], manualRefundTasks: [] };
+    const payment = { status: "SUCCEEDED" as const, amountCents: 15_000, refundedAmountCents: 0, dashboardRefundAnswers: [], recoveryOperations: [refused], refunds: [], manualRefundTasks: [] };
     const heldBack = supersededCaptureHeldBack([cancelRow("sup", 5_000)], [charge("prim", 10_000), charge("sup", 5_000)]);
     expect(heldBack.totalCents).toBe(5_000);
     // MUTATION: take the overlap over every open row on the charge (`openCardRefundUnsentByTransaction(payment)`) and this is 10_000.

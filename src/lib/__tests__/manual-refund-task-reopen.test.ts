@@ -190,7 +190,7 @@ const tx = {
       const task = (await mocks.findUnique.getMockImplementation()?.()) ?? null;
       const payment = mocks.freshPayment ?? (task as { payment?: object } | null)?.payment ?? null;
       // #4124: the appeal cap's card-debt read sees the test's card refund rows.
-      return payment && { recoveryOperations: mocks.cardRefundOperations, refunds: [], ...payment };
+      return payment && { dashboardRefundAnswers: [], recoveryOperations: mocks.cardRefundOperations, refunds: [], ...payment };
     },
   },
 };

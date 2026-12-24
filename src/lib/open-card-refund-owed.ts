@@ -7,6 +7,7 @@ import {
   getRemainingRefundableCents,
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
+import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
@@ -294,6 +295,8 @@ export interface RecordedCardRefundRow {
 export interface CardRefundAttributionRow {
   recoveryOperations: ReadonlyArray<CardRefundOperationRow>;
   refunds: ReadonlyArray<RecordedCardRefundRow>;
+  /** #5535: what an officer has said a dashboard refund paid (`refundsPlacedByMarkOnly`). */
+  dashboardRefundAnswers: ReadonlyArray<CardRefundLiveAnswerRow>;
 }
 
 /** A payment as `openCardRefundOwedCents` reads it. */
@@ -487,7 +490,9 @@ export function operationWindowTakes(
  * exactly a still-unsent slice's amount, on its transaction, made with no
  * operation behind it (a refund in the Stripe dashboard, an inline refund that
  * succeeded first time) is taken as that slice: for a refund the treasurer made
- * in the dashboard to settle a dead operation, that is the truth.
+ * in the dashboard to settle a dead operation, that is the truth. Unless an
+ * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
+ * match was undone, or that paid none of the debts, fills no exact slice here.
  */
 export function cardRefundSlicesByOperation(
   payment: CardRefundOwedPaymentRow,
@@ -550,6 +555,7 @@ export function attributeRecordedRefunds(
       }
     }
   }
+  const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
   const refunds = recorded
     .filter((refund) => !claimed.has(refund))
     .sort(compareRecordedCardRefunds);
@@ -558,7 +564,7 @@ export function attributeRecordedRefunds(
     for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
       const candidate = operations[index];
       if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
-      const slice = candidate.slices.find((each) => sliceTakes(each, refund, leftCents));
+      const slice = candidate.slices.find((each) => sliceTakes(each, refund, leftCents) && !(each.exact && byMarkOnly.has(refund.stripeRefundId)));
       if (!slice) continue;
       const takenCents = Math.min(leftCents, slice.amountCents - slice.filledCents);
       onFill?.(refund, candidate.operation, candidate.slices.indexOf(slice), takenCents);

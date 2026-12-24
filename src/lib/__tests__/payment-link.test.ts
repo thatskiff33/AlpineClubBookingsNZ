@@ -359,6 +359,7 @@ const CAPTURED_CARD_PAYMENT = {
   transactions: [
     { id: "tx-1", stripePaymentIntentId: "pi_1", kind: "PRIMARY", source: "STRIPE", status: "SUCCEEDED", amountCents: 12000, refundedAmountCents: 0, reason: null },
   ],
+  dashboardRefundAnswers: [],
   recoveryOperations: [],
   refunds: [],
 };

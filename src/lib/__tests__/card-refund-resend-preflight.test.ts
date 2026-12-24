@@ -298,7 +298,7 @@ describe("a plan-less superseded row sized on another refund holds (#4858)", () 
   });
   const listed = (id: string, metadata: Record<string, string>) => refund({ id, amount: 2000, metadata, created: Math.floor(madeAfter.getTime() / 1000) });
   const paymentWith = (refunds: unknown[], recoveryOperations: unknown[] = [superseded]) =>
-    paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds });
+    paymentFindUnique.mockResolvedValue({ dashboardRefundAnswers: [], recoveryOperations, refunds });
 
   beforeEach(() => {
     paymentFindUnique.mockReset();

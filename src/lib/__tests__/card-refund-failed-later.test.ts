@@ -330,6 +330,31 @@ describe("not the club's refund for this booking: alerted, never re-sent", () =>
   });
 });
 
+describe("a dashboard refund an officer has said paid no debt (#5535)", () => {
+  const answeredTx = (answer: { answered: boolean; source: string }) => {
+    const live = [{ id: "ans-1", paymentId: "pay-1", stripeRefundId: "re_1", paymentRecoveryOperationId: null, ...answer }];
+    return {
+      ...fakeTx({ rows: [row({ status: "PENDING", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null })] }),
+      cardRefundDashboardAnswer: { findMany: vi.fn(async () => live), create: vi.fn(async () => ({})), updateMany: vi.fn(async () => ({ count: 1 })) },
+    };
+  };
+
+  it.each([
+    ["one whose match was undone", { answered: false, source: "undo" }],
+    ["one recorded as paying none", { answered: true, source: "officer" }],
+  ])("MUTATION: %s owes nothing more by failing, though the debt it fits is open and it names the booking", async (_case, answer) => {
+    const tx = answeredTx(answer);
+    expect(await keep(tx, { ...REFUND, metadata: { bookingId: "booking-1" } })).toMatchObject({ debt: { outcome: "not-resent", operationId: null } });
+    expect(tx.paymentRecoveryOperation.createMany).not.toHaveBeenCalled();
+    expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("CONTROL: with only the app's own open question it is owed again, as before", async () => {
+    const tx = answeredTx({ answered: false, source: "automatic" });
+    expect(await keep(tx, { ...REFUND, metadata: { bookingId: "booking-1" } })).toMatchObject({ debt: { outcome: "raised" } });
+  });
+});
+
 describe("already owed: a second observer writes nothing (concurrency A)", () => {
   it("a row of its own", async () => {
     const tx = fakeTx({ rows: [row({ idempotencyKey: "card_refund_failed_later_re_1", status: "PENDING", attempts: 0 })] });

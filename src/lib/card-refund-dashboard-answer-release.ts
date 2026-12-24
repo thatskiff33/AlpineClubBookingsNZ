@@ -6,6 +6,7 @@
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { LIVE_DASHBOARD_ANSWERS_READ, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import type { ClubFormat } from "@/lib/club-format";
 import { CARD_REFUND_OPERATION_WHERE, cardRefundSliceFailedRefundIds, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
@@ -44,6 +45,12 @@ export function dashboardAnswerDelegate(client: object | null | undefined): Answ
     return null;
   }
   return table as AnswerTable;
+}
+
+/** The payment's live answers, as the owed figure reads them; none on a client from before the migration. */
+export async function liveDashboardAnswersOf(tx: object, paymentId: string): Promise<CardRefundLiveAnswerRow[]> {
+  const { where, select } = LIVE_DASHBOARD_ANSWERS_READ;
+  return ((await dashboardAnswerDelegate(tx)?.findMany({ where: { paymentId, ...where }, select })) ?? []) as CardRefundLiveAnswerRow[];
 }
 
 export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: string): RefundAllocationSlice {

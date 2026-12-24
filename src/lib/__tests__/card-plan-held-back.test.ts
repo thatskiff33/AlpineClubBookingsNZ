@@ -48,6 +48,7 @@ const owedPayment = (recoveryOperations: CardRefundOperationRow[], amountCents =
   status: "SUCCEEDED" as const,
   amountCents,
   refundedAmountCents: 0,
+  dashboardRefundAnswers: [],
   recoveryOperations,
   refunds: [],
 });

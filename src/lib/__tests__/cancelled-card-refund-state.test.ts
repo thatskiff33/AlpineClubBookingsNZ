@@ -48,6 +48,7 @@ function paymentWith(made: number[], operations: Array<{ id: string; amountCents
     status: "PARTIALLY_REFUNDED",
     amountCents: 20_000,
     refundedAmountCents: made.reduce((sum, cents) => sum + cents, 0),
+    dashboardRefundAnswers: [],
     recoveryOperations: operations.map(({ id, amountCents, plan }) => ({
       id,
       type: "REFUND_BOOKING_MODIFICATION",

@@ -96,6 +96,7 @@ function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCent
           changeFeeCents: payment.changeFeeCents,
           // #3924: what the Net Collected cash parts read on the pay projection.
           _count: { transactions: payment.capturedCents ? 1 : 0 },
+          dashboardRefundAnswers: [],
           recoveryOperations: [],
           refunds: [],
         }

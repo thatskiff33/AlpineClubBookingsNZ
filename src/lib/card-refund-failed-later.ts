@@ -69,7 +69,8 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { cardRefundFailureAlreadyOwed, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
+import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
+import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
@@ -257,6 +258,8 @@ async function findOwner(
   payment: { id: string; status: string; amountCents: number; refundedAmountCents: number },
   refund: FailedLaterRefundInput,
   answeredDebtIds: readonly string[],
+  /** #5535: the payment's live answers as they stood before the failure, this refund's included. */
+  dashboardRefundAnswers: readonly CardRefundLiveAnswerRow[],
 ): Promise<OpenOwner | "owed" | RaisedOwner> {
   const refundId = refund.id;
   // #4284: one order on a `createdAt` tie, the owed figure's (`CARD_REFUND_OPERATION_ORDER_BY`).
@@ -280,7 +283,7 @@ async function findOwner(
     orderBy: RECORDED_CARD_REFUND_ORDER_BY,
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
   });
-  const filled = cardRefundSliceFilledBy(cardRefundPaymentBeforeFailure({ ...payment, recoveryOperations: rows, refunds }, refundId), refundId);
+  const filled = cardRefundSliceFilledBy(cardRefundPaymentBeforeFailure({ ...payment, recoveryOperations: rows, refunds, dashboardRefundAnswers }, refundId), refundId);
   const row = filled ? open.find((each) => each.id === filled.operation.id) : undefined;
   // A closed row's refund is owed by a row of its own, and so (CM) is one this
   // row's runner did not send: it sends its unmarked slice anyway. An open row
@@ -328,8 +331,9 @@ export async function keepFailedLaterCardRefundOwed(
   // A dashboard refund recorded as the answer is undone before the owner
   // search. Its mark stays, so an open debt it marked is the one re-planned
   // below; a closed debt it named owes it on a row of its own (INV-PAY-176).
+  const answersBefore = await liveDashboardAnswersOf(tx, paymentId);
   const answeredDebtIds = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
-  const owner = await findOwner(tx, payment, refund, answeredDebtIds);
+  const owner = await findOwner(tx, payment, refund, answeredDebtIds, answersBefore);
   if (owner === "owed") return {};
 
   if ("row" in owner) {
@@ -384,7 +388,9 @@ export async function keepFailedLaterCardRefundOwed(
     };
   }
 
-  if (!owner.answered && refund.metadata?.bookingId !== payment.bookingId) {
+  // #5535: one an officer said paid no debt (an Undo, or "paid none of these") owes nothing by failing, whatever it
+  // names: the debt it was taken for is already owed again.
+  if (!owner.answered && (refund.metadata?.bookingId !== payment.bookingId || refundsPlacedByMarkOnly(answersBefore).has(refund.id))) {
     // Not the club's to re-send: made by hand in the Stripe dashboard (and
     // never answered as paying a debt here), or a legacy group refund that
     // names no booking. The officers are told once,

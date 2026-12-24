@@ -46,6 +46,7 @@ function db({
           status: "PARTIALLY_REFUNDED",
           amountCents: 10_000,
           refundedAmountCents,
+          dashboardRefundAnswers: [],
           recoveryOperations: operations,
           refunds,
         },

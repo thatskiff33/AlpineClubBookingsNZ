@@ -116,6 +116,7 @@ export async function readApprovedAppealOutcomes(
             amountCents: true,
             refundedAmountCents: true,
             refunds: netCollectedCardRefundSelect.refunds,
+            dashboardRefundAnswers: netCollectedCardRefundSelect.dashboardRefundAnswers,
             recoveryOperations: {
               where: netCollectedCardRefundSelect.recoveryOperations.where,
               orderBy: netCollectedCardRefundSelect.recoveryOperations.orderBy,

@@ -83,6 +83,7 @@ function payment(ops: Op[], refunds: Refund[]) {
     status: "PARTIALLY_REFUNDED",
     amountCents: 12_000,
     refundedAmountCents: 0,
+    dashboardRefundAnswers: [],
     recoveryOperations: ops.map((op) => ({ type: "REFUND_BOOKING_MODIFICATION", paymentTransactionId: null, ...op })),
     refunds: refunds.map((each) => ({ ...each, paymentTransactionId: "txn-1", stripeCreatedAt: each.stripeCreatedAt ?? each.createdAt })),
   };

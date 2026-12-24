@@ -280,6 +280,7 @@ function payment(operation = deadOperation(), overrides: Record<string, unknown>
     transactions: [],
     source: "STRIPE",
     _count: { transactions: 1 },
+    dashboardRefundAnswers: [],
     recoveryOperations: [operation],
     refunds: [],
     booking: {
