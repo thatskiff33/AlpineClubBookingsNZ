@@ -17,7 +17,7 @@ import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
 import {
   cardRefundFailedLaterRefundId,
-  cardRefundStillOwedCloseRecordId,
+  cardRefundStillOwedSource,
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
 } from "@/lib/payment-recovery-keys";
@@ -206,9 +206,9 @@ export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, opera
     .sort((left, right) => left.madeAt.localeCompare(right.madeAt) || compareOrdinal(left.stripeRefundId, right.stripeRefundId));
 }
 
-/** A failed-later row or a still-owed rest: raised dead for a person (`tryCardAgainRefusal`). */
+/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
 function raisedForAPerson(idempotencyKey: string): boolean {
-  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedCloseRecordId(idempotencyKey) !== null;
+  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
 }
 
 /**
@@ -224,8 +224,9 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   failed later that is not asked for again (`INV-PAY-128`, `INV-PAY-142`: a
  *   retry that failed too, one made before the cutoff, one after a "Paid
  *   another way" close of the row that made it - the member may already be
- *   paid), and a part close's still-owed rest (#4516: "a later close settles
- *   it"). Those are settled with "Paid another way".
+ *   paid), a part close's still-owed rest (#4516: "a later close settles
+ *   it"), and the debt of a match undone after its row closed (#5535: an Undo
+ *   never sends). Those are settled with "Paid another way".
  * - Its last failure says Stripe may have refunded after all
  *   (`lastErrorSuggestsStripeMayHaveRefunded`): a re-arm runs outside Stripe's
  *   24-hour key window, and a refund made under the key before slice evidence

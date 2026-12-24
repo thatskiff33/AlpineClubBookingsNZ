@@ -1512,6 +1512,10 @@ export interface RefundAllocationSlice {
   failedRefundIds?: string[];
   /** #4166: a failed-later row's maker of the failed refund, by its metadata (`card-refund-failed-later.ts`); null for none, absent before #4166. */
   madeByOperationId?: string | null;
+  /** #5535: on a CLOSED row, this slice's match was undone and its debt moved to a row of its own; no refund fills it here again. */
+  owedAgain?: true;
+  /** #5535: on that row of its own, the dashboard refund whose match was undone; an officer may say it paid this debt after all. */
+  undoneRefundId?: string;
 }
 
 /**

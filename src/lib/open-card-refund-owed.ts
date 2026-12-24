@@ -213,10 +213,8 @@ export function parseRefundAllocationPlan(
   const slices: RefundAllocationSlice[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId } = entry as Record<
-      string,
-      unknown
-    >;
+    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId } =
+      entry as Record<string, unknown>;
     if (
       typeof paymentTransactionId !== "string" ||
       !paymentTransactionId ||
@@ -227,7 +225,9 @@ export function parseRefundAllocationPlan(
       (madeRefundId !== undefined && (typeof madeRefundId !== "string" || !madeRefundId)) ||
       (failedRefundIds !== undefined &&
         (!Array.isArray(failedRefundIds) || !failedRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
-      (madeByOperationId !== undefined && madeByOperationId !== null && (typeof madeByOperationId !== "string" || !madeByOperationId))
+      (madeByOperationId !== undefined && madeByOperationId !== null && (typeof madeByOperationId !== "string" || !madeByOperationId)) ||
+      (owedAgain !== undefined && owedAgain !== true) ||
+      (undoneRefundId !== undefined && (typeof undoneRefundId !== "string" || !undoneRefundId))
     ) {
       return null;
     }
@@ -238,6 +238,8 @@ export function parseRefundAllocationPlan(
       ...(madeRefundId === undefined ? {} : { madeRefundId }),
       ...(failedRefundIds === undefined ? {} : { failedRefundIds: [...(failedRefundIds as string[])] }),
       ...(madeByOperationId === undefined ? {} : { madeByOperationId: madeByOperationId as string | null }),
+      ...(owedAgain === undefined ? {} : { owedAgain: true as const }),
+      ...(undoneRefundId === undefined ? {} : { undoneRefundId: undoneRefundId as string }),
     });
   }
   return slices;
@@ -347,6 +349,8 @@ export interface CardRefundSlice {
   stripeKeySuffix?: string;
   /** #4104: the refunds that made it and that Stripe failed later, carried from the plan (`cardRefundSliceOwesFailedLaterRefund`). */
   failedRefundIds?: string[];
+  /** #5535: its match was undone after the row closed, and a row of its own owes it: nothing fills it here. */
+  owedAgain?: true;
 }
 
 /**
@@ -382,13 +386,13 @@ function operationSlices(operation: CardRefundOperationRow): CardRefundSlice[] {
   return [{ paymentTransactionId: "", amountCents: operation.amountCents, exact: true, filledCents: 0 }];
 }
 
-/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own. The dashboard-answer match reads it too (INV-PAY-176). */
+/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own; one whose debt moved to another row takes none (#5535). The dashboard-answer match reads it too (INV-PAY-176). */
 export function sliceTakes(
-  slice: Pick<CardRefundSlice, "madeRefundId" | "paymentTransactionId" | "filledCents" | "amountCents" | "exact">,
+  slice: Pick<CardRefundSlice, "madeRefundId" | "paymentTransactionId" | "filledCents" | "amountCents" | "exact" | "owedAgain">,
   refund: Pick<RecordedCardRefundRow, "paymentTransactionId" | "amountCents">,
   leftCents: number,
 ): boolean {
-  if (slice.madeRefundId || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
+  if (slice.madeRefundId || slice.owedAgain || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
   return slice.exact
     ? leftCents === refund.amountCents && refund.amountCents === slice.amountCents

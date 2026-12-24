@@ -1,0 +1,88 @@
+/**
+ * #5535 (`INV-PAY-176`): `closedMatchUndo`, the one reading of whether a dashboard-refund match can be undone after its
+ * card refund closed. The Undo runs it under its locks (the real-PostgreSQL suites); the list and the email run it to
+ * offer the Undo or say why not, so the three can never disagree.
+ */
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+
+import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
+import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+
+const RAISED = new Date("2026-06-20T00:00:00.000Z");
+const REFUNDED = new Date("2026-06-20T01:00:00.000Z");
+const CLOSED = new Date("2026-06-20T02:00:00.000Z");
+const NOW = new Date("2026-06-30T00:00:00.000Z");
+type Row = DeadCardRefundPayment["recoveryOperations"][number];
+
+const row = (over: Partial<Row> = {}): Row => ({
+  id: "op-1", type: "REFUND_BOOKING_MODIFICATION", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-1", amountCents: 8_000,
+  allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }],
+  paymentTransactionId: null, paymentIntentId: "pi_1", createdAt: RAISED, succeededAt: CLOSED, lastError: null, ...over,
+});
+/** A 100.00 card payment that gave back `refundedAmountCents`, 80.00 of it the matched dashboard refund. */
+const payment = (over: Partial<DeadCardRefundPayment> = {}): DeadCardRefundPayment => ({
+  id: "pay-1", bookingId: "b-1", xeroInvoiceId: null, source: "STRIPE", status: "PARTIALLY_REFUNDED",
+  amountCents: 20_000, refundedAmountCents: 8_000, additionalAmountCents: 0, additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
+  booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+  recoveryOperations: [row()],
+  refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }],
+  dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
+  ...over,
+} as DeadCardRefundPayment);
+const undo = (from: DeadCardRefundPayment, match: { operationId?: string; stripeRefundId?: string } = {}) =>
+  closedMatchUndo(from, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash", ...match }, NOW);
+
+describe("undoing a match after its card refund closed", () => {
+  it("owes exactly the slice again, on a row named by the answer, and the closed row says its debt moved", () => {
+    expect(undo(payment())).toEqual({
+      refusal: null,
+      amountCents: 8_000,
+      closedPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, owedAgain: true }],
+      owedSlice: { paymentTransactionId: "txn-1", amountCents: 8_000, undoneRefundId: "re_dash" },
+      idempotencyKey: "card_refund_still_owed_answer-ans1",
+    });
+  });
+
+  it("MUTATION: keeps both new fields through the plan parser, which refuses a malformed one", () => {
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 1, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 1, undoneRefundId: "re_dash" }];
+    expect(parseRefundAllocationPlan(plan)).toEqual(plan);
+    expect(parseRefundAllocationPlan([{ ...plan[0], owedAgain: "yes" }])).toBeNull();
+    expect(parseRefundAllocationPlan([{ ...plan[1], undoneRefundId: "" }])).toBeNull();
+  });
+
+  it("MUTATION: only the matched slice of several moves", () => {
+    const other = { paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_app" };
+    const two = payment({
+      refundedAmountCents: 11_000,
+      recoveryOperations: [row({ amountCents: 11_000, allocationPlan: [other, { paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }] })],
+      refunds: [...payment().refunds, { stripeRefundId: "re_app", paymentTransactionId: "txn-1", amountCents: 3_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }],
+    });
+    expect(undo(two)).toMatchObject({ amountCents: 8_000, closedPlan: [other, { paymentTransactionId: "txn-1", amountCents: 8_000, owedAgain: true }] });
+  });
+
+  it("MUTATION: refuses, and says why, when the payment has given everything back", () => {
+    expect(undo(payment({ amountCents: 8_000 }))).toEqual({ refusal: CLOSED_MATCH_NOTHING_LEFT });
+  });
+
+  it("MUTATION: refuses when what the payment holds would owe less than the amount beside its other debts", () => {
+    expect(undo(payment({ amountCents: 15_000 }))).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    // Another open debt already takes most of what is left.
+    const other = row({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", status: "PENDING", succeededAt: null, amountCents: 9_000,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000 }] });
+    expect(undo(payment({ recoveryOperations: [row(), other] }))).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+  });
+
+  it("MUTATION: an equal later refund cannot settle the row it left, nor pay the new debt by itself", () => {
+    const later = { stripeRefundId: "re_later", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: CLOSED, stripeCreatedAt: REFUNDED };
+    expect(undo(payment({ amountCents: 30_000, refundedAmountCents: 16_000, refunds: [...payment().refunds, later] }))).toMatchObject({ refusal: null, amountCents: 8_000 });
+  });
+
+  it("MUTATION: refuses a row that is gone, one the refund does not mark, and a group refund's row", () => {
+    expect(undo(payment(), { operationId: "op-gone" })).toEqual({ refusal: CLOSED_MATCH_NOT_UNDOABLE });
+    expect(undo(payment(), { stripeRefundId: "re_other" })).toEqual({ refusal: CLOSED_MATCH_NOT_UNDOABLE });
+    expect(undo(payment({ recoveryOperations: [row({ idempotencyKey: "group_settlement_refund_recovery_set-1" })] }))).toEqual({ refusal: CLOSED_MATCH_NOT_UNDOABLE });
+  });
+});

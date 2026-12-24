@@ -11,7 +11,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
-  debtRaisedByRefund,
+  debtCouldBePaidBy,
   decideDashboardRefunds,
   dashboardRefundsHolding,
   type DashboardDebtView,
@@ -115,7 +115,7 @@ function refundViews(refunds: readonly ListedDashboardRefund[], readAsRefused: R
   return views;
 }
 
-export function debtView(operation: OpenRow): DashboardDebtView {
+export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt">): DashboardDebtView {
   const plan = parseRefundAllocationPlan(operation.allocationPlan) ?? [];
   return {
     operationId: operation.id,
@@ -126,6 +126,7 @@ export function debtView(operation: OpenRow): DashboardDebtView {
       amountCents: slice.amountCents,
       paymentTransactionId: slice.paymentTransactionId,
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
+      ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
     })),
   };
 }
@@ -451,14 +452,14 @@ async function dashboardRefundCreatedSeconds(stripeRefundIds: readonly string[])
 /** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
 /** Attach a row's choices, omitting the field when it has none so an empty list stays the old shape. */
 export async function withListedDashboardRefunds<T extends { operationId: string }>(
-  operations: readonly { id: string; paymentId: string; createdAt: Date }[],
+  operations: readonly (Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt"> & { paymentId: string })[],
   rows: readonly T[],
 ): Promise<Array<T & { dashboardRefunds?: DashboardRefundChoice[] }>> {
   const choices = await dashboardRefundChoicesByOperation(
     operations.map((operation) => ({
       operationId: operation.id,
       paymentId: operation.paymentId,
-      raisedAtMs: operation.createdAt.getTime(),
+      debt: debtView(operation),
     })),
   );
   return rows.map((row) => {
@@ -468,7 +469,7 @@ export async function withListedDashboardRefunds<T extends { operationId: string
 }
 
 export async function dashboardRefundChoicesByOperation(
-  rows: readonly { operationId: string; paymentId: string; raisedAtMs: number }[],
+  rows: readonly { operationId: string; paymentId: string; debt: DashboardDebtView }[],
 ): Promise<Map<string, DashboardRefundChoice[]>> {
   const result = new Map<string, DashboardRefundChoice[]>();
   const table = dashboardAnswerDelegate(prisma);
@@ -478,14 +479,14 @@ export async function dashboardRefundChoicesByOperation(
   const refundSeconds = await dashboardRefundCreatedSeconds(live.map((answer) => answer.stripeRefundId));
   for (const row of rows) {
     const choices: DashboardRefundChoice[] = [];
-    // An open question names no debt, so it is shown on a debt raised at or
-    // before that refund.
+    // An open question names no debt, so it is shown on every debt that refund
+    // could have paid.
     for (const answer of live.filter((stored) => stored.paymentId === row.paymentId)) {
       const namesThis = answer.paymentRecoveryOperationId === row.operationId;
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || debtRaisedByRefund(row.raisedAtMs, createdSeconds);
+      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { id: answer.stripeRefundId, createdSeconds });
       if (!answer.answered) {
         if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
       } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });

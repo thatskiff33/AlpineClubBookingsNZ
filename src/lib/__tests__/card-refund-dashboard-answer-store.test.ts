@@ -3,11 +3,13 @@
 // another refund is not a second candidate.
 import { describe, expect, it, vi } from "vitest";
 
+import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import {
   applyDashboardRefundAnswers,
   dashboardRefundChoicesByOperation,
+  debtView,
   liveAnsweredRefundIds,
   markSlice,
   settleListedDashboardRefunds,
@@ -226,6 +228,12 @@ describe("applyDashboardRefundAnswers", () => {
   });
 });
 
+/** A dead row as the list hands it to `dashboardRefundChoicesByOperation`. */
+const choiceRow = (operationId: string, paymentId: string, createdAt: Date, over: Record<string, unknown> = {}) => {
+  const row = operation({ id: operationId, createdAt, ...over });
+  return { operationId, paymentId, debt: debtView(row) };
+};
+
 describe("which debts are offered an open question", () => {
   it("offers it only on a debt raised at or before the refund", async () => {
     const answer = {
@@ -245,15 +253,20 @@ describe("which debts are offered an open question", () => {
     const findOps = vi.spyOn(prisma.paymentRecoveryOperation, "findMany").mockResolvedValue([] as never);
     try {
       const choices = await dashboardRefundChoicesByOperation([
-        { operationId: "op-early", paymentId: "pay-1", raisedAtMs: RAISED.getTime() },
-        { operationId: "op-late", paymentId: "pay-1", raisedAtMs: (CREATED + 120) * 1000 },
+        choiceRow("op-early", "pay-1", RAISED),
+        choiceRow("op-late", "pay-1", new Date((CREATED + 120) * 1000)),
       ]);
       expect(choices.get("op-early")).toEqual([{ stripeRefundId: "re_dash", amountCents: 4_000, state: "ask" }]);
       expect(choices.has("op-late")).toBe(false);
+      // #5535: the row an Undo of this refund raised is newer than it, and is still offered it.
+      const again = await dashboardRefundChoicesByOperation([
+        choiceRow("op-again", "pay-1", new Date((CREATED + 120) * 1000), { allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, undoneRefundId: "re_dash" }] }),
+      ]);
+      expect(again.get("op-again")).toEqual([{ stripeRefundId: "re_dash", amountCents: 4_000, state: "ask" }]);
       findRefunds.mockResolvedValue([{ stripeRefundId: "re_dash", stripeCreatedAt: null }] as never);
       const withoutTime = await dashboardRefundChoicesByOperation([
-        { operationId: "op-early", paymentId: "pay-1", raisedAtMs: RAISED.getTime() },
-        { operationId: "op-late", paymentId: "pay-1", raisedAtMs: (CREATED + 120) * 1000 },
+        choiceRow("op-early", "pay-1", RAISED),
+        choiceRow("op-late", "pay-1", new Date((CREATED + 120) * 1000)),
       ]);
       expect(withoutTime.get("op-early")?.[0]?.state).toBe("ask");
       expect(withoutTime.get("op-late")?.[0]?.state).toBe("ask");
@@ -300,8 +313,8 @@ describe("which debts are offered an open question", () => {
     try {
       expect(await dashboardRefundChoicesByOperation([])).toEqual(new Map());
       const choices = await dashboardRefundChoicesByOperation([
-        { operationId: "op-1", paymentId: "pay-1", raisedAtMs: RAISED.getTime() },
-        { operationId: "op-joiner", paymentId: "pay-joiner", raisedAtMs: RAISED.getTime() },
+        choiceRow("op-1", "pay-1", RAISED),
+        choiceRow("op-joiner", "pay-joiner", RAISED),
       ]);
       expect(choices.get("op-1")).toEqual([
         { stripeRefundId: "re_yes", amountCents: 1_000, state: "answered" },
@@ -606,7 +619,7 @@ describe("an officer's answer", () => {
     spy.mockRestore();
   });
 
-  it("refuses an undo of a different debt, of a row being sent, and of a closed row", async () => {
+  it("refuses an undo of a different debt, of a row being sent, and of a closed row the refund does not show on", async () => {
     const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-other", sliceIndex: 0 };
     const other = txFor([operation()], [prior]);
     other.findUnique.mockResolvedValue({ ...operation(), paymentId: "pay-1" });
@@ -619,14 +632,27 @@ describe("an officer's answer", () => {
     for (const status of ["PROCESSING", "SUCCEEDED"] as const) {
       const op = { ...operation({ status, idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
       const named = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
-      const { tx, findUnique } = txFor([op], [named]);
+      const { tx, findUnique, updates, created } = txFor([op], [named]);
       findUnique.mockResolvedValue(op);
+      tx.payment.findUnique.mockResolvedValue({ bookingId: "booking-1", recoveryOperations: [op], dashboardRefundAnswers: [], refunds: [] } as never);
       const spy = withTransaction(tx);
       await expect(undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1" })).rejects.toMatchObject({
         status: 409,
       });
+      expect([updates, created]).toEqual([[], []]);
       spy.mockRestore();
     }
+  });
+
+  // #5535: the match itself undone after the close is the real-PostgreSQL suites'.
+  it("MUTATION: refuses to undo a 'paid none' answer on a closed row: it has no debt to owe again", async () => {
+    const op = { ...operation({ status: "SUCCEEDED" }), paymentId: "pay-1" };
+    const { tx, findUnique, updates } = txFor([op], [{ ...question(), answered: true }]);
+    findUnique.mockResolvedValue(op);
+    const spy = withTransaction(tx);
+    await expect(undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1" })).rejects.toThrow(CLOSED_MATCH_NOT_UNDOABLE);
+    expect(updates).toHaveLength(0);
+    spy.mockRestore();
   });
 
   it("refuses an undo when the answer or the transaction has no table, or the answer is already gone", async () => {
@@ -899,8 +925,8 @@ describe("marks and listed answers", () => {
     try {
       const rows = await withListedDashboardRefunds(
         [
-          { id: "op-1", paymentId: "pay-1", createdAt: RAISED },
-          { id: "op-none", paymentId: "pay-none", createdAt: RAISED },
+          { ...operation(), paymentId: "pay-1" },
+          { ...operation({ id: "op-none" }), id: "op-none", paymentId: "pay-none" },
         ],
         [
           { operationId: "op-1", label: "owed" },

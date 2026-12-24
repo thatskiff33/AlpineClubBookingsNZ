@@ -1130,6 +1130,7 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     CARD_REFUND_FAILED_LATER_RECOVERY_PREFIX: "card_refund_failed_later",
     CARD_REFUND_STILL_OWED_RECOVERY_PREFIX: "card_refund_still_owed",
     buildCardRefundStillOwedRecoveryKey: "card_refund_still_owed",
+    buildCardRefundOwedAfterUndoRecoveryKey: "card_refund_still_owed",
     CREDIT_RELEASE_ASK_RECOVERY_PREFIX: "credit_release_ask",
     DUPLICATE_CAPTURE_REFUND_RECOVERY_PREFIX: "duplicate_capture_refund",
     EDIT_FINANCIAL_REVIEW_ADDITIONAL_INTENT_RECOVERY_PREFIX:
@@ -1181,7 +1182,7 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     BOOKING_MODIFICATION_REFUND_DOORS: "Stripe idempotency key prefixes and metadata reasons of the booking edit's card refund doors (#4992)",
     CARD_REFUND_FAILED_LATER_REASON: "Stripe refund metadata",
     CARD_REFUND_STILL_OWED_REASON: "Stripe refund metadata (#4516)",
-    cardRefundStillOwedCloseRecordId: "parser of a mapped key",
+    cardRefundStillOwedSource: "parser of a mapped key",
     SUPERSEDED_PAYMENT_REFUND_METADATA_REASON: "Stripe refund metadata",
     cardRefundOperationRefundMetadata: "Stripe metadata",
     cardRefundFailedLaterRefundId: "parser of a mapped key",

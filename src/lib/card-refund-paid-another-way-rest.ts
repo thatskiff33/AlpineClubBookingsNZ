@@ -1,10 +1,10 @@
 import "server-only";
 
-import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
+import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
-import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
@@ -68,27 +68,14 @@ export async function carryStillOwedRest(tx: Prisma.TransactionClient, input: {
   slices: RefundAllocationSlice[];
   closedAt: Date;
 }): Promise<string> {
-  const idempotencyKey = buildCardRefundStillOwedRecoveryKey(input.recordId);
-  const row = await tx.paymentRecoveryOperation.create({
-    data: {
-      type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION,
-      // Dead as a failed-later row is raised dead (`INV-PAY-128`): PENDING with its attempts spent, never claimed.
-      status: PaymentRecoveryOperationStatus.PENDING,
-      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
-      nextRetryAt: null,
-      bookingId: input.operation.bookingId,
-      paymentId: input.operation.paymentId,
-      paymentIntentId: input.operation.paymentIntentId,
-      amountCents: input.restCents,
-      idempotencyKey,
-      stripeKeyPrefix: idempotencyKey,
-      ...(input.slices.length > 0 ? { allocationPlan: input.slices as unknown as Prisma.InputJsonValue } : {}),
-      lastError: "Still owed after the treasurer paid part of a card refund another way (#4516). Close it as paid another way when it is paid.",
-      createdAt: input.closedAt,
-    },
-    select: { id: true },
+  return createStillOwedCardRefundRow(tx, {
+    idempotencyKey: buildCardRefundStillOwedRecoveryKey(input.recordId),
+    from: input.operation,
+    amountCents: input.restCents,
+    slices: input.slices,
+    lastError: "Still owed after the treasurer paid part of a card refund another way (#4516). Close it as paid another way when it is paid.",
+    raisedAt: input.closedAt,
   });
-  return row.id;
 }
 
 /** What the close's record and audit say happened, with the treasurer's choice for the rest. */

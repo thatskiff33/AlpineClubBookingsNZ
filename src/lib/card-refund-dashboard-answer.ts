@@ -31,6 +31,8 @@ export type DashboardDebtSlice = {
   /** The charge's transaction id. */
   paymentTransactionId: string;
   markedRefundId?: string;
+  /** #5535: this slice's debt came back when an officer undid this refund's match after its row closed. */
+  undoneRefundId?: string;
 };
 
 export type DashboardDebtView = {
@@ -65,6 +67,18 @@ export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: num
   return operationWindowTakes({ createdAt: new Date(raisedAtMs), status: "PENDING", succeededAt: null }, { createdAt: madeAt, stripeCreatedAt: madeAt });
 }
 
+/**
+ * #5535: whether a refund could be a debt's at all - the one test every reader below asks. The debt was raised in time
+ * (`debtRaisedByRefund`), or it is the row of its own an Undo of THIS refund's match raised after the old row closed:
+ * newer than the refund, but the same debt, so an Undo made by mistake can be answered "this debt".
+ */
+export function debtCouldBePaidBy(
+  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "undoneRefundId">[] },
+  refund: { id: string; createdSeconds: number },
+): boolean {
+  return debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => slice.undoneRefundId === refund.id);
+}
+
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
 function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
   return sliceTakes(
@@ -85,7 +99,7 @@ function alreadyAnswered(existing: readonly LiveDashboardAnswer[], candidate: Da
   );
 }
 
-/** Unmarked slices on this charge of the refund's amount, raised in time. */
+/** Unmarked slices on this charge of the refund's amount, raised in time; on a newer debt, only the slice this refund's Undo owes again. */
 export function dashboardRefundCandidates(
   refund: DashboardRefundView,
   debts: readonly DashboardDebtView[],
@@ -93,11 +107,12 @@ export function dashboardRefundCandidates(
 ): DashboardRefundCandidate[] {
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
-    if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
+    const inTime = debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds);
     // A plan with no slice on this charge is not guessed: recording it would
     // clear the hold while its slices are still sent.
     for (const slice of debt.slices) {
       if (slice.paymentTransactionId !== chargeId) continue;
+      if (!inTime && slice.undoneRefundId !== refund.id) continue;
       if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
     }
   }
@@ -153,7 +168,7 @@ export function decideDashboardRefunds(input: {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }
-    const debtInWindow = input.debts.some((debt) => debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds));
+    const debtInWindow = input.debts.some((debt) => debtCouldBePaidBy(debt, refund));
     decisions.set(refund.id, own.length > 0 || debtInWindow ? { kind: "ask" } : { kind: "ignore" });
   }
   return decisions;
@@ -161,8 +176,8 @@ export function decideDashboardRefunds(input: {
 
 /**
  * Refunds still unexplained, by the debt they hold. An adopted, kept or
- * ignored refund holds nobody. A question holds every debt raised at or
- * before that refund's second.
+ * ignored refund holds nobody. A question holds every debt it could have paid
+ * (`debtCouldBePaidBy`).
  */
 export function dashboardRefundsHolding(
   refunds: readonly DashboardRefundView[],
@@ -173,7 +188,7 @@ export function dashboardRefundsHolding(
   for (const refund of refunds) {
     if (decisions.get(refund.id)?.kind !== "ask") continue;
     for (const debt of debts) {
-      if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
+      if (!debtCouldBePaidBy(debt, refund)) continue;
       const ids = holding.get(debt.operationId) ?? [];
       if (!ids.includes(refund.id)) ids.push(refund.id);
       holding.set(debt.operationId, ids);

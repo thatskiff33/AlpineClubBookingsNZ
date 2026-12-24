@@ -27,7 +27,7 @@ vi.mock("@/lib/capacity-race-refunded-total-correction", () => ({
 }));
 
 import { CARD_SHORTFALL_CARD_STOPPED_MESSAGE, cardShortfallSettlement } from "@/lib/cancel-card-refund-shortfall-settle";
-import { cardRefundStillOwedOrigin } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundStillOwedChain, cardRefundStillOwedOrigin } from "@/lib/card-refund-still-owed-origin";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { cancelCardShortfallOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
@@ -36,8 +36,11 @@ type Op = { id: string; type: string; idempotencyKey: string; bookingId: string;
 const HAND_BACK = "CANCELLED_BOOKING_HAND_BACK";
 
 /** Recovery rows and their "Paid another way" close records, as the database holds them. */
-function store(operations: Op[], records: Array<{ id: string; occurrenceKey: string; kind?: string }>) {
+function store(operations: Op[], records: Array<{ id: string; occurrenceKey: string; kind?: string }>, answers: Record<string, string | null> = {}) {
   return {
+    cardRefundDashboardAnswer: {
+      findUnique: async ({ where }: { where: { id: string } }) => (where.id in answers ? { paymentRecoveryOperationId: answers[where.id] } : null),
+    },
     manualRefundTask: {
       findUnique: async ({ where }: { where: { id?: string } }) => {
         const record = records.find((r) => r.id === where.id);
@@ -70,6 +73,33 @@ describe("the row a still-owed rest was first owed on", () => {
   it("refuses a chain no treasurer made by hand rather than walk it forever", async () => {
     const operations = [op("loop", "card_refund_still_owed_rec-loop")];
     expect(await cardRefundStillOwedOrigin(store(operations, [closed("rec-loop", "loop")]) as never, "card_refund_still_owed_rec-loop")).toBeNull();
+    const twenty = Array.from({ length: 20 }, (_, index) => op(`op-${index}`, index === 0 ? "booking_cancel_refund_recovery_b-1" : `card_refund_still_owed_answer-a${index - 1}`));
+    const undone = Object.fromEntries(twenty.map((each, index) => [`a${index}`, each.id]));
+    expect((await cardRefundStillOwedOrigin(store(twenty, [], undone) as never, "card_refund_still_owed_answer-a19"))?.id).toBe("op-0");
+    const more = [...twenty, op("op-20", "card_refund_still_owed_answer-a19")];
+    expect(await cardRefundStillOwedOrigin(store(more, [], { ...undone, a20: "op-20" }) as never, "card_refund_still_owed_answer-a20")).toBeNull();
+  });
+
+  // #5535: a match undone after its row closed owes the debt on a row keyed by the undone answer.
+  it("MUTATION: is followed through an undone answer to the row it had paid, mixed with part closes either way round", async () => {
+    const operations = [
+      op("op-1", "booking_cancel_refund_recovery_b-1"),
+      op("op-2", "card_refund_still_owed_answer-ans1"),
+      op("op-3", "card_refund_still_owed_rec1"),
+      op("op-4", "card_refund_still_owed_rec2"),
+    ];
+    const db = store(operations, [closed("rec1", "op-2"), closed("rec2", "op-1")], { ans1: "op-1", ans2: "op-3", ans3: "op-4", none: null }) as never;
+    const chain = async (key: string) => {
+      const found = await cardRefundStillOwedChain(db, key);
+      return found && [found.origin.id, found.by];
+    };
+    expect(await chain("card_refund_still_owed_answer-ans1")).toEqual(["op-1", "undone-answer"]);
+    // Undone, part closed, then undone again: `by` says what first took the debt off the origin.
+    expect(await chain("card_refund_still_owed_answer-ans2")).toEqual(["op-1", "undone-answer"]);
+    expect(await chain("card_refund_still_owed_answer-ans3")).toEqual(["op-1", "part-close"]);
+    expect(await chain("card_refund_still_owed_answer-none")).toBeNull();
+    expect(await chain("card_refund_still_owed_answer-gone")).toBeNull();
+    expect(await chain("card_refund_still_owed_answer-")).toBeNull();
   });
 });
 
@@ -82,6 +112,9 @@ describe("a still-owed rest of a late capture's refund keeps INV-PAY-110's routi
     expect(await lateCaptureIntentOfCardRefundOperation({ idempotencyKey: "card_refund_still_owed_rec-a", paymentIntentId: "pi_late_1" }, db)).toBe("pi_late_1");
     expect(await lateCaptureIntentOfCardRefundOperation({ idempotencyKey: "card_refund_still_owed_rec-f", paymentIntentId: "pi_late_2" }, db)).toBe("pi_late_2");
     expect(await lateCaptureIntentOfCardRefundOperation({ idempotencyKey: "card_refund_still_owed_rec-c", paymentIntentId: "pi_1" }, db)).toBeNull();
+    // #5535: so does the debt of a match undone after the approval's row closed.
+    const undone = store([approval], [], { ans1: "op-approval" }) as never;
+    expect(await lateCaptureIntentOfCardRefundOperation({ idempotencyKey: "card_refund_still_owed_answer-ans1", paymentIntentId: "pi_late_1" }, undone)).toBe("pi_late_1");
   });
 });
 
@@ -94,6 +127,9 @@ describe("a cancellation's card shortfall waits on a still-owed rest of its card
     const cancel = op("op-cancel", "booking_cancel_refund_recovery_b-1", { status: "SUCCEEDED", attempts: 1 });
     const rest = op("op-rest", "card_refund_still_owed_rec-1", dead);
     await expect(settle(store([cancel, rest], [closed("rec-1", "op-cancel")]))).rejects.toThrow(CARD_SHORTFALL_CARD_STOPPED_MESSAGE);
+    // #5535: so is the debt of the match an officer undid after the cancel's row closed.
+    const again = op("op-again", "card_refund_still_owed_answer-ans1", dead);
+    await expect(settle(store([cancel, again], [], { ans1: "op-cancel" }))).rejects.toThrow(CARD_SHORTFALL_CARD_STOPPED_MESSAGE);
   });
 
   it("the rest of another door's row (an appeal's) is not the cancel's card part: the settle goes ahead", async () => {

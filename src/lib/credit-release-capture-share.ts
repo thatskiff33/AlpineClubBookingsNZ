@@ -56,7 +56,7 @@ export async function readCreditReleaseCaptureShareAsCaptured(
 /** What the late-capture reading below reads: the ledger, the approval task, its clearing note and its refund's close. */
 export type CreditReleaseSweptShareStore = Pick<
   Prisma.TransactionClient,
-  "paymentTransaction" | "manualRefundTask" | "xeroSyncOperation" | "paymentRecoveryOperation"
+  "paymentTransaction" | "manualRefundTask" | "xeroSyncOperation" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer"
 >;
 
 /** The share as swept also reads the sweep's links for a capture on a cleared invoice. */

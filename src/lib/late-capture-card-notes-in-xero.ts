@@ -28,7 +28,7 @@ import { refundNoteRetryGroups } from "@/lib/refund-note-retry-group";
 type CardNoteStore = Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">;
 type PreCapOverNoteStore = Pick<
   Prisma.TransactionClient,
-  "manualRefundTask" | "paymentRecoveryOperation" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
+  "cardRefundDashboardAnswer" | "manualRefundTask" | "paymentRecoveryOperation" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation"
 >;
 
 /**

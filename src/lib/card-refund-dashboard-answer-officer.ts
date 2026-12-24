@@ -9,6 +9,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
@@ -25,6 +26,7 @@ import {
   DeadCardRefundActionError,
   deadCardRefundStillOwed,
 } from "@/lib/card-refund-dead-row";
+import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -38,7 +40,7 @@ const ALREADY = "This Stripe refund already has an answer. Undo that answer firs
 const SENDING = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 const RESENDS_FAILURE =
   "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
-const CLOSED = "This card refund is already closed, so that Stripe refund link cannot be undone.";
+const CLOSED = "This card refund is already closed, so no Stripe refund can be recorded against it. Refresh the list.";
 
 async function owedNow(tx: Prisma.TransactionClient, operation: { id: string; idempotencyKey: string; amountCents: number; paymentId: string }): Promise<number> {
   if (isGroupSettlementRefundRecoveryKey(operation.idempotencyKey)) {
@@ -157,7 +159,37 @@ export async function answerDashboardRefund(input: {
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-/** Undo while the debt is not closed and not being sent. A re-armed row goes back to the hold. */
+/**
+ * The debt of a match undone after its row closed (`closedMatchUndo`), under the
+ * Undo's `lock(1)` and Payment row: the closed row gives up the mark by
+ * compare-and-set, and a row of its own owes the debt again. Returns its id.
+ */
+async function oweClosedMatchAgain(
+  tx: Prisma.TransactionClient,
+  prior: StoredAnswer,
+  operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue; bookingId: string; paymentId: string; paymentIntentId: string },
+): Promise<string> {
+  const payment = await tx.payment.findUnique({ where: { id: prior.paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  if (!payment) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  const now = new Date();
+  const undo = closedMatchUndo(payment, { answerId: prior.id, operationId: operation.id, stripeRefundId: prior.stripeRefundId }, now);
+  if (undo.refusal !== null) throw new DeadCardRefundActionError(undo.refusal, 409);
+  if (!(await writeAnsweredPlan(tx, operation, undo.closedPlan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+  return createStillOwedCardRefundRow(tx, {
+    idempotencyKey: undo.idempotencyKey,
+    from: operation,
+    amountCents: undo.amountCents,
+    slices: [undo.owedSlice],
+    lastError: "Owed again after an officer undid the Stripe dashboard refund recorded as paying it (#5535). Nothing has been sent. Close it as paid another way when it is paid.",
+    raisedAt: now,
+  });
+}
+
+/**
+ * Undo while the debt is not being sent. An open row owes it again itself, and
+ * a re-armed one goes back to the hold. A closed row stays closed: its debt is
+ * raised on a row of its own that nothing sends (#5535, `oweClosedMatchAgain`).
+ */
 export async function undoDashboardRefundAnswer(input: {
   operationId: string;
   stripeRefundId: string;
@@ -182,12 +214,15 @@ export async function undoDashboardRefundAnswer(input: {
     }
     const operation = await tx.paymentRecoveryOperation.findUnique({
       where: { id: prior.paymentRecoveryOperationId ?? input.operationId },
-      select: { id: true, status: true, attempts: true, allocationPlan: true, bookingId: true, paymentId: true, idempotencyKey: true },
+      select: { id: true, status: true, attempts: true, allocationPlan: true, bookingId: true, paymentId: true, paymentIntentId: true },
     });
     if (!operation || operation.paymentId !== prior.paymentId) throw new DeadCardRefundActionError(NOT_WAITING, 409);
     if (operation.status === "PROCESSING") throw new DeadCardRefundActionError(SENDING, 409);
-    if (operation.status === "SUCCEEDED") throw new DeadCardRefundActionError(CLOSED, 409);
-    const plan = parseRefundAllocationPlan(operation.allocationPlan);
+    const closed = operation.status === "SUCCEEDED";
+    // A "paid none" answer has no debt to owe again, and the URL's row must be one its charge can still show.
+    if (closed && !prior.paymentRecoveryOperationId) throw new DeadCardRefundActionError(CLOSED_MATCH_NOT_UNDOABLE, 409);
+    const owedAgainOperationId = closed ? await oweClosedMatchAgain(tx, prior, operation) : null;
+    const plan = closed ? null : parseRefundAllocationPlan(operation.allocationPlan);
     if (plan?.some((slice) => slice.madeRefundId === prior.stripeRefundId)) {
       const cleared = plan.map((slice) => refundSliceWithoutMark(slice, prior.stripeRefundId));
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
@@ -246,7 +281,7 @@ export async function undoDashboardRefundAnswer(input: {
         severity: "important",
         outcome: "success",
         summary: `The record that Stripe refund ${prior.stripeRefundId} paid a card refund was undone`,
-        metadata: { stripeRefundId: prior.stripeRefundId, paymentId: prior.paymentId, operationId: prior.paymentRecoveryOperationId },
+        metadata: { stripeRefundId: prior.stripeRefundId, paymentId: prior.paymentId, operationId: prior.paymentRecoveryOperationId, ...(owedAgainOperationId ? { owedAgainOperationId } : {}) },
       },
       tx,
     );

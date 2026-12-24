@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, cardRefundStillOwedCloseRecordId } from "@/lib/card-refund-still-owed-keys";
+import { CARD_REFUND_STILL_OWED_RECOVERY_PREFIX, cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundStillOwedOrigin } from "@/lib/card-refund-still-owed-origin";
 import { findLateCapturePaymentIntents, readPaidAnotherWayLateCaptureXeroReceipt } from "@/lib/late-capture-xero-receipt";
 import {
@@ -32,7 +32,7 @@ import { prisma } from "@/lib/prisma";
  * the close's record on that row (`cardRefundPaidAnotherWayOccurrenceKey`).
  */
 
-type CloseStore = Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation">;
+type CloseStore = Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
 
 /** The record of the close of one late capture's approved refund, as its Xero steps read it. */
 export interface LateCaptureRefundPaidAnotherWay {
@@ -73,7 +73,7 @@ async function lateCaptureRefundOperations(paymentIntentIds: readonly string[], 
   const found: Array<{ id: string; intent: string }> = [];
   for (const row of rows ?? []) {
     const approved = lateCaptureIntentOfApprovalRefundRecoveryKey(row.idempotencyKey);
-    const intent = approved ?? (cardRefundStillOwedCloseRecordId(row.idempotencyKey) === null
+    const intent = approved ?? (cardRefundStillOwedSource(row.idempotencyKey) === null
       ? row.paymentIntentId : await lateCaptureIntentOfCardRefundOperation(row, store));
     if (intent !== null && paymentIntentIds.includes(intent)) found.push({ id: row.id, intent });
   }
@@ -89,7 +89,7 @@ async function lateCaptureRefundOperations(paymentIntentIds: readonly string[], 
  */
 export async function lateCaptureIntentOfCardRefundOperation(
   operation: { idempotencyKey: string; paymentIntentId?: string | null },
-  store: Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation"> = prisma,
+  store: Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer"> = prisma,
 ): Promise<string | null> {
   const origin = await cardRefundStillOwedOrigin(store, operation.idempotencyKey);
   if (origin) return lateCaptureIntentOfCardRefundOperation(origin, store);
@@ -174,6 +174,7 @@ export async function readLateCaptureRefundsPaidAnotherWay(
 type ReceiptGateStore = Pick<
   Prisma.TransactionClient,
   | "bookingModification"
+  | "cardRefundDashboardAnswer"
   | "manualRefundTask"
   | "payment"
   | "paymentRecoveryOperation"

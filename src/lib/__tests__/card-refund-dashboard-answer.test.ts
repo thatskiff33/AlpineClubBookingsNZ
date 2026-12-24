@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  dashboardRefundCandidates,
+  debtCouldBePaidBy,
   decideDashboardRefunds,
   dashboardRefundsHolding,
   type DashboardDebtView,
@@ -196,5 +198,34 @@ describe("an answered refund does not contest another", () => {
       operationId: "op-1",
       sliceIndex: 0,
     });
+  });
+});
+
+// #5535: the row an Undo raises after the old one closed is newer than the refund it undid.
+describe("a debt an Undo owes again", () => {
+  const later = (undoneRefundId?: string) =>
+    debt({ operationId: "op-again", raisedAtMs: RAISED + 86_400_000, slices: [{ index: 0, amountCents: 4_000, paymentTransactionId: CHARGE, ...(undoneRefundId ? { undoneRefundId } : {}) }] });
+
+  it("MUTATION: can be answered with the refund that was undone, and with no other older one", () => {
+    expect(debtCouldBePaidBy(later("re_dash"), refund())).toBe(true);
+    expect(debtCouldBePaidBy(later("re_other"), refund())).toBe(false);
+    expect(debtCouldBePaidBy(later(), refund())).toBe(false);
+    expect(dashboardRefundCandidates(refund(), [later("re_dash")], CHARGE)).toEqual([{ operationId: "op-again", sliceIndex: 0 }]);
+    expect(dashboardRefundCandidates(refund(), [later("re_other"), later()], CHARGE)).toEqual([]);
+  });
+
+  it("MUTATION: only the slice the Undo owes again is a candidate on a newer debt", () => {
+    const two = debt({ raisedAtMs: RAISED + 86_400_000, slices: [
+      { index: 0, amountCents: 4_000, paymentTransactionId: CHARGE },
+      { index: 1, amountCents: 4_000, paymentTransactionId: CHARGE, undoneRefundId: "re_dash" },
+    ] });
+    expect(dashboardRefundCandidates(refund(), [two], CHARGE)).toEqual([{ operationId: "op-1", sliceIndex: 1 }]);
+  });
+
+  it("MUTATION: its open question stays a question, so the app never matches it by itself again, and holds the debt", () => {
+    const question = [{ stripeRefundId: "re_dash", answered: false, operationId: null, sliceIndex: null }] as unknown as LiveDashboardAnswer[];
+    const decisions = decide([refund()], [later("re_dash")], question);
+    expect(decisions.get("re_dash")).toEqual({ kind: "ask" });
+    expect(dashboardRefundsHolding([refund()], [later("re_dash")], decisions).get("op-again")).toEqual(["re_dash"]);
   });
 });

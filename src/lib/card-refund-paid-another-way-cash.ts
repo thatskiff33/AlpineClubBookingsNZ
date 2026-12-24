@@ -141,6 +141,7 @@ type CashStore = Pick<
   Prisma.TransactionClient,
   // #4381: the receipt gate reads which other document records a change capture.
   | "bookingModification"
+  | "cardRefundDashboardAnswer"
   | "manualRefundTask"
   | "payment"
   | "paymentRecoveryOperation"
