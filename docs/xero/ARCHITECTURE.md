@@ -3602,7 +3602,8 @@ the payment's detail and its gap stays open, held.
 A card payment's gap is payment-wide, so it is shared among the payment's voided
 notes, each up to its own amount: unanswered ones first, newest void first, then
 those answered "none needed". What is left was never raised, or its note failed,
-and is raised as before. An amount that cannot be read takes all that is left.
+and is raised as before. A note whose amount cannot be read is shared last and
+takes all that is left.
 A link counts by its recorded status, active or not, so nothing waits for #4161's
 heal. Coverage is read before the hold: a void landing between the two raises too
 little, which the next nightly check makes good, and never the voided note again.
@@ -3631,11 +3632,18 @@ the operations list labels a row **Waiting for an officer** for as long as its
 payment is held.
 
 **Spares** (`src/lib/card-refund-void-scan.ts`). Each night, before the
-missing-note list is read, every voided note that holds nothing is marked
+missing-note list is read, a voided note other notes have replaced is marked
 `bankRefundVoid: { outcome: "spare" }` on its link, so it cannot hold a later
 refund. Until that run a new refund on such a payment may be asked about rather
-than raised. Cover from a note an officer resolved within the last hour is not
-relied on yet, because that resolve can still be withdrawn. Locks:
+than raised. The mark is for good, and holding nothing is not being covered:
+another voided note may have taken the gap, or a refund may have failed. So a
+card note is a spare only when the card gap is zero and live notes add up to
+every refund the payment made, those that failed or belong to a capture Xero has
+no receipt for included; a close's note, only when the close's own live notes
+answer it. A note left unmarked may be asked about later, which is the safer
+error. Nothing is marked while a card refund's reversal is on its way to Xero
+(`INV-PAY-151`), which takes cover away when it lands, or within an hour of an
+officer's resolve on the payment, which can still be withdrawn. Locks:
 [Marking a voided card refund note spare](../CONCURRENCY_AND_LOCKING.md#marking-a-voided-card-refund-note-spare-6010).
 
 **Who is told.** Stuck States lists every held note, whether or not the booking
@@ -3648,9 +3656,26 @@ answers (a new note, one already made, none needed) come in the next release;
 the marker outcomes they write are already read here.
 
 **Deploying.** No migration and no backfill: notes voided earlier are read by the
-same rule. A replacement already queued is stopped by the note's own run. A worker
-still on the old release can raise one last replacement during the overlap; the
-next nightly run then marks that void spare.
+same rule. A replacement already queued is stopped by the note's own run. If the
+old release's 5:00 am credit check runs during the overlap, it can raise a last
+replacement for each refund whose note was voided, on up to 50 payments; the next
+nightly run then marks those voids spare.
+
+**Rolling back.** The old release's credit check replaces every voided card note
+again, and it cannot see a note an officer made by hand: with one $50 refund and
+a $50 note made by hand, Xero would end up holding $100 of credit. This release
+has nowhere to record such a note, so the panel asks officers to wait for the
+answer buttons and, if they have already made one, to keep its number. Before
+rolling back:
+
+1. Ask the officers for the credit notes made by hand for the payments listed on
+   Stuck States under **Voided or retired card refund notes to answer**.
+2. If there are any, start the old release's cron leader with
+   `CRON_ENABLED=false`. That stops every scheduled job: the credit check has no
+   switch of its own.
+3. Void each of those notes in Xero, so the old release's own note stands alone,
+   then turn the jobs back on. Until then make no refund on those payments and
+   press no Retry on their credit notes: either raises the second note too.
 
 ### A later refund folded into the first note (#4230)
 

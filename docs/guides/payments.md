@@ -748,9 +748,9 @@ paid. The app does not make another credit note by itself: it waits for an
 officer. The refund is listed on **Stuck States** under **Voided or retired
 card refund notes to answer**
 ([guide](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)). The
-answer buttons arrive in the next update; until then the row stays there. If you
-make a credit note in Xero by hand meanwhile, keep its number so you can record
-it when they do.
+answer buttons arrive in the next update; until then the row stays there. Please
+wait for them before you make a credit note in Xero. If one has already been made
+by hand, keep its number so you can record it when they do.
 Refunds on the same payment that never had a note, or whose note failed, still
 get theirs overnight.
 

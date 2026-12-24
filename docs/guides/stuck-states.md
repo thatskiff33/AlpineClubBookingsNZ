@@ -556,31 +556,37 @@ stays recorded and there is no question about whether the member was paid. The
 only question is whether Xero needs a credit note for it, and the app never
 answers that by itself.
 
-Each row shows the booking, how much of its refunds has no credit note because
-of the void, the voided note's number and the day the app found it. When the
-note was for more than that, the row says other notes cover the rest.
+Each row shows the booking, how much of the payment's refunds now has no credit
+note, the voided note's number and the day the app found it. When the note was
+for a different amount, or its amount cannot be read, the row says so. The money
+shown may include a refund made after that note, so check the payment's refunds
+before you answer.
 
 **You can see these rows now, and answer them after the next update.** Until
 the buttons arrive the row stays on the list, and the app raises nothing in Xero
-for it. If you make a credit note in Xero by hand meanwhile, keep its number so
-you can record it here then.
+for it. Please wait for the buttons before you make a credit note in Xero. If one
+has already been made by hand, keep its number so you can record it here then.
 
 What the app still does by itself:
 
 - A refund on the same payment that never had a credit note, or whose note
   failed, gets one overnight as before. With $50 waiting here and another $30
   refund, the $30 is raised and the $50 waits.
-- A voided note the payment's other credit notes already cover is taken off
-  overnight. A new refund made on such a payment before that night's run may be
-  listed here instead of getting its note; it waits for an answer like any
-  other row.
+- A voided note that other credit notes have already replaced is set aside
+  overnight and never asked about. A new refund made on such a payment before
+  that night's run may be listed here instead of getting its note; it waits for
+  an answer like any other row.
+- A voided note is set aside only when the payment's other notes cover all of
+  its refunds. If one of them failed at Stripe, or another voided note is
+  waiting too, the note is kept, and may be listed after you answer the other
+  one or after a later refund.
 
 A **retired** note's row says not to raise another credit note for it: ask a
 maintainer (#5678), as for a bank refund's. A refund the club paid back another
 way on a card payment is listed too when its own note was voided.
 
-Somebody is told in two places: this list, with its signal of the same name in
-the Operator Queue, and the nightly credit check's alert, which gives the number
+Somebody is told in two places: this list, with the signal **Voided or retired
+card refund notes to answer** in the Operator Queue, and the nightly credit check's alert, which gives the number
 waiting and the payment ids, never a name. That is the only notice, so sweep
 this page if the alert is quiet. A refund on a booking that has no Xero invoice
 of its own (a late card charge the club kept) shows only in these two places,

@@ -5,10 +5,10 @@
   booking. A refund that never had a credit note, or whose note failed, still gets one as before.
 
   These refunds are listed on **Stuck States** under **Voided or retired card refund notes to answer**, and the nightly
-  alert counts them. Credit notes voided before this upgrade are included, unless another note already covers the
-  refund. On the Xero operations list, a credit note held back this way is marked **Waiting for an officer**, and
+  alert counts them. Credit notes voided before this upgrade are included, unless other notes already cover all of the
+  payment's refunds. On the Xero operations list, a credit note held back this way is marked **Waiting for an officer**, and
   retrying it is refused with the reason.
 
   This release shows the list only. The buttons to answer it (make a new credit note, I've already made one, or none is
-  needed) come in the next one. If you make a credit note in Xero by hand before then, keep its number. There is
-  nothing to configure: `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only.
+  needed) come in the next one. Please wait for them before making a credit note in Xero; if one has already been made by
+  hand, keep its number. There is nothing to configure: `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only.

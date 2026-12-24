@@ -10237,8 +10237,8 @@ its own live note records in full or in part refused. The order is pinned by
 
 `markSpareCardRefundVoidsOnPayment` (`src/lib/card-refund-void-scan.ts`,
 `INV-ADDPAY-069`) is the nightly credit check's one write for card refunds whose
-Xero credit note was voided. It marks the voided notes the payment's other notes
-already cover, so they never hold back a later refund. It moves no money, but
+Xero credit note was voided. It marks the voided notes that live notes have
+replaced, so they never hold back a later refund. It moves no money, but
 "covers" is read from the refunded detail, the "Paid another way" closes and
 every note on the payment, which global-cohort writers change, so it joins that
 cohort (`INV-LOCK-001`). One short transaction per payment, in this order
@@ -10247,10 +10247,16 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 1. `lock(1)`, the transaction's first lock;
 2. the `Payment` row (`lockPaymentForRefundedTotal`), which every refunded-total
    writer without `lock(1)` takes first;
-3. the gap and the hold read again under both, and nothing marked if an officer
-   resolved a row of the payment within the last hour: that resolve can still be
-   withdrawn with its note (`withdrawResolveRecordingRefundNote`), and a spare is
-   never unmarked;
+3. under both, in this order: a pending card refund reversal
+   (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
+   then an officer's resolve on the payment within the last hour. Either of the
+   first or the last marks nothing, for a spare is never unmarked. The reversal's
+   run does not take these locks and takes cover away when it lands, so it is
+   looked for before the cover it would take. The resolve can still be withdrawn
+   (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
+   records a note takes both locks, but the plain mark on a row that already
+   names its note (`claimResolvedInXeroMark`) takes neither, so it is looked for
+   after the cover it adds;
 4. each spare note's link row, last and `FOR UPDATE NOWAIT`, through the bank
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
@@ -10272,7 +10278,9 @@ it finds none it reads the voided notes again and fails the run for a retry
 rather than replace a note voided in between.
 
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
-refund committing while the marking waits, retries) and
+refund committing while the marking waits for `lock(1)` alone and for the Payment
+row alone, a resolve committing just before the cover is read, a pending
+reversal, retries) and
 `card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
 runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 

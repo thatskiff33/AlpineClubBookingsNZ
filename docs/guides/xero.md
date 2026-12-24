@@ -121,6 +121,7 @@ does not record a refund (#4315).
    for an officer (#6010). A credit note operation held back this way is marked
    **Waiting for an officer** here, with the reason and no Retry button:
    it has neither finished nor failed, and retrying it would change nothing.
+   One already **Repaired** or **Superseded** keeps that label instead.
    Choosing **Failed** under **Status** also picks **Active only** under
    **Failure**, so a row that was repaired later, superseded or marked resolved
    stops crowding out the ones that still need you. A line above the list says
