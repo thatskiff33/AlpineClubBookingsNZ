@@ -35,6 +35,9 @@ const COLUMNS: Record<string, readonly string[]> = {
   memberMoneyRefundReservationRelease: ["id", "reservationId", "reason", "stripeRefundId", "applicationId", "createdAt"],
   paymentRefund: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "stripePaymentIntentId", "amountCents", "status", "stripeCreatedAt", "createdAt", "updatedAt"],
   paymentRecoveryOperation: ["id", "type", "status", "idempotencyKey", "bookingId", "paymentId", "paymentIntentId", "amountCents", "stripeKeyPrefix", "allocationPlan"],
+  // #5535: which dashboard refund paid which debt, that the refund's journal answer follows.
+  cardRefundDashboardAnswer: ["id", "paymentId", "paymentTransactionId", "stripeRefundId", "amountCents", "paymentRecoveryOperationId", "sliceIndex", "answered", "source",
+    "answeredByMemberId", "undoneAt", "createdAt"],
   // #5185: and the columns the hand-back census reads of a booking's tasks.
   manualRefundTask: ["id", "bookingId", "paymentId", "occurrenceKey", "kind", "status", "amountCents", "raisedAmountCents", "partPaymentReviewPaymentId", "reason",
     "lateCaptureApprovalIntentId", "createdAt", "completedAt"],
@@ -66,7 +69,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   paymentRefund: { payment: one("payment", "paymentId") },
   memberMoneyRefundReservation: { obligation: one("memberMoneyObligation", "obligationId"), fundingJournal: one("memberMoneyJournal", "fundingJournalId"),
     release: { model: "memberMoneyRefundReservationRelease", many: false, local: "id", foreign: "reservationId" } },
-  memberMoneyRefundReservationRelease: { reservation: one("memberMoneyRefundReservation", "reservationId") },
+  memberMoneyRefundReservationRelease: { reservation: one("memberMoneyRefundReservation", "reservationId"), application: one("memberMoneyApplication", "applicationId") },
+  cardRefundDashboardAnswer: { operation: one("paymentRecoveryOperation", "paymentRecoveryOperationId") },
 };
 
 /** The unique keys a writer here relies on: a replayed event, one source link per identity, one reversal each. */
@@ -88,6 +92,8 @@ export class MemberMoneyMemoryDb {
   readonly tx: Prisma.TransactionClient;
   /** What `assertGlobalLockHeld` reads: whether this transaction holds `pg_advisory_xact_lock(1)`. */
   globalLockHeld = false;
+  /** #5535: each open savepoint's tables, as they stood when it was taken. */
+  private readonly savepoints = new Map<string, Record<string, Row[]>>();
 
   constructor() {
     const delegates = Object.fromEntries(Object.keys(COLUMNS).map((model) => [model, this.delegate(model)]));
@@ -97,6 +103,8 @@ export class MemberMoneyMemoryDb {
         const text = sql.join("?");
         // #5438: the owner-run repair takes `lock(1)` itself; held, `assertGlobalLockHeld` reads it.
         if (text.includes("pg_advisory_xact_lock(1)")) { this.globalLockHeld = true; return 1; }
+        const savepoint = /^(ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT|SAVEPOINT) (\w+)$/.exec(text);
+        if (savepoint) { this.savepoint(savepoint[1]!, savepoint[2]!); return 0; }
         // #4516: a door's debtor read locks its booking row; one lock call names a row, so it answers 1.
         if (!text.includes(`FROM "Payment"`) && !text.includes(`FROM "Booking"`)) throw new Error(`memory db: unmodelled $executeRaw ${text}`);
         return 1;
@@ -108,6 +116,15 @@ export class MemberMoneyMemoryDb {
         return [{ state: this.applicationState(values[0] as string) }];
       },
     } as unknown as Prisma.TransactionClient;
+  }
+
+  /** Rows are only ever added, so a savepoint is each table's rows, and rolling back to it puts them back. */
+  private savepoint(statement: string, name: string): void {
+    if (statement === "SAVEPOINT") return void this.savepoints.set(name, Object.fromEntries(Object.entries(this.tables).map(([model, rows]) => [model, [...rows]])));
+    const held = this.savepoints.get(name);
+    if (!held) throw new Error(`memory db: no savepoint ${name}`);
+    if (statement === "RELEASE SAVEPOINT") return void this.savepoints.delete(name);
+    for (const [model, rows] of Object.entries(held)) this.tables[model]!.splice(0, Infinity, ...rows);
   }
 
   /** Insert fixture rows, every unnamed column null. */

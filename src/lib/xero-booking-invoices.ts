@@ -41,10 +41,8 @@ import {
   resolveXeroInvoiceEmailPolicy,
   sendXeroInvoiceEmail,
 } from "@/lib/xero-invoice-email";
-import {
-  readXeroInvoiceEmailInstruction,
-  xeroInvoiceEmailIsAskedByEdit, xeroInvoiceEmailIsWithheldAtCreation,
-} from "@/lib/xero-invoice-email-instruction";
+import { bookingEditAskedForInvoice, bookingEditAskedJustBeforeSend } from "@/lib/xero-booking-invoice-asked-by-edit";
+import { readXeroInvoiceEmailInstruction, xeroInvoiceEmailIsWithheldAtCreation } from "@/lib/xero-invoice-email-instruction";
 import {
   getAccountMapping,
   getHutFeeItemCodeMap,
@@ -393,15 +391,13 @@ export async function createXeroInvoiceForBooking(
     retry that cannot tell a deliberate withhold from a lost flag sends the
     member the very email the officer chose to withhold.
 
-    Read from `options.syncOperation` — the row a dispatcher CLAIMED — rather
-    than from the operation this function may mint for itself a few lines below.
-    A self-minted operation has no enqueuer and therefore no instruction, so
-    reading it back would be asking a row what we just wrote into it.
+    Read from the row a dispatcher CLAIMED; one minted below has no instruction. Either is
+    read again as the email is decided and before it is sent (#5603; those fail OPEN).
 
     HOW THIS FAILS, stated exactly, because the neighbouring switch gate below
     fails the OTHER WAY and the two must not be confused:
 
-      - the read THROWING is the only fail-closed case, and it is deliberately
+      - THIS read THROWING is the only fail-closed case, and it is deliberately
         not wrapped in a try/catch: the whole invoice creation fails before any
         invoice exists and before any email could be sent;
       - an UNRECOGNISED stored value, and a `syncOperationId` naming a row that
@@ -863,8 +859,8 @@ export async function createXeroInvoiceForBooking(
       it from Xero yourself", because the switch may be on.
     */
     let invoiceEmailFailureCause: XeroInvoiceEmailFailureCause | null = null;
-    const shouldEmailInvoice = // #5288: not where the edit that raised it asked the member, net of credit, itself
-      booking.payment.source === PaymentSource.INTERNET_BANKING && !xeroInvoiceEmailIsAskedByEdit(queuedInvoiceEmailInstruction);
+    const shouldEmailInvoice = // #5288, #5603: not where a booking edit, before or during this run, asked the member, net of credit, itself
+      booking.payment.source === PaymentSource.INTERNET_BANKING && !(await bookingEditAskedForInvoice(operationId, queuedInvoiceEmailInstruction));
 
     // #2258 (owner decision D10): the per-booking "No emails" switch withholds
     // EVERYTHING for the booking, including the invoice email XERO sends on our
@@ -1022,7 +1018,9 @@ export async function createXeroInvoiceForBooking(
       }
     }
 
-    if (invoiceEmailPolicy?.kind === "allow") {
+    const editAskedBeforeSend = invoiceEmailPolicy?.kind === "allow" &&
+      (await bookingEditAskedJustBeforeSend(operationId, queuedInvoiceEmailInstruction, { bookingId, invoiceId: createdInvoice.invoiceID }));
+    if (invoiceEmailPolicy?.kind === "allow" && !editAskedBeforeSend) {
       const invoiceEmailIdempotencyKey = buildXeroIdempotencyKey(
         "booking",
         bookingId,
@@ -1159,7 +1157,7 @@ export async function createXeroInvoiceForBooking(
           error: invoiceEmailError,
           failureCause: invoiceEmailFailureCause, // #3001: which of the three faults it was.
           skipped:
-            !shouldEmailInvoice || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
+            !shouldEmailInvoice || editAskedBeforeSend || invoiceEmailWithheld || invoiceEmailWithheldByCreationChoice ||
             invoiceEmailGateUnreadable || invoiceEmailPolicy?.kind === "withhold",
           // #2258: a DELIBERATE withhold only. An unreadable switch is a fault and
           // is reported through the error above (status PARTIAL), never

@@ -4751,16 +4751,16 @@ and what the primary invoice bills), **`INV-PAY-136`** (the edit's claim),
   due: no ask, no invoice. The "Booking Modified" email names it as the
   amount now due (`internetBankingAskNote`), with the payment reference;
   a linked booking's edit keeps "additional" (`INV-PAY-170`). Nothing is minted.
-- **The bill.** After commit, the edit queues the primary invoice unemailed
+- **The bill.** The edit queues the primary invoice unemailed
   (`XERO_INVOICE_EMAIL_ASKED_BY_EDIT`: Xero's email precedes the allocation,
-  showing the gross; an earlier `PENDING`/`FAILED` create takes it, #5552), then the
-  applied-credit allocation, only behind an invoice operation. Never a
-  supplementary invoice without a link. Xero off: nothing queued, F20's $0
-  invoice too; the email goes (`INV-INT-040`).
+  showing the gross; an earlier `PENDING`/`RUNNING`/`FAILED` create takes it,
+  unless one was resolved by hand, #5603), then, behind it only, the
+  applied-credit allocation. Never a supplementary invoice without a link. Xero
+  off: nothing queued/marked, F20's $0 invoice too; the email goes
+  (`INV-INT-040`).
 - **Once.** The edit's claim on the unlinked row (`INV-PAY-136`) puts its fee
-  on that invoice or, where its create read the booking first, on the one gap
-  invoice the create raises. A later, linked edit gets its own supplementary
-  invoice.
+  on that invoice or, where its create read the booking first, on the create's
+  one gap invoice. A later, linked edit gets a supplementary invoice.
 - **Locks.** None new: the credit read follows the edit's locks; enqueues
   follow commit.
 - Pinned by `ib-unlinked-fee-ask.realdb.test.ts`,
@@ -5093,33 +5093,36 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-One live answer per Stripe dashboard refund. Never by time and amount.
+One live answer per Stripe dashboard refund.
 
 - One live `CardRefundDashboardAnswer` row per Stripe refund id (`undoneAt`
-  null), enforced by a partial unique index.
+  null), by partial unique index.
 - Automatic only when exactly one candidate matches and no other unanswered
   outside-app refund of that amount has it. A candidate is an unmarked slice
   of the refund's amount on this charge, its debt raised at or before the
-  refund's whole second. Off-charge plans (an organiser's card included) and
-  empty plans are not guessed. Anything else is one open question, never ordered by id,
-  time or amount. A refund older than every open debt is ignored.
+  refund's whole second. Off-charge (an organiser's card included) and empty
+  plans are not guessed. Anything else is one open question, never settled
+  by id, time or amount. Older than every open debt: ignored.
 - A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
   question. The runner also holds on a live answer whose mark is not on the
   plan it would send.
 - An officer may name the debt or "pays none" on a question. Neither re-queues
-  the row. No answer closes a row: Nothing left owed does (INV-PAY-149). Undo
+  or closes the row: Nothing left owed closes it (INV-PAY-149). Undo
   is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
   question, and restores a re-queued row's hold.
 - A later failure undoes the answer. An open debt keeps its mark for the
   failed-later re-plan; a closed one is owed on a row of its own, made by
   that debt whatever the refund's metadata (INV-PAY-142). A canceled
   refund's mark is cleared, on status alone, unless another row owes it.
-- The automatic writer takes only the Payment row. An officer's answer and
-  undo take `lock(1)`, then the Payment row. No new advisory key. A lost plan
-  claim writes nothing.
+- The member-money journal follows the live answer in its transaction:
+  `refund-answer:<id>` pays the debt through the slice's own reservation; Undo
+  reverses both once. The cash stands. The census lists disagreement.
+- An answered slice is refused a send (INV-MONEY-048).
+- The automatic writer takes the Payment row; an officer's answer and undo
+  take `lock(1)` first. A lost plan claim writes nothing.
 - The re-send hold (INV-PAY-145) clears for an adopted refund.
-- Pinned by `card-refund-dashboard-answer.test.ts` and
-  `card-refund-dashboard-answer.realdb.test.ts`.
+- Pinned by `card-refund-dashboard-answer.test.ts` and its `.realdb` and
+  `-journal.realdb` suites.
 
 ## INV-PAY-177
 

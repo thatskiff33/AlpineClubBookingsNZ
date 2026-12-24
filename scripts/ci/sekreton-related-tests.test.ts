@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -10,7 +10,10 @@ import { afterAll, describe, expect, it } from "vitest";
   `test:related` over the files a change touches against origin/main, only on
   runners with 7 GiB or more. Each case runs the script in a throwaway
   repository with a fake MemTotal and cgroup limit, and a stub `pnpm` that
-  prints its arguments and environment instead of running vitest.
+  prints its arguments and environment instead of running vitest, and answers
+  `vitest list` with FAKE_LIST_FILE's lines and FAKE_LIST_STATUS.
+
+  ALP-1073: over 1,000 related test files the job runs only the closest ones.
 */
 
 const SCRIPT = path.resolve(__dirname, "sekreton-related-tests.sh");
@@ -24,7 +27,19 @@ const BIN = path.join(WORK, "bin");
 mkdirSync(BIN);
 writeFileSync(
   path.join(BIN, "pnpm"),
-  '#!/bin/sh\necho "pnpm $*"\necho "NODE_OPTIONS=$NODE_OPTIONS"\necho "DATABASE_URL=$DATABASE_URL"\nif [ "$2" = test:related ]; then echo "No affected test files found" >&2; exit "${FAKE_TEST_STATUS:-0}"; fi\n',
+  `#!/bin/sh
+if [ "$1 $2 $3" = "exec vitest list" ]; then
+  echo "pnpm $*" >&2
+  if [ -n "$FAKE_LIST_FILE" ]; then cat "$FAKE_LIST_FILE"; fi
+  exit "\${FAKE_LIST_STATUS:-0}"
+fi
+echo "pnpm $*"
+echo "NODE_OPTIONS=$NODE_OPTIONS"
+echo "DATABASE_URL=$DATABASE_URL"
+echo "VITEST_MAX_WORKERS=$VITEST_MAX_WORKERS"
+if [ "$2" = test:related ]; then echo "No affected test files found" >&2; exit "\${FAKE_TEST_STATUS:-0}"; fi
+if [ "$2" = test:named ]; then exit "\${FAKE_TEST_STATUS:-0}"; fi
+`,
 );
 chmodSync(path.join(BIN, "pnpm"), 0o755);
 
@@ -70,6 +85,7 @@ function runOn(cgroupBytes: number, repo: string, extraEnv: Record<string, strin
   };
   delete env.NODE_OPTIONS;
   delete env.DATABASE_URL;
+  delete env.VITEST_MAX_WORKERS;
   const result = spawnSync("bash", [SCRIPT], { cwd: repo, env, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -124,5 +140,118 @@ describe("sekreton-related-tests.sh", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(/^SKIPPED related-tests: no changed files/m);
     expect(run.stdout).not.toContain("pnpm run");
+  });
+
+  describe("over the limit of 1,000 related test files", () => {
+    /** Files of a repository whose change edits `src/lib/wide.ts`, and the tests around it. */
+    const TREE: Record<string, string> = {
+      "src/lib/wide.ts": "export const wide = 1;\n",
+      "src/lib/middle.ts": 'export { wide } from "./wide";\n',
+      "src/lib/alias.test.ts": 'import { wide } from "@/lib/wide";\n',
+      "src/lib/relative.test.ts": 'import { wide } from "./wide";\n',
+      "src/lib/dynamic.test.ts": 'const { wide } = await import("./wide");\n',
+      "src/lib/type-only.test.ts": 'import type { wide } from "./wide";\n',
+      "src/lib/partial-mock.test.ts": 'vi.mock("./wide", async (importOriginal) => ({ ...(await importOriginal()) }));\n',
+      "src/lib/actual.test.ts": 'vi.mock("./wide", async () => await vi.importActual<Wide>("./wide"));\n',
+      "src/lib/full-mock.test.ts": 'vi.mock("./wide", () => ({ wide: 3 }));\n',
+      "src/lib/indirect.test.ts": 'import { wide } from "./middle";\n',
+      "src/lib/edited.test.ts": "export {};\n",
+      "src/lib/old-name.test.ts": "export const renamed = 'the same text on both sides of the rename';\n",
+      "src/lib/deleted.test.ts": 'import { wide } from "./wide";\n',
+      "src/lib/filler.test.ts": "export {};\n",
+    };
+    const EDIT_WIDE = "echo 'export const wide = 2;' > src/lib/wide.ts";
+
+    function wideRepo(change: string) {
+      const setUp = Object.entries(TREE)
+        .map(([file, text]) => `cat > ${file} <<'EOF'\n${text}EOF`)
+        .join("\n");
+      const repo = repoWith(`mkdir -p src/lib\n${setUp}`);
+      git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+      execFileSync("sh", ["-c", change], { cwd: repo });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-q", "-m", "wide change");
+      return repo;
+    }
+
+    /** Runs the job with Vitest's list answering `named` padded to `total` names by a test that imports nothing. */
+    function runListing(repo: string, named: string[], total: number, extraEnv: Record<string, string> = {}) {
+      const list = path.join(WORK, `list-${++count}`);
+      const padding = Array.from({ length: total - named.length }, () => "src/lib/filler.test.ts");
+      writeFileSync(list, [...named, ...padding].map((name) => `${name}\n`).join(""));
+      return runOn(8 * GIB, repo, { FAKE_LIST_FILE: list, ...extraEnv });
+    }
+
+    const DIRECT = ["alias", "relative", "dynamic", "type-only", "partial-mock", "actual", "edited"].map(
+      (name) => `src/lib/${name}.test.ts`,
+    );
+    const INDIRECT = ["src/lib/indirect.test.ts", "src/lib/full-mock.test.ts"];
+    const EDIT_WIDE_AND_A_TEST = `${EDIT_WIDE} && echo 'export const edited = 1;' > src/lib/edited.test.ts`;
+
+    it("runs every related test at the limit", () => {
+      const run = runListing(wideRepo(EDIT_WIDE), [...DIRECT, ...INDIRECT], 1000);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("Running the 1000 test files related to this change with 2 workers.");
+      expect(run.stdout).toContain("pnpm run test:related src/lib/wide.ts --passWithNoTests --maxWorkers=2");
+      expect(run.stdout).not.toContain("test:named");
+      expect(run.stdout).not.toContain("NARROWED");
+    });
+
+    it("one over, runs only the changed test and the direct importers, and says what it left to PR CI", () => {
+      const run = runListing(wideRepo(EDIT_WIDE_AND_A_TEST), [...DIRECT, ...INDIRECT], 1001);
+      expect(run.status).toBe(0);
+      expect(run.stderr).toContain("pnpm exec vitest list --filesOnly --changed origin/main");
+      expect(run.stdout).toContain(`pnpm run test:named ${DIRECT.join(" ")}\n`);
+      expect(run.stdout).toContain("VITEST_MAX_WORKERS=2");
+      expect(run.stdout).not.toContain("test:related");
+      const over = "NARROWED related-tests: 1001 test files relate to this change, over the limit of 1000.";
+      const rest = "the 7 that changed or import a changed file directly; the other 994 are left to PR CI, which runs the full suite.";
+      expect(run.stdout).toMatch(new RegExp(`${over} Running ${rest}[\\s\\S]*test:named[\\s\\S]*${over} Ran ${rest}\nRelated tests took \\d+ s\\.`));
+    });
+
+    it("passes only names from Vitest's list, so a deleted test and a rename's old name are never run", () => {
+      const repo = wideRepo(
+        `${EDIT_WIDE} && git rm -q src/lib/deleted.test.ts && git mv src/lib/old-name.test.ts src/lib/new-name.test.ts`,
+      );
+      expect(existsSync(path.join(repo, "src/lib/old-name.test.ts"))).toBe(false);
+      const run = runListing(repo, ["src/lib/new-name.test.ts"], 1001);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain("pnpm run test:named src/lib/new-name.test.ts\n");
+    });
+
+    it("keeps the narrowed tests' own status", () => {
+      const run = runListing(wideRepo(EDIT_WIDE), DIRECT, 1001, { FAKE_TEST_STATUS: "3" });
+      expect(run.status).toBe(3);
+      expect(run.stdout).toMatch(/^NARROWED related-tests: .* Failed \(exit 3\) running the 6 /m);
+      expect(run.stdout).toMatch(/^Related tests took \d+ s\.$/m);
+    });
+
+    it("skips with the counts when no related test is a direct one", () => {
+      const run = runListing(wideRepo(EDIT_WIDE), INDIRECT, 1001);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toMatch(
+        /^SKIPPED related-tests: 1001 test files relate to this change, over the limit of 1000, and none .* All 1001 are left to PR CI/m,
+      );
+      expect(run.stdout).not.toMatch(/test:named|test:related/);
+    });
+
+    it("fails and runs nothing when the direct tests cannot be worked out", () => {
+      const run = runListing(wideRepo(EDIT_WIDE), ["src/lib/not-there.test.ts"], 1001);
+      expect(run.status).toBe(1);
+      expect(run.stdout).toMatch(/^FAILED related-tests: could not pick out/m);
+      expect(run.stdout).not.toMatch(/test:named|test:related/);
+    });
+  });
+
+  it("fails and runs nothing when Vitest's list exits non-zero, even after printing some files", () => {
+    const list = path.join(WORK, `list-${++count}`);
+    writeFileSync(list, "kept.test.ts\n");
+    const run = runOn(8 * GIB, repoWith("echo 'export const kept = 2;' > kept.ts"), {
+      FAKE_LIST_FILE: list,
+      FAKE_LIST_STATUS: "1",
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toMatch(/^FAILED related-tests: Vitest could not list/m);
+    expect(run.stdout).not.toMatch(/test:named|test:related/);
   });
 });

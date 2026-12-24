@@ -419,6 +419,10 @@ import "./card-refund-dead-row-actions.realdb.test";
 // #5535 reuses it to prove a dashboard refund's exact answer never marks a
 // debt another claim holds, and the runner holds on an answer it did not read.
 import "./card-refund-dashboard-answer.realdb.test";
+// #5535 (Ledger M4c) also reuses it to prove the member-money journal follows
+// that answer: automatic, an officer's, Undo and a later Stripe failure, each
+// read back through the refund census.
+import "./card-refund-dashboard-answer-journal.realdb.test";
 // #4147 reuses it to prove the booking-ledger census reads a capacity race's
 // cancel by its own refund rows: through the REAL capacity race, back-post and
 // recovery runner, a refund still being sent is IN_FLIGHT_REFUND (the back-post
