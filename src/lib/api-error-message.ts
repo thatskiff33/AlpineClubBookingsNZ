@@ -48,7 +48,7 @@
  *  - `src/app/(admin)/admin/finance/xero/_components/api.ts` — the Xero routes
  *    sometimes answer with a `message` key rather than `error`; that second key
  *    is read once and handed to the shared rule as the fallback.
- *  - `src/components/admin/email-settings/email-settings-refusals.ts` —
+ *  - `src/components/admin/email-settings/email-settings-refusals.ts`
  *    appends a validation error's issue list to the headline (#2267);
  *    the headline is the shared rule's sentence.
  *  - `src/lib/admin-member-xero-actions.ts` — returns an error OBJECT carrying

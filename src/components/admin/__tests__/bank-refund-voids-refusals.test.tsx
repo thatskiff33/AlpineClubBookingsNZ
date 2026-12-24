@@ -89,7 +89,7 @@ const alertSays = async (dialog: ReturnType<typeof within>, expected: string) =>
 };
 
 function stub(answer: () => Response) {
-  const fetchMock = vi.fn(async (_url: string) => answer());
+  const fetchMock = vi.fn<(url: string) => Promise<Response>>(async () => answer());
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
