@@ -3613,7 +3613,7 @@ little, which the next nightly check makes good, and never the voided note again
 | One $80 note covering two refunds, voided | $80 | nothing |
 | Voided note already replaced (a **spare**) | nothing | nothing |
 | $50 note voided and answered "none needed"; then a new $20 refund | $50 | $20 |
-| A "Paid another way" close's own note voided | the close's own share, listed only | the card ask is unchanged |
+| A "Paid another way" close's own note voided | that close's own share | that close's note never again; the card ask is unchanged |
 
 **Every door reads it**: the enqueue (`enqueueXeroRefundCreditNoteOperation`),
 the note's own run (`createXeroCreditNote`), the nightly check and its
@@ -3621,7 +3621,10 @@ missing-note list (`readRefundCreditNoteGap`,
 `src/lib/xero-refund-credit-note-gap.ts`; held payments leave the list before its
 limit), the booking repair tool, and an officer's retry
 (`src/lib/card-refund-void-retry.ts`, refused with a 409 when nothing is left to
-raise). A run held in full closes its row `CANCELLED` with
+raise). A close's voided note holds back that close alone (`readCloseVoidShares`),
+at the enqueue, the run and the retry. A row from before per-refund notes, which
+records no watermark, is sized as a further refund's note on a payment with a
+held note, so its run raises only what is not held. A run held in full closes its row `CANCELLED` with
 `skippedAwaitingOfficer`, and the operations list labels a row **Waiting for an
 officer** for as long as its payment is held.
 
@@ -3629,12 +3632,14 @@ officer** for as long as its payment is held.
 missing-note list is read, every voided note that holds nothing is marked
 `bankRefundVoid: { outcome: "spare" }` on its link, so it cannot hold a later
 refund. Until that run a new refund on such a payment may be asked about rather
-than raised. Locks:
+than raised. Cover from a note an officer resolved within the last hour is not
+relied on yet, because that resolve can still be withdrawn. Locks:
 [Marking a voided card refund note spare](../CONCURRENCY_AND_LOCKING.md#marking-a-voided-card-refund-note-spare-6010).
 
 **Who is told.** Stuck States lists every held note, whether or not the booking
 has a Xero invoice, and the nightly credit check alerts
-(`CARD_REFUND_VOIDS_TO_ANSWER`: a count and payment ids, no name or note text).
+(`CARD_REFUND_VOIDS_TO_ANSWER`: a count and payment ids, no name or note text; a
+payment that could not be checked is named too, and hides no other).
 There is no email of its own. There is no environment gate:
 `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is the bank follow-up's only. The three
 answers (a new note, one already made, none needed) come in the next release;

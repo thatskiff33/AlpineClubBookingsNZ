@@ -1405,7 +1405,8 @@ _Legacy: settles tasks raised before #4317._
 - **A spare holds nothing.** Each night a voided note the payment's other notes
   cover is marked, under `lock(1)`, so it never holds a later refund.
 - **A "Paid another way" close's voided note** is listed, sized by its own
-  record (`INV-PAY-122`), and never comes off the card ask.
+  record (`INV-PAY-122`), holds back that close alone, and never comes off the
+  card ask.
 - Bank transfers: `INV-ADDPAY-042`. `XERO_ENABLE_BANK_REFUND_VOID_WRITES` does
   not gate cards.
   Pinned by `card-refund-void-{hold,queued-note}.realdb`,

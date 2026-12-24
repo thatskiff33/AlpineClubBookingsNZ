@@ -10238,7 +10238,10 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 1. `lock(1)`, the transaction's first lock;
 2. the `Payment` row (`lockPaymentForRefundedTotal`), which every refunded-total
    writer without `lock(1)` takes first;
-3. the gap and the hold read again under both;
+3. the gap and the hold read again under both, and nothing marked if an officer
+   resolved a row of the payment within the last hour: that resolve can still be
+   withdrawn with its note (`withdrawResolveRecordingRefundNote`), and a spare is
+   never unmarked;
 4. each spare note's link row, last and `FOR UPDATE NOWAIT`, through the bank
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
