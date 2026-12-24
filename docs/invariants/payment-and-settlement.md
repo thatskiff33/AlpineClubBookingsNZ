@@ -4104,26 +4104,26 @@ _Split from `INV-PAY-057` (#3220)._
 
 - **An invoice correction is not a refund** (#3979, owner decision 13 Oct
   2026). A modification note worded *Invoice correction* ([INV-PAY-116]) moved
-  no cash (`noCashModificationNoteIds`). The edit chooses that wording from
-  whether a bank receipt was captured, never the aggregate status, which reads
-  captured after a #1765 card refund. $300 invoiced, $100 corrected, $200 paid:
-  $200 paid, $0 refunded.
+  no cash (`noCashModificationNoteIds`). The edit words it by whether a bank
+  receipt was captured, never the aggregate status (#1765).
 - **Except against a receipt recorded at the stored figure**
   (`receiptCountsInvoiceCorrections`): settled before #3979, or kept, decided
   from an allowlist of the reasons a receipt is born with. Any other receipt,
   a part payment recognised at cancel included, is cash-sized. That receipt
-  still includes the corrected amount, so the correction keeps counting and the
-  net stays the cash. A recount finds modification notes by a payment's one
-  invoice (#4444, #5289). A shared note counts once: on its edit's payment,
-  its card or bank leftover on the invoice paid, never an older one (#5466).
+  still includes the corrected amount, so the correction counts and the net
+  stays the cash. A shared note counts once: on its edit's payment, its card or bank leftover on the invoice paid, never an older one (#5466).
   A card total never exceeds Stripe's refunds (owner). A keep sets the
   refunded total its links record under the `Payment` row
   (floored, `decideLinkedRefundedTotalCents`), never an increment; every
   allocation writer (#5251) locks the payment the settle's rule finds first
-  and decides it, so links and total commit together, whoever reads next (#4449,
+  and decides it, so links and total commit together (#4449,
   #5289); the edit's payment is decided later,
   [unlocked](../xero/ARCHITECTURE.md#shared-credit-notes). Recounts are
   a retried backstop (#4095).
+- **A recount of the rows keeps that correction** (ALP-1068,
+  `readRecountedRefundedTotal`): a paid transfer's total is its rows' refunds
+  plus the correction, capped at its amount; the rows alone once CANCELLED,
+  whose cancel folded it in.
 - **The refunded-total repair claims the row it read** (status, totals,
   `updatedAt`), re-running once when lost. A total reaching nothing becomes
   SUCCEEDED only on capture proof (`unrefundedStatus`): a captured row, or
@@ -5230,11 +5230,10 @@ One live answer per Stripe dashboard refund.
 - **Not asked:** the payment's own refund or account-credit note
   (`INV-ADDPAY-042`), no proof of capture (`INV-PAY-126` alerts), an
   organiser-settled joiner.
-- **Limits.** A ledger recount drops a counted correction (ALP-1068). A card
-  request in recovery reads as paid. A supplementary void bills until a sync
-  stamps its link (always, if made by hand). It can err if one invoice bills
-  several edits (ALP-1070), requests folded, or the primary invoice took in the
-  rise. A cancel reads a correction split over two bookings' invoices on its own
+- **Limits.** A card request in recovery reads as paid. A supplementary void
+  bills until a sync stamps its link (always, if made by hand). It
+  can err if one invoice bills several edits (ALP-1070), requests folded, or the
+  primary invoice took in the rise. A cancel reads a correction split over two bookings' invoices on its own
   only, and can close its waiting ask. Money kept under the cap is never asked
   about, whatever credit was applied.
 - Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,

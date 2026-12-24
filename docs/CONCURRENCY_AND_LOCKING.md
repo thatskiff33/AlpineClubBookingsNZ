@@ -6654,7 +6654,17 @@ under `lock(1)` and a card refund on that charge deadlocked (40P01, measured on
 the pre-#4217 code). Now:
 
 - `reconcilePaymentAggregates` locks the `Payment` row before it reads. Inside
-  a writer that already holds it, the re-lock is granted at once.
+  a writer that already holds it, the re-lock is granted at once. For a paid
+  bank transfer it then reads which invoice corrections the payment's Xero links
+  count (ALP-1068, `INV-PAY-126`, `readRecountedRefundedTotal`): plain reads after
+  the caller's last lock, with no `FOR UPDATE`, new key or provider call, so
+  nothing new waits. One read ends it when no live note link could reach the
+  payment, which is most transfers; otherwise it makes 20 to 30. Every writer
+  that changes what a correction counts takes the same `Payment` row before it
+  writes, so whichever commits second decides on what the first left.
+  `recounted-refunded-total.realdb.test.ts` drives a void against a card ask in
+  both orders. It locks no second payment: the leftover of a note split over two
+  bookings' invoices moves at the other payment's own next recount or note sync.
 - `upsertPaymentIntentTransaction`, `writeRaisedAdditionalRequestAmount`,
   `recordInternetBankingPaymentTransaction`,
   `markPaymentIntentTransactionSucceeded` and

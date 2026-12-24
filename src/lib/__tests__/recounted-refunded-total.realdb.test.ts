@@ -322,7 +322,7 @@ async function audited() {
   });
 
   describe("payments an older release left wrong", () => {
-    it("MUTATION AUDIT, LIVE: a dropped correction is listed $100 short for another reason, and the next recount puts it back and clears it", async () => {
+    it("MUTATION AUDIT, LIVE: a dropped correction is listed $100 short for another reason, and the next recount, or the note read again, puts it back and clears it", async () => {
       await keptThenRaised();
       expect(await audited()).toEqual([]);
       await droppedByAnOldRecount();
@@ -331,6 +331,11 @@ async function audited() {
       ]);
       await recount();
       expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
+      expect(await audited()).toEqual([]);
+      // So does reading the note from Xero again, which is what an officer can ask for.
+      await droppedByAnOldRecount();
+      await resync();
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" });
       expect(await audited()).toEqual([]);
     });
 
