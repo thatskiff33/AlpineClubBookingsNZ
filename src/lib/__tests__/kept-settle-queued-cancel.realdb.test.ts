@@ -31,6 +31,8 @@
  * Payment rows the note is counted on before it writes the status, and
  * decides each total again under them, so a note voided while the settle runs
  * is never counted by the settle and then read by a queued cancel (VOID cases).
+ * #5561: those cases cut the price below the receipt, so the credit is capped at
+ * the price and cannot tell the two apart; PRICE UNCAPPED proves it on the credit.
  *
  * Each case seeds the booking, payment, invoice link and edit notes as their
  * writers leave them (the shapes `ib-settle-from-cash.realdb.test.ts`
@@ -50,6 +52,8 @@ import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -68,6 +72,12 @@ const CORRECTION = { noteId: "race-4449-correction", modificationId: "race-4449-
 const REFUND = { noteId: "race-4449-refund", modificationId: "race-4449-modification-refund" };
 // #5289 C: a correction allocated to the older invoice.
 const OLD_CORRECTION = { noteId: "race-4449-old-correction", modificationId: "race-4449-modification-old" };
+// #5561: a later price rise, billed on its own supplementary invoice.
+const RISE_MODIFICATION_ID = "race-4449-modification-rise";
+// #5561: another booking, on whose invoice part of a split correction sits.
+const OTHER_BOOKING_ID = "race-4449-other-booking";
+const OTHER_PAYMENT_ID = "race-4449-other-payment";
+const OTHER_INVOICE_ID = "race-4449-other-invoice";
 const CHECK_IN = new Date("2027-09-01T00:00:00.000Z");
 const CHECK_OUT = new Date("2027-09-02T00:00:00.000Z");
 
@@ -103,7 +113,7 @@ let bookingCancel: typeof import("@/lib/booking-cancel");
 let amounts: typeof import("@/lib/xero-inbound/amounts");
 
 async function clean(): Promise<void> {
-  const modificationIds = [CORRECTION.modificationId, REFUND.modificationId, OLD_CORRECTION.modificationId];
+  const modificationIds = [CORRECTION.modificationId, REFUND.modificationId, OLD_CORRECTION.modificationId, RISE_MODIFICATION_ID];
   await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
   await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
   await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
@@ -133,7 +143,9 @@ async function clean(): Promise<void> {
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
   await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING_ID } });
-  await prisma.booking.deleteMany({ where: { id: BOOKING_ID } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId: OTHER_BOOKING_ID } });
+  await prisma.payment.deleteMany({ where: { id: OTHER_PAYMENT_ID } });
+  await prisma.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
 }
 
 /**
@@ -251,7 +263,7 @@ function allocationLink(ids: NoteIds, noteCents: number) {
  * provider call): the note's own link, its allocation through the allocation
  * write, then the current note's contribution and the refunded-total recount.
  */
-async function syncNote(ids: NoteIds, noteCents: number, invoiceId = INVOICE_ID): Promise<void> {
+async function syncNote(ids: NoteIds, noteCents: number, invoiceId = INVOICE_ID, updatedDateUTC = new Date("2026-06-30T11:00:00.000Z")): Promise<void> {
   await syncFakeXeroCreditNote({
     creditNoteID: ids.noteId,
     creditNoteNumber: `CN-${ids.noteId}`,
@@ -259,7 +271,7 @@ async function syncNote(ids: NoteIds, noteCents: number, invoiceId = INVOICE_ID)
     total: noteCents / 100,
     appliedAmount: noteCents / 100,
     remainingCredit: 0,
-    updatedDateUTC: new Date("2026-06-30T11:00:00.000Z"),
+    updatedDateUTC,
     allocations: [{ invoice: { invoiceID: invoiceId }, amount: noteCents / 100 }],
     payments: [],
   });
@@ -411,13 +423,122 @@ function readQueuedOnCancelLocks(): Promise<number> {
 
 /** The REAL cancel once every writer has finished: everything back, so its credit is the payment's net. */
 async function expectCancelCredits(cents: number): Promise<void> {
+  expect(await cancelCredits()).toBe(cents);
+}
+/** The real cancel where the club's policy gives half back, whatever the notice. */
+async function expectHalfPolicyCancelCredits(cents: number): Promise<void> {
+  const cancellation = await import("@/lib/cancellation");
+  const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: 50, creditRefundPercentage: 50 }]);
+  try {
+    await expectCancelCredits(cents);
+  } finally {
+    policy.mockRestore();
+  }
+}
+async function cancelCredits(): Promise<number> {
   const result = await bookingCancel.cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
   expect(result.status).toBe(200);
   const credits = await prisma.memberCredit.findMany({
     where: { memberId: MEMBER_ID, sourceBookingId: BOOKING_ID, type: "CANCELLATION_REFUND" },
     select: { amountCents: true },
   });
-  expect(credits.reduce((sum, credit) => sum + credit.amountCents, 0)).toBe(cents);
+  return credits.reduce((sum, credit) => sum + credit.amountCents, 0);
+}
+
+/** The markers a voided or removed note's uncounted excess left (#5561), oldest first; the settle's own are not among them. */
+async function excessMarkers() {
+  return prisma.bookingEvent.findMany({
+    where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
+    orderBy: { createdAt: "asc" },
+    select: { amountCents: true, snapshot: true },
+  });
+}
+
+/** $300 recorded on a kept settle, a $100 correction on the invoice counted refunded, and the price now `priceCents`. */
+async function keptWithCorrection(priceCents: number): Promise<void> {
+  await bookInvoicedAndCutTo(priceCents);
+  await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+  await syncNote(CORRECTION, 10_000);
+  await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+}
+
+/** The REAL inbound credit-note sync of the AUTHORISED correction as Xero lists it: what it takes off each invoice. */
+async function syncSplitNote(allocations: Array<{ invoiceId: string; cents: number }>, updatedDateUTC: Date): Promise<void> {
+  const appliedCents = allocations.reduce((sum, { cents }) => sum + cents, 0);
+  await syncFakeXeroCreditNote({
+    creditNoteID: CORRECTION.noteId,
+    creditNoteNumber: `CN-${CORRECTION.noteId}`,
+    status: "AUTHORISED",
+    total: 150,
+    appliedAmount: appliedCents / 100,
+    remainingCredit: (15_000 - appliedCents) / 100,
+    updatedDateUTC,
+    allocations: allocations.map(({ invoiceId, cents }) => ({ invoice: { invoiceID: invoiceId }, amount: cents / 100 })),
+    payments: [],
+  });
+}
+
+/** $300 recorded on a kept settle at a $150 price, its $150 correction split: $100 on this booking's invoice, $50 on another booking's. All $150 counts refunded here (#5466). */
+async function keptWithSplitCorrection(): Promise<void> {
+  await prisma.booking.create({
+    data: {
+      id: OTHER_BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2027-10-01T00:00:00.000Z"), checkOut: new Date("2027-10-02T00:00:00.000Z"),
+      status: "CONFIRMED", totalPriceCents: 10_000, finalPriceCents: 10_000,
+      payment: { create: { id: OTHER_PAYMENT_ID, amountCents: 10_000, source: "INTERNET_BANKING", status: "PENDING", reference: "BOOKING-RACE4449B", xeroInvoiceId: OTHER_INVOICE_ID } },
+    },
+  });
+  await bookInvoicedAndCutTo(15_000);
+  await queueModificationNote(CORRECTION, 15_000, { noteWording: "invoice-correction" });
+  await syncSplitNote([{ invoiceId: INVOICE_ID, cents: 10_000 }, { invoiceId: OTHER_INVOICE_ID, cents: 5_000 }], new Date("2026-06-30T11:00:00.000Z"));
+  await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+  expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 15_000 });
+  expect(await excessMarkers()).toEqual([]);
+}
+
+/** The inbound cron's sweep, ten minutes after every marker was written: the uncounted excesses it emailed. */
+async function sweptExcesses(): Promise<Array<number | null | undefined>> {
+  return (await sweptAlerts()).map((alert) => alert.uncountedExcessCents);
+}
+async function sweptAlerts() {
+  const send = vi.spyOn(await import("@/lib/email"), "sendAdminBankTransferSettlementFigureAlert").mockResolvedValue("sent");
+  try {
+    const { retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
+    await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date("2026-06-30T12:00:00.000Z") } });
+    await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+    await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+    return send.mock.calls.flatMap(([alert]) => (alert.uncountedExcessCents === null ? [] : [alert]));
+  } finally {
+    send.mockRestore();
+  }
+}
+
+/** An edit under a 50% policy as it leaves the rows: the price cut by $100 to `priceCents`, $50 of it given back on the payment and its bank-transfer record. */
+async function cutKeepingHalf(priceCents: number): Promise<void> {
+  const refunded = { refundedAmountCents: 5_000, status: "PARTIALLY_REFUNDED" as const };
+  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: priceCents, totalPriceCents: priceCents } });
+  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: refunded });
+  await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: refunded });
+}
+
+/** The one email the sweep sends for the cancel's ask, rendered: the money it asks about, and all the cancel kept to take a policy's money off. */
+async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAbove: string }): Promise<void> {
+  const alerts = await sweptAlerts();
+  expect(alerts).toHaveLength(1);
+  const { adminBankTransferSettlementFigureTemplate } = await import("@/lib/email-templates/admin-bank-transfer-settlement");
+  const html = adminBankTransferSettlementFigureTemplate({ ...alerts[0]!, bookingUrl: "https://club.test/booking", reviewUrl: "https://club.test/payments" }, CLUB_FORMAT_TEST);
+  expect(html).toContain(`that leaves ${excess} of the amount recorded above what the booking accounts for`);
+  expect(html).toContain(`In all, ${keptAbove} was kept above the booking's price`);
+  expect(html).toContain(`take off that ${keptAbove} what a policy kept, and any money given back for an earlier alert that was not recorded on the payment before the booking was cancelled: what is left, up to ${excess}, is the most this email can be about`);
+  expect(html).not.toContain("It covers only this change");
+}
+
+/** Wait until `done` holds, polled on the real clock. */
+async function until(done: () => boolean): Promise<void> {
+  const startedAt = process.hrtime.bigint();
+  while (!done()) {
+    if (realElapsedMs(startedAt) >= 20_000) throw new Error("Waited 20 seconds for a step that never came");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 /** The backend ids queued behind `blockerPid` (`pg_blocking_pids`), polled on the real clock. */
@@ -769,6 +890,345 @@ async function paymentFigures() {
       await reading?.catch(() => undefined);
     }
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+  }, 60_000);
+
+  it("MUTATION (#5561) CANCEL AFTER A VOID, PRICE UNCAPPED: with the booking price at the whole receipt, the real cancel run between the settle's commit and either later repair credits the full $300 once the voided note's status is written, never $200", async () => {
+    // The price no longer caps the credit (the VOID cases above cut it to $200, where a net of $200 and one of $300 credit the same).
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    // Both later repairs decide the total from the links again, and would hide a status write that did not:
+    // the void's allocation removal, and the settle's recount after its commit. Each waits until the cancel is done.
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let statusWritten = false;
+    const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
+    const removal = retire.writeCurrentCreditNoteAllocations;
+    const pauseRemoval = vi.spyOn(retire, "writeCurrentCreditNoteAllocations").mockImplementation((async (...args: Parameters<typeof removal>) => {
+      statusWritten = true;
+      await gate;
+      return removal(...args);
+    }) as typeof removal);
+    const recount = await import("@/lib/xero-inbound/kept-settle-correction-recount");
+    const afterCommit = recount.afterKeptSettleCommits;
+    let recountPaused = false;
+    const pauseRecount = vi.spyOn(recount, "afterKeptSettleCommits").mockImplementation((async (...args: Parameters<typeof afterCommit>) => {
+      recountPaused = true;
+      await gate;
+      return afterCommit(...args);
+    }) as typeof afterCommit);
+
+    const receipt = await holdReceiptRow();
+    const settling = settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    let voiding: Promise<void> | null = null;
+    try {
+      const [settlePid] = await untilQueuedBehind(receipt.pid);
+      // The settle has read the note live and counts it; the treasurer voids it in Xero now.
+      voiding = voidNote(CORRECTION, 10_000);
+      await untilQueuedBehind(settlePid, { unless: () => statusWritten });
+      receipt.release();
+      // A cancel pressed before the settle commits plans for an unpaid booking and is refused under the lock
+      // (409, press it again), so the one that pays is this one: both commits in, neither repair run.
+      await until(() => statusWritten && recountPaused);
+      expect(await noteLinkStatus(CORRECTION)).toBe("VOIDED");
+      expect(await allocationActive(CORRECTION, 10_000)).toBe(true);
+      await expectCancelCredits(30_000);
+    } finally {
+      resume();
+      receipt.release();
+      await receipt.done;
+      await settling;
+      await voiding?.catch(() => undefined);
+      pauseRemoval.mockRestore();
+      pauseRecount.mockRestore();
+    }
+    // The repairs, running after the cancel, leave its credit as the whole refund.
+    expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT: a correction voided after a kept settle leaves $100 above the booking's $200 price, which the cancel keeps, so the void records one alert and the inbound cron sends it once", async () => {
+    await bookInvoicedAndCutTo(20_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    expect(await excessMarkers()).toEqual([]);
+
+    await voidNote(CORRECTION, 10_000);
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
+    // A repeated reading of the void moves nothing, so it records nothing more.
+    await voidNote(CORRECTION, 10_000);
+    const [marker, ...more] = await excessMarkers();
+    expect(more).toEqual([]);
+    expect(marker).toMatchObject({
+      amountCents: 10_000,
+      snapshot: { invoiceId: INVOICE_ID, invoiceNumber: "INV-4449", recordedCents: 30_000, cashCents: null, owedCents: 20_000, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 10_000, withEarlierAlertsCents: null }, alertSentAt: null },
+    });
+
+    const email = await import("@/lib/email");
+    const send = vi.spyOn(email, "sendAdminBankTransferSettlementFigureAlert").mockResolvedValue("sent");
+    try {
+      const { retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
+      await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date("2026-06-30T12:00:00.000Z") } });
+      await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+      await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+      expect(send.mock.calls.filter(([alert]) => alert.uncountedExcessCents !== null)).toEqual([
+        [expect.objectContaining({ bookingId: BOOKING_ID, uncountedExcessCents: 10_000, cashCents: null, owedCents: 20_000, owed: null, keptReason: null }), CLUB_FORMAT_TEST],
+      ]);
+    } finally {
+      send.mockRestore();
+    }
+    // The excess is what a cancel at the $200 price keeps: only the officer can say whether it was ever paid.
+    await expectCancelCredits(20_000);
+    // The cancel keeps the same cents the void already asked about, so it asks nothing more.
+    expect(await excessMarkers()).toHaveLength(1);
+  }, 60_000);
+
+  it("EXCESS ALERT, PRICE COVERS IT: a voided correction the booking's price accounts for records no alert, and the cancel credits all of it", async () => {
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toEqual([]);
+    await expectCancelCredits(30_000);
+  }, 60_000);
+
+  it.each([
+    { state: "linked", status: null, resolved: false },
+    { state: "queued", status: "PENDING", resolved: false },
+    { state: "failed", status: "FAILED", resolved: false },
+    { state: "made by hand", status: "FAILED", resolved: true },
+  ])("MUTATION (#5561) EXCESS ALERT, RISE BILLED IN XERO ($state): a rise to 30,000c on a supplementary invoice is not on the receipt, so a correction voided after the settle still records its 10,000c", async ({ status, resolved }) => {
+    await bookInvoicedAndCutTo(30_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    // The $200 booking raised by $100, as the edit and its supplementary invoice leave it.
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    if (status === null) {
+      await prisma.xeroObjectLink.create({
+        data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+      });
+    } else {
+      await prisma.xeroSyncOperation.create({
+        data: { ...SUPPLEMENTARY_INVOICE_CREATE_WHERE, localModel: "BookingModification", localId: RISE_MODIFICATION_ID, status, manuallyResolvedAt: resolved ? CHECK_IN : null },
+      });
+    }
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { owedCents: 30_000, hasSupplementaryInvoice: true } }]);
+    // The cancel caps at the whole $300 price with nothing off for the supplementary invoice, so it gives back the $100 the
+    // alert asked about: an officer who refunded it first must have recorded it on the payment.
+    await expectCancelCredits(30_000);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, RECORDED BEFORE THE CANCEL: the $100 an officer gave back, added to the payment's refunded amount as the alert asks, is not given back again by the cancel, nor alerted again", async () => {
+    await keptWithCorrection(30_000);
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+    });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toHaveLength(1);
+    // MAINTENANCE.md: on the payment and on its bank-transfer record, together.
+    await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } });
+    await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } });
+    expect(await sweptExcesses()).toEqual([]);
+    await expectCancelCredits(20_000);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, RISE AND CUT BOTH VOIDED: with the supplementary invoice cancelled in Xero too, the $300 paid is the $300 price, so nothing is alerted and the cancel credits all of it", async () => {
+    await keptWithCorrection(30_000);
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true, metadata: { status: "VOIDED" } },
+    });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toEqual([]);
+    await expectCancelCredits(30_000);
+  }, 60_000);
+
+  it("EXCESS ALERT, CREDIT APPLIED: applied credit is not on the receipt either, so $300 against a $300 price with $100 of credit alerts $100, and the cancel then gives back all $300", async () => {
+    await keptWithCorrection(30_000);
+    await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 10_000, type: "ADMIN_ADJUSTMENT", description: "race-4449 credit" } });
+    await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: -10_000, type: "BOOKING_APPLIED", description: "race-4449 applied", appliedToBookingId: BOOKING_ID } });
+    await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { creditAppliedCents: 10_000 } });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { owedCents: 20_000 } }]);
+    const result = await bookingCancel.cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
+    expect(result.status).toBe(200);
+    const returned = await prisma.memberCredit.findMany({ where: { memberId: MEMBER_ID, sourceBookingId: BOOKING_ID }, select: { amountCents: true } });
+    // $300 of the receipt, and the $100 of applied credit restored beside it.
+    expect(returned.map((credit) => credit.amountCents).sort((a, b) => a - b)).toEqual([10_000, 30_000]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, CUT AND PUT BACK: an allocation cut to $60 records the $40 it stopped counting, and put back in full before the sweep it closes the marker and emails nobody", async () => {
+    await keptWithCorrection(20_000);
+    await syncNote(CORRECTION, 6_000, INVOICE_ID, new Date("2026-06-30T12:00:00.000Z"));
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 4_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, excessCents: 4_000 } } }]);
+    // The allocation written last is the one that counts, so the frozen clock moves on a minute for it.
+    vi.setSystemTime(new Date("2026-07-01T00:01:00.000Z"));
+    try {
+      await syncNote(CORRECTION, 10_000, INVOICE_ID, new Date("2026-06-30T13:00:00.000Z"));
+    } finally {
+      vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+    }
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
+    expect(await sweptExcesses()).toEqual([]);
+    expect(await excessMarkers()).toEqual([]);
+    expect(await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON }, select: { amountCents: true } })).toEqual([{ amountCents: null }]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, CANCELLED BEFORE THE SEND: the cancel keeps the $100, so the sweep still emails it", async () => {
+    await keptWithCorrection(20_000);
+    await voidNote(CORRECTION, 10_000);
+    await expectCancelCredits(20_000);
+    expect(await sweptExcesses()).toEqual([10_000]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, CANCELLED UNDER A POLICY BEFORE THE SEND: at a $300 price the 50% cancel decided the whole $300 paid, the $100 asked about with it, so nothing is emailed", async () => {
+    await keptWithCorrection(30_000);
+    await prisma.bookingModification.create({
+      data: { id: RISE_MODIFICATION_ID, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents: 10_000, changeFeeCents: 0 },
+    });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: `${RISE_MODIFICATION_ID}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+    });
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toHaveLength(1);
+    await expectHalfPolicyCancelCredits(15_000);
+    expect(await excessMarkers()).toEqual([]);
+    expect(await sweptExcesses()).toEqual([]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, CANCELLED UNDER A POLICY ABOVE THE PRICE: a 50% cancel at $250 keeps $50 the policy never decided, and only that is emailed", async () => {
+    await keptWithCorrection(20_000);
+    await voidNote(CORRECTION, 10_000);
+    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: 25_000, totalPriceCents: 25_000 } });
+    await expectHalfPolicyCancelCredits(12_500);
+    expect(await sweptExcesses()).toEqual([5_000]);
+  }, 60_000);
+
+  it.each([
+    { state: "voided", stop: () => voidNote(CORRECTION, 10_000), cents: 10_000 },
+    { state: "taken off the invoice", stop: () => removeAllocation(CORRECTION, 10_000), cents: 10_000 },
+    { state: "cut to 6,000c", stop: () => syncNote(CORRECTION, 6_000, INVOICE_ID, new Date("2026-06-30T12:00:00.000Z")), cents: 4_000 },
+  ])("MUTATION (#5561) EXCESS AT THE CANCEL: a correction $state by a release that alerted nothing is recorded by the cancel that keeps its $cents cents, and the sweep emails it once", async ({ stop, cents }) => {
+    await keptWithCorrection(20_000);
+    await stop();
+    // As a release before this alert left it: the total lowered and no marker.
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
+    await expectCancelCredits(20_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { invoiceId: INVOICE_ID, recordedCents: 30_000, owedCents: 0, uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: cents, excessCents: cents, withEarlierAlertsCents: null, keptAboveCents: cents } } }]);
+    expect(await sweptExcesses()).toEqual([cents]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, KEPT BY A POLICY: a correction voided at a price that covers it asks nothing, a later cut to $200 gives back half of its $100, and the cancel asks about the $50 kept, all of it the policy's", async () => {
+    await keptWithCorrection(30_000);
+    await voidNote(CORRECTION, 10_000);
+    expect(await excessMarkers()).toEqual([]);
+    await cutKeepingHalf(20_000);
+    await expectCancelCredits(20_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 5_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 5_000, keptAboveCents: 5_000 } } }]);
+    // $50 less the $50 a policy kept leaves nothing owed.
+    await expectCancelEmail({ excess: "$50.00", keptAbove: "$50.00" });
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, BESIDE A POLICY'S MONEY: a correction that took the price to $200 and was voided unreported, then a cut to $100 that gives back half, and the cancel asks about the note's $100 of the $150 it keeps", async () => {
+    await keptWithCorrection(20_000);
+    await voidNote(CORRECTION, 10_000);
+    // As a release before this alert left it: the total lowered and no marker.
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
+    await cutKeepingHalf(10_000);
+    await expectCancelCredits(10_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, stoppedCents: 10_000, excessCents: 10_000, keptAboveCents: 15_000 } } }]);
+    // $150 less the $50 a policy kept leaves $100: all the email asks about may be owed.
+    await expectCancelEmail({ excess: "$100.00", keptAbove: "$150.00" });
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS ALERT, PUT BACK WITH A POLICY'S MONEY LEFT: with the note back on the invoice before the send, the $100 an edit's policy kept is not emailed in its place", async () => {
+    await keptWithCorrection(20_000);
+    await syncNote(CORRECTION, 0, INVOICE_ID, new Date("2026-06-30T12:00:00.000Z"));
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000 }]);
+    // A cut to $100 inside the policy's no-refund window: the club keeps that $100.
+    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: 10_000, totalPriceCents: 10_000 } });
+    vi.setSystemTime(new Date("2026-07-01T00:01:00.000Z"));
+    try {
+      await syncNote(CORRECTION, 10_000, INVOICE_ID, new Date("2026-06-30T13:00:00.000Z"));
+    } finally {
+      vi.setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+    }
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
+    expect(await sweptExcesses()).toEqual([]);
+    expect(await excessMarkers()).toEqual([]);
+  }, 60_000);
+
+  it.each([
+    { change: "its $50 taken off the other booking's invoice", stop: () => syncSplitNote([{ invoiceId: INVOICE_ID, cents: 10_000 }], new Date("2026-06-30T12:00:00.000Z")), cents: 5_000 },
+    { change: "voided whole", stop: () => voidNote(CORRECTION, 15_000), cents: 15_000 },
+  ])("MUTATION (#5561) EXCESS ALERT, SPLIT OVER TWO BOOKINGS' INVOICES: a 15,000c correction with 5,000c of it on another booking's invoice, $change, is emailed about for all $cents cents it stopped counting here", async ({ stop, cents }) => {
+    await keptWithSplitCorrection();
+    await stop();
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 15_000 - cents });
+    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, excessCents: cents } } }]);
+    expect(await sweptExcesses()).toEqual([cents]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, STILL COUNTED: a correction still on the invoice leaves nothing above the price, so the cancel records nothing", async () => {
+    await keptWithCorrection(20_000);
+    await expectCancelCredits(20_000);
+    expect(await excessMarkers()).toEqual([]);
+  }, 60_000);
+
+  it("MUTATION (#5561) EXCESS AT THE CANCEL, NOT THE NOTE'S: money above the price that no correction explains is not asked about, and never more than the note took off is", async () => {
+    await keptWithCorrection(20_000);
+    // The price stands $150 below the receipt net: $50 of it was above the price before the note went.
+    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: 15_000, totalPriceCents: 15_000 } });
+    await voidNote(CORRECTION, 10_000);
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } });
+    await expectCancelCredits(15_000);
+    expect(await excessMarkers()).toMatchObject([{ amountCents: 10_000 }]);
+  }, 60_000);
+
+  it("EXCESS ALERT, ALREADY CANCELLED: a correction voided after a real cancel moves nothing, for the cancel recorded the total on the receipt, and the bank-transfer floor's alert is the one that reports it", async () => {
+    await bookInvoicedAndCutTo(20_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+    // A policy that refunds nothing queues no refund note, which would otherwise hold the floor's alert until it lands.
+    await prisma.cancellationPolicy.updateMany({ where: { lodgeId: LODGE_ID }, data: { refundPercentage: 0 } });
+    try {
+      await expectCancelCredits(0);
+    } finally {
+      await prisma.cancellationPolicy.updateMany({ where: { lodgeId: LODGE_ID }, data: { refundPercentage: 100 } });
+    }
+    const xeroErrors = vi.spyOn(await import("@/lib/xero-error-alert"), "notifyXeroSyncError").mockResolvedValue(undefined);
+    try {
+      await voidNote(CORRECTION, 10_000);
+      expect(xeroErrors).toHaveBeenCalledWith(expect.objectContaining({ errorMessage: expect.stringContaining(PAYMENT_ID) }));
+    } finally {
+      xeroErrors.mockRestore();
+    }
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
+    expect(await excessMarkers()).toEqual([]);
+  }, 60_000);
+
+  it("EXCESS ALERT, NEVER PAID: a correction voided while the bank transfer is still owed records no alert, for no money was recorded", async () => {
+    await bookInvoicedAndCutTo(20_000);
+    await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
+    await syncNote(CORRECTION, 10_000);
+    // An older fold of the correction on the unpaid transfer, as releases before #3979 left it.
+    await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 10_000, status: "PARTIALLY_REFUNDED" } });
+    await voidNote(CORRECTION, 10_000);
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "PENDING" });
+    expect(await excessMarkers()).toEqual([]);
   }, 60_000);
 
   it("A CORRECTION SYNCED BEFORE THE SETTLE: the keep counts it in its own transaction, so a writer queued on lock(1) reads $200 of net and the cancel credits $200", async () => {
