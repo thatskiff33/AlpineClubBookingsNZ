@@ -279,15 +279,15 @@ type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: 
 
 /**
  * #5535: every row raised because a refund of one of these rows failed
- * (`madeByOperationId`), and every row raised for one of those in turn, by a
- * failure or by an Undo of its match (`carriedTo`). One debt
+ * (`madeByOperationId`), and every row raised for one of those in turn. One debt
  * can have two refunds in Stripe - the app's own, whose reply was lost, and a
  * dashboard refund that answered it. When the second fails, its debt moves to a
  * row of its own, and an officer may pay THAT row by bank before the first fails
  * too. The close is then on the raised row, not on the row that made the refund.
  * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice.
+ * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
  */
-function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, carriedTo: ReadonlyMap<string, ReadonlyArray<{ id: string }>>, makerIds: ReadonlyArray<string | null>): string[] {
+function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: ReadonlyArray<string | null>): string[] {
   const makers = new Set(makerIds);
   const raised = new Set<string>();
   for (let before = -1; before !== raised.size; ) {
@@ -295,7 +295,6 @@ function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, carriedTo:
     for (const row of rows) {
       const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
       if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
-      if (raised.has(row.id)) for (const moved of carriedTo.get(row.id) ?? []) raised.add(moved.id);
     }
   }
   return [...raised];
@@ -357,7 +356,7 @@ async function findOwner(
     const answeredBy = closed.find((each) => answeredDebtIds.includes(each.id)) ?? (markedSince ? undefined : marked);
     const filledBy = answeredBy?.id ?? filled?.operation.id ?? null;
     const undoneFrom = filledBy ? await undoneMatchRowIds(tx, rows, filledBy) : [];
-    const raisedForThem = rowsRaisedFor(rows, carriedTo, [filledBy, ...undoneFrom, ...senderIds]);
+    const raisedForThem = rowsRaisedFor(rows, [filledBy, ...undoneFrom, ...senderIds]);
     if (answeredBy) return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null };
     const movedDebt = await whereMovedDebtIs({
       rows,

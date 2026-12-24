@@ -919,6 +919,27 @@ const unanswered = async (debt: Debt) => {
       expect(raised).toMatchObject({ status: "PENDING", attempts: 5, amountCents: OWED });
     });
 
+    it("MUTATION: a refund recorded on the new row, failing after a row raised for the old row's own failed refund was paid by bank, waits for a person", async () => {
+      // One card refund of two $80.00 halves on one charge. The app's own request for one of them, its reply lost, names neither.
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const mark = (madeRefundId: string) => ({ paymentTransactionId: debt.row.id, amountCents: OWED, madeRefundId });
+      await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { amountCents: 2 * OWED, allocationPlan: [mark(debt.refundId), mark(`re_${debt.id}_other`)] } });
+      await undo(debt);
+      const owing = await again(debt);
+      await officerAnswers(owing);
+      await db.paymentRecoveryOperation.update({ where: { id: owing.operationId }, data: { status: "SUCCEEDED", succeededAt: RAISED_AT, nextRetryAt: null } });
+      const own = { ...listed(debt), id: `re_${debt.id}_own`, metadata: cardRefundOperationRefundMetadata(await row(debt.operationId)) };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [own] });
+      await statusSync.recordRefusedCardRefund({ ...own, status: "failed" } as never);
+      const held = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${own.id}` } });
+      expect(held).toMatchObject({ status: "PENDING", attempts: 5 }); // either half could have sent it
+      await db.paymentRecoveryOperation.update({ where: { id: held.id }, data: { status: "SUCCEEDED", succeededAt: new Date(), nextRetryAt: null } });
+      await db.manualRefundTask.create({ data: { bookingId: debt.id, paymentId: debt.paymentId, kind: "CANCELLED_BOOKING_HAND_BACK", status: "COMPLETED", amountCents: OWED, raisedAmountCents: OWED,
+        occurrenceKey: `card-refund-paid-another-way:${held.id}:no-xero-note`, reason: "Synthetic close" } });
+      await statusSync.recordRefusedCardRefund(listed(debt, "failed") as never);
+      expect(await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${debt.refundId}` } })).toMatchObject({ status: "PENDING", attempts: 5, amountCents: OWED });
+    });
+
     // F2 of the lane's review: the app's $80.00 failed later, the treasurer had already refunded $80.00 in Stripe.
     it("MUTATION: a mistaken 'paid none', undone, leaves the refund paying the debt it always paid, and the row closes", async () => {
       const debt = await owedCardRefund({ status: "PENDING", attempts: 1, paidCents: 40_000 });
