@@ -133,11 +133,13 @@ export async function getPaymentLinkContext(
   const { facts } = snapshot;
   const { amountOwed } = facts;
   const { owedCents } = amountOwed;
+  // ALP-941: the one "was a payment taken?" answer, as on the booking page.
+  const paymentTaken = bookingPaymentTaken(facts.booking);
 
   const narrativeInput = {
     club,
-    // ALP-941: the one "was a payment taken?" answer, as on the booking page.
-    paymentTaken: bookingPaymentTaken(facts.booking),
+    // ALP-948: with the stamp that says whether a hand-recorded payment event still stands.
+    paymentTaken: paymentTaken && { ...paymentTaken, manuallyMarkedPaidAt: facts.booking.payment?.manuallyMarkedPaidAt },
     cashCover: facts.cashCover,
     // This page shows no cancellation details to point a reader at.
     cancellationDetailsShown: false,

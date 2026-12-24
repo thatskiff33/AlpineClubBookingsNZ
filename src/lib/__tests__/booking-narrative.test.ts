@@ -5,6 +5,7 @@ import {
   resolveBookingNarrative,
   type NarrativeBooking,
   type NarrativeEvent,
+  type ResolveBookingNarrativeInput,
 } from "@/lib/booking-narrative";
 import { CAPACITY_RACE_REFUND_EVENT_REASON } from "@/lib/cancel-card-refund-event-reason";
 import { DUPLICATE_CAPTURE_REFUND_EVENT_KIND } from "@/lib/duplicate-capture-refund-event";
@@ -1188,7 +1189,7 @@ describe("a stored payment event is told only while the payment stands (ALP-948)
   });
   const CARD_PAID = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 12000 });
   const CANCEL = event(BookingEventType.CANCELLED, "2026-05-05T00:00:00.000Z");
-  const narrate = (status: string, events: NarrativeEvent[], paymentTaken: { amountCents: number } | null) =>
+  const narrate = (status: string, events: NarrativeEvent[], paymentTaken: ResolveBookingNarrativeInput["paymentTaken"]) =>
     resolveBookingNarrative({
       club: CLUB, booking: booking({ status }), events, paymentTaken,
       cashCover: status === "CANCELLED" ? null : { kind: "covered" },
@@ -1239,6 +1240,47 @@ describe("a stored payment event is told only while the payment stands (ALP-948)
     const noAmount = event(BookingEventType.MEMBER_PAID, "2026-05-02T00:00:00.000Z");
     expect(paymentEventTime([noAmount], TAKEN)).toEqual(noAmount.occurredAt);
     expect(paymentEventTime([noAmount, REVERSED], TAKEN)).toBeNull();
+  });
+
+  // Only the reversal clears `Payment.manuallyMarkedPaidAt`, and the officer
+  // settle refuses a payment that carries it. So the column says what a lost
+  // marker cannot: with it null every hand-recorded event was reversed, and with
+  // it set only the last one stands. `BY_HAND` is a payment that carries it.
+  const BY_HAND = { ...TAKEN, manuallyMarkedPaidAt: new Date("2026-05-02T00:00:00.000Z") };
+  const IMPORTED = { ...HAND_PAID, reason: "booking_import" };
+
+  it.each([
+    ["recorded by an officer", HAND_PAID],
+    ["recorded by a paid import", IMPORTED],
+  ])("MUTATION: a payment %s, reversed with the marker lost, then paid by card: only the card payment is told", (_case, handPaid) => {
+    expect(narrate("PAID", [handPaid, CARD_PAID], TAKEN).message).toContain("your payment of $120.00 on 4 May 2026");
+    expect(narrate("CANCELLED", [handPaid, CARD_PAID, CANCEL], TAKEN).message).toContain("after paying $120.00 on 4 May 2026");
+    expect(paymentEventTime([handPaid, CARD_PAID, CANCEL], TAKEN)).toEqual(CARD_PAID.occurredAt);
+  });
+
+  it("MUTATION: reversed with the marker lost, then paid with no event stored, tells the payment on record and dates nothing", () => {
+    const { message } = narrate("CANCELLED", [HAND_PAID, CANCEL], { ...TAKEN, manuallyMarkedPaidAt: null });
+    expect(message).toContain("A payment of $120.00 had been recorded for it.");
+    expect(message).not.toContain("$1.00");
+    expect(paymentEventTime([HAND_PAID, CANCEL], { ...TAKEN, manuallyMarkedPaidAt: null })).toBeNull();
+  });
+
+  it.each([
+    ["recorded by an officer", HAND_PAID],
+    ["recorded by a paid import", IMPORTED],
+  ])("CONTROL: a payment %s that still carries its stamp is told", (_case, handPaid) => {
+    expect(narrate("PAID", [handPaid], BY_HAND).message).toContain("your payment of $1.00 on 2 May 2026");
+    expect(narrate("CANCELLED", [handPaid, CANCEL], BY_HAND).message).toContain("after paying $1.00 on 2 May 2026");
+    expect(paymentEventTime([handPaid, CANCEL], BY_HAND)).toEqual(handPaid.occurredAt);
+  });
+
+  it.each([
+    ["recorded by an officer", HAND_PAID],
+    ["recorded by a paid import", IMPORTED],
+  ])("MUTATION: a payment %s, reversed with the marker lost, then recorded by hand again: only the second is told", (_case, first) => {
+    const second = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 9000, reason: "manual_mark_paid" });
+    expect(narrate("PAID", [first, second], BY_HAND).message).toContain("your payment of $90.00 on 4 May 2026");
+    expect(paymentEventTime([first, second, CANCEL], BY_HAND)).toEqual(second.occurredAt);
   });
 
   it("CONTROL: another settlement marker retires no payment: those record a second payment or a check, not a reversal", () => {

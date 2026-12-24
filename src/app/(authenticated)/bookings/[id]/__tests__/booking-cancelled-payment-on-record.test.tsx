@@ -807,9 +807,13 @@ describe("the payment record decides whether a stored payment event is told (ALP
 
   // Reversed because the amount or method was wrong, then paid by card: the
   // record says a payment was taken, and it is the card payment, not the first event.
-  it.each(["CANCELLED", "PAID"])("MUTATION: reversed, then paid by card, a %s booking tells the card payment and dates the timeline by it", async (status) => {
+  // With the marker lost, the payment's cleared hand-recorded stamp says the first was reversed.
+  it.each([
+    ["CANCELLED", "", [REVERSED]], ["PAID", "", [REVERSED]],
+    ["CANCELLED", " with its marker lost", []], ["PAID", " with its marker lost", []],
+  ] as const)("MUTATION: reversed, then paid by card, a %s booking%s tells the card payment and dates the timeline by it", async (status, _case, marker) => {
     const cardPaidAt = new Date("2026-04-11T23:00:00.000Z");
-    const events = [paid(250, "manual_mark_paid"), REVERSED, { ...paid(100, null, cardPaidAt), id: "e-card" }];
+    const events = [paid(250, "manual_mark_paid"), ...marker, { ...paid(100, null, cardPaidAt), id: "e-card" }];
     mocks.bookingEvents.mockResolvedValue(status === "CANCELLED" ? [...events, { ...CANCEL, occurredAt: new Date("2026-04-13T00:00:00.000Z") }] : events);
     const booking = cancelledBooking({ status: "SUCCEEDED", refundedAmountCents: 0, capturedRows: 1 }, { status });
     // The captured row the cash cover reads for a live booking.

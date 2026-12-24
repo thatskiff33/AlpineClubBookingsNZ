@@ -42,6 +42,24 @@ export const MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND =
 export const MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON =
   "Manually recorded payment reversed — the booking is unpaid again and was not cancelled.";
 
+/** The `reason` on what an officer's mark-paid records: its payment event and its cash receipt row. */
+export const MANUAL_MARK_PAID_REASON = "manual_mark_paid" as const;
+
+/** The `reason` on the payment event a paid booking import records. */
+export const BOOKING_IMPORT_PAID_REASON = "booking_import" as const;
+
+/**
+ * ALP-948: the payment events of a settle this reversal can undo. Both settle
+ * through the officer settle, which stamps `Payment.manuallyMarkedPaidAt` and
+ * refuses a payment that carries it; only the reversal clears it. So with the
+ * column null each of these events was reversed, marker or not, and with it
+ * set all but the last were. A deposit settle stamps it too, but is never
+ * reversed (`isDepositSettledPayment`), so it is not one of these.
+ */
+export function isHandRecordedPaymentEvent(event: { reason: string | null }): boolean {
+  return event.reason === MANUAL_MARK_PAID_REASON || event.reason === BOOKING_IMPORT_PAID_REASON;
+}
+
 /** Frozen facts stored on the reversal BookingEvent snapshot. */
 export interface ManualSettlementReversalEventSnapshot {
   kind: typeof MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND;

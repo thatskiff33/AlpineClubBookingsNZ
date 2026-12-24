@@ -45,7 +45,7 @@ import {
 } from "@/lib/club-time";
 import type { BumpEventSnapshot } from "@/lib/booking-events";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
-import { isManualSettlementMarkerEvent, isManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
+import { isHandRecordedPaymentEvent, isManualSettlementMarkerEvent, isManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
 import { cancelledPaymentOnRecordNarrative, paymentOnRecordSentence, whatHappenedToItSentence } from "@/lib/booking-narrative-cancelled-payment-on-record";
@@ -149,8 +149,10 @@ export interface ResolveBookingNarrativeInput {
    * `bookingPaymentTaken`'s answer, asked by the caller. REQUIRED, with no
    * default: a cancelled booking says "No payment had been taken" only when
    * this is `null`, so a caller that has not asked cannot say it by omission.
+   * ALP-948: with it, the payment's hand-recorded stamp. Absent reads as null:
+   * no hand-recorded payment event is told, never a reversed one.
    */
-  paymentTaken: { amountCents: number } | null;
+  paymentTaken: { amountCents: number; manuallyMarkedPaidAt?: Date | null } | null;
   /**
    * ALP-941: the reader has the booking's cancellation details beside this
    * sentence (the booking page). False on the payment-link page. REQUIRED.
@@ -183,26 +185,32 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
  * ALP-948: the payment events still standing: those after the latest reversal
  * of a hand-recorded payment (`isManualSettlementReversalEvent`). A reversal
  * un-records the settlement, so what came before it is not this booking's
- * payment, and a later one is. Events oldest first.
+ * payment, and a later one is. Until ALP-948 the marker could be lost, so the
+ * payment's own stamp is read too: a hand-recorded event stands only while the
+ * stamp does, and only the last one (`isHandRecordedPaymentEvent`). Events
+ * oldest first.
  */
-function standingPaymentEvents(events: readonly NarrativeEvent[]): readonly NarrativeEvent[] {
+function standingPaymentEvents(
+  events: readonly NarrativeEvent[],
+  paymentTaken: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]>,
+): readonly NarrativeEvent[] {
   const latestReversal = events.map(isManualSettlementReversalEvent).lastIndexOf(true);
-  return events.slice(latestReversal + 1).filter((e) => PAID_EVENT_TYPES.includes(e.type));
+  const paid = events.slice(latestReversal + 1).filter((e) => PAID_EVENT_TYPES.includes(e.type));
+  const standingByHand = paymentTaken.manuallyMarkedPaidAt ? paid.filter(isHandRecordedPaymentEvent).at(-1) : undefined;
+  return paid.filter((e) => !isHandRecordedPaymentEvent(e) || e === standingByHand);
 }
 
 /**
  * The first standing payment event that names an amount: the paid fact a
  * narrative quotes. An event says when and how much; whether a payment was
  * taken is `paymentTaken`'s to say, so with none taken there is no event to
- * tell (ALP-948). That also covers a reversal with no marker: until ALP-948 it
- * was written best effort, after the reversal's commit, and could be lost. On a
- * booking paid again since, such a reversal's payment is still the one quoted.
+ * tell (ALP-948).
  */
 function findAmountPaidEvent(
   events: readonly NarrativeEvent[],
   paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
 ): NarrativeEvent | undefined {
-  return paymentTaken ? standingPaymentEvents(events).find((e) => (e.amountCents ?? 0) > 0) : undefined;
+  return paymentTaken ? standingPaymentEvents(events, paymentTaken).find((e) => (e.amountCents ?? 0) > 0) : undefined;
 }
 
 /**
@@ -246,7 +254,7 @@ export function paymentEventTime(
   paymentTaken: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]>,
 ): Date | null {
   const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
-    ?? standingPaymentEvents(events).find((event) => event.amountCents === null);
+    ?? standingPaymentEvents(events, paymentTaken).find((event) => event.amountCents === null);
   return paid?.occurredAt ?? null;
 }
 

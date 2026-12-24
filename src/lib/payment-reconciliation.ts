@@ -48,7 +48,7 @@ import {
 } from "@/lib/member-credit";
 import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
-import { writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
+import { MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
@@ -716,7 +716,7 @@ async function settleBookingPaymentInTransaction(
           ],
         },
       };
-      const receiptReason = settlement.kind === "deposit" ? DEPOSIT_SETTLE_RECEIPT_REASON : "manual_mark_paid";
+      const receiptReason = settlement.kind === "deposit" ? DEPOSIT_SETTLE_RECEIPT_REASON : MANUAL_MARK_PAID_REASON;
       manualReceiptRowIds.push(...(await tx.paymentTransaction.findMany({ where: mintablePrimary, select: { id: true } })).map((row) => row.id));
       const mintedUpdate = await tx.paymentTransaction.updateMany({
         where: mintablePrimary,
@@ -2174,9 +2174,9 @@ export async function markBookingPaymentManuallySettled({
     occurredAt: reconciliation.settledAt,
     actorMemberId: actingAdminMemberId,
     amountCents: reconciliation.effectiveAmountCents,
-    reason: "manual_mark_paid",
+    reason: MANUAL_MARK_PAID_REASON,
     snapshot: {
-      kind: "manual_mark_paid",
+      kind: MANUAL_MARK_PAID_REASON,
       actingAdminMemberId,
       note,
       effectiveAmountCents: reconciliation.effectiveAmountCents,
