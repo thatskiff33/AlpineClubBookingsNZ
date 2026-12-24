@@ -334,9 +334,10 @@ export async function DELETE(
     // #3369: the owner as the transaction already resolved them — a school's
     // booking has no member row to re-read, and these are the person-shaped
     // projection the invented school member used to supply.
+    const paymentRequestEdit = guestRemovalPaymentRequestEdit(result);
     if (notifyMember) {
       // #4052: the figure and its method, decided together as every door's are.
-      const additionalTerms = additionalAskEmailTerms({ ...result, paymentSource: result.booking.payment?.source ?? null }, additionalMint);
+      const additionalTerms = additionalAskEmailTerms(paymentRequestEdit, additionalMint);
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
@@ -368,14 +369,14 @@ export async function DELETE(
         // promo the remaining guests relied on (#1042). #4052: a card ask is
         // named as one even while its failed mint waits for its retry - never
         // as Internet Banking because no intent came back.
-        ...additionalTerms, paymentReference: result.booking.payment?.reference ?? null, // #5288: the only ask may be this email
+        ...additionalTerms, paymentReference: paymentRequestEdit.paymentReference, // #5288: the only ask may be this email
         billedToOrganiserCents: result.billedToOrganiserCents, // #4299
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
     } else {
       // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
-      void sendSilentEditPaymentRequest({ edit: guestRemovalPaymentRequestEdit(result), additionalMint, actorMemberId: session.user.id, ipAddress }, format);
+      void sendSilentEditPaymentRequest({ edit: paymentRequestEdit, additionalMint, actorMemberId: session.user.id, ipAddress }, format);
     }
 
     // #1372: removing the last adult from a paid booking blocks its lodge

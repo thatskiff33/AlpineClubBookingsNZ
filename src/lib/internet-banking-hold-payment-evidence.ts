@@ -23,6 +23,7 @@
  * transactions). Anything it cannot establish is `unreadable`, never `unpaid`.
  */
 import type { Prisma } from "@prisma/client";
+import { Invoice } from "xero-node";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
@@ -53,6 +54,8 @@ export interface HoldInvoiceReading {
   paidCents: number;
   cashComplete: boolean;
   amountDueCents: number | null;
+  /** Voided or deleted in Xero: it bills nothing, whatever its amounts say. */
+  voided: boolean;
 }
 
 interface ReadStamp {
@@ -242,6 +245,7 @@ export async function readHoldPaymentEvidence(hold: {
           paidCents: cash?.knownCents ?? 0,
           cashComplete: cash ? cash.complete : evidence === "none",
           amountDueCents: providerAmountToCents(invoice.amountDue),
+          voided: invoice.status === Invoice.StatusEnum.VOIDED || invoice.status === Invoice.StatusEnum.DELETED,
         });
       } catch (error) {
         failures.push(error);
