@@ -45,6 +45,7 @@ type Suppression = {
   eventCount: number;
   suppressedAt: Date | null;
   clearedAt: Date | null;
+  lastClearedAt?: Date | null;
   lastEventType: string;
   lastProviderMessageId: string | null;
   [key: string]: unknown;
@@ -63,11 +64,13 @@ const store = vi.hoisted(() => ({
 }));
 
 function matches(row: Record<string, unknown>, where: Record<string, unknown>) {
-  return Object.entries(where).every(([key, condition]) => {
+  return Object.entries(where).every(([key, condition]): boolean => {
     if (condition === undefined) return true;
-    const value = row[key];
+    if (key === "OR") return (condition as Array<Record<string, unknown>>).some((branch) => matches(row, branch));
+    const value = row[key] ?? null; // a column no write has set reads null
     if (condition && typeof condition === "object" && !(condition instanceof Date)) {
-      const filter = condition as { in?: unknown[]; not?: unknown; equals?: string; mode?: string };
+      const filter = condition as { in?: unknown[]; not?: unknown; equals?: string; mode?: string; lte?: Date };
+      if (filter.lte) return value instanceof Date && value.getTime() <= filter.lte.getTime();
       if ("in" in filter) return (filter.in ?? []).includes(value);
       if ("not" in filter) return value !== filter.not;
       if ("equals" in filter) return String(value).toLowerCase() === String(filter.equals).toLowerCase();
@@ -124,7 +127,7 @@ vi.mock("@/lib/app-url", () => ({ getAppBaseUrl: () => "https://club.example.tes
 
 import { ingestSesSnsEmailFeedback } from "@/lib/email/ses-feedback";
 import { sendAdminEmailComplaintAlert } from "@/lib/email/admin-alerts-email-complaint";
-import { getActiveEmailSuppression } from "@/lib/email-suppression";
+import { clearEmailSuppression, getActiveEmailSuppression } from "@/lib/email-suppression";
 import { isToldKeyedEmailState, keyedEmailRowState } from "@/lib/email/keyed-email-state";
 
 /** One attempt at an alert under its claim: kept when sent or withdrawn, deferred when nobody got it, given back when it threw. */
@@ -152,6 +155,12 @@ async function sendOwed(key: string): Promise<boolean> {
 /** The payments cron's sweep: re-send each owed alert no claim holds. */
 async function sweep() {
   for (const key of [...store.owed.keys()]) if (!store.claims.has(key)) await sendOwed(key);
+}
+
+/** An officer lifts the block, a minute later than anything before it. */
+async function liftBlock() {
+  vi.setSystemTime(new Date(Date.now() + 60_000));
+  await clearEmailSuppression({ id: store.suppressions[0]!.id, clearedById: "officer-1" });
 }
 
 const MEMBER = "member@example.test";
@@ -282,8 +291,8 @@ beforeEach(() => {
     store.suppressions.push(created);
     return created;
   });
-  mocks.emailSuppression.update.mockImplementation(async ({ where, data }: { where: { email: string }; data: Partial<Suppression> }) => {
-    const existing = store.suppressions.find((entry) => entry.email === where.email)!;
+  mocks.emailSuppression.update.mockImplementation(async ({ where, data }: { where: Record<string, unknown>; data: Partial<Suppression> }) => {
+    const existing = store.suppressions.find((entry) => matches(entry, where))!;
     Object.assign(existing, data);
     return existing;
   });
@@ -429,6 +438,7 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
           blockNote: expect.stringContaining("none of its own emails"),
           deliverabilityUrl: expect.stringMatching(/^https:\/\/club\.example\.test\/admin\/.*email-deliverability$/),
         }),
+        reportedSuppressionId: "sup-1",
       }),
     );
   });
@@ -531,7 +541,7 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
   it("MUTATION: a stored alert whose block was lifted is withdrawn for good, not sent", async () => {
     mocks.sendToAdmins.mockRejectedValueOnce(new Error("mail transport down"));
     await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000")));
-    store.suppressions[0]!.clearedAt = new Date("2026-07-01T00:00:00.000Z");
+    await liftBlock();
 
     await sweep();
 
@@ -543,7 +553,7 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
   it("MUTATION: a lift and then a re-block within seven days sends the new report's alert, never the stale one", async () => {
     mocks.sendToAdmins.mockRejectedValueOnce(new Error("mail transport down"));
     await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000"), { feedbackId: "fb-complaint-1" }));
-    store.suppressions[0]!.clearedAt = new Date("2026-07-01T00:00:00.000Z");
+    await liftBlock();
     await sweep();
 
     await ingestSesSnsEmailFeedback(complaint(mail("0100-bbb2-000000"), { feedbackId: "fb-complaint-2" }));
@@ -553,6 +563,36 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
     expect(mocks.sendToAdmins).toHaveBeenCalledTimes(2);
     expect(alertData(1).emailNote).toBe(`Waitlist Offer, sent at ${SENT_AT.toISOString()}`);
     expect(store.claims.get("email-complaint:sup-1:fb-complaint-1")).toBe("kept");
+  });
+
+  it("MUTATION: a stored alert is withdrawn when its block was lifted and the address blocked again before the sweep (#5568)", async () => {
+    mocks.sendToAdmins.mockRejectedValue(new Error("mail transport down"));
+    await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000"), { feedbackId: "fb-complaint-1" }));
+    await liftBlock();
+    vi.setSystemTime(new Date(Date.now() + 60_000));
+    await ingestSesSnsEmailFeedback(complaint(mail("0100-bbb2-000000"), { feedbackId: "fb-complaint-2" }));
+    expect(store.owed.size).toBe(2);
+    mocks.sendToAdmins.mockReset().mockResolvedValue(DELIVERED);
+
+    await sweep();
+
+    expect(mocks.sendToAdmins).toHaveBeenCalledTimes(1);
+    expect(alertData().emailNote).toBe(`Waitlist Offer, sent at ${SENT_AT.toISOString()}`);
+    expect(store.claims.get("email-complaint:sup-1:fb-complaint-1")).toBe("kept");
+    expect(store.claims.get("email-complaint:sup-1:fb-complaint-2")).toBe("kept");
+  });
+
+  it("MUTATION: an alert the previous release stored, with no time, is still sent while the address is blocked (#5568)", async () => {
+    mocks.sendToAdmins.mockRejectedValueOnce(new Error("mail transport down"));
+    await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000")));
+    const [key, alert] = [...store.owed.entries()][0]!;
+    expect(alert.raisedAt).toBe(new Date().toISOString());
+    store.owed.set(key, { ...alert, raisedAt: undefined });
+
+    await sweep();
+
+    expect(mocks.sendToAdmins).toHaveBeenCalledTimes(2);
+    expect(store.owed.size).toBe(0);
   });
 
   it("MUTATION: an alert neither stored nor sent fails the webhook, and the redelivery sends it once", async () => {

@@ -160,6 +160,8 @@ export async function sendToAdmins<
   Input extends {
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
+    /** The address block the alert reports, kept on each copy's row (#5568). */
+    reportedSuppressionId?: string;
   } & (
     | (AdminAlertContent & { build?: never })
     // The build form takes none of the direct fields (#5635): a `templateData`
@@ -210,6 +212,7 @@ export async function sendToAdmins<
     preferenceKey,
     templateData: content.templateData,
     attachments: content.attachments,
+    reportedSuppressionId: input.reportedSuppressionId,
   });
 }
 
@@ -231,6 +234,7 @@ export async function sendAdminAlertTo<
     preferenceKey: AdminNotificationPreferenceKey;
     templateData?: EmailTemplateData;
     attachments?: EmailAttachment[];
+    reportedSuppressionId?: string;
   },
 >({
   emails,
@@ -240,6 +244,7 @@ export async function sendAdminAlertTo<
   preferenceKey,
   templateData,
   attachments,
+  reportedSuppressionId,
 }: Input & {
   templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
 }): Promise<AdminAlertRecipientsResult> {
@@ -282,6 +287,7 @@ export async function sendAdminAlertTo<
             logged = true;
           },
           ...(onceEverClaim ? { onceEverClaim } : {}),
+          ...(reportedSuppressionId ? { reportedSuppressionId } : {}),
         });
 
         // Admin alert recipients are real admin addresses, never walk-in

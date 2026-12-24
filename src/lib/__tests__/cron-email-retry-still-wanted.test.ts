@@ -2,7 +2,8 @@
  * #5433 (round 3, item 2): the email retry job asks "is this email still
  * wanted?" before it claims a row, for templates that register a check
  * (`email/retry-still-wanted.ts`). A waitlist offer email whose offer has
- * ended is retired, not sent; one whose offer is live replays as before. The
+ * ended is retired, not sent; one whose offer is live replays as before. An
+ * officers' complaint alert (#5568), which names no booking, is asked too. The
  * job's own suite (`cron-email-retry.test.ts`) runs unchanged, which is the
  * proof that templates with no check are untouched. Setup copied from it.
  */
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   getAdminEmails: vi.fn(),
   getActiveEmailSuppression: vi.fn(),
+  findStandingEmailBlock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -53,6 +55,7 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/email-suppression", () => ({
   getActiveEmailSuppression: mocks.getActiveEmailSuppression,
+  findStandingEmailBlock: mocks.findStandingEmailBlock,
   normalizeEmailAddress: (value: string) => value.trim().toLowerCase(),
 }));
 
@@ -266,5 +269,67 @@ describe("the retry job asks a template's still-wanted check before it claims (#
 
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe("an officers' complaint alert, a row with no booking (#5568)", () => {
+    const WRITTEN_AT = new Date("2026-06-30T00:00:00.000Z");
+    const complaintAlert = (overrides: Record<string, unknown> = {}) =>
+      failedEmail({
+        id: "alert_1",
+        to: "officer@example.test",
+        templateName: "admin-email-complaint",
+        htmlBody: "<p>the alert</p>",
+        bookingId: null,
+        bookingRecipientMemberId: null,
+        bookingBodyOverrideApplied: null,
+        bookingDetailLinkIncluded: null,
+        reportedSuppressionId: "sup-1",
+        attempts: 1,
+        createdAt: WRITTEN_AT,
+        ...overrides,
+      });
+
+    it("MUTATION: is retired, not sent, once the block it reports was lifted", async () => {
+      mocks.findStandingEmailBlock.mockResolvedValue(null);
+      mockPrismaRows([complaintAlert()]);
+
+      const result = await retryFailedEmails();
+
+      expect(mocks.findStandingEmailBlock).toHaveBeenCalledWith({ id: "sup-1", since: WRITTEN_AT });
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+      expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+      expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: { id: "alert_1", status: "FAILED", attempts: 1, htmlBody: "<p>the alert</p>", bookingRetryHtmlBody: null },
+        data: expect.objectContaining({ attempts: 3, htmlBody: null, errorMessage: "Not retried: no longer wanted (the block it reports was lifted)." }),
+      });
+    });
+
+    it("MUTATION: is sent while the block it reports stands", async () => {
+      mocks.findStandingEmailBlock.mockResolvedValue({ id: "sup-1" });
+      mockPrismaRows([complaintAlert()]);
+      mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
+
+      await expect(retryFailedEmails()).resolves.toEqual({ retried: 1, succeeded: 1, failed: 0, skipped: 0 });
+      expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it("MUTATION: is sent unchecked when the previous release wrote it, naming no block", async () => {
+      mockPrismaRows([complaintAlert({ reportedSuppressionId: null })]);
+      mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
+
+      await expect(retryFailedEmails()).resolves.toMatchObject({ succeeded: 1 });
+      expect(mocks.findStandingEmailBlock).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: is left as found, not sent and not lost, when the block cannot be read", async () => {
+      mocks.findStandingEmailBlock.mockRejectedValue(new Error("db down"));
+      mockPrismaRows([complaintAlert()]);
+
+      await retryFailedEmails();
+
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+    });
   });
 });

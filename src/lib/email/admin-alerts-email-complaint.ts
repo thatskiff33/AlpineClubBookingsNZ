@@ -7,6 +7,7 @@ import {
   emailComplaintMemberNames,
   emailComplaintTypeLabel,
 } from "@/lib/email-complaint-note";
+import { findStandingEmailBlock } from "@/lib/email-suppression";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 import { adminEmailComplaintTemplate } from "@/lib/email-templates/admin-email-complaint";
 import { emailClubDateTime } from "@/lib/email-templates-club-time";
@@ -15,10 +16,9 @@ import logger from "@/lib/logger";
 import { shouldSendAdminSystemEmail } from "@/lib/notification-delivery-policies";
 import { prisma } from "@/lib/prisma";
 import { getAdminAlertEmails, sendToAdmins } from "./admin-alerts-shared";
+import { EMAIL_COMPLAINT_TEMPLATE_NAME } from "./complaint-alert-template";
 import type { AdminAlertRecipientsResult } from "./admin-alert-send-result";
 import type { ComplaintFeedbackEvent } from "./delivery-feedback";
-
-const EMAIL_COMPLAINT_TEMPLATE_NAME = "admin-email-complaint";
 
 /** The officers who receive it: "Reported issues", Support & System edit (owner decision D4). */
 const EMAIL_COMPLAINT_PREFERENCE = "adminIssueReport" as const;
@@ -61,6 +61,7 @@ export async function alertOfficersOfComplaint({
   complainedEmailLogId: string | null;
 }): Promise<void> {
   const context = { mailService: event.service, reportId: event.reportId, suppressionId };
+  const raisedAt = new Date().toISOString();
   try {
     const delivery = await shouldSendAdminSystemEmail({ templateName: EMAIL_COMPLAINT_TEMPLATE_NAME });
     if (!delivery.send || (await getAdminAlertEmails(EMAIL_COMPLAINT_PREFERENCE)).length === 0) {
@@ -81,6 +82,7 @@ export async function alertOfficersOfComplaint({
       suppressionId,
       complaintType: event.complaintType,
       complainedEmailLogId,
+      raisedAt,
     },
   });
 }
@@ -105,19 +107,21 @@ async function memberNamesForAddress(recipient: string): Promise<string> {
 /**
  * Build and send the alert from its stored ids, on the first attempt and on
  * every re-send by the sweep. The address is read from the suppression row
- * now. If the block has been lifted meanwhile, every sentence about it would
- * be false, so the alert is withdrawn for good (`ALERT_WITHDRAWN`): a later
- * block of the same address clears the lift on the same row, and must not
- * bring this stale alert back; its own report raises its own alert.
+ * now. If the block has been lifted since the alert was raised, every sentence
+ * about it would be false, so the alert is withdrawn for good
+ * (`ALERT_WITHDRAWN`), even if the address was blocked again meanwhile: that
+ * block's own report raises its own alert. Each copy's row keeps the block's
+ * id, so the email retry job applies the same rule before it replays one
+ * (`email/complaint-alert-wanted.ts`, #5568).
  */
 export async function sendAdminEmailComplaintAlert(
   alert: EmailComplaintReplayAlert,
 ): Promise<AdminAlertRecipientsResult | typeof ALERT_WITHDRAWN> {
-  const suppression = await prisma.emailSuppression.findUnique({
-    where: { id: alert.suppressionId },
-    select: { email: true, suppressedAt: true, clearedAt: true },
+  const suppression = await findStandingEmailBlock({
+    id: alert.suppressionId,
+    since: alert.raisedAt ? new Date(alert.raisedAt) : null,
   });
-  if (!suppression?.suppressedAt || suppression.clearedAt) return ALERT_WITHDRAWN;
+  if (!suppression) return ALERT_WITHDRAWN;
 
   const complainedEmail = alert.complainedEmailLogId
     ? await prisma.emailLog.findUnique({
@@ -145,5 +149,6 @@ export async function sendAdminEmailComplaintAlert(
     templateName: EMAIL_COMPLAINT_TEMPLATE_NAME,
     templateData: data,
     preferenceKey: EMAIL_COMPLAINT_PREFERENCE,
+    reportedSuppressionId: suppression.id,
   });
 }

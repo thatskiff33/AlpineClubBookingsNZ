@@ -63,6 +63,12 @@ function isSameFeedbackEvent(
   );
 }
 
+/** An address that is blocked now: the one spelling of it, for every reader here. */
+const ACTIVE_BLOCK_WHERE = {
+  suppressedAt: { not: null },
+  clearedAt: null,
+} satisfies Prisma.EmailSuppressionWhereInput;
+
 export async function getActiveEmailSuppression(email: string) {
   const normalizedEmail = normalizeEmailAddress(email);
   if (!normalizedEmail) {
@@ -72,8 +78,25 @@ export async function getActiveEmailSuppression(email: string) {
   return prisma.emailSuppression.findFirst({
     where: {
       email: normalizedEmail,
-      suppressedAt: { not: null },
-      clearedAt: null,
+      ...ACTIVE_BLOCK_WHERE,
+    },
+  });
+}
+
+/**
+ * THE ONE ANSWER TO "DOES THE BLOCK THIS ALERT REPORTS STILL STAND?" (#5568),
+ * for the alert's sender and for the email retry job: the block, or null when
+ * it is lifted, gone, or was lifted at any time after `since`, when the alert
+ * was raised. A later block of the same address reuses the row, so without
+ * `since` an alert about the earlier block would read as true again; null is an
+ * alert the previous release stored, which carries no time.
+ */
+export async function findStandingEmailBlock({ id, since }: { id: string; since: Date | null }) {
+  return prisma.emailSuppression.findFirst({
+    where: {
+      id,
+      ...ACTIVE_BLOCK_WHERE,
+      ...(since ? { OR: [{ lastClearedAt: null }, { lastClearedAt: { lte: since } }] } : {}),
     },
   });
 }
@@ -165,10 +188,6 @@ export async function recordEmailFeedbackSuppression(
 
 export async function getEmailDeliverabilityTelemetry() {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const activeWhere = {
-    suppressedAt: { not: null },
-    clearedAt: null,
-  };
 
   const [
     activeCount,
@@ -177,18 +196,18 @@ export async function getEmailDeliverabilityTelemetry() {
     eventsLast24h,
     suppressions,
   ] = await Promise.all([
-    prisma.emailSuppression.count({ where: activeWhere }),
+    prisma.emailSuppression.count({ where: ACTIVE_BLOCK_WHERE }),
     prisma.emailSuppression.count({
-      where: { ...activeWhere, reason: "BOUNCE" },
+      where: { ...ACTIVE_BLOCK_WHERE, reason: "BOUNCE" },
     }),
     prisma.emailSuppression.count({
-      where: { ...activeWhere, reason: "COMPLAINT" },
+      where: { ...ACTIVE_BLOCK_WHERE, reason: "COMPLAINT" },
     }),
     prisma.emailSuppression.count({
       where: { lastEventAt: { gte: since } },
     }),
     prisma.emailSuppression.findMany({
-      where: activeWhere,
+      where: ACTIVE_BLOCK_WHERE,
       orderBy: [{ lastEventAt: "desc" }, { email: "asc" }],
       take: 50,
     }),
@@ -226,10 +245,12 @@ export async function clearEmailSuppression({
   clearedById: string;
   clearReason?: string | null;
 }) {
+  const now = new Date();
   const suppression = await prisma.emailSuppression.update({
     where: { id },
     data: {
-      clearedAt: new Date(),
+      clearedAt: now,
+      lastClearedAt: now,
       clearedById,
       clearReason: clearReason?.trim() || null,
     },

@@ -528,8 +528,6 @@ export async function retryFailedEmails(): Promise<{
         continue;
       }
 
-      if (!(await replayStillWanted(emailLog))) continue; // #5433: an ended waitlist offer is retired, not sent
-
       if (ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(emailLog.templateName)) {
         // #2362: `bookingId` is not enough to repeat the privacy decision. An
         // email address is not authority, and old rows do not record the member
@@ -586,6 +584,10 @@ export async function retryFailedEmails(): Promise<{
         });
       }
     }
+
+    // #5433, #5568: an ended waitlist offer, or an alert whose block was lifted, is
+    // retired, not sent. Asked of every row, last before the claim.
+    if (!(await replayStillWanted(emailLog))) continue;
 
     const retainedHtml =
       emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;

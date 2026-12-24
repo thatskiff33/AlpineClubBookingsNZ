@@ -178,10 +178,14 @@ describe("the stored email complaint alert (#5469)", () => {
   it("MUTATION: reads back with ids only, and refuses one without its suppression row", () => {
     expect(parseStoredReplayableAlert({ label: "l", alert: COMPLAINT })).toEqual({ label: "l", alert: COMPLAINT });
     expect(parseStoredReplayableAlert({ label: "l", alert: { ...COMPLAINT, complainedEmailLogId: "log-1" } })).not.toBeNull();
+    const raised = { ...COMPLAINT, raisedAt: "2026-07-01T00:00:00.000Z" }; // #5568
+    expect(parseStoredReplayableAlert({ label: "l", alert: raised })).toEqual({ label: "l", alert: raised });
     for (const broken of [
       { ...COMPLAINT, suppressionId: undefined },
       { ...COMPLAINT, complaintType: 3 },
       { ...COMPLAINT, complainedEmailLogId: 7 },
+      { ...COMPLAINT, raisedAt: 7 },
+      { ...COMPLAINT, raisedAt: "not a time" },
     ]) {
       expect(parseStoredReplayableAlert({ label: "l", alert: broken } as never)).toBeNull();
     }

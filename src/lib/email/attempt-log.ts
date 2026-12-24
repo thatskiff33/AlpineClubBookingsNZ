@@ -43,6 +43,7 @@ export async function recordEmailAttempt(params: {
   idempotencyKey?: string;
   deferDelivery?: boolean;
   onceEverClaim?: OnceEverClaimHandle;
+  reportedSuppressionId?: string;
 }): Promise<EmailAttemptLogResult> {
   const { bookingContext, persistHtmlBody, deferDelivery, idempotencyKey, onceEverClaim } = params;
   if (deferDelivery && (!idempotencyKey || !persistHtmlBody || params.hasAttachments)) {
@@ -79,6 +80,8 @@ export async function recordEmailAttempt(params: {
     // withheld ones — the retry cron re-evaluates the switch from this
     // column before it replays a FAILED row.
     bookingId: bookingContext === "none" ? null : bookingContext.bookingId,
+    // #5568: the block a complaint alert reports, re-read before a replay.
+    ...(params.reportedSuppressionId ? { reportedSuppressionId: params.reportedSuppressionId } : {}),
     // #2362: retries must repeat the current authority check from a durable
     // identity. `to` is deliberately never treated as proof of access.
     // The nullable override flag doubles as the provenance marker: null is
