@@ -416,10 +416,12 @@ describe("#30: Sentry Session Replay", () => {
       fs.readFileSync(path.resolve(process.cwd(), file), "utf-8");
 
     const policy = read("src/components/sentry-replay-policy.tsx");
-    expect(policy).toContain(
-      "Sentry.replayIntegration({ maskAllText: true, blockAllMedia: true })"
+    expect(policy).toContain("startRedactedReplay();");
+    // The one place that creates it (its behaviour: sentry-replay-redaction.test.ts).
+    expect(policy).not.toContain("replayIntegration(");
+    expect(read("src/lib/sentry-replay-redaction.ts")).toMatch(
+      /Sentry\.replayIntegration\(\{\s*maskAllText: true,\s*blockAllMedia: true,/
     );
-    expect(policy).toContain("Sentry.getReplay()?.start()");
     expect(read("src/app/layout.tsx")).toContain("<SentryReplayPolicy");
   });
 

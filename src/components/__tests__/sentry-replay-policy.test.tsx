@@ -11,6 +11,7 @@ vi.mock("@sentry/nextjs", () => ({
   getReplay: () => sentry.replay,
   replayIntegration: sentry.replayIntegration,
   addIntegration: sentry.addIntegration,
+  addEventProcessor: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => window.location.pathname }));
 vi.mock("@/lib/observability/browser-sentry-client", () => ({
@@ -21,9 +22,9 @@ import { SENTRY_REPLAY_POLICY_CHANGED, SENTRY_REPLAY_POLICY_PATH } from "@/lib/p
 
 beforeEach(() => {
   sentry.replay = undefined;
-  sentry.replayIntegration.mockReset();
-  sentry.addIntegration.mockReset().mockImplementation(() => {
-    sentry.replay = { start: vi.fn(), stop: vi.fn() };
+  sentry.replayIntegration.mockReset().mockImplementation(() => ({ _recordingOptions: {} }));
+  sentry.addIntegration.mockReset().mockImplementation((replay: object) => {
+    sentry.replay = Object.assign(replay, { start: vi.fn(), stop: vi.fn() });
   });
   sentry.ready = Promise.resolve("https://example.invalid");
 });
@@ -37,7 +38,7 @@ describe("club opt-in for Sentry Replay", () => {
   });
   it("starts only after opt-in, masks content, and stops when disabled", async () => {
     const view = render(<SentryReplayPolicy enabled />);
-    await waitFor(() => expect(sentry.replayIntegration).toHaveBeenCalledWith({ maskAllText: true, blockAllMedia: true }));
+    await waitFor(() => expect(sentry.replayIntegration).toHaveBeenCalledWith(expect.objectContaining({ maskAllText: true, blockAllMedia: true })));
     expect(sentry.replay?.start).toHaveBeenCalledOnce();
     const replay = sentry.replay;
     view.rerender(<SentryReplayPolicy enabled={false} />);

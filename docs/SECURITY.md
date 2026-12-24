@@ -128,9 +128,12 @@ and its purpose, including what information can leave the application for
 Sentry and the applicable retention. Review the Sentry project's retention and
 access settings as part of that disclosure. Ordinary error reporting and
 session replay are separate decisions; enabling error reporting does not
-constitute the club's Replay opt-in. A recording stores the page's address, which
-masking does not cover, so Replay does not run at an address the log redactor
-knows carries a token, such as an emailed link waiting for its button.
+constitute the club's Replay opt-in. A recording stores addresses, which masking
+does not cover: the page's own, the ones visited, and every link in the page. So
+`src/lib/sentry-replay-redaction.ts` redacts each one before the recording stores
+it, and the replay's summary before it is sent. Replay also does not run at an
+address the log redactor knows carries a token, such as an emailed link waiting
+for its button.
 
 Sentry's session tracking is a third thing, and it is off on the server and in
 the browser (#5262): the server sends Sentry no count of requests and no session

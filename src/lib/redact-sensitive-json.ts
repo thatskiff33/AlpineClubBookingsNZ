@@ -526,6 +526,20 @@ const ENCODED_TOKEN_PATH_PATTERN = new RegExp(
   "gi"
 );
 
+/**
+ * The rules above and the query ones, on their own: every secret an ADDRESS
+ * carries, blanked out wherever in `value` the address stands.
+ * `redactSensitiveText` starts with this. A Sentry Replay recording stops here,
+ * because the rest judges whole log lines: one run of digits would blank a
+ * page's entire stylesheet.
+ */
+export function redactAddressSecrets(value: string): string {
+  return redactSensitiveQueryString(value)
+    .replace(TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
+    .replace(ENCODED_TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
+    .replace(TOKEN_QUERY_VALUE_PATTERN, `$1${REDACTED_SECRET}`);
+}
+
 function redactSensitiveTextValue(
   value: string,
   ctx: RedactionContext
@@ -535,15 +549,12 @@ function redactSensitiveTextValue(
     return redactedJsonCandidate;
   }
 
-  const redactedValue = redactSensitiveQueryString(value)
-    .replace(TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
-    .replace(ENCODED_TOKEN_PATH_PATTERN, `$1${REDACTED_SECRET}`)
+  const redactedValue = redactAddressSecrets(value)
     .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, quote: string, key: string) =>
       isSensitiveJsonKey(key)
         ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
         : match
     )
-    .replace(TOKEN_QUERY_VALUE_PATTERN, `$1${REDACTED_SECRET}`)
     .replace(TOKEN_KEY_VALUE_PATTERN, `$1$2${REDACTED_SECRET}`)
     .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
     .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);
