@@ -5119,7 +5119,7 @@ Officers are told of an automatic answer and can undo it (owner, #5535).
   owed on its own row (INV-PAY-142). A canceled one's mark clears, on status
   alone, unless another row owes it.
 - The journal follows in the transaction: `refund-answer:<id>` pays the
-  debt through its slice's reservation; Undo reverses both once, the cash
+  debt through its slice's reservation; Undo reverses both once; cash
   stands. The census lists disagreement.
 - The automatic writer locks the Payment row, an officer's `lock(1)` first. A
   lost claim writes nothing.
