@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import { earlierKeyRefundsToHold, type CardRefundSenderRow } from "@/lib/card-refund-earlier-key-refund";
@@ -12,13 +13,14 @@ import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
  */
 const OWED = 4_000;
 const slice = (overrides: Partial<RefundAllocationSlice> = {}): RefundAllocationSlice => ({ paymentTransactionId: "charge", amountCents: OWED, ...overrides });
-const row = (id: string, overrides: Partial<CardRefundSenderRow> = {}): CardRefundSenderRow => ({
+type RowOverrides = Partial<Omit<CardRefundSenderRow, "allocationPlan">> & { allocationPlan?: RefundAllocationSlice[] };
+const row = (id: string, { allocationPlan = [slice()], ...overrides }: RowOverrides = {}): CardRefundSenderRow => ({
   id,
   type: "REFUND_BOOKING_MODIFICATION",
   idempotencyKey: `recovery_${id}`,
   stripeKeyPrefix: `modify_dates_refund_${id}`,
   bookingId: "booking",
-  allocationPlan: [slice()],
+  allocationPlan: allocationPlan as unknown as Prisma.JsonArray,
   ...overrides,
 });
 /** The cancellation's row: its refunds carry their own metadata, unlike an edit's. */
@@ -111,7 +113,7 @@ describe("a refund whose slice key a row of this debt builds", () => {
     expect(holds(raised, [cancel], [app, stamped("re_app2", raised)], [refund("re_dashboard")])).toEqual(["re_app", "re_app2"]);
   });
   it("ignores a refund this plan is marked with, and a slice already made", () => {
-    const made = { ...raised, allocationPlan: [slice({ madeRefundId: "re_mine" })] } as CardRefundSenderRow;
+    const made = { ...raised, allocationPlan: row("plan", { allocationPlan: [slice({ madeRefundId: "re_mine" })] }).allocationPlan };
     expect(holds(made, [cancel], [stamped("re_app", cancel), stamped("re_mine", cancel)], [refund("re_dashboard")])).toEqual([]);
   });
 });

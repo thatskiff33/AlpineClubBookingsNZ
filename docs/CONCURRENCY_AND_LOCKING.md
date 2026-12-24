@@ -9349,8 +9349,8 @@ it uses no other row's. `charge.refunded` marks a dead row without it too, and
 pairs by the row's metadata, charge, cents and window under the #4312 rules.
 Limits: a refund Stripe makes after the listing was read is not seen. A slice
 another refund has already paid is not checked, because nothing is sent for it.
-And a refund a script made through Stripe's API, naming the booking but no
-`reason`, reads as made outside the app; the Stripe dashboard cannot make one.
+And a refund whose metadata names the booking but no `reason`, which no door of
+the app makes (a script calling Stripe could), reads as made outside the app.
 If it fails later and nothing recorded which debt it paid, the row raised for it
 does not know the row before it, so an earlier refund by that row is not found.
 
