@@ -690,8 +690,8 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
 
   it("a fault that is not the journal's refusal is never swallowed by a catch-up", async () => {
     const t = await dashboardRefund();
-    const createMany = t.db.tx.memberMoneyRefundReservation.createMany;
-    t.db.tx.memberMoneyRefundReservation.createMany = (async () => { throw new Error("connection lost"); }) as unknown as typeof createMany;
+    const reservations = t.db.tx.memberMoneyRefundReservation;
+    reservations.createMany = (async () => { throw new Error("connection lost"); }) as unknown as typeof reservations.createMany;
     await expect(t.answer("automatic")).rejects.toThrow("connection lost");
   });
 

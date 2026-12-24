@@ -69,7 +69,7 @@ const journalDoors = vi.hoisted(() => ({
   resolveCardRefundObligation: vi.fn(async () => ({ scope: "cancellation", id: "b-1" })),
 }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
-  recoveryRowSlices: (await importOriginal<typeof import("@/lib/member-money/doors")>()).recoveryRowSlices,
+  recoveryRowSlices: ((await importOriginal()) as typeof import("@/lib/member-money/doors")).recoveryRowSlices,
   resolveBookingMoneyPostingContext: async () => ({ journal: "context" }),
   resolveCardRefundObligation: journalDoors.resolveCardRefundObligation,
   postPaidAnotherWayClose: (...args: unknown[]) => {
