@@ -10,9 +10,10 @@ type SentryStreamedSpan = Parameters<NonNullable<SentryInitOptions["beforeSendSp
 const DENIED_KEY_PARTS = ["forwarded", "-ip", "remote-", "via", "-user"];
 /**
  * Next's client router repeats the page's own address in these request headers,
- * token and all (#5954). `deploy/caddy/log-redaction.caddy` drops the same two.
+ * token and all (#5954). `deploy/caddy/log-redaction.caddy` drops the same two,
+ * and `sentry-privacy-options.test.ts` checks that it does.
  */
-const ROUTER_ADDRESS_HEADERS = ["next-url", "next-router-state-tree"];
+export const ROUTER_ADDRESS_HEADERS = ["next-url", "next-router-state-tree"];
 
 // The breached-password range path (#4610, INV-AUTH-006). Sentry instruments
 // native fetch, so its outgoing-request span and fetch breadcrumb would carry
@@ -194,12 +195,15 @@ export function redactTokensInText(text: string): string {
 /**
  * The shared `beforeSendSpan`. Spans never pass through `beforeSend`, and
  * Next's root span carries the raw request URL, so an emailed link's token,
- * live until its button is pressed (`INV-AUTH-017`), is blanked out here.
+ * live until its button is pressed (`INV-AUTH-017`), is blanked out here. The
+ * browser's own name is left alone: the redactor reads the date in Firefox's as
+ * a phone number.
  */
 function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
   const scrubbed = scrubBreachedPasswordRangeSpan(span);
   scrubbed.name = redactTokensInText(scrubbed.name);
   for (const [key, value] of Object.entries(scrubbed.attributes ?? {})) {
+    if (key.includes("user_agent")) continue;
     if (typeof value === "string") {
       scrubbed.attributes[key] = redactTokensInText(value);
     } else if (Array.isArray(value)) {

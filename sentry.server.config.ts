@@ -7,6 +7,7 @@ import {
 } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
+  redactTokensInText,
   scrubBreachedPasswordRangeDeep,
   SENTRY_PRIVACY_INIT_OPTIONS,
 } from "@/lib/sentry-privacy-options";
@@ -33,6 +34,11 @@ Sentry.init({
 
     if (event.message) {
       event.message = redactSensitiveText(event.message);
+    }
+
+    // #5954: often `METHOD <raw path>`, and a path can hold a live token.
+    if (event.transaction) {
+      event.transaction = redactTokensInText(event.transaction);
     }
 
     if (event.request?.url) {

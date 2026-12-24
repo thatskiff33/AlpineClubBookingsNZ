@@ -278,7 +278,7 @@ describe("/login/magic", () => {
     expect(mocks.signIn).toHaveBeenCalledWith("magic-link", { token: TOKEN, redirect: false });
     expect(replaceState).toHaveBeenCalledWith(null, "", "/login/magic");
     expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.signIn.mock.invocationCallOrder[0]!,
+      mocks.assign.mock.invocationCallOrder[0]!,
     );
   });
 
@@ -291,15 +291,17 @@ describe("/login/magic", () => {
   });
 
   it.each([
-    ["the request fails", () => Promise.reject(new TypeError("Failed to fetch"))],
-    ["there is no result", () => Promise.resolve(undefined)],
-    ["the server fails", () => Promise.resolve({ error: "Configuration" })],
-  ])("when %s, it keeps the link and offers another press", async (_case, outcome) => {
+    ["the request fails", 0, () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["there is no result", 0, () => Promise.resolve(undefined)],
+    ["the server fails", 1, () => Promise.resolve({ error: "Configuration" })],
+  ])("when %s, it keeps the link and offers another press", async (_case, scrubs, outcome) => {
     mocks.signIn.mockImplementationOnce(outcome);
     await openLink(<MagicLinkPage />);
     fireEvent.click(button(label));
     expect(await screen.findByText(EMAIL_LINK_RETRY_MESSAGE)).toBeVisible();
     expect(screen.queryByText(/didn't work|already been used/)).toBeNull();
+    // With no answer the address keeps the link, so a reload or Back works too.
+    expect(replaceState).toHaveBeenCalledTimes(scrubs);
 
     signedInWith({ required: false });
     fireEvent.click(button("Try again"));
@@ -331,9 +333,12 @@ describe("/login/magic", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("never offers the spent link again once signed in", async () => {
+  it.each([
+    ["is lost", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["is cut short", async () => new Response("{")],
+  ])("goes on when the two-factor answer %s, and never offers the spent link again", async (_case, reply) => {
     signedInWith({});
-    mocks.fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    mocks.fetch.mockImplementationOnce(reply);
     await openLink(<MagicLinkPage />);
     fireEvent.click(button(label));
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith("/admin"));

@@ -59,16 +59,21 @@ async function resolvePostAuthLanding(): Promise<string> {
 // No answer also means null: the link is spent by now, so there is nothing to
 // retry, and the server sends an open challenge to its page either way.
 async function resolveTwoFactorPath(): Promise<string | null> {
-  const response = await fetch("/api/auth/2fa/status", {
+  const twoFactorStatus = await fetch("/api/auth/2fa/status", {
     credentials: "same-origin",
-  }).catch(() => null);
-  if (!response?.ok) return null;
-  const twoFactorStatus = (await response.json()) as {
-    required?: boolean;
-    verified?: boolean;
-    enrolled?: boolean;
-    forcePasswordChange?: boolean;
-  };
+  })
+    .then(async (response) =>
+      response.ok
+        ? ((await response.json()) as {
+            required?: boolean;
+            verified?: boolean;
+            enrolled?: boolean;
+            forcePasswordChange?: boolean;
+          })
+        : null,
+    )
+    .catch(() => null);
+  if (!twoFactorStatus) return null;
 
   if (twoFactorStatus.forcePasswordChange) {
     return "/change-password";
@@ -91,14 +96,17 @@ const LINK_REFUSED = new Set(["CredentialsSignin", "AccessDenied"]);
  * `signIn`, or null when no usable answer came back. `signIn` leaves this page
  * for the Auth.js error page when the site does not answer its first request,
  * which would lose the token held in memory, so that request is tried first.
+ * With no answer the address keeps the token, so a reload or Back still works.
  */
 async function trySignIn(token: string) {
   try {
     if (!(await getProviders())) return null;
+    const result = await signIn("magic-link", { token, redirect: false });
+    if (!result) return null;
     // Remove the token from the visible URL / history so the single-use secret
     // does not linger in the address bar or the back/forward stack.
     window.history.replaceState(null, "", "/login/magic");
-    return (await signIn("magic-link", { token, redirect: false })) ?? null;
+    return result;
   } catch {
     return null;
   }
@@ -106,8 +114,8 @@ async function trySignIn(token: string) {
 
 function MagicSignIn() {
   const searchParams = useSearchParams();
-  // Read once: the press scrubs the URL, and the search params follow it. The
-  // copy in memory is what a refused attempt retries with.
+  // Read once: an answered press scrubs the URL, and the search params follow
+  // it. The copy in memory is what a refused attempt retries with.
   const [token] = useState(() => searchParams.get("token") ?? "");
   const [status, setStatus] = useState<Status>(token ? "ready" : "error");
   // A second press can arrive before the button is gone.

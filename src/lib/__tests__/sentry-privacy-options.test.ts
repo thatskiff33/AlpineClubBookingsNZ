@@ -11,6 +11,7 @@ import {
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactTokensInText,
+  ROUTER_ADDRESS_HEADERS,
   scrubBreachedPasswordRange,
   scrubBreachedPasswordRangeDeep,
   scrubBreachedPasswordRangeSpan,
@@ -338,10 +339,17 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
       "sentry.op": "http.server",
       "http.response.status_code": 200,
       "http.request.header.accept": ["text/html"],
+      // The redactor reads `20100101` as a phone number.
+      "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0",
     };
     const span = sent("GET /booking-requests/verify/[token]", { ...ordinary });
     expect(span.name).toBe("GET /booking-requests/verify/[token]");
     expect(span.attributes).toEqual(ordinary);
+  });
+
+  it.each(ROUTER_ADDRESS_HEADERS)("Caddy's log filter drops %s as well", (header) => {
+    const filter = readFileSync(path.join(ROOT, "deploy/caddy/log-redaction.caddy"), "utf8");
+    expect(filter.toLowerCase()).toMatch(new RegExp(`^\\s*request>headers>${header} delete$`, "m"));
   });
 
   it("redacts what comes before a bracket", () => {
