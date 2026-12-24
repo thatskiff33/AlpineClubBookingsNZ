@@ -79,7 +79,9 @@ function createsXeroWouldEmail(bookingId: string, paymentId: string) {
  * another caller's create, or to an officer's Retry, is given that row, without
  * the edit's instruction; and a create the first marking was too early for can
  * have been claimed by a Retry behind the edit's own. So a live row an edit has
- * marked never stands for the others.
+ * marked never stands for the others, the waiting one just marked included: it
+ * can have failed and been given back since it was read, and another caller's
+ * create have been inserted, and failed, in between.
  *
  * A failure of the first statement leaves the last, which covers the failed
  * creates too, to mark them all. If that fails as well: with a live create the
@@ -101,25 +103,29 @@ export async function markBookingInvoiceCreatesAskedByEdit(
       return false;
     },
   );
+  let reused = live;
   try {
-    if (live && failedCreatesMarked && (await markWaitingCreate(live))) return;
-    await markCreatesThatCanRun(bookingId, paymentId, live);
+    if (live && failedCreatesMarked && (await markWaitingCreate(live))) {
+      reused = { ...live, invoiceEmailDelivery: XERO_INVOICE_EMAIL_ASKED_BY_EDIT };
+    }
+    await markCreatesThatCanRun(bookingId, paymentId, reused);
   } catch (error) {
-    if (!live) throw error;
-    logMarkingFailed(error, bookingId, live);
+    if (!reused) throw error;
+    logMarkingFailed(error, bookingId, reused);
   }
 }
 
 /**
- * A create inserted for any caller but an edit (#5603), on the instruction it
- * was given (booking creation) or inherited before the insert (the
- * missing-invoices tool). A booking edit can have queued its own create in
- * between, and that one failed, so this row holds an instruction from before the
- * edit, and the edit's markings were too early for it. One create may be active
- * per invoice, so the edit's had ended when this one was inserted, and a read now
- * sees it. Where the edit instead reused a create, or was handed another
- * caller's, its ask is only a mark, which may not have committed yet: the edit
- * then marks this row itself (`markCreatesThatCanRun`).
+ * A create inserted for any caller but an edit that asked the member itself
+ * (#5603), on the instruction it was given (booking creation) or inherited before
+ * the insert (the missing-invoices tool, an edit that did not ask). An edit that
+ * asked can have queued its own create in between, and that one failed, so this
+ * row holds an instruction from before the edit, and the edit's markings were too
+ * early for it. One create may be active per invoice, so the edit's had ended
+ * when this one was inserted, and a read now sees it. Where the edit instead
+ * reused a create, or was handed another caller's, its ask is only a mark, which
+ * may not have committed yet: the edit then marks this row itself
+ * (`markCreatesThatCanRun`).
  *
  * It asks whether ANY other create records an edit's ask, not what the newest
  * one records: a create a marking missed can be newer than the edit's and would
@@ -159,10 +165,10 @@ export async function markCreateAnEditOvertook(
 }
 
 /**
- * Says what the officer should look at: the row as it was read, and the member's
- * possible second, larger ask. The create left unmarked can be another of the
- * invoice's, where the row read is the edit's own, so the key they share is
- * logged too.
+ * Says what the officer should look at: the row as it was read, or as this
+ * marking left it, and the member's possible second, larger ask. The create left
+ * unmarked can be another of the invoice's, where the row named is marked
+ * already, so the key they share is logged too.
  */
 function logMarkingFailed(error: unknown, bookingId: string, create: LiveCreate) {
   logger.error(
@@ -217,12 +223,13 @@ async function markWaitingCreate(live: LiveCreate): Promise<boolean> {
 
 /**
  * A create that is running, or was claimed since it was read, marked where it
- * runs (#5603). By the invoice's key, not the row read: an officer's Retry can
- * have claimed another of its failed creates meanwhile. One statement over
- * every status a create can still run from: a run that fails, or gives its row
- * back, while this waits on the row is re-checked as that write left it, so the
- * mark lands either way. It writes the instruction alone, never the status or
- * claim, so the run's own outcome write is unaffected.
+ * runs (#5603), and any other the statements before this one missed; once the
+ * waiting create is marked it normally finds none. By the invoice's key, not the
+ * row read: an officer's Retry can have claimed another of its failed creates
+ * meanwhile. One statement over every status a create can still run from: a run
+ * that fails, or gives its row back, while this waits on the row is re-checked as
+ * that write left it, so the mark lands either way. It writes the instruction
+ * alone, never the status or claim, so the run's own outcome write is unaffected.
  *
  * Run once more when it marked any. While it waited, that same write can have
  * let another caller insert a create, which this statement's snapshot is too old

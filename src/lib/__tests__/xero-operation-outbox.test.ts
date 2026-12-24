@@ -793,6 +793,60 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(runningCreateMarkings()).toEqual([[runningCreateMarking], [runningCreateMarking]]);
     });
 
+    it("marks another caller's create inserted while the waiting one it read was failed, and since given back (#5603)", async () => {
+      waitingCreate("PENDING", null);
+      // The reused create fails after the edit's failed-creates statement. Another caller's create is then
+      // inserted, finds no edit's ask, and fails; and the reused one is given back before its own mark.
+      const rows = [{ id: "op_waiting", status: "PENDING", invoiceEmailDelivery: null as string | null }];
+      mocks.updateManyOperation.mockImplementation(async ({ where, data }: { where: { id?: string; status: string | { in: string[] } }; data: { invoiceEmailDelivery: string } }) => {
+        const statuses = typeof where.status === "string" ? [where.status] : where.status.in;
+        const matched = rows.filter((row) => (!where.id || row.id === where.id) && statuses.includes(row.status) && row.invoiceEmailDelivery === null);
+        for (const row of matched) row.invoiceEmailDelivery = data.invoiceEmailDelivery;
+        if (where.status === "FAILED") rows.push({ id: "op_other", status: "FAILED", invoiceEmailDelivery: null });
+        return { count: matched.length };
+      });
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(waitingCreateMarkings()).toHaveLength(1);
+      expect(rows).toEqual([
+        { id: "op_waiting", status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+        { id: "op_other", status: "FAILED", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+      ]);
+    });
+
+    it("warns of nothing when the waiting create it just marked was the only one to mark (#5603)", async () => {
+      waitingCreate("PENDING", "SEND");
+      mocks.updateManyOperation.mockImplementation(async (args: { where: { id?: string } }) => ({ count: args.where.id ? 1 : 0 }));
+      vi.mocked(logger.warn).mockClear();
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(waitingCreateMarkings()).toHaveLength(1);
+      expect(runningCreateMarkings()).toEqual([[runningCreateMarking]]);
+      expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
+    });
+
+    it("answers the waiting create it just marked when marking every other one fails, and logs what to check (#5603)", async () => {
+      waitingCreate("PENDING", "SEND");
+      const lost = new Error("connection lost");
+      mocks.updateManyOperation.mockImplementation(async (args: { where: { status: unknown } }) => {
+        if (typeof args.where.status === "object") throw lost;
+        return { count: 1 };
+      });
+      vi.mocked(logger.error).mockClear();
+
+      await expect(
+        enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" }),
+      ).resolves.toMatchObject({ queueOperationId: "op_waiting" });
+
+      // The row as it now stands: marked, so any unmarked create is another with its key.
+      expect(vi.mocked(logger.error)).toHaveBeenCalledWith(
+        { err: lost, bookingId: "booking_1", correlationKey: runningCreateMarking.where.correlationKey, operationId: "op_waiting", status: "PENDING", invoiceEmailDelivery: "ASKED_BY_EDIT" },
+        expect.stringMatching(/the create named here or another with its correlation key/),
+      );
+    });
+
     it("marks another caller's create when its insert won the race (#5603)", async () => {
       // `startXeroSyncOperation` answers the winner's row, without the edit's instruction.
       mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_waiting", status: "RUNNING", invoiceEmailDelivery: null });
@@ -875,7 +929,7 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(vi.mocked(logger.warn)).not.toHaveBeenCalled();
     });
 
-    describe("a create queued by a caller that is not an edit, that an edit overtakes (#5603)", () => {
+    describe("a create queued by any caller but an edit that asked the member itself, that such an edit overtakes (#5603)", () => {
       // The inherited instruction as read before the insert, then after it.
       function inheritedReads(before: string | null, after: string | null | Error) {
         let reads = 0;
