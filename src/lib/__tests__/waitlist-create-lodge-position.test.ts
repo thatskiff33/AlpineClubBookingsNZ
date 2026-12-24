@@ -133,6 +133,24 @@ import {
   type WaitlistedBookingInput,
 } from "@/lib/booking-create"
 import { resolvePromotionsInTransaction } from "@/lib/booking-create-promo"
+import { logAudit } from "@/lib/audit"
+import { recordBookingEvent } from "@/lib/booking-events"
+
+function waitlistInput(overrides: Partial<WaitlistedBookingInput> = {}) {
+  return {
+    effectiveMemberId: "member-b",
+    isOnBehalf: false,
+    sessionUserId: "member-b",
+    checkIn: new Date("2026-08-10"),
+    checkOut: new Date("2026-08-12"),
+    lodgeId: "lodge-b",
+    guestDietarySeeding: bookingGuestDietarySeeding(false),
+    guests: [
+      { firstName: "Bea", lastName: "Member", ageTier: "ADULT", isMember: true, memberId: "member-b" },
+    ],
+    ...overrides,
+  } as WaitlistedBookingInput
+}
 
 describe("createWaitlistedBooking per-lodge position", () => {
   beforeEach(() => {
@@ -272,5 +290,29 @@ describe("createWaitlistedBooking per-lodge position", () => {
       "redeem:zz-promo",
       "redeem:aa-promo",
     ])
+  })
+
+  it("keeps the entry and its records when the member cannot be read for the emails (ALP-1082)", async () => {
+    mocks.memberFindUnique.mockRejectedValue(new Error("connection lost"))
+
+    const result = await createWaitlistedBooking(waitlistInput())
+
+    expect(result).toMatchObject({ booking: { id: "booking-b" }, position: 1 })
+    expect(logAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking.waitlisted", entityId: "booking-b" }),
+    )
+    expect(recordBookingEvent).toHaveBeenCalledWith(expect.objectContaining({ bookingId: "booking-b" }))
+    expect(mocks.sendWaitlistConfirmationEmail).not.toHaveBeenCalled()
+    expect(mocks.sendAdminNewBookingAlert).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { notifyMember: false, sent: 0 },
+    { notifyMember: true, sent: 1 },
+  ])("sends both notices $sent times when the officer's email choice is $notifyMember", async ({ notifyMember, sent }) => {
+    await createWaitlistedBooking(waitlistInput({ isOnBehalf: true, sessionUserId: "admin-1", notifyMember }))
+
+    expect(mocks.sendWaitlistConfirmationEmail).toHaveBeenCalledTimes(sent)
+    expect(mocks.sendAdminNewBookingAlert).toHaveBeenCalledTimes(sent)
   })
 })
