@@ -15,6 +15,7 @@ import {
 } from "../../payment-recovery-keys";
 import { refundFamilyKey } from "./application-state";
 import { memberMoneyEventKeys, type RefundObligationScope } from "./keys";
+import { refundAnswerChain } from "./refund-family";
 import type { CardRefundObligationRef } from "./refund-reservations";
 
 /**
@@ -80,11 +81,13 @@ type Db = Pick<Prisma.TransactionClient, "memberMoneyEvent" | "manualRefundTask"
 
 /**
  * The debts an applied card refund paid, distinct and in application order: its R12's, or (review L4) those of
- * the answer that applied it later, with the event that applied them. Null when neither applies a debt. The one
- * reader of "what a card refund paid" (`INV-SSOT`): the recovery map and the refund note's manifest both use it.
+ * the answer that applied it later, with the event that applied them (#5535: the last of its answers no officer undid,
+ * `refundAnswerChain`). Null when neither applies a debt. The one reader of "what a card refund paid" (`INV-SSOT`):
+ * the recovery map and the refund note's manifest both use it.
  */
 export async function cardRefundAppliedObligations(db: Pick<Prisma.TransactionClient, "memberMoneyEvent">, stripeRefundId: string): Promise<{ eventKey: string; obligationKeys: string[] } | null> {
-  return appliedObligationsOfEvents(db, [memberMoneyEventKeys.refund(stripeRefundId), memberMoneyEventKeys.refundAnswer(stripeRefundId)]);
+  const { applied } = await refundAnswerChain(db, stripeRefundId);
+  return appliedObligationsOfEvents(db, [memberMoneyEventKeys.refund(stripeRefundId), ...(applied ? [applied] : [])]);
 }
 
 /**

@@ -7,10 +7,12 @@ import { eventPosted } from "./booking-journal-read";
 import { lineDebtor, receiptFactContext } from "./booking-receipts";
 import { isBookingJournalInactive, type BookingJournalContext } from "./journal-activity";
 import { memberMoneyApplicationKeys, memberMoneyEventKeys } from "./keys";
-import type { MemberMoneyPostingContext, MemberMoneySource } from "./plan";
+import { MemberMoneyPlanError, type MemberMoneyPostingContext, type MemberMoneySource } from "./plan";
 import { postMemberMoneyEvent, releaseMemberMoneyRefundReservation, reverseMemberMoneyJournal } from "./post";
-import { refundFamilyTip, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
+import { refundAnswerChain, refundFamilyTip, stripeKeyOfReservation, type RefundBooking } from "./refund-family";
+import { refundDoorOfObligationKey, resolveCardRefundObligation } from "./refund-obligation-map";
 import { refundDebtor } from "./refund-obligations";
+import { claimCardRefundSlice, recoveryRowSlices, reserveCardRefundSlice, sliceOfUndoneDashboardAnswers, type CardRefundSliceReservation } from "./refund-reservations";
 
 /**
  * R12 AND R13 IN THE ONE CASH WRITER (#4516, Ledger M4c; design R12/R13). `recordStripeRefundsAgainstTransaction`
@@ -25,9 +27,20 @@ import { refundDebtor } from "./refund-obligations";
  *   Cr Stripe clearing. Never guessed onto a debt.
  * - **An answer** (`refund-answer:<id>`): a key that arrives after an unapplied R12 reclassifies its Dr AR to RP
  *   through that key's reservation, while the refund still counts. No cash moves again.
+ * - **A late refund of ours** (#5535): Stripe's reply was lost, a dashboard refund was answered to the slice, and that
+ *   answer has since been undone or has failed. No reservation is left for the refund to consume, so its key's next
+ *   generation is reserved and answered here (`applyLateRefund`), only when nothing but those answers used the key.
+ * - **A dashboard refund** (#5535, `INV-PAY-176`): Stripe made it under no key of ours, so its R12 posts unapplied and
+ *   its answer follows `CardRefundDashboardAnswer`, the one record of what it paid (`applyDashboardAnswer`). The
+ *   automatic answer, an officer's and an Undo each run this writer in their own transaction; every later run of it on
+ *   the payment catches up one that missed.
+ * - **What the journal's rules refuse** (#5535): a refund's cash (R12, R13) must post with the record of it, so its
+ *   refusal is the caller's. An answer, or taking back one no longer given, is caught up by any later run, so its
+ *   refusal never stops a refund being recorded (`catchUp`); the census lists what it left.
  * - **R13**: a refund that counted and then failed or was cancelled reverses, once, its answer, its R12 and the
  *   funding of the reservation it answered, in that order, so the debt is owed again and its receipt is free to
- *   fund the re-send. A failed refund whose key's reservation is still open releases it (REFUSED) with its
+ *   fund the re-send. A release before #5535 reversed only a refund's first answer; a later run here reverses one
+ *   it left standing. A failed refund whose key's reservation is still open releases it (REFUSED) with its
  *   funding, when its failure is first seen: an R12 that posted unapplied and was never answered, at its R13
  *   (review L3); a refund that never counted, in the delivery that first records it. Never on a later run or a
  *   redelivery: by then the key may be reserved afresh for a re-send (`reservationGenerationKey`) that is not its.
@@ -36,9 +49,11 @@ import { refundDebtor } from "./refund-obligations";
 type Db = Prisma.TransactionClient;
 type RefundRow = { stripeRefundId: string; stripePaymentIntentId: string | null; amountCents: number; status: string; stripeCreatedAt: Date | null; createdAt: Date; updatedAt: Date };
 
+type PostedJournal = NonNullable<Awaited<ReturnType<typeof journalOf>>>;
+
 async function journalOf(tx: Db, eventKey: string) {
   const event = await tx.memberMoneyEvent.findUnique({ where: { eventKey }, select: { journal: { select: { id: true, reversedBy: { select: { id: true } },
-    applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true } } } } } });
+    applications: { select: { id: true } }, lines: { where: { account: "MEMBER_RECEIVABLE" }, select: { debtorKind: true, memberId: true, organisationId: true, evidence: true } } } } } });
   return event?.journal ?? null;
 }
 
@@ -59,9 +74,38 @@ async function answeringReservation(tx: Db, bookingId: string, row: RefundRow, a
   return { ...reservation, rootKey: refundFamilyKey(state.obligations.find((o) => o.id === reservation.obligationId)!.key) };
 }
 
-async function reverse(tx: Db, context: MemberMoneyPostingContext, journalId: string, refundId: string, reason: string) {
-  await reverseMemberMoneyJournal(tx, context, { reversesJournalId: journalId, origin: "STRIPE",
+async function reverse(tx: Db, context: MemberMoneyPostingContext, journalId: string, refundId: string, reason: string,
+  by: { origin: "STRIPE" | "OFFICER"; actorMemberId?: string | null } = { origin: "STRIPE" }) {
+  await reverseMemberMoneyJournal(tx, context, { reversesJournalId: journalId, ...by,
     source: { kind: "REFUND", id: refundId, version: memberMoneyEventKeys.reversal(journalId) }, reason });
+}
+
+type CatchUp = (stripeRefundId: string, post: () => Promise<number>) => Promise<number>;
+
+/**
+ * THE ONE CATCH-UP STEP (#5535): post all of it or none. What the journal's rules refuse (`MemberMoneyPlanError`: a broken
+ * cap, a slice another refund pays) takes back what this step posted and goes no further, so one answer that cannot be
+ * posted never stops the payment's other refunds being recorded; any other fault is the caller's. A refusal is an
+ * error in a run that first recorded or answered the refund or undid an answer, and for an answer tried after this run's
+ * reversals posted one; otherwise it is a warning, because a cap that never clears is refused on every run.
+ */
+function catchUpStep(tx: Db, bookingId: string, isNew: (stripeRefundId: string) => boolean): CatchUp {
+  return async (stripeRefundId, post) => {
+    let posted = 0;
+    await tx.$executeRaw`SAVEPOINT member_money_catch_up`;
+    try {
+      posted = await post();
+      // Nothing answered: what the step reserved on the way is not left behind.
+      if (posted === 0) await tx.$executeRaw`ROLLBACK TO SAVEPOINT member_money_catch_up`;
+    } catch (error) {
+      if (!(error instanceof MemberMoneyPlanError)) throw error;
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT member_money_catch_up`;
+      logger[isNew(stripeRefundId) ? "error" : "warn"]({ err: error, bookingId, stripeRefundId },
+        "The journal refused to bring a card refund's answer up to date; the refund is recorded and the refund census lists it (#5535)");
+    }
+    await tx.$executeRaw`RELEASE SAVEPOINT member_money_catch_up`;
+    return posted;
+  };
 }
 
 /** Post every R12, answer and R13 the payment's card refund rows call for; returns the batches posted. */
@@ -71,6 +115,10 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   attemptKeys: ReadonlyMap<string, string>;
   /** The refunds whose card refund row this delivery first recorded: a never-counted one releases only then. */
   firstRecorded?: ReadonlySet<string>;
+  /** #5535: the dashboard refunds whose answers this caller has just written, so a refusal of one is news. */
+  justAnswered?: ReadonlySet<string>;
+  /** #5535: the answer an officer is undoing now, so the reversal it posts, and no other, names them. */
+  undone?: { stripeRefundId: string; memberId: string };
 }): Promise<number> {
   if (isBookingJournalInactive(context)) return 0;
   const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true, booking: { select: { lodgeId: true } } } });
@@ -80,26 +128,49 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
   const rows: RefundRow[] = await tx.paymentRefund.findMany({ where: { paymentId: input.paymentId, paymentTransactionId: { not: null } },
     orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
+  const dashboard = await dashboardAnswers(tx, input.paymentId);
+  let reversed = 0; // by this run, so what a later step is refused is news
+  const catchUp = catchUpStep(tx, booking.bookingId, (id) => reversed > 0 || input.undone !== undefined || input.firstRecorded?.has(id) === true || input.justAnswered?.has(id) === true);
   let posted = 0;
+  // What no longer stands goes first, a failed refund's and an answer no longer given: the slice either paid may be the one another refund's answer now pays.
   for (const row of rows) {
-    const attemptKey = input.attemptKeys.get(row.stripeRefundId);
-    const r12Key = memberMoneyEventKeys.refund(row.stripeRefundId);
-    const r12 = await journalOf(tx, r12Key);
+    const answers = dashboard.get(row.stripeRefundId);
     if (isRecordedRefundStatus(row.status)) {
-      if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, attemptKey);
-      else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await postRefundAnswer(tx, context, booking, row, attemptKey, r12);
+      if (answers) posted += await catchUp(row.stripeRefundId, () => reverseUngivenAnswer(tx, context, input.paymentId, row.stripeRefundId, answers.live, input.undone));
       continue;
     }
+    const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
     const failed = receiptFactContext(context, row.updatedAt);
     const firstSeen = r12 ? !r12.reversedBy : input.firstRecorded?.has(row.stripeRefundId) === true;
-    if (r12 && !r12.reversedBy) posted += await reverseFailedRefund(tx, failed, row.stripeRefundId, r12.id);
+    if (r12) posted += await reverseFailedRefund(tx, failed, row.stripeRefundId, r12);
     // An answered reservation was consumed, so only one this refund never answered is still open here.
-    const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, attemptKey) : null;
+    const reservation = firstSeen ? await answeringReservation(tx, booking.bookingId, row, input.attemptKeys.get(row.stripeRefundId)) : null;
     if (reservation) {
       await releaseMemberMoneyRefundReservation(tx, failed, { bookingId: booking.bookingId, reservationId: reservation.id, reason: "REFUSED",
         source: { kind: "REFUND", id: row.stripeRefundId, version: `refused:${reservation.attemptKey}` } });
       posted++;
     }
+  }
+  reversed = posted;
+  for (const row of rows) {
+    if (!isRecordedRefundStatus(row.status)) continue;
+    const attemptKey = input.attemptKeys.get(row.stripeRefundId);
+    const r12Key = memberMoneyEventKeys.refund(row.stripeRefundId);
+    const r12 = await journalOf(tx, r12Key);
+    const answers = dashboard.get(row.stripeRefundId);
+    if (answers) {
+      if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, undefined);
+      posted += await catchUp(row.stripeRefundId, () => applyDashboardAnswer(tx, context, booking, input.paymentId, row, answers.live));
+      continue;
+    }
+    if (!r12) posted += await postRefundCash(tx, receiptFactContext(context, row.stripeCreatedAt ?? row.createdAt), booking, row, attemptKey);
+    else if (!r12.reversedBy && r12.applications.length === 0 && attemptKey) posted += await catchUp(row.stripeRefundId, () => postRefundAnswer(tx, context, booking, row, attemptKey, r12));
+  }
+  // Last, so a dashboard refund the record says pays the slice has it first. Only its answers are ever undone (`dashboard`).
+  if (dashboard.size === 0) return posted;
+  for (const row of rows) {
+    if (!isRecordedRefundStatus(row.status) || dashboard.has(row.stripeRefundId)) continue;
+    posted += await catchUp(row.stripeRefundId, () => applyLateRefund(tx, context, booking, input.paymentId, row, input.attemptKeys.get(row.stripeRefundId)));
   }
   return posted;
 }
@@ -127,14 +198,14 @@ async function postRefundCash(tx: Db, context: MemberMoneyPostingContext, bookin
 
 /** An answer arriving after an unapplied R12: Dr RP, Cr AR, consuming the key's reservation. */
 async function postRefundAnswer(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, row: RefundRow, attemptKey: string,
-  r12: NonNullable<Awaited<ReturnType<typeof journalOf>>>): Promise<number> {
-  const eventKey = memberMoneyEventKeys.refundAnswer(row.stripeRefundId);
-  if (await eventPosted(tx, eventKey)) return 0;
+  r12: PostedJournal, by: { origin: "APP" | "OFFICER"; actorMemberId?: string | null } = { origin: "APP" }): Promise<number> {
+  const { live, next: eventKey } = await refundAnswerChain(tx, row.stripeRefundId);
+  if (live) return 0;
   const reservation = await answeringReservation(tx, booking.bookingId, row, attemptKey);
   if (!reservation) return 0;
   const tip = (await refundFamilyTip(tx, context, booking, reservation.rootKey, await refundDebtor(tx, booking.bookingId, "plain")))!;
   const evidence = { stripeRefundId: row.stripeRefundId, attemptKey };
-  await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, origin: "APP", source: { kind: "REFUND", id: row.stripeRefundId, version: eventKey },
+  await postMemberMoneyEvent(tx, context, { kind: "TRANSFER", eventKey, ...by, source: { kind: "REFUND", id: row.stripeRefundId, version: eventKey },
     reason: "Answer a card refund to the debt its key reserved",
     legs: [
       { type: "amount", account: "REFUND_PAYABLE", side: "DEBIT", amountCents: row.amountCents, debtor: lineDebtor(tip), booking, obligationKey: tip.key, evidence },
@@ -145,21 +216,144 @@ async function postRefundAnswer(tx: Db, context: MemberMoneyPostingContext, book
   return 1;
 }
 
-/** R13: the answer, the cash and the answered reservation's funding, each reversed once. */
-async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12JournalId: string): Promise<number> {
+/**
+ * The reservation a posted pay (an applied R12, or an answer) consumed: by its own application, not its refund id, which
+ * an answer undone and given again has consumed two for (#5535).
+ */
+async function consumedReservation(tx: Db, pay: Pick<PostedJournal, "applications">) {
+  const release = await tx.memberMoneyRefundReservationRelease.findFirst({ where: { applicationId: { in: pay.applications.map((a) => a.id) }, reason: "ANSWERED" },
+    select: { reservation: { select: { attemptKey: true, fundingJournalId: true, fundingJournal: { select: { reversedBy: { select: { id: true } } } } } } } });
+  return release?.reservation ?? null;
+}
+
+/**
+ * R13: the answer, the cash and the answered reservation's funding, each reversed once. With the cash already reversed,
+ * only an answer still standing, which a release before #5535 left behind.
+ */
+async function reverseFailedRefund(tx: Db, context: MemberMoneyPostingContext, refundId: string, r12: PostedJournal): Promise<number> {
   let posted = 0;
-  const answer = await journalOf(tx, memberMoneyEventKeys.refundAnswer(refundId));
-  if (answer && !answer.reversedBy) {
+  const { live } = await refundAnswerChain(tx, refundId);
+  const answer = live ? (await journalOf(tx, live))! : null;
+  if (r12.reversedBy && !answer) return 0;
+  if (answer) {
     await reverse(tx, context, answer.id, refundId, "Card refund failed later: its answer reversed");
     posted++;
   }
-  await reverse(tx, context, r12JournalId, refundId, "Card refund failed later");
-  posted++;
-  const answered = await tx.memberMoneyRefundReservationRelease.findFirst({ where: { stripeRefundId: refundId, reason: "ANSWERED" },
-    select: { reservation: { select: { fundingJournalId: true, fundingJournal: { select: { reversedBy: { select: { id: true } } } } } } } });
-  if (answered && !answered.reservation.fundingJournal.reversedBy) {
-    await reverse(tx, context, answered.reservation.fundingJournalId, refundId, "Card refund failed later: the receipt it drew on is free again");
+  if (!r12.reversedBy) {
+    await reverse(tx, context, r12.id, refundId, "Card refund failed later");
+    posted++;
+  }
+  const answered = await consumedReservation(tx, answer ?? r12);
+  if (answered && !answered.fundingJournal.reversedBy) {
+    await reverse(tx, context, answered.fundingJournalId, refundId, "Card refund failed later: the receipt it drew on is free again");
     posted++;
   }
   return posted;
+}
+
+const DASHBOARD_ANSWER_SELECT = { stripeRefundId: true, undoneAt: true, source: true, answeredByMemberId: true,
+  operation: { select: { id: true, type: true, idempotencyKey: true, bookingId: true, paymentIntentId: true, amountCents: true, stripeKeyPrefix: true, allocationPlan: true } },
+} as const satisfies Prisma.CardRefundDashboardAnswerSelect;
+type DashboardAnswer = Prisma.CardRefundDashboardAnswerGetPayload<{ select: typeof DASHBOARD_ANSWER_SELECT }>;
+
+/** Each refund of the payment ever answered as a dashboard one, with its live answer: none once undone. An open question is no answer. */
+export async function dashboardAnswers(tx: Db, paymentId: string): Promise<Map<string, { live: DashboardAnswer | null }>> {
+  const answers = new Map<string, { live: DashboardAnswer | null }>();
+  for (const answer of await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId, answered: true }, select: DASHBOARD_ANSWER_SELECT })) {
+    answers.set(answer.stripeRefundId, { live: answer.undoneAt === null ? answer : answers.get(answer.stripeRefundId)?.live ?? null });
+  }
+  return answers;
+}
+
+/** The slice a dashboard answer's debt marks paid by the refund, as its sender would claim it; null when no slice is marked or no debt is posted for it. */
+async function markedSlice(tx: Db, paymentId: string, refundId: string, operation: NonNullable<DashboardAnswer["operation"]>): Promise<CardRefundSliceReservation | null> {
+  const { senderKeyPrefix, slices } = recoveryRowSlices(operation);
+  const marked = slices.find(({ slice }) => slice.madeRefundId === refundId);
+  const obligation = marked ? await resolveCardRefundObligation(tx, operation) : null;
+  if (!marked || !obligation) return null;
+  return { paymentId, obligation, attemptKey: marked.attemptKey, senderKeyPrefix, paymentTransactionId: marked.slice.paymentTransactionId,
+    amountCents: marked.slice.amountCents, planAttemptKeys: slices.map(({ attemptKey }) => attemptKey) };
+}
+
+/**
+ * THE JOURNAL FOLLOWS A DASHBOARD REFUND'S ANSWER (#5535, `INV-PAY-176`), the one rule for the automatic answer, an
+ * officer's, an Undo and any run that catches one up. Only the answer moves: the R12 stands, unapplied, throughout.
+ *
+ * - No live answer, or one saying it paid none of the debts: a posted answer is reversed, once, with the funding of the
+ *   reservation it consumed, so the debt is owed again and its receipt can fund a send (`reverseUngivenAnswer`).
+ * - A live answer naming a debt: the slice its row marks (`madeRefundId`, never one found by amount or time) is reserved
+ *   under that slice's own Stripe key exactly as its sender reserves it, and the answer consumes that reservation
+ *   (`applyDashboardAnswer`).
+ *
+ * What the reservation step would refuse a sender (a broken cap) refuses the journal's answer only (`catchUp`): the
+ * officer's record stands, and the census goes on listing the refund. So does a debt that is not in the journal, or a
+ * slice no longer marked. Nothing here asks Stripe for anything.
+ */
+async function reverseUngivenAnswer(tx: Db, context: MemberMoneyPostingContext, paymentId: string, refundId: string, answer: DashboardAnswer | null,
+  undone: { stripeRefundId: string; memberId: string } | undefined): Promise<number> {
+  const { live } = await refundAnswerChain(tx, refundId);
+  if (!live) return 0;
+  const standing = (await journalOf(tx, live))!;
+  const consumed = await consumedReservation(tx, standing);
+  if (await payIsStillGiven(tx, paymentId, refundId, answer, consumed)) return 0;
+  // Only the Undo being made now has a name. One caught up later has none, not that of whoever answered since: the audit log has who made it.
+  const by = { origin: "OFFICER" as const, actorMemberId: undone?.stripeRefundId === refundId ? undone.memberId : null };
+  await reverse(tx, context, standing.id, refundId, "Dashboard refund's answer undone", by);
+  if (!consumed || consumed.fundingJournal.reversedBy) return 1;
+  await reverse(tx, context, consumed.fundingJournalId, refundId, "Dashboard refund's answer undone: the receipt it drew on is free again", by);
+  return 2;
+}
+
+/** A posted pay agrees with the record while a live answer names a debt, unless that answer's slice is another than the one it paid. */
+async function payIsStillGiven(tx: Db, paymentId: string, refundId: string, answer: DashboardAnswer | null, consumed: Awaited<ReturnType<typeof consumedReservation>>): Promise<boolean> {
+  if (!answer?.operation) return false;
+  const slice = await markedSlice(tx, paymentId, refundId, answer.operation);
+  return !slice || !consumed || stripeKeyOfReservation(consumed.attemptKey) === slice.attemptKey;
+}
+
+/** The census's reading of the same rule (`DASHBOARD_ANSWER_DISAGREES`): whether the pay a dashboard refund has standing is one its record still gives. */
+export async function dashboardPayAgrees(tx: Db, paymentId: string, refundId: string, answer: DashboardAnswer | null, pay: Pick<PostedJournal, "applications">): Promise<boolean> {
+  return payIsStillGiven(tx, paymentId, refundId, answer, await consumedReservation(tx, pay));
+}
+
+/** The other half: a live answer naming a debt posts, once, against the R12 (`reverseUngivenAnswer` has the rule). */
+async function applyDashboardAnswer(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, paymentId: string, row: RefundRow,
+  answer: DashboardAnswer | null): Promise<number> {
+  if (!answer?.operation) return 0;
+  const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
+  if (!r12 || r12.reversedBy || r12.applications.length > 0 || (await refundAnswerChain(tx, row.stripeRefundId)).live) return 0;
+  const slice = await markedSlice(tx, paymentId, row.stripeRefundId, answer.operation);
+  if (!slice) return 0;
+  const by = answer.source === "officer" ? { origin: "OFFICER" as const, actorMemberId: answer.answeredByMemberId } : { origin: "APP" as const };
+  await claimCardRefundSlice(tx, context, slice); // the record itself says this refund pays the slice, so not `reserveCardRefundSlice`'s step 0
+  return postRefundAnswer(tx, context, booking, row, slice.attemptKey, r12, by);
+}
+
+/**
+ * A REFUND OF OURS THAT TURNED UP LATE (#5535, `INV-PAY-176`). The app reserved a slice and asked Stripe, whose reply was
+ * lost; a dashboard refund was answered to that slice, consuming the reservation; that answer was then undone, or its
+ * refund failed. The late refund really paid the slice, so the key's next generation is reserved and it answers that.
+ *
+ * Exact only: the key it was made under (this run's, or the one its R12 kept as evidence), every use of that key a
+ * dashboard answer since reversed (`sliceOfUndoneDashboardAnswers`), and the same charge and cents. A refund from before
+ * M4c, whose key reserved nothing, stays unapplied. Reserved as a sender would, step 0 included, but it supersedes no
+ * other key's reservation: it is no plan being sent.
+ */
+async function applyLateRefund(tx: Db, context: MemberMoneyPostingContext, booking: RefundBooking, paymentId: string, row: RefundRow, sentKey: string | undefined): Promise<number> {
+  const r12 = await journalOf(tx, memberMoneyEventKeys.refund(row.stripeRefundId));
+  if (!r12 || r12.reversedBy || r12.applications.length > 0 || (await refundAnswerChain(tx, row.stripeRefundId)).live) return 0;
+  const attemptKey = sentKey ?? attemptKeyOfEvidence(r12.lines[0]?.evidence);
+  const slice = attemptKey ? await sliceOfUndoneDashboardAnswers(tx, attemptKey) : null;
+  if (!attemptKey || !slice || slice.stripePaymentIntentId !== row.stripePaymentIntentId || slice.amountCents !== row.amountCents) return 0;
+  const obligation = refundDoorOfObligationKey(slice.obligationKey);
+  if (!obligation) return 0;
+  await reserveCardRefundSlice(tx, context, { paymentId, obligation, attemptKey, senderKeyPrefix: null, paymentTransactionId: slice.paymentTransactionId,
+    amountCents: slice.amountCents, planAttemptKeys: [attemptKey] });
+  return postRefundAnswer(tx, context, booking, row, attemptKey, r12);
+}
+
+/** The attempt key an unapplied R12 kept as evidence (`postRefundCash`), or undefined when it had none. */
+function attemptKeyOfEvidence(evidence: Prisma.JsonValue | undefined): string | undefined {
+  const key = evidence !== null && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.attemptKey : undefined;
+  return typeof key === "string" ? key : undefined;
 }

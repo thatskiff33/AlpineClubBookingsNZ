@@ -139,7 +139,7 @@ describe("INV-LOCK-006: every lock(1) waiter runs on the shared transaction budg
     expect(offenders).toEqual([]);
   });
 
-  it("never waits for lock(1) through withStoreTransaction, which takes no options", () => {
+  it("never waits for lock(1) through withStoreTransaction, whose budget is optional", () => {
     const offenders = scan.openers.filter((opener) => opener.opener === "withStoreTransaction").map(describeOpener);
     expect(offenders).toEqual([]);
   });

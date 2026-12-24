@@ -1015,7 +1015,7 @@ export async function recordStripeRefundsAgainstTransaction({
       /** #4159 review round 2 (F2): refund money the charge's total could not hold, or null. */
       capOverflow,
     };
-  });
+  }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS); // its own transaction only: the wait for the row counts against the budget (#5535)
   // Alerted once its commit is ours; joined to a caller's transaction, returned for the caller to alert after its commit.
   if (isRootPrismaClient(store)) await alertFailedLaterCardRefunds(recorded.failedLaterDebts);
   if (isRootPrismaClient(store) && recorded.capOverflow) await alertCardRefundCapOverflow(recorded.capOverflow);
@@ -1778,11 +1778,11 @@ export async function refundPaymentTransactions({
 }
 
 /**
- * #4516 (M4c, plan section 5): THE RESERVATION STEP for one card refund attempt, in a short transaction of its own
- * on the root client that takes only the booking's Payment row (`reserveCardRefundSlice`), before Stripe is asked.
- * A refusal (`MemberMoneyReservationRefused`) is logged at error level and audited here, after its transaction
- * rolled back, then thrown: the sender asks Stripe for nothing more, the door that committed earlier stands, and
- * the recovery runner stops the row for the treasurer rather than retry it. Never swallowed.
+ * #4516 (M4c, plan section 5): THE RESERVATION STEP for one card refund attempt, before Stripe is asked, in its own short
+ * root-client transaction, taking only the Payment row (`reserveCardRefundSlice`). A refusal (`MemberMoneyReservationRefused`)
+ * is logged and audited here after the rollback, then thrown, never swallowed: Stripe is asked nothing more, the door's commit
+ * stands. The recovery runner, refused for a broken cap, stops the row for the treasurer. An inline send refused because a
+ * dashboard refund paid the slice (#5535) leaves the row PENDING; the runner closes it SUCCEEDED unsent if nothing else is owed.
  */
 export async function reserveCardRefundAttempt(journal: BookingJournalContext, input: CardRefundSliceReservation): Promise<CardRefundReservationOutcome> {
   try {
@@ -1795,7 +1795,7 @@ export async function reserveCardRefundAttempt(journal: BookingJournalContext, i
 
 async function reportCardRefundReservationRefused(input: CardRefundSliceReservation, error: MemberMoneyReservationRefused): Promise<void> {
   logger.error({ err: error, paymentId: input.paymentId, attemptKey: input.attemptKey, obligation: input.obligation, amountCents: input.amountCents },
-    "A card refund's reservation was refused: Stripe was not asked for this slice and it will not be retried (#4516)");
+    "A card refund's reservation was refused: Stripe was not asked for this slice (#4516)");
   try {
     const payment = await prisma.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } });
     await createAuditLog({
