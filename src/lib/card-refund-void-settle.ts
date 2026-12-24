@@ -38,15 +38,26 @@ export async function lockVoidedNoteLinks(tx: Prisma.TransactionClient, notes: r
   await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE NOWAIT`;
 }
 
+/** The unanswered voided notes that share the answered note's pool with it. */
+const othersToFreeze = (notes: readonly CardRefundVoidedNote[], answered: CardRefundVoidedNote) =>
+  notes.filter((note) => note.link.id !== answered.link.id && note.paidAnotherWayTaskId === answered.paidAnotherWayTaskId && !readBankRefundVoidMarker(note.link.metadata));
+
+/**
+ * Whether `freezeOtherVoidShares` would cap a card refund's note below what it
+ * could still come to hold. A close's pool never grows with the card refunds.
+ */
+export function freezeCutsOtherShares(notes: readonly CardRefundVoidedNote[], answered: CardRefundVoidedNote): boolean {
+  if (answered.paidAnotherWayTaskId !== null) return false;
+  return othersToFreeze(notes, answered).some((note) => note.capCents === null || note.awaitingOfficerCents < note.capCents);
+}
+
 /**
  * Cap every other unanswered voided note of the answered note's pool at what
  * it holds now, nothing included. `notes` is the hold as it stood before the
  * answer; the caller holds their link rows (`lockVoidedNoteLinks`).
  */
 export async function freezeOtherVoidShares(tx: Prisma.TransactionClient, notes: readonly CardRefundVoidedNote[], answered: CardRefundVoidedNote): Promise<void> {
-  for (const note of notes) {
-    if (note.link.id === answered.link.id || note.paidAnotherWayTaskId !== answered.paidAnotherWayTaskId) continue;
-    if (readBankRefundVoidMarker(note.link.metadata)) continue;
+  for (const note of othersToFreeze(notes, answered)) {
     await tx.$executeRaw`
       UPDATE "XeroObjectLink"
          SET "metadata" = jsonb_set("metadata", ARRAY[${CARD_REFUND_VOID_SHARE_KEY}]::text[], to_jsonb(${note.awaitingOfficerCents}::int))
@@ -77,7 +88,7 @@ async function trimToHeld(tx: Prisma.TransactionClient, noneNeeded: readonly Car
 }
 
 /**
- * After an answer: cap each "none needed" note on the payment at what it still
+ * Before an answer and after it: cap each "none needed" note on the payment at what it still
  * holds back, and make one that holds nothing a spare, so neither ever holds
  * back a later refund.
  */

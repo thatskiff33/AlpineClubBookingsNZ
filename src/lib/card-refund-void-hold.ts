@@ -61,6 +61,8 @@ export interface CardRefundVoidedNote {
   link: VoidedLink;
   /** The note's recorded amount, or null when it cannot be read. */
   amountCents: number | null;
+  /** The most the note can hold: its amount, or what an earlier answer left it (see WHAT AN ANSWER LEAVES); null when neither can be read. */
+  capCents: number | null;
   /** Refund money waiting on an officer's answer about this note. */
   awaitingOfficerCents: number;
   /** Refund money an officer said needs no note, on this note. */
@@ -210,12 +212,13 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
     const gapCents = closeId === null ? cardGapCents : ((await readPaidAnotherWayCloseShare(db, paymentId, closeId))?.uncoveredCents ?? 0);
     const held = shareGap(gapCents, pool);
     const shares = closeId === null ? hold.card : hold.closes;
-    for (const { link, noneNeeded } of pool) {
+    for (const { link, capCents, noneNeeded } of pool) {
       const cents = held.get(link.id) ?? 0;
       shares[noneNeeded ? "noneNeededCents" : "awaitingOfficerCents"] += cents;
       hold.notes.push({
         link,
         amountCents: read.get(link.id)?.amountCents ?? null,
+        capCents,
         awaitingOfficerCents: noneNeeded ? 0 : cents,
         noneNeededCents: noneNeeded ? cents : 0,
         paidAnotherWayTaskId: closeId,

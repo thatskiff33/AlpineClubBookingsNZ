@@ -43,7 +43,7 @@ import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { bookingOwner } from "@/lib/booking-owner";
 import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { readPaymentVoids } from "@/lib/card-refund-void-scan";
-import { freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
+import { freezeCutsOtherShares, freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { cardRefundRowFailedRefundIds, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
@@ -86,7 +86,7 @@ const NOTE_ON_ITS_WAY_MESSAGE =
 const NO_INVOICE_YET_MESSAGE =
   "The payment this refund was made from has not reached Xero yet, so your credit note cannot be checked against its invoice. Nothing was recorded. Wait until it has been sent, then answer again.";
 const REFUND_STILL_OWED_MESSAGE =
-  "A card refund on this payment failed and is still being put right, so the amount waiting on this credit note can still change. Nothing was recorded. Answer once that refund has been sent again or closed.";
+  "A card refund on this payment failed and is still being put right, so the amounts waiting on its voided credit notes can still change. Nothing was recorded. Answer once that refund has been sent again or closed.";
 
 /** The payment the note is on, read before any lock. */
 async function readVoidedNotePaymentId(linkId: string): Promise<string> {
@@ -107,7 +107,8 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   if (!cardRefundVoidAnswersFor(retiredNotFoundInXero(note.link)).includes(input.answer)) throw new BankRefundVoidAnswerRefusal(RETIRED_NOTE_NO_NEW_NOTE, 409);
   if (note.awaitingOfficerCents <= 0) throw new BankRefundVoidAnswerRefusal(NOTHING_TO_ANSWER_MESSAGE, 409);
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
-  if (input.answer === "none-needed" && voids.gap.coveredCents > 0 && (await failedRefundStillOwed(db, paymentId))) {
+  const leavesMoneyUnasked = voids.gap.coveredCents > 0 && (input.answer === "none-needed" || freezeCutsOtherShares(voids.notes, note));
+  if (leavesMoneyUnasked && (await failedRefundStillOwed(db, paymentId))) {
     throw new BankRefundVoidAnswerRefusal(REFUND_STILL_OWED_MESSAGE, 409);
   }
   return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
@@ -116,10 +117,13 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
 /**
  * Whether a card refund on the payment failed and is neither sent again nor
  * closed, or its close's reversal is still on its way to Xero (`INV-PAY-151`).
- * The failed refund's own note then covers some of this one's money, so the
- * note holds less than it soon will. "None needed" is kept to what it was
- * about, so the rest would be raised with nobody asked; the other two answers
- * leave the rest a note either way.
+ * The failed refund's own note then covers some of the voided notes' money, so
+ * they hold less than they soon will. "None needed" is kept to what it was
+ * about, so the rest would be raised with nobody asked. A new note, or one
+ * already made, leaves its own refund a note either way, but caps the payment's
+ * other unanswered notes (`freezeOtherVoidShares`), so the rest of one holding
+ * less than it could would be raised with nobody asked. Where no note covers
+ * anything, the money that comes back is the failed refund's own, sent again.
  */
 async function failedRefundStillOwed(db: Reader, paymentId: string): Promise<boolean> {
   const owed = await db.paymentRecoveryOperation.findMany({ where: { ...OPEN_CARD_REFUND_OPERATION_WHERE, paymentId }, select: { idempotencyKey: true, allocationPlan: true } });
@@ -224,6 +228,8 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     await lockPaymentForRefundedTotal(tx, paymentId);
     const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
     await lockVoidedNoteLinks(tx, notes);
+    // An older "none needed" that other cover has since left holding less would take back what this answer frees.
+    await trimNoneNeededVoids(tx, paymentId);
     const amountCents = note.awaitingOfficerCents;
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: input.answer,

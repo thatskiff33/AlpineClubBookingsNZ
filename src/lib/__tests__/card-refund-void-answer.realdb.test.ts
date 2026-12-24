@@ -413,10 +413,13 @@ let f: CardRefundVoidRaceFixture;
 
       it("MUTATION: $50 answered none needed and another $50 refund's note still on its way: when the first fails, an officer is asked again, told why, and the second is noted", async () => {
         await voidedFifty();
+        // When the app found the note voided, which the row must still say after the answer and the asking again.
+        const updatedAt = new Date("2026-06-20T00:00:00.000Z");
+        await f.prisma.xeroObjectLink.update({ where: { id: (await f.linkOf(`${P}-n50`)).id }, data: { updatedAt } });
         await f.answer(`${P}-n50`, NONE_NEEDED);
+        expect((await f.linkOf(`${P}-n50`)).updatedAt).toEqual(updatedAt);
         await f.cardRefund(5_000);
         await f.enqueue(5_000);
-        const { updatedAt } = await f.linkOf(`${P}-n50`);
         await f.stripeFailsRefund(1);
         expect(await markerOf(`${P}-n50`)).toBeNull();
         expect((await f.linkOf(`${P}-n50`)).updatedAt).toEqual(updatedAt);
@@ -508,6 +511,28 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.answer(`${P}-n50`, NEW_NOTE)).toMatchObject({ amountCents: 2_000 });
       });
 
+      it("MUTATION: two voided $50 notes beside a third $50 refund that failed, its own note live: while it is owed a new note or one already made is refused, and once it is sent again the officer is asked about each $50, never overruled", async () => {
+        await f.cardPayment();
+        for (let refund = 0; refund < 3; refund += 1) await f.cardRefund(5_000);
+        await f.note({ id: `${P}-a50`, cents: 5_000, state: "voided", updatedAt: new Date("2026-06-20T00:00:00.000Z") });
+        await f.note({ id: `${P}-b50`, cents: 5_000, state: "voided", updatedAt: new Date("2026-06-21T00:00:00.000Z") });
+        await f.note({ id: `${P}-live`, cents: 5_000 });
+        await f.stripeFailsRefund(3, { byTheApp: true });
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-b50`, heldCents: 5_000 })]);
+        for (const picked of [NEW_NOTE, { answer: "recorded-in-xero", creditNoteNumber: f.noteMadeInXero(`${P}-byhand`, 5_000) } as const]) {
+          await expect(f.answer(`${P}-b50`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("failed and is still being put right") });
+        }
+        expect(await markerOf(`${P}-b50`)).toBeNull();
+        expect(await f.noteRows()).toEqual([]);
+
+        await sentAgain(5_000);
+        await f.answer(`${P}-b50`, NEW_NOTE);
+        await f.runQueuedNotes();
+        expect(madeCents()).toEqual([5_000]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-a50`, heldCents: 5_000 })]);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 5_000, cardNoteRaisableCents: 0 });
+      });
+
       it("MUTATION: Stripe telling us twice about one failure never takes back the answer given since", async () => {
         await voidedFifty();
         await f.answer(`${P}-n50`, NONE_NEEDED);
@@ -518,6 +543,19 @@ let f: CardRefundVoidRaceFixture;
         expect(await markerOf(`${P}-n50`)).toMatchObject({ outcome: "none-needed", amountCents: 5_000 });
         expect(await f.asked()).toEqual([]);
       });
+    });
+
+    it("MUTATION: $50 answered none needed and covered by another note since: a second $50 refund whose note is voided still gets the new note asked for", async () => {
+      await voidedFifty();
+      await f.answer(`${P}-n50`, NONE_NEEDED);
+      await f.note({ id: `${P}-cover`, cents: 5_000 });
+      await f.cardRefund(5_000);
+      await f.note({ id: `${P}-second`, cents: 5_000, state: "voided" });
+      await f.answer(`${P}-second`, NEW_NOTE);
+      await f.runQueuedNotes();
+      expect(madeCents()).toEqual([5_000]);
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 0, noneNeededCents: 0 });
+      expect(await markerOf(`${P}-n50`)).toMatchObject({ outcome: "spare" });
     });
 
     describe("a refund that went back by bank with no close of its own", () => {
