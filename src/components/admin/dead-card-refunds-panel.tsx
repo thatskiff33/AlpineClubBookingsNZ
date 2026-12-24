@@ -220,6 +220,22 @@ function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
   return row.owedCents === 0 ? `Raised on ${on}, when ${undone}. Nothing is owed on it now.` : `Owed again on ${on}: ${undone}. Nothing has been sent.`;
 }
 
+/** What the list holds and how each row is closed. */
+function DeadCardRefundsIntro() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      The app will not ask Stripe for these card refunds again on its own: Stripe stopped retrying them, or
+      accepted one and later reported it failed - a retry that failed again, or a refund made before the app
+      could notice such failures, which the member may already have been paid back by hand. A row that says Owed
+      again is here because an officer undid its match with a Stripe refund, so the member needs to be paid. Each still
+      counts in Refunds owed and comes off Net Collected until it is settled here. If you paid the member
+      back another way, for example by bank transfer, close it with Paid another way. To have the app ask
+      the card again, use Try the card again. Once a later Stripe refund covers one, it says nothing is left
+      owed: close it with Nothing left owed. Do not settle one with a new refund in the Stripe dashboard.
+    </p>
+  );
+}
+
 export function DeadCardRefundsPanel({
   rows,
   bankNoteWording,
@@ -415,16 +431,7 @@ export function DeadCardRefundsPanel({
     <RefundListCard title={DEAD_CARD_REFUNDS_TITLE}>
       <div className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
-        <p className="text-sm text-muted-foreground">
-          The app will not ask Stripe for these card refunds again on its own: Stripe stopped retrying them, or
-          accepted one and later reported it failed - a retry that failed again, or a refund made before the app
-          could notice such failures, which the member may already have been paid back by hand. A row that says Owed
-          again is here because an officer undid its match with a Stripe refund, so the member needs to be paid. Each still
-          counts in Refunds owed and comes off Net Collected until it is settled here. If you paid the member
-          back another way, for example by bank transfer, close it with Paid another way. To have the app ask
-          the card again, use Try the card again. Once a later Stripe refund covers one, it says nothing is left
-          owed: close it with Nothing left owed. Do not settle one with a new refund in the Stripe dashboard.
-        </p>
+        <DeadCardRefundsIntro />
         <p
           ref={listNoticeRef}
           role="status"
