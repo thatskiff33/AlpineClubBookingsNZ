@@ -138,11 +138,27 @@ booking:
   with **Nothing left owed** where it is offered. Where it is not, leave the row
   there. It stays in **Refunds owed** and on this list, although nothing is owed,
   until a later release can tell that the two are one debt (ALP-1091).
+- **The row says nothing is left to pay, but they have been paid short:** do not
+  close it with **Nothing left owed**. That can happen when a cancellation used
+  up the rest of the card payment and a refund counted on this row then failed.
+  Tell whoever looks after the site.
 
-One exception: if
-the refund the email names has since failed - it then shows here as a refund
-Stripe failed later, a row of its own - **Paid another way** is not offered on
-this row until that refund has gone back to the card. The row says why (#4492).
+**When this row does not offer Paid another way** (#5535). That button goes away
+once another refund on the payment has failed later: it then shows here as a row
+of its own. Waiting will not bring the button back, even after that other refund
+has gone through.
+
+1. Work out what the member is still short. Count a refund that is still on its
+   way to them as paid.
+2. If that is anything, pay it by bank transfer.
+3. Tell whoever looks after the site, and say what you paid.
+
+The row stays on this list until a later release can close it. **Do not pay it a
+second time because it is still listed.**
+
+One case is different: a refund that replaces a superseded payment. If the
+refund its email names has since failed, **Paid another way** comes back on that
+row once the failed refund has gone back to the card. The row says why (#4492).
 
 **A refund Stripe refused** (#4083, #4096). When a booking change or a
 cancellation refunds a card and Stripe answers straight away that the refund
@@ -502,8 +518,11 @@ buttons here. This is every such state (#5268):
 | "This card refund is recorded against a different booking from its payment, which should not happen" | Nothing in the app makes one. The check stays as a safeguard | No | **Procedure C** reports it. If you ever see it, it is a defect to report, not a refund to settle |
 
 A refund that only waits is not on this table. Where a row says a refund
-Stripe failed later has to go back to the card first (#4492), wait for that;
-no developer is needed.
+Stripe failed later has not gone back to the card yet (#4492), wait for that; no
+developer is needed. A row stopped because the app made a refund itself is not
+waiting, even where it says the card is asked for the money again: follow "When
+this row does not offer Paid another way" under
+[Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
 
 
 ### Pick the refund a voided bank refund note recorded

@@ -9278,14 +9278,20 @@ only (`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`). It never marks a PROCESSING
 row, whoever reads the listing: that runner's claim already read its plan, so
 the refund stays a question and the row holds. Any other row is marked with a
 compare-and-set on status, attempts and the plan read, so a claim taken in
-between makes the write lose and nothing is written. Before sending, the
-preflight also holds on any live answer for the row whose mark is not on the
+between makes the write lose and nothing is written. Under the same Payment row
+it reads the refunds marked on every card refund row of the payment, closed ones
+too (`refundsMarkedOnPayment`, #5535): a marked refund paid that row's debt, so
+with no answer or question of its own it is left alone. "Nothing left owed"
+marks under the same row, so whichever commits second sees the first. Before
+sending, the preflight also holds on any live answer for the row whose mark is not on the
 plan it is about to send. No new advisory key and no `lock(1)` on that path.
 An officer's answer and its undo (`answerDashboardRefund`,
 `undoDashboardRefundAnswer`) change what a dead row owes, so they take
 `lock(1)` first and then the Payment row, as `lockDeadCardRefundRow` does: a
 Paid another way close of the same debt waits, and one refund cannot pay two
-debts.
+debts. The answer that names a debt makes the same read of the marks there, and
+is refused (409) for a refund another row is marked with; "paid none of these
+debts" stays open to the officer.
 
 All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
@@ -9311,12 +9317,18 @@ charge's provider read and ledger write have finished, the preflight opens one
 short transaction, takes the Payment row (`lockPaymentForRefundedTotal`, #5535),
 reads the payment's refunds and card refund rows, and marks the slices whose
 `refundSliceKey` it found in one compare-and-set of `allocationPlan`, guarded on
-the stored plan as read (a later charge's on the plan just written),
-`PROCESSING` and the runner's `processingStartedAt`. The order is the Payment
+the stored plan as read (a later charge's on the plan just written) and the
+runner's claim (`heldPaymentRecoveryClaimWhere`: `PROCESSING`, `attempts` and
+`processingStartedAt`). The order is the Payment
 row, then the recovery row, as in the failed-later writer below; no advisory key
 is taken and no provider call runs inside. A lost write sends nothing and
 overwrites no mark. When every refund the app made on the charge is on this plan
-already, it neither reads nor locks. Across mixed
+already, it neither reads nor locks. With or without a mark, the claim is read
+once more, by the same predicate and outside any transaction, just before the
+plan is handed over to send (`requireClaimStillHeld`, #5535): a run that stalled
+past the stale reaper while an officer closed its row as "Paid another way" sends
+nothing. Limit: a claim lost between that read and the request to Stripe is not
+seen. Across mixed
 workers, a key an old worker sent without evidence is refused by Stripe for 24
 hours when sent with it (`idempotency_error`). `refundPaymentTransactions` then
 sends that key once more with the old body, which Stripe answers with the
@@ -9417,7 +9429,13 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   that sent the refund does not count it, a failure first raises a live row
   and the runner sends it; that row's bank close is then refused (#4492). A
   close that commits first is still seen, and the new row is raised held. A
-  read only - no new key, no new order.
+  read only - no new key, no new order. The read also covers the rows raised for
+  an earlier failure of the same debts (`rowsRaisedFor`, by `madeByOperationId`,
+  #5535), from the rows already read under the lock. The app's own refund and the
+  dashboard refund that answered it can both fail, and an officer may have paid
+  the first failure's row by bank. Limit: if the second failure is recorded while
+  that row is still open, it is raised to send, and one debt then has two rows
+  that owe it (ALP-1091).
 
 **The cancel card refund shortfall's completion** (`cardShortfallSettlement`,
 #4097) reads these rows under the same Payment row lock beside the cancel's

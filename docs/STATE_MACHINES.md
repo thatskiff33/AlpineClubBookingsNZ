@@ -6417,13 +6417,15 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        row, compare-and-set on status, attempts and the plan
                        read; status unchanged. Never a PROCESSING row, never a
                        slice re-sending a failed refund: those stay a question
-                       that holds the row; the member-money journal's answer
+                       that holds the row; never a refund marked on another
+                       row, closed or open; the member-money journal's answer
                        posts in the same transaction, as it does for an
                        officer's answer; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
-                       slice re-sending a failed refund, or when the owed
+                       slice re-sending a failed refund, for a refund marked
+                       on another row, closed or open, or when the owed
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
@@ -6482,7 +6484,9 @@ retries before freezing or sending, so the next attempt checks its refunds too.
 Stored plans retain their original slices. Exact `refundSliceKey`
 evidence marks an unmarked stored-plan slice with its refund, compare-and-set
 on the plan and the runner's `PROCESSING` claim (`INV-PAY-147`); a lost guard
-sends nothing. Both runners send only the returned plan's unmarked slices,
+sends nothing. The claim is read again before the plan is handed over, mark or
+no mark, so a run whose row was closed while it stalled sends nothing (#5535).
+Both runners send only the returned plan's unmarked slices,
 including after Stripe forgets the key; a wholly marked row completes. When a
 debt moved to a new key because the refund that answered it failed later, a
 refund the app made under an earlier key, its reply lost, never marks the slice:
@@ -6577,8 +6581,9 @@ itself such a retry, or Stripe created it before the cutoff migration
 a migration history that lacks it): it may have failed while nothing could
 notice, and may already have been paid by hand. So too (#4210, `INV-PAY-142`)
 when a row that may have made it - any whose runner metadata it carries, or
-whose slice it fills - was closed "Paid another way" (a completed close record
-keyed on that row, read under the same lock): the close's bank transfer may
+whose slice it fills - or a row raised for an earlier failure of that debt
+(#5535) was closed "Paid another way" (a completed close record keyed on that
+row, read under the same lock): the close's bank transfer may
 already have paid it, so an officer checks it. A refund naming no booking of
 the payment (made in the Stripe dashboard, or a legacy group refund) is taken
 out of the refunded total, alerted with its Stripe id and audited, never
