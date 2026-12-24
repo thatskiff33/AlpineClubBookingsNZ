@@ -796,9 +796,9 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "admin-bank-transfer-settlement-figure": {
     triggerSummary:
-      "Xero reported a booking's bank-transfer invoice paid, and the app either kept the amount it had recorded instead of the cash the invoice collected, or the cash is not what the booking owes",
+      "Xero reported a booking's bank-transfer invoice paid, and the app either kept the amount it had recorded instead of the cash the invoice collected, or the cash is not what the booking owes; or a Xero credit note the app had counted as refunded on the transfer stopped counting and left the recorded amount above the booking",
     frequency:
-      "Once per booking and invoice, when the payment is first recorded - the record is written with the payment, and the email is re-sent on a later Xero delivery only if it had not gone out",
+      "Once per booking and invoice, when the payment is first recorded - the record is written with the payment, and the email is re-sent on a later Xero delivery only if it had not gone out. For a credit note that stopped counting, once each time that leaves the recorded amount above the booking, from the Xero inbound job, usually within half an hour",
   },
   "admin-duplicate-capture-kept": {
     triggerSummary:

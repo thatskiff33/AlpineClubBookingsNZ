@@ -6587,8 +6587,10 @@ insert's foreign-key check (`FOR KEY SHARE`) on the same payment is not blocked.
 #### A voided note on a payment with no proof of capture (#3911)
 
 `INV-PAY-126`, `INV-LOCK-002`. The inbound recount
-(`repairRefundedPaymentBusinessState`) is otherwise lock-free with a claim on
-the row as read. One decision takes locks: a bank-transfer payment whose
+(`repairRefundedPaymentBusinessState`) otherwise takes no advisory lock: it
+claims the row as read, under the `Payment` row when it re-reads a note
+(#4288) or lowers a bank-transfer total (#5561, below). One decision takes
+`lock(1)`: a bank-transfer payment whose
 refunded total falls to nothing with no proof of capture (`unrefundedStatus`
 names no status: a group joiner the organiser paid for, or a payment with no
 payment record showing capture). `decideUnprovenUnrefund` (`unproven-unrefund.ts`) runs one
@@ -6696,7 +6698,7 @@ the pre-#4217 code). Now:
   same row first (#4449, #5289 B, below), so whichever commits second counts
   the correction and a writer queued on `lock(1)` reads the net. After it
   commits, outside every lock, a keep or a replay with an applied correction
-  still triggers the lock-free inbound recount
+  still triggers the inbound recount, which takes no advisory lock
   (`repairRefundedPaymentBusinessState`, no note of its own) as a backstop,
   whose claim on the row as read loses to any writer in between; it adds no
   key. Both run only when exactly one payment matches the invoice
@@ -10059,9 +10061,11 @@ Who recounts what, after its own commit:
 Each recount is `repairRefundedPaymentBusinessState` with no note being synced:
 reads outside any transaction, writes through its claim on each payment's row
 as read (status, totals, `updatedAt`), re-runs once from scratch when the claim
-is lost. It joins no advisory cohort and takes no key (`INV-LOCK-001`); no lock
-order changes (`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No
-provider call. The writers' own transactions are unchanged.
+is lost. A recount that lowers a bank-transfer total takes the `Payment` row
+first and writes the same claim in one transaction (#5561). It joins no advisory
+cohort and takes no key (`INV-LOCK-001`); no lock order changes
+(`INV-LOCK-002`); nothing is registered (`INV-LOCK-003`). No provider call. The
+writers' own transactions are unchanged.
 
 What keeps B right beside B's other writers:
 
@@ -10337,7 +10341,8 @@ Counterparts:
   defers; a mirror still active is left for the next night ("awaiting heal").
 - **The inbound recount** (`repairRefundedPaymentBusinessState`) takes no lock:
   its compare-and-set on the row as read loses to the follow-up's write and
-  recounts, and its floor (`INV-ADDPAY-021`) never takes a bank-transfer total
+  recounts (when it re-reads a note or lowers a bank-transfer total it takes the
+  `Payment` row first, then that same claim, #4288, #5561), and its floor (`INV-ADDPAY-021`) never takes a bank-transfer total
   below the detail the follow-up left.
 - **A refund-note create in flight** (`findBlockingRefundCreditNoteOperationId`)
   defers the note: that create's coverage is not known yet.
@@ -10982,6 +10987,48 @@ keep the funnel (a refund note's void takes its row there, #4200). Order
 new key, and `lockPaymentForRefundedTotal` is still the one statement.
 `kept-settle-queued-cancel.realdb.test.ts` drives a void before and during the
 settle (VOID cases); without the rows the queued reader sees the note counted.
+
+**A lowered bank-transfer total records what it leaves above the booking
+(#5561, `INV-PAY-180`).** `recordUncountedNoteExcess`
+(`uncounted-note-excess.ts`) runs on the caller's transaction, after its claim
+on the payment is won and while it holds that `Payment` row. It reads the
+booking's price, what is owed, what its supplementary invoices bill (raised or on their way) and any open
+hand-back plainly, then inserts one
+admin-only `BookingEvent` marker, so the marker commits or rolls back with the
+total. Two writers call it: `decideBankTransferRefundedTotal` (the allocation
+write and removal, the note's status write, the outbound completion), which
+already held the row, and the recount, which now lowers a bank-transfer total
+that is not its own refund note's inside `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`
+under `lockPaymentForRefundedTotal` instead of in one autocommit statement. Its
+claim is unchanged, so a lost one still writes nothing and records nothing. The
+row is the only lock it asks for (`INV-LOCK-001`). The insert's foreign-key check
+then takes `FOR KEY SHARE` on the parent `Booking` row, after the `Payment` row.
+That closes no cycle (`INV-LOCK-002`): the other `Booking` row locks are
+`FOR NO KEY UPDATE`, which it does not conflict with, and the one `FOR UPDATE`
+on that table (`requested-room-write.ts`) takes no `Payment` row; a booking is
+hard-deleted only as a draft, which holds no recorded bank transfer. With no
+advisory key, `INV-LOCK-003`'s registry gains no entry. The price is read
+without `lock(1)`: an edit committing beside it can leave the alert's figure at
+the price before the edit; the alert moves no money and its reader checks Xero.
+No send runs inside; the inbound cron sends the marker's alert.
+
+Two more sites belong to that marker, both on locks above. The paid cancel's
+claim (`claimPaidCancellation`) calls `recordCancelKeptNoteExcess`
+(`uncounted-note-cancel.ts`) under every lock it already holds, global, lodge,
+the member's credit-ledger key where the booking has a member
+(`lockMemberCreditLedger`) and then the `Payment` row: plain reads, a cut or
+close of this booking's unsent markers, each claimed on its snapshot as read (the
+sender stamps a sent one without the row), and at most one new marker, all after
+its own claim is won, so a lost claim records nothing. And before a send the
+inbound cron runs `recheckUncountedNoteExcess` in a transaction of its own
+(`PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`) that takes the `Payment` row through
+`lockPaymentForRefundedTotal`, first and alone, re-reads the figures and what a
+note the marker names still leaves (`readStoppedNoteCapCents`, plain reads; no
+cap for a note split over another invoice), and either returns them or closes
+the marker by a claim on its id, its open reason and its snapshot as read. It
+writes no money and no status, takes no advisory key, and holds nothing a
+counterpart could wait on behind it (`INV-LOCK-001`, `INV-LOCK-002`); the send
+follows its commit.
 
 Inside the settle's or the write's own transaction (READ COMMITTED), #4370's
 failed-later card refund reads (`readFailedCardRefundRecountCentsIn`) are taken

@@ -85,6 +85,76 @@ what the booking owes, sends admins with finance edit access a **Bank transfer
 amount needs checking** email (it cannot be switched off) and puts a note on the
 booking's history.
 
+**When a credit note stops counting.** Where the app kept the amount it had, it
+counts an invoice correction as money refunded. If that credit note is then
+cancelled in Xero, taken off the invoice, or has its amount on the invoice cut,
+the refund stops counting, in full or in part. For
+example, $300 is recorded, a $100 correction was counted, and the booking is now
+$200: once the correction is cancelled the app holds $300 against a $200
+booking. Cancelling the booking credits the member up to the $200, less the
+policy, and not the other $100. The app cannot tell whether the member paid that
+$100, or has already had it back, so it gives nothing back by itself. It sends
+the same **Bank transfer amount needs checking** email, usually within half an
+hour, and puts a note on the booking's history. If the money is accounted for
+again before the email goes, for example because the credit note is back on the
+invoice or the booking was cancelled and its policy covered the money, no email
+is sent. If the booking's price covers the whole recorded
+amount, a cancel credits all of it under the policy and no email is sent. That
+is so even where account credit also paid part of the booking: the policy keeps
+its share of the bank transfer and of the credit, and no email asks about either.
+
+When the email arrives:
+
+1. Check first whether the money has already gone back to the member, by a
+   cancellation, a bank transfer or a credit. The credit note may have recorded a
+   refund, or an earlier alert may have been about the same one: never give the
+   same money back twice.
+2. Check the invoice in Xero. Refund or credit the amount only if the member paid
+   it and has not had it back.
+3. If you give it back outside the app, have that recorded on the payment
+   **before the booking is cancelled**. Otherwise a later cancellation can give
+   back some or all of the same money, for example where an extra payment or a
+   supplementary invoice is still unpaid, or account credit paid part of the
+   booking. There is no screen for this: ask the owner or a developer, who follows
+   [MAINTENANCE.md](../MAINTENANCE.md#record-a-refund-made-outside-the-app-on-a-bank-transfer-5561).
+4. If the credit note is back on the invoice in full, the app counts it again and
+   nothing is needed for that email.
+
+If the booking has a supplementary invoice that was cancelled in Xero, the figure
+in the email can be too high: the app may not have read the cancellation yet, and
+never learns it for an invoice made by hand. If an earlier email about the same
+bank transfer may be about some of the same money, the new one gives the most the
+two can be about together: never give back more than that for both.
+
+**When the email follows a cancelled booking.** Cancelling a booking also reports
+a credit note that stopped counting earlier and was never asked about: one
+cancelled before the app had this check, or while the booking's price still
+covered the money. The booking may also hold money the club's own policy kept on
+an earlier change. That money is not owed back, so the email also gives the total
+kept above the booking's price. Before refunding anything:
+
+1. Find what the policy kept. In the booking's history, find any earlier change
+   that lowered the price, and compare that drop, less any change fee, with what
+   was given back for it. The history does not show what was given back. Look at
+   **Account Credit** on the member's page, or at the credit notes in Xero.
+2. Leave out any change made before the invoice was paid, including the one the
+   cancelled credit note was for. Its credit note in Xero says "Invoice
+   correction". It only lowered the invoice, so nothing was given back for it,
+   and its drop is not money a policy kept.
+3. Take off the total what the policy kept, and any money given back for an
+   earlier alert that was not recorded on the payment before the booking was
+   cancelled. What is left, up to the amount the email asks about, is the most
+   that can be owed. Then check it as above.
+
+Two examples, each with $300 recorded and a $100 correction that is cancelled:
+
+- The correction took the price to $200. A later cut to $100 gave back $50 and
+  the policy kept $50. The email asks about $100 and the total is $150. Take off
+  $50 and $100 is left, so all $100 may be owed.
+- The price was still $300 when the correction was cancelled. A later cut to $200
+  gave back $50 and the policy kept $50. The email asks about $50 and the total is
+  $50. Take off $50 and nothing is left, so nothing is owed.
+
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to
 run the settled-cash audit (`pnpm run payments:audit-ib-settled-cash`, see
@@ -159,7 +229,7 @@ Operations**: fix it in Xero, then choose **Resolve (fixed in Xero)**.
 | The page shows **Xero off** / **Module Not Ready** | The Xero integration or Internet Banking module is off | Enable Xero and the Internet Banking module — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | An expired hold was not cancelled and an **Internet banking hold needs attention** email arrived | Xero shows part (or all) of the invoice paid, or the invoice could not be read | Follow the email: wait for the rest, or cancel the booking in the app (the part payment is credited under the policy); reconnect Xero if it could not be read |
 | A member is told a payment "the club needs to settle by hand" stops them cancelling online | The booking has a payment recorded that the app cannot credit (an organisation's booking, or Xero could not give the amount exactly) | An officer cancels it; the treasurer is emailed to settle the payment in Xero |
-| A **Bank transfer amount needs checking** email arrived | The app kept the amount it had recorded (the payment could not be tied to this booking alone), or the member paid more or less than the booking owes (#3979) | Check the invoice in Xero. Refund or credit an overpayment, or collect a shortfall. If the recorded amount is wrong, the owner or a developer corrects it with the refunded total, in the database (see the settled-cash audit in MAINTENANCE.md) |
+| A **Bank transfer amount needs checking** email arrived | The app kept the amount it had recorded (the payment could not be tied to this booking alone), or the member paid more or less than the booking owes (#3979), or a credit note that was taking money off the transfer was cancelled in Xero, taken off the invoice or cut, and left the recorded amount above the booking (#5561) | Check the invoice in Xero. Refund or credit an overpayment, or collect a shortfall. For a credit note, check first that the money has not already gone back. If the recorded amount is wrong, the owner or a developer corrects it with the refunded total, in the database (see the settled-cash audit in MAINTENANCE.md) |
 | Cancelling says the booking's payment changed while it was being cancelled | A further payment reached Xero after the cancel checked it | Cancel again; it re-reads Xero |
 | Members aren't offered Internet Banking at checkout | The module is off, or the booking is inside the minimum lead time | Turn the module on and check the **Minimum lead time** value |
 | An admin alert says "Booking may have been paid twice — card and Xero" | A card payment had already settled the booking, and Xero then reported its Internet Banking invoice paid too (#3638). The bank payment is recorded; nothing was refunded | Check the invoice's payment in Xero: if it is separate money from the member, agree with them which payment to refund; if it is the card money matched to the invoice by hand, correct the match in Xero |

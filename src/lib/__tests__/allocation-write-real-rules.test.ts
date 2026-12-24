@@ -76,7 +76,12 @@ function arrange(input: { refundedAmountCents: number; status: string; detailCen
       // The floor's voided-note check: no refund note on the payment.
       findMany: vi.fn().mockResolvedValue([]),
     },
-    payment: { findUnique: vi.fn().mockResolvedValue(payment), updateMany },
+    payment: {
+      findUnique: vi.fn().mockResolvedValue(payment),
+      // #5561: the excess marker's own read; the transfer was never captured, so it records nothing.
+      findUniqueOrThrow: vi.fn().mockResolvedValue({ changeFeeCents: 0, xeroInvoiceNumber: "INV-1", booking: { status: "PAYMENT_PENDING", finalPriceCents: 20_000 }, transactions: [{ status: "PENDING" }] }),
+      updateMany,
+    },
     // #5289 D: the floor's queued refund-note check; `queuedRefundNote` names one waiting in the outbox.
     xeroSyncOperation: { findFirst: vi.fn().mockResolvedValue(input.queuedRefundNote ? { id: "op-refund-note" } : null) },
     paymentTransaction: {
