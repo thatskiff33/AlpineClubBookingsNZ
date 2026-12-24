@@ -10255,8 +10255,10 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
    looked for before the cover it would take. The resolve can still be withdrawn
    (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
    records a note takes both locks, but the plain mark on a row that already
-   names its note (`claimResolvedInXeroMark`) takes neither, so it is looked for
-   after the cover it adds;
+   names its note (`claimResolvedInXeroMark`) takes neither, and nor does taking
+   it back. So a resolve is looked for after the cover it adds, and the cover is
+   then read once more: a note is marked only if it is spare in both reads, so
+   a resolve withdrawn between the first read and the look is seen too;
 4. each spare note's link row, last and `FOR UPDATE NOWAIT`, through the bank
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
@@ -10279,8 +10281,8 @@ rather than replace a note voided in between.
 
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
 refund committing while the marking waits for `lock(1)` alone and for the Payment
-row alone, a resolve committing just before the cover is read, a pending
-reversal, retries) and
+row alone, a resolve committing just before the cover is read, one
+withdrawn just after, a pending reversal, retries) and
 `card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
 runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
 

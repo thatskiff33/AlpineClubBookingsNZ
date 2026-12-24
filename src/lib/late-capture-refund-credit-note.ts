@@ -27,8 +27,9 @@ import { paidAnotherWayCloseXeroNote } from "@/lib/manual-refund-task-settlement
 import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
-import { paymentIdsWithVoidedNote, readCardRefundVoidHold } from "@/lib/card-refund-void-hold";
-import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
+import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { paymentIdsWithVoidedNote } from "@/lib/card-refund-void-hold";
+import { readPaymentVoids } from "@/lib/card-refund-void-scan";
 
 /**
  * #1350 / #3639 / #3635: the Xero correction that follows a refund of a late
@@ -119,13 +120,16 @@ export async function noteLateCaptureRefunds(params: {
   }
 }
 
-/** #6010: whether a voided or retired note of THIS capture's holds refund money back for an officer. */
+/**
+ * #6010: whether a voided or retired note of THIS capture's waits for an
+ * officer. The gap is shared newest void first, so another voided note may hold
+ * all of it: while any in its pool does, this one is not answered either.
+ */
 async function voidedCaptureNoteAwaitsOfficer(paymentId: string, paymentIntentId: string): Promise<boolean> {
-  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
-  if (!payment || !(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return false;
-  const { cardGapCents } = await readRefundCreditNoteGap(payment);
-  const { notes } = await readCardRefundVoidHold(prisma, paymentId, cardGapCents);
-  return notes.some((note) => note.paymentIntentId === paymentIntentId && note.awaitingOfficerCents > 0);
+  if (!(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return false;
+  const notes = (await readPaymentVoids(prisma, paymentId))?.notes ?? [];
+  const waitingPools = new Set(notes.filter((note) => note.awaitingOfficerCents > 0).map((note) => note.paidAnotherWayTaskId));
+  return notes.some((note) => note.paymentIntentId === paymentIntentId && !readBankRefundVoidMarker(note.link.metadata) && waitingPools.has(note.paidAnotherWayTaskId));
 }
 
 /**

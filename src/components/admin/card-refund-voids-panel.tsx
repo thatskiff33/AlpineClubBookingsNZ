@@ -18,9 +18,6 @@ import { formatCents } from "@/lib/utils";
 /** The panel's element id: the Stuck States page's registry anchor, which its stuck-state row links to. */
 export const CARD_REFUND_VOIDS_ANCHOR: AdminPageAnchor<"stuck-states"> = "card-refund-voids";
 
-/** The app knows how much of a payment's refunds no note covers, not which refund the voided note was for. */
-const MAY_BE_A_LATER_REFUND = "That may include a refund made after this note, so check the payment's refunds before you answer.";
-
 /** One note an officer is asked about, as `listCardRefundVoidsToAnswer` (`card-refund-void-scan.ts`) returns it. */
 export interface CardRefundVoidPanelRow {
   linkId: string;
@@ -54,9 +51,10 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground" data-testid="card-refund-voids-intro">
-          Each of these card payments had a refund credit note that {BANK_REFUND_VOID_NOTES_ENDED}. The amount is how much
-          of the payment&apos;s refunds now has no credit note. The refunds stay recorded, because the money went back to
-          the member. The app makes no new credit note by itself.
+          Each of these card payments had a refund credit note that {BANK_REFUND_VOID_NOTES_ENDED}. The amount is the
+          refund money waiting for an answer: it now has no credit note. That may include a refund made after the note, so
+          check the payment&apos;s refunds before you answer. The refunds stay recorded, because the money went back to the
+          member. The app makes no new credit note by itself.
         </p>
         <p className="text-sm font-medium text-warning-11" data-testid="card-refund-voids-answers-coming">
           You cannot answer these here yet: the answer buttons are coming in the next update. Please wait for them before
@@ -80,12 +78,12 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
               {row.noteAmountCents === null ? (
                 <div className="text-xs text-muted-foreground">
                   The app cannot read the note&apos;s own amount. {formatCents(row.heldCents, format)} of this payment&apos;s refunds now has
-                  no credit note. {MAY_BE_A_LATER_REFUND}
+                  no credit note.
                 </div>
               ) : row.noteAmountCents !== row.heldCents ? (
                 <div className="text-xs text-muted-foreground">
                   The note was for {formatCents(row.noteAmountCents, format)}. {formatCents(row.heldCents, format)} of this payment&apos;s refunds
-                  now has no credit note. {MAY_BE_A_LATER_REFUND}
+                  now has no credit note.
                 </div>
               ) : null}
             </li>

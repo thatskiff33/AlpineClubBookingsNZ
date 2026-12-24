@@ -28,7 +28,7 @@ import { writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { readVoidedBankRefundNoteLinkIds } from "@/lib/bank-refund-void-scan";
 import { formatBookingReference } from "@/lib/booking-reference";
-import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
+import { readPaidAnotherWayCash, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { readCardRefundVoidHold, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
@@ -36,6 +36,7 @@ import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-statu
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
+import { accountCreditDispositionCents, legacyMirrorCashRefundCents } from "@/lib/stripe-cash-refund-evidence";
 import { readPendingCardRefundReversalCents } from "@/lib/xero-card-refund-reversal-outbox";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { readRefundCreditNoteGap, type RefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
@@ -71,13 +72,19 @@ async function readCandidatePaymentIds(db: Reader, options?: { includeNoneNeeded
   return [...new Set(links.map((link) => link.localId))];
 }
 
+interface PaymentVoids {
+  payment: { id: string; bookingId: string; refundedAmountCents: number };
+  gap: RefundCreditNoteGap;
+  notes: CardRefundVoidedNote[];
+}
+
 /** A payment's voided notes and what each holds, measured from its gap as it stands. */
-async function readPaymentVoids(db: Reader, paymentId: string): Promise<{ bookingId: string; gap: RefundCreditNoteGap; notes: CardRefundVoidedNote[] } | null> {
+export async function readPaymentVoids(db: Reader, paymentId: string): Promise<PaymentVoids | null> {
   const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
   if (!payment) return null;
   const gap = await readRefundCreditNoteGap(payment, db);
   const hold = await readCardRefundVoidHold(db, paymentId, gap.cardGapCents);
-  return { bookingId: payment.bookingId, gap, notes: hold.notes };
+  return { payment, gap, notes: hold.notes };
 }
 
 /**
@@ -103,8 +110,8 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
       items.push({
         linkId: note.link.id,
         paymentId,
-        bookingId: voids.bookingId,
-        bookingReference: formatBookingReference(voids.bookingId),
+        bookingId: voids.payment.bookingId,
+        bookingReference: formatBookingReference(voids.payment.bookingId),
         creditNoteNumber: note.link.xeroObjectNumber ?? null,
         heldCents: note.awaitingOfficerCents,
         noteAmountCents: note.amountCents,
@@ -130,15 +137,23 @@ export async function countCardRefundVoidsToAnswer(): Promise<number> {
 
 /**
  * Whether live notes cover every card refund the payment ever made: no card
- * gap, and cover enough for the refunds no note answers any more too - failed
- * ones, and those of captures Xero has no receipt for. Without those a gap
- * that closed because its refund went away would read as one a note filled.
+ * gap, and cover enough for the money no note answers any more too - refunds
+ * that failed, those of captures Xero has no receipt for, a close still
+ * waiting for its receipt, and what the refunded total holds beyond its refund
+ * rows, account credit aside. Without those a gap that closed because its
+ * refund went away would read as one a note filled.
  */
-async function liveNotesCoverEveryCardRefund(db: Reader, paymentId: string, gap: RefundCreditNoteGap): Promise<boolean> {
+async function liveNotesCoverEveryCardRefund(db: Reader, { payment, gap }: PaymentVoids): Promise<boolean> {
   if (gap.cashRefundCents <= 0 || gap.cardGapCents > 0) return false;
-  const failed = await db.paymentRefund.aggregate({ where: { paymentId, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } }, _sum: { amountCents: true } });
-  const noLongerNotedCents = (failed._sum.amountCents ?? 0) + gap.lateCaptureExcludedCents + gap.neverReceivedExcludedCents;
-  return gap.coveredCents + gap.paidAnotherWayUncoveredCents >= gap.cashRefundCents + noLongerNotedCents;
+  const paidAnotherWay = await readPaidAnotherWayCash(db, payment.id);
+  const inRefundRowsCents = gap.cashRefundCents + gap.lateCaptureExcludedCents + gap.neverReceivedExcludedCents + paidAnotherWay.awaitingReceiptCents;
+  const onRefundedTotalCents = legacyMirrorCashRefundCents({
+    mirrorCents: payment.refundedAmountCents,
+    accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
+    paidAnotherWay: { unnotedCents: paidAnotherWay.unnotedCents, awaitingReceiptCents: 0 },
+  });
+  const failed = await db.paymentRefund.aggregate({ where: { paymentId: payment.id, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } }, _sum: { amountCents: true } });
+  return gap.coveredCents + gap.paidAnotherWayUncoveredCents >= Math.max(inRefundRowsCents, onRefundedTotalCents) + (failed._sum.amountCents ?? 0);
 }
 
 /** Whether a "Paid another way" close's own live notes answer all of what it paid back. */
@@ -163,7 +178,7 @@ async function readSpareNotes(db: Reader, paymentId: string): Promise<CardRefund
   for (const note of voids.notes) {
     if (note.link.active) continue;
     const pool = note.paidAnotherWayTaskId;
-    if (!covered.has(pool)) covered.set(pool, pool === null ? await liveNotesCoverEveryCardRefund(db, paymentId, voids.gap) : await ownNotesCoverClose(db, paymentId, pool));
+    if (!covered.has(pool)) covered.set(pool, pool === null ? await liveNotesCoverEveryCardRefund(db, voids) : await ownNotesCoverClose(db, paymentId, pool));
     if (covered.get(pool)) spares.push(note);
   }
   return spares;
@@ -186,8 +201,11 @@ async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promis
  * its gap read again under both; each link row is taken `NOWAIT`, last
  * (`writeBankRefundVoidMarker`). A busy one leaves the whole payment to the
  * next run. Resolving a failed row that already names its note takes neither
- * lock (`claimResolvedInXeroMark`), so a fresh resolve is looked for after the
- * cover is read: one that commits in between is then seen.
+ * lock (`claimResolvedInXeroMark`), nor does taking that back
+ * (`withdrawResolvedInXeroMark`). So a fresh resolve is looked for after the
+ * cover is read, which sees one that commits in between, and the cover is read
+ * again after that, which sees one withdrawn in between: only a note spare in
+ * both reads is marked.
  * Returns how many were marked. Exported for the realdb suite.
  */
 export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: Date): Promise<number> {
@@ -195,8 +213,9 @@ export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: 
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await lockPaymentForRefundedTotal(tx, paymentId);
-      const spares = await readSpareNotes(tx, paymentId);
-      if (spares.length === 0 || (await resolvedJustNow(tx, paymentId, now))) return 0;
+      const replaced = new Set((await readSpareNotes(tx, paymentId)).map(({ link }) => link.id));
+      if (replaced.size === 0 || (await resolvedJustNow(tx, paymentId, now))) return 0;
+      const spares = (await readSpareNotes(tx, paymentId)).filter(({ link }) => replaced.has(link.id));
       let marked = 0;
       for (const { link } of spares) {
         const answered = readBankRefundVoidMarker(link.metadata)?.outcome;

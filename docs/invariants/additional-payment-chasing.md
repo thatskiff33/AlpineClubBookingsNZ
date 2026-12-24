@@ -1403,8 +1403,9 @@ _Legacy: settles tasks raised before #4317._
   payment ids only. A note retired because Xero does not hold it is held too,
   and never described as one to raise again.
 - **Holding nothing is not being covered.** Each night a voided note is marked
-  spare, for good, only when live notes cover every refund, failed ones too, and
-  no reversal is pending. Being asked twice is the safer error.
+  spare, for good, only when live notes cover every refund, failed ones too (a
+  close's note: when the close's own do), and no reversal is pending. Being asked
+  twice is the safer error.
 - **A "Paid another way" close's voided note** is listed, sized by its own
   record (`INV-PAY-122`), holds back that close alone, and never comes off the
   card ask.

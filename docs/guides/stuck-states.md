@@ -556,8 +556,8 @@ stays recorded and there is no question about whether the member was paid. The
 only question is whether Xero needs a credit note for it, and the app never
 answers that by itself.
 
-Each row shows the booking, how much of the payment's refunds now has no credit
-note, the voided note's number and the day the app found it. When the note was
+Each row shows the booking, the refund money waiting for an answer, the voided
+note's number and the day the app found it. When the note was
 for a different amount, or its amount cannot be read, the row says so. The money
 shown may include a refund made after that note, so check the payment's refunds
 before you answer.
@@ -579,7 +579,8 @@ What the app still does by itself:
 - A voided note is set aside only when the payment's other notes cover all of
   its refunds. If one of them failed at Stripe, or another voided note is
   waiting too, the note is kept, and may be listed after you answer the other
-  one or after a later refund.
+  one or after a later refund. The note of a refund the club paid back another
+  way is judged on its own: it is set aside once a new note covers that refund.
 
 A **retired** note's row says not to raise another credit note for it: ask a
 maintainer (#5678), as for a bank refund's. A refund the club paid back another

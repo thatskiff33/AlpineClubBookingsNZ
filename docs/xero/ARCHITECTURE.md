@@ -3638,8 +3638,9 @@ refund. Until that run a new refund on such a payment may be asked about rather
 than raised. The mark is for good, and holding nothing is not being covered:
 another voided note may have taken the gap, or a refund may have failed. So a
 card note is a spare only when the card gap is zero and live notes add up to
-every refund the payment made, those that failed or belong to a capture Xero has
-no receipt for included; a close's note, only when the close's own live notes
+every refund the payment made, including those that failed, those of a capture
+Xero has no receipt for, and money on the refunded total with no refund row
+(account credit aside); a close's note, only when the close's own live notes
 answer it. A note left unmarked may be asked about later, which is the safer
 error. Nothing is marked while a card refund's reversal is on its way to Xero
 (`INV-PAY-151`), which takes cover away when it lands, or within an hour of an
@@ -3656,10 +3657,11 @@ answers (a new note, one already made, none needed) come in the next release;
 the marker outcomes they write are already read here.
 
 **Deploying.** No migration and no backfill: notes voided earlier are read by the
-same rule. A replacement already queued is stopped by the note's own run. If the
-old release's 5:00 am credit check runs during the overlap, it can raise a last
-replacement for each refund whose note was voided, on up to 50 payments; the next
-nightly run then marks those voids spare.
+same rule. A replacement already queued is stopped by the note's own run, once
+the new release runs it. While old copies still run, they can each raise a last
+replacement for a refund whose note was voided: the old 5:00 am credit check, on
+up to 50 payments; an old worker, for a row already queued; and an officer's
+Retry on an old page. A later nightly run then marks those voids spare.
 
 **Rolling back.** The old release's credit check replaces every voided card note
 again, and it cannot see a note an officer made by hand: with one $50 refund and
@@ -3670,9 +3672,10 @@ rolling back:
 
 1. Ask the officers for the credit notes made by hand for the payments listed on
    Stuck States under **Voided or retired card refund notes to answer**.
-2. If there are any, start the old release's cron leader with
-   `CRON_ENABLED=false`. That stops every scheduled job: the credit check has no
-   switch of its own.
+2. If there are any, keep the cron leader stopped, or start the old release's
+   with `CRON_ENABLED=false`. That stops every scheduled job: the credit check
+   has no switch of its own. Start it with Compose, not the deploy script, whose
+   health check fails a cron leader with its jobs off.
 3. Void each of those notes in Xero, so the old release's own note stands alone,
    then turn the jobs back on. Until then make no refund on those payments and
    press no Retry on their credit notes: either raises the second note too.
