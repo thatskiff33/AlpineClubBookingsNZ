@@ -10,6 +10,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 function callers(): string[] {
   const listing = execFileSync("git", ["ls-files", "-z", "src"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -39,9 +40,9 @@ function calls(source: string): string[] {
 }
 
 describe("useDebouncedMemberSearch callers (#5347)", () => {
-  const files = callers();
+  it("finds the six known callers, and each passes the shared Membership-view sentence", () => {
+    const files = callers();
 
-  it("finds the six known callers", () => {
     expect(files).toEqual([
       "src/app/(admin)/admin/membership/members/[id]/_components/member-partner-link-card.tsx",
       "src/app/(admin)/admin/membership/members/[id]/_hooks/use-inherit-email-search.ts",
@@ -50,16 +51,17 @@ describe("useDebouncedMemberSearch callers (#5347)", () => {
       "src/components/admin/family-groups/use-family-group-member-search.ts",
       "src/components/admin/member-picker.tsx",
     ]);
-  });
+    for (const file of files) {
+      const source = fs.readFileSync(file, "utf8");
+      const options = calls(source);
 
-  it.each(files)("%s passes the shared Membership-view sentence", (file) => {
-    const source = fs.readFileSync(file, "utf8");
-    const options = calls(source);
-
-    expect(options.length).toBeGreaterThan(0);
-    for (const call of options) {
-      expect(call).toMatch(/viewForbiddenReason:\s*MEMBER_SEARCH_FORBIDDEN_REASON/);
+      expect(options.length, file).toBeGreaterThan(0);
+      for (const call of options) {
+        expect(call, file).toMatch(/viewForbiddenReason:\s*MEMBER_SEARCH_FORBIDDEN_REASON/);
+      }
+      expect(source, file).toContain(
+        'MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy"',
+      );
     }
-    expect(source).toContain("MEMBER_SEARCH_FORBIDDEN_REASON } from \"@/components/admin/induction-template-refusal-copy\"");
-  });
+  }, CENSUS_TIMEOUT_MS);
 });
