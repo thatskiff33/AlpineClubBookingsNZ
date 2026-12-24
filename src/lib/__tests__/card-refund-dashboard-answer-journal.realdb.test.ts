@@ -64,6 +64,8 @@ let clubFormat: typeof import("@/lib/club-format-settings");
 let paidAnotherWay: typeof import("@/lib/card-refund-paid-another-way");
 let statusSync: typeof import("@/lib/card-refund-status-sync");
 let netCollected: typeof import("@/lib/payment-net-collected");
+let matchAlert: typeof import("@/lib/dashboard-refund-match-alert");
+let onceEverOwedKey: typeof import("@/lib/admin-alert-once-replayable").onceEverOwedKey;
 let sequence = 0;
 
 type Debt = { id: string; paymentId: string; row: { id: string; stripePaymentIntentId: string }; operationId: string; key: string; refundId: string };
@@ -203,8 +205,14 @@ async function closedMatch(over: { paidCents?: number; memberId?: string } = {})
 }
 const closeAnotherWay = async (debt: Debt, expectedOwedCents = OWED) =>
   paidAnotherWay.closeCardRefundPaidAnotherWay({ operationId: debt.operationId, amountCents: expectedOwedCents, paidBack: "full", expectedOwedCents, note: "Paid by bank transfer", actingMemberId: names.officerId });
-/** `cleanHistories`, then what only these cases write: a note's link, the merged pair and the admin who merged them. */
+/** The officers' alerts stored as owed for this refund's answers: one per automatic match, written by the match's own transaction. */
+const owedMatchAlerts = async (where: { stripeRefundId: string } | { paymentId: { startsWith: string } }) => {
+  const matched = await db.cardRefundDashboardAnswer.findMany({ where, select: { id: true } });
+  return { key: { in: matched.map(({ id }) => onceEverOwedKey(`dashboard-refund-matched:${id}`)) } };
+};
+/** `cleanHistories`, after what only these cases write: the matches' owed alerts, a note's link, the merged pair and the admin who merged them. */
 async function cleanup() {
+  await db.alertCooldown.deleteMany({ where: await owedMatchAlerts({ paymentId: { startsWith: PREFIX } }) });
   await db.xeroObjectLink.deleteMany({ where: { localId: { startsWith: PREFIX } } });
   await cleanHistories(db, PREFIX);
   const members = { startsWith: PREFIX };
@@ -240,6 +248,8 @@ const unanswered = async (debt: Debt) => {
     paidAnotherWay = await import("@/lib/card-refund-paid-another-way");
     statusSync = await import("@/lib/card-refund-status-sync");
     netCollected = await import("@/lib/payment-net-collected");
+    matchAlert = await import("@/lib/dashboard-refund-match-alert");
+    ({ onceEverOwedKey } = await import("@/lib/admin-alert-once-replayable"));
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -266,13 +276,27 @@ const unanswered = async (debt: Debt) => {
       sourceKind: "REFUND", sourceIdentity: debt.refundId, journal: { reversedBy: null, applications: [{ amountCents: OWED }] } }]);
     await answered(debt);
     expect(await cash(debt)).toEqual({ journal: { reversedBy: null, applications: [] } });
+    const alerts = async () => db.alertCooldown.findMany({ where: await owedMatchAlerts({ stripeRefundId: debt.refundId }), select: { lastAlertedAt: true } });
+    const owedAlerts = await alerts();
+    expect(owedAlerts).toHaveLength(1);
 
-    // A redelivery of the webhook, and a later recorder run on the payment, post nothing more.
+    // A redelivery of the webhook, and a later recorder run on the payment, post and owe nothing more.
     const posted = await events(debt);
     await record(debt);
     await settle(debt);
     await record(debt);
     expect(await events(debt)).toBe(posted);
+    expect(await alerts()).toEqual(owedAlerts);
+  });
+
+  it("the officers' alert is stored by the match's own transaction: one that rolls back leaves none", async () => {
+    const key = onceEverOwedKey(`dashboard-refund-matched:${PREFIX}rolled-back`);
+    await expect(db.$transaction(async (tx) => {
+      await matchAlert.oweDashboardRefundMatchedAlerts(tx, [`${PREFIX}rolled-back`]);
+      expect(await tx.alertCooldown.count({ where: { key } })).toBe(1);
+      throw new Error("rolled back");
+    })).rejects.toThrow("rolled back");
+    expect(await db.alertCooldown.count({ where: { key } })).toBe(0);
   });
 
   it("an officer's answer applies it in the officer's own transaction; Undo reverses that answer once and leaves the cash; answering again applies it again", async () => {
