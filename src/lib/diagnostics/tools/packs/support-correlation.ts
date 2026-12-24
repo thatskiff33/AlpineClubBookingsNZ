@@ -177,10 +177,7 @@ const CORRELATION_WINDOW_KEYS = Object.keys(
 /** The default when the model does not choose: #2375's recommended 1 hour. */
 const DEFAULT_CORRELATION_WINDOW: CorrelationWindow = "1h";
 
-/**
- * The longest request id or action code these entries accept or return. Exported
- * because it is the width the byte-ceiling tests have to measure.
- */
+/** The longest request id or action code accepted or returned; the tests measure it. */
 export const DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS = 128;
 
 /**
@@ -394,8 +391,7 @@ const CORRELATION_ROW_LIMIT = 22;
  *  - 9 590 bytes with a request id at the 128-character cap this projection enforces.
  *  - 11 531 bytes at the WIDEST the projection can emit: the action code at that cap too
  *    (`projectAuditActionCode`). Nothing bounds the length of a new audit action code,
- *    and real ones already reach 60 characters, so that is the number the ceiling has
- *    to clear.
+ *    and real ones already reach 60 characters, so the ceiling has to clear this one.
  *
  * Two contract tests serialise the entry's own projected shape at its own row limit and
  * fail if this is unachievable — the assertion that was missing when 30 rows of
