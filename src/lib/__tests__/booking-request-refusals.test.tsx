@@ -379,12 +379,20 @@ describe("request correction: what follows a save", () => {
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 
 describe("the writers the panels share", () => {
-  it("keeps a busy 503 and the route's still-pending 500", () => {
-    expect(refusals.approve(busy(), { error: TRANSACTION_CONTENDED_MESSAGE }).message).toBe(TRANSACTION_CONTENDED_MESSAGE);
+  it.each([
+    "review", "quoteSend", "holdSlots", "releaseHold", "approve", "decline", "changeDecision", "exceptionDecision",
+  ] as const)("%s keeps the route's busy 503", (write) => {
+    expect(refusals[write](busy(), { error: TRANSACTION_CONTENDED_MESSAGE }).message).toBe(TRANSACTION_CONTENDED_MESSAGE);
+  });
+
+  it.each(["changeDecision", "exceptionDecision"] as const)("%s keeps the route's still-pending 500", (write) => {
     const stuck = { error: REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE, keptPending: true };
-    expect(refusals.exceptionDecision(reply(500, stuck), stuck).message).toBe(
+    expect(refusals[write](reply(500, stuck), stuck).message).toBe(
       `${REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE} Reload the queue and check it before trying again.`,
     );
+  });
+
+  it("says when a refused exception decision was kept pending", () => {
     const kept = { error: "The lodge is full.", keptPending: true };
     expect(refusals.exceptionDecision(reply(409, kept), kept).message).toBe("The lodge is full. The request is still pending.");
   });
@@ -392,6 +400,7 @@ describe("the writers the panels share", () => {
   it("keeps a saved correction's own sentence at any status", () => {
     const saved = { error: "The correction was saved, but check the hold.", corrected: true };
     expect(refusals.correction(reply(500, saved), saved)).toBe(saved.error);
+    expect(refusals.correction(reply(409, { corrected: true }), { corrected: true })).toBe(refusals.CORRECTION_SAVED_UNFINISHED);
     expect(refusals.correction(fault(), { error: "x" })).toBe(refusals.CORRECTION_UNCONFIRMED);
   });
 });

@@ -42,6 +42,9 @@ const CHECK_REQUEST = "Reload the queue and check this request before trying aga
 
 export const DECISION_UNCONFIRMED = unconfirmed("the decision was recorded", CHECK_DECISION);
 export const CORRECTION_UNCONFIRMED = unconfirmed("the correction was saved", CHECK_REQUEST);
+// A correction the route marks saved, with no sentence of its own to show.
+export const CORRECTION_SAVED_UNFINISHED =
+  "The correction was saved, but a later step may not have finished. Reload the queue and check this request.";
 export const QUOTE_SAVE_UNCONFIRMED = unconfirmed("the quote was saved", CHECK_REQUEST);
 export const QUOTE_SEND_UNCONFIRMED = unconfirmed(
   "the quote was sent",
@@ -160,7 +163,7 @@ export function correction(response: Response, body: unknown): string {
   const reply = jsonObjectOrNull(body);
   const { status } = response;
   if (reply?.corrected === true) {
-    return keptWordedSentence(status, body, CORRECTION_UNCONFIRMED, status) ?? CORRECTION_UNCONFIRMED;
+    return keptWordedSentence(status, body, CORRECTION_SAVED_UNFINISHED, status) ?? CORRECTION_SAVED_UNFINISHED;
   }
   if (status === 500 && reply?.error === CORRECTION_NOT_RELOADED_MESSAGE) {
     return `${CORRECTION_NOT_RELOADED_MESSAGE}. Reload the queue and check this request before saving again.`;
