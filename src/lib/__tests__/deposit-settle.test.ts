@@ -20,13 +20,13 @@ vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 import { requireCalendarDate } from "@/lib/club-time";
 import { DEPOSIT_BALANCE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import {
-  DEPOSIT_SETTLE_RECEIPT_REASON,
   isDepositSettledPayment,
   prepareDepositSplit,
   raiseDepositBalanceRequest,
   recordDepositPaidEvent,
   recordDepositSettleAudit,
 } from "@/lib/deposit-settle";
+import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 import type { DepositSettlementSource } from "@/lib/payment-reconciliation-sources";

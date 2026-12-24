@@ -16,10 +16,15 @@
  * reversed and LATER genuinely cancelled would show the member the reversal's
  * date as its cancellation date.
  *
+ * The narrative also reads this one marker for what it says of the payment: it
+ * retires every payment event before it (`isManualSettlementReversalEvent`,
+ * ALP-948). So it commits in the reversal's own transaction.
+ *
  * This module is intentionally free of the database client and logger so the
  * pure narrative resolver can import the predicate without pulling
- * `@/lib/prisma` into its bundle. It depends only on the `@prisma/client` enum,
- * which the narrative already imports.
+ * `@/lib/prisma` into its bundle; its one writer is handed a transaction. It
+ * depends only on the `@prisma/client` enum, which the narrative already
+ * imports.
  */
 import { BookingEventType, type Prisma } from "@prisma/client";
 
@@ -37,6 +42,31 @@ export const MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND =
 export const MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON =
   "Manually recorded payment reversed — the booking is unpaid again and was not cancelled.";
 
+/** The `reason` on what an officer's mark-paid records: its payment event and its cash receipt row. */
+export const MANUAL_MARK_PAID_REASON = "manual_mark_paid" as const;
+
+/** The `reason` on the payment event a paid booking import records. */
+export const BOOKING_IMPORT_PAID_REASON = "booking_import" as const;
+
+/** The `reason` on what a deposit settle records (#5008): its payment event and its PRIMARY cash row. */
+export const DEPOSIT_SETTLE_RECEIPT_REASON = "deposit_settle" as const;
+
+const HAND_RECORDED_PAYMENT_REASONS: readonly (string | null)[] = [
+  MANUAL_MARK_PAID_REASON, BOOKING_IMPORT_PAID_REASON, DEPOSIT_SETTLE_RECEIPT_REASON,
+];
+
+/**
+ * ALP-948: the payment events of the officer settle. Each settle stamps
+ * `Payment.manuallyMarkedPaidAt` and refuses a payment that carries it, and
+ * only the reversal clears it. So with the column null every one of these
+ * events that names an amount was reversed, marker or not, and with it set all
+ * but the last were. (A free import's $0 event has no settle behind it, and is
+ * never told.)
+ */
+export function isHandRecordedPaymentEvent(event: { reason: string | null }): boolean {
+  return HAND_RECORDED_PAYMENT_REASONS.includes(event.reason);
+}
+
 /** Frozen facts stored on the reversal BookingEvent snapshot. */
 export interface ManualSettlementReversalEventSnapshot {
   kind: typeof MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND;
@@ -53,6 +83,36 @@ export interface ManualSettlementReversalEventSnapshot {
   clearedInternetBankingHold: boolean;
   /** The acting admin's free-text note, when one was given. */
   note: string | null;
+}
+
+/**
+ * Write the reversal's marker, as the last write of the reversal's own
+ * transaction (`reverseManualBookingPayment`). Un-swallowed (ALP-948,
+ * `INV-PAY-177`): the narrative reads it to retire the payment events before
+ * it, so no reversal may stand without one. Dated here explicitly, after the
+ * locks, so it follows the payment it reverses.
+ */
+export async function writeManualSettlementReversalEvent(
+  tx: Pick<Prisma.TransactionClient, "bookingEvent">,
+  input: {
+    bookingId: string;
+    actorMemberId: string;
+    amountCents: number;
+    facts: Omit<ManualSettlementReversalEventSnapshot, "kind">;
+  },
+): Promise<void> {
+  const snapshot: ManualSettlementReversalEventSnapshot = { kind: MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND, ...input.facts };
+  await tx.bookingEvent.create({
+    data: {
+      bookingId: input.bookingId,
+      type: BookingEventType.CANCELLED,
+      occurredAt: new Date(),
+      actorMemberId: input.actorMemberId,
+      amountCents: input.amountCents,
+      reason: MANUAL_SETTLEMENT_REVERSAL_EVENT_REASON,
+      snapshot: snapshot as unknown as Prisma.InputJsonValue,
+    },
+  });
 }
 
 /**
@@ -410,4 +470,16 @@ export function isManualSettlementMarkerEvent(event: {
   snapshot: unknown;
 }): boolean {
   return settlementMarkerOf(event) !== null;
+}
+
+/**
+ * ALP-948: true for the one marker that un-records a payment. The other
+ * settlement markers record a second payment, a check or an alert, and leave
+ * the booking's payment standing.
+ */
+export function isManualSettlementReversalEvent(event: {
+  type: BookingEventType;
+  snapshot: unknown;
+}): boolean {
+  return settlementMarkerOf(event)?.kind === MANUAL_SETTLEMENT_REVERSAL_EVENT_KIND;
 }

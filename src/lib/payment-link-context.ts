@@ -9,6 +9,7 @@ import { BookingStatus, PaymentSource } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { buildInternetBankingPaymentReference } from "@/lib/booking-payment-methods";
 import {
+  narrativePaymentTaken,
   resolveBookingNarrative,
   type BookingNarrative,
   type BookingNarrativeState,
@@ -137,7 +138,7 @@ export async function getPaymentLinkContext(
   const narrativeInput = {
     club,
     // ALP-941: the one "was a payment taken?" answer, as on the booking page.
-    paymentTaken: bookingPaymentTaken(facts.booking),
+    paymentTaken: narrativePaymentTaken(bookingPaymentTaken(facts.booking), facts.booking.payment),
     cashCover: facts.cashCover,
     // This page shows no cancellation details to point a reader at.
     cancellationDetailsShown: false,

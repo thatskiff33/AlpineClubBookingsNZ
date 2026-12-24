@@ -45,7 +45,7 @@ import {
 } from "@/lib/club-time";
 import type { BumpEventSnapshot } from "@/lib/booking-events";
 import { isRefundOutsideBookingSettlement } from "@/lib/refund-event-outside-settlement";
-import { isManualSettlementMarkerEvent } from "@/lib/manual-settlement-reversal-event";
+import { isHandRecordedPaymentEvent, isManualSettlementMarkerEvent, isManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import type { ClubFormat } from "@/lib/club-format";
 import { nothingToPayNarrative } from "@/lib/booking-narrative-nothing-to-pay";
 import { cancelledPaymentOnRecordNarrative, paymentOnRecordSentence, whatHappenedToItSentence } from "@/lib/booking-narrative-cancelled-payment-on-record";
@@ -110,6 +110,25 @@ interface NarrativeLinkState {
   revokedAt: Date | null;
 }
 
+/**
+ * The payment a narrative is told was taken: `bookingPaymentTaken`'s amount,
+ * and the payment's own hand-recorded stamp (ALP-948), which says whether a
+ * hand-recorded payment event still stands. The stamp is REQUIRED: left out, a
+ * payment an officer recorded would lose its amount and date unnoticed.
+ */
+export interface NarrativePaymentTaken {
+  amountCents: number;
+  manuallyMarkedPaidAt: Date | null;
+}
+
+/** Both callers' `paymentTaken`: the rule's answer with the stamp of the payment it was asked about. */
+export function narrativePaymentTaken(
+  taken: { amountCents: number } | null,
+  payment: { manuallyMarkedPaidAt: Date | null } | null,
+): NarrativePaymentTaken | null {
+  return taken && { amountCents: taken.amountCents, manuallyMarkedPaidAt: payment?.manuallyMarkedPaidAt ?? null };
+}
+
 export interface ResolveBookingNarrativeInput {
   booking: NarrativeBooking;
   events: NarrativeEvent[];
@@ -149,8 +168,9 @@ export interface ResolveBookingNarrativeInput {
    * `bookingPaymentTaken`'s answer, asked by the caller. REQUIRED, with no
    * default: a cancelled booking says "No payment had been taken" only when
    * this is `null`, so a caller that has not asked cannot say it by omission.
+   * Built by `narrativePaymentTaken`.
    */
-  paymentTaken: { amountCents: number } | null;
+  paymentTaken: NarrativePaymentTaken | null;
   /**
    * ALP-941: the reader has the booking's cancellation details beside this
    * sentence (the booking page). False on the payment-link page. REQUIRED.
@@ -179,9 +199,36 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
   BookingEventType.NON_MEMBER_CONFIRMED,
 ];
 
-/** The first payment event that names an amount: the paid fact a narrative quotes. */
-function findAmountPaidEvent(events: readonly NarrativeEvent[]): NarrativeEvent | undefined {
-  return events.find((e) => PAID_EVENT_TYPES.includes(e.type) && (e.amountCents ?? 0) > 0);
+/**
+ * ALP-948: the payment events still standing: those after the latest reversal
+ * of a hand-recorded payment (`isManualSettlementReversalEvent`). A reversal
+ * un-records the settlement, so what came before it is not this booking's
+ * payment, and a later one is. Until ALP-948 the marker could be lost, so the
+ * payment's own stamp is read too: a hand-recorded event stands only while the
+ * stamp does, and only the last one (`isHandRecordedPaymentEvent`). Events
+ * oldest first.
+ */
+function standingPaymentEvents(
+  events: readonly NarrativeEvent[],
+  paymentTaken: NarrativePaymentTaken,
+): readonly NarrativeEvent[] {
+  const latestReversal = events.map(isManualSettlementReversalEvent).lastIndexOf(true);
+  const paid = events.slice(latestReversal + 1).filter((e) => PAID_EVENT_TYPES.includes(e.type));
+  const standingByHand = paymentTaken.manuallyMarkedPaidAt ? paid.filter(isHandRecordedPaymentEvent).at(-1) : undefined;
+  return paid.filter((e) => !isHandRecordedPaymentEvent(e) || e === standingByHand);
+}
+
+/**
+ * The first standing payment event that names an amount: the paid fact a
+ * narrative quotes. An event says when and how much; whether a payment was
+ * taken is `paymentTaken`'s to say, so with none taken there is no event to
+ * tell (ALP-948).
+ */
+function findAmountPaidEvent(
+  events: readonly NarrativeEvent[],
+  paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
+): NarrativeEvent | undefined {
+  return paymentTaken ? standingPaymentEvents(events, paymentTaken).find((e) => (e.amountCents ?? 0) > 0) : undefined;
 }
 
 /**
@@ -206,8 +253,9 @@ function findCancelEvent(events: readonly NarrativeEvent[]): NarrativeEvent | un
 function findCancelledPaidFact(
   events: readonly NarrativeEvent[],
   cancelEvent: NarrativeEvent | undefined,
+  paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
 ): NarrativeEvent | undefined {
-  return findAmountPaidEvent(events) ?? capacityRacePaidEvent(cancelEvent);
+  return findAmountPaidEvent(events, paymentTaken) ?? capacityRacePaidEvent(cancelEvent);
 }
 
 /**
@@ -219,9 +267,12 @@ function findCancelledPaidFact(
  * this, so the row and the headline never name different days. Events oldest
  * first.
  */
-export function paymentEventTime(events: readonly NarrativeEvent[]): Date | null {
-  const paid = findCancelledPaidFact(events, findCancelEvent(events))
-    ?? events.find((event) => PAID_EVENT_TYPES.includes(event.type) && event.amountCents === null);
+export function paymentEventTime(
+  events: readonly NarrativeEvent[],
+  paymentTaken: NarrativePaymentTaken,
+): Date | null {
+  const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
+    ?? standingPaymentEvents(events, paymentTaken).find((event) => event.amountCents === null);
   return paid?.occurredAt ?? null;
 }
 
@@ -275,7 +326,7 @@ function buildPaidNarrative(
   paymentTaken: ResolveBookingNarrativeInput["paymentTaken"],
   additionalCollectionPending = false,
 ): BookingNarrative {
-  const paidEvent = findAmountPaidEvent(events);
+  const paidEvent = findAmountPaidEvent(events, paymentTaken);
   const amountCents = paidEvent?.amountCents ?? 0;
   const range = dateRange(booking, format);
 
@@ -359,7 +410,7 @@ function buildCancelledNarrative(
     };
   }
 
-  const paidEvent = findCancelledPaidFact(events, cancelEvent);
+  const paidEvent = findCancelledPaidFact(events, cancelEvent, paymentTaken);
 
   if (paidEvent) {
     // #2008 / #3340 / #3827: a refund that settles something OTHER than the
