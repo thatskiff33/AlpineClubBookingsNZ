@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditBookingPanel } from "@/components/edit-booking-panel";
 
 const SILENT_EDIT_PAYMENT_SENTENCE =
-  "If this change leaves money owing by Internet Banking, the member is still sent a payment request for it.";
+  "If this change adds to what the member owes by Internet Banking, they are usually still sent a payment request. If it lowers what they owe, they may not be told the new amount, so tell them yourself.";
 
 /*
   #2259 honesty rule on the admin edit path.

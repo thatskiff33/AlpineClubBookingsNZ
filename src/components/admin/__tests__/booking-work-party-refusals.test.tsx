@@ -254,7 +254,7 @@ describe("remove from work party: a payment request goes even without emailing (
     if (noEmails) expect(notice).toBeNull();
     else {
       expect(notice).toHaveTextContent(
-        "If this change leaves money owing by Internet Banking, the member is still sent a payment request for it.",
+        "If this change adds to what the member owes by Internet Banking, they are usually still sent a payment request. If it lowers what they owe, they may not be told the new amount, so tell them yourself.",
       );
     }
   });

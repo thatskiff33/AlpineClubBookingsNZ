@@ -240,8 +240,8 @@ edit**.
    to the organiser). If the booking can't be removed, it says why instead.
 3. Click **Remove and email member** or **Remove without emailing** (one
    **Remove from work party** button when the booking has **No emails** on).
-   If you don't email the member and the removal leaves money owing by Internet
-   Banking, they are still sent a payment request for it (see
+   If you don't email the member and the removal adds to what they owe by
+   Internet Banking, they are usually still sent a payment request (see
    [Save a change without emailing the member](bookings.md#save-a-change-without-emailing-the-member)).
 
 What happens:

@@ -292,8 +292,8 @@ When you save a change to a member's booking you choose **Save and email member*
 or **Save without emailing**. Saving without emailing means the member is not
 told about the change.
 
-There is one exception. If the change leaves money owing by Internet Banking,
-the member is still sent a payment request for it: the amount now due after
+There is one exception. If the change adds to what the member owes by Internet
+Banking, they are usually still sent a payment request: the amount now due after
 their account credit, and how to pay it, and nothing else about the change. The
 dialog says so before you choose, and the [Audit Log](audit-log.md) shows both
 that you chose not to email the member and whether the request was sent, delayed
@@ -302,9 +302,9 @@ or not sent.
 - The request goes as soon as you save. If you save a second change that adds to
   the price, the member is asked again, for what it adds or for the new amount
   due, so they can get two messages.
-- A later change that lowers the price sends no new request. If the member has
-  already been asked for more than they now owe, tell them the new amount
-  yourself.
+- A change that lowers what the member owes sends no payment request of its
+  own, even if some is still owing. If they have already been asked for more
+  than they now owe, tell them the new amount yourself, or they may pay too much.
 - If the member already has an invoice for the booking, a message with the new
   invoice's number goes instead. If the invoice was being raised as you saved,
   both can go; the second says a member who has already paid need not pay again.
@@ -323,7 +323,7 @@ member yourself if they still owe the money.
 
 | What happened | Where it shows |
 | --- | --- |
-| The mail server refused it. It is tried again, usually 15 to 45 minutes later | **Admin → Help & system → Audit Log**, as "could not be sent yet" |
+| The mail server refused it. It is tried again, usually 15 to 45 minutes later, and once more half an hour after that | **Admin → Help & system → Audit Log**, as "could not be sent yet". That entry is **not updated** when a later try succeeds, and no page lists the emails that were sent, so do not ask the member again straight away. Wait two hours after the save (26 hours if Xero is disconnected or not answering), then open **Email Deliverability**. If it lists neither the request nor the member's address, the request was most likely sent |
 | It was to be tried again, but by then the booking had been paid or cancelled, its invoice was reduced or voided in Xero, or another change had altered what is owing | **Admin → Help & system → Email Deliverability**, with the reason and what to check |
 | Every try failed | **Email Deliverability** |
 | The app stopped while it was being sent, so it may or may not have arrived | **Email Deliverability**, as "Delivery not confirmed" |
