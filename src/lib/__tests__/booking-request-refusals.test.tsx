@@ -279,6 +279,7 @@ describe("request correction", () => {
     ["a worded 403", worded403, WORDED],
     ["a bare 403", bare403, ADMIN_FORBIDDEN_SAVE_REASON],
     ["a server fault", fault, refusals.CORRECTION_UNCONFIRMED],
+    ["a busy 503", busy, TRANSACTION_CONTENDED_MESSAGE],
     ["a dropped connection", dropped, refusals.CORRECTION_UNCONFIRMED],
     ["a success that cannot be read", page200, refusals.CORRECTION_UNCONFIRMED],
   ])("words %s", async (_case, answer, expected) => {
