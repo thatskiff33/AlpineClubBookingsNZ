@@ -20,6 +20,7 @@ import {
   type FailedLaterCardRefundDebt,
   type FailedLaterKind,
 } from "@/lib/card-refund-failed-later";
+import { markOwnRefundsOnMovedDebts } from "@/lib/card-refund-moved-debt";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";
 import logger from "@/lib/logger";
@@ -998,6 +999,8 @@ export async function recordStripeRefundsAgainstTransaction({
     // #4516 (M4c): R12 for each refund that counts, applied only through the reservation its own key names, and
     // R13 for one that counted and failed, under the Payment row taken first, before its debt is kept owed below.
     if (journal) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys, firstRecorded });
+    // #5535 (`INV-PAY-176`): a refund of ours, its reply lost, whose debt an Undo has moved to a row of its own paid that row.
+    await markOwnRefundsOnMovedDebts(db, { paymentId, paymentTransactionId, sliceKeys: refundKeys });
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });

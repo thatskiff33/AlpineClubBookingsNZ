@@ -104,3 +104,17 @@ export async function undoneMatchRowIds(store: CardRefundCarriedFromStore, rows:
   }
   return ids;
 }
+
+/**
+ * The same links read forward: for each of a payment's rows, the rows that carry debt off it - the rest a part close left
+ * owed, and each undone match's. A link is read from the row it raised, so a row nothing was carried off has no entry.
+ */
+export async function cardRefundCarriedTo<Row extends { id: string; idempotencyKey: string }>(store: CardRefundCarriedFromStore, rows: readonly Row[]): Promise<Map<string, Row[]>> {
+  const from = await readCardRefundCarriedFrom(store, rows.map((row) => row.idempotencyKey));
+  const to = new Map<string, Row[]>();
+  for (const row of rows) {
+    const sourceId = from.get(row.idempotencyKey);
+    if (sourceId) to.set(sourceId, [...(to.get(sourceId) ?? []), row]);
+  }
+  return to;
+}
