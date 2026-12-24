@@ -8,6 +8,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { buildBookingHistoryItems } from "@/lib/booking-history";
 import { loadRateMembershipLabelResolver } from "@/lib/rate-membership-label";
 import {
+  narrativePaymentTaken,
   paymentEventTime,
   resolveBookingNarrative,
   type NarrativeEvent,
@@ -134,9 +135,7 @@ export async function loadBookingDetailHistory({
   // Cancellation Outcome's "Original payment" line reads the page's earlier
   // load: a payment or cancellation landing between the two reads can leave
   // them apart until the page is reloaded (display only).
-  const taken = bookingPaymentTaken(facts.booking);
-  // ALP-948: with the stamp that says whether a hand-recorded payment event still stands.
-  const paymentTaken = taken && { ...taken, manuallyMarkedPaidAt: facts.booking.payment?.manuallyMarkedPaidAt };
+  const paymentTaken = narrativePaymentTaken(bookingPaymentTaken(facts.booking), facts.booking.payment);
   const narrativeEvents = bookingEvents.map(
     (event): NarrativeEvent => ({
       type: event.type,

@@ -2557,7 +2557,10 @@ payment that carries it. So with the column null no hand-recorded payment event
 (a mark-paid's, a paid import's or a deposit settle's) is told, and with it set
 only the last one is (`isHandRecordedPaymentEvent`). One limit: if the later
 settle's own event, a best-effort write after its commit, was lost as well, the
-first payment's is still told. The reciprocal
+first payment's is still told. The event's time is not compared with the stamp
+to catch that: before ALP-948 a mark-paid's event was dated at its own insert, by
+a second clock reading, so the comparison could leave a genuine payment untold.
+The reciprocal
 inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 

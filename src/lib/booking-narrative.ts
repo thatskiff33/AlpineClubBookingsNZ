@@ -110,6 +110,25 @@ interface NarrativeLinkState {
   revokedAt: Date | null;
 }
 
+/**
+ * The payment a narrative is told was taken: `bookingPaymentTaken`'s amount,
+ * and the payment's own hand-recorded stamp (ALP-948), which says whether a
+ * hand-recorded payment event still stands. The stamp is REQUIRED: left out, a
+ * payment an officer recorded would lose its amount and date unnoticed.
+ */
+export interface NarrativePaymentTaken {
+  amountCents: number;
+  manuallyMarkedPaidAt: Date | null;
+}
+
+/** Both callers' `paymentTaken`: the rule's answer with the stamp of the payment it was asked about. */
+export function narrativePaymentTaken(
+  taken: { amountCents: number } | null,
+  payment: { manuallyMarkedPaidAt: Date | null } | null,
+): NarrativePaymentTaken | null {
+  return taken && { amountCents: taken.amountCents, manuallyMarkedPaidAt: payment?.manuallyMarkedPaidAt ?? null };
+}
+
 export interface ResolveBookingNarrativeInput {
   booking: NarrativeBooking;
   events: NarrativeEvent[];
@@ -149,10 +168,9 @@ export interface ResolveBookingNarrativeInput {
    * `bookingPaymentTaken`'s answer, asked by the caller. REQUIRED, with no
    * default: a cancelled booking says "No payment had been taken" only when
    * this is `null`, so a caller that has not asked cannot say it by omission.
-   * ALP-948: with it, the payment's hand-recorded stamp. Absent reads as null:
-   * no hand-recorded payment event is told, never a reversed one.
+   * Built by `narrativePaymentTaken`.
    */
-  paymentTaken: { amountCents: number; manuallyMarkedPaidAt?: Date | null } | null;
+  paymentTaken: NarrativePaymentTaken | null;
   /**
    * ALP-941: the reader has the booking's cancellation details beside this
    * sentence (the booking page). False on the payment-link page. REQUIRED.
@@ -192,7 +210,7 @@ const PAID_EVENT_TYPES: BookingEventType[] = [
  */
 function standingPaymentEvents(
   events: readonly NarrativeEvent[],
-  paymentTaken: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]>,
+  paymentTaken: NarrativePaymentTaken,
 ): readonly NarrativeEvent[] {
   const latestReversal = events.map(isManualSettlementReversalEvent).lastIndexOf(true);
   const paid = events.slice(latestReversal + 1).filter((e) => PAID_EVENT_TYPES.includes(e.type));
@@ -251,7 +269,7 @@ function findCancelledPaidFact(
  */
 export function paymentEventTime(
   events: readonly NarrativeEvent[],
-  paymentTaken: NonNullable<ResolveBookingNarrativeInput["paymentTaken"]>,
+  paymentTaken: NarrativePaymentTaken,
 ): Date | null {
   const paid = findCancelledPaidFact(events, findCancelEvent(events), paymentTaken)
     ?? standingPaymentEvents(events, paymentTaken).find((event) => event.amountCents === null);
