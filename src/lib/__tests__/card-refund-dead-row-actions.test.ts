@@ -215,11 +215,43 @@ describe("Nothing left owed", () => {
         nextRetryAt: null,
         processingStartedAt: null,
         lastError: NOTHING_LEFT_OWED_MARKER,
+        // #5535 (INV-PAY-147): the mark that says this debt used that refund.
+        allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_1" }],
       },
     });
     expect(result.coveredBy).toEqual([{ stripeRefundId: "re_later_1", amountCents: 15_000, madeAt: "2026-06-25T00:00:00.000Z" }]);
     // No allocation, no record, no ledger line, no journal, no Xero: the transaction client has nothing else.
     expect(calls).not.toContain("allocate");
+  });
+
+  describe("the marks the close writes (#5535, INV-PAY-147)", () => {
+    const LATER_REFUND_2 = { ...LATER_REFUND, stripeRefundId: "re_later_2", createdAt: new Date("2026-06-26T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-26T00:00:00.000Z") };
+    /** Closes a row on this plan and these refunds, and returns the plan the claim wrote, or undefined when it left the plan alone. */
+    async function planWritten(slices: Array<Record<string, unknown>>, refunds: unknown[], others: unknown[] = []) {
+      const plan = slices.map((slice) => ({ ...PLAN[0], ...slice }));
+      const operation = deadOperation({ allocationPlan: plan, amountCents: 15_000 * slices.length });
+      mocks.findOperation.mockResolvedValue(operation);
+      mocks.findPayment.mockResolvedValue(payment([operation, ...others], { amountCents: 60_000, refundedAmountCents: 15_000 * refunds.length, status: "PARTIALLY_REFUNDED", refunds }));
+      await nothingLeftOwed(refunds.filter((refund) => !others.length || refund !== LATER_REFUND_2).map((refund) => (refund as typeof LATER_REFUND).stripeRefundId));
+      return (mocks.claim.mock.calls[0]![0] as { data: { allocationPlan?: unknown } }).data.allocationPlan;
+    }
+
+    it("each of two equal slices with its own refund", async () => {
+      expect(await planWritten([{}, {}], [LATER_REFUND, LATER_REFUND_2])).toEqual([
+        { ...PLAN[0], madeRefundId: "re_later_1" },
+        { ...PLAN[0], madeRefundId: "re_later_2" },
+      ]);
+    });
+    it("never with a refund that fills another row", async () => {
+      const other = deadOperation({ id: "op-2", idempotencyKey: "booking_cancel_refund_recovery_b-2", allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_2" }] });
+      expect(await planWritten([{}], [LATER_REFUND, LATER_REFUND_2], [other])).toEqual([{ ...PLAN[0], madeRefundId: "re_later_1" }]);
+    });
+    it("leaves the plan alone when its slice is already marked", async () => {
+      expect(await planWritten([{ madeRefundId: "re_later_1" }], [LATER_REFUND])).toBeUndefined();
+    });
+    it("MUTATION (#4312): never a slice sent again for a refund Stripe failed - its failure's note would cover this refund", async () => {
+      expect(await planWritten([{ failedRefundIds: ["re_failed"] }], [LATER_REFUND])).toBeUndefined();
+    });
   });
 
   it("MUTATION: audits the close under payment, naming the refund that covers it", async () => {

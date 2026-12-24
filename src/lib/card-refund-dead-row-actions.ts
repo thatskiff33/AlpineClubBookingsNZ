@@ -188,27 +188,22 @@ export async function closeCardRefundNothingLeftOwed(input: NothingLeftOwedInput
 
 /**
  * #5535 (`INV-PAY-147`): the row's plan with each unmarked slice marked with the
- * one refund that fills it, or null when none is to be marked. The mark is what
- * tells a later reader of that refund that this debt has used it. Left as they
- * are: a row with no plan, a slice more than one refund fills, a refund of other
- * cents, and a slice sent again for a refund Stripe failed, whose mark would
- * make that failure's note cover this refund (`sliceResendsAFailure`, #4312).
+ * refund that fills it, or null when none is to be marked. The mark is what tells
+ * a later reader of that refund that this debt has used it. The attribution fills
+ * a planned slice with one refund of exactly its cents or not at all
+ * (`sliceTakes`), so the match is one to one. Left as they are: a row with no
+ * plan, and a slice sent again for a refund Stripe failed, whose mark would make
+ * that failure's note cover this refund (`sliceResendsAFailure`, #4312).
  */
 function markedWithCoveringRefunds(payment: DeadCardRefundPayment, operation: DeadCardRefundOperation): RefundAllocationSlice[] | null {
   const plan = parseRefundAllocationPlan(operation.allocationPlan);
   if (!plan) return null;
-  const filledBy = new Map<number, RecordedCardRefundRow[]>();
-  attributeRecordedRefunds(payment, (refund, row, sliceIndex) => {
-    if (row.id === operation.id) filledBy.set(sliceIndex, [...(filledBy.get(sliceIndex) ?? []), refund]);
+  let marked = plan;
+  attributeRecordedRefunds(payment, (refund, row, index) => {
+    if (row.id !== operation.id || plan[index]?.madeRefundId || sliceResendsAFailure(operation, plan, index)) return;
+    marked = markSlice(marked, index, refund.stripeRefundId) ?? marked;
   });
-  let marked: RefundAllocationSlice[] | null = null;
-  for (const [index, slice] of plan.entries()) {
-    const [refund, ...others] = filledBy.get(index) ?? [];
-    if (!refund || others.length > 0 || slice.madeRefundId || refund.amountCents !== slice.amountCents) continue;
-    if (sliceResendsAFailure(operation, plan, index)) continue;
-    marked = markSlice(marked ?? plan, index, refund.stripeRefundId);
-  }
-  return marked;
+  return marked === plan ? null : marked;
 }
 
 export interface TryCardAgainInput {

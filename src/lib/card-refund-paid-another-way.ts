@@ -334,7 +334,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           wholeAmountOnly: true,
           ...xero,
           stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(operation.lastError),
-          refundsToCheck: refundsToCheckIn(operation.lastError),
+          refundsToCheck: [], // Only the charge-backed runner's check holds a row (INV-PAY-145).
           laterStripeRefunds: [],
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
