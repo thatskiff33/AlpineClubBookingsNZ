@@ -1,8 +1,14 @@
 "use client";
 
-import { useId } from "react";
+import { useId, type ComponentProps } from "react";
 
-import { EXAMPLE_CREDIT_NOTE_NUMBER, HAND_MADE_CREDIT_NOTE_NUMBER_MAX } from "@/lib/bank-refund-void-follow-up-copy";
+import {
+  BANK_REFUND_VOID_ANSWER_COPY,
+  BANK_REFUND_VOID_ANSWERS,
+  EXAMPLE_CREDIT_NOTE_NUMBER,
+  HAND_MADE_CREDIT_NOTE_NUMBER_MAX,
+  type BankRefundVoidAnswer,
+} from "@/lib/bank-refund-void-follow-up-copy";
 
 /**
  * The answers to a refund whose Xero credit note was voided or retired, for the
@@ -74,5 +80,19 @@ export function BankRefundVoidAnswerChoice<Answer extends string>({
         </div>
       ) : null}
     </fieldset>
+  );
+}
+
+/** The same question about a bank refund back on the refund list, with its own answers (#4162). */
+export function BankRefundFollowUpAnswerChoice(
+  props: Omit<ComponentProps<typeof BankRefundVoidAnswerChoice<BankRefundVoidAnswer>>, "name" | "answers" | "copy">,
+) {
+  return (
+    <BankRefundVoidAnswerChoice
+      name="bank-refund-void-answer"
+      answers={BANK_REFUND_VOID_ANSWERS}
+      copy={BANK_REFUND_VOID_ANSWER_COPY}
+      {...props}
+    />
   );
 }

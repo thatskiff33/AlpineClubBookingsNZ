@@ -50,8 +50,8 @@ import { ManualRefundTaskWithheldShareInstruction } from "@/components/admin/man
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
-import { BankRefundVoidAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
-import { BANK_REFUND_VOID_ANSWER_COPY, BANK_REFUND_VOID_ANSWERS, BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
+import { BankRefundFollowUpAnswerChoice } from "@/components/admin/bank-refund-void-answer-choice";
+import { BANK_REFUND_VOID_NOTES_ENDED, bankRefundVoidQuestion, offeredHandMadeNoteNumber, type BankRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { AutomaticRefundNoticesCard, type AutoRefundedNotice } from "@/components/admin/automatic-refund-notices-card";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
@@ -1042,10 +1042,7 @@ export function ManualRefundTaskQueue() {
                     </DialogDescription>
                   </DialogHeader>
                   {target.resolution === "completed" && target.task.bankRefundVoidFollowUp ? (
-                    <BankRefundVoidAnswerChoice
-                      name="bank-refund-void-answer"
-                      answers={BANK_REFUND_VOID_ANSWERS}
-                      copy={BANK_REFUND_VOID_ANSWER_COPY}
+                    <BankRefundFollowUpAnswerChoice
                       answer={voidAnswer}
                       creditNoteNumber={handMadeNoteNumber}
                       disabled={submitting || unverified !== null}
