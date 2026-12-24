@@ -50,7 +50,7 @@
 # without the rule the access entry printed it under `resp_headers`.
 #
 # `Next-Url` and `Next-Router-State-Tree` are dropped whole. Next's router sends
-# the current page's address in them each time a link on the page prefetches, so
+# the current page's address in them when a link prefetches or is followed, so
 # `/booking-requests/verify/<token>` printed its unspent token there while the
 # person was still reading (#5954). The state tree holds the token as JSON, which
 # the expression cannot match, and neither header says anything the URI and

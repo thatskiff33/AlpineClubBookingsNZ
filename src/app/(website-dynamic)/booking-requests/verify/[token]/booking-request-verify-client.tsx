@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { CheckCircle2, AlertTriangle, Clock } from "lucide-react";
 import { EMAIL_LINK_RETRY_MESSAGE } from "@/components/email-link-action-card";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { NoReferrerMeta } from "@/components/no-referrer-meta";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -77,6 +78,7 @@ export function BookingRequestVerifyClient({
 
   return (
     <Card className="w-full max-w-lg">
+      <NoReferrerMeta />
       <CardHeader>
         <CardTitle headingLevel={1}>Booking Request Confirmation</CardTitle>
       </CardHeader>

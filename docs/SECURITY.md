@@ -394,7 +394,9 @@ shared privacy options every `Sentry.init` spreads
 (`src/lib/sentry-privacy-options.ts`, keyed on the endpoint constant) drop any
 span naming the range URL, scrub the prefix from any span that still reaches
 `beforeSendSpan`, drop the fetch breadcrumb, and scrub it from every error
-event. Deployments that restrict outbound traffic must
+event. The same `beforeSendSpan` runs the log redactor over every span's name
+and text attributes, so the token of an emailed link waiting for its button
+(`INV-AUTH-017`) is not sent either. Deployments that restrict outbound traffic must
 allow HTTPS to `api.pwnedpasswords.com`
 ([`CONFIGURATION.md`](../CONFIGURATION.md#outbound-network-access)).
 
@@ -1464,7 +1466,10 @@ and `EMAIL_CHANGE_TTL_MS` in `src/lib/verification-tokens.ts`).
 
 `Referrer-Policy: strict-origin-when-cross-origin` is set on every page
 (`src/lib/csp.ts`), so a link from one of these pages to another site sends
-the origin only, never the token.
+the origin only, never the token. The four pages that wait for a button also
+render `NoReferrerMeta`, which stops their own later requests sending it. Files
+the browser asks for before it reads that tag still do; the log filter and
+Sentry redact it there.
 
 ## Secret scanning in CI (#5673)
 

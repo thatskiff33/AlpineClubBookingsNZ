@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmailLinkActionCard } from "@/components/email-link-action-card";
+import { NoReferrerMeta } from "@/components/no-referrer-meta";
 
 function ConfirmEmailChangeContent() {
   const searchParams = useSearchParams();
@@ -43,14 +44,17 @@ function ConfirmEmailChangeContent() {
 
 export default function ConfirmEmailChangePage() {
   return (
-    <Suspense fallback={
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle headingLevel={1} className="text-center">Loading...</CardTitle>
-        </CardHeader>
-      </Card>
-    }>
-      <ConfirmEmailChangeContent />
-    </Suspense>
+    <>
+      <NoReferrerMeta />
+      <Suspense fallback={
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle headingLevel={1} className="text-center">Loading...</CardTitle>
+          </CardHeader>
+        </Card>
+      }>
+        <ConfirmEmailChangeContent />
+      </Suspense>
+    </>
   );
 }

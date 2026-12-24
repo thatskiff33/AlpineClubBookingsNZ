@@ -6,16 +6,12 @@ import * as Sentry from "@sentry/nextjs";
 
 import { browserSentryReady } from "@/lib/observability/browser-sentry-client";
 import { SENTRY_REPLAY_POLICY_CHANGED, SENTRY_REPLAY_POLICY_PATH } from "@/lib/privacy-retention-replay";
-import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { redactTokensInText } from "@/lib/sentry-privacy-options";
 
-/**
- * Whether the log redactor would blank out part of this page's address. Brackets
- * go first: text that ends in valid JSON is redacted as JSON, and the redactor
- * leaves whatever comes before it alone.
- */
+/** Whether the log redactor would blank out part of this page's address. */
 function addressHoldsSecret() {
-  const address = window.location.href.replace(/[[{]/g, "");
-  return redactSensitiveText(address) !== address;
+  const address = window.location.href;
+  return redactTokensInText(address) !== address;
 }
 
 /** Replay has no integration or buffer until the club explicitly enables it. */

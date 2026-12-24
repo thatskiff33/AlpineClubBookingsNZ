@@ -1,12 +1,18 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
+import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
 type SentryStreamedSpan = Parameters<NonNullable<SentryInitOptions["beforeSendSpan"]>>[0];
 
 const DENIED_KEY_PARTS = ["forwarded", "-ip", "remote-", "via", "-user"];
+/**
+ * Next's client router repeats the page's own address in these request headers,
+ * token and all (#5954). `deploy/caddy/log-redaction.caddy` drops the same two.
+ */
+const ROUTER_ADDRESS_HEADERS = ["next-url", "next-router-state-tree"];
 
 // The breached-password range path (#4610, INV-AUTH-006). Sentry instruments
 // native fetch, so its outgoing-request span and fetch breadcrumb would carry
@@ -170,6 +176,39 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
   return span;
 }
 
+/**
+ * `text` with every secret the log redactor knows blanked out. When the text
+ * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
+ * that part, so what comes before the bracket gets its own pass.
+ */
+export function redactTokensInText(text: string): string {
+  const redacted = redactSensitiveText(text);
+  const bracket = redacted.search(/[[{]/);
+  return bracket > 0
+    ? redactSensitiveText(redacted.slice(0, bracket)) + redacted.slice(bracket)
+    : redacted;
+}
+
+/**
+ * The shared `beforeSendSpan`. Spans never pass through `beforeSend`, and
+ * Next's root span carries the raw request URL, so an emailed link's token,
+ * live until its button is pressed (`INV-AUTH-017`), is blanked out here.
+ */
+function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
+  const scrubbed = scrubBreachedPasswordRangeSpan(span);
+  scrubbed.name = redactTokensInText(scrubbed.name);
+  for (const [key, value] of Object.entries(scrubbed.attributes ?? {})) {
+    if (typeof value === "string") {
+      scrubbed.attributes[key] = redactTokensInText(value);
+    } else if (Array.isArray(value)) {
+      scrubbed.attributes[key] = value.map((item: unknown) =>
+        typeof item === "string" ? redactTokensInText(item) : item,
+      );
+    }
+  }
+  return scrubbed;
+}
+
 /** A span name pattern, or attribute patterns that must all match (Sentry `ignoreSpans`). */
 type RangeIgnoreSpan = RegExp | { attributes: Record<string, RegExp> };
 
@@ -201,7 +240,7 @@ export const SENTRY_PRIVACY_INIT_OPTIONS = {
     userInfo: false,
     cookies: false,
     httpHeaders: {
-      request: { deny: DENIED_KEY_PARTS },
+      request: { deny: [...DENIED_KEY_PARTS, ...ROUTER_ADDRESS_HEADERS] },
       response: { deny: DENIED_KEY_PARTS },
     },
     httpBodies: [],
@@ -214,9 +253,10 @@ export const SENTRY_PRIVACY_INIT_OPTIONS = {
   // v11 turned this on by default; captureMessage call sites would gain
   // synthetic stack traces and new issue groups.
   attachStacktrace: false,
-  // #4610: no span carries the breached-password range prefix. Breadcrumbs and
-  // events are filtered by each init's beforeBreadcrumb and beforeSend, which
-  // call dropBreachedPasswordRangeBreadcrumb and scrubBreachedPasswordRangeDeep.
+  // #4610, #5954: no span carries the breached-password range prefix or a token.
+  // Breadcrumbs and events are filtered for the prefix by each init's
+  // beforeBreadcrumb and beforeSend, which call
+  // dropBreachedPasswordRangeBreadcrumb and scrubBreachedPasswordRangeDeep.
   ignoreSpans: BREACHED_PASSWORD_RANGE_IGNORE_SPANS,
-  beforeSendSpan: scrubBreachedPasswordRangeSpan,
+  beforeSendSpan: scrubSpan,
 } satisfies Partial<SentryInitOptions>;
