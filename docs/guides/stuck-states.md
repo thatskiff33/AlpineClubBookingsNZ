@@ -587,7 +587,8 @@ before you choose **None is needed**.
 credit: make the note in Xero yourself, then choose **I've already made one**.
 
 **None is needed** can be refused while a card refund on the payment that failed
-is still being put right, because the amount shown can still change. Answer once
+is still being put right, because the amount shown can still change. When the
+payment has more than one voided note, so can the other two answers. Answer once
 that refund has been sent again or closed; it is on this page too if it is stuck.
 
 What the app still does by itself:

@@ -3693,7 +3693,8 @@ read, so:
   would take the money the new note is for. An answer of none needed caps no other: being
   asked twice is the safer error;
 - a note answered "none needed" is trimmed to what it still holds, and becomes a
-  spare at nothing, after every answer on the payment. Left whole, it would
+  spare at nothing, before and after every answer on the payment. Left whole, it
+  would
   swallow the next refund and nobody would be asked. This works on the payments
   whose voids are never marked spare, too;
 - when a card refund on the payment fails, an organiser-paid joiner's included,
@@ -3709,7 +3710,10 @@ read, so:
 **None is needed** is refused while a failed card refund on the payment is still
 to be sent again or closed and another note covers part of what is refunded: the
 amount shown would grow once it is sent, and the rest would be raised with nobody
-asked. The other two answers are taken as usual. With two voided notes over one
+asked. The other two answers are taken as usual, unless another unanswered
+voided note of the payment's card refunds holds less than it could: they would
+cap it there, and the rest would be raised the same way. With two voided notes
+over one
 refund, "none needed" on the first moves the question to the second.
 
 Locks:

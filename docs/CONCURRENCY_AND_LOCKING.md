@@ -10426,20 +10426,22 @@ may be recorded once only, on any payment. One transaction, in this order
    officer was shown;
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
-5. the marker on the voided link (`writeBankRefundVoidMarker`), written only
-   over the state it was decided on. **It is the once-only claim**: a second
+5. the trim of any "none needed" note to what it still holds, then the marker on
+   the voided link (`writeBankRefundVoidMarker`), written only over the state it
+   was decided on. **It is the once-only claim**: a second
    press or a second officer waits at step 1, then finds the marker at step 3
    and gets a 409 with nothing queued;
 6. the caps on the other notes, then the new note's outbox row or the link to
-   the officer's own note, then the trim of any "none needed" note, then the
+   the officer's own note, then the same trim again, then the
    audit row, all in the same transaction.
 
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
 again in a minute. An outbox row this transaction did not write itself, or one
 for another amount, rolls it back too: neither is the note the officer asked
 for. So does "none needed" at step 3 while a card refund on the payment that
-failed is still being put right and another note covers part of it: the amount
-held can still change. Xero is
+failed is still being put right and another note covers part of it, and so does
+either other answer there when it would cap another unanswered note below what
+that note could hold: the amounts held can still change. Xero is
 read before the transaction and after it, never inside
 (`verifyHandMadeRefundNote`, `reconcileHandMadeNoteAfterRecording`). No lodge or
 member key, no new key.

@@ -20,7 +20,9 @@ None
   on a writer that holds a link while it waits for the Payment row.
 - Immutable pre-lock key source and mutable under-lock re-read: The payment id comes from the voided note's link, which never moves to another payment; the refunds, their notes, the amount held and the marker are all read again under `lock(1)` and the Payment row.
   The answer is refused (409) when the note is already answered, holds nothing, or holds another amount than the
-  officer was shown, and "none needed" also while a failed card refund on the payment is still being put right.
+  officer was shown. While a failed card refund on the payment is still being put right and another note covers part
+  of what is refunded, "none needed" is refused too, and so is either other answer when it would cap another
+  unanswered note below what that note could hold.
 - Status-guarded claim and proof that a lost claim runs no side effect: The marker on the voided link (`writeBankRefundVoidMarker`) is the once-only claim, written only over the state it was decided on and before the new note is queued, the hand-made note is linked or the audit row is written; all of them commit together or not at all.
   A second press or officer waits at `lock(1)`, finds the marker and gets a 409 with nothing queued. A busy link
   (55P03) rolls the answer back. An outbox row this transaction did not write itself (`xmin`), or one for another

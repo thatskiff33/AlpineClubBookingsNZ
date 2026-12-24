@@ -5702,7 +5702,9 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   `none-needed` -> unanswered, its reason kept and shown, when a card refund on
   the payment fails and the app cannot tell which refund the answer was about;
   `none-needed` is refused (409) while such a refund is still being put right and
-  another note covers part of it. No other way out. The new or recorded
+  another note covers part of it, and so is either other answer there when
+  another voided note is left holding less than its share. No
+  other way out. The new or recorded
   note, voided in turn, starts again as unanswered
 RUNNING -> Reset stale running -> FAILED, then the organiser adjustment's
   stalled create answers (#4655, `INV-INT-034`): its note is written on the row
