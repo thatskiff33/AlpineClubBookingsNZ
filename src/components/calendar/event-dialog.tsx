@@ -24,6 +24,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useClubTime } from "@/components/club-time-provider";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
+import { calendarWrite, requestMeetingLink } from "./calendar-event-refusals";
 import {
   EventDetailsView,
   type CalendarWorkPartyLink,
@@ -74,6 +76,8 @@ interface EventDialogProps {
    * calendar creates but does not edit; /admin/calendar keeps full editing.
    */
   canEditExisting: boolean;
+  /** Who reads a refusal here (#5347): the member calendar never mentions an admin role. */
+  audience: RefusalAudience;
   /** Where a work party's entry points (#5148); see EventDetailsView. */
   workPartyLink?: CalendarWorkPartyLink;
   /** Called after a successful create/update/delete so the caller can refetch. */
@@ -96,6 +100,7 @@ export function EventDialog({
   canCreate,
   canManage,
   canEditExisting,
+  audience,
   workPartyLink = null,
   onSaved,
 }: EventDialogProps) {
@@ -259,45 +264,20 @@ export function EventDialog({
       }
     }
     setJoining(true);
-    try {
-      const res = await fetch(`/api/calendar/events/${eventId}/join`, {
-        method: "POST",
-      });
-      if (!res.ok) {
-        popup?.close();
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setJoinError(
-          body?.error ?? "Could not open the meeting. Please try again.",
-        );
-        setJoining(false);
-        return;
-      }
-      const data = (await res.json().catch(() => null)) as {
-        joinUrl?: string;
-      } | null;
-      if (!data?.joinUrl) {
-        popup?.close();
-        setJoinError("Could not open the meeting. Please try again.");
-        setJoining(false);
-        return;
-      }
-      if (popup) {
-        popup.location.href = data.joinUrl;
-      } else {
-        // The pre-opened tab was blocked; we do NOT hijack the current tab for a
-        // new-tab intent — ask the member to allow pop-ups instead.
-        setJoinError(
-          "Your browser blocked the meeting tab. Please allow pop-ups for this site and try again.",
-        );
-      }
-      setJoining(false);
-    } catch {
+    const link = await requestMeetingLink(eventId, audience);
+    if ("refusal" in link) {
       popup?.close();
-      setJoinError("Could not open the meeting. Please try again.");
-      setJoining(false);
+      setJoinError(link.refusal);
+    } else if (popup) {
+      popup.location.href = link.joinUrl;
+    } else {
+      // The pre-opened tab was blocked; we do NOT hijack the current tab for a
+      // new-tab intent — ask the member to allow pop-ups instead.
+      setJoinError(
+        "Your browser blocked the meeting tab. Please allow pop-ups for this site and try again.",
+      );
     }
+    setJoining(false);
   }
 
   // Read-only detail view (event-details-view.tsx): ordinary members, managers
@@ -427,45 +407,37 @@ export function EventDialog({
     }
 
     setSaving(true);
-    try {
-      const payload = {
-        title: title.trim(),
-        location: location.trim() || null,
-        details: details.trim() || null,
-        allDay,
-        startsAt,
-        endsAt,
-        isMeeting,
-        recurrence,
-        scope,
-        // Dedup key for create only — a retry/double-submit reuses it so the
-        // server collapses duplicates. Never sent on PATCH.
-        ...(isEdit || !idempotencyKey ? {} : { idempotencyKey }),
-      };
-      const res = await fetch(
-        isEdit ? `/api/calendar/events/${event.id}` : "/api/calendar/events",
-        {
+    const payload = {
+      title: title.trim(),
+      location: location.trim() || null,
+      details: details.trim() || null,
+      allDay,
+      startsAt,
+      endsAt,
+      isMeeting,
+      recurrence,
+      scope,
+      // Dedup key for create only — a retry/double-submit reuses it so the
+      // server collapses duplicates. Never sent on PATCH.
+      ...(isEdit || !idempotencyKey ? {} : { idempotencyKey }),
+    };
+    const reply = await sendWrite(
+      () =>
+        fetch(isEdit ? `/api/calendar/events/${event.id}` : "/api/calendar/events", {
           method: isEdit ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
-        },
-      );
-      if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        setError(body?.error ?? "Could not save the event. Please try again.");
-        setSaving(false);
-        setScopePrompt(null);
-        return;
-      }
-      onSaved();
-      onOpenChange(false);
-    } catch {
-      setError("Could not save the event. Please try again.");
+        }),
+      calendarWrite(audience, isEdit ? "edit" : "create"),
+    );
+    if (!reply.ok) {
+      setError(reply.message);
       setSaving(false);
       setScopePrompt(null);
+      return;
     }
+    onSaved();
+    onOpenChange(false);
   }
 
   function handleSaveClick() {
@@ -482,35 +454,27 @@ export function EventDialog({
   ) {
     if (!event) return;
     setSaving(true);
-    try {
-      const params = new URLSearchParams({ scope });
-      // `exceptions` is only meaningful for a whole-series delete; it decides
-      // whether individually-edited (detached) occurrences survive as
-      // standalone events ("keep") or are removed too ("delete").
-      if (scope === "series") {
-        params.set("exceptions", exceptions ?? "keep");
-      }
-      const res = await fetch(
-        `/api/calendar/events/${event.id}?${params.toString()}`,
-        { method: "DELETE" },
-      );
-      if (!res.ok) {
-        setError("Could not delete the event. Please try again.");
-        setSaving(false);
-        setScopePrompt(null);
-        setDeleteAllStep(false);
-        setConfirmDelete(false);
-        return;
-      }
-      onSaved();
-      onOpenChange(false);
-    } catch {
-      setError("Could not delete the event. Please try again.");
+    const params = new URLSearchParams({ scope });
+    // `exceptions` is only meaningful for a whole-series delete; it decides
+    // whether individually-edited (detached) occurrences survive as
+    // standalone events ("keep") or are removed too ("delete").
+    if (scope === "series") {
+      params.set("exceptions", exceptions ?? "keep");
+    }
+    const reply = await sendWrite(
+      () => fetch(`/api/calendar/events/${event.id}?${params.toString()}`, { method: "DELETE" }),
+      calendarWrite(audience, "delete"),
+    );
+    if (!reply.ok) {
+      setError(reply.message);
       setSaving(false);
       setScopePrompt(null);
       setDeleteAllStep(false);
       setConfirmDelete(false);
+      return;
     }
+    onSaved();
+    onOpenChange(false);
   }
 
   function handleDeleteClick() {

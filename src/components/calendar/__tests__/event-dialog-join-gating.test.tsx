@@ -43,6 +43,7 @@ function renderReadOnly(canManage: boolean) {
       canCreate={canManage}
       canManage={canManage}
       canEditExisting={false}
+      audience="admin"
       onSaved={vi.fn()}
     />,
   );

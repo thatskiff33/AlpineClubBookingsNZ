@@ -128,7 +128,7 @@ describe.each(REPLY_SPEEDS)("a control disabled while busy keeps focus ($speed r
 
   it("arrival time that fails to save", async () => {
     installFetch({ ok: false, body: { error: REFUSAL } }, { delayMs });
-    render(<ArrivalTimeEditor bookingId="bk_1" initialTime={null} canEdit />);
+    render(<ArrivalTimeEditor bookingId="bk_1" initialTime={null} canEdit audience="member" />);
     fireEvent.change(screen.getByLabelText("Expected arrival time"), { target: { value: "17:30" } });
     const button = screen.getByRole("button", { name: "Save arrival time" });
     await press(button);

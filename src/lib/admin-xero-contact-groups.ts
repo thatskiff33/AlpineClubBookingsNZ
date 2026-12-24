@@ -1,9 +1,8 @@
-import { ApiRefusalError } from "@/lib/api-error-message";
+import { ApiRefusalError, isModuleGatedNotFound } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import {
   XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
   XeroModuleOffError,
-  isModuleOffReply,
   xeroReadRefusal,
 } from "@/hooks/xero-read-refusal";
 
@@ -77,7 +76,7 @@ async function requestContactGroups(
 
   if (!response.ok) {
     // This route has no 404 of its own, so one in the gate's shape is the gate's.
-    if (isModuleOffReply(response.status, payload)) throw new XeroModuleOffError(CONTACT_GROUPS_FALLBACK);
+    if (isModuleGatedNotFound(response.status, payload)) throw new XeroModuleOffError(CONTACT_GROUPS_FALLBACK);
     throw xeroReadRefusal(
       response.status,
       payload,

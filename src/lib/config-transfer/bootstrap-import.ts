@@ -5,6 +5,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { PrismaClient } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
 import logger from "@/lib/logger";
 import { clubConfigSource, type ClubConfigSource } from "@/config/club";
 import { MAX_BUNDLE_BYTES, sha256Hex } from "./bundle";
@@ -154,14 +155,6 @@ import { adminMenuPath } from "@/lib/admin-menu-path";
  * loses only that secondary row — the marker, which idempotence and the probe
  * key on, is already durable.)
  */
-
-/**
- * Prefix for synthetic (non-member) audit actors. Rows whose actor id starts
- * with this prefix are written by system processes, never by a person; the
- * emptiness probe ignores them and the admin audit UI renders them as
- * "System" (see `src/lib/audit-query.ts`).
- */
-export const SYSTEM_AUDIT_ACTOR_PREFIX = "system:";
 
 /**
  * Synthetic actor id for the boot-time bootstrap import ("system/deploy"). Both

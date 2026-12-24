@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { bookingWrite, CANCEL_PREVIEW_FAILED, readCancelPreview } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
 import { NotifyChoiceDialog } from "@/components/admin/notify-choice-dialog";
 import { BookingNoEmailsNotice } from "@/components/booking-no-emails-notice";
 import { CancelBookingSuccessPanel, type CancelResult } from "@/components/cancel-booking-success-panel";
 import { FocusedActionError } from "@/components/focused-action-error";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 import { focusAndKeepInView } from "@/hooks/use-scroll-to-feedback";
 import {
   HostingCoverageOverridePrompt,
@@ -18,6 +20,7 @@ import {
   readHostingCoverageOverridePrompt,
   type HostingCoverageOverridePromptData,
 } from "@/lib/hosting-coverage-override-client";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import { formatCents } from "@/lib/utils";
 import { useClubFormat } from "@/components/club-format-provider";
 import { CardRefundShortfallRows, CardRefundShortfallSentence, cardShortfallOptionLabel, ForcedRefundNote, HandBackRefundNote, NoRefundablePaymentNote } from "@/components/cancel-booking-payment-notes";
@@ -113,6 +116,9 @@ export function CancelBookingButton({
   } | null>(null);
   const [hostingOverrideConfirmed, setHostingOverrideConfirmed] = useState(false);
   const [hostingOverrideReason, setHostingOverrideReason] = useState("");
+  // #5347: who reads a refusal here. The page's `refusalAudience` is the same
+  // fact as this prop, so it is derived rather than passed twice.
+  const audience: RefusalAudience = onBehalfOfMember ? "admin" : "member";
   const router = useRouter();
   // #2259: the notify choice only exists on the admin path, so the suppression
   // is scoped to it too — a member self-cancel never evaluates the switch.
@@ -260,18 +266,12 @@ export function CancelBookingButton({
     setStep("loading");
     try {
       const res = await fetch(`/api/bookings/${bookingId}/cancel-preview`);
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setErrorMsg(data.error || "Failed to load cancellation details");
-        setStep("error");
-        return;
-      }
-      const data: CancelPreview = await res.json();
+      const data = (await readCancelPreview(res, audience)) as unknown as CancelPreview;
       setPreview(data);
       setRefundMethod(data.refundMethodForced === "credit" ? "credit" : "card");
       setStep("preview");
-    } catch {
-      setErrorMsg("Failed to load cancellation details");
+    } catch (err) {
+      setErrorMsg(refusalMessageOr(err, CANCEL_PREVIEW_FAILED));
       setStep("error");
     }
   }
@@ -327,13 +327,17 @@ export function CancelBookingButton({
           strandedStateKey: overrideState.prompt.strandedStateKey,
         };
       }
-      const res = await fetch(`/api/bookings/${bookingId}/cancel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.ok) {
-        const data = await res.json();
+      const reply = await sendWrite(
+        () =>
+          fetch(`/api/bookings/${bookingId}/cancel`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        bookingWrite(audience, "cancel"),
+      );
+      if (reply.ok) {
+        const data = reply.body as Partial<CancelResult>;
         clearHostingOverridePrompt();
         setResult({
           refundAmountCents: data.refundAmountCents || 0,
@@ -347,9 +351,8 @@ export function CancelBookingButton({
         setStep("success");
         router.refresh();
       } else {
-        const data = await res.json().catch(() => ({}));
         const hostingPrompt = canOverrideHostingCoverage
-          ? readHostingCoverageOverridePrompt(data)
+          ? readHostingCoverageOverridePrompt(reply.body)
           : null;
         if (hostingPrompt) {
           setHostingOverrideState({
@@ -367,13 +370,9 @@ export function CancelBookingButton({
           return;
         }
         clearHostingOverridePrompt();
-        setErrorMsg(data.error || "Failed to cancel booking");
+        setErrorMsg(reply.message);
         setStep("error");
       }
-    } catch {
-      clearHostingOverridePrompt();
-      setErrorMsg("Failed to cancel booking");
-      setStep("error");
     } finally {
       cancelInFlightRef.current = false;
     }

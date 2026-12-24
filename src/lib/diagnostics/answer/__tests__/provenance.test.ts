@@ -28,6 +28,7 @@ import {
 import {
   DIAGNOSTICS_PROVENANCE_CAVEATS,
   buildDiagnosticsProvenance,
+  diagnosticsEventActorsNamedCaveat,
   diagnosticsSearchJoinedCaveat,
 } from "../provenance";
 import type { DiagnosticsAskSource } from "../contract";
@@ -559,6 +560,105 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     });
     expect(none.searchJoinedCount).toBe(0);
     expect(none.line).not.toContain("found by search");
+  });
+
+  it("counts the members an event lookup named, whatever else was read (ALP-946)", () => {
+    const line = (eventActors?: { found: number; named: number }) =>
+      buildDiagnosticsProvenance({
+        sources: [source("ok")],
+        summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
+        roundsUsed: 2,
+        eventActors,
+        now: NOW,
+      });
+    const one = line({ found: 1, named: 1 });
+    expect(one.eventActorsNamedCount).toBe(1);
+    expect(one.line).toBe(
+      "Read from Booking blockers, just now — the assistant was given the name of the member recorded against 1 audit event.",
+    );
+    // Information about whom the answer is about, not a hole in it.
+    expect(one.hasCaveat).toBe(false);
+    expect(line({ found: 3, named: 2 }).line).toContain(
+      "the assistant was given the names of the members recorded against 2 audit events",
+    );
+    expect(diagnosticsEventActorsNamedCaveat(3)).toBe(
+      "the assistant was given the names of the members recorded against 3 audit events",
+    );
+    for (const none of [undefined, { found: 0, named: 0 }, { found: 2, named: 0 }]) {
+      const provenance = line(none);
+      expect(provenance.eventActorsNamedCount).toBe(0);
+      expect(provenance.line).toBe("Read from Booking blockers, just now.");
+    }
+  });
+
+  it("never says no record's data was read once an event lookup returned one (ALP-946)", () => {
+    // Tick on, search off, nothing chosen: the lookup is the one personal read that
+    // needs no record, so the old sentence was false exactly when somebody was named.
+    const PAGES = [
+      { pageHasRecordButton: true, searchOff: true },
+      { pageHasRecordButton: true, searchOff: false },
+      { pageHasRecordButton: false, searchOff: true },
+      { pageHasRecordButton: false, searchOff: false },
+    ];
+    for (const page of PAGES) {
+      const line = (eventActors: { found: number; named: number }) =>
+        buildDiagnosticsProvenance({
+          sources: [
+            source("ok", { label: "Who a booking event was recorded against" }),
+          ],
+          summary: summariseDiagnosticCase(caseWith([{ state: "ok" }])),
+          roundsUsed: 2,
+          withheld: withheld({ noRecordChosen: true, ...page }),
+          eventActors,
+          now: NOW,
+        }).line;
+      const before = line({ found: 0, named: 0 });
+      expect(before).toContain("so no record's data was read —");
+      // The remedy is the same; only the untrue half of the sentence changes.
+      const remedy = before.slice(before.indexOf("was read — ") + "was read — ".length);
+
+      const named = line({ found: 1, named: 1 });
+      expect(named).not.toContain("so no record's data was read —");
+      expect(named).toContain(
+        `no record was chosen, so no record's data was read beyond audit events — ${remedy.replace(/\.$/, "")}; the assistant was given the name of the member recorded against 1 audit event.`,
+      );
+      // An event was read even when it names nobody.
+      const nobody = line({ found: 2, named: 0 });
+      expect(nobody).toContain(
+        "was read beyond audit events —",
+      );
+      expect(nobody).not.toContain("named");
+      // The lookups are not every event read: a search of recent events lists many more,
+      // so the sentence gives no total.
+      expect(nobody).not.toMatch(/\d+ audit event/);
+    }
+  });
+
+  it("does not tell an operator to tick a box they ticked under older wording (ALP-946)", () => {
+    const line = (consentWordingOutdated: boolean, state: DiagnosticsEvidenceState) =>
+      buildDiagnosticsProvenance({
+        sources: [source(state)],
+        summary: summariseDiagnosticCase(caseWith([{ state }])),
+        roundsUsed: 1,
+        consentWordingOutdated,
+        now: NOW,
+      }).line;
+    const outdated = line(true, "personal_details_required");
+    expect(outdated).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWordingOutdated,
+    );
+    expect(outdated).not.toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
+    );
+    // That page shows the box under its OLD label, so quoting this one would not find it.
+    expect(outdated).not.toContain(DIAGNOSTICS_CONSENT_COPY.record.label);
+    expect(outdated).toContain("the personal-details box");
+    expect(outdated).toContain("open this page again in a new tab");
+    // The ordinary refusal keeps its remedy, and a stale tab that lost nothing is told nothing.
+    expect(line(false, "personal_details_required")).toContain(
+      DIAGNOSTICS_PROVENANCE_CAVEATS.personalDetailsWithheld,
+    );
+    expect(line(true, "ok")).toBe("Read from Booking blockers, just now.");
   });
 
   it("never carries a record id or a tool id into the line", () => {

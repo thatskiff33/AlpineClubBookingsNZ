@@ -1,12 +1,14 @@
 import {
   ApiRefusalError,
   apiErrorMessageFromBody,
+  isModuleGatedNotFound,
   jsonObjectOrNull,
   readApiErrorBody,
 } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import {
   fullAdminSaveRefusalSentence,
+  loadRefusalFromBody,
   saveErrorMessage,
   saveRefusalFromBody,
   saveRefusalSentence,
@@ -94,9 +96,23 @@ export interface WriteOutcome {
   contended?: boolean;
   /** Only a Full Admin may make this write, so a bare 403 says that ({@link fullAdminWriteRefusalSentence}). */
   fullAdmin?: boolean;
+  /**
+   * A bare 403's sentence, where the shared admin reason is wrong for whoever
+   * reads it ({@link writeForAudience}). A worded 403 keeps its own.
+   */
+  bareForbidden?: string;
+  /**
+   * The route sits behind a club module, so a signed-out caller gets a bare 404
+   * ({@link isModuleGatedNotFound}). It shows `failed`, never "Not found".
+   */
+  moduleGated?: boolean;
 }
 
 export function writeOutcomeSentence(status: number, body: unknown, write: WriteOutcome): string {
+  if (status === 403 && write.bareForbidden !== undefined) {
+    return loadRefusalFromBody(status, body, write.failed, write.bareForbidden).message;
+  }
+  if (write.moduleGated && isModuleGatedNotFound(status, body)) return write.failed;
   const fallback = status >= 500 ? write.unconfirmed : write.failed;
   for (const worded of write.worded ?? []) {
     const kept = keptWordedSentence(status, body, fallback, worded);
@@ -139,6 +155,26 @@ export interface WriteWording extends Omit<WriteOutcome, "unconfirmed"> {
   outcome: string;
   /** Full sentences telling the officer how to find out before trying again. */
   check: string;
+}
+
+/**
+ * Who reads a control that members and officers both use (#5347). A member holds
+ * no admin role, so a component serving both takes this as a required prop and
+ * a member is never told what their admin role can do.
+ */
+export type RefusalAudience = "admin" | "member";
+
+/**
+ * One write worded for whoever is reading. A member's bare 403 shows
+ * `memberForbidden` (`src/lib/member-refusal-copy.ts`); an officer keeps the
+ * shared admin reason, or the Full Admin one where `write` asks for it.
+ */
+export function writeForAudience(
+  audience: RefusalAudience,
+  write: WriteWording,
+  memberForbidden: string,
+): WriteWording {
+  return audience === "member" ? { ...write, bareForbidden: memberForbidden } : write;
 }
 
 /**

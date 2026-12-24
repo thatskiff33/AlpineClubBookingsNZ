@@ -197,9 +197,9 @@
  *     entityId              E5 — matched against an id the caller already supplied
  *   Every one of these is already granted (AID-6A, plus `entityId` from AID-6C);
  *   E5 adds nothing. Still ungranted and still not read: `memberId`,
- *   `actorMemberId`, `subjectMemberId`, `summary`, `details`, `metadata`,
- *   `ipAddress`, `userAgent`.
- *   GRANTED BUT NOT READ, one column: `requestId`. AID-6A granted it for the five
+ *   `subjectMemberId`, `summary`, `details`, `metadata`, `ipAddress`, `userAgent`.
+ *   GRANTED BUT NOT READ, two columns. `actorMemberId` (ALP-946) is read only by
+ *   `packs/audit-actor.ts`, behind the personal-details tick. `requestId`: AID-6A granted it for the five
  *   correlation entries that project it as their correlation key; E5 does not read
  *   it, so a future field here would need no grant change — and `tools/render.ts`
  *   flags it as verbatim client header text, which is why that matters.
@@ -1066,10 +1066,10 @@ type MembershipAuditArgs = z.infer<typeof membershipAuditArgsSchema>;
  * its evidence reference, and echoing the caller's own argument back on every row
  * would only spend the byte ceiling.
  *
- * The three member-identifying columns (`memberId`, `actorMemberId`,
- * `subjectMemberId`), the free text (`summary`, `details`), the arbitrary
- * `metadata` JSON and `ipAddress`/`userAgent` all stay ungranted, exactly as AID-6A
- * left them. So this entry can say that a family-link event occurred on this
+ * `memberId` and `subjectMemberId`, the free text (`summary`, `details`), the
+ * arbitrary `metadata` JSON and `ipAddress`/`userAgent` all stay ungranted, exactly as
+ * AID-6A left them. `actorMemberId` is granted since ALP-946 and is still not read
+ * here: only `packs/audit-actor.ts` reads it. So this entry can say that a family-link event occurred on this
  * member, at this instant, with this outcome — and cannot say who did it, from
  * where, or what they typed. That is why it is the ONE entry in this module with
  * `surfacesPersonalData: false`.

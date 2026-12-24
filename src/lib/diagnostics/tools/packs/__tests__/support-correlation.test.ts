@@ -47,6 +47,7 @@ import {
 } from "../../types";
 import {
   DIAGNOSTICS_BOOKING_CORRELATION_TOOL_ID,
+  DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   DIAGNOSTICS_CORRELATION_CATEGORY_SETS,
   DIAGNOSTICS_FINANCE_CORRELATION_TOOL_ID,
   DIAGNOSTICS_LODGE_CORRELATION_TOOL_ID,
@@ -105,10 +106,10 @@ const KNOWN_AUDIT_CATEGORIES = AUDIT_CATEGORIES;
  *  - TYPICAL, for "does the whole row ceiling RENDER whole" — the answer an operator
  *    gets on an ordinary day, which is what the row ceiling is chosen for.
  *  - WIDEST PROJECTABLE, for "is the byte ceiling ACHIEVABLE" — where `action_code` is
- *    set to the projection's own 200-character cap rather than to today's longest real
- *    code. That distinction is load-bearing: with a 60-character code the byte
- *    assertion still passed at a ceiling of 12 288, so it would not have caught a
- *    ceiling too tight for a longer code someone adds later. At the cap it fails.
+ *    set to the projection's own cap rather than to today's longest real code, so a
+ *    ceiling too tight for a longer code someone adds later is caught now. Never WIDER
+ *    than the cap: past it the projection answers with a 13-character sentinel, and the
+ *    ceiling would be measured on that.
  */
 const REAL_ACTION_CODES = [
   "booking_request.member_whole_lodge_approve_idempotent_replay",
@@ -130,9 +131,9 @@ const TYPICAL_FIELDS: SampleWidths = {
 };
 
 const WIDEST_FIELDS: SampleWidths = {
-  requestIdLength: 128,
+  requestIdLength: DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
   entityType: "SeasonalMembershipAssignment",
-  actionCodeLength: 200,
+  actionCodeLength: DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
 };
 
 function sampleRows(
@@ -241,6 +242,7 @@ describe("AID-6A correlation permissions (#2375)", () => {
     // to the provider AND on what the entry accepts.
     for (const entry of DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS) {
       expect(Object.keys(entry.inputSchema.properties).sort()).toEqual([
+        "actionCode",
         "requestId",
         "window",
       ]);
@@ -637,12 +639,70 @@ describe("AID-6A correlation arguments (#2375)", () => {
     const binding = entry.parseArgs({ window: "6h", requestId });
     expect(binding.ok).toBe(true);
     if (!binding.ok || binding.source !== "select_only_sql") return;
-    expect(binding.params).toEqual([["booking"], 360, requestId]);
+    expect(binding.params).toEqual([["booking"], 360, requestId, null]);
     // The statement is a module constant: it is byte-identical whatever the arguments
     // were, which is the only durable way to say "no caller text reaches SQL".
     expect(
       selectOnlyTool(DIAGNOSTICS_BOOKING_CORRELATION_TOOL_ID).sql,
     ).not.toContain(requestId);
+  });
+
+  it("REFUSES a malformed action code before anything is hashed or bound (ALP-946)", () => {
+    // Free text here would reach the durable argument hash and the statement. The
+    // class is the request id's own: no space, no wildcard, no quote.
+    for (const actionCode of [
+      "",
+      "  ",
+      "%",
+      "booking.%",
+      "booking.*",
+      "booking cancelled",
+      "Jane Tramper",
+      'x" OR 1=1 --',
+      "jane@example.org",
+      "ab",
+      "x".repeat(129),
+      7,
+      null,
+    ]) {
+      expect(
+        entry.parseArgs({ actionCode }).ok,
+        JSON.stringify(actionCode),
+      ).toBe(false);
+    }
+  });
+
+  it("binds a well-formed action code as its own parameter, on every entry (ALP-946)", () => {
+    for (const candidate of DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS) {
+      const filtered = candidate.parseArgs({ actionCode: "booking.cancelled" });
+      const both = candidate.parseArgs({
+        actionCode: "booking.cancelled",
+        requestId: "req-abc-123",
+      });
+      const neither = candidate.parseArgs({});
+      if (
+        !filtered.ok ||
+        filtered.source !== "select_only_sql" ||
+        !both.ok ||
+        both.source !== "select_only_sql" ||
+        !neither.ok ||
+        neither.source !== "select_only_sql"
+      ) {
+        throw new Error(`${candidate.id} refused a valid action code`);
+      }
+      expect(filtered.params.slice(2)).toEqual([null, "booking.cancelled"]);
+      expect(both.params.slice(2)).toEqual(["req-abc-123", "booking.cancelled"]);
+      expect(neither.params.slice(2)).toEqual([null, null]);
+      if (candidate.source !== "select_only_sql") return;
+      // An exact equality, off when nothing was asked for. The realdb suite runs it.
+      expect(candidate.sql).toContain(
+        '($4::text IS NULL OR a."action" = $4::text)',
+      );
+      // The model is told how to use it, and where a code comes from.
+      const described = `${candidate.description} ${JSON.stringify(candidate.inputSchema)}`;
+      expect(described).toMatch(/exact/i);
+      expect(described).toMatch(/earlier result/i);
+    }
   });
 
   it("binds the ENTRY's categories, not anything the caller supplied", () => {
@@ -843,10 +903,14 @@ describe("AID-6A correlation SQL shape (#2375)", () => {
     // every full result into `result_too_large`, which is what happened to
     // `background_job_health`. Measured here at the widest values this projection can
     // now emit.
-    const widest = Buffer.byteLength(
-      canonicalStringify(sampleRows(sql, sql.rowLimit, WIDEST_FIELDS)),
-      "utf8",
-    );
+    const rows = sampleRows(sql, sql.rowLimit, WIDEST_FIELDS);
+    // The sample really is the widest, not the sentinel a wider one would become.
+    for (const field of ["action", "requestId"]) {
+      expect(String(rows[0][field])).toHaveLength(
+        DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS,
+      );
+    }
+    const widest = Buffer.byteLength(canonicalStringify(rows), "utf8");
     expect(widest).toBeLessThanOrEqual(sql.byteLimit);
     expect(sql.byteLimit).toBeLessThanOrEqual(
       DIAGNOSTICS_TOOL_BOUNDS.maxResultBytes,

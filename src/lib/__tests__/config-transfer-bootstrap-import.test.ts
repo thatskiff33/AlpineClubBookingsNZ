@@ -31,6 +31,7 @@ import type { PrismaClient } from "@prisma/client";
 import { DEFAULT_MODULE_SETTINGS } from "@/config/modules";
 
 import { createAuditLog } from "@/lib/audit";
+import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
 import { runDatabaseBackup } from "@/lib/backup";
 import {
   MAX_BUNDLE_BYTES,
@@ -42,7 +43,6 @@ import { buildImportPlan } from "@/lib/config-transfer/import";
 import {
   CONFIG_BOOTSTRAP_ACTOR,
   CONFIG_BOOTSTRAP_AUDIT_ACTION,
-  SYSTEM_AUDIT_ACTOR_PREFIX,
   assessBootstrapReadiness,
   runConfigBootstrapImport,
 } from "@/lib/config-transfer/bootstrap-import";

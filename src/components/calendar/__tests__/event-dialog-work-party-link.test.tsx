@@ -45,6 +45,7 @@ function renderEntry(workPartyLink: CalendarWorkPartyLink) {
       canManage
       canEditExisting
       workPartyLink={workPartyLink}
+      audience="admin"
       onSaved={vi.fn()}
     />,
   );
