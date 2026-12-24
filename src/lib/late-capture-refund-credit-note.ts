@@ -123,10 +123,13 @@ export async function noteLateCaptureRefunds(params: {
 /**
  * #6010: whether a voided or retired note of THIS capture's waits for an
  * officer. The gap is shared newest void first, so another voided note may hold
- * all of it: while any in its pool does, this one is not answered either.
+ * all of it: while any in its pool does, this one is not answered either. A
+ * bank transfer's voided card note has its own follow-up (`INV-ADDPAY-042`).
  */
 async function voidedCaptureNoteAwaitsOfficer(paymentId: string, paymentIntentId: string): Promise<boolean> {
   if (!(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return false;
+  const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
+  if (payment?.source !== "STRIPE") return false;
   const notes = (await readPaymentVoids(prisma, paymentId))?.notes ?? [];
   const waitingPools = new Set(notes.filter((note) => note.awaitingOfficerCents > 0).map((note) => note.paidAnotherWayTaskId));
   return notes.some((note) => note.paymentIntentId === paymentIntentId && !readBankRefundVoidMarker(note.link.metadata) && waitingPools.has(note.paidAnotherWayTaskId));
