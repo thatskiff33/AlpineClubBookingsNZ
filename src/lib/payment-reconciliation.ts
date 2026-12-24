@@ -48,7 +48,7 @@ import {
 } from "@/lib/member-credit";
 import { createAuditLog } from "@/lib/audit";
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
-import { MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
+import { DEPOSIT_SETTLE_RECEIPT_REASON, MANUAL_MARK_PAID_REASON, writeManualSettlementReversalEvent } from "@/lib/manual-settlement-reversal-event";
 import { closeCapacityRaceRefundRecordingEvent, recordBookingEvent, recordDuplicateCaptureRefundEvent, type CancellationEventSnapshot } from "@/lib/booking-events";
 import { alertCapacityRaceRefundShortfall, raiseCapacityRaceRefundShortfallTask } from "@/lib/capacity-race-refund-shortfall";
 import { sendAdminDuplicateCaptureRefundAlert, sendAdminPaymentFailureAlert } from "@/lib/email";
@@ -108,7 +108,7 @@ import {
   type StripeSettlementSource,
 } from "@/lib/payment-reconciliation-sources";
 import { assertNoXeroInvoiceEvidence } from "@/lib/manual-settlement-xero-evidence";
-import { DEPOSIT_SETTLE_RECEIPT_REASON, isDepositSettledPayment, prepareDepositSplit, raiseDepositBalanceRequest, recordDepositPaidEvent, recordDepositSettleAudit } from "@/lib/deposit-settle";
+import { isDepositSettledPayment, prepareDepositSplit, raiseDepositBalanceRequest, recordDepositPaidEvent, recordDepositSettleAudit } from "@/lib/deposit-settle";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { clubToday, parseCalendarDate } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";

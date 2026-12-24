@@ -48,16 +48,23 @@ export const MANUAL_MARK_PAID_REASON = "manual_mark_paid" as const;
 /** The `reason` on the payment event a paid booking import records. */
 export const BOOKING_IMPORT_PAID_REASON = "booking_import" as const;
 
+/** The `reason` on what a deposit settle records (#5008): its payment event and its PRIMARY cash row. */
+export const DEPOSIT_SETTLE_RECEIPT_REASON = "deposit_settle" as const;
+
+const HAND_RECORDED_PAYMENT_REASONS: readonly (string | null)[] = [
+  MANUAL_MARK_PAID_REASON, BOOKING_IMPORT_PAID_REASON, DEPOSIT_SETTLE_RECEIPT_REASON,
+];
+
 /**
- * ALP-948: the payment events of a settle this reversal can undo. Both settle
- * through the officer settle, which stamps `Payment.manuallyMarkedPaidAt` and
- * refuses a payment that carries it; only the reversal clears it. So with the
- * column null each of these events was reversed, marker or not, and with it
- * set all but the last were. A deposit settle stamps it too, but is never
- * reversed (`isDepositSettledPayment`), so it is not one of these.
+ * ALP-948: the payment events of the officer settle. Each settle stamps
+ * `Payment.manuallyMarkedPaidAt` and refuses a payment that carries it, and
+ * only the reversal clears it. So with the column null every one of these
+ * events that names an amount was reversed, marker or not, and with it set all
+ * but the last were. (A free import's $0 event has no settle behind it, and is
+ * never told.)
  */
 export function isHandRecordedPaymentEvent(event: { reason: string | null }): boolean {
-  return event.reason === MANUAL_MARK_PAID_REASON || event.reason === BOOKING_IMPORT_PAID_REASON;
+  return HAND_RECORDED_PAYMENT_REASONS.includes(event.reason);
 }
 
 /** Frozen facts stored on the reversal BookingEvent snapshot. */

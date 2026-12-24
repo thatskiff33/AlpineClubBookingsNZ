@@ -190,7 +190,7 @@ import {
 } from "@/lib/payment-reconciliation";
 import { DEPOSIT_BALANCE_ASK_REASON } from "@/lib/credit-release-ask-keys";
 import { DEPOSIT_SETTLE_REVERSAL_REFUSAL } from "@/lib/deposit-balance";
-import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/deposit-settle";
+import { DEPOSIT_SETTLE_RECEIPT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import { isAdditionalAmountUncollected } from "@/lib/unpaid-finished-stays";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";

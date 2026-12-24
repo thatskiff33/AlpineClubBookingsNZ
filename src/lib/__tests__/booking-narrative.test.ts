@@ -1277,10 +1277,12 @@ describe("a stored payment event is told only while the payment stands (ALP-948)
   it.each([
     ["recorded by an officer", HAND_PAID],
     ["recorded by a paid import", IMPORTED],
-  ])("MUTATION: a payment %s, reversed with the marker lost, then recorded by hand again: only the second is told", (_case, first) => {
-    const second = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 9000, reason: "manual_mark_paid" });
-    expect(narrate("PAID", [first, second], BY_HAND).message).toContain("your payment of $90.00 on 4 May 2026");
-    expect(paymentEventTime([first, second, CANCEL], BY_HAND)).toEqual(second.occurredAt);
+  ])("MUTATION: a payment %s, reversed with the marker lost, then recorded by hand or settled by a deposit: only the second is told", (_case, first) => {
+    for (const reason of ["manual_mark_paid", "deposit_settle"]) {
+      const second = event(BookingEventType.MEMBER_PAID, "2026-05-04T00:00:00.000Z", { amountCents: 9000, reason });
+      expect(narrate("PAID", [first, second], BY_HAND).message, reason).toContain("your payment of $90.00 on 4 May 2026");
+      expect(paymentEventTime([first, second, CANCEL], BY_HAND), reason).toEqual(second.occurredAt);
+    }
   });
 
   it("CONTROL: another settlement marker retires no payment: those record a second payment or a check, not a reversal", () => {

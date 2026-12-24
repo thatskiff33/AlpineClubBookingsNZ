@@ -2554,10 +2554,10 @@ where the payment itself says money was taken (`bookingPaymentTaken`,
 `INV-PAY-177`). A reversal whose marker was lost then is read from the payment:
 only the reversal clears `Payment.manuallyMarkedPaidAt`, and a settle refuses a
 payment that carries it. So with the column null no hand-recorded payment event
-(a mark-paid's or a paid import's) is told, and with it set only the last one
-is (`isHandRecordedPaymentEvent`). One limit: if the later mark-paid's own
-event, a best-effort write after its commit, was lost as well, the first
-payment's is still told. The reciprocal
+(a mark-paid's, a paid import's or a deposit settle's) is told, and with it set
+only the last one is (`isHandRecordedPaymentEvent`). One limit: if the later
+settle's own event, a best-effort write after its commit, was lost as well, the
+first payment's is still told. The reciprocal
 inbound fence records its conflict the same way, under the
 `manual_settlement_xero_conflict` discriminator.
 
