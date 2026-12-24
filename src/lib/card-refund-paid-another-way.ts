@@ -54,8 +54,7 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
-import { withListedDashboardRefunds, type DashboardRefundChoice } from "@/lib/card-refund-dashboard-answer-store";
+import { withListedDashboardRefunds, type DashboardRefundRowFacts } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
@@ -182,7 +181,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): moved to `card-refund-dead-row.ts` (#4368), which "Try the card again" reads too. */
 export { lastErrorSuggestsStripeMayHaveRefunded };
 
-export interface DeadCardRefundRow {
+export interface DeadCardRefundRow extends DashboardRefundRowFacts {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -230,9 +229,6 @@ export interface DeadCardRefundRow {
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
-  dashboardRefunds?: DashboardRefundChoice[];
-  /** #5535 (`INV-PAY-176`): the Stripe refund whose undone match raised this row; absent for any other row. */
-  undoneRefundId?: string;
 }
 
 /**
@@ -344,7 +340,6 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         ? await paidAnotherWayXeroPlan(prisma, operation, operation.payment, { lockApprovalTask: false })
         : null;
       const { owed } = entry;
-      const undoneRefundId = parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId;
       const bankCloseRefusal = paidAnotherWayRefusal(operation.payment, operation, owed,
         charges.filter((charge) => charge.paymentId === operation.paymentId));
       return {
@@ -361,7 +356,6 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
         paidAnotherWayRefusal: bankCloseRefusal,
-        ...(undoneRefundId ? { undoneRefundId } : {}),
       };
     }),
   ));

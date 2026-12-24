@@ -371,11 +371,11 @@ vi.mock("@/lib/card-refund-status-sync", () => ({
 const mockSettleListedDashboardRefunds = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ matchedAnswerIds: string[] } | null>>(async () => null));
 const mockSendDashboardRefundMatchedAlerts = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined));
 vi.mock("@/lib/card-refund-dashboard-answer-store", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/card-refund-dashboard-answer-store")>()),
+  ...((await importOriginal()) as typeof import("@/lib/card-refund-dashboard-answer-store")),
   settleListedDashboardRefunds: (...args: unknown[]) => mockSettleListedDashboardRefunds(...args),
 }));
 vi.mock("@/lib/dashboard-refund-match-alert", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/dashboard-refund-match-alert")>()),
+  ...((await importOriginal()) as typeof import("@/lib/dashboard-refund-match-alert")),
   sendDashboardRefundMatchedAlerts: (...args: unknown[]) => mockSendDashboardRefundMatchedAlerts(...args),
 }));
 

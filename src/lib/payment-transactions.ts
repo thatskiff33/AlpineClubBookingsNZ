@@ -31,6 +31,7 @@ import { DisputedCaptureRefundRefusedError, disputedCaptureCents } from "@/lib/s
 import { MemberMoneyReservationRefused, postBookingReceipts, postCardRefundCash, reserveCardRefundSlice, resolveBookingMoneyPostingContext,
   type BookingJournalContext, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "@/lib/member-money/doors";
 import { createAuditLog } from "@/lib/audit";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
@@ -1501,22 +1502,7 @@ export function planCardRefundFromLedger(
   };
 }
 
-export interface RefundAllocationSlice {
-  paymentTransactionId: string;
-  amountCents: number;
-  /** #4083: the slice's key generation after Stripe refused it (`refundSliceStripeIdempotencyKey`). */
-  stripeKeySuffix?: string;
-  /** #4083: Stripe made it (this refund) on an attempt that met a refusal: never sent again, still this plan's. */
-  madeRefundId?: string;
-  /** #4104: the refunds that made this slice and that Stripe failed later, each moving it to its next key; it is still owed. */
-  failedRefundIds?: string[];
-  /** #4166: a failed-later row's maker of the failed refund, by its metadata (`card-refund-failed-later.ts`); null for none, absent before #4166. */
-  madeByOperationId?: string | null;
-  /** #5535: on a CLOSED row, this slice's match was undone and its debt moved to a row of its own; no refund fills it here again. */
-  owedAgain?: true;
-  /** #5535: on that row of its own, the dashboard refund whose match was undone; an officer may say it paid this debt after all. */
-  undoneRefundId?: string;
-}
+export type { RefundAllocationSlice };
 
 /**
  * Thrown when a multi-slice refund fails partway (#1097): carries how much of

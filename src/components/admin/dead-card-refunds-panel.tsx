@@ -215,6 +215,12 @@ function CardRefundRowButtons({
   );
 }
 
+/** When the row's debt began, and #5535: the undone match that raised it, where one did. */
+function raisedLine(row: DeadCardRefundPanelRow, on: string): string {
+  if (!row.undoneRefundId) return `Refund started ${on}`;
+  return `Owed again on ${on}: the match with Stripe refund ${row.undoneRefundId} was undone. Nothing has been sent.`;
+}
+
 export function DeadCardRefundsPanel({
   rows,
   bankNoteWording,
@@ -445,9 +451,7 @@ export function DeadCardRefundsPanel({
                   {row.owedCents === 0 ? "nothing left owed" : `${formatCents(row.owedCents, format)} still owed`}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {row.undoneRefundId
-                    ? `Owed again on ${clubTime.instantDate(new Date(row.raisedAt))}: the match with Stripe refund ${row.undoneRefundId} was undone. Nothing has been sent.`
-                    : `Refund started ${clubTime.instantDate(new Date(row.raisedAt))}`}
+                  {raisedLine(row, clubTime.instantDate(new Date(row.raisedAt)))}
                 </div>
                 {isGroupCardRefund(row) ? (
                   <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>

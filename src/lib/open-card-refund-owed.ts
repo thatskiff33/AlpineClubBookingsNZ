@@ -13,11 +13,10 @@ import {
   cardRefundFailedLaterRefundId,
   cardRefundOperationRefundMetadata,
   isGroupSettlementRefundRecoveryKey,
-  isRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #3372 (owner, 7 Oct 2026: "count in both"): CARD REFUNDS STARTED BUT NOT YET
@@ -200,50 +199,7 @@ export function cardRefundFailuresAnsweredBy(
   return answered;
 }
 
-/**
- * Parse a persisted allocation plan (#1097); null when absent or malformed. A
- * slice's key generation after a refusal (#4083) is kept, so a replay sends it,
- * and so is the mark of a slice Stripe made beside one it refused, which the
- * runner never sends again and which still fills here, as this row's.
- */
-export function parseRefundAllocationPlan(
-  value: unknown,
-): RefundAllocationSlice[] | null {
-  if (!Array.isArray(value) || value.length === 0) return null;
-  const slices: RefundAllocationSlice[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId, owedAgain, undoneRefundId } =
-      entry as Record<string, unknown>;
-    if (
-      typeof paymentTransactionId !== "string" ||
-      !paymentTransactionId ||
-      typeof amountCents !== "number" ||
-      !Number.isInteger(amountCents) ||
-      amountCents <= 0 ||
-      (stripeKeySuffix !== undefined && !isRefusedRefundKeySuffix(stripeKeySuffix)) ||
-      (madeRefundId !== undefined && (typeof madeRefundId !== "string" || !madeRefundId)) ||
-      (failedRefundIds !== undefined &&
-        (!Array.isArray(failedRefundIds) || !failedRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
-      (madeByOperationId !== undefined && madeByOperationId !== null && (typeof madeByOperationId !== "string" || !madeByOperationId)) ||
-      (owedAgain !== undefined && owedAgain !== true) ||
-      (undoneRefundId !== undefined && (typeof undoneRefundId !== "string" || !undoneRefundId))
-    ) {
-      return null;
-    }
-    slices.push({
-      paymentTransactionId,
-      amountCents,
-      ...(stripeKeySuffix === undefined ? {} : { stripeKeySuffix }),
-      ...(madeRefundId === undefined ? {} : { madeRefundId }),
-      ...(failedRefundIds === undefined ? {} : { failedRefundIds: [...(failedRefundIds as string[])] }),
-      ...(madeByOperationId === undefined ? {} : { madeByOperationId: madeByOperationId as string | null }),
-      ...(owedAgain === undefined ? {} : { owedAgain: true as const }),
-      ...(undoneRefundId === undefined ? {} : { undoneRefundId: undoneRefundId as string }),
-    });
-  }
-  return slices;
-}
+export { parseRefundAllocationPlan };
 
 /**
  * #4117: what a card refund operation still has to send, by its own record:

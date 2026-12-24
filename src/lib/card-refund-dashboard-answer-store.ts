@@ -462,12 +462,18 @@ async function dashboardRefundCreatedSeconds(stripeRefundIds: readonly string[])
   );
 }
 
-/** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
-/** Attach a row's choices, omitting the field when it has none so an empty list stays the old shape. */
+/** What a listed dead row says of the dashboard refunds on its payment; a field with nothing to say is left out. */
+export interface DashboardRefundRowFacts {
+  dashboardRefunds?: DashboardRefundChoice[];
+  /** #5535 (`INV-PAY-176`): the Stripe refund whose undone match raised this row; absent for any other row. */
+  undoneRefundId?: string;
+}
+
+/** Each listed row with those facts. */
 export async function withListedDashboardRefunds<T extends { operationId: string }>(
   operations: readonly (Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt"> & { paymentId: string })[],
   rows: readonly T[],
-): Promise<Array<T & { dashboardRefunds?: DashboardRefundChoice[] }>> {
+): Promise<Array<T & DashboardRefundRowFacts>> {
   const choices = await dashboardRefundChoicesByOperation(
     operations.map((operation) => ({
       operationId: operation.id,
@@ -475,12 +481,17 @@ export async function withListedDashboardRefunds<T extends { operationId: string
       debt: debtView(operation),
     })),
   );
+  const undone = new Map(
+    operations.map((operation) => [operation.id, parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId]),
+  );
   return rows.map((row) => {
-    const found = choices.get(row.operationId);
-    return found && found.length > 0 ? { ...row, dashboardRefunds: found } : row;
+    const dashboardRefunds = choices.get(row.operationId);
+    const undoneRefundId = undone.get(row.operationId);
+    return { ...row, ...(dashboardRefunds ? { dashboardRefunds } : {}), ...(undoneRefundId ? { undoneRefundId } : {}) };
   });
 }
 
+/** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
 export async function dashboardRefundChoicesByOperation(
   rows: readonly { operationId: string; paymentId: string; debt: DashboardDebtView }[],
 ): Promise<Map<string, DashboardRefundChoice[]>> {
