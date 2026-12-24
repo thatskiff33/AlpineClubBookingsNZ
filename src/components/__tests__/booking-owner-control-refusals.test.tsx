@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 /**
- * The booking page's delete, refund appeal, switch to Internet Banking and
- * change request word a refusal for whoever is reading it, the member or an
- * officer acting for them (#5347). The appeal and the switch are about money,
+ * The booking page's delete, refund appeal and change request word a refusal for
+ * whoever is reading it, the member or an officer acting for them, and the switch
+ * to Internet Banking for the owner, who alone is offered it (#5347). The appeal and the switch are about money,
  * so a lost reply sends the reader to look before asking twice.
  */
 
@@ -34,7 +34,6 @@ vi.mock("sonner", () => ({ toast: { success: toastSuccess } }));
 
 type Answer = () => Response | Promise<Response>;
 
-const BOTH: RefusalAudience[] = ["admin", "member"];
 const CHANGE_REQUESTS_URL = "/api/bookings/bk-1/change-requests";
 
 /** `answer` is the write's own reply; what the page reads around it is answered as usual. */
@@ -187,19 +186,19 @@ describe("appealing for a refund", () => {
   });
 });
 
-async function switchToInternetBanking(audience: RefusalAudience, answer: Answer) {
+async function switchToInternetBanking(answer: Answer) {
   answerWith("POST /api/payments/switch-to-internet-banking", answer);
-  render(<SwitchToInternetBankingButton bookingId="bk-1" audience={audience} />);
+  render(<SwitchToInternetBankingButton bookingId="bk-1" />);
   fireEvent.click(screen.getByRole("button", { name: "Pay by internet banking instead" }));
   fireEvent.click(await screen.findByRole("button", { name: "Switch to internet banking" }));
 }
 
 describe("switching to Internet Banking", () => {
   itWordsASharedWrite({
-    submit: switchToInternetBanking,
+    submit: (_audience, answer) => switchToInternetBanking(answer),
+    audiences: ["member"],
     outcome: "this booking was switched to internet banking",
     memberForbidden: MEMBER_BOOKING_CHANGE_FORBIDDEN,
-    adminForbidden: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
     expectUnsaved: () => {
       expect(sentTo("/api/payments/switch-to-internet-banking")).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Pay by internet banking instead" })).toBeEnabled();
@@ -207,15 +206,15 @@ describe("switching to Internet Banking", () => {
   });
 
   it("says a lost switch may have gone through, before trying again or paying", async () => {
-    await switchToInternetBanking("member", () => Promise.reject(new TypeError("Failed to fetch")));
+    await switchToInternetBanking(() => Promise.reject(new TypeError("Failed to fetch")));
 
     expect(
       await screen.findByText(/before trying again or paying, because the switch may already have gone through/),
     ).toBeInTheDocument();
   });
 
-  it.each(BOTH)("keeps the busy 503 for the %s, which asks for the status to be checked first", async (audience) => {
-    await switchToInternetBanking(audience, () =>
+  it("keeps the busy 503, which asks for the status to be checked first", async () => {
+    await switchToInternetBanking(() =>
       Response.json({ error: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE }, { status: 503 }),
     );
 

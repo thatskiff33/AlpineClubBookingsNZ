@@ -199,28 +199,6 @@ const CONTROLS: Array<{
     admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
     member: MEMBER_REQUEST_FORBIDDEN,
   },
-  {
-    name: "switch to Internet Banking",
-    draw: (viewer) => (
-      <BookingPaymentCards
-        booking={booking}
-        waitlistPosition={null}
-        club={{} as never}
-        money={bindClubFormat(CLUB_FORMAT_TEST)}
-        viewer={viewer}
-        access={{} as never}
-        party={{} as never}
-        payment={{ showCompletePaymentCard: true, canSwitchToInternetBanking: true } as never}
-        messages={{} as never}
-      />
-    ),
-    act: async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Pay by internet banking instead" }));
-      fireEvent.click(await screen.findByRole("button", { name: "Switch to internet banking" }));
-    },
-    admin: ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE,
-    member: MEMBER_BOOKING_CHANGE_FORBIDDEN,
-  },
 ];
 
 describe.each(CONTROLS)("the booking page's $name control", ({ draw, act, admin, member }) => {

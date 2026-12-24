@@ -39,12 +39,14 @@ import {
 import { useClubFormat } from "@/components/club-format-provider";
 import { sendWrite } from "@/hooks/refused-write";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
+import type { GroupBookingCreatedResponse } from "@/lib/group-booking-request-schemas";
 import type { GroupSettlementInvoiceDisplay } from "@/lib/group-settlement-invoice-binding";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import {
   GROUP_JOINING_WRITE,
   GROUP_SETTLE_WRITE,
   OPEN_GROUP_WRITE,
+  settleProblem,
   type SettleOutcome,
 } from "@/components/group-booking/organiser-group-refusals";
 import {
@@ -108,11 +110,6 @@ export interface OrganiserGroupState {
   maxJoiners: number | null;
   joiners: JoinerRow[];
   settlement: SettlementState | null;
-}
-
-/** What `POST /api/group-bookings` answers once the group is open. */
-interface OpenedGroup extends Omit<OrganiserGroupState, "code" | "joiners" | "settlement"> {
-  joinCode: string;
 }
 
 const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
@@ -244,7 +241,7 @@ export function OrganiserGroupBookingCard({
       setCreateError(reply.message);
       return;
     }
-    const opened = reply.body as unknown as OpenedGroup;
+    const opened = reply.body as unknown as GroupBookingCreatedResponse;
     setGroup({
       code: opened.joinCode,
       status: opened.status,
@@ -313,12 +310,12 @@ export function OrganiserGroupBookingCard({
       // Internet Banking: the combined Xero invoice is emailed; show the
       // bank-transfer reference instead of opening the card flow.
       setSettleAmountCents(settled.amountCents);
-      setSettleReference(settled.reference ?? null);
+      setSettleReference(settled.reference);
     } else if (settled.outcome === "ready" && settled.clientSecret) {
       setSettleAmountCents(settled.amountCents);
       setSettleClientSecret(settled.clientSecret);
     } else {
-      setSettleError(GROUP_SETTLE_WRITE.failed);
+      setSettleError(settleProblem(settled.outcome));
     }
   }
 

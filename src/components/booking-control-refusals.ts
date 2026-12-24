@@ -10,7 +10,8 @@ import {
  * How the booking page's own controls word a refused or unanswered request
  * (#5347): the ones an officer acting for the member uses as well as the member.
  * The page decides which of the two is reading (`refusalAudience` in
- * `_lib/booking-detail-viewer.ts`).
+ * `_lib/booking-detail-viewer.ts`). The switch to Internet Banking is offered to
+ * the owner only, so it is always worded for a member.
  *
  * A 4xx keeps the route's sentence, and every one is sent before the booking is
  * changed. (A cancel's or a switch's 409 can follow an unpaid card payment being
@@ -49,7 +50,7 @@ const BOOKING_WRITES = {
     // Confirming somebody else's draft needs the Full Admin role, not Bookings edit.
     fullAdmin: true,
   },
-  // Deleting, appealing and switching for somebody else need Full Admin too.
+  // Deleting and appealing for somebody else need Full Admin too.
   deleteDraft: {
     failed: "Failed to delete booking",
     outcome: "this draft was deleted",
@@ -76,7 +77,6 @@ const BOOKING_WRITES = {
     check:
       "Reload the page and check how this booking is to be paid before trying again or paying, because the switch may already have gone through and an invoice may be on its way.",
     contended: true,
-    fullAdmin: true,
   },
   changeRequest: {
     failed: "Failed to submit request",

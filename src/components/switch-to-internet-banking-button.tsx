@@ -6,7 +6,7 @@ import { getDefaultBookingMessages } from "@/lib/booking-message-definitions";
 import { Button } from "@/components/ui/button";
 import { bookingWrite } from "@/components/booking-control-refusals";
 import { FocusedActionError } from "@/components/focused-action-error";
-import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
+import { sendWrite } from "@/hooks/refused-write";
 
 // Only reached when no caller passes the club's wording (unit tests); the
 // booking page always renders the club's own message for this key (#4958).
@@ -34,13 +34,10 @@ const DEFAULT_CONFIRM_DESCRIPTION =
  */
 export function SwitchToInternetBankingButton({
   bookingId,
-  audience,
   confirmDescription = DEFAULT_CONFIRM_DESCRIPTION,
   description = "Prefer to pay by bank transfer? We'll email you a Xero invoice.",
 }: {
   bookingId: string;
-  /** Who reads a refusal (#5347): the member, or a Full Admin acting for them. */
-  audience: RefusalAudience;
   description?: string;
   confirmDescription?: string;
 }) {
@@ -66,7 +63,7 @@ export function SwitchToInternetBankingButton({
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ bookingId }),
         }),
-      bookingWrite(audience, "switchToInternetBanking"),
+      bookingWrite("member", "switchToInternetBanking"),
     );
     if (!reply.ok) {
       setError(reply.message);

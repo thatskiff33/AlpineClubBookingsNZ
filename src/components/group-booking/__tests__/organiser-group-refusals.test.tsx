@@ -130,7 +130,7 @@ describe("settling the group's bill", () => {
     settle(() => Promise.reject(new TypeError("Failed to fetch")));
 
     expect(
-      await screen.findByText(/before trying again or paying, because a payment or an invoice may already be under way/),
+      await screen.findByText(/before trying again or paying, because an invoice or a payment may already be under way\. A card payment may not show there yet/),
     ).toBeInTheDocument();
   });
 
@@ -139,13 +139,36 @@ describe("settling the group's bill", () => {
 
     expect(await screen.findByText(TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE)).toBeInTheDocument();
   });
+
+  it.each(["amount_mismatch", "cancelled", "refunded", "not_found"])(
+    "says a card payment was taken when the route answers %s, not that nothing was settled",
+    async (outcome) => {
+      settle(() => Response.json({ outcome, amountCents: 4500, clientSecret: null, reference: null }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /^A card payment was received but was not put towards the group's bill\. Do not pay again/,
+      );
+    },
+  );
+
+  it.each([
+    ["has nothing to pay with", { outcome: "ready", amountCents: 4500, clientSecret: null, reference: null }],
+    ["it does not know", { outcome: "something_new", amountCents: 4500, clientSecret: null, reference: null }],
+  ])("calls an answer that %s unconfirmed", async (_label, answer) => {
+    settle(() => Response.json(answer));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^We could not confirm whether your request to settle the group went through\./,
+    );
+    expect(screen.queryByText("Card form")).not.toBeInTheDocument();
+  });
 });
 
 describe("the group bookings module switched off since the page opened", () => {
   it.each([
     ["opening", openGroup, "Unable to open the group right now."],
     ["closing", closeGroup, "Unable to update the group right now."],
-    ["settling", settle, "Unable to start settlement right now."],
+    ["settling", settle, /^The group's bill could not be settled or checked right now\. If you have just paid by card, do not pay again/],
   ] as const)("says what %s could not do, not a bare Not found", async (_label, submit, sentence) => {
     submit(() => Response.json({ error: "Not found" }, { status: 404 }));
 
