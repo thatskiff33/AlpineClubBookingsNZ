@@ -31,7 +31,7 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { jsonObjectOrNull, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import { jsonObjectOrNull, readApiErrorBody, readApiObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import {
   EMAIL_SETTINGS_VIEW_FORBIDDEN,
@@ -39,8 +39,8 @@ import {
   LOAD_TEMPLATES_FALLBACK,
   PREVIEW_FALLBACK,
   emailPreviewRefusal,
-  emailWriteRefusal,
-  emailWriteUnconfirmed,
+  sendEmailWrite,
+  type EmailWriteReply,
 } from "@/components/admin/email-settings/email-settings-refusals";
 
 // Lodge identity (lodge name, travel note, door code) is no longer edited here;
@@ -465,6 +465,12 @@ export function EmailMessageSettingsPanel() {
     setShowDiff(false);
   }
 
+  /** A refused write: its sentence as a toast, and a 403 also as the standing notice. */
+  function refuse({ refused }: Extract<EmailWriteReply, { ok: false }>) {
+    if (refused.forbidden) setForbiddenSave(refused.message);
+    toast.error(refused.message);
+  }
+
   async function saveSettings() {
     if (!settings) return;
     setSavingSettings(true);
@@ -475,29 +481,18 @@ export function EmailMessageSettingsPanel() {
       const payload = Object.fromEntries(
         settingFields.map((field) => [field.key, settings[field.key]]),
       );
-      let response: Response;
-      try {
-        response = await fetch("/api/admin/email-settings", {
+      const reply = await sendEmailWrite("settings", () =>
+        fetch("/api/admin/email-settings", {
           method: "PUT",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
-        });
-      } catch {
-        // The request may have reached the route before the connection dropped.
-        toast.error(emailWriteUnconfirmed("settings"));
-        return;
-      }
-      const body = await readApiErrorBody(response);
-      if (!response.ok) {
-        const refused = emailWriteRefusal("settings", response.status, body);
-        if (refused.forbidden) setForbiddenSave(refused.message);
-        toast.error(refused.message);
-        return;
-      }
+        }),
+      );
+      if (!reply.ok) return refuse(reply);
       // Saved. A reply that cannot be read leaves the boxes as typed, which is
       // what was saved.
-      const saved = jsonObjectOrNull(body)?.settings;
+      const saved = (await readApiObjectOrNull(reply.response))?.settings;
       if (saved) setSettings(saved as EmailSettings);
       toast.success("Email settings saved");
     } finally {
@@ -510,9 +505,8 @@ export function EmailMessageSettingsPanel() {
     setSavingTemplate(true);
     setForbiddenSave(null);
     try {
-      let response: Response;
-      try {
-        response = await fetch("/api/admin/email-templates", {
+      const reply = await sendEmailWrite("template", () =>
+        fetch("/api/admin/email-templates", {
           method: "PUT",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
@@ -524,18 +518,9 @@ export function EmailMessageSettingsPanel() {
             // plain rendering until re-saved here.
             bodyHtml,
           }),
-        });
-      } catch {
-        // The request may have reached the route before the connection dropped.
-        toast.error(emailWriteUnconfirmed("template"));
-        return;
-      }
-      if (!response.ok) {
-        const refused = emailWriteRefusal("template", response.status, await readApiErrorBody(response));
-        if (refused.forbidden) setForbiddenSave(refused.message);
-        toast.error(refused.message);
-        return;
-      }
+        }),
+      );
+      if (!reply.ok) return refuse(reply);
       toast.success("Email template saved");
       await load();
     } finally {
@@ -563,25 +548,15 @@ export function EmailMessageSettingsPanel() {
     setSavingTemplate(true);
     setForbiddenSave(null);
     try {
-      let response: Response;
-      try {
-        response = await fetch("/api/admin/email-templates/reset", {
+      const reply = await sendEmailWrite("reset", () =>
+        fetch("/api/admin/email-templates/reset", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ templateName: currentTemplate.key }),
-        });
-      } catch {
-        // The request may have reached the route before the connection dropped.
-        toast.error(emailWriteUnconfirmed("reset"));
-        return;
-      }
-      if (!response.ok) {
-        const refused = emailWriteRefusal("reset", response.status, await readApiErrorBody(response));
-        if (refused.forbidden) setForbiddenSave(refused.message);
-        toast.error(refused.message);
-        return;
-      }
+        }),
+      );
+      if (!reply.ok) return refuse(reply);
       setSubject(currentTemplate.defaultSubject);
       setBodyHtml(plainTextToEmailBodyHtml(currentTemplate.defaultBody));
       toast.success("Email template reset");

@@ -1,6 +1,6 @@
 import { refusedWriteFromBody, type RefusedWrite, type WriteRefusalReader } from "@/hooks/refused-write";
 import { loadRefusalFromBody, saveRefusalFromBody } from "@/hooks/use-section-edit-state";
-import { ApiRefusalError } from "@/lib/api-error-message";
+import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -92,4 +92,20 @@ export function emailWriteRefusal(write: EmailWrite, status: number, body: unkno
 export function emailPreviewRefusal(status: number, body: unknown): ApiRefusalError {
   const refusal = loadRefusalFromBody(status, body, PREVIEW_FALLBACK, EMAIL_PREVIEW_FORBIDDEN);
   return status === 400 ? new ApiRefusalError(withTemplateIssues(refusal.message, body)) : refusal;
+}
+
+/** What sending a write came to: the reply to read, or the refusal to show. */
+export type EmailWriteReply = { ok: true; response: Response } | { ok: false; refused: RefusedWrite };
+
+/** Sends a write and words every way it can fail: no answer, or a refusal (#5347). */
+export async function sendEmailWrite(write: EmailWrite, send: () => Promise<Response>): Promise<EmailWriteReply> {
+  let response: Response;
+  try {
+    response = await send();
+  } catch {
+    // The request may have reached the route before the connection dropped.
+    return { ok: false, refused: { message: emailWriteUnconfirmed(write), forbidden: false } };
+  }
+  if (response.ok) return { ok: true, response };
+  return { ok: false, refused: emailWriteRefusal(write, response.status, await readApiErrorBody(response)) };
 }

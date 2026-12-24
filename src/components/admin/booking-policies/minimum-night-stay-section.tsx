@@ -28,10 +28,10 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action"
-import { ApiRefusalError, readApiErrorBody } from "@/lib/api-error-message"
+import { ApiRefusalError } from "@/lib/api-error-message"
 import {
-  minimumStayRowRefusalSentence,
-  minimumStayRowUnconfirmed,
+  sendMinimumStayRowWrite,
+  type MinimumStayRowReply,
   type MinimumStayRowWrite,
 } from "./minimum-stay-row-refusals"
 import { dateOnlyFromIsoString } from "@/lib/date-only"
@@ -552,6 +552,16 @@ export function MinimumNightStaySection() {
   const rowActionRef = useRef(false)
   const [rowActionId, setRowActionId] = useState<string | null>(null)
 
+  /** A refused row write: after a 409 the list is reloaded first, and says so if that fails. */
+  async function showRowRefusal({ message, conflict }: Extract<MinimumStayRowReply, { ok: false }>) {
+    if (!conflict) {
+      setError(message)
+      return
+    }
+    const refreshed = await refreshAfterMutation()
+    setError(refreshed ? message : `${message} The latest policies could not be loaded; try again.`)
+  }
+
   async function handleDeleteMinStay(policy: MinStayPolicy) {
     if (!policyScopeReady || rowActionRef.current) return
     if (
@@ -565,35 +575,19 @@ export function MinimumNightStaySection() {
     rowActionRef.current = true
     setRowActionId(policy.id)
     try {
-      let res: Response
-      try {
-        res = await fetch(
-          `/api/admin/booking-policies/minimum-stay/${policy.id}`,
-          {
-            method: "DELETE",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ version: policy.version }),
-          },
-        )
-      } catch {
-        // The request may have reached the route before the connection dropped.
-        setError(minimumStayRowUnconfirmed("delete"))
+      const reply = await sendMinimumStayRowWrite("delete", () =>
+        fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ version: policy.version }),
+        }),
+      )
+      if (!reply.ok) {
+        // Awaited here, so the row stays busy until a 409's reload is on screen.
+        await showRowRefusal(reply)
         return
       }
-      if (!res.ok) {
-        const message = minimumStayRowRefusalSentence("delete", res.status, await readApiErrorBody(res))
-        if (res.status === 409) {
-          const refreshed = await refreshAfterMutation()
-          setError(
-            refreshed
-              ? message
-              : `${message} The latest policies could not be loaded; try again.`,
-          )
-          return
-        }
-        setError(message)
-        return
-      }
+      const res = reply.response
       const body = await res.json().catch(() => null) as
         | { policy?: unknown }
         | null
@@ -634,35 +628,19 @@ export function MinimumNightStaySection() {
     setRowActionId(policy.id)
     const write: MinimumStayRowWrite = policy.active ? "deactivate" : "activate"
     try {
-      let res: Response
-      try {
-        res = await fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
+      const reply = await sendMinimumStayRowWrite(write, () =>
+        fetch(`/api/admin/booking-policies/minimum-stay/${policy.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            active: !policy.active,
-            version: policy.version,
-          }),
-        })
-      } catch {
-        // The request may have reached the route before the connection dropped.
-        setError(minimumStayRowUnconfirmed(write))
+          body: JSON.stringify({ active: !policy.active, version: policy.version }),
+        }),
+      )
+      if (!reply.ok) {
+        // Awaited here, so the row stays busy until a 409's reload is on screen.
+        await showRowRefusal(reply)
         return
       }
-      if (!res.ok) {
-        const message = minimumStayRowRefusalSentence(write, res.status, await readApiErrorBody(res))
-        if (res.status === 409) {
-          const refreshed = await refreshAfterMutation()
-          setError(
-            refreshed
-              ? message
-              : `${message} The latest policies could not be loaded; try again.`,
-          )
-          return
-        }
-        setError(message)
-        return
-      }
+      const res = reply.response
       const saved = parseMinStayPolicy(await res.json().catch(() => null))
       if (saved) applyServerPolicy(saved)
       await refreshAfterMutation()

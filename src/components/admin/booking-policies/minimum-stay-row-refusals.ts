@@ -1,4 +1,5 @@
 import { writeOutcomeSentence } from "@/hooks/refused-write";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -51,4 +52,29 @@ export function minimumStayRowRefusalSentence(
     failed: write === "delete" ? MIN_STAY_DELETE_FAILED : MIN_STAY_TOGGLE_FAILED,
     unconfirmed: minimumStayRowServerUnconfirmed(write),
   });
+}
+
+/** What sending a row write came to: the reply to read, or the sentence to show. */
+export type MinimumStayRowReply = { ok: true; response: Response } | { ok: false; message: string; conflict: boolean };
+
+/**
+ * Sends a row write and words every way it can fail (#5347). A request that never
+ * got an answer is unconfirmed; a refused one is worded by
+ * {@link minimumStayRowRefusalSentence}, and `conflict` marks the 409 after which
+ * the list must be reloaded.
+ */
+export async function sendMinimumStayRowWrite(
+  write: MinimumStayRowWrite,
+  send: () => Promise<Response>,
+): Promise<MinimumStayRowReply> {
+  let response: Response;
+  try {
+    response = await send();
+  } catch {
+    // The request may have reached the route before the connection dropped.
+    return { ok: false, message: minimumStayRowUnconfirmed(write), conflict: false };
+  }
+  if (response.ok) return { ok: true, response };
+  const message = minimumStayRowRefusalSentence(write, response.status, await readApiErrorBody(response));
+  return { ok: false, message, conflict: response.status === 409 };
 }

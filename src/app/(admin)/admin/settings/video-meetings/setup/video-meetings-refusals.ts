@@ -1,4 +1,5 @@
 import { fullAdminWriteRefusalSentence } from "@/hooks/refused-write";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { MIROTALK_CREDENTIAL_LABELS, type MirotalkCredentialKey } from "@/lib/mirotalk-settings-shared";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
@@ -56,4 +57,29 @@ export function videoMeetingRefusalSentence(
     body,
     status >= 500 ? videoMeetingServerUnconfirmed(key, action) : failed,
   );
+}
+
+/** What sending a credential write came to: the reply body, or the sentence to show. */
+export type VideoMeetingReply = { ok: true; body: unknown } | { ok: false; message: string };
+
+/**
+ * Sends a store or a clear and words every way it can fail (#5347). The body of a
+ * good reply is handed back unread, because the store's reply may carry a warning.
+ */
+export async function sendVideoMeetingWrite(
+  key: MirotalkCredentialKey,
+  action: Action,
+  send: () => Promise<Response>,
+): Promise<VideoMeetingReply> {
+  let response: Response;
+  try {
+    response = await send();
+  } catch {
+    // The request may have reached the route before the connection dropped.
+    return { ok: false, message: videoMeetingUnconfirmed(key, action) };
+  }
+  const body = await readApiErrorBody(response);
+  return response.ok
+    ? { ok: true, body }
+    : { ok: false, message: videoMeetingRefusalSentence(key, action, response.status, body) };
 }
