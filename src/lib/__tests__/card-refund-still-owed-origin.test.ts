@@ -27,7 +27,7 @@ vi.mock("@/lib/capacity-race-refunded-total-correction", () => ({
 }));
 
 import { CARD_SHORTFALL_CARD_STOPPED_MESSAGE, cardShortfallSettlement } from "@/lib/cancel-card-refund-shortfall-settle";
-import { cardRefundStillOwedChain, cardRefundStillOwedOrigin, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundCameOffRowIds, cardRefundStillOwedChain, cardRefundStillOwedOrigin, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { cancelCardShortfallOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
@@ -101,6 +101,10 @@ describe("the row a still-owed rest was first owed on", () => {
     expect(await chain("card_refund_still_owed_answer-ans3")).toEqual(["op-1", "part-close"]);
     // Every row it came off, nearest first: a refund can fail on any of them.
     expect((await cardRefundStillOwedChain(db, "card_refund_still_owed_answer-ans2"))?.rows.map((row) => row.id)).toEqual(["op-3", "op-2", "op-1"]);
+    expect(await cardRefundCameOffRowIds(db, "card_refund_still_owed_answer-ans2")).toEqual(["op-3", "op-2", "op-1"]);
+    expect(await cardRefundCameOffRowIds(db, "card_refund_still_owed_answer-gone")).toEqual([]);
+    // A row that came off nothing is known by its key alone: no read, so a list of matches costs none.
+    expect(await cardRefundCameOffRowIds({} as never, "booking_cancel_refund_recovery_b-1")).toEqual([]);
     expect(await chain("card_refund_still_owed_answer-none")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-gone")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-")).toBeNull();

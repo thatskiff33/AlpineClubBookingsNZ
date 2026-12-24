@@ -1000,7 +1000,7 @@ export async function recordStripeRefundsAgainstTransaction({
     // R13 for one that counted and failed, under the Payment row taken first, before its debt is kept owed below.
     if (journal) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys, firstRecorded });
     // #5535 (`INV-PAY-176`): a refund of ours, its reply lost, whose debt an Undo has moved to a row of its own paid that row.
-    await markOwnRefundsOnMovedDebts(db, { paymentId, paymentTransactionId, sliceKeys: refundKeys });
+    await markOwnRefundsOnMovedDebts(db, { paymentId, paymentTransactionId, sent: refunds.map(({ id, metadata }) => ({ id, metadata, sliceKey: refundKeys.get(id) })) });
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });

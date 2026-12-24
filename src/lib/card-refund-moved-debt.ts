@@ -6,7 +6,8 @@ import { cardRefundCarriedTo, type CardRefundCarriedFromStore } from "@/lib/card
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
-import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { cardRefundPaidAnotherWayClosesWhere, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, isOwnUnstampedCardRefund, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
@@ -78,16 +79,16 @@ export async function whereMovedDebtIs(
   const candidates = keyed.length > 0 ? keyed : fits;
   if (candidates.length === 0) return null;
   const filledRow = filled ? rows.find((row) => row.id === filled.operationId) : undefined;
-  // A mark says which row it paid, so that row owes it again (`markOwnRefundsOnMovedDebts` puts such a mark on an Undo's row).
-  if (filled && filledRow && recoveryRowSlices(filledRow).slices[filled.sliceIndex]?.slice.madeRefundId === refund.id) return null;
-
   const carriedTo = await cardRefundCarriedTo(store, rows);
   const chains = candidates.map(({ row, slice }) => ({ row, chain: movedTo(carriedTo, row, slice, refund.recordedAt) }));
   const carried = new Set(chains.flatMap(({ chain }) => [...chain.keys()]));
-  if (carried.size === 0) return null;
   // It counted on a row the debt moved to. Open, that row owes it again by itself, now the refund has failed; closed on
-  // it, nothing does, so it is owed again.
-  if (filledRow && carried.has(filledRow.id)) return isOpenCardRefundOperationStatus(filledRow.status) ? "still-owed" : null;
+  // it, nothing does, so it is owed again. Closed on a bank transfer, that transfer paid the debt, whatever the refund did.
+  const countedOnMoved = filledRow !== undefined && carried.has(filledRow.id);
+  if (countedOnMoved && isOpenCardRefundOperationStatus(filledRow.status)) return "still-owed";
+  if (countedOnMoved && !(await paidAnotherWay([filledRow.id]))) return null;
+  // Any other row's mark says which row it paid, so that row owes it again.
+  if (carried.size === 0 || (!countedOnMoved && filled && filledRow && recoveryRowSlices(filledRow).slices[filled.sliceIndex]?.slice.madeRefundId === refund.id)) return null;
   const possible = keyed.length > 0 ? chains : chains.filter(({ row }) => !carried.has(row.id)); // unkeyed, a row it did not count on did not send it
   if (possible.some(({ chain }) => chain.size === 0)) return "unclear";
   for (const { row, chain } of possible) {
@@ -100,28 +101,31 @@ export async function whereMovedDebtIs(
 /**
  * THE APP'S OWN REFUND, FIRST RECORDED AFTER THE UNDO, PAID THE DEBT WHERE IT IS NOW (#5535, `INV-PAY-176`).
  *
- * A refund the closed row sent, its reply lost, carries that row's slice key (`refundSliceKey`). The Undo has since moved
- * the debt to a row of its own, so the refund is marked there: the figure falls, and an officer closes that row with
- * Nothing left owed instead of paying a second time. Only onto one open row that owes that charge exactly that amount,
- * is not being sent, and has no refund yet; any other is left for the officer, as before. In the refund recorder's
+ * A refund the closed row sent, its reply lost, carries that row's slice key (`refundSliceKey`), or, from a sender that
+ * left none, its metadata, where that can only mean this debt. The Undo has since moved the debt to a row of its own, so
+ * the refund is marked there: the figure falls, and an officer closes that row with Nothing left owed instead of paying a
+ * second time. Where a bank transfer has closed it already, the mark lists that row among the refunds paid twice, as a
+ * late refund on any row a bank transfer closed is. Only onto one row that owed that charge exactly that amount, is not
+ * being sent, and has no refund yet; any other is left for the officer, as before. In the refund recorder's
  * transaction, under the Payment row alone, by the same compare-and-set as an officer's answer. A later delivery of the
  * same refund tries again, and marks nothing twice.
  */
 export async function markOwnRefundsOnMovedDebts(
   tx: Prisma.TransactionClient,
-  { paymentId, paymentTransactionId, sliceKeys }: {
+  { paymentId, paymentTransactionId, sent }: {
     paymentId: string;
     paymentTransactionId: string;
-    /** The slice key each delivered refund was made under, by Stripe refund id; a refund without one is not ours to place. */
-    sliceKeys: ReadonlyMap<string, string>;
+    /** Each delivered refund, with the slice key it was made under; one with neither that nor our metadata is not ours to place. */
+    sent: ReadonlyArray<{ id: string; sliceKey: string | undefined; metadata: Record<string, string> | null | undefined }>;
   },
 ): Promise<void> {
-  if (sliceKeys.size === 0) return;
+  const ours = new Map(sent.filter(({ sliceKey, metadata }) => sliceKey !== undefined || Object.keys(metadata ?? {}).length > 0).map((refund) => [refund.id, refund]));
+  if (ours.size === 0) return;
   const read = () => tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY });
   let rows = await read();
   if (!rows.some((row) => cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer")) return;
   const refunds = await tx.paymentRefund.findMany({
-    where: { paymentTransactionId, stripeRefundId: { in: [...sliceKeys.keys()] } },
+    where: { paymentTransactionId, stripeRefundId: { in: [...ours.keys()] } },
     select: { stripeRefundId: true, amountCents: true, status: true },
     orderBy: { stripeRefundId: "asc" },
   });
@@ -130,10 +134,20 @@ export async function markOwnRefundsOnMovedDebts(
     const slices = rows.flatMap((row) => recoveryRowSlices(row).slices.map(({ slice, attemptKey }, index) => ({ row, slice, attemptKey, index })));
     if (slices.some(({ slice }) => slice.madeRefundId === stripeRefundId)) continue;
     const debt = { paymentTransactionId, amountCents };
-    const sent = slices.find(({ slice, attemptKey }) => attemptKey === sliceKeys.get(stripeRefundId) && slice.owedAgain && sameDebt(slice, debt));
-    if (!sent) continue;
-    const chain = movedTo(await cardRefundCarriedTo(tx, rows), sent.row, sent.slice, null);
-    const owing = slices.filter(({ row, slice }) => chain.has(row.id) && isOpenCardRefundOperationStatus(row.status) && !slice.owedAgain && sameDebt(slice, debt));
+    const { sliceKey, metadata } = ours.get(stripeRefundId) ?? {};
+    const fits = slices.filter(({ row, slice, attemptKey }) => sameDebt(slice, debt) && (sliceKey === undefined ? isOwnUnstampedCardRefund(row, metadata) : attemptKey === sliceKey));
+    if (!fits.some(({ slice }) => slice.owedAgain)) continue;
+    const carriedTo = await cardRefundCarriedTo(tx, rows);
+    // Every slice it could have been sent for is this one debt: the first that held it, and rows it moved to since.
+    const chain = fits
+      .filter(({ slice }) => slice.owedAgain)
+      .map((from) => ({ from, to: movedTo(carriedTo, from.row, from.slice, null) }))
+      .find(({ from, to }) => fits.every((each) => each === from || to.has(each.row.id)))?.to;
+    const held = slices.filter(({ row, slice }) => chain?.has(row.id) && !slice.owedAgain && sameDebt(slice, debt));
+    const open = held.filter(({ row }) => isOpenCardRefundOperationStatus(row.status));
+    const paidByBank = await tx.manualRefundTask.findMany({ where: cardRefundPaidAnotherWayClosesWhere(held.map(({ row }) => row.id)), select: { kind: true, occurrenceKey: true } });
+    const bankClosed = new Set(paidByBank.map(paymentRecoveryOperationIdOfPaidAnotherWay));
+    const owing = open.length > 0 ? open : held.filter(({ row }) => bankClosed.has(row.id));
     const target = owing[0];
     if (owing.length !== 1 || !target || target.row.status === "PROCESSING" || target.slice.madeRefundId !== undefined) continue;
     const marked = markSlice(parseRefundAllocationPlan(target.row.allocationPlan) ?? [], target.index, stripeRefundId);

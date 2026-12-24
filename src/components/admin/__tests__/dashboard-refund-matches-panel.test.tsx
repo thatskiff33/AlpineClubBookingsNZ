@@ -46,6 +46,7 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
     sending: false,
     undoRefusal: null,
     holdsLess: false,
+    alsoPaidBy: null,
     notClosable: false,
     equalDebt: false,
     ...over,
@@ -162,6 +163,16 @@ describe("the refunds matched automatically", () => {
     fireEvent.click(screen.getByRole("button", UNDO));
     expect(screen.getByRole("dialog")).toHaveTextContent("A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt.");
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Then use Try the card again");
+  });
+
+  it("MUTATION: where another Stripe refund paid the open card refund too, says nobody needs paying and how to close it", async () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, alsoPaidBy: "re_own" })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Stripe refund re_own, for the same amount on the same card payment, looks to have paid this card refund too, so nobody needs paying. Once its row is listed under Card refunds Stripe gave up on, close it there with Nothing left owed.");
+    for (const untrue of ["They are then owed", "Then use Try the card again", "If you undo the wrong one"]) expect(screen.getByRole("dialog")).not.toHaveTextContent(untrue);
+    respond(200, {});
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/was undone\. Stripe refund re_own looks to have paid that card refund, so nobody needs paying\.$/)));
   });
 
   it("keeping the match sends nothing", () => {

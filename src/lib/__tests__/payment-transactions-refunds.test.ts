@@ -296,6 +296,7 @@ function createRefundStore() {
         return { count: 1 };
       }),
     },
+    paymentRecoveryOperation: { findMany: vi.fn(async () => []) }, // no debt an Undo moved (#5535)
     paymentRefund: {
       // #3640: a FAITHFUL `INSERT ... ON CONFLICT DO NOTHING`. The count is
       // how the writer learns it recorded the refund - the only case the
@@ -902,6 +903,7 @@ describe("multi-transaction refund allocation (#1097)", () => {
     const operation = { id: "recovery-test", idempotencyKey: "mod_dates_refund_b1_m1", bookingId: "booking_1", paymentId: "payment_1", paymentIntentId: "pi_1", createdAt: new Date("2026-06-28T00:00:00.000Z"), processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: plan };
     const row = { ...operation, status: "PROCESSING" };
     const recoveryStore = {
+      findMany: vi.fn(async () => []),
       updateMany: vi.fn(async ({ where, data }) => {
         expect(where).toEqual({ id: row.id, status: row.status, processingStartedAt: row.processingStartedAt, allocationPlan: { equals: row.allocationPlan } });
         Object.assign(row, data);

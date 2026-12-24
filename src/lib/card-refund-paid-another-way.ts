@@ -18,6 +18,7 @@ import {
   type PaidAnotherWayXeroPromise,
   type PaidAnotherWayXeroQueued,
 } from "@/lib/card-refund-paid-another-way-xero";
+import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal } from "@/lib/card-refund-paid-another-way-rest";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -56,7 +57,6 @@ import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { withListedDashboardRefunds, type DashboardRefundRowFacts } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
 import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
@@ -461,6 +461,24 @@ export async function postPaidAnotherWayLine(
   await writeBookingLedgerRows(tx, rows);
 }
 
+/**
+ * #5535: the money of a close, past what the payment's other open card refunds will still send. A payment that owes more
+ * than it holds has no such place for all of it, and the officer has already paid the member: then only a superseded
+ * capture's cash is left alone, as before, and what is short shows on the refund that cannot be sent.
+ */
+async function writePaidAnotherWay(
+  tx: Prisma.TransactionClient,
+  { heldBack, ...paid }: { paymentId: string; amountCents: number; preferTransactionIds: readonly string[]; heldBack: CardPlanHeldBack },
+): Promise<void> {
+  const write = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
+  try {
+    await write(heldBack.byTransaction);
+  } catch (error) {
+    if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
+    await write(heldBack.superseded.byTransaction);
+  }
+}
+
 /** Close one dead card refund as paid another way. See the module comment. */
 export async function closeCardRefundPaidAnotherWay(
   input: CardRefundPaidAnotherWayInput,
@@ -510,7 +528,7 @@ export async function closeCardRefundPaidAnotherWay(
     }
     const charges = await tx.paymentTransaction.findMany({
       where: { paymentId: payment.id },
-      select: { id: true, amountCents: true, refundedAmountCents: true },
+      select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
     const refusal = paidAnotherWayRefusal(payment, operation, owed, charges);
@@ -563,17 +581,18 @@ export async function closeCardRefundPaidAnotherWay(
 
     // The money moves only after the claim, so a lost claim moves nothing.
     // #4879 (`INV-PAY-150`): any other live superseded capture's charge is left
-    // to its own refund. Read AFTER the claim, under the Payment row already
-    // held: the claim has made this row SUCCEEDED, so closing a superseded
-    // refund itself does not hold its own charge back and still lands there.
-    const heldBack = await readSupersededCaptureHeldBack(tx, payment.id);
+    // to its own refund, and (#5535) every other open card refund's cash to it.
+    // Read AFTER the claim, under the Payment row already held: the claim has
+    // made this row SUCCEEDED, so closing a superseded refund itself does not
+    // hold its own charge back and still lands there.
+    const heldBack = await readCardPlanHeldBack(tx, payment.id);
     try {
-      await applyLocalRefundAllocation({
+      await writePaidAnotherWay(tx, {
         paymentId: payment.id,
         amountCents: input.amountCents,
-        preferTransactionIds: unsentTransactionIds,
-        heldBackByTransaction: heldBack.byTransaction,
-        store: tx,
+        // A stored plan's own charges, then the order its debt was held in; a plan-less row keeps the ledger's.
+        preferTransactionIds: unsentTransactionIds.length > 0 ? [...unsentTransactionIds, ...chargesForDebtPaidAnotherWay(charges).map((charge) => charge.id)] : [],
+        heldBack,
       });
     } catch (error) {
       // C3: only the allocation's two refusals are the operator's to act on;

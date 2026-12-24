@@ -91,6 +91,12 @@ export async function cardRefundStillOwedChain(
   return null;
 }
 
+/** Every row a debt came off, by id, nearest first: none for a row no Undo or part close raised, which reads nothing. */
+export async function cardRefundCameOffRowIds(store: OriginStore, idempotencyKey: string): Promise<string[]> {
+  if (cardRefundStillOwedSource(idempotencyKey) === null) return [];
+  return (await cardRefundStillOwedChain(store, idempotencyKey))?.rows.map((row) => row.id) ?? [];
+}
+
 /**
  * The rows an undone match's debt came off, nearest first, among a payment's rows already read. It stops at a part
  * close: what that close left owed is a debt no bank transfer paid.

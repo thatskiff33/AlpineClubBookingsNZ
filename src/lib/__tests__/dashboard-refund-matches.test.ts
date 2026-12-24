@@ -5,12 +5,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const db = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), refunds: vi.fn(), reserved: vi.fn(), chain: vi.fn() }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), refunds: vi.fn(), reserved: vi.fn(), cameOff: vi.fn(async (): Promise<string[]> => []) }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { cardRefundDashboardAnswer: { findMany: db.findMany, findFirst: db.findFirst }, paymentRefund: { findMany: db.refunds } },
 }));
 vi.mock("@/lib/card-plan-held-back", () => ({ readUnrowedReservedCentsByPayment: db.reserved }));
-vi.mock("@/lib/card-refund-still-owed-origin", () => ({ cardRefundStillOwedChain: db.chain }));
+vi.mock("@/lib/card-refund-still-owed-origin", () => ({ cardRefundCameOffRowIds: db.cameOff }));
 const sendToAdmins = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/email/admin-alerts-shared", () => ({ sendToAdmins }));
 vi.mock("@/lib/email-theme", async (original) => ({ ...((await original()) as typeof import("@/lib/email-theme")), renderEmailHtml: async (render: () => string) => render() }));
@@ -74,9 +74,8 @@ describe("the refunds matched automatically", () => {
     expect(await listDashboardRefundMatches(NOW)).toEqual([{
       answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000,
       bookingId: "abcdef12ghij", bookingReference: "ABCDEF12", memberName: "Jane Example",
-      refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, notClosable: false, equalDebt: false,
+      refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, alsoPaidBy: null, notClosable: false, equalDebt: false,
     }]);
-    expect(db.chain).not.toHaveBeenCalled();
     expect(db.findMany.mock.calls[0][0]).toMatchObject({
       where: { source: "automatic", answered: true, undoneAt: null, paymentRecoveryOperationId: { not: null }, createdAt: { gte: new Date("2026-04-01T00:00:00.000Z") } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -102,9 +101,9 @@ describe("the refunds matched automatically", () => {
     own.operation.idempotencyKey = "card_refund_still_owed_op-0";
     own.payment.recoveryOperations.push({ ...own.payment.recoveryOperations[0], id: "op-0", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 } as never] });
     db.findFirst.mockResolvedValue(own);
-    db.chain.mockResolvedValue({ rows: [{ id: "op-0" }] });
+    db.cameOff.mockResolvedValue(["op-0"]);
     expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: false, undoRefusal: null });
-    db.chain.mockResolvedValue({ rows: [] });
+    db.cameOff.mockResolvedValue([]);
     db.reserved.mockResolvedValue(new Map([["pay-1", 5_000]]));
     expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: true, undoRefusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
   });

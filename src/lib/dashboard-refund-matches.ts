@@ -5,8 +5,7 @@ import { formatBookingReference } from "@/lib/booking-reference";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
 import { dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
 import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
-import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
 import { DASHBOARD_REFUND_MATCH_DAYS } from "@/lib/dashboard-refund-match-note";
 import { isOpenCardRefundOperationStatus } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
@@ -73,6 +72,8 @@ export interface DashboardRefundMatch {
   undoRefusal: string | null;
   /** An Undo leaves its card refund owed in full, but the payment no longer holds that much. */
   holdsLess: boolean;
+  /** Its card refund is open, and this other Stripe refund looks to have paid it, so an Undo leaves nothing owed; or null. */
+  alsoPaidBy: string | null;
   /** Its card refund is open, and a refund Stripe failed later would stop an officer closing it after an Undo. */
   notClosable: boolean;
   /** The payment has another card refund of this amount, open or closed, that the Stripe refund may have been meant for. */
@@ -91,11 +92,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
   const madeAt = new Map(recorded.map((refund) => [refund.stripeRefundId, refund.stripeCreatedAt]));
   // Only a row an Undo or a part close raised came off another, so nearly every match reads nothing here.
   const cameOff = new Map<string, string[]>();
-  for (const { operation } of records) {
-    if (operation && cardRefundStillOwedSource(operation.idempotencyKey)) {
-      cameOff.set(operation.id, (await cardRefundStillOwedChain(prisma, operation.idempotencyKey))?.rows.map((row) => row.id) ?? []);
-    }
-  }
+  for (const { operation } of records) if (operation) cameOff.set(operation.id, await cardRefundCameOffRowIds(prisma, operation.idempotencyKey));
   return records.flatMap((record) => {
     const { operation } = record;
     if (!operation) return [];
@@ -119,6 +116,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
       sending: operation.status === PaymentRecoveryOperationStatus.PROCESSING,
       undoRefusal: undo.refusal,
       holdsLess: undo.holdsLess,
+      alsoPaidBy: undo.alsoPaidBy,
       notClosable: undo.notClosable,
       equalDebt: undo.equalDebt,
     }];

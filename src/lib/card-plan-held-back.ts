@@ -52,7 +52,7 @@ import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
-import { compareLedgerRowsNewestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { compareLedgerRowsNewestFirst, compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
 import { isCapturedTransactionStatus, isStripeTransaction, planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
@@ -126,6 +126,21 @@ export function unrowedReservedCentsByTransaction(
 }
 
 /**
+ * #5535 (`INV-PAY-176`): THE CHARGES A DEBT AN OFFICER PAYS ANOTHER WAY COMES OUT OF once its own charge is empty: the bank
+ * transfers, newest first, then the card charges, oldest first. The debt left the card by hand, so the cash a card refund
+ * can still send is the last it takes, and a late capture's own charge, the newest and refunded whole or not at all
+ * (`INV-PAY-178`), the very last. One order for what such a debt holds here and for what its close writes
+ * (`closeCardRefundPaidAnotherWay`), so the close takes what was held (`INV-SSOT`). Pure.
+ */
+export function chargesForDebtPaidAnotherWay<Charge extends Pick<CardPlanCharge, "source" | "stripePaymentIntentId" | "status" | "createdAt" | "insertionSeq">>(charges: readonly Charge[]): Charge[] {
+  const captured = charges.filter((charge) => isCapturedTransactionStatus(charge.status));
+  return [
+    ...captured.filter((charge) => !isStripeTransaction(charge)).sort(compareLedgerRowsNewestFirst),
+    ...captured.filter((charge) => isStripeTransaction(charge)).sort(compareLedgerRowsOldestFirst),
+  ];
+}
+
+/**
  * Pure: the cents of each charge a new card plan leaves alone, by transaction
  * id, summed per charge and capped at what the charge still holds:
  * - the superseded-capture hold-back (`supersededByTransaction`);
@@ -141,10 +156,9 @@ export function unrowedReservedCentsByTransaction(
  *   back its cents from the next, as its made refund will;
  * - (#5535) where a dashboard refund an officer said paid no such debt left the
  *   charge, what the debts there owe beyond what the charge still holds, placed
- *   on the other charges before any plan-less row, by the same planner: a debt
- *   is paid out of what the payment holds, so no plan may take it as free. What
- *   the Stripe charges cannot take is held on the bank transfers: an officer
- *   pays that debt another way, and a cancellation's base counts their cash. A
+ *   on the other charges before any plan-less row, in the order its close will
+ *   take them (`chargesForDebtPaidAnotherWay`): a debt is paid out of what the
+ *   payment holds, so no plan and no cancellation's base may take it as free. A
  *   superseded refund owed again is in both readings above
  *   (`supersededOwedAgainHeldByTransaction`), and is placed once.
  * A slice naming no charge of the payment holds nothing.
@@ -172,16 +186,10 @@ export function cardPlanHeldBackByTransaction(input: {
     owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
     heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + cents);
   };
-  /** Holds what the Stripe charges can take, as the runner would plan it, and returns what they cannot. */
-  const place = (cents: number): number => {
-    const planned = planCardRefundFromLedger(charges, cents, heldBackByTransaction);
-    for (const slice of planned.slices) hold(slice.paymentTransactionId, slice.amountCents);
-    return cents - planned.plannedAmountCents;
-  };
-  /** Holds it on the captured charges no card refund can come out of, newest first: a bank transfer's cash. */
-  const placeOffCard = (cents: number) => {
+  /** Holds what an officer will pay another way on the charges its close will write it to. */
+  const placeAsItsClose = (cents: number) => {
     let leftCents = cents;
-    for (const charge of charges.filter((row) => !isStripeTransaction(row) && isCapturedTransactionStatus(row.status)).sort(compareLedgerRowsNewestFirst)) {
+    for (const charge of chargesForDebtPaidAnotherWay(charges)) {
       const heldCents = heldBackByTransaction.get(charge.id) ?? 0;
       const takenCents = refundHeadroomIncrementCents(charge, heldCents + leftCents) - refundHeadroomIncrementCents(charge, heldCents);
       if (takenCents > 0) hold(charge.id, takenCents);
@@ -193,9 +201,11 @@ export function cardPlanHeldBackByTransaction(input: {
     const heldCents = (heldBackByTransaction.get(transactionId) ?? 0) - inBothCents;
     const charge = charges.find((row) => row.id === transactionId);
     const beyondCents = Math.min(owedCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
-    if (beyondCents > 0) placeOffCard(place(beyondCents));
+    if (beyondCents > 0) placeAsItsClose(beyondCents);
   }
-  for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) place(cents);
+  for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) {
+    for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) hold(slice.paymentTransactionId, slice.amountCents);
+  }
   const held = new Map(supersededByTransaction);
   for (const [transactionId, owedCents] of owed) {
     const charge = charges.find((row) => row.id === transactionId);

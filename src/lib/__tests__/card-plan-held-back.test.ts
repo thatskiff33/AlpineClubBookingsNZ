@@ -194,7 +194,7 @@ describe("cardPlanHeldBackByTransaction: a match undone after its card refund cl
   });
 
   // $120.00 came in by bank transfer and $80.00 by card; the dashboard refund took all the card charge. $80.00 is owed.
-  it("MUTATION: what no card charge can take is held on the bank transfers, so a 50% cancellation is sized on $40.00", () => {
+  it("MUTATION: what its own charge cannot take is held on the bank transfers, so a 50% cancellation is sized on $40.00", () => {
     const bank = { ...charge("txn-bank", 12_000, 0), source: "INTERNET_BANKING" as const, stripePaymentIntentId: null };
     const emptied = charge("txn-emptied", 8_000, 5, 8_000);
     const superseded = { byTransaction: new Map<string, number>(), totalCents: 0 };
@@ -202,9 +202,13 @@ describe("cardPlanHeldBackByTransaction: a match undone after its card refund cl
     expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-emptied": 0, "txn-bank": 8_000 });
     // MUTATION: hold nothing on the bank transfer and this reads 0: 50% of $120.00 beside the $80.00 owed is $140.00, not $100.00.
     expect(20_000 - 8_000 - cardPlanHeldBackCents(held)).toBe(4_000);
-    // A card charge is held first, a bank transfer never past its own cash, and one that was never paid holds nothing.
+    // In the order its close takes them: a bank transfer first, never past its own cash, then the oldest card charge, and
+    // a late capture's, the newest, last of all. A transfer that was never paid holds nothing.
     const older = charge("txn-older", 5_000, 1);
-    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [bank, older, emptied]))).toEqual({ "txn-emptied": 0, "txn-older": 5_000, "txn-bank": 3_000 });
+    const late = charge("txn-late", 5_000, 10);
+    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [bank, older, emptied, late]))).toEqual({ "txn-emptied": 0, "txn-bank": 8_000 });
+    const spent = { ...bank, refundedAmountCents: 10_000 };
+    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [spent, older, emptied, late]))).toEqual({ "txn-emptied": 0, "txn-bank": 2_000, "txn-older": 5_000, "txn-late": 1_000 });
     const unpaid = { ...bank, id: "txn-unpaid", status: "PENDING" as const, insertionSeq: 9 };
     expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [{ ...bank, refundedAmountCents: 7_000 }, unpaid, emptied]))).toEqual({ "txn-emptied": 0, "txn-bank": 5_000 });
   });
@@ -213,8 +217,8 @@ describe("cardPlanHeldBackByTransaction: a match undone after its card refund cl
     const emptied = charge("txn-emptied", 10_000, 5, 10_000);
     const newest = charge("txn-newest", 12_000, 10);
     const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m9", amountCents: 6_000 });
-    // The $100 takes the newest charge first; the plan-less $60 takes its last $20, then $40 of the oldest.
-    expect(Object.fromEntries(heldFor([planless, undone("txn-emptied", 10_000)], [older, emptied, newest]))).toEqual({ "txn-emptied": 0, "txn-newest": 12_000, "txn-older": 4_000 });
+    // The $100, paid another way, takes the oldest card charge; the plan-less $60 is sent by card, newest first.
+    expect(Object.fromEntries(heldFor([planless, undone("txn-emptied", 10_000)], [older, emptied, newest]))).toEqual({ "txn-emptied": 0, "txn-older": 10_000, "txn-newest": 6_000 });
   });
 
   // T1 and T2 took $100.00 each; a dashboard refund of $100.00 came out of T1, and an officer said it did not pay the
