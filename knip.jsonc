@@ -44,7 +44,9 @@
     "scripts/e2e-contracts/fixtures/toast-audit/main.tsx",
     // Its default export is a Vitest reporter the script passes to its own
     // `vitest run` by file path (#5351), so nothing imports the class.
-    "scripts/ci/realdb-cold-timings.mjs"
+    "scripts/ci/realdb-cold-timings.mjs",
+    // Invoked from scripts/ci/sekreton-related-tests.sh (shell, ALP-1073), never imported.
+    "scripts/ci/directly-related-tests.mjs"
     // NOTE: the five documented operator CLIs listed here until #2850 —
     // xero-booking-repair, xero-refund-note-link-repair,
     // backfill-orphaned-applied-credits, audit-ib-hold-clearing and
