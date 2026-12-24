@@ -31,7 +31,7 @@ vi.mock("@/lib/booking-history", () => ({
   buildBookingHistoryItems: mocks.buildBookingHistoryItems,
 }));
 vi.mock("@/lib/booking-narrative", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/booking-narrative")>()),
+  ...((await importOriginal()) as typeof import("@/lib/booking-narrative")),
   resolveBookingNarrative: vi.fn().mockReturnValue({ state: "paid" }),
 }));
 vi.mock("@/lib/rate-membership-label", () => ({
