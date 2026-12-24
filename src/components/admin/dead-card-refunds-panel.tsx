@@ -66,6 +66,8 @@ export interface DeadCardRefundPanelRow {
   cardNoteCoversCents: number;
   /** Its last failure looked like a timeout or network error: Stripe may have refunded. */
   stripeMayHaveRefunded: boolean;
+  /** #5535: the Stripe refunds the app held it on; absent or empty when nothing held it. */
+  refundsToCheck?: string[];
   /** #4368: with nothing left owed, the later Stripe refunds its "Nothing left owed" close names. */
   laterStripeRefunds: LaterStripeRefundPanelRow[];
   /** #4368: why "Try the card again" is not offered, or null when it is. */
@@ -102,6 +104,27 @@ function DialogXeroPromise({ row, bankNoteWording, format }: { row: DeadCardRefu
 /** The warning a refund whose last failure may have reached Stripe carries, on its row and in its dialog. */
 export const STRIPE_MAY_HAVE_REFUNDED_WARNING =
   "Stripe may have refunded: check the Stripe dashboard first.";
+
+/**
+ * What a card refund's last failure warns of, on its row and in its dialog: that Stripe may have refunded after all, and
+ * (#5535) which Stripe refunds the app stopped it on. Without those an officer can take another refund for the one
+ * meant, and pay by bank a member who already has the money.
+ */
+function LastFailureWarnings({ row, className }: { row: DeadCardRefundPanelRow | null; className: string }) {
+  const toCheck = row?.refundsToCheck ?? [];
+  const warning = `${className} font-medium break-words text-warning-11`;
+  return (
+    <>
+      {row?.stripeMayHaveRefunded ? <p className={warning}>{STRIPE_MAY_HAVE_REFUNDED_WARNING}</p> : null}
+      {toCheck.length > 0 ? (
+        <p className={warning}>
+          The app sent nothing. Check {toCheck.length === 1 ? "this Stripe refund" : "these Stripe refunds"} before
+          paying the member: {toCheck.join(", ")}
+        </p>
+      ) : null}
+    </>
+  );
+}
 
 /**
  * #3372 (owner, 7 Oct 2026: "Count + add close action"): the card refunds
@@ -445,9 +468,7 @@ export function DeadCardRefundsPanel({
                 {isGroupCardRefund(row) ? (
                   <div className="text-xs text-muted-foreground">This money is the group organiser&apos;s, for the whole amount.</div>
                 ) : null}
-                {row.stripeMayHaveRefunded ? (
-                  <div className="text-xs font-medium text-warning-11">{STRIPE_MAY_HAVE_REFUNDED_WARNING}</div>
-                ) : null}
+                <LastFailureWarnings row={row} className="text-xs" />
               </div>
               <CardRefundRowButtons
                 row={row}
@@ -498,9 +519,7 @@ export function DeadCardRefundsPanel({
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2 text-sm">
-              {target?.stripeMayHaveRefunded ? (
-                <p className="font-medium text-warning-11">{STRIPE_MAY_HAVE_REFUNDED_WARNING}</p>
-              ) : null}
+              <LastFailureWarnings row={target} className="text-sm" />
               <p className="text-muted-foreground">
                 Settle it here, not with a new refund in the Stripe dashboard.
               </p>

@@ -351,20 +351,19 @@ const CANCEL_ADDITIONAL_INTENT = "pi_race_4083_cancel_additional";
         metadata: { bookingId: BOOKING_ID, reason: "date_change_price_decrease", refundSliceKey: refundSliceStripeIdempotencyKey(row.stripeKeyPrefix!, REFUSED_SLICE) },
       } as unknown as Stripe.Refund;
       resetStripeRaceHooks();
-      stripeRaceHooks.listRefunds = async () => [refund];
-      const send = vi.fn(async () => { throw new Error("a marked or lost-claim slice must never be sent"); });
-      stripeRaceHooks.refund = send;
-      const updateMany = prisma.paymentRecoveryOperation.updateMany.bind(prisma.paymentRecoveryOperation);
-      const guardedWrite = vi.spyOn(prisma.paymentRecoveryOperation, "updateMany").mockImplementation((async (args: Parameters<typeof updateMany>[0]) => {
-        if (args.data.allocationPlan && change !== "unchanged") {
+      // The runner has claimed the row and read its plan; the change lands while it reads Stripe, before it marks.
+      stripeRaceHooks.listRefunds = async () => {
+        if (change !== "unchanged") {
           await prisma.paymentRecoveryOperation.update({ where: { id: row.id }, data:
             change === "plan" ? { allocationPlan: [{ ...REFUSED_SLICE, stripeKeySuffix: "refused1" }] } :
             change === "status" ? { status: "FAILED" } :
             { processingStartedAt: new Date("2026-07-01T00:00:01.000Z") },
           });
         }
-        return updateMany(args);
-      }) as unknown as typeof updateMany);
+        return [refund];
+      };
+      const send = vi.fn(async () => { throw new Error("a marked or lost-claim slice must never be sent"); });
+      stripeRaceHooks.refund = send;
       try {
         expect(await runPaymentRecoveryOperationNow(row.id, CLUB_FORMAT_TEST)).toBe(change === "unchanged" ? "succeeded" : "failed");
         expect(send).not.toHaveBeenCalled();
@@ -373,7 +372,6 @@ const CANCEL_ADDITIONAL_INTENT = "pi_race_4083_cancel_additional";
           change === "plan" ? [{ ...REFUSED_SLICE, stripeKeySuffix: "refused1" }] : [REFUSED_SLICE]);
         expect(await prisma.paymentRefund.count({ where: { stripeRefundId: refund.id } })).toBe(1);
       } finally {
-        guardedWrite.mockRestore();
         resetStripeRaceHooks();
       }
     });

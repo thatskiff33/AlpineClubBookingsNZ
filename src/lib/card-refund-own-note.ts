@@ -8,6 +8,7 @@ import { noteLateCaptureRefunds } from "@/lib/late-capture-refund-credit-note";
 import { findLateCapturePaymentIntents } from "@/lib/late-capture-xero-receipt";
 import logger from "@/lib/logger";
 import { CARD_REFUND_FAILED_LATER_REASON } from "@/lib/payment-recovery-keys";
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 import { answersBeforeFailure } from "@/lib/refused-card-refund-retry";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
@@ -159,7 +160,7 @@ export async function queueRefundRequestCardNotes(params: {
     if (params.cardNoteCents <= 0) return { queueOperationId: null };
     return enqueueXeroRefundCreditNoteOperation(params.payment.id, params.cardNoteCents, { createdByMemberId: params.createdByMemberId });
   }
-  const made = params.plan.flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
+  const made = madeRefundIdsOfPlan(params.plan);
   const queued = await queueCardRefundOwnNotes({ paymentId: params.payment.id, stripeRefundIds: made, createdByMemberId: params.createdByMemberId });
   return { queueOperationId: queued[0] ?? null };
 }
@@ -224,7 +225,7 @@ export async function replayNotingEachRefund<T>(
   queueAnswering: typeof queueAnsweringRefundNotes = queueAnsweringRefundNotes,
   queueCardPart: typeof queueRefundRequestCardPartNote = queueRefundRequestCardPartNote,
 ): Promise<T> {
-  const ids = input.plan.flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
+  const ids = madeRefundIdsOfPlan(input.plan);
   const made = (refunds: ReadonlyArray<MadeRefund>) => {
     ids.push(...refunds.filter((refund) => !isRefusedRefundStatus(refund.status)).map((refund) => refund.refundId));
   };

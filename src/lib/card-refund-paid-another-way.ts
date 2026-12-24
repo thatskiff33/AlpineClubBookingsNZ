@@ -40,7 +40,9 @@ import {
   supersededCloseShortfall,
   supersededShortfallProcedure,
   tryCardAgainRefusal,
+  cardRefundLastFailure,
   deadCardRefundRowKind,
+  type CardRefundLastFailure,
   type LaterStripeRefund,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
@@ -181,7 +183,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): moved to `card-refund-dead-row.ts` (#4368), which "Try the card again" reads too. */
 export { lastErrorSuggestsStripeMayHaveRefunded };
 
-export interface DeadCardRefundRow {
+export interface DeadCardRefundRow extends CardRefundLastFailure {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -206,8 +208,6 @@ export interface DeadCardRefundRow {
    * reversal for these cents and a bank note for the whole amount. 0 for none.
    */
   cardNoteCoversCents: number;
-  /** Its last failure looked like a timeout or a network error, so Stripe may have refunded after all. */
-  stripeMayHaveRefunded: boolean;
   /**
    * #4368: with nothing left owed (`owedCents` 0, and nothing of its own unsent),
    * the Stripe refunds the attribution gives it, which its "Nothing left owed"
@@ -330,7 +330,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           owedCents,
           wholeAmountOnly: true,
           ...xero,
-          stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(operation.lastError),
+          ...cardRefundLastFailure(operation.lastError),
           laterStripeRefunds: [],
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
@@ -352,7 +352,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         wholeAmountOnly: operation.type === "REFUND_SUPERSEDED_PAYMENT",
         xeroRefundNote: xeroPlan ? paidAnotherWayXeroPromise(xeroPlan) : "none",
         cardNoteCoversCents: xeroPlan?.xeroRefundNote === "now" ? (xeroPlan.cardNoteCoversCents ?? 0) : 0,
-        stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(operation.lastError),
+        ...cardRefundLastFailure(operation.lastError),
         laterStripeRefunds: later,
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
