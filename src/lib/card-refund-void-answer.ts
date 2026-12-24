@@ -235,8 +235,7 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     const { note, notes, bookingId } = await readNoteToAnswer(tx, paymentId, input);
     await lockVoidedNoteLinks(tx, notes);
     // An older "none needed" that other cover has since left holding nothing would take back what this answer frees.
-    // Trimmed for good on an officer's fresh resolve, that note could not come back if the resolve is withdrawn.
-    if ((await trimNoneNeededVoids(tx, paymentId, note)) > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
+    const trimmedBefore = await trimNoneNeededVoids(tx, paymentId, note);
     const amountCents = note.awaitingOfficerCents;
     const written = await writeBankRefundVoidMarker(tx, input.linkId, {
       outcome: input.answer,
@@ -250,7 +249,9 @@ export async function answerVoidedCardRefundNote(input: CardRefundVoidAnswerInpu
     if (input.answer !== "none-needed") await freezeOtherVoidShares(tx, notes, note);
     const queuedOperationId = input.answer === "fresh-note" ? await queueNewNote(tx, paymentId, note, input.actingMemberId) : null;
     if (made) await recordHandMadeNote(tx, paymentId, note, made);
-    await trimNoneNeededVoids(tx, paymentId, note);
+    const trimmed = trimmedBefore + (await trimNoneNeededVoids(tx, paymentId, note));
+    // A trim is for good, and an officer's fresh resolve, which it may rest on, can still be withdrawn. Looked for after both.
+    if (trimmed > 0 && (await resolvedJustNow(tx, paymentId, now))) throw new BankRefundVoidAnswerRefusal(EARLIER_ANSWER_OVERTAKEN_MESSAGE, 409);
     const booking = await tx.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { memberId: true } });
     await createAuditLog(
       {

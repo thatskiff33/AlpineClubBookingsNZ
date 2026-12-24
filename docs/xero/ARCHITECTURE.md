@@ -3742,10 +3742,12 @@ All three answers about a card refund are refused while an earlier "none needed"
 on the payment waits for the nightly run to take it back (above). Answering would
 trim it first, and could leave it holding a refund nobody was asked about. That
 is usually an older release's doing, but a refunded total that falls short, or a
-capture's receipt retired in Xero, does it too. They are refused as well when
-answering would trim an earlier "none needed" within an hour of an officer's
-resolve on the payment, which can still be withdrawn. An
-answer about a close touches no card refund's note, so it is taken.
+capture's receipt retired in Xero, does it too. An answer about a close touches
+no card refund's note, so it is taken.
+
+Any answer, about a close too, is refused when it would trim an earlier "none
+needed" within an hour of an officer's resolve on the payment: the resolve can
+still be withdrawn, and the trim cannot.
 
 Locks:
 [An officer's answer about a voided card refund note](../CONCURRENCY_AND_LOCKING.md#an-officers-answer-about-a-voided-card-refund-note-6010).
@@ -3802,20 +3804,27 @@ rollback, once the old release's own note is there:
    there would leave that refund with no credit note.
 7. Leave the older release's note for a refund answered **None is
    needed** until you upgrade again: voided before then, it is made again the
-   next night. After the first nightly credit check that follows the upgrade, do
-   step 8 for the payment. Then void the note only if no card refund was made, or
-   sent again, on the payment after that answer. The app asks about the voided
-   note, so answer again.
+   next night. Wait for the first nightly credit check that follows the upgrade,
+   and until no credit note for the payment is waiting or failed on the Xero
+   operations list. Then do step 8.
 8. Check by hand each payment you wrote down for **None is needed**. A card
-   refund made, or sent again, before that first nightly check may have been held
-   back by the old answer. One smaller than the answer is on Stuck States after
-   the check, with the reason given before: answer it. One as large is on no
-   list. So add up the payment's card refunds that still stand, leave out those
-   that need no note, and compare that with its credit notes in Xero. If the
-   notes come to less and Stuck States lists nothing for the payment, make a note
-   in Xero for the difference. If they agree, leave the older release's note: it
-   now stands for the later refund. If someone has voided it, choose **Make a new
-   credit note** for it, not **None is needed**.
+   refund made before that first check may have been held back by the old answer,
+   and one as large as the answer is on no list. A refund that failed and was
+   sent again counts as one of these: it is a new refund.
+   - If Stuck States lists a refund made since the answer, choose **Make a new
+     credit note** for it first, unless it needs none.
+   - Add up the payment's card refunds that need a credit note: those that still
+     stand, without the ones answered **None is needed**. Compare that with the
+     payment's live credit notes in Xero.
+   - **The notes come to more, by the older release's note:** void that note.
+     The app then lists it: answer **None is needed**.
+   - **They are the same:** leave them. The older release's note now stands for
+     the later refund. If someone has voided it, choose **Make a new credit
+     note** when the app lists it.
+   - **The notes come to less, and nothing is listed for the payment:** make a
+     note in Xero for the difference.
+   - **Anything else:** check the payment's refunds one by one before you void
+     or make a note.
 
 A hand-made note recorded for a "Paid another way" close is not read as that
 close's by an older release, so it can lower what that release raises for the

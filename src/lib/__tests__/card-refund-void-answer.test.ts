@@ -533,8 +533,7 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
       resolvedAt = [new Date("2026-06-30T23:30:00.000Z")];
       // The transaction undoes the trim, which this stand-in cannot: the real-PostgreSQL suite proves that.
       await expect(answer("n50", FRESH)).rejects.toMatchObject({ status: 409, message: OVERTAKEN });
-      expect(metadataOf("n50").bankRefundVoid).toBeUndefined();
-      expect(mocks.enqueue).not.toHaveBeenCalled();
+      expect(mocks.audit).not.toHaveBeenCalled();
     });
 
     it("taken once that resolve is more than an hour old", async () => {
