@@ -6,7 +6,7 @@
  * sent. `closedMatchUndo` is the one reading of whether that can be done and what it writes (`INV-SSOT`).
  * `dashboardMatchUndoStanding` is what the list and the email say of any match, its card refund open or closed. Pure.
  */
-import { refundSliceWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
+import { refundPlanWithoutMark } from "@/lib/card-refund-dashboard-answer-release";
 import { deadCardRefundRowKind, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
@@ -111,7 +111,7 @@ export function closedMatchUndo(
   const plan = operation && deadCardRefundRowKind(operation) === "charge-backed" ? parseRefundAllocationPlan(operation.allocationPlan) : null;
   const slice = plan?.find((each) => each.madeRefundId === match.stripeRefundId);
   if (!operation || !plan || !slice) return { refusal: CLOSED_MATCH_NOT_UNDOABLE };
-  const unmarked = plan.map((each) => refundSliceWithoutMark(each, match.stripeRefundId));
+  const unmarked = refundPlanWithoutMark(plan, match.stripeRefundId);
   const sliceIndex = plan.indexOf(slice);
   const paidBy = alsoPaidBy(payment, match.stripeRefundId, operation.id, sliceIndex, unmarked);
   if (paidBy !== null) return { refusal: closedMatchPaidByAnother(paidBy) };
@@ -165,7 +165,7 @@ export function dashboardMatchUndoStanding(
   const slice = plan?.find((each) => each.madeRefundId === match.stripeRefundId);
   // A whole-group refund's money is never this payment's own, so its figure has nothing to compare.
   if (!plan || !slice || !isOwedCardRefundOperation(operation)) return { refusal: null, holdsLess: false };
-  const unmarked = plan.map((each) => refundSliceWithoutMark(each, match.stripeRefundId));
+  const unmarked = refundPlanWithoutMark(plan, match.stripeRefundId);
   const shortfall = shortfallOnceUndone(
     payment,
     match.stripeRefundId,

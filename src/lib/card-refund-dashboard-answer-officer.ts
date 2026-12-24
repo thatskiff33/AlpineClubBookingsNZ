@@ -10,7 +10,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
 import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
-import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundSliceWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
+import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
   followDashboardAnswersInJournal,
@@ -40,7 +40,6 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
 const NOTHING_TO_UNDO = "There is no recorded match of this Stripe refund to undo. Someone may have undone it already. Refresh the list.";
@@ -261,13 +260,8 @@ export async function undoDashboardRefundAnswer(input: {
     const owedAgainOperationId = closed ? await oweClosedMatchAgain(tx, prior, operation) : null;
     const plan = closed ? null : parseRefundAllocationPlan(operation.allocationPlan);
     if (plan?.some((slice) => slice.madeRefundId === prior.stripeRefundId)) {
-      const cleared = plan.map((slice) => refundSliceWithoutMark(slice, prior.stripeRefundId));
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
-      const written = await tx.paymentRecoveryOperation.updateMany({
-        where: { id: operation.id, status: operation.status as PaymentRecoveryOperationStatus, attempts: operation.attempts, ...onPlanWhere(operation.allocationPlan) },
-        data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },
-      });
-      if (written.count !== 1) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+      if (!(await writeAnsweredPlan(tx, operation, refundPlanWithoutMark(plan, prior.stripeRefundId)))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       if (restoreHold) {
         const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
         if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
