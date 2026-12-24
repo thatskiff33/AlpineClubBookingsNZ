@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type Stripe from "stripe";
 
-const { list, record, updateMany, paymentFindUnique, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
-  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
+const { list, record, updateMany, claimFindUnique, paymentFindUnique, liveAnswered, lockPayment, transaction, calls } = vi.hoisted(() => ({
+  list: vi.fn(), record: vi.fn(), updateMany: vi.fn(), claimFindUnique: vi.fn(), paymentFindUnique: vi.fn(), liveAnswered: vi.fn(), lockPayment: vi.fn(), transaction: vi.fn(),
   /** The Payment row lock, the evidence read and the mark, in the order they ran. */
   calls: [] as string[],
 }));
@@ -10,7 +10,7 @@ vi.mock("@/lib/card-refund-dashboard-answer-store", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-refund-dashboard-answer-store")),
   liveAnsweredRefundIds: liveAnswered,
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique }, $transaction: transaction } }));
+vi.mock("@/lib/prisma", () => ({ prisma: { paymentRecoveryOperation: { updateMany, findUnique: claimFindUnique }, payment: { findUnique: paymentFindUnique }, $transaction: transaction } }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/recorded-card-refund-notes", () => ({ queueRecordedCardRefundNotes: vi.fn().mockResolvedValue({ queueOperationId: null }) }));
 vi.mock("@/lib/stripe", () => ({ listRefundsForPaymentIntent: list }));
@@ -34,7 +34,7 @@ import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 
 const arose = new Date("2026-06-30T12:00:00.750Z");
 const args = {
-  operation: { id: "operation-test", paymentId: "payment-test", bookingId: "booking-test", createdAt: arose, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }] },
+  operation: { id: "operation-test", paymentId: "payment-test", bookingId: "booking-test", createdAt: arose, attempts: 1, processingStartedAt: new Date("2026-07-01T00:00:00.000Z"), allocationPlan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }] },
   stripeKeyPrefix: "refund_test",
   plan: [{ paymentTransactionId: "transaction-test", amountCents: 4000 }],
   transactions: [{ id: "transaction-test", stripePaymentIntentId: "pi_test" }],
@@ -56,6 +56,7 @@ const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentF
 beforeEach(() => {
   calls.length = 0;
   updateMany.mockReset().mockImplementation(async () => (calls.push("mark"), { count: 1 }));
+  claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
   lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
   paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [] }));
   transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } }));
@@ -204,7 +205,7 @@ describe("card refund preflight", () => {
     const marked = [{ ...args.plan[0], madeRefundId: "re_test" }];
     await expect(checkCardRefundResend(args)).resolves.toEqual(marked);
     expect(updateMany).toHaveBeenCalledExactlyOnceWith({ where: {
-      id: "operation-test", status: "PROCESSING", processingStartedAt: args.operation.processingStartedAt,
+      id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt,
       allocationPlan: { equals: args.operation.allocationPlan },
     }, data: { allocationPlan: marked } });
     // #5535: read and marked in one transaction under the Payment row, taken first, and the provider read before it.
@@ -299,7 +300,7 @@ describe("card refund preflight", () => {
     const first = [{ ...args.plan[0], madeRefundId: "re_test" }, second];
     const both = [first[0], { ...second, madeRefundId: "re_second" }];
     await expect(checkCardRefundResend(two)).resolves.toEqual(both);
-    const where = { id: "operation-test", status: "PROCESSING", processingStartedAt: args.operation.processingStartedAt };
+    const where = { id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt };
     expect(updateMany.mock.calls).toEqual([
       [{ where: { ...where, allocationPlan: { equals: plan } }, data: { allocationPlan: first } }],
       [{ where: { ...where, allocationPlan: { equals: first } }, data: { allocationPlan: both } }],
@@ -421,6 +422,23 @@ describe("card refund preflight", () => {
     const plan = [made, { paymentTransactionId: "transaction-test", amountCents: 1000 }];
     list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease", [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(args.stripeKeyPrefix, made) } })]);
     await expect(checkCardRefundResend({ ...args, plan, operation: { ...args.operation, allocationPlan: plan } })).resolves.toEqual(plan);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Stripe lists nothing", {}, []],
+    ["Stripe lists a refund that is not this row's", {}, [refund({ metadata: { bookingId: "booking-test", reason: "date_change_price_decrease" } })]],
+    ["the row has no plan of its own", { allocationPlan: null }, []],
+  ] as const)("sends nothing once the row is no longer this run's, and there is no mark to write: %s", async (_what, operation, refunds) => {
+    const input = { ...args, operation: { ...args.operation, ...operation } };
+    list.mockResolvedValue([...refunds]);
+    await expect(checkCardRefundResend(input)).resolves.toEqual(args.plan);
+    expect(claimFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: "operation-test", status: "PROCESSING", attempts: 1, processingStartedAt: args.operation.processingStartedAt }, select: { id: true },
+    });
+    expect(claimFindUnique.mock.invocationCallOrder[0]).toBeGreaterThan(list.mock.invocationCallOrder[0]!);
+    claimFindUnique.mockResolvedValue(null);
+    await expect(checkCardRefundResend(input)).rejects.toThrow("plan or claim changed");
     expect(updateMany).not.toHaveBeenCalled();
   });
 

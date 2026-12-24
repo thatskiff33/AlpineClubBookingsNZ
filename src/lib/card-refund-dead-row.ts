@@ -23,7 +23,7 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
-import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
@@ -508,9 +508,7 @@ export function unadoptedOwnStripeRefunds(
   operation: { type: string; idempotencyKey: string; stripeKeyPrefix: string | null; bookingId: string },
   listed: ReadonlyArray<ListedStripeRefund>,
 ): string[] {
-  const marked = new Set(
-    payment.recoveryOperations.flatMap((row) => madeRefundIdsOfPlan(parseRefundAllocationPlan(row.allocationPlan))),
-  );
+  const marked = refundIdsMarkedOnRows(payment.recoveryOperations);
   return listed
     .filter(
       (refund) =>

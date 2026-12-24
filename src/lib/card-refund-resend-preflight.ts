@@ -12,6 +12,7 @@ import {
   recordStripeRefundsAgainstTransaction,
   type RefundAllocationSlice,
 } from "@/lib/payment-transactions";
+import { heldPaymentRecoveryClaimWhere } from "@/lib/payment-recovery-constants";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import logger from "@/lib/logger";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
@@ -61,7 +62,7 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
     const outsideOnly = outsideAppRefundIds.filter((id) => !appRefundIds.includes(id));
     super(
       [...appRefundIds, ...outsideOnly],
-      "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there."
+      "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there. If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay that by bank transfer if it is anything, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed."
         + (outsideOnly.length === 0 ? "" : ` Made outside the app, not by it: ${outsideOnly.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`),
     );
   }
@@ -75,7 +76,7 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
 type Charge = Pick<PaymentTransaction, "id" | "stripePaymentIntentId">;
 
 type PreflightInput = {
-  operation: Pick<PaymentRecoveryOperation, "id" | "paymentId" | "bookingId" | "createdAt" | "allocationPlan" | "processingStartedAt">;
+  operation: Pick<PaymentRecoveryOperation, "id" | "paymentId" | "bookingId" | "createdAt" | "allocationPlan" | "attempts" | "processingStartedAt">;
   plan: readonly RefundAllocationSlice[];
   transactions: readonly Charge[];
   stripeKeyPrefix: string;
@@ -217,7 +218,23 @@ export async function preflightCardRefundResend({
     if (unexpected.length > 0) throw new UnattributedCardRefundBeforeResendError(unexpected);
     if (markError) throw markError;
   }
+  await requireClaimStillHeld(operation);
   return { plan: updatedPlan, listedByTransaction };
+}
+
+const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
+
+/**
+ * #5535: the row is still this run's when its plan is handed over to send, mark or
+ * no mark. A run can stall in the reads above past the stale reaper, and an
+ * officer can then close the row as Paid another way: a run that woke and sent
+ * would pay the member twice. A plain read of the claim (`heldPaymentRecoveryClaimWhere`),
+ * outside every transaction and lock, so a claim lost between it and the request
+ * to Stripe is not seen.
+ */
+async function requireClaimStillHeld(operation: PreflightInput["operation"]): Promise<void> {
+  const held = await prisma.paymentRecoveryOperation.findUnique({ where: heldPaymentRecoveryClaimWhere(operation), select: { id: true } });
+  if (!held) throw new Error(CLAIM_CHANGED);
 }
 
 /**
@@ -301,14 +318,12 @@ async function markSlicesMadeUnderTheirKeys({
     if (marked !== plan) {
       const written = await tx.paymentRecoveryOperation.updateMany({
         where: {
-          id: operation.id,
-          status: "PROCESSING",
-          processingStartedAt: operation.processingStartedAt,
+          ...heldPaymentRecoveryClaimWhere(operation),
           ...onPlanWhere(storedPlan),
         },
         data: { allocationPlan: marked as unknown as Prisma.InputJsonValue },
       });
-      if (written.count !== 1) throw new Error("Refund preflight plan or claim changed (INV-PAY-147)");
+      if (written.count !== 1) throw new Error(CLAIM_CHANGED);
     }
     return { plan: marked, written: marked !== plan, hold: [...new Set([...hold, ...earlier])] };
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);

@@ -18,6 +18,7 @@
  */
 import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import {
@@ -139,7 +140,7 @@ export function earlierKeyRefundsToHold({
   if (candidates.length === 0 || unmade.length === 0) return [];
 
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const marked = new Set(rows.flatMap(rowMarks));
+  const marked = refundIdsMarkedOnRows(rows);
   const listedById = new Map(listed.map((refund) => [refund.id, refund]));
   const hold = new Set<string>();
   for (const slice of unmade) {
@@ -193,7 +194,7 @@ export function refundSpentOnAnotherRow({
   refundId: string;
 }): boolean {
   const others = payment.recoveryOperations.filter((row) => row.id !== operationId);
-  if (others.some((row) => madeRefundIdsOfPlan(parseRefundAllocationPlan(row.allocationPlan)).includes(refundId))) return true;
+  if (refundIdsMarkedOnRows(others).has(refundId)) return true;
   const withPlan = (allocationPlan: readonly RefundAllocationSlice[]): CardRefundAttributionRow => ({
     ...payment,
     recoveryOperations: payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan } : row)),
