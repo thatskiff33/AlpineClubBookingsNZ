@@ -3,6 +3,8 @@ import {
   listExhaustedCashSettlementAlerts,
 } from "@/lib/xero-inbound/cash-settlement-alert-retry";
 import { countBankRefundVoidsToAnswer } from "@/lib/bank-refund-void-follow-up";
+import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+import { countCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
 import type { FeatureFlags } from "@/config/schema";
 import { CLUB_HUT_LEADER_LABEL } from "@/config/club-identity";
 import { listDeadCardRefunds } from "@/lib/card-refund-paid-another-way";
@@ -160,6 +162,8 @@ export interface StuckStateDashboardDependencies extends StuckStateMoneyDependen
   countActiveLodges: () => Promise<number>;
   /** #4162: how many voided bank refund notes wait for a person (`countBankRefundVoidsToAnswer`). */
   countBankRefundVoidsToAnswer: () => Promise<number>;
+  /** #6010: how many voided card refund notes wait for an officer (`countCardRefundVoidsToAnswer`). */
+  countCardRefundVoidsToAnswer: () => Promise<number>;
   countExhaustedCashSettlementAlerts: () => Promise<number>;
   /** #4959: the oldest exhausted alerts, with their bookings, for the named rows. */
   listExhaustedCashSettlementAlerts: typeof listExhaustedCashSettlementAlerts;
@@ -218,6 +222,7 @@ const defaultDependencies: StuckStateDashboardDependencies = {
   loadHutLeaderLookaheadDays,
   countActiveLodges: () => countActiveLodges(prisma),
   countBankRefundVoidsToAnswer,
+  countCardRefundVoidsToAnswer,
   countExhaustedCashSettlementAlerts,
   listExhaustedCashSettlementAlerts,
   listDeadCardRefundOperationIds: async () =>
@@ -1076,6 +1081,20 @@ export async function getStuckStateDashboard(input?: {
       count: bankRefundVoidsToAnswer,
       href: input?.viewerCanViewFinance ? adminAnchorHref("stuck-states", "bank-refund-voids") : adminHref("xero"),
       summary: `${bankRefundVoidsToAnswer} bank ${plural(bankRefundVoidsToAnswer, "refund")} had ${bankRefundVoidsToAnswer === 1 ? "its" : "their"} Xero credit note voided, and the app could not tell which refund the note recorded (or another note has held it back for over a week). Pick the refund on this page and the app takes it back out of the records for the treasurer to re-confirm.`,
+    });
+    // #6010 (`INV-ADDPAY-069`): voided card refund notes, which the app never
+    // replaces by itself. Counted with no grace period, never-invoiced bookings
+    // included.
+    const cardRefundVoidsToAnswer = await deps.countCardRefundVoidsToAnswer();
+    addItem(items, {
+      id: "xero-card-refund-voids-to-answer",
+      domain: "xero",
+      title: CARD_REFUND_VOIDS_TITLE,
+      severity: "warning",
+      owner: "Finance",
+      count: cardRefundVoidsToAnswer,
+      href: input?.viewerCanViewFinance ? adminAnchorHref("stuck-states", "card-refund-voids") : adminHref("xero"),
+      summary: `${cardRefundVoidsToAnswer} card refund ${plural(cardRefundVoidsToAnswer, "note")} ${cardRefundVoidsToAnswer === 1 ? "was" : "were"} voided or retired. The refunds stay recorded, and the app makes no replacement by itself: an officer decides whether Xero needs one.`,
     });
   }
 

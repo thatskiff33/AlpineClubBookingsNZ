@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { formatCentsPlain } from "@/lib/utils";
+import type { BankRefundVoidMarkerOutcome } from "@/lib/bank-refund-void-marker";
 import {
   classifyVoidedBankRefundNote,
   readVoidedBankRefundNoteLinkIds,
@@ -23,10 +24,8 @@ import {
 
 export type BankRefundVoidCountBucket =
   | "awaiting-heal"
-  | "handled-follow-up"
-  | "handled-spare"
-  | "handled-answered"
-  | "handled-picked"
+  // A card refund's own answers (#6010) are part of the marker's type, and no bank note carries one.
+  | `handled-${"follow-up" | BankRefundVoidMarkerOutcome}`
   | "deferred"
   | "spare"
   | "undo-total-below-detail"

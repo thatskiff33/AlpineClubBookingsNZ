@@ -210,7 +210,7 @@ function answerRefundsAsStripeWould() {
 
     /** The payment's refunded total and what its live refund notes cover, through the one coverage reader. */
     async function refundedAndCovered() {
-      const { readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
       return { refundedCents: payment.refundedAmountCents, coveredCents: (await readRefundCreditNoteGap(payment)).coveredCents };
     }

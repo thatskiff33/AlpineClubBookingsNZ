@@ -66,6 +66,7 @@ import {
 } from "@/lib/admin-hubs/security-map";
 import { stripComments } from "@/lib/__tests__/support/strip-comments";
 import { BANK_REFUND_VOIDS_ANCHOR } from "@/components/admin/bank-refund-voids-to-answer-panel";
+import { CARD_REFUND_VOIDS_ANCHOR } from "@/components/admin/card-refund-voids-panel";
 import { BOOKING_REQUESTS_TABS } from "@/lib/admin-booking-requests-path";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -1443,7 +1444,7 @@ describe("tabs and anchors", () => {
       ["membership-cancellations", ["requests", "settings"], []],
       ["family-groups", ["groups", "suggestions"], []],
       ["health", [], ["integration-readiness"]],
-      ["stuck-states", [], ["bank-refund-voids", ...STUCK_STATE_ROW_ANCHORS, ...STUCK_STATE_MONEY_ROW_ANCHORS]],
+      ["stuck-states", [], ["bank-refund-voids", "card-refund-voids", ...STUCK_STATE_ROW_ANCHORS, ...STUCK_STATE_MONEY_ROW_ANCHORS]],
       ["ai-diagnostics", [], ["diagnostics-key", "diagnostics-budget"]],
     ]);
   });
@@ -1574,6 +1575,11 @@ describe("tabs and anchors", () => {
       file: "src/components/admin/bank-refund-voids-to-answer-panel.tsx",
       id: "id={BANK_REFUND_VOIDS_ANCHOR}",
     },
+    "card-refund-voids": {
+      renders: "<CardRefundVoidsPanel",
+      file: "src/components/admin/card-refund-voids-panel.tsx",
+      id: "id={CARD_REFUND_VOIDS_ANCHOR}",
+    },
     // ALP-947: the AI Diagnostics page puts these ids on its key card and budget
     // section through the constant the status items and the Help refusals link by.
     "diagnostics-key": {
@@ -1619,12 +1625,14 @@ describe("tabs and anchors", () => {
     expect(drift).toEqual([]);
   });
 
-  it("declares the voided bank refund notes anchor as the id its panel is given (C7 #4804)", () => {
-    // The panel writes `id={BANK_REFUND_VOIDS_ANCHOR}`; its stuck-state row links
-    // with adminAnchorHref. One spelling, typed against the registry.
+  it("declares the voided refund notes anchors as the ids their panels are given (C7 #4804, #6010)", () => {
+    // Each panel writes `id={..._ANCHOR}`; its stuck-state row links with
+    // adminAnchorHref. One spelling, typed against the registry.
     expect(BANK_REFUND_VOIDS_ANCHOR).toBe("bank-refund-voids");
+    expect(CARD_REFUND_VOIDS_ANCHOR).toBe("card-refund-voids");
     expect(getAdminPage("stuck-states").anchors).toEqual([
       BANK_REFUND_VOIDS_ANCHOR,
+      CARD_REFUND_VOIDS_ANCHOR,
       ...STUCK_STATE_ROW_ANCHORS,
       ...STUCK_STATE_MONEY_ROW_ANCHORS,
     ]);
@@ -2848,6 +2856,8 @@ describe("who may import the registry", () => {
     "src/lib/route-error-probe.ts": "C7: the probe's path is adminHref",
     "src/components/admin/bank-refund-voids-to-answer-panel.tsx":
       "C7: its card's id is the Stuck States page's registry anchor; C10: the booking record links",
+    "src/components/admin/card-refund-voids-panel.tsx":
+      "#6010: its card's id is the Stuck States page's registry anchor, and the booking record links",
     "src/lib/setup-readiness-data-keys.ts": "C7: the data-key check links System Health with adminHref",
     "src/lib/setup-readiness-email.ts": "C7: the Email Delivery check links System Health with adminHref",
     "src/lib/setup-readiness-database-role.ts":

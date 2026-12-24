@@ -21,6 +21,7 @@ vi.mock("@/lib/prisma", () => ({
       findMany: mocks.findManyQueued,
       updateMany: mocks.updateManyOperation,
     },
+    xeroObjectLink: { findMany: vi.fn(async () => []) }, // #6010: no voided refund note holds the row back.
   },
 }));
 

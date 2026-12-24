@@ -6,19 +6,20 @@
  * The issue's example: a $250 card refund raises note N1; its create row ends
  * PARTIAL and an officer marks it resolved in Xero; later N1 is voided, and
  * its link goes inactive with the void recorded. Before the fix the resolved
- * row's $250 came back as coverage, so the nightly card self-heal saw no gap
- * and raised no note. Here:
+ * row's $250 came back as coverage, so nothing saw the gap. Here:
  *
  * - the shared reader (`readResolvedRefundCreditNoteCoverage`) and the
  *   payment-wide sum count 0 for that row, while a resolved row whose note is
  *   live (an active link) or unlinked still covers the refund, once;
  * - its id is still reported but never its key (review, money P2), and an
  *   unreadable amount on it no longer refuses anything;
- * - the self-heal's list (`getRefundsMissingXeroCreditNotes`) shows the $250
- *   gap, and the enqueue the cron makes from it (`reconcileCreditBalances`'s
- *   card ask) queues a fresh card note under an after-void key naming N1 -
- *   or, when N1 executed at another watermark than it was queued at, under
- *   N1's own row's key, which no fence then refuses.
+ * - the $250 gap waits for an officer (#6010, owner decision 24 Dec 2026,
+ *   `INV-ADDPAY-069`): the self-heal's list leaves it out and the enqueue
+ *   raises nothing. Once an officer has answered that the app should make a new
+ *   note (the `fresh-note` marker, written here as the answer writes it), the
+ *   list shows the gap and the enqueue queues a fresh card note under an
+ *   after-void key naming N1 - or, when N1 executed at another watermark than
+ *   it was queued at, under N1's own row's key, which no fence then refuses.
  *
  * Ordinary Vitest runs skip the whole file. It reuses the guarded, disposable
  * loopback PostgreSQL `concurrency-lock-races.realdb.test.ts` provisions, which
@@ -26,6 +27,8 @@
  * fixtures. No Stripe or Xero call is made.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { BANK_REFUND_VOID_MARKER_KEY } from "@/lib/bank-refund-void-marker";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -143,6 +146,22 @@ let n1Key: string;
       });
     }
 
+    /** Nothing raises N1's refund again by itself; then the officer's answer that the app should make a new note. */
+    async function officerAsksForAFreshNote() {
+      expect(await selfHealRow()).toBeNull();
+      const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+      const refused = await enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, REFUND_CENTS);
+      expect(refused.queueOperationId).toBeNull();
+      expect(refused.message).toContain("the app asks an officer before making another");
+      expect(await prisma.xeroSyncOperation.count({ where: { localId: PAYMENT_ID, id: { not: ROW_ID } } })).toBe(0);
+
+      const link = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: NOTE_ID } });
+      await prisma.xeroObjectLink.update({
+        where: { id: link.id },
+        data: { metadata: { ...(link.metadata as object), [BANK_REFUND_VOID_MARKER_KEY]: { outcome: "fresh-note", at: "2026-06-03T00:00:00.000Z" } } },
+      });
+    }
+
     async function coverage() {
       const resolved = await fences.readResolvedRefundCreditNoteCoverage(PAYMENT_ID);
       return { resolved, totalCents: await fences.sumRefundCreditNoteCoverageCents(PAYMENT_ID, resolved) };
@@ -224,16 +243,17 @@ let n1Key: string;
       expect(resolved.operationIds).toEqual([ROW_ID]);
     });
 
-    it("the issue's example: the nightly card self-heal lists the $250 gap and queues a fresh card note under an after-void key", async () => {
+    it("the issue's example: nothing raises the $250 again until an officer asks for a new note, and it is then listed and queued under an after-void key", async () => {
       await resolvedN1Row();
       await n1Link("VOIDED");
+      await officerAsksForAFreshNote();
 
       const row = await selfHealRow();
-      expect(row).toMatchObject({ cashRefundedCents: REFUND_CENTS, uncoveredCents: REFUND_CENTS, paidAnotherWayUncoveredCents: 0 });
+      expect(row).toMatchObject({ cashRefundedCents: REFUND_CENTS, uncoveredCents: REFUND_CENTS, paidAnotherWayUncoveredCents: 0, cardNoteRaisableCents: REFUND_CENTS });
 
       // The card ask `reconcileCreditBalances` queues from that row.
       const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
-      const queued = await enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, row!.uncoveredCents - row!.paidAnotherWayUncoveredCents);
+      const queued = await enqueueXeroRefundCreditNoteOperation(PAYMENT_ID, row!.cardNoteRaisableCents);
       expect(queued.queueOperationId).toEqual(expect.any(String));
       expect(queued).not.toHaveProperty("resolvedInXeroOperationId");
 
@@ -260,6 +280,7 @@ let n1Key: string;
       // here it names none and the re-raise's key is N1's own row's.
       await resolvedN1Row();
       await n1Link("VOIDED", 20_000);
+      await officerAsksForAFreshNote();
 
       const row = await selfHealRow();
       expect(row).toMatchObject({ uncoveredCents: REFUND_CENTS });
@@ -272,9 +293,10 @@ let n1Key: string;
       expect(fresh).toEqual({ status: "PENDING", correlationKey: n1Key });
     });
 
-    it("a voided note's resolved row with an unreadable amount: the self-heal still lists the gap and queues the re-raise", async () => {
+    it("a voided note's resolved row with an unreadable amount: an officer is still asked, and the answered gap is still listed and queued", async () => {
       await resolvedN1Row("unreadable");
       await n1Link("VOIDED");
+      await officerAsksForAFreshNote();
 
       expect(await selfHealRow()).toMatchObject({ uncoveredCents: REFUND_CENTS });
       const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");

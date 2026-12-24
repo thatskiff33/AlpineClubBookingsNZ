@@ -152,7 +152,7 @@ let CLUB_FORMAT_TEST: (typeof import("@/lib/__tests__/support/club-format-fixtur
      * the task's own note answers (`paidAnotherWayUncoveredCents`).
      */
     async function cardNoteGapNow(): Promise<{ cardCents: number; bankCents: number }> {
-      const { readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
       const gap = await readRefundCreditNoteGap(payment);
       return { cardCents: gap.uncoveredCents - gap.paidAnotherWayUncoveredCents, bankCents: gap.paidAnotherWayUncoveredCents };

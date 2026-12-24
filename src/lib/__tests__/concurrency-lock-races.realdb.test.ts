@@ -756,6 +756,13 @@ import "./xero-refund-repair-lost-claim-void.realdb.test";
 // Payment row first. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and
 // cleans its own `race-alp923-` fixtures.
 import "./xero-refund-note-link-repair-void-race.realdb.test";
+// #6010 reuses it to prove a card refund whose Xero credit note was voided waits
+// for an officer: the held money, the refunds beside it still raised, the spare
+// marking under lock(1), and a void landing while another of the payment's notes
+// is queued or running. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; they own
+// and clean their own `race-6010h-` and `race-6010q-` fixtures.
+import "./card-refund-void-hold.realdb.test";
+import "./card-refund-void-queued-note.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
 // waits wins, two retries make one allocation and close the row once SUCCEEDED,
