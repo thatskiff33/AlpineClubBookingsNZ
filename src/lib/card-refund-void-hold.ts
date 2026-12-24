@@ -22,9 +22,10 @@
  *
  * WHAT AN ANSWER LEAVES. A note's own amount is only its first cap. "None
  * needed" caps its note at the refund money it was about (`marker.amountCents`),
- * and "a new note" or "already made" caps every other unanswered note of the
- * pool at what it held then (`readCardRefundVoidShareCents`), so one answer
- * never decides another's money or a later refund's (`card-refund-void-settle.ts`).
+ * still so where a failed refund took the answer back. "A new note" or "already
+ * made" caps every other unanswered note of the pool at what it held then
+ * (`readCardRefundVoidShareCents`). So one answer never decides another's money
+ * or a later refund's (`card-refund-void-settle.ts`).
  *
  * "PAID ANOTHER WAY" CLOSES. A close's note answers its own record and nothing
  * else (`readPaidAnotherWayCloseShare`): the create row names the close, or the
@@ -42,6 +43,7 @@ import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
 import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
+import type { RefundMethod } from "@/lib/xero-refund-method";
 import {
   isRefundCreditNoteLinkCancelledInXero,
   readRefundNoteRaisingRow,
@@ -66,6 +68,8 @@ export interface CardRefundVoidedNote {
   paymentIntentId: string | null;
   /** The invoice the note credited, where its create row or its hand-made link names one. */
   creditsInvoiceId: string | null;
+  /** The refund went by bank, whether as a close or as a cancellation's hand-back: a note in its place says so too. */
+  paidByBank: boolean;
 }
 
 export interface CardRefundVoidShares {
@@ -179,15 +183,16 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
   if (payment?.source !== "STRIPE") return hold;
 
   const pools = new Map<string | null, NoteToShare[]>();
-  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId">>();
+  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId" | "paidByBank">>();
   for (const link of voided) {
     const marker = readBankRefundVoidMarker(link.metadata);
     const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
     const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
     const onLink = asRecord(link.metadata);
     const named = (key: string) => readString(raisedBy?.[key]) ?? readString(onLink?.[key]);
-    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId") });
     const closeId = named("paidAnotherWayTaskId");
+    const paidByBank = closeId !== null || named("refundMethod") === ("internet-banking" satisfies RefundMethod);
+    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank });
     const pool = pools.get(closeId) ?? [];
     const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? amountCents;
     pool.push({ link, capCents, noneNeeded: marker !== null });
@@ -208,6 +213,7 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
         paidAnotherWayTaskId: closeId,
         paymentIntentId: read.get(link.id)?.paymentIntentId ?? null,
         creditsInvoiceId: read.get(link.id)?.creditsInvoiceId ?? null,
+        paidByBank: read.get(link.id)?.paidByBank ?? false,
       });
     }
   }

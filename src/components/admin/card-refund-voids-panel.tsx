@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { FileX2 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -25,10 +25,12 @@ import {
   BANK_REFUND_VOID_NOTES_ENDED,
   bankRefundVoidNoteEnded,
   bankRefundVoidNoteKind,
+  CARD_REFUND_VOID_AMOUNT_MOVED,
   CARD_REFUND_VOIDS_TITLE,
   cardRefundVoidAnswerCopy,
   cardRefundVoidAnsweredMessage,
   cardRefundVoidAnswersFor,
+  cardRefundVoidAskedAgainMessage,
   cardRefundVoidQuestion,
   cardRefundVoidQuestionContext,
   offeredHandMadeNoteNumber,
@@ -51,8 +53,10 @@ export interface CardRefundVoidPanelRow {
   noteAmountCents: number | null;
   foundVoidedAt: string;
   retiredNotFoundInXero: boolean;
-  /** Closed "Paid another way": the member was paid by bank, not by card. */
+  /** The member was paid back by bank, not by card. */
   paidByBank: boolean;
+  /** Set where an officer already said none is needed, and a refund on the payment failed since. */
+  noneNeededBefore: { reason: string | null } | null;
 }
 
 /** "voided" or "retired" for the row's note, as every per-row phrase names it. */
@@ -81,16 +85,28 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
   const [error, setError] = useState("");
   const [errorAttention, setErrorAttention] = useState(0);
   const [listNotice, setListNotice] = useState("");
+  const [answeredCount, setAnsweredCount] = useState(0);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  // Passive, as in `FocusedActionError`: the closing dialog's focus trap is released first.
+  useEffect(() => {
+    if (answeredCount > 0) noticeRef.current?.focus();
+  }, [answeredCount]);
 
-  // The row as the list has it now: a refused answer refreshes it, and the next one is about the new amount.
+  // The row as the list has it now. An answer is about the amount the officer chose it for: when a refresh moves
+  // that, the choice is cleared and made again.
   const asked = target === null ? null : (rows.find((row) => row.linkId === target.linkId) ?? null);
+  if (target !== null && asked !== null && asked.heldCents !== target.heldCents && !busy) {
+    setTarget(asked);
+    setAnswer(null);
+    if (error === "") setError(CARD_REFUND_VOID_AMOUNT_MOVED);
+  }
   if (target !== null && asked === null && !busy) {
     setTarget(null);
     setListNotice(`That ${kindOf(target)} refund note no longer needs an answer, so its dialog was closed. The list is up to date.`);
   }
   if (rows.length === 0 && listNotice === "") return null;
 
-  const shown = asked ?? target;
+  const shown = target;
   const amount = shown ? formatCents(shown.heldCents, format) : "";
   const complete =
     answer === "fresh-note" ||
@@ -124,12 +140,13 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
       if (!reply.ok) {
         setError(reply.message);
         setErrorAttention((count) => count + 1);
-        if (reply.status === 409) router.refresh();
+        if (reply.status === 409 || reply.status === 404) router.refresh();
         return;
       }
       toast.success(cardRefundVoidAnsweredMessage({ answer, amount, creditNoteNumber }));
       setListNotice(`The ${kindOf(shown)} refund note on booking ${shown.bookingReference} was answered.`);
       setTarget(null);
+      setAnsweredCount((count) => count + 1);
       router.refresh();
     } finally {
       setBusy(false);
@@ -146,16 +163,18 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
       </CardHeader>
       <CardContent className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
-        <p className="text-sm text-muted-foreground" data-testid="card-refund-voids-intro">
-          Each of these card payments had a refund credit note that {BANK_REFUND_VOID_NOTES_ENDED}. The amount is the
-          refund money waiting for an answer: it now has no credit note. That may include a refund made after the note, so
-          check the payment&apos;s refunds before you answer. The refunds stay recorded, because the money went back to the
-          member. The app makes no new credit note by itself.
-        </p>
-        <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {rows.length > 0 ? (
+          <p className="text-sm text-muted-foreground" data-testid="card-refund-voids-intro">
+            Each of these card payments had a refund credit note that {BANK_REFUND_VOID_NOTES_ENDED}. The amount is the
+            refund money waiting for an answer: it now has no credit note. That may include a refund made after the note, so
+            check the payment&apos;s refunds before you answer. The refunds stay recorded, because the money went back to the
+            member. The app makes no new credit note by itself.
+          </p>
+        ) : null}
+        <p ref={noticeRef} role="status" tabIndex={-1} className="text-sm text-muted-foreground outline-none empty:hidden">
           {listNotice}
         </p>
-        <ul className="space-y-2" aria-label={CARD_REFUND_VOIDS_TITLE}>
+        <ul hidden={rows.length === 0} className="space-y-2" aria-label={CARD_REFUND_VOIDS_TITLE}>
           {rows.map((row) => (
             <li key={row.linkId} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted p-2">
               <div className="min-w-0 flex-1 basis-64">
@@ -182,13 +201,16 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                     now has no credit note.
                   </div>
                 ) : null}
+                {row.noneNeededBefore ? (
+                  <div className="text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.noneNeededBefore.reason)}</div>
+                ) : null}
               </div>
               <ViewOnlyActionButton
                 canEdit={canEdit}
                 describeReason={false}
                 variant="outline"
                 size="sm"
-                aria-label={`Answer the ${kindOf(row)} refund note ${row.creditNoteNumber ?? "with no number"} on booking ${row.bookingReference}`}
+                aria-label={`Answer the ${kindOf(row)} card refund note ${row.creditNoteNumber ?? "with no number"} on booking ${row.bookingReference}`}
                 onClick={() => open(row)}
               >
                 Answer

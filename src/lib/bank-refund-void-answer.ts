@@ -14,6 +14,7 @@ import {
   offeredHandMadeNoteNumber,
   readBankRefundVoidFollowUpContext,
   type BankRefundVoidAnswer,
+  type HandMadeNoteDoor,
 } from "@/lib/bank-refund-void-follow-up-copy";
 import { bookingOwner } from "@/lib/booking-owner";
 import { formatCents } from "@/lib/utils";
@@ -375,7 +376,7 @@ export async function prepareBankRefundVoidAnswer(input: {
  */
 export async function refuseAlreadyRecordedHandMadeNote(
   tx: Prisma.TransactionClient,
-  input: { paymentId: string; note: VerifiedHandMadeRefundNote },
+  input: { paymentId: string; note: VerifiedHandMadeRefundNote; door?: Extract<HandMadeNoteDoor, "answer" | "card-answer"> },
 ): Promise<void> {
   const tracked = await tx.xeroObjectLink.findMany({
     where: { xeroObjectType: "CREDIT_NOTE", xeroObjectId: input.note.creditNoteId },
@@ -390,7 +391,7 @@ export async function refuseAlreadyRecordedHandMadeNote(
   const ownVoided = (link: (typeof tracked)[number]) =>
     ownMirror(link) && isRefundCreditNoteLinkCancelledInXero(link.metadata);
   // #5233: a note retired on this payment is refused before the already-recorded check.
-  refuseRetiredOwnRefundNote(tracked, { paymentId: input.paymentId, creditNoteNumber: input.note.creditNoteNumber, door: "answer" });
+  refuseRetiredOwnRefundNote(tracked, { paymentId: input.paymentId, creditNoteNumber: input.note.creditNoteNumber, door: input.door ?? "answer" });
   // #4321 (#4265, `INV-INT-025`): nor a note a credit-note create row records
   // that is resolved by hand in Xero - with no live link, that row counts the
   // note as its own refund's coverage - or that is not SUCCEEDED, so an
@@ -454,7 +455,7 @@ export async function recordHandMadeRefundNoteLink(
  */
 export function refuseRetiredOwnRefundNote(
   links: ReadonlyArray<{ localModel: string; localId: string; role: string; metadata: unknown }>,
-  input: { paymentId: string; creditNoteNumber: string; door: "answer" | "resolve" },
+  input: { paymentId: string; creditNoteNumber: string; door: HandMadeNoteDoor },
 ): void {
   const retiredHere = links.some(
     (link) => link.localModel === "Payment" && link.localId === input.paymentId && link.role === "REFUND_CREDIT_NOTE" && retiredNotFoundInXero(link),
@@ -535,13 +536,15 @@ export interface VoidedCardNoteReplaced {
   paymentIntentId: string | null;
   /** The invoice the voided note named, or null for the payment's own. */
   creditsInvoiceId: string | null;
+  /** Set where the refund went by bank (`CardRefundVoidedNote.paidByBank`). */
+  refundMethod: "internet-banking" | null;
 }
 
 /** What a hand-made note was recorded for: a follow-up, a resolved row, or a voided card note. */
 type HandMadeNoteRecords = { handBackTaskId: string } | { resolvedOperationId: string } | VoidedCardNoteReplaced;
 
 /** The other two kinds clear these; `paymentIntentId` is left, since an app-made note's link carries it too. */
-const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null } as const;
+const NO_VOIDED_CARD_NOTE = { voidedLinkId: null, paidAnotherWayTaskId: null, creditsInvoiceId: null, refundMethod: null } as const;
 
 /**
  * #4162 review (concurrency 1): after the completion commits, outside any

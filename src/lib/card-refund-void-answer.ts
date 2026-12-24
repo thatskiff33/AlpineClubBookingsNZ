@@ -46,9 +46,12 @@ import { readPaymentVoids } from "@/lib/card-refund-void-scan";
 import { freezeOtherVoidShares, lockVoidedNoteLinks, trimNoneNeededVoids } from "@/lib/card-refund-void-settle";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
-import { findKeptLateCaptureInvoiceIdForPayment, findLateCapturePaymentIntents, readLateCaptureXeroReceipt } from "@/lib/late-capture-xero-receipt";
+import { cardRefundRowFailedRefundIds, OPEN_CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
+import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
+import { resolveRefundNoteCreditedInvoice } from "@/lib/refund-note-credited-invoice";
+import { readPendingCardRefundReversalCents } from "@/lib/xero-card-refund-reversal-outbox";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import { asRecord } from "@/lib/xero-json";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
@@ -73,12 +76,16 @@ export interface CardRefundVoidAnswered {
   creditNoteNumber: string | null;
 }
 
-const NOT_FOUND_MESSAGE = "Voided credit note not found.";
+const NOT_FOUND_MESSAGE = "This credit note is no longer on record here, so nothing was recorded. The list has been refreshed.";
 const ALREADY_ANSWERED_MESSAGE = "This credit note has already been answered. The list has been refreshed.";
 const NOTHING_TO_ANSWER_MESSAGE = "No refund is waiting on this credit note any more, so nothing was recorded. The list has been refreshed.";
 const AMOUNT_MOVED_MESSAGE = "The refund waiting on this credit note changed, so nothing was recorded. Check the new amount and answer again.";
 const NOTE_ON_ITS_WAY_MESSAGE =
-  "Another credit note for this payment is on its way to Xero, so nothing was recorded. Wait until it has been sent, then answer again.";
+  "Another credit note for this payment is on its way to Xero, so nothing was recorded. It is on the Xero operations list: wait until it has been sent, then answer again.";
+const NO_INVOICE_YET_MESSAGE =
+  "The payment this refund was made from has not reached Xero yet, so your credit note cannot be checked against its invoice. Nothing was recorded. Wait until it has been sent, then answer again.";
+const REFUND_STILL_OWED_MESSAGE =
+  "A card refund on this payment failed and is still being put right, so the amount waiting on this credit note can still change. Nothing was recorded. Answer once that refund has been sent again or closed.";
 
 /** The payment the note is on, read before any lock. */
 async function readVoidedNotePaymentId(linkId: string): Promise<string> {
@@ -99,35 +106,43 @@ async function readNoteToAnswer(db: Reader, paymentId: string, input: Pick<CardR
   if (!cardRefundVoidAnswersFor(retiredNotFoundInXero(note.link)).includes(input.answer)) throw new BankRefundVoidAnswerRefusal(RETIRED_NOTE_NO_NEW_NOTE, 409);
   if (note.awaitingOfficerCents <= 0) throw new BankRefundVoidAnswerRefusal(NOTHING_TO_ANSWER_MESSAGE, 409);
   if (note.awaitingOfficerCents !== input.expectedHeldCents) throw new BankRefundVoidAnswerRefusal(AMOUNT_MOVED_MESSAGE, 409);
+  if (input.answer === "none-needed" && voids.gap.coveredCents > 0 && (await failedRefundStillOwed(db, paymentId))) {
+    throw new BankRefundVoidAnswerRefusal(REFUND_STILL_OWED_MESSAGE, 409);
+  }
   return { note, notes: voids.notes, bookingId: voids.payment.bookingId };
 }
 
 /**
- * The invoice a new note for this refund would credit, as the note's own run
- * resolves it (`createXeroCreditNote`): a late capture's receipt, else the one
- * the voided note named, a kept late capture's, or the payment's.
- * `raisable: false` when that run would raise nothing; a receipt still on its
- * way to Xero is raisable with no invoice yet, since the note waits for it.
+ * Whether a card refund on the payment failed and is neither sent again nor
+ * closed, or its close's reversal is still on its way to Xero (`INV-PAY-151`).
+ * The failed refund's own note then covers some of this one's money, so the
+ * note holds less than it soon will. "None needed" is kept to what it was
+ * about, so the rest would be raised with nobody asked; the other two answers
+ * leave the rest a note either way.
+ */
+async function failedRefundStillOwed(db: Reader, paymentId: string): Promise<boolean> {
+  const owed = await db.paymentRecoveryOperation.findMany({ where: { ...OPEN_CARD_REFUND_OPERATION_WHERE, paymentId }, select: { idempotencyKey: true, allocationPlan: true } });
+  return owed.some((operation) => cardRefundRowFailedRefundIds(operation).length > 0) || (await readPendingCardRefundReversalCents(db, paymentId)) > 0;
+}
+
+/**
+ * The invoice a new note for this refund would credit (`resolveRefundNoteCreditedInvoice`).
+ * `raisable: false` when the note's own run would raise nothing; a receipt still on its way to
+ * Xero is raisable with no invoice yet, since the note waits for it.
  */
 async function resolveCreditedInvoice(db: Reader, paymentId: string, note: CardRefundVoidedNote): Promise<{ raisable: boolean; invoiceId: string | null }> {
-  const intent = note.paymentIntentId;
-  if (intent && (await findLateCapturePaymentIntents([intent], db)).has(intent)) {
-    const receipt = await readLateCaptureXeroReceipt(intent, db);
-    return receipt.kind === "recorded" ? { raisable: true, invoiceId: receipt.invoiceId } : { raisable: false, invoiceId: null };
-  }
-  const invoiceId =
-    note.creditsInvoiceId ??
-    (await findKeptLateCaptureInvoiceIdForPayment(paymentId, db)) ??
-    (await db.payment.findUnique({ where: { id: paymentId }, select: { xeroInvoiceId: true } }))?.xeroInvoiceId ??
-    null;
-  return { raisable: invoiceId !== null, invoiceId };
+  const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, xeroInvoiceId: true } });
+  if (!payment) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
+  const { receipt, invoiceId } = await resolveRefundNoteCreditedInvoice(payment, note, db);
+  return { raisable: receipt ? receipt.kind === "recorded" : invoiceId !== null, invoiceId };
 }
 
 /** "I've already made one", before the transaction: the note as Xero has it, for exactly the refund held. */
 async function checkHandMadeNote(paymentId: string, input: Extract<CardRefundVoidAnswerInput, { answer: "recorded-in-xero" }>): Promise<VerifiedHandMadeRefundNote> {
   const reader = prisma as unknown as Reader;
   const { note } = await readNoteToAnswer(reader, paymentId, input);
-  const { invoiceId } = await resolveCreditedInvoice(reader, paymentId, note);
+  const { raisable, invoiceId } = await resolveCreditedInvoice(reader, paymentId, note);
+  if (raisable && !invoiceId) throw new BankRefundVoidAnswerRefusal(NO_INVOICE_YET_MESSAGE, 409);
   const expectation = await readPaymentHandMadeNoteExpectation(paymentId, invoiceId ?? undefined);
   if (!expectation) throw new BankRefundVoidAnswerRefusal(NOT_FOUND_MESSAGE, 404);
   return verifyHandMadeRefundNote({ creditNoteNumber: input.creditNoteNumber, format: input.format, expectedAmountCents: input.expectedHeldCents, ...expectation });
@@ -136,31 +151,31 @@ async function checkHandMadeNote(paymentId: string, input: Extract<CardRefundVoi
 /**
  * Queue the new note for exactly the refund held, answering what the voided one
  * answered. The marker is already written, so the hold no longer keeps the
- * money back. The enqueue may hand back a note already on its way, or a smaller
- * one: neither is the note the officer asked for, so the answer rolls back.
+ * money back. The enqueue may hand back a note already on its way, a smaller
+ * one, or fail on one queued beside it: none is the note the officer asked for,
+ * so the answer rolls back. A webhook or the nightly run queues without
+ * `lock(1)`, so the row is known as this answer's own by the transaction that
+ * wrote it (`xmin`), never by a list read before.
  */
 async function queueNewNote(tx: Reader, paymentId: string, note: CardRefundVoidedNote, actingMemberId: string): Promise<string> {
   if (!(await resolveCreditedInvoice(tx, paymentId, note)).raisable) {
     throw new BankRefundVoidAnswerRefusal(freshNoteNoInvoiceMessage(CARD_REFUND_VOID_ALREADY_MADE_LABEL), 409);
   }
-  const onItsWay = await tx.xeroSyncOperation.findMany({
-    where: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId, status: { in: ["PENDING", "RUNNING"] } },
-    select: { id: true },
-  });
   const heldCents = note.awaitingOfficerCents;
   const queued = await enqueueXeroRefundCreditNoteOperation(paymentId, heldCents, {
     createdByMemberId: actingMemberId,
     store: tx,
     ...(note.creditsInvoiceId ? { creditsInvoiceId: note.creditsInvoiceId } : {}),
-    ...(note.paidAnotherWayTaskId
-      ? { paidAnotherWayTaskId: note.paidAnotherWayTaskId, refundMethod: "internet-banking" as const }
-      : note.paymentIntentId
-        ? { paymentIntentId: note.paymentIntentId }
-        : {}),
+    ...(note.paidByBank ? { refundMethod: "internet-banking" as const } : {}),
+    ...(note.paidAnotherWayTaskId ? { paidAnotherWayTaskId: note.paidAnotherWayTaskId } : note.paymentIntentId ? { paymentIntentId: note.paymentIntentId } : {}),
+  }).catch((error: unknown) => {
+    // The unique violation has aborted the transaction, so nothing more is read in it.
+    throw isPrismaUniqueConstraintError(error) ? new BankRefundVoidAnswerRefusal(NOTE_ON_ITS_WAY_MESSAGE, 409) : error;
   });
   if (!queued.queueOperationId) throw new BankRefundVoidAnswerRefusal(`No new credit note could be queued, so nothing was recorded. ${queued.message}`, 409);
   const row = await tx.xeroSyncOperation.findUnique({ where: { id: queued.queueOperationId }, select: { requestPayload: true } });
-  if (onItsWay.some(({ id }) => id === queued.queueOperationId) || asRecord(row?.requestPayload)?.refundAmountCents !== heldCents) {
+  const ownRows = await tx.$executeRaw`SELECT 1 FROM "XeroSyncOperation" WHERE "id" = ${queued.queueOperationId} AND xmin = pg_current_xact_id()::xid`;
+  if (ownRows !== 1 || asRecord(row?.requestPayload)?.refundAmountCents !== heldCents) {
     throw new BankRefundVoidAnswerRefusal(NOTE_ON_ITS_WAY_MESSAGE, 409);
   }
   return queued.queueOperationId;
@@ -168,7 +183,7 @@ async function queueNewNote(tx: Reader, paymentId: string, note: CardRefundVoide
 
 async function recordHandMadeNote(tx: Reader, paymentId: string, note: CardRefundVoidedNote, made: VerifiedHandMadeRefundNote): Promise<void> {
   if (made.amountCents !== note.awaitingOfficerCents) throw new BankRefundVoidAnswerRefusal(HAND_MADE_NOTE_AMOUNT_CHANGED_MESSAGE, 409);
-  await refuseAlreadyRecordedHandMadeNote(tx, { paymentId, note: made });
+  await refuseAlreadyRecordedHandMadeNote(tx, { paymentId, note: made, door: "card-answer" });
   await writeHandMadeRefundNoteLink(tx, {
     paymentId,
     note: made,
@@ -177,6 +192,7 @@ async function recordHandMadeNote(tx: Reader, paymentId: string, note: CardRefun
       paidAnotherWayTaskId: note.paidAnotherWayTaskId,
       paymentIntentId: note.paidAnotherWayTaskId ? null : note.paymentIntentId,
       creditsInvoiceId: note.creditsInvoiceId,
+      refundMethod: note.paidByBank ? "internet-banking" : null,
     },
     refusals: {
       voided: `Credit note ${made.creditNoteNumber} was voided in Xero while this answer was being recorded, so nothing was recorded. A voided note cannot record a refund.`,

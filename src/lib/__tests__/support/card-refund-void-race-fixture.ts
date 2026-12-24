@@ -56,6 +56,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId } });
     await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
     await prisma.memberCredit.deleteMany({ where: { sourceBookingId: bookingId } });
+    await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
     await prisma.paymentRefund.deleteMany({ where: { payment: { bookingId } } });
     await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId } } });
     await prisma.payment.deleteMany({ where: { bookingId } });
@@ -121,13 +122,13 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { decrement: amountCents } } });
   }
 
-  /** The same, told by Stripe: the webhook's own recorder. */
-  async function stripeFailsRefund(nth: number) {
+  /** The same, told by Stripe: the webhook's own recorder. One the app made (`byTheApp`) is owed again; a dashboard one is not. */
+  async function stripeFailsRefund(nth: number, options?: { byTheApp?: boolean }) {
     const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
     const row = await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: `re_${prefix}_${nth}` } });
     return recordRefusedCardRefund({
       id: row.stripeRefundId, object: "refund", amount: row.amountCents, currency: "nzd", status: "failed", reason: null,
-      created: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000), charge: null, payment_intent: intentId, metadata: null,
+      created: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000), charge: null, payment_intent: intentId, metadata: options?.byTheApp ? { bookingId } : null,
     } as never);
   }
 

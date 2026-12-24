@@ -25,7 +25,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
-import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack } from "@/lib/bank-refund-void-marker";
 import { readVoidedBankRefundNoteLinkIds } from "@/lib/bank-refund-void-scan";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { readPaidAnotherWayCash, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
@@ -57,8 +57,10 @@ export interface CardRefundVoidToAnswer {
   foundVoidedAt: string;
   /** #5233: an operator retired the note because Xero does not hold it; Xero never voided it. */
   retiredNotFoundInXero: boolean;
-  /** The refund was closed "Paid another way": the member was paid by bank, not by card. */
+  /** The member was paid back by bank, not by card (`CardRefundVoidedNote`). */
   paidByBank: boolean;
+  /** Why an officer said none was needed, before a refund on the payment failed and that answer was taken back; null when none was. */
+  noneNeededBefore: { reason: string | null } | null;
 }
 
 /** The card payments with a voided note not marked done with, oldest first. */
@@ -108,6 +110,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
     }
     for (const note of voids?.notes ?? []) {
       if (!voids || note.awaitingOfficerCents <= 0) continue;
+      const takenBack = readCardRefundVoidAnswerTakenBack(note.link.metadata);
       items.push({
         linkId: note.link.id,
         paymentId,
@@ -118,7 +121,8 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
         noteAmountCents: note.amountCents,
         foundVoidedAt: note.link.updatedAt.toISOString(),
         retiredNotFoundInXero: retiredNotFoundInXero(note.link),
-        paidByBank: note.paidAnotherWayTaskId !== null,
+        paidByBank: note.paidByBank,
+        noneNeededBefore: takenBack && { reason: takenBack.note ?? null },
       });
     }
   }
@@ -226,8 +230,10 @@ export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: 
       const spares = (await readSpareNotes(tx, paymentId)).filter(({ link }) => replaced.has(link.id));
       let marked = 0;
       for (const { link } of spares) {
-        const answered = readBankRefundVoidMarker(link.metadata)?.outcome;
-        const written = await writeBankRefundVoidMarker(tx, link.id, { outcome: "spare", at: now.toISOString() }, answered ? { replaces: answered } : undefined);
+        const answered = readBankRefundVoidMarker(link.metadata);
+        // The answer's amount stays: the late capture's re-note still counts the void at no more (`askedCapOfVoidedNotes`).
+        const spare = { outcome: "spare" as const, at: now.toISOString(), ...(answered ? { amountCents: answered.amountCents } : {}) };
+        const written = await writeBankRefundVoidMarker(tx, link.id, spare, answered ? { replaces: answered.outcome } : undefined);
         if (written) marked += 1;
       }
       return marked;

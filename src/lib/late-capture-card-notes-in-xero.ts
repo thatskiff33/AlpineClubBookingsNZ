@@ -7,6 +7,7 @@
  * receipt recorded (`readLateCapturePreCapOverNoteCents`).
  */
 import type { Prisma } from "@prisma/client";
+import { CARD_REFUND_VOID_ANSWERS, type CardRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { readBankRefundVoidMarker, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
 import { prisma } from "@/lib/prisma";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
@@ -217,11 +218,12 @@ type RefundNoteLinkRow = Awaited<ReturnType<typeof readRefundNoteLinks>>[number]
 
 /** #6010: the officer's answer on each voided note that has one, and the refund money it was about. */
 function voidedNoteAnswersOf(links: readonly RefundNoteLinkRow[], voidedNoteIds: ReadonlySet<string>) {
-  const answers = new Map<string, { outcome: "fresh-note" | "recorded-in-xero" | "none-needed"; answeredCents: number }>();
+  const answers = new Map<string, { outcome: CardRefundVoidAnswer; answeredCents: number }>();
   for (const link of links) {
     const marker = voidedNoteIds.has(link.xeroObjectId) ? readBankRefundVoidMarker(link.metadata) : null;
-    if (marker?.outcome !== "fresh-note" && marker?.outcome !== "recorded-in-xero" && marker?.outcome !== "none-needed") continue;
-    answers.set(link.xeroObjectId, { outcome: marker.outcome, answeredCents: marker.amountCents ?? readRecordedNoteCents(link) ?? 0 });
+    const outcome = CARD_REFUND_VOID_ANSWERS.find((answer) => answer === marker?.outcome);
+    if (!marker || !outcome) continue;
+    answers.set(link.xeroObjectId, { outcome, answeredCents: marker.amountCents ?? readRecordedNoteCents(link) ?? 0 });
   }
   return answers;
 }
@@ -252,7 +254,7 @@ function askedCapOfVoidedNotes(links: readonly RefundNoteLinkRow[]): Map<string,
     const marker = readBankRefundVoidMarker(link.metadata);
     if (marker?.outcome === "fresh-note") return 0;
     const byHand = marker?.outcome === "recorded-in-xero" ? replacedByHand.get(link.id) : undefined;
-    return (byHand && capOf(byHand, new Set([...seen, link.id]))) ?? (marker ? marker.amountCents ?? null : readCardRefundVoidShareCents(link.metadata));
+    return (byHand && capOf(byHand, new Set([...seen, link.id]))) ?? marker?.amountCents ?? readCardRefundVoidShareCents(link.metadata);
   };
   const caps = new Map<string, number>();
   for (const link of links) {

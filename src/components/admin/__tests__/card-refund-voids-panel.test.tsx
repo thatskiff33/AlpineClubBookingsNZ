@@ -23,13 +23,14 @@ import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unv
  * Xero credit note was voided, and the three answers they can give.
  *
  * MUTATION PROOF. Offer every answer whatever `retiredNotFoundInXero` says and
- * the retired note's test fails. Drop `reason.trim() !== ""` or the number check
+ * the retired note's test fails. Drop `setAnswer(null)` where the amount moves
+ * and the open dialog's test fails. Drop `reason.trim() !== ""` or the number check
  * from `complete` and the "waits for" test fails. Drop the 409's
  * `router.refresh()` and the moved-amount test fails.
  */
 const row = (overrides: Partial<CardRefundVoidPanelRow> = {}): CardRefundVoidPanelRow => ({
   linkId: "link-1", bookingId: "booking-1", bookingReference: "B-123", creditNoteNumber: "CN-0456", heldCents: 4_000, noteAmountCents: 4_000,
-  foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: false, paidByBank: false, ...overrides,
+  foundVoidedAt: "2026-06-30T00:00:00.000Z", retiredNotFoundInXero: false, paidByBank: false, noneNeededBefore: null, ...overrides,
 });
 const listed = () => within(screen.getByRole("list", { name: CARD_REFUND_VOIDS_TITLE })).getAllByRole("listitem");
 
@@ -63,8 +64,8 @@ describe("the voided card refund notes panel (#6010)", () => {
   it("offers an answer on every row, and no longer says the buttons are still to come", () => {
     render(<CardRefundVoidsPanel rows={[row(), row({ linkId: "link-2", bookingReference: "B-124", creditNoteNumber: null, retiredNotFoundInXero: true })]} />);
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Answer the voided refund note CN-0456 on booking B-123",
-      "Answer the retired refund note with no number on booking B-124",
+      "Answer the voided card refund note CN-0456 on booking B-123",
+      "Answer the retired card refund note with no number on booking B-124",
     ]);
     expect(screen.queryByText(/cannot answer these here yet|next update/)).toBeNull();
   });
@@ -149,7 +150,7 @@ describe("the officer's answer (#6010)", () => {
   it.each([
     ["a new note", FRESH, null, { answer: "fresh-note" }, "One new credit note for $40.00 is queued for Xero, dated today."],
     ["one already made", MADE, "CN-0500", { answer: "recorded-in-xero", creditNoteNumber: "CN-0500" }, "Credit note CN-0500 is recorded for this $40.00 refund, and the app now tracks it."],
-    ["none needed", NONE, "Invoice voided too", { answer: "none-needed", reason: "Invoice voided too" }, "Recorded: no credit note is needed for this $40.00. The app stops asking about it."],
+    ["none needed", NONE, "Invoice voided too", { answer: "none-needed", reason: "Invoice voided too" }, "Recorded: no credit note is needed for this $40.00."],
   ] as const)("%s: sends the answer and the amount the officer was shown, then closes and reloads the list", async (_name, option, typed, body, message) => {
     const fetchMock = stub(saved);
     const { dialog, rerender } = await openDialog();
@@ -162,10 +163,36 @@ describe("the officer's answer (#6010)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     // The answered note leaves the list, and the line saying so stays for a screen reader to finish.
     rerender(<CardRefundVoidsPanel rows={[]} />);
+    await waitFor(() => expect(listNotice()).toHaveFocus());
+    expect(screen.queryByTestId("card-refund-voids-intro")).toBeNull();
     expect(listNotice()).toHaveTextContent("The voided refund note on booking B-123 was answered.");
   });
 
-  it("a moved amount reloads the list, and the next press answers about the new one", async () => {
+  it("a refresh that moves the amount while the dialog is open says so and clears the answer chosen for the old one", async () => {
+    const { dialog, rerender } = await openDialog();
+    pick(dialog, FRESH);
+    rerender(<CardRefundVoidsPanel rows={[row({ heldCents: 6_000 })]} />);
+    expect(dialog.getByRole("heading")).toHaveTextContent("$60.00");
+    expect(dialog.getByRole("alert")).toHaveTextContent("changed while this was open");
+    expect(dialog.getByRole("radio", { name: FRESH })).not.toBeChecked();
+    expect(record(dialog)).toBeDisabled();
+  });
+
+  it("a note asked about again says what was answered before and why it is back", () => {
+    render(<CardRefundVoidsPanel rows={[row({ noneNeededBefore: { reason: "Invoice voided too" } }), row({ linkId: "link-2", noneNeededBefore: { reason: null } })]} />);
+    expect(listed()[0]).toHaveTextContent('An officer said before that no credit note was needed ("Invoice voided too"). A card refund on this payment has failed since');
+    expect(listed()[1]).toHaveTextContent("no credit note was needed. A card refund");
+  });
+
+  it("a note no longer on record reloads the list", async () => {
+    stub(() => Response.json({ error: "No longer on record." }, { status: 404 }));
+    const { dialog } = await openDialog();
+    pick(dialog, FRESH);
+    fireEvent.click(record(dialog));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(1));
+  });
+
+  it("a moved amount reloads the list, and the next answer is about the new one", async () => {
     let status = 409;
     const fetchMock = stub(() => (status === 409 ? Response.json({ error: "The amount changed." }, { status }) : saved()));
     const { dialog, rerender } = await openDialog();
@@ -175,8 +202,10 @@ describe("the officer's answer (#6010)", () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
     rerender(<CardRefundVoidsPanel rows={[row({ heldCents: 6_000 })]} />);
     expect(dialog.getByRole("heading")).toHaveTextContent("$60.00");
+    expect(dialog.getByRole("alert")).toHaveTextContent("The amount changed.");
     status = 200;
     fetchMock.mockClear();
+    pick(dialog, FRESH);
     fireEvent.click(record(dialog));
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledTimes(1));
     expect(sent(fetchMock).body).toEqual({ answer: "fresh-note", expectedHeldCents: 6_000 });
