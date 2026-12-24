@@ -7,7 +7,7 @@ import {
   emailComplaintMemberNames,
   emailComplaintTypeLabel,
 } from "@/lib/email-complaint-note";
-import { findStandingEmailBlock } from "@/lib/email-suppression";
+import { findStandingEmailBlock, type ReportedEmailBlock } from "@/lib/email-suppression";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 import { adminEmailComplaintTemplate } from "@/lib/email-templates/admin-email-complaint";
 import { emailClubDateTime } from "@/lib/email-templates-club-time";
@@ -53,15 +53,15 @@ function emailComplaintAlertKey(suppressionId: string, event: ComplaintFeedbackE
  */
 export async function alertOfficersOfComplaint({
   event,
-  suppressionId,
+  block,
   complainedEmailLogId,
 }: {
   event: ComplaintFeedbackEvent;
-  suppressionId: string;
+  block: ReportedEmailBlock;
   complainedEmailLogId: string | null;
 }): Promise<void> {
+  const { suppressionId, liftCount } = block;
   const context = { mailService: event.service, reportId: event.reportId, suppressionId };
-  const raisedAt = new Date().toISOString();
   try {
     const delivery = await shouldSendAdminSystemEmail({ templateName: EMAIL_COMPLAINT_TEMPLATE_NAME });
     if (!delivery.send || (await getAdminAlertEmails(EMAIL_COMPLAINT_PREFERENCE)).length === 0) {
@@ -82,7 +82,7 @@ export async function alertOfficersOfComplaint({
       suppressionId,
       complaintType: event.complaintType,
       complainedEmailLogId,
-      raisedAt,
+      liftCount,
     },
   });
 }
@@ -109,17 +109,17 @@ async function memberNamesForAddress(recipient: string): Promise<string> {
  * every re-send by the sweep. The address is read from the suppression row
  * now. If the block has been lifted since the alert was raised, every sentence
  * about it would be false, so the alert is withdrawn for good
- * (`ALERT_WITHDRAWN`), even if the address was blocked again meanwhile: that
- * block's own report raises its own alert. Each copy's row keeps the block's
- * id, so the email retry job applies the same rule before it replays one
- * (`email/complaint-alert-wanted.ts`, #5568).
+ * (`ALERT_WITHDRAWN`), even if the address was blocked again meanwhile: a new
+ * complaint raises its own alert, and a bounce raises none. Each copy's row
+ * keeps the block as read here, so the email retry job applies the same rule
+ * before it replays one (`email/complaint-alert-wanted.ts`, #5568).
  */
 export async function sendAdminEmailComplaintAlert(
   alert: EmailComplaintReplayAlert,
 ): Promise<AdminAlertRecipientsResult | typeof ALERT_WITHDRAWN> {
   const suppression = await findStandingEmailBlock({
     id: alert.suppressionId,
-    since: alert.raisedAt ? new Date(alert.raisedAt) : null,
+    liftCount: alert.liftCount ?? null,
   });
   if (!suppression) return ALERT_WITHDRAWN;
 
@@ -149,6 +149,6 @@ export async function sendAdminEmailComplaintAlert(
     templateName: EMAIL_COMPLAINT_TEMPLATE_NAME,
     templateData: data,
     preferenceKey: EMAIL_COMPLAINT_PREFERENCE,
-    reportedSuppressionId: suppression.id,
+    reportedBlock: { suppressionId: suppression.id, liftCount: suppression.liftCount },
   });
 }

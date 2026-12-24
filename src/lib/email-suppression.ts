@@ -63,8 +63,8 @@ function isSameFeedbackEvent(
   );
 }
 
-/** An address that is blocked now: the one spelling of it, for every reader here. */
-const ACTIVE_BLOCK_WHERE = {
+/** An address that is blocked now: the one spelling of it, for every reader. */
+export const ACTIVE_BLOCK_WHERE = {
   suppressedAt: { not: null },
   clearedAt: null,
 } satisfies Prisma.EmailSuppressionWhereInput;
@@ -83,21 +83,20 @@ export async function getActiveEmailSuppression(email: string) {
   });
 }
 
+/** The block an alert reports: the address's row, and how many lifts it had seen when it was read. */
+export type ReportedEmailBlock = { suppressionId: string; liftCount: number };
+
 /**
  * THE ONE ANSWER TO "DOES THE BLOCK THIS ALERT REPORTS STILL STAND?" (#5568),
  * for the alert's sender and for the email retry job: the block, or null when
- * it is lifted, gone, or was lifted at any time after `since`, when the alert
- * was raised. A later block of the same address reuses the row, so without
- * `since` an alert about the earlier block would read as true again; null is an
- * alert the previous release stored, which carries no time.
+ * it is lifted, gone, or was lifted at any time since `liftCount` was read
+ * with it. A later block of the same address reuses the row, so without the
+ * count an alert about the earlier block would read as true again; null is an
+ * alert the previous release stored, which carries no count.
  */
-export async function findStandingEmailBlock({ id, since }: { id: string; since: Date | null }) {
+export async function findStandingEmailBlock({ id, liftCount }: { id: string; liftCount: number | null }) {
   return prisma.emailSuppression.findFirst({
-    where: {
-      id,
-      ...ACTIVE_BLOCK_WHERE,
-      ...(since ? { OR: [{ lastClearedAt: null }, { lastClearedAt: { lte: since } }] } : {}),
-    },
+    where: { id, ...ACTIVE_BLOCK_WHERE, ...(liftCount === null ? {} : { liftCount }) },
   });
 }
 
@@ -245,12 +244,11 @@ export async function clearEmailSuppression({
   clearedById: string;
   clearReason?: string | null;
 }) {
-  const now = new Date();
   const suppression = await prisma.emailSuppression.update({
     where: { id },
     data: {
-      clearedAt: now,
-      lastClearedAt: now,
+      clearedAt: new Date(),
+      liftCount: { increment: 1 },
       clearedById,
       clearReason: clearReason?.trim() || null,
     },

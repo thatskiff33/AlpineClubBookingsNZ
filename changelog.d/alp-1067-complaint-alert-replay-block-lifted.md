@@ -4,7 +4,7 @@
   it later without checking the block again, so it could say an address was
   blocked after an officer had lifted the block. The retry job now checks
   first. If the block was lifted since the alert was raised, that copy is not
-  sent and moves to the email-failure review queue with the reason. If the
-  address has been blocked again since, only the new block's own alert goes
-  out. An alert whose block still stands is retried as before. Nothing to do
+  sent and moves to the email-failure review queue with the reason. That
+  holds even if the address has been blocked again since; a new complaint
+  sends its own alert. An alert whose block still stands is retried as before. Nothing to do
   after upgrading.

@@ -269,7 +269,7 @@ type SendEmailOptions<N extends string, D extends EmailTemplateData> = {
   // This attempt's EmailLog id once written, which a throw cannot return (#4669).
   onAttemptLogged?: (emailLogId: string) => void;
   onceEverClaim?: Parameters<typeof recordEmailAttempt>[0]["onceEverClaim"]; // #5255: an admin alert's claim, confirmed by its row
-  reportedSuppressionId?: string; // #5568: the address block a complaint alert reports, kept on its row
+  reportedBlock?: Parameters<typeof recordEmailAttempt>[0]["reportedBlock"]; // #5568: the address block a complaint alert reports, kept on its row
 } & (
   // Stable business-event identity makes logging mandatory before delivery;
   // the EmailLog primary key serializes concurrent re-drives. Deferred mail
@@ -307,7 +307,7 @@ export async function sendEmail<
   deferDelivery,
   onAttemptLogged,
   onceEverClaim,
-  reportedSuppressionId,
+  reportedBlock,
 }: SendEmailOptions<N, D>): Promise<EmailSendOutcome> {
   // Backstop for the render gate (#2900). Callers build `html` inside
   // `renderEmailHtml()`, so the palette is normally loaded before this line —
@@ -390,7 +390,7 @@ export async function sendEmail<
     idempotencyKey,
     deferDelivery,
     onceEverClaim,
-    reportedSuppressionId,
+    reportedBlock,
   });
   if (recorded.kind === "already_recorded") {
     return { status: "already_recorded", emailLogId: recorded.emailLogId };

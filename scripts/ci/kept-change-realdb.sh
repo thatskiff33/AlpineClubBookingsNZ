@@ -59,6 +59,8 @@ files=(
   # requeue proof that runs the same retry job.
   src/lib/email/__tests__/stranded-queued-email.realdb.test.ts
   src/lib/__tests__/email-failure-requeue.realdb.test.ts
+  # #5568: a complaint alert the retry job replays, retired once its block was lifted.
+  src/lib/email/__tests__/complaint-alert-replay.realdb.test.ts
   # #5239: the Group Trip cover-freshness trigger and its evaluation races.
   src/lib/__tests__/kiosk-group-trip-freshness.realdb.test.ts
   # #5204: overpayment-backed credit spent, returned and raced over the Xero fake.

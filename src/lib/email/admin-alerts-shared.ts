@@ -17,6 +17,7 @@ import { OnceEverClaimRefusedError, takeOnceEverClaim } from "@/lib/once-ever-cl
 import { prisma } from "@/lib/prisma";
 import { loadEmailMessageSettings } from "@/lib/email-message-settings";
 import { type EmailTemplateData } from "@/lib/email-message-renderer";
+import type { ReportedEmailBlock } from "@/lib/email-suppression";
 import {
   shouldSendAdminSystemEmail,
 } from "@/lib/notification-delivery-policies";
@@ -161,7 +162,7 @@ export async function sendToAdmins<
     templateName: string;
     preferenceKey: AdminNotificationPreferenceKey;
     /** The address block the alert reports, kept on each copy's row (#5568). */
-    reportedSuppressionId?: string;
+    reportedBlock?: ReportedEmailBlock;
   } & (
     | (AdminAlertContent & { build?: never })
     // The build form takes none of the direct fields (#5635): a `templateData`
@@ -212,7 +213,7 @@ export async function sendToAdmins<
     preferenceKey,
     templateData: content.templateData,
     attachments: content.attachments,
-    reportedSuppressionId: input.reportedSuppressionId,
+    reportedBlock: input.reportedBlock,
   });
 }
 
@@ -234,7 +235,7 @@ export async function sendAdminAlertTo<
     preferenceKey: AdminNotificationPreferenceKey;
     templateData?: EmailTemplateData;
     attachments?: EmailAttachment[];
-    reportedSuppressionId?: string;
+    reportedBlock?: ReportedEmailBlock;
   },
 >({
   emails,
@@ -244,7 +245,7 @@ export async function sendAdminAlertTo<
   preferenceKey,
   templateData,
   attachments,
-  reportedSuppressionId,
+  reportedBlock,
 }: Input & {
   templateData?: SendTemplateData<string, AlertTemplateData<Input>>;
 }): Promise<AdminAlertRecipientsResult> {
@@ -287,7 +288,7 @@ export async function sendAdminAlertTo<
             logged = true;
           },
           ...(onceEverClaim ? { onceEverClaim } : {}),
-          ...(reportedSuppressionId ? { reportedSuppressionId } : {}),
+          ...(reportedBlock ? { reportedBlock } : {}),
         });
 
         // Admin alert recipients are real admin addresses, never walk-in

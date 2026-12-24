@@ -1130,9 +1130,9 @@ suppression and, for a bounce, the one email it is about (owner decisions,
   officers get `admin-email-complaint` once per report for each address it
   names (D6), through `sendReplayableAdminAlertOnceEver`
   keyed on suppression row and report, never the address. Unstored and
-  unsent, it throws so the report is redelivered. **"Not spam"** changes
+  unsent, it throws for redelivery. **"Not spam"** changes
   nothing (D5).
-- **A lifted block withdraws every copy**, a replay included
+- **A lifted block withdraws every copy**, replays included
   (`findStandingEmailBlock`, #5568); a later block revives none.
 - **Suppression is unchanged**, decided by the event's kind, and stops
   pending sends: the email core and the retry job check it first.
@@ -1142,8 +1142,8 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **Limits.** Rows with no stored id match only by header. The previous
   release marks every row during a switchover. Old marks stay. No alert
   for a muted template or empty audience; a crash
-  before the store, after the redeliveries end, loses it. Copies from
-  before #5568 replay unchecked.
+  before the store, after the redeliveries end, loses it. Alerts
+  raised before #5568 can still go after a lift.
 
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,

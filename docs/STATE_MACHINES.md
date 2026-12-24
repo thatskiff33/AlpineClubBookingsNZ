@@ -4739,16 +4739,18 @@ nothing at the start, and a block lifted before the alert goes withdraws it
 for good (its claim is kept, so a later block of the address does not bring
 it back). The same holds for a copy the email retry job replays, after a
 failed send or a hand-over the stranded-email sweep gave back (#5568): each
-copy's row names the block it reports (`EmailLog.reportedSuppressionId`), the
-job asks `complaintAlertStillWanted` before it claims the row, and a copy
+copy's row names the block it reports (`EmailLog.reportedSuppressionId` and
+`reportedBlockLiftCount`), the job asks `complaintAlertStillWanted` before it claims the row, and a copy
 whose block was lifted is retired to the email-failure review queue instead
 of sent. First send, sweep and replay ask one rule, `findStandingEmailBlock`:
-the block is active and has not been lifted since the alert was raised
-(`EmailSuppression.lastClearedAt`, which a lift writes and a later block of
-the address keeps), so a new block never revives an old alert. An officer's
+the block is active and has not been lifted since the alert read it
+(`EmailSuppression.liftCount`, which each lift raises by one and a later block
+of the address keeps), so a new block never revives an old alert; a new
+complaint raises its own, and a bounce raises none. An officer's
 **Try again** puts the row back to the retry job and so is asked too. A copy
 written by the release before #5568 names no block and is replayed unasked,
-so none is lost. **Stated limit:** a lift that commits between that check and
+and an owed alert that release stored carries no lift count, so a lift undone
+by a new block goes unnoticed for it; none is lost. **Stated limit:** a lift that commits between that check and
 the send misses the copy being sent, as for a waitlist offer. If the alert can neither be stored nor sent, the webhook answers
 with an error and SNS delivers the report again. A "not spam" report (SES's `not-spam` complaint type, the recipient
 moving a club email out of spam) changes nothing: no block, no mark, no alert

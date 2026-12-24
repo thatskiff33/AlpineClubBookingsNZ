@@ -272,7 +272,6 @@ describe("the retry job asks a template's still-wanted check before it claims (#
   });
 
   describe("an officers' complaint alert, a row with no booking (#5568)", () => {
-    const WRITTEN_AT = new Date("2026-06-30T00:00:00.000Z");
     const complaintAlert = (overrides: Record<string, unknown> = {}) =>
       failedEmail({
         id: "alert_1",
@@ -284,8 +283,8 @@ describe("the retry job asks a template's still-wanted check before it claims (#
         bookingBodyOverrideApplied: null,
         bookingDetailLinkIncluded: null,
         reportedSuppressionId: "sup-1",
+        reportedBlockLiftCount: 2,
         attempts: 1,
-        createdAt: WRITTEN_AT,
         ...overrides,
       });
 
@@ -295,7 +294,7 @@ describe("the retry job asks a template's still-wanted check before it claims (#
 
       const result = await retryFailedEmails();
 
-      expect(mocks.findStandingEmailBlock).toHaveBeenCalledWith({ id: "sup-1", since: WRITTEN_AT });
+      expect(mocks.findStandingEmailBlock).toHaveBeenCalledWith({ id: "sup-1", liftCount: 2 });
       expect(mocks.sendMail).not.toHaveBeenCalled();
       expect(result).toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
       expect(mocks.updateMany).toHaveBeenCalledTimes(1);
@@ -315,7 +314,7 @@ describe("the retry job asks a template's still-wanted check before it claims (#
     });
 
     it("MUTATION: is sent unchecked when the previous release wrote it, naming no block", async () => {
-      mockPrismaRows([complaintAlert({ reportedSuppressionId: null })]);
+      mockPrismaRows([complaintAlert({ reportedSuppressionId: null, reportedBlockLiftCount: null })]);
       mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
 
       await expect(retryFailedEmails()).resolves.toMatchObject({ succeeded: 1 });

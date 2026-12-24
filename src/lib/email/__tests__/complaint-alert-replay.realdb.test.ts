@@ -9,7 +9,8 @@
  * report (`applyDeliveryFeedback`) through the block, the once-ever claim, the
  * alert's `EmailLog` row, an officer's lift (`clearEmailSuppression`), the alert
  * sweep and the retry job; only the delivery policy and the mail transport are
- * replaced, as `admin-alert-db-outage.realdb.test.ts` replaces them.
+ * replaced, as `admin-alert-db-outage.realdb.test.ts` replaces them, and the
+ * render is wrapped to let one case lift the block part-way through a send.
  *
  * Ordinary Vitest runs skip the file. The clock starts in 2000, so this file's
  * rows are the oldest the retry job finds. It cleans its own `race-5568` rows.
@@ -30,12 +31,26 @@ const transport = vi.hoisted(() => ({
   /** When set, the next `getEmailTransporter` never returns: the process "stops" there. */
   crashNext: false,
   crashed: false,
+  /** When set, run once while the alert is rendered: after its block was read, before its row is written. */
+  whileRendering: null as null | (() => Promise<unknown>),
 }));
 
 vi.mock("@/lib/environment-delivery-policy", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/environment-delivery-policy")),
   resolveDeliveryPolicy: vi.fn(async () => ({ kind: "allow", grounds: "production", clearance: {} })),
 }));
+vi.mock("@/lib/email-theme", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/email-theme");
+  return {
+    ...actual,
+    renderEmailHtml: async (render: Parameters<typeof actual.renderEmailHtml>[0]) => {
+      const hook = transport.whileRendering;
+      transport.whileRendering = null;
+      await hook?.();
+      return actual.renderEmailHtml(render);
+    },
+  };
+});
 vi.mock("@/lib/email/internal", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/email/internal")),
   getEmailTransporter: vi.fn(() => {
@@ -151,6 +166,7 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     transport.sendMail.mockReset();
     transport.sendMail.mockResolvedValue({ messageId: `${P}-message` });
     transport.crashNext = false;
+    transport.whileRendering = null;
   });
 
   afterAll(async () => {
@@ -203,6 +219,18 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
       const rows = await copies();
       expect(rows.map((row) => [row.status, row.attempts])).toEqual([["FAILED", 3], ["SENT", 2]]);
       expect(rows[0]!.reportedSuppressionId).toBe(rows[1]!.reportedSuppressionId);
+      expect(rows.map((row) => row.reportedBlockLiftCount)).toEqual([0, 1]);
+    });
+
+    it("is retired when the lift fell between its sender's read of the block and its row, and the address was blocked again", async () => {
+      transport.whileRendering = liftBlock;
+      await reachTheRetryJob(1);
+      expect(transport.whileRendering).toBeNull();
+      await reachTheRetryJob(2);
+      await runTheJobs();
+
+      expect(delivered()).toBe(1);
+      expect((await copies()).map((row) => [row.status, row.attempts])).toEqual([["FAILED", 3], ["SENT", 2]]);
     });
   });
 });

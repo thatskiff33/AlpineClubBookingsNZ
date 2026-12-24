@@ -484,6 +484,7 @@ export async function retryFailedEmails(): Promise<{
         // Not a retry attempt: nothing was sent.
         continue;
       }
+      if (!(await replayStillWanted(emailLog))) continue; // #5568: an alert whose block was lifted is retired, not sent
     } else {
       const bookingGate = await resolveBookingEmailGate(
         { bookingId: emailLog.bookingId },
@@ -527,6 +528,8 @@ export async function retryFailedEmails(): Promise<{
         );
         continue;
       }
+
+      if (!(await replayStillWanted(emailLog))) continue; // #5433: an ended waitlist offer is retired, not sent
 
       if (ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(emailLog.templateName)) {
         // #2362: `bookingId` is not enough to repeat the privacy decision. An
@@ -585,10 +588,7 @@ export async function retryFailedEmails(): Promise<{
       }
     }
 
-    if (!(await replayStillWanted(emailLog))) continue; // #5433, #5568: asked of every row; one no longer true is retired
-
-    const retainedHtml =
-      emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;
+    const retainedHtml = emailLog.bookingRetryHtmlBody ?? emailLog.htmlBody;
 
     // F33 (#1885): claim the row before sending. If a previous run crashed
     // after SES accepted the message but before the SENT write committed, the

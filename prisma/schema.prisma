@@ -7712,6 +7712,9 @@ model EmailLog {
   // previous release wrote, which is replayed unchecked. A plain column, like
   // `bookingId` above: no foreign key on this high-volume log table.
   reportedSuppressionId          String?
+  // #5568: that block's `EmailSuppression.liftCount` when the copy was built: a
+  // different count now means the block it reports was lifted since.
+  reportedBlockLiftCount         Int?
   createdAt                      DateTime       @default(now())
   updatedAt                      DateTime       @updatedAt
 
@@ -7743,10 +7746,10 @@ model EmailSuppression {
   clearedAt                 DateTime?
   clearedById               String?
   clearReason               String?
-  /// When the block was last lifted. Unlike `clearedAt`, a later block of the
-  /// same address keeps it, so an alert about the earlier block can still be
-  /// told apart (#5568). NULL: never lifted since this column was added.
-  lastClearedAt             DateTime?
+  /// How many times an officer has lifted a block of this address. Unlike
+  /// `clearedAt`, a later block keeps it, so an alert about an earlier block can
+  /// be told apart (#5568). Lifts by a release before #5568 are not counted.
+  liftCount                 Int                    @default(0)
   createdAt                 DateTime               @default(now())
   updatedAt                 DateTime               @updatedAt
 

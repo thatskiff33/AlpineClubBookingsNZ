@@ -26,13 +26,13 @@ describe("emailStillWanted", () => {
 
   it("asks the waitlist offer email's check, with the row's id and booking", async () => {
     check.waitlist.mockResolvedValue("the booking is WAITLISTED");
-    await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, createdAt: AT, templateName: WAITLIST_OFFER_TEMPLATE_NAME })).resolves.toBe("the booking is WAITLISTED");
-    expect(check.waitlist).toHaveBeenCalledWith({ id: "row", bookingId: "bk", reportedSuppressionId: null, createdAt: AT });
+    await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT, templateName: WAITLIST_OFFER_TEMPLATE_NAME })).resolves.toBe("the booking is WAITLISTED");
+    expect(check.waitlist).toHaveBeenCalledWith({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT });
   });
 
   it("asks the complaint alert's check, with the block its row reports (#5568)", async () => {
     check.complaint.mockResolvedValue("the block it reports was lifted");
-    const row = { id: "row", bookingId: null, reportedSuppressionId: "sup-1", createdAt: AT };
+    const row = { id: "row", bookingId: null, reportedSuppressionId: "sup-1", reportedBlockLiftCount: 2, createdAt: AT };
     await expect(emailStillWanted({ ...row, templateName: EMAIL_COMPLAINT_TEMPLATE_NAME })).resolves.toBe("the block it reports was lifted");
     expect(check.complaint).toHaveBeenCalledWith(row);
     expect(check.waitlist).not.toHaveBeenCalled();
@@ -41,7 +41,7 @@ describe("emailStillWanted", () => {
   it.each([["booking-confirmed"], ["waitlist-offer-expired"], ["constructor"], ["toString"]])(
     "passes %s straight through, asking nothing",
     async (templateName) => {
-      await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, createdAt: AT, templateName })).resolves.toBe(true);
+      await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT, templateName })).resolves.toBe(true);
       expect(check.waitlist).not.toHaveBeenCalled();
       expect(check.complaint).not.toHaveBeenCalled();
     },
@@ -49,6 +49,6 @@ describe("emailStillWanted", () => {
 
   it("lets a failing check throw, so the job leaves the row as found", async () => {
     check.waitlist.mockRejectedValue(new Error("db down"));
-    await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, createdAt: AT, templateName: "waitlist-offer" })).rejects.toThrow("db down");
+    await expect(emailStillWanted({ id: "row", bookingId: "bk", reportedSuppressionId: null, reportedBlockLiftCount: null, createdAt: AT, templateName: "waitlist-offer" })).rejects.toThrow("db down");
   });
 });

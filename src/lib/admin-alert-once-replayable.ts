@@ -129,8 +129,8 @@ export type EmailComplaintReplayAlert = {
   suppressionId: string;
   complaintType: ComplaintType;
   complainedEmailLogId: string | null;
-  /** When it was raised (ISO): a lift of the block after it withdraws the alert (#5568). Absent on a row stored before #5568. */
-  raisedAt?: string;
+  /** The block's `liftCount` when it was raised: a lift since withdraws the alert (#5568). Absent on a row stored before #5568. */
+  liftCount?: number;
 };
 export type ReplayableAdminAlert = PaymentRecoveryReplayAlert | XeroSyncErrorReplayAlert | EmailComplaintReplayAlert;
 
@@ -172,7 +172,7 @@ export function parseStoredReplayableAlert(value: Prisma.JsonValue | null): Stor
   } else if (fields.kind === "email-complaint") {
     if (!strings("suppressionId", "complaintType")) return null;
     if (fields.complainedEmailLogId !== null && typeof fields.complainedEmailLogId !== "string") return null;
-    if (fields.raisedAt !== undefined && (typeof fields.raisedAt !== "string" || Number.isNaN(Date.parse(fields.raisedAt)))) return null;
+    if (fields.liftCount !== undefined && !Number.isInteger(fields.liftCount)) return null;
   } else {
     return null;
   }

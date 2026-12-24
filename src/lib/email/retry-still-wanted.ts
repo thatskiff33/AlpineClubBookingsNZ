@@ -24,6 +24,7 @@ export interface RetryCandidate {
   id: string;
   bookingId: string | null;
   reportedSuppressionId: string | null;
+  reportedBlockLiftCount: number | null;
   createdAt: Date;
 }
 
@@ -43,7 +44,8 @@ export const STILL_WANTED_TEMPLATE_NAMES: readonly string[] = [...STILL_WANTED_C
 export async function emailStillWanted(row: RetryCandidate & { templateName: string }): Promise<true | string> {
   const load = STILL_WANTED_CHECKS.get(row.templateName);
   if (!load) return true;
-  return (await load())({ id: row.id, bookingId: row.bookingId, reportedSuppressionId: row.reportedSuppressionId, createdAt: row.createdAt });
+  const { id, bookingId, reportedSuppressionId, reportedBlockLiftCount, createdAt } = row;
+  return (await load())({ id, bookingId, reportedSuppressionId, reportedBlockLiftCount, createdAt });
 }
 
 /**
