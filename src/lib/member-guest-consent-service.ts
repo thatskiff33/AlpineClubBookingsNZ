@@ -999,6 +999,15 @@ export async function finaliseMemberGuestConsentTransition(params: {
     });
   }
 
+  // `INV-LOCKOUT-073`: the owner's email about this names a credit, never an
+  // amount to pay, so an Internet Banking increase (a promotion the guest held)
+  // is asked for on its own, as an officer's silent removal is. Before the Xero
+  // step, so a stall there cannot lose the request, and not awaited, so a slow
+  // mail server cannot hold up the Xero step. Never throws.
+  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.paymentRequest) {
+    void sendSilentEditPaymentRequest({ edit: outcome.paymentRequest, additionalMint: { additionalAskRetired: mint?.additionalAskRetired ?? false }, actorMemberId }, format);
+  }
+
   if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.xeroSettlement) {
     try {
       await queueGuestRemovalXeroSettlement(outcome.xeroSettlement, {
@@ -1010,13 +1019,6 @@ export async function finaliseMemberGuestConsentTransition(params: {
     } catch (err) {
       logger.error({ err, bookingId, guestId }, "Failed to queue Xero settlement for a member-guest consent removal");
     }
-  }
-
-  // `INV-LOCKOUT-073`: the owner's email about this names a credit, never an
-  // amount to pay, so an Internet Banking increase (a promotion the guest held)
-  // is asked for on its own, as an officer's silent removal is. Never throws.
-  if ((outcome.outcome === "DECLINED" || outcome.outcome === "EXPIRED") && outcome.paymentRequest) {
-    await sendSilentEditPaymentRequest({ edit: outcome.paymentRequest, additionalMint: { additionalAskRetired: mint?.additionalAskRetired ?? false }, actorMemberId }, format);
   }
 
   await notifyMemberGuestConsentOutcome({

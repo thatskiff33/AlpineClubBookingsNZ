@@ -79,9 +79,11 @@ export async function sendBookingChangeInvoiceEmail(params: {
  * after credit and how to pay, in the "Booking Modified" email's own words
  * (`internetBankingAskNote`), and nothing about what changed.
  *
- * `sendSilentEditPaymentRequest` decides when it goes. Durably queued for the
- * email retry worker, which asks whether it is still wanted before every send.
- * The per-booking "No emails" switch still withholds it.
+ * `sendSilentEditPaymentRequest` decides when it goes. Sent now, as "Booking
+ * Modified" is, on a durable row keyed on the edit: a send that fails is the
+ * email retry job's, which asks whether it is still wanted before it sends
+ * (`silentEditPaymentRequestStillWanted`). The per-booking "No emails" switch
+ * still withholds it.
  */
 export async function sendBookingChangePaymentRequestEmail(params: {
   bookingId: string;
@@ -97,6 +99,8 @@ export async function sendBookingChangePaymentRequestEmail(params: {
   paymentReference: string | null;
   /** One request per edit (`silentEditPaymentRequestKey`). */
   idempotencyKey: string;
+  /** Told the row's id once it is written, which a send that then fails cannot return. */
+  onAttemptLogged?: (emailLogId: string) => void;
   lodgeId?: string | null;
 },
   format: ClubFormat,
@@ -123,7 +127,7 @@ export async function sendBookingChangePaymentRequestEmail(params: {
       paymentNote,
     },
     idempotencyKey: params.idempotencyKey,
-    deferDelivery: true,
+    onAttemptLogged: params.onAttemptLogged,
     lodgeId: params.lodgeId,
   });
 }

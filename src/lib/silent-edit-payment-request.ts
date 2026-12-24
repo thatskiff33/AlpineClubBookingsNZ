@@ -21,8 +21,16 @@
  * invoice before the edit bills the difference on a gap invoice with its own
  * notice, which says an earlier payer need not pay again.
  *
- * NEVER A STALE AMOUNT. The row is sent by the email retry job, which asks
- * `silentEditPaymentRequestStillWanted` before every send, the first included.
+ * SENT NOW, as "Booking Modified" is: straight after the commit, with the
+ * edit's own figures, on a durable row keyed on the edit. So a second edit
+ * finds the member already asked, as it does after an emailed edit, and asks
+ * for its own change in its own message.
+ *
+ * NEVER A STALE AMOUNT. Only a first send that failed or was interrupted is
+ * left to the email retry job, which asks `silentEditPaymentRequestStillWanted`
+ * before it sends. A second edit made in that gap retires the first request
+ * unsent, and nothing replaces it: the reason is on the Email Deliverability
+ * page for an officer.
  */
 import type { AdditionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
@@ -40,7 +48,7 @@ import { sendBookingChangePaymentRequestEmail } from "@/lib/email/booking-change
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";
 import type { EmailSendOutcome } from "@/lib/email/core";
 import { isLeftForTheEmailRetryJob } from "@/lib/email/send-outcome";
-import { readHoldPaymentEvidence } from "@/lib/internet-banking-hold-payment-evidence";
+import { type HoldInvoiceReading, type HoldPaymentEvidence, readHoldPaymentEvidence } from "@/lib/internet-banking-hold-payment-evidence";
 import logger from "@/lib/logger";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 import { primaryInvoiceDueCents } from "@/lib/primary-invoice-bills-increase";
@@ -86,16 +94,21 @@ function silentEditPaymentRequestOf(id: string): { bookingModificationId: string
   return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? { bookingModificationId, amountCents } : null;
 }
 
-/** Why a request will not go, for the audit row; null when its row is the email retry job's to send. */
-function notQueuedReason(outcome: EmailSendOutcome): string | null {
-  return isLeftForTheEmailRetryJob(outcome) || !("reason" in outcome) ? null : outcome.reason;
+/** What became of a request's first send: it went, its row is the email retry job's to send, or it will not go. */
+type RequestSendResult = { kind: "sent" } | { kind: "delayed" | "notSent"; reason: string };
+
+function requestSendResult(outcome: EmailSendOutcome): RequestSendResult {
+  const reason = "reason" in outcome ? outcome.reason : outcome.status;
+  if (isLeftForTheEmailRetryJob(outcome)) return { kind: "delayed", reason };
+  return outcome.status === "sent" ? { kind: "sent" } : { kind: "notSent", reason };
 }
 
 /**
  * Ask the member for what an edit left owing, after the edit has committed.
  * Sends nothing unless the edit's unemailed primary invoice bills it. The edit
- * stands whatever happens here, so this never throws: a request that could not
- * be queued is audited as not sent, for the officer to follow up.
+ * stands whatever happens here, so this never throws: the audit row says
+ * whether the request went, waits for the email retry job, or will not go and
+ * is the officer's to follow up.
  */
 export async function sendSilentEditPaymentRequest(
   params: {
@@ -112,7 +125,8 @@ export async function sendSilentEditPaymentRequest(
   if (!terms.asksAmountNowDue) return;
   const amountCents = terms.additionalAmountCents;
   const bookingId = edit.booking.id;
-  let notSentBecause: string | null;
+  let logged = false;
+  let result: RequestSendResult;
   try {
     const outcome = await sendBookingChangePaymentRequestEmail(
       {
@@ -125,32 +139,37 @@ export async function sendSilentEditPaymentRequest(
         amountCents,
         paymentReference: edit.paymentReference,
         idempotencyKey: silentEditPaymentRequestKey(edit.bookingModificationId, amountCents),
+        onAttemptLogged: () => { logged = true; },
         lodgeId: edit.booking.lodgeId,
       },
       format,
     );
     // The first send of this edit's request already audited it.
     if (outcome.status === "already_recorded") return;
-    notSentBecause = notQueuedReason(outcome);
+    result = requestSendResult(outcome);
   } catch (err) {
-    logger.error({ err, bookingId, bookingModificationId: edit.bookingModificationId }, "Failed to queue the payment request of a booking edit saved without emailing");
-    notSentBecause = "send_failed";
+    logger.error({ err, bookingId, bookingModificationId: edit.bookingModificationId }, "Failed to send the payment request of a booking edit saved without emailing");
+    // With its row written, the email retry job sends it; without one, nothing will.
+    result = { kind: logged ? "delayed" : "notSent", reason: "send_failed" };
   }
   const asked = `Internet Banking payment request for ${formatCents(amountCents, format)}`;
-  const metadata = { bookingId, amountCents, ...(notSentBecause ? { reason: notSentBecause } : {}) };
+  const metadata = { bookingId, amountCents, ...(result.kind === "sent" ? {} : { reason: result.reason }) };
+  const notSent = result.kind === "notSent";
   logAudit({
-    action: notSentBecause ? "booking.paymentRequest.notSent" : "booking.paymentRequest.sent",
+    action: `booking.paymentRequest.${result.kind}`,
     memberId: params.actorMemberId,
     targetId: bookingId,
     subjectMemberId: edit.memberId,
     entityType: "BookingModification",
     entityId: edit.bookingModificationId,
     category: "payment",
-    severity: notSentBecause ? "important" : "info",
-    outcome: notSentBecause ? "failure" : "success",
-    summary: notSentBecause
-      ? `${asked} was not sent to the member (${notSentBecause}); the booking change email was not sent either`
-      : `${asked} queued to the member; the booking change email was not sent`,
+    severity: notSent ? "important" : "info",
+    outcome: result.kind === "sent" ? "success" : "failure",
+    summary: {
+      sent: `${asked} sent to the member; the booking change email was not sent`,
+      delayed: `${asked} could not be sent yet; the email retry job will try again if it is still owing. The booking change email was not sent`,
+      notSent: `${asked} was not sent to the member (${"reason" in result ? result.reason : ""}); the booking change email was not sent either`,
+    }[result.kind],
     details: JSON.stringify(metadata),
     metadata,
     ipAddress: params.ipAddress,
@@ -161,11 +180,45 @@ export async function sendSilentEditPaymentRequest(
 const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
 
 /**
+ * How long the check waits for the invoice read. xero-node gives its HTTP
+ * client no time limit, and the email retry job starts no run while one is
+ * going, so a connection that stalls here would stop every later run.
+ */
+const INVOICE_READ_DEADLINE_MS = 30_000;
+
+/** The booking's invoices as Xero shows them, or `unreadable` once the deadline passes. The read itself never rejects. */
+async function readInvoicesWithinDeadline(hold: Parameters<typeof readHoldPaymentEvidence>[0]): Promise<HoldPaymentEvidence> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<HoldPaymentEvidence>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ kind: "unreadable", readStartedAt: new Date(), reason: `Xero did not answer within ${INVOICE_READ_DEADLINE_MS / 1000} seconds`, notFound: false }),
+      INVOICE_READ_DEADLINE_MS,
+    );
+  });
+  return Promise.race([readHoldPaymentEvidence(hold, DEFERRABLE_XERO_READ), deadline]).finally(() => clearTimeout(timer));
+}
+
+const CHECK_XERO = "check Xero, and ask the member yourself if it is still owing";
+
+/**
+ * Why money on the booking's invoices retires a request for `askedCents`, and
+ * what may be left of it. Only cash on the primary invoice pays the request; a
+ * credit not yet allocated there makes its amount due too high, never too low.
+ */
+function moneyArrivedReason(evidence: Extract<HoldPaymentEvidence, { kind: "paid" }>, primary: HoldInvoiceReading | undefined, askedCents: number, format: ClubFormat): string {
+  if (evidence.paidInFull) return "the booking's invoice has been paid";
+  if (!primary?.cashComplete) return `money has arrived on the booking's invoice, and it is not clear how much of the ${formatCents(askedCents, format)} asked for is left: ${CHECK_XERO}`;
+  const leftCents = Math.min(askedCents - primary.paidCents, primary.amountDueCents ?? askedCents);
+  if (leftCents <= 0) return "the booking's invoice has been paid";
+  return `${formatCents(primary.paidCents, format)} has arrived on the booking's invoice, so ${formatCents(leftCents, format)} of the ${formatCents(askedCents, format)} asked for may still be owing: check Xero, and ask the member for the rest yourself`;
+}
+
+/**
  * The email retry job's "still wanted?" check for the payment request
- * (`email/retry-still-wanted.ts`), before its first send and before every
- * retry: only while the booking still owes exactly what the row asks for and no
- * money has arrived for it. Otherwise the row is retired and says why, for an
- * officer, on the Email Deliverability page.
+ * (`email/retry-still-wanted.ts`), when its first send failed or was
+ * interrupted: only while the booking still owes exactly what the row asks for
+ * and no money has arrived for it. Otherwise the row is retired and says why,
+ * for an officer, on the Email Deliverability page.
  *
  * WHICH CREDIT. Until the invoice is linked the amount due is worked out as the
  * edit did, from the unallocated credit. The allocation then stamps that
@@ -178,8 +231,13 @@ const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
  * payments the inbound sync recorded. Outside any transaction. While neither
  * can say, this throws and the job leaves the row for its next run, for one
  * day; after that a request that may already be paid is not sent. That next run
- * is the retry, so the read makes one attempt and never holds up the other
- * emails behind a rate limit.
+ * is the retry, so the read makes one attempt within a deadline and never holds
+ * up the other emails behind a rate limit or a stalled connection.
+ *
+ * WHAT XERO SAYS IS DUE. The treasurer can clear the invoice without money: a
+ * credit note, or voiding it. So a primary invoice that shows less due than the
+ * row asks for retires it. An applied credit still to be allocated only makes
+ * Xero's figure higher.
  *
  * A LATER INCREASE. The body states everything the booking owes and says it
  * replaces any earlier amount. So a later increase retires it, and the reason
@@ -240,13 +298,20 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
     const mismatch = `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(askedCents, format)} asked for`;
     return dueCents > 0 ? `${mismatch}: check that the member was asked for it` : mismatch;
   }
-  const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId }, DEFERRABLE_XERO_READ);
-  if (evidence.kind === "paid") return "money has arrived on the booking's invoice";
-  if (evidence.kind === "unreadable") {
+  const evidence = await readInvoicesWithinDeadline({ ...payment, bookingId: row.bookingId });
+  if (evidence.kind === "no-invoice") return true;
+  const primary = "invoices" in evidence ? evidence.invoices.find((invoice) => invoice.invoiceId === payment.xeroInvoiceId) : undefined;
+  if (evidence.kind === "paid") return moneyArrivedReason(evidence, primary, askedCents, await getClubFormat());
+  if (evidence.kind === "unreadable" || !primary || (primary.amountDueCents === null && !primary.voided)) {
     if (Date.now() - row.createdAt.getTime() < UNREADABLE_INVOICE_WAIT_MS) {
-      throw new Error(`Cannot tell whether the booking's invoice has been paid: ${evidence.reason}`);
+      throw new Error(`Cannot tell whether the booking's invoice has been paid: ${evidence.kind === "unreadable" ? evidence.reason : "Xero gave no amount due"}`);
     }
-    return "Xero could not say whether the booking's invoice has been paid: check it, and ask the member yourself if it is still owing";
+    return `Xero could not say whether the booking's invoice has been paid: ${CHECK_XERO}`;
+  }
+  if (primary.voided) return `the booking's invoice has been voided in Xero: ${CHECK_XERO}`;
+  if (primary.amountDueCents !== null && primary.amountDueCents < askedCents) {
+    const format = await getClubFormat();
+    return `the booking's invoice shows ${formatCents(primary.amountDueCents, format)} due in Xero, not the ${formatCents(askedCents, format)} asked for: ${CHECK_XERO}`;
   }
   return true;
 }
