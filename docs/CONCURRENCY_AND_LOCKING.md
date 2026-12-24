@@ -821,6 +821,7 @@ not asked to email them. Two cases mark nothing, so an earlier create stays as i
 was and may still have Xero email it: an enqueue that finds the booking's create
 resolved by hand in Xero returns before the marking, and an edit saved while the
 Xero module is off (or its setting cannot be read) queues and marks nothing.
+
 Each mark is a status-guarded `updateMany` of
 `XeroSyncOperation.invoiceEmailDelivery` alone. It takes no advisory key and is
 in no tier (`INV-LOCK-001`), so there is no order to compose (`INV-LOCK-002`)
@@ -847,7 +848,8 @@ Limits. The first three favour the email:
   the first fails, the create fails before any invoice exists.
 - A marking that fails beside a live create, or after the insert, is logged, not
   thrown, so the edit still queues its credit allocation; so is a failed read, or
-  mark, after another caller's insert. A create of the invoice may then stay
+  mark, after another caller's insert. A failure of the first statement alone
+  loses nothing: the last one covers the same creates and still runs. A create of the invoice may then stay
   unmarked and Xero may email it, on that run or a retry. The log gives the row
   the caller was handed, its status and instruction, and the key all the
   invoice's creates share, and tells the officer to check Xero and give the

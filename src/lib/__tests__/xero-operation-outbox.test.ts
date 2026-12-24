@@ -843,6 +843,15 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
       expect(vi.mocked(logger.error)).not.toHaveBeenCalled();
     });
 
+    it("queues the edit's create when only marking the failed ones fails, as the next statement marks them too (#5603)", async () => {
+      mocks.updateManyOperation.mockRejectedValueOnce(new Error("connection lost")).mockResolvedValue({ count: 1 });
+
+      await enqueueXeroBookingInvoiceOperation("booking_1", { invoiceEmailDelivery: "ASKED_BY_EDIT" });
+
+      expect(mocks.updateManyOperation.mock.calls.slice(0, 2)).toEqual([[failedCreatesMarking], [runningCreateMarking]]);
+      expect(mocks.startXeroSyncOperation).toHaveBeenCalledTimes(1);
+    });
+
     it("still refuses the edit's create when marking fails with none to reuse, as nothing is queued yet", async () => {
       mocks.updateManyOperation.mockRejectedValue(new Error("connection lost"));
 

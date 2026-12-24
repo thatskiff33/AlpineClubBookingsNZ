@@ -81,12 +81,11 @@ function createsXeroWouldEmail(bookingId: string, paymentId: string) {
  * have been claimed by a Retry behind the edit's own. So a live row an edit has
  * marked never stands for the others.
  *
- * With a live create the edit goes on to queue its credit allocation, which a
- * failure here must not stop, so it is logged; and a failure of the first
- * statement alone leaves the last, which covers the failed creates too, to mark
- * them all. With none nothing is queued yet,
- * and it is thrown: the edit queues neither, and mints no create beside an
- * unmarked failed one.
+ * A failure of the first statement leaves the last, which covers the failed
+ * creates too, to mark them all. If that fails as well: with a live create the
+ * edit goes on to queue its credit allocation, which a failure here must not
+ * stop, so it is logged. With none nothing is queued yet, and it is thrown: the
+ * edit queues neither, and mints no create beside an unmarked failed one.
  */
 export async function markBookingInvoiceCreatesAskedByEdit(
   bookingId: string,
@@ -98,7 +97,7 @@ export async function markBookingInvoiceCreatesAskedByEdit(
   const failedCreatesMarked = await markFailedCreates(bookingId, paymentId).then(
     () => true,
     (error: unknown) => {
-      if (!live) throw error;
+      logger.warn({ err: error, bookingId }, "Could not mark a booking's failed primary Xero invoice creates; marking every one that can still run instead (#5603)");
       return false;
     },
   );
