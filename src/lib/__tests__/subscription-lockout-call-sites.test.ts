@@ -292,8 +292,10 @@ describe("the payment path is DELIBERATELY ungated (#2779, INV-LOCKOUT-069)", ()
     const source = readRepoFile(
       "src/app/api/bookings/[id]/confirm-draft/route.ts",
     );
+    // The refusal itself lives in `draftConfirmationRefusal`; that it answers a
+    // priced draft is pinned in `issue-2266-draft-review-doors.test.ts`.
     const pricedDraftRefusal = source.indexOf(
-      "Use the payment flow to complete non-zero bookings",
+      "const refusal = draftConfirmationRefusal(booking);",
     );
     const subscriptionGate = source.indexOf(
       'subscriptionLockoutMode === "HARD_BLOCK"',

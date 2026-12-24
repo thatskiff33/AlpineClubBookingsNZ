@@ -116,6 +116,37 @@ describe("booking request contact picker: the check made on opening", () => {
     failed: REQUEST_CONTACT_CHECK_FAILED,
   });
 
+  describe("while it is still running", () => {
+    const CHECKING = /Checking for existing contacts that match this request/;
+    function renderWaiting() {
+      let answer!: (response: Response) => void;
+      renderPicker(() => new Promise<Response>((resolve) => { answer = resolve; }), found, "create");
+      expect(screen.getByRole("status")).toHaveTextContent(CHECKING);
+      return (response: Response) => act(async () => answer(response));
+    }
+
+    it.each<[string, Answer, () => void]>([
+      ["a match", found, () => expect(screen.getByText("Ridge School")).toBeInTheDocument()],
+      ["nobody", none, () => expect(screen.queryByRole("alert")).not.toBeInTheDocument()],
+      ["a refusal", refused, () => expect(screen.getByRole("alert")).toHaveTextContent(DUPLICATE)],
+    ])("says it is checking, until it answers with %s", async (_label, reply, expectShown) => {
+      const answer = renderWaiting();
+      await answer(await reply());
+
+      expect(screen.queryByText(CHECKING)).not.toBeInTheDocument();
+      expectShown();
+    });
+
+    it("stops saying so once the officer has chosen a contact", async () => {
+      renderWaiting();
+      fireEvent.click(screen.getByLabelText(/Map to an existing/));
+      typeSearch("ridge");
+      fireEvent.click(await screen.findByText("Ridge School"));
+
+      expect(screen.queryByText(CHECKING)).not.toBeInTheDocument();
+    });
+  });
+
   it("says a new contact could be a duplicate, until one is chosen", async () => {
     renderPicker(refused, found);
     expect(await screen.findByRole("alert")).toHaveTextContent(DUPLICATE);

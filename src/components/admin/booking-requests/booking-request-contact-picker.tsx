@@ -59,6 +59,9 @@ export function BookingRequestContactPicker({
   const [results, setResults] = useState<ContactSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  // The check made on opening is still running. Said on screen, because silence
+  // reads as "no match" and approving then can make a duplicate (ALP-1087).
+  const [checkingSuggestions, setCheckingSuggestions] = useState(true);
   // Why each check got no answer, or null. Kept apart from an empty list, so a
   // failed search never reads as "no matching contacts" (#5347).
   const [suggestionsRefusal, setSuggestionsRefusal] = useState<string | null>(null);
@@ -69,6 +72,7 @@ export function BookingRequestContactPicker({
   // Organisation/School contact so the admin can map to it or create new).
   useEffect(() => {
     let active = true;
+    setCheckingSuggestions(true);
     setSuggestionsRefusal(null);
     void checkContacts<ContactSuggestion>(
       `/api/admin/booking-requests/${requestId}/contacts`,
@@ -78,6 +82,7 @@ export function BookingRequestContactPicker({
       if (!active) return;
       setSuggestions(check.contacts);
       setSuggestionsRefusal(check.refusal);
+      setCheckingSuggestions(false);
     });
     return () => {
       active = false;
@@ -188,6 +193,12 @@ export function BookingRequestContactPicker({
             Change
           </Button>
         </div>
+      ) : null}
+
+      {checkingSuggestions && !contactChosen ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          Checking for existing contacts that match this request…
+        </p>
       ) : null}
 
       {/* Suggestions surfaced from the request's own email/name. Shown until a
