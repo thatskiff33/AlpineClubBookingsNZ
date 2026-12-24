@@ -9341,8 +9341,11 @@ finds the mark and holds, or the close finds the refund already used and answers
 together (both hold) and a refund that fails between the ledger write and the
 mark (no mark, nothing sent). A door or the runner that marks or closes a row
 without this lock does so with refunds Stripe made under that row's own key, so
-it uses no other row's. Limit: a refund Stripe makes after the listing was read
-is not seen.
+it uses no other row's. `charge.refunded` marks a dead row without it too, and
+pairs by the row's metadata, charge, cents and window under the #4312 rules.
+Limits: a refund Stripe makes after the listing was read is not seen, and a
+slice another refund has already paid is not checked, because nothing is sent
+for it.
 
 Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
 #5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the

@@ -42,6 +42,9 @@ type DebtSenders = { rows: ReadonlySet<CardRefundSenderRow>; unproved: string[] 
 
 const sliceKeyOf = (refund: Stripe.Refund | undefined) => refund?.metadata?.[REFUND_SLICE_KEY_METADATA];
 
+/** Not the app's: no app door's metadata (`cardRefundDoorOf`), and no slice key, which only the app stamps. */
+export const madeOutsideApp = (refund: Stripe.Refund) => sliceKeyOf(refund) === undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
+
 const rowMarks = (row: CardRefundSenderRow) => madeRefundIdsOfPlan(parseRefundAllocationPlan(row.allocationPlan));
 
 /**
@@ -65,9 +68,9 @@ function rowsThatSentSlice(
       const key = sliceKeyOf(listed.get(refundId));
       return rowMarks(row).includes(refundId) || (key !== undefined && isRefundSliceKeyOfAnyGeneration(key, cardRefundOperationStripeKeyPrefix(row), slice));
     });
-  const madeOutsideApp = (refundId: string) => {
+  const provedOutsideApp = (refundId: string) => {
     const refund = listed.get(refundId);
-    return refund !== undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
+    return refund !== undefined && madeOutsideApp(refund);
   };
   const senders = new Set<CardRefundSenderRow>();
   const replannedFor: string[] = [];
@@ -85,14 +88,14 @@ function rowsThatSentSlice(
     if (!raisedFor) continue;
     const makers = makersOf(raisedFor);
     if (makers.length === 0) {
-      if (!madeOutsideApp(raisedFor)) unproved.push(raisedFor);
+      if (!provedOutsideApp(raisedFor)) unproved.push(raisedFor);
       if (sent?.madeByOperationId) makers.push(...[rows.get(sent.madeByOperationId)].filter((maker) => maker !== undefined));
     }
     next.push(...makers);
   }
   for (const refundId of replannedFor) {
     const makers = makersOf(refundId);
-    if (!(makers.length === 0 ? madeOutsideApp(refundId) : makers.some((maker) => senders.has(maker)))) unproved.push(refundId);
+    if (!(makers.length === 0 ? provedOutsideApp(refundId) : makers.some((maker) => senders.has(maker)))) unproved.push(refundId);
   }
   return { rows: senders, unproved };
 }

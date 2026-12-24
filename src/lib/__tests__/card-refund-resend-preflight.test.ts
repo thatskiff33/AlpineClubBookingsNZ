@@ -237,6 +237,13 @@ describe("card refund preflight", () => {
       expect(updateMany).not.toHaveBeenCalled();
     });
 
+    it("names a dashboard refund that holds it too, each refund once", async () => {
+      list.mockResolvedValue([refund({ metadata: { bookingId: "booking-test", [REFUND_SLICE_KEY_METADATA]: presentKey } }), refund({ id: "re_dashboard" })]);
+      liveAnswered.mockResolvedValue(["re_test"]);
+      evidence([ownRow(), closed({ allocationPlan: [{ ...args.plan[0], madeRefundId: "re_test" }] })], [ledgerRow("re_test"), ledgerRow("re_dashboard")]);
+      await expect(checkCardRefundResend(args)).rejects.toMatchObject({ constructor: AppRefundBeforeResendError, stripeRefundIds: ["re_test", "re_dashboard"] });
+    });
+
     it.each([
       ["the row it would fill is still open, so that row still owes", [closed({ status: "FAILED", succeededAt: null })], [ledgerRow("re_test")]],
       ["the closed row closed before it was recorded", [closed({ succeededAt: new Date("2026-06-30T23:59:00.000Z") })], [ledgerRow("re_test")]],

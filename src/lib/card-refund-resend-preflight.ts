@@ -3,7 +3,7 @@ import { Prisma, type PaymentRecoveryOperation, type PaymentTransaction } from "
 import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
-import { earlierKeyRefundsToHold, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
+import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
 import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import {
@@ -178,7 +178,6 @@ export async function preflightCardRefundResend({
         errorMessage: error instanceof Error ? error.message : String(error),
       }).catch(() => {});
     });
-    if (held.length > 0) throw new AppRefundBeforeResendError([...held]);
     const unexpected: string[] = [];
     if (settled) {
       for (const refundId of settled.holdingByOperation.get(operation.id) ?? []) {
@@ -210,6 +209,8 @@ export async function preflightCardRefundResend({
     }
     // Conclusive evidence must hold the row even if another charge's read
     // would fail. No further provider reads are needed to refuse every slice.
+    // The app's own refund may be one the money already went on, so its message wins, with every refund to check.
+    if (held.length > 0) throw new AppRefundBeforeResendError([...new Set([...held, ...unexpected])]);
     if (unexpected.length > 0) throw new UnattributedCardRefundBeforeResendError(unexpected);
     if (markError) throw markError;
   }
@@ -252,9 +253,8 @@ async function markSlicesMadeUnderTheirKeys({
   matched: Set<string>;
 }): Promise<{ plan: RefundAllocationSlice[]; written: boolean; hold: string[] }> {
   const onPlan = new Set(madeRefundIdsOfPlan(plan));
-  const madeByApp = (refund: Stripe.Refund) => Boolean(refund.metadata?.[REFUND_SLICE_KEY_METADATA]) || cardRefundDoorOf(refund.metadata) !== "outside-app";
   // Every refund the app made here is on this plan already: no read and no lock.
-  if (!counted.some((refund) => !onPlan.has(refund.id) && madeByApp(refund))) return { plan, written: false, hold: [] };
+  if (!counted.some((refund) => !onPlan.has(refund.id) && !madeOutsideApp(refund))) return { plan, written: false, hold: [] };
   return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, operation.paymentId);
     const payment = await tx.payment.findUnique({

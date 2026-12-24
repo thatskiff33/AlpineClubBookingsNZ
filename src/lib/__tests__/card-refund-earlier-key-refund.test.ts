@@ -80,6 +80,7 @@ describe("a refund whose slice key no row of this debt builds", () => {
   });
   it.each([
     ["the failed refund is the app's and names no row", [unstamped("re_failed", cancel)]],
+    ["the failed refund carries only a slice key, which no row here builds", [stamped("re_failed", row("lost"), {})]],
     ["Stripe does not list the failed refund", []],
   ])("holds when %s", (_why, failed) => {
     expect(holds(raised, [cancel], [stamped("re_app", gone)], failed)).toEqual(["re_app"]);

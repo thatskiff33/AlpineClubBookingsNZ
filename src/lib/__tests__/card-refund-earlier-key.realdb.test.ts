@@ -290,8 +290,14 @@ async function resentTwice(debt: Debt) {
     await seedHistoryFixtures(db, PREFIX);
   }, 60_000);
   // Every refund here is made before the app's clock, so a row raised for one's failure is raised after them all.
-  beforeEach(() => { vi.setSystemTime(new Date((refundCreatedSeconds + 3_600) * 1000)); });
+  // The race harness runs many suites on one clock, so each case hands back the instant it found.
+  let found: Date;
+  beforeEach(() => {
+    found = new Date();
+    vi.setSystemTime(new Date((refundCreatedSeconds + 3_600) * 1000));
+  });
   afterEach(() => {
+    vi.setSystemTime(found);
     vi.restoreAllMocks();
     resetStripeRaceHooks();
   });
