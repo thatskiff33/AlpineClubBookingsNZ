@@ -927,8 +927,8 @@ export async function createStructuredAuditLog(
  * Fire-and-forget: failures are logged but don't block the calling operation.
  */
 export function logAudit(params: AuditLogParams): void {
-  void createAuditLog(params)
-    .catch((err) => {
-      logger.error({ err }, "Failed to write audit log");
-    });
+  const { action, targetId, entityType, entityId } = params;
+  void createAuditLog(params).catch((err) =>
+    logger.error({ err, action, targetId, entityType, entityId }, "Failed to write audit log"),
+  );
 }
