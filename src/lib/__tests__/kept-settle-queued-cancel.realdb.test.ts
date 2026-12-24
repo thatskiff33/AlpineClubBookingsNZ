@@ -25,12 +25,12 @@
  * Now the keep decides the whole refunded total from the links in its own
  * transaction, and the note sync's allocation write takes the Payment row
  * first and decides the total under it, so whichever commits second counts the
- * correction, and the cancel queued behind both reads it.
+ * correction, and a cancel never reads its allocation without its cents.
  *
  * #5251 (owner decision 28 Nov 2026): the note's own status write takes the
  * Payment rows the note is counted on before it writes the status, and
- * decides each total again under them, so a note voided while the settle runs
- * is never counted by the settle and then read by a queued cancel (VOID cases).
+ * decides each total again under them, so a cancel queued behind the settle
+ * never reads a note voided while it ran as still counted (VOID cases).
  * #5561: those cases cut the price below the receipt, so the credit is capped at
  * the price and cannot tell the two apart; PRICE UNCAPPED proves it on the credit.
  *
