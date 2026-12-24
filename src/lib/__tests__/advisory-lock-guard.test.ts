@@ -2464,7 +2464,10 @@ describe("advisory lock guard (#182 / H1 regression class)", { timeout: CENSUS_T
     // The paid cancel's ask runs on the claim's own client, after the claim is won.
     const cancelAsk = stripComments(sources.find(({ rel }) => rel === "src/lib/xero-inbound/uncounted-note-cancel.ts")?.text ?? "");
     expect(cancelAsk).toContain("writeUncountedNoteMarker(tx, {");
-    expect(cancelAsk).not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal|\.update|sendAdmin/);
+    // Its one update settles an ask not yet emailed, guarded by what it read: the sender stamps a sent alert without the row lock.
+    expect(cancelAsk.match(/\.(?:update|upsert|delete|create)\w*\(/g)).toEqual([".updateMany("]);
+    inOrder(cancelAsk, ["await tx.bookingEvent.updateMany({", "where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },", "settled.count !== 1"]);
+    expect(cancelAsk).not.toMatch(/\bprisma\.|pg_advisory|FOR UPDATE|acquireLodgeCapacityLock|lockMemberCreditLedger|lockPaymentForRefundedTotal|sendAdmin/);
     expect(decide).toContain("status: payment.status, refundedAmountCents: payment.refundedAmountCents, updatedAt: payment.updatedAt");
     expect(decide).not.toMatch(/tx\.payment\.update\(|sendBankTransferFloorAlert|notifyXeroSyncError/);
     // The floor alerts go out after every write's commit, outside any transaction: additions and removals.

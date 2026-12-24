@@ -339,7 +339,7 @@ describe("the alert's words (#3979)", () => {
     expect(text).toContain("The app does not know whether the member paid that $100.00, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund. Refund or credit it only if the member paid it and has not had it back.");
     expect(text).not.toContain("has not given that money back");
     // A cancel can give back the same money, and only the payment's refunded amount stops it.
-    expect(text).toContain("If you give the money back outside the app, or the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together, before the booking is cancelled: a later cancellation may otherwise give back some or all of the same money.");
+    expect(text).toContain("If you give the money back outside the app, or the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together. If the booking is not cancelled yet, have that done before it is: a later cancellation may otherwise give back some or all of the same money.");
     expect(text).toContain("If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.");
     expect(text).not.toContain("kept the amount");
     expect(text).not.toContain("audit-ib-settled-cash");
@@ -349,7 +349,7 @@ describe("the alert's words (#3979)", () => {
     expect(uncounted(true)).toContain(stale);
     // Two alerts about one bank transfer never add up to more than stands above it.
     expect(text).not.toContain("An earlier alert");
-    expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00: take off anything given back for the earlier alert that was not recorded on the payment before the booking was cancelled.");
+    expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that $120.00: what is left is the most this alert can still be about, and never more than $100.00.");
   });
 
   it("renders the figures through the club's format", () => {

@@ -56,6 +56,7 @@ beforeEach(() => {
   mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000)]);
   noteLinks.mockResolvedValue([{ xeroObjectId: "cn-1", metadata: null }]);
   asks.mockResolvedValue([]);
+  update.mockResolvedValue({ count: 1 });
 });
 
 describe("what a paid cancel keeps for a credit note no void reported (#5561)", () => {
@@ -108,9 +109,9 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     // Reported in full, though the price then covered part of it: only the rest was ever asked about.
     asks.mockResolvedValue([standingAsk("cn-1", 6_000, { stoppedCents: 10_000 })]);
     await record();
-    // An ask that named no note may have been about any of them.
-    asks.mockResolvedValue([standingAsk(null, 10_000)]);
-    await record();
+    // One still to be emailed that named no note may be about any of them.
+    asks.mockResolvedValue([standingAsk(null, 10_000, { sent: false })]);
+    await record({ paidAboveRefundableCents: 15_000 });
     expect(create).not.toHaveBeenCalled();
     expect(asks).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "booking-1", type: "CANCELLED", reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } }));
   });
@@ -137,6 +138,49 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     await record({ paidAboveRefundableCents: 12_000 });
     await record({ paidAboveRefundableCents: 15_000 });
     expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 12_000 }), note("cn-2", 5_000)]);
+  });
+
+  it("MUTATION: an emailed ask that named no note never silences another note's money", async () => {
+    // The recount's $100 was cn-1's, since put back in full: the $50 kept is cn-2's, which nothing reported.
+    asks.mockResolvedValue([standingAsk(null, 10_000)]);
+    mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true }), allocation("cn-2", 5_000)]);
+    await record({ paidAboveRefundableCents: 5_000 });
+    expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000 })]);
+  });
+
+  it("MUTATION: an ask not yet emailed that may share money with an emailed one says so too, though its figure stands", async () => {
+    asks.mockResolvedValue([standingAsk("cn-1", 10_000), standingAsk("cn-2", 5_000, { sent: false })]);
+    mocks.noteIds.mockResolvedValue(["cn-1", "cn-2"]);
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000), allocation("cn-2", 5_000)]);
+    await record({ paidAboveRefundableCents: 11_000 });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "ask-cn-2" }),
+      data: { amountCents: 5_000, snapshot: expect.objectContaining({ uncountedNote: note("cn-2", 5_000, { withEarlierAlertsCents: 11_000 }) }) },
+    });
+    expect(create).not.toHaveBeenCalled();
+    // Room for both: nothing to say.
+    await record({ paidAboveRefundableCents: 15_000 });
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: an ask whose email failed since the read is read again and still closed; one sent meanwhile stands", async () => {
+    const failedOnce = standingAsk("cn-1", 10_000, { sent: false });
+    const bumped = { ...failedOnce, snapshot: { ...failedOnce.snapshot, alertUndeliveredCount: 1 } };
+    update.mockResolvedValueOnce({ count: 0 });
+    asks.mockResolvedValueOnce([failedOnce]).mockResolvedValueOnce([bumped]);
+    await record({ paidAboveRefundableCents: 0 });
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenLastCalledWith({
+      where: { id: "ask-cn-1", snapshot: { equals: bumped.snapshot } },
+      data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null },
+    });
+
+    update.mockClear().mockResolvedValueOnce({ count: 0 });
+    asks.mockResolvedValueOnce([failedOnce]).mockResolvedValueOnce([standingAsk("cn-1", 10_000)]);
+    await record({ paidAboveRefundableCents: 0 });
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it("MUTATION: an ask not yet emailed is cut to what the cancel keeps above the price, and closed where it keeps nothing", async () => {

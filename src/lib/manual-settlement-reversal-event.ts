@@ -218,7 +218,7 @@ export const IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON =
  * email goes, and the staff timeline says why.
  */
 export const IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON =
-  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking, or its cancellation, accounted for the recorded payment. No email was sent and nothing is needed. This note cancels nothing.";
+  "A Xero credit note that was taking money off this booking's bank transfer stopped counting, or counted for less, but before the email about it was sent the booking, or its cancellation, dealt with the recorded payment. No email was sent. This note cancels nothing.";
 
 /** Three failed sends, as for organiser hand-back alerts (#4446). */
 export const CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED = 3;

@@ -15,10 +15,11 @@
  *
  * THE ASKS ALREADY ON THE BOOKING. One not yet emailed is cut to what the cancel
  * keeps above the price, and closed at nothing: the rest was under the price, so
- * the cancel's own policy has decided it. One already emailed cannot be: nothing
- * says whether the officer has answered it. It never silences money another note
- * left; where the two may be about the same cents, the new ask carries the most
- * both can be about, and the email says so.
+ * the cancel's own policy has decided it, as it decides any money paid. One
+ * already emailed cannot be: nothing says whether the officer has answered it. It
+ * never silences money another note left; where it and an ask still to be emailed
+ * may be about the same cents, that ask carries the most all of them can be
+ * about, and the email says so.
  */
 import { BookingEventType, PaymentSource, type Payment, type Prisma } from "@prisma/client";
 import {
@@ -47,61 +48,87 @@ export async function recordCancelKeptNoteExcess(
   tx: Prisma.TransactionClient,
   input: { payment: Payment; organiserSettled: boolean; paidAboveRefundableCents: number },
 ): Promise<void> {
-  const { payment, paidAboveRefundableCents } = input;
+  const { payment } = input;
   if (payment.source !== PaymentSource.INTERNET_BANKING || input.organiserSettled) return;
-  const asks = await readStandingAsks(tx, payment.bookingId);
-  const stopped = paidAboveRefundableCents > 0 ? await readStoppedNotes(tx, payment) : new Map<string, number>();
-
-  let leftCents = Math.max(0, paidAboveRefundableCents);
-  for (const { id, snapshot } of asks.filter((ask) => ask.snapshot.alertSentAt === null)) {
-    const { creditNoteId, excessCents } = snapshot.uncountedNote;
-    // What its note has put back on the invoice since is not that note's to explain.
-    const noteCents = (creditNoteId !== null ? stopped.get(creditNoteId) : undefined) ?? excessCents;
-    const keptCents = Math.min(excessCents, noteCents, leftCents);
-    leftCents -= keptCents;
-    if (keptCents === excessCents) continue;
-    // Only as it was read: the sender records a sent alert without the row lock, and that must stand.
-    await tx.bookingEvent.updateMany({
-      where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
-      data:
-        keptCents === 0
-          ? { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null }
-          : { amountCents: keptCents, snapshot: { ...snapshot, uncountedNote: { ...snapshot.uncountedNote, excessCents: keptCents } } as unknown as Prisma.InputJsonValue },
-    });
+  const keptAboveCents = Math.max(0, input.paidAboveRefundableCents);
+  const stopped = keptAboveCents > 0 ? await readStoppedNotes(tx, payment) : new Map<string, number>();
+  let plan = planAsks(await readStandingAsks(tx, payment.bookingId), stopped, keptAboveCents);
+  // The sender records a sent or failed email without the row lock. One it wrote since the read is planned for once more.
+  if (!(await settleUnsentAsks(tx, plan.unsent))) {
+    plan = planAsks(await readStandingAsks(tx, payment.bookingId), stopped, keptAboveCents);
+    await settleUnsentAsks(tx, plan.unsent);
   }
-
-  const reportedCents = (creditNoteId: string | null) =>
-    asks.reduce((sum, { snapshot: { uncountedNote } }) => sum + (uncountedNote.creditNoteId === creditNoteId ? uncountedNote.stoppedCents : 0), 0);
-  const unreported = [...stopped]
-    .map(([creditNoteId, cents]) => ({ creditNoteId, cents: cents - reportedCents(creditNoteId) }))
-    .filter(({ cents }) => cents > 0);
-  // An ask that named no note may have reported any of them.
-  const stoppedCents = unreported.reduce((sum, note) => sum + note.cents, 0) - reportedCents(null);
-  const excessCents = Math.min(leftCents, stoppedCents);
-  if (excessCents <= 0) return;
-  const emailedCents = asks.reduce((sum, { snapshot }) => sum + (snapshot.alertSentAt === null ? 0 : snapshot.uncountedNote.excessCents), 0);
+  if (!plan.ask) return;
   await writeUncountedNoteMarker(tx, {
     payment,
     xeroInvoiceNumber: payment.xeroInvoiceNumber,
     owedCents: 0,
     hasSupplementaryInvoice: false,
-    uncountedNote: {
-      creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null,
-      stoppedCents,
-      excessCents,
-      withEarlierAlertsCents: emailedCents + excessCents > leftCents && emailedCents > 0 ? leftCents : null,
-    },
+    uncountedNote: plan.ask,
   });
 }
 
+type StandingAsk = { id: string; snapshot: IbUncountedNoteSnapshot };
+type UncountedNote = IbUncountedNoteSnapshot["uncountedNote"];
+
+/** What each ask not yet emailed should now say, and the one more to write, if any. Pure. */
+function planAsks(asks: StandingAsk[], stopped: Map<string, number>, keptAboveCents: number) {
+  const emailed = asks.filter(({ snapshot }) => snapshot.alertSentAt !== null);
+  const waiting = asks.filter(({ snapshot }) => snapshot.alertSentAt === null);
+  let leftCents = keptAboveCents;
+  const unsent = waiting.map((ask) => {
+    const { creditNoteId, excessCents } = ask.snapshot.uncountedNote;
+    // What its note has put back on the invoice since is not that note's to explain.
+    const noteCents = (creditNoteId !== null ? stopped.get(creditNoteId) : undefined) ?? excessCents;
+    const keptCents = Math.min(excessCents, noteCents, leftCents);
+    leftCents -= keptCents;
+    return { ask, keptCents };
+  });
+
+  const reportedCents = (of: StandingAsk[], creditNoteId: string | null) =>
+    of.reduce((sum, { snapshot: { uncountedNote } }) => sum + (uncountedNote.creditNoteId === creditNoteId ? uncountedNote.stoppedCents : 0), 0);
+  const unreported = [...stopped]
+    .map(([creditNoteId, cents]) => ({ creditNoteId, cents: cents - reportedCents(asks, creditNoteId) }))
+    .filter(({ cents }) => cents > 0);
+  // An ask that named no note may be about any of them, so one still to be emailed speaks for these first. One already
+  // emailed does not: its note may be back on the invoice, and the shared total below covers any cents they share.
+  const stoppedCents = unreported.reduce((sum, note) => sum + note.cents, 0) - reportedCents(waiting, null);
+  const excessCents = Math.max(0, Math.min(leftCents, stoppedCents));
+
+  const emailedCents = emailed.reduce((sum, { snapshot }) => sum + snapshot.uncountedNote.excessCents, 0);
+  const toEmailCents = keptAboveCents - leftCents + excessCents;
+  const withEarlierAlertsCents = emailedCents > 0 && emailedCents + toEmailCents > keptAboveCents ? keptAboveCents : null;
+  const ask: UncountedNote | null =
+    excessCents > 0 ? { creditNoteId: unreported.length === 1 ? unreported[0]!.creditNoteId : null, stoppedCents, excessCents, withEarlierAlertsCents } : null;
+  return { unsent: unsent.map((each) => ({ ...each, withEarlierAlertsCents })), ask };
+}
+
+/** Writes what changed, each only as it was read; false when one had moved on. */
+async function settleUnsentAsks(tx: Prisma.TransactionClient, unsent: ReturnType<typeof planAsks>["unsent"]): Promise<boolean> {
+  let allSettled = true;
+  for (const { ask: { id, snapshot }, keptCents, withEarlierAlertsCents } of unsent) {
+    const { uncountedNote } = snapshot;
+    if (keptCents === uncountedNote.excessCents && withEarlierAlertsCents === uncountedNote.withEarlierAlertsCents) continue;
+    const settled = await tx.bookingEvent.updateMany({
+      where: { id, snapshot: { equals: snapshot as unknown as Prisma.InputJsonValue } },
+      data:
+        keptCents === 0
+          ? { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, amountCents: null }
+          : { amountCents: keptCents, snapshot: { ...snapshot, uncountedNote: { ...uncountedNote, excessCents: keptCents, withEarlierAlertsCents } } as unknown as Prisma.InputJsonValue },
+    });
+    if (settled.count !== 1) allSettled = false;
+  }
+  return allSettled;
+}
+
 /** This booking's open asks, oldest first: emailed, or still to be. */
-async function readStandingAsks(tx: Prisma.TransactionClient, bookingId: string) {
+async function readStandingAsks(tx: Prisma.TransactionClient, bookingId: string): Promise<StandingAsk[]> {
   const events = await tx.bookingEvent.findMany({
     where: { bookingId, type: BookingEventType.CANCELLED, reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { id: true, snapshot: true },
   });
-  return events.flatMap((event): Array<{ id: string; snapshot: IbUncountedNoteSnapshot }> => {
+  return events.flatMap((event): StandingAsk[] => {
     const snapshot = asIbSettlementFigureCheckSnapshot(event.snapshot);
     return snapshot?.uncountedNote ? [{ id: event.id, snapshot }] : [];
   });

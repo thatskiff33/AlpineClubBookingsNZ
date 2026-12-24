@@ -325,7 +325,7 @@ describe("cancel-after-reduction conservation matrix (#1031)", () => {
           );
           const mockTx = {
             $queryRaw: vi.fn().mockResolvedValue([{ held: true }]),
-            bookingEvent: { create: mocks.txBookingEventCreate },
+            bookingEvent: { create: mocks.txBookingEventCreate, findMany: async () => [] },
             // #3835: the reviews settled before the cancel, frozen on its event.
             manualRefundTask: {
               findMany: vi.fn().mockResolvedValue([]),

@@ -5209,10 +5209,9 @@ One live answer per Stripe dashboard refund.
 **Related: `INV-PAY-125`**, **`INV-PAY-126`**, **`INV-ADDPAY-042`**.
 
 - **A credit note that stops counting, or counts for less, leaving a bank
-  transfer above its booking, goes to an officer** (#5561). A kept receipt counts
-  an invoice correction as refunded (`INV-PAY-126`); voiding, unapplying or
-  cutting it raises the money kept.
-- **It moves nothing**: the app cannot tell if the member paid it or had it back.
+  transfer above its booking, goes to an officer** (#5561): voiding, unapplying or
+  cutting an invoice correction raises the money kept.
+- **It moves nothing**: the app cannot tell if the member paid or had it back.
 - **Asked about** (`recordUncountedNoteExcess`): what the payment keeps beyond
   the amount owed (`INV-PAY-119`) and open hand-backs, capped at what the
   change uncovered. An extra payment still asked for and what supplementary
@@ -5221,12 +5220,10 @@ One live answer per Stripe dashboard refund.
 - **A paid cancel** (`recordCancelKeptNoteExcess`) cuts unsent asks to what it
   keeps above the price, then asks about cents none reported (older voids).
 - **A later cancel may return some or all of it**: its cap, price plus change
-  fee, ignores extra payments, supplementary invoices and applied credit. A
-  refund made outside the app is recorded on the payment and its bank-transfer
-  row first ([how](../MAINTENANCE.md#record-a-refund-made-outside-the-app-on-a-bank-transfer-5561)).
-- **The ask** is `INV-PAY-125`'s marker and unmuteable alert, written under the
-  `Payment` row (`INV-LOCK-001`). The inbound cron rechecks it under that row,
-  sends what stands, or closes it.
+  fee, ignores extra payments, supplementary invoices and applied credit. Record a
+  refund made outside the app first ([how](../MAINTENANCE.md#record-a-refund-made-outside-the-app-on-a-bank-transfer-5561)).
+- **The ask** is `INV-PAY-125`'s marker and alert, written under the `Payment`
+  row (`INV-LOCK-001`). The cron rechecks under it, then sends or closes.
 - **Not asked:** the payment's own refund or account-credit note
   (`INV-ADDPAY-042`), no proof of capture (`INV-PAY-126` alerts), an
   organiser-settled joiner.
@@ -5235,7 +5232,8 @@ One live answer per Stripe dashboard refund.
   release, or of an invoice made by hand, still bills. The figure can err
   if one invoice bills several edits (ALP-1070), requests folded, or the primary
   invoice took in the rise. After a policy cancel, a note put back is still
-  asked about.
+  asked about; money kept under the cap is not, even with applied credit above
+  the price.
 - Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
   `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.

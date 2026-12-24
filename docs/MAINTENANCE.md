@@ -4046,9 +4046,10 @@ gets no line for a change made this way, so the nightly money check can then lis
 the booking under **Booking money records disagree**
 ([stuck-states.md](guides/stuck-states.md#the-nightly-money-check-and-credit-faults)).
 A later Xero sync can also email that the refunds Xero accounts for are less than
-the club recorded: this refund has no credit note in Xero yet. The treasurer
-raises one for it by hand, once, as that email says for a refund whose credit
-note was never raised.
+the club recorded, because the app has linked no credit note to this refund. The
+treasurer looks in Xero first. If the money went back **as** a credit note, that
+note is the record: do not raise a second one, or the member is credited twice.
+Only a refund given with no credit note in Xero needs one raised by hand, once.
 
 ### Audit organiser-settled children's refunded mirrors (#3653)
 

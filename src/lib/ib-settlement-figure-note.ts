@@ -61,12 +61,12 @@ export function ibSettlementFigureParagraph(input: {
     }
     if (input.uncountedWithEarlierAlerts) {
       parts.push(
-        `An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than ${input.uncountedWithEarlierAlerts}: take off anything given back for the earlier alert that was not recorded on the payment before the booking was cancelled.`,
+        `An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than ${input.uncountedWithEarlierAlerts}. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that ${input.uncountedWithEarlierAlerts}: what is left is the most this alert can still be about, and never more than ${input.uncountedExcess}.`,
       );
     }
     parts.push(
       `The app does not know whether the member paid that ${input.uncountedExcess}, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund. Refund or credit it only if the member paid it and has not had it back.`,
-      `${noScreenToCorrectABankPayment("you give the money back outside the app, or the recorded amount is wrong")}, before the booking is cancelled: a later cancellation may otherwise give back some or all of the same money.`,
+      `${noScreenToCorrectABankPayment("you give the money back outside the app, or the recorded amount is wrong")}. If the booking is not cancelled yet, have that done before it is: a later cancellation may otherwise give back some or all of the same money.`,
       "If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.",
     );
   }
