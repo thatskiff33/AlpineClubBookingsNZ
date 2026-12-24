@@ -8,8 +8,9 @@
  * and which search hits may join a question — and, since ALP-946, which entries may
  * name a person without a selected record at all. `defineDiagnosticsTool` calls the
  * asserts below, and `invoke.ts` and the registry census ask
- * `requiresPersonalDetailsTick` and `isExemptPersonalRead`. Nothing here reads a database or a request, so the
- * module carries no `server-only` and imports types only.
+ * `requiresPersonalDetailsTick` and `isExemptPersonalRead`. Nothing here reads a
+ * database or a request, so the module carries no `server-only` and imports types
+ * only.
  */
 
 import type { DiagnosticsConsentRecordKind } from "./types";

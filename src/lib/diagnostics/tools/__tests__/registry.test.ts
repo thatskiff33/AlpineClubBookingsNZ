@@ -28,7 +28,16 @@ import {
   type DiagnosticsSelectOnlyToolEntry,
   type DiagnosticsToolEntry,
 } from "../define";
-import { requiresPersonalDetailsTick } from "../personal-detail";
+import {
+  DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS,
+  isExemptPersonalRead,
+  requiresPersonalDetailsTick,
+} from "../personal-detail";
+import {
+  DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS,
+  DIAGNOSTICS_EVENT_ACTOR_TOOLS,
+} from "../packs/audit-actor";
+import { DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID } from "../packs/email-delivery";
 import {
   DIAGNOSTICS_BACKGROUND_JOB_HEALTH_TOOL_ID,
   DIAGNOSTICS_DEPLOYMENT_TOOL_ID,
@@ -794,6 +803,32 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
     eligibility_code_count: MEMBER_ELIGIBILITY_CODES.length,
     observed_at_utc: WIDEST_INSTANT,
   },
+  // ALP-946. `named` is the widest state: it is the only one that carries a name.
+  ...Object.fromEntries(
+    DIAGNOSTICS_EVENT_ACTOR_TOOLS.map((tool) => [
+      tool.id,
+      {
+        event_ref: "0b7c1f2e-0000-4000-8000-0123456789ab",
+        action_code: WIDEST_ACTION_CODE,
+        category_code: "communication",
+        occurred_at_utc: WIDEST_INSTANT,
+        actor_state: "named",
+        actor_first_name: WIDEST_PROJECTED_NAME,
+        actor_last_name: WIDEST_PROJECTED_NAME,
+      },
+    ]),
+  ),
+  [DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID]: {
+    template_name: "whole-lodge-guest-names-reminder",
+    delivery_status: "FAILED",
+    block_reason: "CAPTURE_TRANSPORT_IN_PRODUCTION",
+    handover_state: "UNCONFIRMED",
+    attempts: 999,
+    recipient: "no_member_recorded",
+    created_at: WIDEST_INSTANT,
+    last_attempt_at: WIDEST_INSTANT,
+    sent_at: WIDEST_INSTANT,
+  },
 };
 
 /**
@@ -813,9 +848,23 @@ const EXAMPLE_ARGS: Record<string, unknown> = {
   ...Object.fromEntries(
     DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS.map((tool) => [
       tool.id,
-      { window: "1h", requestId: "req-abc-123" },
+      {
+        window: "1h",
+        requestId: "req-abc-123",
+        actionCode: "booking.cancelled",
+      },
     ]),
   ),
+  ...Object.fromEntries(
+    DIAGNOSTICS_EVENT_ACTOR_TOOLS.map((tool) => [
+      tool.id,
+      { eventRef: WIDEST_RECORD_ID },
+    ]),
+  ),
+  [DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID]: {
+    subject: "member",
+    recordId: WIDEST_RECORD_ID,
+  },
   // AID-6C (#2377). Every finance entry REQUIRES an argument — there is no blank
   // search and no per-record tool that takes nothing — so each one needs its own
   // row here, and `{}` would not parse for any of them.
@@ -1727,16 +1776,20 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
   });
 
   it.each(PERSONAL_DATA_TOOLS.map((tool) => [tool.id, tool] as const))(
-    "%s names the record it is about, or declares itself a search",
+    "%s names the record it is about, declares itself a search, or is an exempt read",
     (_id, tool) => {
-      // The gate `invoke.ts` runs has exactly two shapes — "did the operator include
-      // THIS record" and "did the operator allow searching" — so an entry that
-      // surfaces personal data and declares neither would have no gate at all.
+      // The gate `invoke.ts` runs has exactly three shapes — "did the operator include
+      // THIS record", "did the operator allow searching", and the counted event-actor
+      // lookup (ALP-946) — so an entry that surfaces personal data and is none of them
+      // would have no gate at all.
       // `defineDiagnosticsTool` throws on it; this is the same rule asserted over the
       // registry that actually ships.
       const namesRecord = declaresConsentRecord(tool);
-      expect(namesRecord || tool.operatorOnly === true).toBe(true);
-      expect(namesRecord && tool.operatorOnly === true).toBe(false);
+      expect(
+        [namesRecord, tool.operatorOnly === true, isExemptPersonalRead(tool)].filter(
+          Boolean,
+        ),
+      ).toEqual([true]);
     },
   );
 
@@ -1797,6 +1850,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     DIAGNOSTICS_BOOKING_EXCEPTION_REQUEST_TOOL_ID,
     DIAGNOSTICS_MEMBER_SUBSCRIPTION_STATE_TOOL_ID,
     DIAGNOSTICS_XERO_CONTACT_LINKAGE_TOOL_ID,
+    DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   ];
 
   const NAMES_OR_FREE_TEXT_TOOL_IDS = [
@@ -1855,17 +1909,18 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     for (const tool of DIAGNOSTICS_TOOLS) {
       const perRecordPersonal =
         tool.surfacesPersonalData && declaresConsentRecord(tool);
+      const classified = perRecordPersonal || isExemptPersonalRead(tool);
       // A classification on a search entry or a non-personal entry would be a
       // declaration no gate reads, so it is refused rather than ignored.
-      expect(tool.personalDetail !== undefined, tool.id).toBe(perRecordPersonal);
-      if (!perRecordPersonal) {
+      expect(tool.personalDetail !== undefined, tool.id).toBe(classified);
+      if (!classified) {
         expect(requiresPersonalDetailsTick(tool), tool.id).toBe(false);
       }
     }
   });
 
   it("pins the entries that read on SELECTION ALONE — identifiers only (ALP-945)", () => {
-    // A census, not a ceiling: a tenth has to be added here in the same diff, and the
+    // A census, not a ceiling: an eleventh has to be added here in the same diff, and the
     // probe below then measures it. Removing one puts it back under the tick, which
     // is always safe.
     const identifiersOnly = PER_RECORD_PERSONAL_TOOLS.filter(
@@ -2084,10 +2139,11 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
       const answered =
         declaresConsentRecord(tool) ||
         tool.operatorOnly === true ||
+        isExemptPersonalRead(tool) ||
         (tool.consentRecordExemption ?? "").trim().length > 0;
       expect(
         answered,
-        `${tool.id} takes ${requiredIdentifierArgs(tool).join(", ")} but names no consent record, is no search, and carries no consentRecordExemption`,
+        `${tool.id} takes ${requiredIdentifierArgs(tool).join(", ")} but names no consent record, is no search, and carries neither exemption`,
       ).toBe(true);
     }
   });
@@ -2115,6 +2171,195 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     expect(webhook?.relatedRecordRefs).toBeUndefined();
   });
 
+  /**
+   * PERSONAL DATA WITH NO SELECTED RECORD (owner decision, 18 Dec 2026, ALP-946).
+   *
+   * The five event-actor entries name a member the operator may not have chosen. That is
+   * the most dangerous shape in the registry, so the whole population is pinned from
+   * three directions: who may be in it, that a name leaves only in one field, and that
+   * nothing else can be built into it.
+   */
+  const EVENT_ACTOR_IDS = Object.values(DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS);
+
+  it("lets EXACTLY the five event-actor entries read personal data with no record (ALP-946)", () => {
+    // Asked of BOTH exemptions, not of `isExemptPersonalRead`, so a sixth entry that
+    // reached personal data through the free-text one would be counted too.
+    expect(
+      DIAGNOSTICS_TOOLS.filter(
+        (tool) =>
+          tool.surfacesPersonalData &&
+          (tool.personalReadExemption !== undefined ||
+            tool.consentRecordExemption !== undefined),
+      ).map((tool) => tool.id),
+    ).toEqual([
+      "diagnostics.system_event_actor",
+      "diagnostics.booking_event_actor",
+      "diagnostics.membership_event_actor",
+      "diagnostics.finance_event_actor",
+      "diagnostics.lodge_event_actor",
+    ]);
+    expect(
+      DIAGNOSTICS_TOOLS.filter(isExemptPersonalRead).map((tool) => tool.id),
+    ).toEqual(EVENT_ACTOR_IDS);
+    expect(DIAGNOSTICS_PERSONAL_READ_EXEMPTIONS).toEqual(["audit_event_actor"]);
+    for (const id of EVENT_ACTOR_IDS) {
+      const tool = findDiagnosticsTool(id)!;
+      expect(requiresPersonalDetailsTick(tool), id).toBe(true);
+      expect(tool.relatedRecordRefs, id).toBeUndefined();
+      expect(tool.searchHitRefs, id).toBeUndefined();
+      expect(tool.rowLimit, id).toBe(1);
+    }
+  });
+
+  it.each(EVENT_ACTOR_IDS)(
+    "%s returns a name in actorName and nowhere else, whatever its row holds (ALP-946)",
+    (id) => {
+      const tool = findDiagnosticsTool(id)!;
+      const rowNaming = (value: string): Record<string, unknown> =>
+        new Proxy(
+          {},
+          { get: (_target, key) => (key === "actor_state" ? "named" : value) },
+        );
+      for (const probe of [TYPED_TEXT_PROBE, EMAIL_PROBE, PLAIN_NAME_PROBE]) {
+        const echoed = Object.entries(tool.project(rowNaming(probe)))
+          .filter(([, value]) => /jane/i.test(String(value)))
+          .map(([field]) => field);
+        expect(echoed, `${id} given ${probe}`).toEqual(["actorName"]);
+      }
+      // A member id in every column comes back only as the event's own reference, and
+      // the actor's id is not a column the statement returns at all.
+      expect(Object.keys(tool.project({})).sort()).toEqual([
+        "action",
+        "actorName",
+        "actorState",
+        "categoryCode",
+        "eventRef",
+        "occurredAtUtc",
+      ]);
+    },
+  );
+
+  it("asks for the tick on ANY exempt personal read, whatever class it declares (ALP-946)", () => {
+    for (const exemption of [
+      { personalReadExemption: "audit_event_actor" as const },
+      { consentRecordExemption: "a reason somebody wrote" },
+    ]) {
+      for (const personalDetail of [
+        undefined,
+        "identifiers_only" as const,
+        "names_or_free_text" as const,
+      ]) {
+        expect(
+          requiresPersonalDetailsTick({
+            surfacesPersonalData: true,
+            personalDetail,
+            ...exemption,
+          }),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("refuses, at definition time, every exempt read its gate could not bound (ALP-946)", () => {
+    const exempt = {
+      id: "diagnostics.exempt_read_fixture",
+      label: "Exempt read fixture",
+      description:
+        "Test-only entry used to pin the exempt personal read's definition-time shape.",
+      requiredAreas: ["support"] as const,
+      source: "select_only_sql" as const,
+      argsSchema: z
+        .object({ eventRef: z.string().min(20).max(40).regex(/^[a-z0-9]+$/) })
+        .strict(),
+      inputSchema: {
+        type: "object" as const,
+        properties: { eventRef: { type: "string" } },
+        required: ["eventRef"],
+        additionalProperties: false as const,
+      },
+      sql: "SELECT true AS ok",
+      bind: () => [],
+      project: (row: Record<string, unknown>) => ({ ok: row.ok === true }),
+      rowLimit: 1,
+      byteLimit: 64,
+      surfacesPersonalData: true,
+      personalDetail: "names_or_free_text" as const,
+      personalReadExemption: "audit_event_actor" as const,
+    };
+    expect(() => defineDiagnosticsTool({ ...exempt })).not.toThrow();
+
+    // The free-text exemption can never allow a personal read, alone or beside this one.
+    expect(() =>
+      defineDiagnosticsTool({
+        ...exempt,
+        personalDetail: undefined,
+        personalReadExemption: undefined,
+        consentRecordExemption: "An audit event is not a record.",
+      }),
+    ).toThrow(/names neither the record it is about/);
+    expect(() =>
+      defineDiagnosticsTool({
+        ...exempt,
+        consentRecordExemption: "An audit event is not a record.",
+      }),
+    ).toThrow(/BOTH a personalReadExemption and a consentRecordExemption/);
+
+    // Not a way out of the tick.
+    for (const personalDetail of [undefined, "identifiers_only" as const]) {
+      expect(() =>
+        defineDiagnosticsTool({ ...exempt, personalDetail }),
+      ).toThrow(/must declare personalDetail: "names_or_free_text"/);
+    }
+
+    // Not on an entry another gate already governs, and not with an invented value.
+    const inapplicable = [
+      { surfacesPersonalData: false },
+      { operatorOnly: true as const },
+      { consentRecordKind: "booking" as const, consentRecordArgKey: "eventRef" },
+      { personalReadExemption: "anything_else" as "audit_event_actor" },
+    ];
+    for (const change of inapplicable) {
+      expect(() => defineDiagnosticsTool({ ...exempt, ...change })).toThrow(
+        /is not an entry it can apply to/,
+      );
+    }
+
+    // One event reference and nothing else: in what the model is told, in what is
+    // required, and in what the parser really accepts.
+    const eventRef = z.string().min(20).max(40).regex(/^[a-z0-9]+$/);
+    const wrongInputs = [
+      {
+        inputSchema: {
+          ...exempt.inputSchema,
+          properties: {
+            eventRef: { type: "string" },
+            memberId: { type: "string" },
+          },
+        },
+      },
+      { inputSchema: { ...exempt.inputSchema, required: [] } },
+      { inputSchema: { ...exempt.inputSchema, required: ["memberId"] } },
+      {
+        argsSchema: z
+          .object({ eventRef, memberId: z.string().optional() })
+          .strict(),
+      },
+      {
+        argsSchema: z.object({ memberId: eventRef }).strict(),
+        inputSchema: {
+          ...exempt.inputSchema,
+          properties: { memberId: { type: "string" } },
+          required: ["memberId"],
+        },
+      },
+    ];
+    for (const change of wrongInputs) {
+      expect(() => defineDiagnosticsTool({ ...exempt, ...change })).toThrow(
+        /something other than one required "eventRef"/,
+      );
+    }
+  });
+
   it("pins the entries whose record KIND is an argument (#2785 review)", () => {
     // A static kind cannot express `{subject, recordId}` or `{localModel, localId}`,
     // and declaring one anyway would gate every subject as the wrong kind. The map is
@@ -2128,6 +2373,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
         DIAGNOSTICS_XERO_INVOICE_LINKAGE_TOOL_ID,
         DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID,
         DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID,
+        DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
       ].sort(),
     );
     for (const tool of byArg) {
@@ -2920,11 +3166,13 @@ describe("the evidence modules are SERVER-ONLY (#2375)", () => {
     "authorize.ts",
     "database.ts",
     "invoke.ts",
+    "packs/audit-actor.ts",
     "packs/booking-evidence.ts",
     "packs/booking-records.ts",
     "packs/booking-search.ts",
     "packs/booking-shared.ts",
     "packs/booking-state.ts",
+    "packs/email-delivery.ts",
     "packs/membership-records.ts",
     "packs/finance-evidence.ts",
     "packs/finance-records.ts",
