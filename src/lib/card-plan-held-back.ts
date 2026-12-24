@@ -51,7 +51,7 @@ import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
 import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, undoneMatchOwedByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
 import { planCardRefundFromLedger } from "@/lib/payment-transactions";
@@ -139,10 +139,12 @@ export function unrowedReservedCentsByTransaction(
  *   what the stored-plan rows owe and the refunds in flight - if those send first, their charges hold
  *   that much less, so the derived plan lands past them. Each row placed holds
  *   back its cents from the next, as its made refund will;
- * - (#5535) what a debt an officer said a dashboard refund did not pay owes
- *   beyond what its own charge still holds (that refund took the cash), placed
- *   on the other charges before any plan-less row, by the same planner: the
- *   debt is paid out of what the payment holds, so no plan may take it as free.
+ * - (#5535) where a dashboard refund an officer said paid no such debt left the
+ *   charge, what the debts there owe beyond what the charge still holds, placed
+ *   on the other charges before any plan-less row, by the same planner: a debt
+ *   is paid out of what the payment holds, so no plan may take it as free. A
+ *   superseded refund owed again is in both readings above
+ *   (`supersededOwedAgainByTransaction`), and is placed once.
  * A slice naming no charge of the payment holds nothing.
  *
  * `planningOperationId` (ALP-1033) is the plan-less row the runner is deriving
@@ -152,12 +154,13 @@ export function unrowedReservedCentsByTransaction(
  */
 export function cardPlanHeldBackByTransaction(input: {
   supersededByTransaction: ReadonlyMap<string, number>;
+  supersededOwedAgainByTransaction?: ReadonlyMap<string, number>;
   payment: CardRefundOwedPaymentRow;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
   inFlightByTransaction?: ReadonlyMap<string, number>;
 }): Map<string, number> {
-  const { supersededByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
+  const { supersededByTransaction, supersededOwedAgainByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
   const owed = openCardRefundOwedByTransaction(payment);
   for (const [transactionId, cents] of inFlightByTransaction ?? []) owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
   // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe and refunds in flight, then each row placed before.
@@ -169,10 +172,11 @@ export function cardPlanHeldBackByTransaction(input: {
       heldBackByTransaction.set(slice.paymentTransactionId, (heldBackByTransaction.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
     }
   };
-  for (const [transactionId, undoneCents] of undoneMatchOwedByTransaction(payment)) {
-    const heldCents = heldBackByTransaction.get(transactionId) ?? 0;
+  for (const [transactionId, owedCents] of owedBesideSetAsideRefundsByTransaction(payment)) {
+    const inBothCents = Math.min(supersededOwedAgainByTransaction?.get(transactionId) ?? 0, supersededByTransaction.get(transactionId) ?? 0);
+    const heldCents = (heldBackByTransaction.get(transactionId) ?? 0) - inBothCents;
     const charge = charges.find((row) => row.id === transactionId);
-    const beyondCents = Math.min(undoneCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
+    const beyondCents = Math.min(owedCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
     if (beyondCents > 0) place(beyondCents);
   }
   for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) place(cents);
@@ -194,7 +198,7 @@ export function cardPlanHeldBack(input: {
 }): CardPlanHeldBack {
   const { superseded, payment, ...rest } = input;
   if (!payment) return { superseded, byTransaction: superseded.byTransaction, owedHeldCents: 0 };
-  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, payment, ...rest });
+  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, supersededOwedAgainByTransaction: superseded.owedAgainByTransaction, payment, ...rest });
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };

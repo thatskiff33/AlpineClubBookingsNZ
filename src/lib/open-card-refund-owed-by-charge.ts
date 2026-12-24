@@ -12,9 +12,8 @@ import {
   cardRefundSlicesByOperation,
   isCountedCardRefund,
   isOpenCardRefundOperationStatus,
+  isOwedCardRefundOperation,
   openCardRefundOwedCents,
-  operationWindowTakes,
-  sliceTakes,
   SUPERSEDED_REFUND_OPERATION_TYPE,
   unsentSliceCents,
   type CardRefundOperationRow,
@@ -68,21 +67,23 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
 }
 
 /**
- * #5535 (`INV-PAY-176`): of that, what is owed although a dashboard refund of its amount left the charge, because an
- * officer said that refund did not pay it: on a row an Undo raised (`undoneRefundId`), or on a row still open, whose
- * slice the refund would fill but for the officer's answer (`refundsPlacedByMarkOnly`). The charge alone may no longer
- * cover the debt: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other charges. Uncapped.
+ * #5535 (`INV-PAY-176`): of that, what is owed on a charge a dashboard refund has left although an officer said it did
+ * not pay the debt it fits: they undid its match, or recorded it as paying none (`refundsPlacedByMarkOnly`). Every
+ * planned debt on that charge counts, whatever its amount and whenever raised, so the rest of one part paid stays in.
+ * The charge alone may no longer cover them: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other
+ * charges. A whole-group refund's money is not this payment's (`isOwedCardRefundOperation`). Uncapped.
  */
-export function undoneMatchOwedByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
-  const owed = new Map<string, number>();
+export function owedBesideSetAsideRefundsByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
   const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
-  const setAside = payment.refunds.filter((refund) => isCountedCardRefund(refund) && byMarkOnly.has(refund.stripeRefundId));
+  const leftBySetAside = new Set(
+    payment.refunds.filter((refund) => isCountedCardRefund(refund) && byMarkOnly.has(refund.stripeRefundId)).map((refund) => refund.paymentTransactionId),
+  );
+  const owed = new Map<string, number>();
   for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
-    if (!isOpenCardRefundOperationStatus(operation.status) || !holdsCardPlanCash(operation)) continue;
-    const inWindow = setAside.filter((refund) => operationWindowTakes(operation, refund));
+    if (!isOpenCardRefundOperationStatus(operation.status) || !isOwedCardRefundOperation(operation) || !holdsCardPlanCash(operation)) continue;
     for (const slice of slices) {
-      const besideRefund = slice.undoneRefundId !== undefined || (slice.exact && inWindow.some((refund) => sliceTakes(slice, refund, refund.amountCents)));
-      if (besideRefund) owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
+      if (slice.undoneRefundId === undefined && !leftBySetAside.has(slice.paymentTransactionId)) continue;
+      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
     }
   }
   return owed;

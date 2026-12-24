@@ -392,8 +392,9 @@ yourself sends no email.
 newest first (#5535). You need **Finance view** to see it, and **Finance edit**
 to undo a match. Each row shows the booking, who it belongs to, the amount, the
 Stripe refund with the date it was made, when the app matched it, and whether
-the card refund it paid is still open or has closed. Once a match has left the
-list, it can't be undone if its card refund has closed.
+the card refund it paid is still open or has closed. After 90 days
+a match drops off the list, and if its card refund has closed it can no longer be
+undone.
 
 If a match is right, there is nothing to do. If the Stripe refund was for
 something else:
@@ -429,18 +430,20 @@ An undone match can't be put back on this list. If you undid the wrong one, use
 refund paid it after all. Do it before any of that row is paid back: once part of
 it has been, the refund no longer fits it. That is then your own record.
 
-Some rows say why they can't be undone instead of offering the button:
+Some rows say why they can't be undone instead of offering the button. A match on
+a card refund that is still open can always be undone, except while that
+card refund is being sent: wait until it finishes, then refresh. One whose card
+refund has closed can't be undone when:
 
 - **Everything this payment took has already gone back to the member**, or what
-  it still holds does not cover the amount, and the card refund has closed. The
-  app cannot owe the member money the payment no longer holds.
+  it still holds does not cover the amount. The app cannot owe the member money
+  the payment no longer holds.
 - **Another Stripe refund already paid this card refund as well.** The row names
   it. It was made before the card refund closed, for the same amount on the same
   card payment, so undoing the match would leave nothing owed.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.
-- **This card refund is being sent.** Wait until that finishes, then refresh.
 
 Where a match can't be undone, check Stripe and the bank first, in case the
 member has already been paid. If they are still out of pocket, pay them another

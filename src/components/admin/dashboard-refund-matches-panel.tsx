@@ -86,8 +86,8 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
         <p className="text-sm text-muted-foreground">
           The app decided by itself that these refunds, made in the Stripe dashboard, paid back a card refund a member
           was owed. If one is wrong, undo it: the member is then owed the money again. Undo never sends money. Showing
-          the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first. Once a match leaves this list, it can&apos;t be
-          undone if its card refund has closed.
+          the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first. After that a match drops off, and if its card
+          refund has closed it can no longer be undone.
         </p>
         <p
           ref={listNoticeRef}

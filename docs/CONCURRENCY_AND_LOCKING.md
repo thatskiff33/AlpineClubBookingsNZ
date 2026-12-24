@@ -9321,9 +9321,10 @@ After an undo of a closed row commits, and with no lock held, the undo reads the
 charge's refunds from Stripe once and gives them to the automatic writer above,
 in that writer's own transaction (`askWhichOtherRefundPaid`). A dashboard refund
 made after the old row closed is then asked about on the new row. Only refunds
-the app has recorded are handed over, so one Stripe later fails is always seen as
-a change. If the runner's claim beats the writer's compare-and-set, the writer
-runs once more. Any other failure is logged and changes nothing.
+the app has recorded and Stripe lists as made are handed over. A refund Stripe
+has failed is left to the failed-later writer, which reads its answer to find the
+debt it paid. If the automatic writer fails, such as by losing its compare-and-set
+to the runner, it runs once more; a second failure is logged and changes nothing.
 
 The automatic writer stores the officers' alert as owed
 (`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by

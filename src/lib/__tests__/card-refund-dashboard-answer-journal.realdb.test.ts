@@ -742,6 +742,35 @@ const unanswered = async (debt: Debt) => {
       expect(await appOwes(debt)).toBe(OWED);
     });
 
+    // The listing can show a failure before its webhook does. That webhook's writer reads the refund's answer to find the
+    // debt it paid, so the Undo's own read must not release it first: nobody would be owed the closed debt again.
+    it("leaves a refund Stripe lists as failed to the writer that records the failure, which owes its closed debt again", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const other = { ...debt, refundId: `re_${debt.id}_other`, operationId: "" };
+      const beside = await db.paymentRecoveryOperation.create({ data: { type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 5, bookingId: debt.id, paymentId: debt.paymentId, paymentIntentId: debt.row.stripePaymentIntentId,
+        amountCents: OWED, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }], idempotencyKey: `booking_modification_refund_recovery_${debt.id}`, nextRetryAt: null, createdAt: RAISED_AT } });
+      other.operationId = beside.id;
+      await record(other);
+      await settle(other);
+      await db.paymentRecoveryOperation.update({ where: { id: beside.id }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000) } });
+      expect(await appOwes(debt)).toBe(0);
+
+      stripeRaceHooks.listRefunds = async () => [listed(debt, "failed"), listed(other, "failed")];
+      await undo(debt);
+      const live = () => db.cardRefundDashboardAnswer.findMany({ where: { paymentId: debt.paymentId, undoneAt: null }, orderBy: { stripeRefundId: "asc" } });
+      expect(await live()).toMatchObject([{ stripeRefundId: debt.refundId, answered: false }, { stripeRefundId: other.refundId, answered: true, paymentRecoveryOperationId: beside.id }]
+        .sort((a, b) => a.stripeRefundId.localeCompare(b.stripeRefundId)));
+      expect(await appOwes(debt)).toBe(OWED);
+
+      await statusSync.recordRefusedCardRefund(listed(other, "failed") as never);
+      expect(await db.paymentRecoveryOperation.count({ where: { idempotencyKey: `card_refund_failed_later_${other.refundId}` } })).toBe(1);
+      expect(await appOwes(debt)).toBe(2 * OWED);
+      await statusSync.recordRefusedCardRefund(listed(debt, "failed") as never); // the undone one: already owed again, so nothing more
+      expect(await db.paymentRecoveryOperation.count({ where: { idempotencyKey: `card_refund_failed_later_${debt.refundId}` } })).toBe(0);
+      expect(await appOwes(debt)).toBe(2 * OWED);
+      expect(await live()).toEqual([]);
+    });
+
     it("stands when Stripe can't be read afterwards", async () => {
       const { debt } = await closedMatch();
       stripeRaceHooks.listRefunds = async () => { throw new Error("Stripe is unreachable"); };

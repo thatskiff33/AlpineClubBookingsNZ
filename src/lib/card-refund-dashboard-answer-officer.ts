@@ -38,6 +38,7 @@ import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys"
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
+import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
@@ -196,10 +197,12 @@ async function oweClosedMatchAgain(
 /**
  * #5535: a dashboard refund made after the old row closed matched nothing then, so nobody was asked about it, yet it may
  * be the one that really paid the debt just owed again. Reading the charge's listing once more opens that question on the
- * new row, so an officer can record it before the member is paid twice. Only refunds the app has recorded are read: one
- * it has not yet is asked about when its webhook records it, which also tells the app if Stripe failed it. A settle that
- * lost a plan to the runner is run once more, since nothing else lists this charge. After the Undo has committed and
- * outside every transaction. Never throws: the Undo stands.
+ * new row, so an officer can record it before the member is paid twice. Unlike the settle's other callers this one records
+ * nothing first, so it hands over only refunds the app has recorded and Stripe lists as made. One not recorded yet, or
+ * one Stripe has failed, is left to the writer that records it: settling a failure here would undo that refund's answer
+ * before the writer reads which debt it paid, and nobody would be owed it. A settle that fails, such as by losing a plan
+ * to the runner, is run once more, since nothing else lists this charge. After the Undo has committed and outside every
+ * transaction. Never throws: the Undo stands.
  */
 async function askWhichOtherRefundPaid(charge: { paymentId: string; paymentTransactionId: string }): Promise<void> {
   try {
@@ -207,7 +210,8 @@ async function askWhichOtherRefundPaid(charge: { paymentId: string; paymentTrans
     if (!transaction?.stripePaymentIntentId) return;
     const listed = await listRefundsOnCardCharge(transaction.stripePaymentIntentId);
     const recorded = new Set((await prisma.paymentRefund.findMany({ where: { stripeRefundId: { in: listed.map((refund) => refund.id) } }, select: { stripeRefundId: true } })).map((refund) => refund.stripeRefundId));
-    const settle = () => settleListedDashboardRefunds({ ...charge, refunds: listed.filter((refund) => recorded.has(refund.id)) });
+    const refunds = listed.filter((refund) => recorded.has(refund.id) && !isRefusedRefundStatus(refund.status));
+    const settle = () => settleListedDashboardRefunds({ ...charge, refunds });
     const settled = await settle().catch(settle);
     await sendDashboardRefundMatchedAlerts(settled?.matchedAnswerIds ?? []);
   } catch (error) {

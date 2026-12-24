@@ -101,7 +101,7 @@ export type DeadCardRefundOperation = Prisma.PaymentRecoveryOperationGetPayload<
   select: typeof DEAD_CARD_REFUND_OPERATION_SELECT;
 }>;
 
-/** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`undoneMatchOwedByTransaction`). */
+/** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`owedBesideSetAsideRefundsByTransaction`). */
 export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string };
 
 /** What one dead card refund still has to send: its own unsent slices, and what the figures say is owed. */

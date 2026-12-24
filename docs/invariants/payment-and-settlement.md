@@ -4219,7 +4219,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
   skip cash open refunds owe** (ALP-1033, ALP-1035, ALP-1047,
   ALP-1048, ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
-  duplicate capture's (#5955). Undone and "pays none" debt (`INV-PAY-176`)
+  duplicate capture's (#5955). Debt beside a set-aside refund (`INV-PAY-176`)
   spills onto other charges. Caps keep the superseded figure; short edit-review
   and late-capture plans refuse.
 - **Doors:** cancellation, its preview; an edit's own-card plan, an edit
@@ -5113,9 +5113,10 @@ Officers are told of automatic answers and can undo them (owner, #5535).
 - **Owed:** one that "pays none", or was undone, counts against a planned
   slice only by its mark (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
-  open row is unmarked, a re-queued one held again. A closed row stays closed,
-  its debt on a dead row (`card_refund_still_owed_answer-<answer>`), dated from
-  when first raised (`owedSince`); refused unless the payment then owes exactly
+  open row, never refused otherwise, is unmarked, a re-queued one held again. A
+  closed row stays closed, its debt on a dead row
+  (`card_refund_still_owed_answer-<answer>`), dated from when first raised
+  (`owedSince`); refused unless the payment then owes exactly
   the slice more. An Undo names the answer shown.
 - **Told:** an automatic match stores its alert in its transaction
   (INV-INT-042), withdrawn if undone first.

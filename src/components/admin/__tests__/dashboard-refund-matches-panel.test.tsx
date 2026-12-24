@@ -81,7 +81,7 @@ describe("the refunds matched automatically", () => {
 
   it("MUTATION: says that a match can't be undone once it has left the list and its card refund has closed", () => {
     render(<DashboardRefundMatchesPanel rows={[match()]} />);
-    expect(screen.getByText(/last 90 days, newest first\. Once a match leaves this list, it can't be undone if its card refund has closed\./)).toBeInTheDocument();
+    expect(screen.getByText(/last 90 days, newest first\. After that a match drops off, and if its card refund has closed it can no longer be undone\./)).toBeInTheDocument();
   });
 
   it("renders nothing when there has never been a match to show", () => {

@@ -307,7 +307,7 @@ export interface CardRefundSlice {
   failedRefundIds?: string[];
   /** #5535: its match was undone after the row closed, and a row of its own owes it: nothing fills it here. */
   owedAgain?: true;
-  /** #5535: on that row of its own, the refund whose match was undone (`undoneMatchOwedByTransaction`). */
+  /** #5535: on that row of its own, the refund whose match was undone (`owedBesideSetAsideRefundsByTransaction`). */
   undoneRefundId?: string;
 }
 

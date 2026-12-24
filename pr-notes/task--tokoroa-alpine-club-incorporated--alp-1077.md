@@ -15,8 +15,8 @@ None
   journal, all in that one transaction. On an open one it writes what it wrote before. The journal context is read before the transaction
   (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
   its email as owed in that same transaction and reads each listed refund's stored status under that row, so an old
-  listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds a debt
-  an officer said a dashboard refund did not pay (its match undone, or recorded as paying none), and what a part close leaves of it, on other charges where its own is spent: a read under the locks its callers already hold. The
+  listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds the
+  debts on a charge a dashboard refund left without paying one (its match undone, or recorded as paying none), and what a part close leaves of them, on other charges where that one is spent: a read under the locks its callers already hold. The
   failed-later writer takes the Payment row as before and reads the payment's answers
   under it. No lock site is added or moved, so the inventory (`INV-LOCK-003`) and `advisory-lock-guard.test.ts` are
   unchanged.
@@ -49,5 +49,5 @@ None
   older worker that closes a debt an Undo raised would leave that close unmatched in the journal, so the deploy note asks
   officers not to use Undo until only the new release runs, and not to close such a debt after a rollback. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None. After an Undo of a closed card refund commits, the
-  charge's Stripe refunds are read once with no transaction open, and those the app has recorded are handed to the
-  automatic match's own transaction, which runs once more if it loses a plan to the runner. That read failing is logged and leaves the Undo standing.
+  charge's Stripe refunds are read once with no transaction open, and those the app has recorded and Stripe lists as made are
+  handed to the automatic match's own transaction, which runs once more if it fails, such as by losing a plan to the runner. That read failing is logged and leaves the Undo standing.
