@@ -6,7 +6,7 @@ import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { resetStripeRaceHooks } from "./support/stripe-race-double";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
  * #5535 (INV-PAY-176) with #4516 (Ledger M4c): what the member-money journal records when a Stripe dashboard refund is
@@ -48,6 +48,9 @@ let store: typeof import("@/lib/card-refund-dashboard-answer-store");
 let deadRow: typeof import("@/lib/card-refund-dead-row");
 let ledgerSync: typeof import("@/lib/booking-ledger-settlement-sync");
 let transactions: typeof import("@/lib/payment-transactions");
+let recovery: typeof import("@/lib/payment-recovery");
+let inlineSettle: typeof import("@/lib/pre-persisted-refund-settle");
+let clubFormat: typeof import("@/lib/club-format-settings");
 let sequence = 0;
 
 type Debt = { id: string; paymentId: string; row: { id: string; stripePaymentIntentId: string }; operationId: string; key: string; refundId: string };
@@ -137,6 +140,9 @@ const unanswered = async (debt: Debt) => {
     deadRow = await import("@/lib/card-refund-dead-row");
     ledgerSync = await import("@/lib/booking-ledger-settlement-sync");
     transactions = await import("@/lib/payment-transactions");
+    recovery = await import("@/lib/payment-recovery");
+    inlineSettle = await import("@/lib/pre-persisted-refund-settle");
+    clubFormat = await import("@/lib/club-format-settings");
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
@@ -280,5 +286,42 @@ const unanswered = async (debt: Debt) => {
     expect(await db.cardRefundDashboardAnswer.count({ where: { stripeRefundId: debt.refundId, answered: true, undoneAt: null } })).toBe(1);
     expect(await events(debt)).toBe(posted);
     await unanswered(debt);
+  });
+
+  it("a dashboard refund answered to a slice before the inline send stops that send: the debt is not refunded twice, and the runner closes the row", async () => {
+    // The cancel committed its row (PENDING, no attempt); the dashboard refund is answered to its slice before the send.
+    const debt = await owedCardRefund({ status: "PENDING", attempts: 0 });
+    await record(debt);
+    await settle(debt);
+    await answered(debt);
+
+    const sent: string[] = [];
+    stripeRaceHooks.refund = async (args) => {
+      sent.push(args.idempotencyKey ?? "");
+      return { id: `re_${debt.id}_own`, amount: args.amountCents, currency: "nzd", status: "succeeded", created: refundCreatedSeconds + 60, payment_intent: args.paymentIntentId, metadata: args.metadata };
+    };
+    stripeRaceHooks.listRefunds = async () => [listed(debt)];
+    const format = await clubFormat.getClubFormat();
+    const plan = [{ paymentTransactionId: debt.row.id, amountCents: OWED }];
+    const attempt = await transactions.refundPaymentTransactions({ paymentId: debt.paymentId, amountCents: OWED, allocation: plan, idempotencyKeyPrefix: `booking_cancel_refund_${debt.id}`,
+      obligation: { scope: "cancellation", id: debt.id }, format }).catch((error: unknown) => ({ error }));
+    expect(sent).toEqual([]);
+    expect(attempt).toMatchObject({ error: { name: "PartialRefundError", completedRefundCents: 0, cause: { name: "MemberMoneyReservationRefused" } } });
+    await answered(debt);
+
+    // The door settles its row as it always does: open, the refusal recorded on it, the slice still marked paid.
+    if (!("error" in attempt)) throw new Error("the send was not refused");
+    expect(await inlineSettle.settlePrePersistedCardRefundRow({ door: "cancellation", bookingId: debt.id, rowKeyOf: debt.id, plan, attempt, format })).toMatchObject({ outcome: "threw" });
+    const row = () => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: debt.operationId } });
+    expect(await row()).toMatchObject({ status: "PENDING", attempts: 0, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED, madeRefundId: debt.refundId }] });
+    expect((await row()).lastError).toContain("reservation");
+    expect(await db.auditLog.count({ where: { action: "booking-payment.card-refund.reservation-refused", targetId: debt.id } })).toBe(1);
+
+    // The runner finds the slice paid, sends nothing and closes the row: it does not go on retrying.
+    await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { nextRetryAt: RAISED_AT } });
+    expect(await recovery.runPaymentRecoveryOperationNow(debt.operationId, format)).toBe("succeeded");
+    expect(sent).toEqual([]);
+    expect((await row()).status).toBe("SUCCEEDED");
+    await answered(debt);
   });
 });
