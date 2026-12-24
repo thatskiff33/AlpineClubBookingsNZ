@@ -299,9 +299,12 @@ dialog says so before you choose, and the [Audit Log](audit-log.md) shows both
 that you chose not to email the member and whether the request was sent, delayed
 or not sent.
 
-- The request goes as soon as you save. If you save a second change, the member
-  is asked again for what that one adds or for the new amount due, so they can
-  get two messages.
+- The request goes as soon as you save. If you save a second change that adds to
+  the price, the member is asked again, for what it adds or for the new amount
+  due, so they can get two messages.
+- A later change that lowers the price sends no new request. If the member has
+  already been asked for more than they now owe, tell them the new amount
+  yourself.
 - If the member already has an invoice for the booking, a message with the new
   invoice's number goes instead. If the invoice was being raised as you saved,
   both can go; the second says a member who has already paid need not pay again.
@@ -315,7 +318,7 @@ or not sent.
 - The same request goes when a guest's approval request is declined or runs out
   and that leaves the booking owing by Internet Banking.
 
-A request that does not reach the member shows in one of these places. Ask the
+This is where a request that does not reach the member shows. Ask the
 member yourself if they still owe the money.
 
 | What happened | Where it shows |
@@ -323,6 +326,8 @@ member yourself if they still owe the money.
 | The mail server refused it. It is tried again, usually 15 to 45 minutes later | **Admin → Help & system → Audit Log**, as "could not be sent yet" |
 | It was to be tried again, but by then the booking had been paid or cancelled, its invoice was reduced or voided in Xero, or another change had altered what is owing | **Admin → Help & system → Email Deliverability**, with the reason and what to check |
 | Every try failed | **Email Deliverability** |
+| The app stopped while it was being sent, so it may or may not have arrived | **Email Deliverability**, as "Delivery not confirmed" |
+| The app stopped just after the change was saved, before the request was recorded | Nowhere. If the **Audit Log** shows the change but no payment request beside it, check whether the member still owes the money |
 | The member has no email address, or the request could not be recorded | **Audit Log** only, as "was not sent to the member" |
 | The member's address is blocked after a bounce or a complaint | The address is listed under **Active suppressions** on **Email Deliverability**. The **Audit Log** says it was not sent, unless the block came between the first try and the next |
 | The booking's **No emails** switch is on | The withheld emails listed on the booking. With the switch on you are not asked whether to email the member, so what is listed for your own change is **Booking Modified**, which names the amount; a payment request is listed only for a guest's approval that was declined or ran out |

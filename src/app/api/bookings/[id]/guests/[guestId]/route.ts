@@ -375,8 +375,7 @@ export async function DELETE(
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
     } else {
-      // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
-      void sendSilentEditPaymentRequest({ edit: paymentRequestEdit, additionalMint, actorMemberId: session.user.id, ipAddress }, format);
+      void sendSilentEditPaymentRequest({ edit: paymentRequestEdit, additionalMint, actorMemberId: session.user.id, ipAddress }, format); // `INV-LOCKOUT-073`: what is owing is still asked for
     }
 
     // #1372: removing the last adult from a paid booking blocks its lodge

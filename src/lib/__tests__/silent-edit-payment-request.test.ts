@@ -281,11 +281,25 @@ describe("silentEditPaymentRequestStillWanted", () => {
     });
 
     it("names no amount where Xero did not give one: a payment the sync recorded, or a figure it could not count", async () => {
-      const unclear = "money has arrived on the booking's invoice, and it is not clear how much of the $50.00 asked for is left: check Xero, and ask the member yourself if it is still owing";
+      const unclear = "money has arrived on an invoice of this booking, and it is not clear how much of the $50.00 asked for is left: check Xero, and ask the member yourself if it is still owing";
       h.evidence.mockResolvedValue({ kind: "paid", invoices: [], fromRecordedLinkOnly: true, paidInFull: false });
       await expect(decide()).resolves.toBe(unclear);
       paid({ paidCents: 2_000, cashComplete: false });
       await expect(decide()).resolves.toBe(unclear);
+    });
+
+    // A create that built its invoice before the edit leaves the $50 on a gap invoice, and the member paid $20 of that one.
+    it.each([
+      ["its credit is allocated", { amountDueCents: 0 }],
+      ["its credit is not allocated yet", { amountDueCents: 10_000 }],
+    ])("MUTATION: never calls the booking's invoice paid for cash on another invoice, when %s", async (_when, primary) => {
+      paid({}, { invoices: [reading(primary), reading({ invoiceId: "inv-gap", hasCash: true, paidCents: 2_000, amountDueCents: 3_000 })] });
+      await expect(decide()).resolves.toBe("money has arrived on an invoice of this booking, and it is not clear how much of the $50.00 asked for is left: check Xero, and ask the member yourself if it is still owing");
+    });
+
+    it("MUTATION: says the invoice is voided though another invoice of the booking has been paid", async () => {
+      paid({}, { paidInFull: true, invoices: [reading({ voided: true, amountDueCents: 0 }), reading({ invoiceId: "inv-gap", hasCash: true, paidCents: 2_000, amountDueCents: 0 })] });
+      await expect(decide()).resolves.toContain("has been voided in Xero: check Xero");
     });
 
     it("waits for the next run when Xero gives no amount due, and stops after a day", async () => {

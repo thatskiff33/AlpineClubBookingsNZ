@@ -28,9 +28,11 @@
  *
  * NEVER A STALE AMOUNT. Only a first send that failed or was interrupted is
  * left to the email retry job, which asks `silentEditPaymentRequestStillWanted`
- * before it sends. A second edit made in that gap retires the first request
- * unsent, and nothing replaces it: the reason is on the Email Deliverability
- * page for an officer.
+ * before it sends. An edit made in that gap that changes what is owing retires
+ * the first request unsent. A later increase on the same primary invoice asks for
+ * the whole amount due in its own message; a reduction, or an increase billed on
+ * its own invoice, replaces nothing, and the reason on the Email Deliverability
+ * page tells an officer what to check.
  */
 import type { AdditionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
@@ -202,12 +204,13 @@ const CHECK_XERO = "check Xero, and ask the member yourself if it is still owing
 
 /**
  * Why money on the booking's invoices retires a request for `askedCents`, and
- * what may be left of it. Only cash on the primary invoice pays the request; a
- * credit not yet allocated there makes its amount due too high, never too low.
+ * what may be left of it. Only cash on the primary invoice pays the request, so
+ * cash on another invoice (a gap invoice's) names no amount; a credit not yet
+ * allocated there makes its amount due too high, never too low.
  */
 function moneyArrivedReason(evidence: Extract<HoldPaymentEvidence, { kind: "paid" }>, primary: HoldInvoiceReading | undefined, askedCents: number, format: ClubFormat): string {
   if (evidence.paidInFull) return "the booking's invoice has been paid";
-  if (!primary?.cashComplete) return `money has arrived on the booking's invoice, and it is not clear how much of the ${formatCents(askedCents, format)} asked for is left: ${CHECK_XERO}`;
+  if (!primary?.hasCash || !primary.cashComplete) return `money has arrived on an invoice of this booking, and it is not clear how much of the ${formatCents(askedCents, format)} asked for is left: ${CHECK_XERO}`;
   const leftCents = Math.min(askedCents - primary.paidCents, primary.amountDueCents ?? askedCents);
   if (leftCents <= 0) return "the booking's invoice has been paid";
   return `${formatCents(primary.paidCents, format)} has arrived on the booking's invoice, so ${formatCents(leftCents, format)} of the ${formatCents(askedCents, format)} asked for may still be owing: check Xero, and ask the member for the rest yourself`;
@@ -301,15 +304,15 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
   const evidence = await readInvoicesWithinDeadline({ ...payment, bookingId: row.bookingId });
   if (evidence.kind === "no-invoice") return true;
   const primary = "invoices" in evidence ? evidence.invoices.find((invoice) => invoice.invoiceId === payment.xeroInvoiceId) : undefined;
+  if (primary?.voided) return `the booking's invoice has been voided in Xero: ${CHECK_XERO}`;
   if (evidence.kind === "paid") return moneyArrivedReason(evidence, primary, askedCents, await getClubFormat());
-  if (evidence.kind === "unreadable" || !primary || (primary.amountDueCents === null && !primary.voided)) {
+  if (evidence.kind === "unreadable" || !primary || primary.amountDueCents === null) {
     if (Date.now() - row.createdAt.getTime() < UNREADABLE_INVOICE_WAIT_MS) {
       throw new Error(`Cannot tell whether the booking's invoice has been paid: ${evidence.kind === "unreadable" ? evidence.reason : "Xero gave no amount due"}`);
     }
     return `Xero could not say whether the booking's invoice has been paid: ${CHECK_XERO}`;
   }
-  if (primary.voided) return `the booking's invoice has been voided in Xero: ${CHECK_XERO}`;
-  if (primary.amountDueCents !== null && primary.amountDueCents < askedCents) {
+  if (primary.amountDueCents < askedCents) {
     const format = await getClubFormat();
     return `the booking's invoice shows ${formatCents(primary.amountDueCents, format)} due in Xero, not the ${formatCents(askedCents, format)} asked for: ${CHECK_XERO}`;
   }

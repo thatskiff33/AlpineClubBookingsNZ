@@ -4722,8 +4722,9 @@ on Admin -> Help & system -> Email Deliverability. While Xero cannot be read, or
 does not answer within 30 seconds (its client has no time limit of its own, and a
 stalled run would stop every later one), the
 row is left as found for the next run, for one day from when it was written, then
-retired. Stated limit: when a first send fails and a later edit commits before
-this job runs, the first request is retired and nothing replaces it; its reason
+retired. Stated limit: when a first send fails, and a later edit that changes what
+is owing commits before this job runs, the first request is retired. Nothing
+replaces it unless that edit is an increase on the same primary invoice; the reason
 tells an officer what to check. An edit or payment that lands between this check and the send is not
 seen, so that one email can still state the old amount. Pinned by `silent-edit-payment-request.test.ts` and
 `ib-unlinked-fee-ask.realdb.test.ts`.

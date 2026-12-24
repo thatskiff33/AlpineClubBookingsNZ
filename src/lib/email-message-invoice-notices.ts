@@ -53,7 +53,7 @@ export const INVOICE_NOTICE_TRIGGERS = {
     triggerSummary:
       "A booking change saved without emailing the member left an amount owing by Internet Banking on a booking with no Xero invoice yet; the member is asked for that amount",
     frequency:
-      "At most once per change, instead of the Booking Modified email; not withheld by the officer's notify choice, as it is the member's payment instruction. Not sent once the booking is paid or cancelled, or a later change alters what is owing",
+      "At most once per change, instead of the Booking Modified email; not withheld by the officer's notify choice, as it is the member's payment instruction. Sent as soon as the change is saved. If that send fails, it is not tried again once the booking is paid or cancelled, or a later change alters what is owing",
   },
 };
 
