@@ -84,7 +84,7 @@ export class AdminMemberXeroActionError extends Error {
 
 /** The contact search got no answer. It only reads, so there is nothing to check first. */
 export const XERO_SEARCH_NETWORK_ERROR =
-  "The Xero contact search got no answer. Your selections are still here, so try again.";
+  "The Xero contact search got no answer. Please try again.";
 
 const CHECK_LINK = "Reload the page and check the member's Xero link before trying again.";
 

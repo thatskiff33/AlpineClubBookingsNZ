@@ -117,8 +117,18 @@ describe("Subscriptions: a contact group filter that did not load", () => {
     expect(screen.getByLabelText("Season Year")).toBeEnabled();
   });
 
-  // The routes answer 404 while the Xero module is off, which is not a fault to report.
-  it.each([["is off or not connected", false], ["has not said yet", null]])("shows no message while Xero %s", async (_name, connected) => {
+  // The groups come from the database, so a disconnected Xero is no reason for the read to fail.
+  it.each([["not connected", false], ["yet to say", null]])("still says why while Xero is %s", async (_name, connected) => {
+    xero.connected = connected;
+    expect(await shown(() => Response.json({ error: "private database detail" }, { status: 500 }))).toBe(`${UNAVAILABLE} ${FALLBACK}`);
+  });
+
+  it("says why for a 404 that is not the module gate's", async () => {
+    expect(await shown(() => new Response("<html></html>", { status: 404 }))).toBe(`${UNAVAILABLE} ${FALLBACK}`);
+  });
+
+  // The module gate's reply, whose shape `xero-read-refusals.test.ts` checks against the gate itself.
+  it.each([["true", true], ["false", false], ["unknown", null]])("shows no message for the reply the gate sends with the Xero module off (connected %s)", async (_name, connected) => {
     xero.connected = connected;
     const answer = vi.fn(() => Response.json({ error: "Not found" }, { status: 404 }));
     await loadGroups(answer);

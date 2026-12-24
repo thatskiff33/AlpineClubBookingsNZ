@@ -12,6 +12,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { loadAdminXeroContactGroups, type ContactGroupsFetch } from "@/lib/admin-xero-contact-groups";
+import { getFeatureFlagBlockResponse } from "@/proxy";
 import {
   XERO_SEARCH_NETWORK_ERROR,
   searchXeroContacts,
@@ -19,6 +20,8 @@ import {
 import {
   XERO_CONTACT_GROUPS_VIEW_FORBIDDEN,
   XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
+  XeroModuleOffError,
+  isModuleOffReply,
   xeroReadRefusal,
 } from "@/hooks/xero-read-refusal";
 
@@ -53,12 +56,12 @@ function reply({ status, body }: Reply) {
   };
 }
 
-async function groups(answer: Reply | Error) {
+async function groups(answer: Reply | Error, refreshFromXero = false) {
   const fetchImpl = vi.fn<ContactGroupsFetch>(async () => {
     if (answer instanceof Error) throw answer;
     return reply(answer);
   });
-  return loadAdminXeroContactGroups({ fetchImpl }).then(
+  return loadAdminXeroContactGroups({ fetchImpl, refreshFromXero }).then(
     () => null,
     (error: Error) => error.message,
   );
@@ -79,7 +82,7 @@ async function search(answer: Reply | Error) {
 }
 
 describe.each([
-  ["the contact group list", groups, GROUPS_FALLBACK, XERO_CONTACT_GROUPS_VIEW_FORBIDDEN, "view Xero contact groups"],
+  ["the contact group list", (answer: Reply) => groups(answer), GROUPS_FALLBACK, XERO_CONTACT_GROUPS_VIEW_FORBIDDEN, "view Xero contact groups"],
   ["the contact search", search, SEARCH_FALLBACK, XERO_CONTACT_SEARCH_VIEW_FORBIDDEN, "search Xero contacts"],
 ])("%s", (_name, read, fallback, viewForbidden, phrase) => {
   it("names the permission for a bare 403, never the raw word", async () => {
@@ -118,6 +121,8 @@ describe("a request that never gets an answer", () => {
 
   it("says the search got no answer, and leaves the officer free to try again", async () => {
     expect(XERO_SEARCH_NETWORK_ERROR).toMatch(/got no answer.*try again/);
+    // Both callers clear the results, so it promises nothing about the screen.
+    expect(XERO_SEARCH_NETWORK_ERROR).not.toMatch(/still here|selection/i);
     expect(await search(new TypeError("Failed to fetch"))).toBe(XERO_SEARCH_NETWORK_ERROR);
   });
 });
@@ -129,6 +134,45 @@ describe("a 200 that is not JSON", () => {
 
   it("is no answer on the contact search, never a parser's words or no contacts", async () => {
     expect(await search({ status: 200, body: null })).toBe(SEARCH_FALLBACK);
+  });
+});
+
+describe("a refresh of the group list from Xero", () => {
+  const CHECK = "Reload the page to see the groups as they are now, then refresh again if you need to.";
+  const UNREAD = `The service response could not be read, so we could not verify whether the Xero contact groups were refreshed. ${CHECK}`;
+  const UNCONFIRMED = `We could not confirm whether the Xero contact groups were refreshed. ${CHECK}`;
+
+  it.each([
+    ["a dropped connection", new TypeError("Failed to fetch"), UNREAD],
+    ["a 200 that is not JSON", { status: 200, body: null }, UNREAD],
+    ["a 500", { status: 500, body: { error: "connect ECONNREFUSED 10.0.0.4" } }, UNCONFIRMED],
+    ["an HTML 504", { status: 504, body: null }, UNCONFIRMED],
+  ] as Array<[string, Reply | Error, string]>)("may have finished after %s, so it is not a failed load", async (_label, answer, sentence) => {
+    expect(await groups(answer, true)).toBe(sentence);
+  });
+
+  it.each(worded)("keeps Xero's own sentence for a worded $status", async (answer) => {
+    expect(await groups(answer, true)).toBe((answer.body as { error: string }).error);
+  });
+
+  it("still names the permission for a bare 403", async () => {
+    expect(await groups(bare403, true)).toBe(XERO_CONTACT_GROUPS_VIEW_FORBIDDEN);
+  });
+});
+
+describe("the module gate's answer while Xero is switched off", () => {
+  it("is recognised from the reply the gate itself sends", async () => {
+    const gated = getFeatureFlagBlockResponse("/api/admin/xero/contact-groups", { xeroIntegration: false } as never)!;
+    expect(isModuleOffReply(gated.status, await gated.json())).toBe(true);
+  });
+
+  it("is its own error on the group list, and any other 404 is not", async () => {
+    const thrown = (body: object | null, status = 404) =>
+      loadAdminXeroContactGroups({ fetchImpl: vi.fn<ContactGroupsFetch>(async () => reply({ status, body })) }).catch((error: unknown) => error);
+    expect(await thrown({ error: "Not found" })).toBeInstanceOf(XeroModuleOffError);
+    expect(await thrown(null)).not.toBeInstanceOf(XeroModuleOffError);
+    expect(await thrown({ error: "That group was not found." })).not.toBeInstanceOf(XeroModuleOffError);
+    expect(await thrown({ error: "Not found" }, 500)).not.toBeInstanceOf(XeroModuleOffError);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   SUBSCRIPTION_DATASET_QUERY_KEYS,
   withoutDatasetQueryKeys,
 } from "@/lib/admin-dataset-reset-state";
+import { XeroModuleOffError } from "@/hooks/xero-read-refusal";
 import { loadAdminXeroContactGroups } from "@/lib/admin-xero-contact-groups";
 import { refusalMessageOr } from "@/lib/api-error-message";
 import { ADMIN_LOAD_FAILED_ERROR, ADMIN_LOAD_NETWORK_ERROR } from "@/lib/admin-query-error";
@@ -409,7 +410,8 @@ export default function SubscriptionsPage() {
     loadAdminXeroContactGroups()
       .then((result) => setXeroContactGroupsList(result.groups))
       .catch((error: unknown) =>
-        setXeroContactGroupsError(refusalMessageOr(error, "Failed to load Xero contact groups")),
+        // A club with Xero switched off has no filter to miss.
+        setXeroContactGroupsError(error instanceof XeroModuleOffError ? "" : refusalMessageOr(error, "Failed to load Xero contact groups")),
       );
   }, []);
 
@@ -637,8 +639,7 @@ export default function SubscriptionsPage() {
             </div>
             <XeroContactGroupFilter
               groups={xeroContactGroupsList}
-              // With Xero switched off or not connected the read is refused as a matter of course.
-              loadError={xeroConnected ? xeroContactGroupsError : ""}
+              loadError={xeroContactGroupsError}
               value={xeroContactGroup}
               onChange={(value) => { setXeroContactGroup(value); setPage(1); }}
             />

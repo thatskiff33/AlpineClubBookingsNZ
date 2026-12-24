@@ -1,4 +1,4 @@
-import { ApiRefusalError } from "@/lib/api-error-message";
+import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
 import { keptWordedSentence } from "@/hooks/refused-write";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
@@ -14,8 +14,10 @@ import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
  * lose what to do next. Any other 5xx, and a reply with no sentence, shows the
  * screen's fallback. A bare 403 shows the screen's view sentence.
  *
- * It sits beside `refused-write.ts`, whose readers it uses, because the two
- * `src/lib` request wrappers read it and `src/lib` should not import components.
+ * It sits beside `refused-write.ts`, whose readers it uses. The two `src/lib`
+ * request wrappers that read it still reach a component through
+ * `use-section-edit-state.ts`, which takes the bare 403's reason from
+ * `components/admin/view-only-action`.
  */
 export const WORDED_XERO_FAULTS = [502, 503] as const;
 
@@ -34,6 +36,19 @@ export function xeroReadRefusal(
   const kept = keptXeroFaultSentence(status, body, fallback);
   return kept === null ? loadRefusalFromBody(status, body, fallback, viewForbiddenReason) : new ApiRefusalError(kept);
 }
+
+/**
+ * The module gate's answer, not a fault: `404 {"error":"Not found"}`, from
+ * `getFeatureFlagBlockResponse` (`src/proxy.ts`) while the club has the module
+ * switched off, and from `session-guards.ts` in the same shape. A Xero that is
+ * only disconnected still answers, because the groups come from the database.
+ */
+export function isModuleOffReply(status: number, body: unknown): boolean {
+  return status === 404 && jsonObjectOrNull(body)?.error === "Not found";
+}
+
+/** A read refused only because the club has Xero switched off; a screen with its own use for that can stay silent. */
+export class XeroModuleOffError extends ApiRefusalError {}
 
 const PERMISSIONS = "Refresh the page to see the latest permissions.";
 
