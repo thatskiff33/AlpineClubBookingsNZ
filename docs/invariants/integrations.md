@@ -1124,15 +1124,16 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **The id is stored at send** in `EmailLog.providerMessageId` by both send
   paths, for SES and a declared relay service (`provider-message-id.ts`):
   the documented id its reply carries, or Postmark's metadata tag.
-- **Which email.** The stored id; failing that, the Message-ID header the
-  report carries, warning when that row's stored id differs. Never the
-  address.
+- **Which email.** The stored id, else the report's Message-ID header, warning
+  when that row's stored id differs. Never the address.
 - **A bounce** marks that row `BOUNCED`. **A complaint** marks nothing;
   officers get `admin-email-complaint` once per report for each address it
-  names (D6), while blocked, through `sendReplayableAdminAlertOnceEver`
+  names (D6), through `sendReplayableAdminAlertOnceEver`
   keyed on suppression row and report, never the address. Unstored and
   unsent, it throws so the report is redelivered. **"Not spam"** changes
   nothing (D5).
+- **A lifted block withdraws every copy**, a replay included
+  (`findStandingEmailBlock`, #5568); a later block revives none.
 - **Suppression is unchanged**, decided by the event's kind, and stops
   pending sends: the email core and the retry job check it first.
 - **Replays are harmless:** the row is already `BOUNCED`, the suppression
@@ -1140,13 +1141,15 @@ suppression and, for a bounce, the one email it is about (owner decisions,
 - **No new lock:** one status-guarded update (`INV-LOCK-001`).
 - **Limits.** Rows with no stored id match only by header. The previous
   release marks every row during a switchover. Old marks stay. No alert
-  for a muted template, an empty audience or a block lifted first; a crash
-  before the store, after the redeliveries end, loses it.
+  for a muted template or empty audience; a crash
+  before the store, after the redeliveries end, loses it. Copies from
+  before #5568 replay unchecked.
 
 Pinned by `ses-feedback-named-message.test.ts`,
 `ses-feedback-adapter.test.ts`, `mail-feedback-adapters.test.ts`,
 `provider-message-id.test.ts`,
-`cron-email-retry.test.ts` and `phase6a-notifications.test.ts`.
+`cron-email-retry.test.ts`, `phase6a-notifications.test.ts` and
+`complaint-alert-replay.realdb.test.ts`.
 
 ## Owed alerts kept on disk during a database outage (#5297)
 

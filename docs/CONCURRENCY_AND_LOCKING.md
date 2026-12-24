@@ -301,12 +301,14 @@ Retiring a replayable `FAILED` offer email once the offer is over
 bodies), and the retry cron claims a row the same way, from `FAILED` to
 `QUEUED`, so of the two only one can win and a lost retirement changes nothing.
 Three writers use it: the retry job itself, after its "still wanted?" check
-(`email/retry-still-wanted.ts`) finds the offer over, with no advisory key; a
+(`email/retry-still-wanted.ts`) finds the offer over, or the block a complaint
+alert reports lifted (#5568), with no advisory key; a
 sweep that finds the offer moved on, with none; and `expireStaleOffers`, inside
 its lock(1) and lodge-key transaction and before it decides who was told: a
 database-only read and write by primary key, adding no key and no provider
 call. Stated limit: a replay the job claimed between its check and its send
-still goes, stating the deadline it was rendered with.
+still goes, stating the deadline it was rendered with, or the block an officer
+lifted in that moment.
 
 The cross-lodge confirm claims the entry in its second and third transactions
 on the row its first one read, `updatedAt` and the deadline included, so a

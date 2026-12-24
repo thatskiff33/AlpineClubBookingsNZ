@@ -582,6 +582,19 @@ describe("a complaint marks nothing and alerts officers once per report (#5469, 
     expect(store.claims.get("email-complaint:sup-1:fb-complaint-2")).toBe("kept");
   });
 
+  it("MUTATION: an alert the previous release stored, with no time, is withdrawn while the address is not blocked (#5568)", async () => {
+    mocks.sendToAdmins.mockRejectedValueOnce(new Error("mail transport down"));
+    await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000")));
+    const [key, alert] = [...store.owed.entries()][0]!;
+    store.owed.set(key, { ...alert, raisedAt: undefined });
+    await liftBlock();
+
+    await sweep();
+
+    expect(mocks.sendToAdmins).toHaveBeenCalledTimes(1); // the failed first attempt only
+    expect(store.owed.size).toBe(0);
+  });
+
   it("MUTATION: an alert the previous release stored, with no time, is still sent while the address is blocked (#5568)", async () => {
     mocks.sendToAdmins.mockRejectedValueOnce(new Error("mail transport down"));
     await ingestSesSnsEmailFeedback(complaint(mail("0100-aaa1-000000")));

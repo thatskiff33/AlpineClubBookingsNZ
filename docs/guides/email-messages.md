@@ -601,7 +601,9 @@ you want both reworded; editing only one leaves the other on its built-in text.
 >   until an officer has it, for up to 7 days: every 15 minutes after a send
 >   that failed, and a day later when nobody could receive it. It is not sent
 >   at all when the template is muted or nobody receives Reported issues
->   alerts, and it is dropped for good if the block is lifted before it goes.
+>   alerts, and it is dropped for good if the block is lifted before it goes,
+>   a copy waiting to be retried included (#5568): that copy is not sent and
+>   moves to the email-failure review queue, which says why.
 > - A member who received their waitlist offer email still counts as told if
 >   they mark it as spam, or if another email to them later bounces or draws a
 >   complaint, so no **Waitlist email not sent** alert is raised for it. If the
