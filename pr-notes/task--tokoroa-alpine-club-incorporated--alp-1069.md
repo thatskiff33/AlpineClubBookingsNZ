@@ -26,4 +26,18 @@ Independent review, three rounds, two lenses each, all on the strongest model (O
 - Round 2, at `3d89635b7c`: both found the code sound and the officer's wording NOT READY. Fixed in `cb15e46fd4`: the guide sent officers after bookings already billed and after organiser-paid places; two reasons gave no instruction; the time to send was understated; three sentences claimed more than the code does.
 - Round 3, on the content of `cb15e46fd4`: both READY. Their one note, a test comment, is fixed in `7169ad8b56`.
 
-Since round 3 the only other changes are two merges of `main` and these notes. The first merge was clean. The second brought in #6039, which conflicted in the retry job's list of checks, its test and one paragraph of the locking guide: both sides were kept, and one count in `docs/STATE_MACHINES.md` went from two templates to three. The lane checked that merge itself with the tests listed under Validation; it did not go back to the reviewers.
+- The second merge of `main` brought in #6039, which conflicted in the retry job's list of checks, its test and one paragraph of the locking guide. Both sides were kept.
+- Round 4, the lane's own Opus lens at `ff50657fce`: NOT READY, one High, two Medium, seven Low. All ten are fixed in the commits after it, and the lane amended the plan (the first send is immediate).
+  1. High: a second edit while the request waited for the retry job could leave money never asked for. The request now goes at once after the save, on the same durable row; the "still wanted?" check guards only a retry.
+  2. The invoice read had no time limit. Confirmed in the library, not reproduced as a hang. It now stops after 30 seconds and the row waits for the next run.
+  3. An invoice reduced or voided in Xero by hand now retires the request with a "check Xero" reason.
+  4. A part payment now says what may still be owing.
+  5. The consent door now sends before its Xero step.
+  6. The guide lists where each kind of unsent request shows.
+  7. The guide's "No emails" sentence is corrected, and the save the dialog really sends is tested.
+  8. The Xero-off exception (ALP-1076) is in the guide and the invariant.
+  9. A source test pins every file that hands an edit to Xero.
+  10. The guest-removal route uses one helper for both emails.
+- Round 5, one new independent reviewer (Opus, high effort) over those fixes, at `462328a0c5`: NOT READY. Fixed in `ba663dd29a`: cash paid on another invoice was reported as the booking's invoice being paid; the guide said a later reduction asks the member again; three places overstated or understated what happens after a later change; the guide's table missed a send cut off by the app stopping.
+  - Rejected, and the reviewer agreed: moving the 30-second limit into one shared helper. No exported helper exists, each private copy has its own limit and its own result on expiry, and joining about ten unrelated modules is outside this issue.
+- Round 5 re-read, at `ba663dd29a`: READY, with one Low wording point, fixed in `2e828fe26b` (guide only).
