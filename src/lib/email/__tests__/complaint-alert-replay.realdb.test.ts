@@ -85,8 +85,10 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
     ).length;
   const copies = () => prisma.emailLog.findMany({ where: { to: OFFICER_EMAIL }, orderBy: { createdAt: "asc" } });
 
-  const report = (n: number, providerMessageId: string | null = `${P}-message-${n}`) =>
-    applyDeliveryFeedback({
+  /** Each report arrives a minute after what came before it, so no two copies share a `createdAt` and `copies` has one order. */
+  const report = (n: number, providerMessageId: string | null = `${P}-message-${n}`) => {
+    moveClock(MINUTE);
+    return applyDeliveryFeedback({
       service: "aws-ses",
       kind: "complaint",
       complaintType: "abuse",
@@ -96,6 +98,7 @@ let retryFailedEmails: (typeof import("@/lib/cron-email-retry"))["retryFailedEma
       reportId: `${P}-report-${n}`,
       providerDetail: { bounceType: null, bounceSubType: null, complaintFeedbackType: "abuse" },
     });
+  };
 
   /** The first send fails, so the row is `FAILED` and kept for the retry job. */
   async function firstSendFails(n = 1, providerMessageId?: string | null) {
