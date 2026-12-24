@@ -8,12 +8,13 @@ import { MEMBER_BOOKING_CHANGE_FORBIDDEN, MEMBER_CANCEL_PREVIEW_FORBIDDEN } from
  * The page decides which of the two is reading (`refusalAudience` in
  * `_lib/booking-detail-viewer.ts`).
  *
- * A 4xx keeps the route's sentence, and every one is sent before anything is
- * written. Any other 5xx is unconfirmed. Cancelling commits in steps (card
- * refunds and linked bookings follow the cancel itself), so its last catch can
- * follow a cancelled booking, and its busy 503 asks for the status to be checked
- * rather than saying nothing changed; that sentence is kept, as is the draft
- * confirm's, which says nothing was saved.
+ * A 4xx keeps the route's sentence, and every one is sent before the booking is
+ * changed. (A cancel's 409 can follow an unpaid card payment being called off at
+ * Stripe, which leaves the booking as it was.) Any other 5xx is unconfirmed.
+ * Cancelling commits in steps (card refunds and linked bookings follow the
+ * cancel itself), so its last catch can follow a cancelled booking, and its busy
+ * 503 asks for the status to be checked rather than saying nothing changed; that
+ * sentence is kept, as is the draft confirm's, which says nothing was saved.
  */
 const BOOKING_WRITES = {
   notes: {

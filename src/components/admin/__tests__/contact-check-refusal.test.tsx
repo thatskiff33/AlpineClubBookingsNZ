@@ -13,7 +13,11 @@ import {
   BookingRequestContactPicker,
   type OwnerContactChoice,
 } from "@/components/admin/booking-requests/booking-request-contact-picker";
-import { NON_MEMBER_CONTACTS_FORBIDDEN, REQUEST_CONTACTS_FORBIDDEN } from "@/components/admin/contact-check-refusal";
+import {
+  NON_MEMBER_CONTACTS_FORBIDDEN,
+  REQUEST_CONTACT_CHECK_FAILED,
+  REQUEST_CONTACTS_FORBIDDEN,
+} from "@/components/admin/contact-check-refusal";
 import { NonMemberContactForm } from "@/components/admin/non-member-contact-form";
 import { itNeverReadsAFailedListAsEmpty } from "@/lib/__tests__/support/failed-list-cases";
 
@@ -109,7 +113,7 @@ describe("booking request contact picker: the check made on opening", () => {
     load: async (answer) => void renderPicker(answer, none, "create"),
     key: "contacts",
     viewForbidden: REQUEST_CONTACTS_FORBIDDEN,
-    failed: FAILED,
+    failed: REQUEST_CONTACT_CHECK_FAILED,
   });
 
   it("says a new contact could be a duplicate, until one is chosen", async () => {

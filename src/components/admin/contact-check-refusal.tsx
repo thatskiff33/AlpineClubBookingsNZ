@@ -9,6 +9,9 @@ import { refusalMessageOr } from "@/lib/api-error-message";
  * view) and the non-member owner form (its route needs Bookings edit).
  */
 const CONTACT_CHECK_FAILED = "The check for existing contacts could not be completed.";
+/** The picker's own check on opening, named so it does not read as the officer's typed search. */
+export const REQUEST_CONTACT_CHECK_FAILED =
+  "The automatic check for contacts that match this request could not be completed.";
 const DUPLICATE_WARNING =
   "A matching contact may already exist, so creating a new one could make a duplicate.";
 
@@ -21,21 +24,26 @@ export const NON_MEMBER_CONTACTS_FORBIDDEN = contactCheckForbidden("Bookings edi
 export type ContactCheck<TContact> = { contacts: TContact[]; refusal: string | null };
 
 /** Runs one check. `contacts` is empty beside a refusal, never "nobody found". */
-export async function checkContacts<TContact>(url: string, forbidden: string): Promise<ContactCheck<TContact>> {
+export async function checkContacts<TContact>(
+  url: string,
+  forbidden: string,
+  failed = CONTACT_CHECK_FAILED,
+): Promise<ContactCheck<TContact>> {
   try {
     const response = await fetch(url);
-    const contacts = await readLoadedList<TContact>(response, "contacts", CONTACT_CHECK_FAILED, forbidden);
+    const contacts = await readLoadedList<TContact>(response, "contacts", failed, forbidden);
     return { contacts, refusal: null };
   } catch (err) {
-    return { contacts: [], refusal: refusalMessageOr(err, CONTACT_CHECK_FAILED) };
+    return { contacts: [], refusal: refusalMessageOr(err, failed) };
   }
 }
 
 export function ContactCheckRefusal({ refusal }: { refusal: string | null }) {
   if (!refusal) return null;
   return (
-    <p role="alert" className="text-xs text-danger-11">
-      {refusal} {DUPLICATE_WARNING}
-    </p>
+    <div role="alert" className="space-y-1 text-xs text-danger-11">
+      <p>{refusal}</p>
+      <p>{DUPLICATE_WARNING}</p>
+    </div>
   );
 }

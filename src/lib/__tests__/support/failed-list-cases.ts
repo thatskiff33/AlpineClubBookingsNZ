@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 
@@ -33,6 +33,7 @@ export function itNeverReadsAFailedListAsEmpty({
     ["a worded 403", () => Response.json({ error: WORDED_403 }, { status: 403 }), WORDED_403],
     ["a bare 403", bareForbiddenReply, viewForbidden],
     ["a 401", () => Response.json({ error: "Unauthorised" }, { status: 401 }), failed],
+    ["a module-gated 404 for a signed-out officer", () => Response.json({ error: "Not found" }, { status: 404 }), failed],
     ["a 500 that carries internal text", () => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }), failed],
     ["an HTML 502", () => htmlErrorPage(502), failed],
     ["a 200 that is not JSON", () => htmlErrorPage(200), failed],
@@ -41,8 +42,9 @@ export function itNeverReadsAFailedListAsEmpty({
   ])("says why for %s, and never that nobody was found", async (_label, answer, sentence) => {
     await load(answer);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(sentence);
-    expect(screen.queryByText(/Forbidden|Unauthorised|ECONNREFUSED|Failed to fetch/)).not.toBeInTheDocument();
+    // The whole of one element, so a second sentence cannot run on from it.
+    expect(within(await screen.findByRole("alert")).getByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText(/Forbidden|Not found|Unauthorised|ECONNREFUSED|Failed to fetch/)).not.toBeInTheDocument();
     if (empty) expect(screen.queryByText(empty)).not.toBeInTheDocument();
   });
 

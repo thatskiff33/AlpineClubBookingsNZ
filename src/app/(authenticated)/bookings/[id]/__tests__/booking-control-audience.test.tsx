@@ -62,6 +62,7 @@ describe("who the booking page words a refusal for", () => {
     ["an owner who is also a Booking Officer", OWNER_ID, "ADMIN_BOOKINGS", "member"],
     ["an owner who is also a Full Admin", OWNER_ID, "ADMIN", "member"],
     ["a guest on the booking", "guest-1", "USER", "member"],
+    ["a read-only admin, who is shown no control to save with", "readonly-1", "ADMIN_READONLY", "member"],
     ["a Booking Officer acting for the member", "officer-1", "ADMIN_BOOKINGS", "admin"],
     ["a Full Admin acting for the member", "admin-1", "ADMIN", "admin"],
   ])("%s", (_who, id, role, audience) => {

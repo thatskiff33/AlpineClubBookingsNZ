@@ -1,4 +1,9 @@
-import { ApiRefusalError, jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
+import {
+  ApiRefusalError,
+  isModuleGatedNotFound,
+  jsonObjectOrNull,
+  readApiErrorBody,
+} from "@/lib/api-error-message";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
 
 /**
@@ -7,9 +12,10 @@ import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
  *
  * A refusal follows {@link loadRefusalFromBody}, with `viewForbiddenReason` for
  * a bare 403. A 401 shows `fallback`, because the guards answer it with one bare
- * word ("Unauthorised"). A 2xx that is not an object is no answer, so it shows
- * `fallback` too. The caller catches with `refusalMessageOr`, so a dropped
- * connection never shows the browser's own words.
+ * word ("Unauthorised"), and so does the guards' 404 for the same caller on a
+ * module-gated path ({@link isModuleGatedNotFound}). A 2xx that is not an object
+ * is no answer, so it shows `fallback` too. The caller catches with
+ * `refusalMessageOr`, so a dropped connection never shows the browser's own words.
  */
 export async function readLoadedObject(
   response: Response,
@@ -17,7 +23,7 @@ export async function readLoadedObject(
   viewForbiddenReason: string,
 ): Promise<Record<string, unknown>> {
   const body = await readApiErrorBody(response);
-  if (response.status === 401) throw new ApiRefusalError(fallback);
+  if (response.status === 401 || isModuleGatedNotFound(response.status, body)) throw new ApiRefusalError(fallback);
   if (!response.ok) throw loadRefusalFromBody(response.status, body, fallback, viewForbiddenReason);
   const loaded = jsonObjectOrNull(body);
   if (loaded === null) throw new ApiRefusalError(fallback);

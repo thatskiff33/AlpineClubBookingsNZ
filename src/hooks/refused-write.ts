@@ -1,6 +1,7 @@
 import {
   ApiRefusalError,
   apiErrorMessageFromBody,
+  isModuleGatedNotFound,
   jsonObjectOrNull,
   readApiErrorBody,
 } from "@/lib/api-error-message";
@@ -100,12 +101,18 @@ export interface WriteOutcome {
    * reads it ({@link writeForAudience}). A worded 403 keeps its own.
    */
   bareForbidden?: string;
+  /**
+   * The route sits behind a club module, so a signed-out caller gets a bare 404
+   * ({@link isModuleGatedNotFound}). It shows `failed`, never "Not found".
+   */
+  moduleGated?: boolean;
 }
 
 export function writeOutcomeSentence(status: number, body: unknown, write: WriteOutcome): string {
   if (status === 403 && write.bareForbidden !== undefined) {
     return loadRefusalFromBody(status, body, write.failed, write.bareForbidden).message;
   }
+  if (write.moduleGated && isModuleGatedNotFound(status, body)) return write.failed;
   const fallback = status >= 500 ? write.unconfirmed : write.failed;
   for (const worded of write.worded ?? []) {
     const kept = keptWordedSentence(status, body, fallback, worded);

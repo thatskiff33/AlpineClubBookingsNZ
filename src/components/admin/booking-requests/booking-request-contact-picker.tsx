@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   checkContacts,
   ContactCheckRefusal,
+  REQUEST_CONTACT_CHECK_FAILED,
   REQUEST_CONTACTS_FORBIDDEN,
 } from "@/components/admin/contact-check-refusal";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +73,7 @@ export function BookingRequestContactPicker({
     void checkContacts<ContactSuggestion>(
       `/api/admin/booking-requests/${requestId}/contacts`,
       REQUEST_CONTACTS_FORBIDDEN,
+      REQUEST_CONTACT_CHECK_FAILED,
     ).then((check) => {
       if (!active) return;
       setSuggestions(check.contacts);

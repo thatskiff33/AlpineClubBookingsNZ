@@ -34,7 +34,7 @@ const CALENDAR_WRITES = {
 } satisfies Record<string, WriteWording>;
 
 export const calendarWrite = (audience: RefusalAudience, write: keyof typeof CALENDAR_WRITES): WriteWording =>
-  writeForAudience(audience, CALENDAR_WRITES[write], MEMBER_CALENDAR_CHANGE_FORBIDDEN);
+  writeForAudience(audience, { ...CALENDAR_WRITES[write], moduleGated: true }, MEMBER_CALENDAR_CHANGE_FORBIDDEN);
 
 export const MEETING_JOIN_FAILED = "Could not open the meeting. Please try again.";
 

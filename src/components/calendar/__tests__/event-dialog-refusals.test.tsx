@@ -56,6 +56,15 @@ function openDialog(audience: RefusalAudience, answer: Answer, event: CalendarEv
   );
 }
 
+/** What the guards answer on a module-gated path with no session. */
+const signedOut: Answer = () => Response.json({ error: "Not found" }, { status: 404 });
+
+const pressDelete = () => {
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const confirm = screen.getByText(/This cannot be undone/).closest<HTMLElement>('[role="dialog"]');
+  fireEvent.click([...confirm!.querySelectorAll("button")].find((button) => button.textContent === "Delete")!);
+};
+
 const lastRequest = () => vi.mocked(fetch).mock.lastCall;
 
 afterEach(() => {
@@ -108,9 +117,7 @@ describe("deleting an event", () => {
   itWordsASharedWrite({
     submit: async (audience, answer) => {
       openDialog(audience, answer, meeting);
-      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-      const confirm = screen.getByText(/This cannot be undone/).closest<HTMLElement>('[role="dialog"]');
-      fireEvent.click([...confirm!.querySelectorAll("button")].find((button) => button.textContent === "Delete")!);
+      pressDelete();
     },
     outcome: "the event was deleted",
     memberForbidden: MEMBER_CALENDAR_CHANGE_FORBIDDEN,
@@ -119,6 +126,14 @@ describe("deleting an event", () => {
       expectDialogKept();
     },
   });
+});
+
+it("never tells a signed-out officer the event is gone", async () => {
+  openDialog("admin", signedOut, meeting);
+  pressDelete();
+
+  expect(await screen.findByText("Could not delete the event. Please try again.")).toBeInTheDocument();
+  expect(screen.queryByText("Not found")).not.toBeInTheDocument();
 });
 
 describe("a save the server confirmed", () => {
@@ -140,6 +155,7 @@ describe.each<[RefusalAudience, string]>([
     ["a worded 403", () => Response.json({ error: "Password change required" }, { status: 403 }), "Password change required"],
     ["a bare 403", bareForbiddenReply, forbidden],
     ["a worded 400", () => Response.json({ error: "This event is not a meeting." }, { status: 400 }), "This event is not a meeting."],
+    ["a signed-out reader's 404", signedOut, MEETING_JOIN_FAILED],
     ["a 500 that carries internal text", () => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }), MEETING_JOIN_FAILED],
     ["a 200 that is not JSON", () => htmlErrorPage(200), MEETING_JOIN_FAILED],
     ["a 200 with no link", () => Response.json({}), MEETING_JOIN_FAILED],

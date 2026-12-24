@@ -143,10 +143,10 @@ interface AssignmentFormProps {
 /** Why there is nobody to choose: the list could not be read (#5347), or nobody is staying. */
 function NoMembersToChoose({ loadError }: { loadError: string | null }) {
   return loadError ? (
-    <p role="alert" className="text-sm text-danger-11">
-      {loadError} This does not mean nobody is staying. The &quot;Any member&quot;
-      tab can still be used to assign someone.
-    </p>
+    <div role="alert" className="space-y-1 text-sm text-danger-11">
+      <p>{loadError}</p>
+      <p>This does not mean nobody is staying.</p>
+    </div>
   ) : (
     <p className="text-sm text-warning">
       No adult members have bookings during this date range. Use the &quot;Any
