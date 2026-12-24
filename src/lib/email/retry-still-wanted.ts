@@ -5,12 +5,13 @@
  * A retained body is replayed as it was rendered. For most emails that is
  * right whenever it goes; for a few it stops being true once the thing it is
  * about has moved on (a waitlist offer that was confirmed, declined, cancelled
- * or lapsed states a deadline that no longer exists). Those templates register
+ * or lapsed states a deadline that no longer exists; a payment request states an
+ * amount the booking may no longer owe). Those templates register
  * a check here, keyed by template name, and the job retires an unwanted row
  * instead of sending it. Every other template has no entry and is untouched.
  *
  * The checks are imported lazily, so the retry job depends only on this module
- * and never on the domain code that answers (the waitlist, here).
+ * and never on the domain code that answers (the waitlist, booking edits).
  */
 
 import { BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME } from "@/lib/email/booking-change-payment-request-template";

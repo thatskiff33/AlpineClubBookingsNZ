@@ -4703,18 +4703,20 @@ SES still blocks the address. One read from the club's bounce mailbox (#5517,
 nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
-Two templates are asked whether they are still wanted before every send, the
-first included (`email/retry-still-wanted.ts`): `waitlist-offer`, and
+Two templates are asked whether they are still wanted before this job sends them
+(`email/retry-still-wanted.ts`): `waitlist-offer`, and
 `booking-change-payment-request`, the payment request of a booking edit the
-member was not emailed about (`INV-LOCKOUT-073`). That request goes only while
+member was not emailed about (`INV-LOCKOUT-073`). This job makes that request's
+first send too, so it is always asked. The request goes only while
 the booking still owes exactly what it asks for
 (`silentEditPaymentRequestStillWanted`): the booking is live, no cash or outside
-settlement is recorded, no later change has asked, the amount due is unchanged,
+settlement is recorded, no later change raised it, the amount due is unchanged,
 and no money is on its Xero invoice (a live read, then recorded payments).
 Otherwise the row is retired where it stands: `FAILED` at the ceiling, its reason
 on Admin -> Help & system -> Email Deliverability. While Xero cannot be read the
 row is left as found for the next run, for one day from when it was written, then
-retired. Pinned by `silent-edit-payment-request.test.ts` and
+retired. An edit or payment that lands between this check and the send is not
+seen, so that one email can still state the old amount. Pinned by `silent-edit-payment-request.test.ts` and
 `ib-unlinked-fee-ask.realdb.test.ts`.
 
 Before it selects, each run takes up to 50 rows `QUEUED` for more than 30 minutes (or

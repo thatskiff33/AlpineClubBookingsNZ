@@ -239,12 +239,12 @@ were not sent **Booking Modified**: an officer chose **Save without emailing**,
 or a guest's approval request was declined or ran out. It covers a booking that
 account credit had paid in full and that has no invoice yet; any other increase
 is asked for by the message above or by Xero's own invoice email.
-`{{additionalAmount}}` is what is due now, after the credit, `{{paymentNote}}`
-how to pay it, and `{{paymentReference}}` the bank reference. It says nothing
+`{{additionalAmount}}` is what is due now, after the credit, and
+`{{paymentNote}}` how to pay it, with the bank reference. It says nothing
 else about the change. It goes through the email retry job, so it arrives after
 that job's usual 15-minute wait, and it is checked before it goes: if the
-booking has been paid, cancelled or changed since, it is not sent and is listed
-with the reason on **Admin → Help & system → Email Deliverability**. The
+booking has since been paid or cancelled, or a later change altered what is
+owing, it is not sent and is listed with the reason on **Admin → Help & system → Email Deliverability**. The
 booking's **No emails** switch withholds it.
 
 **Payment Refunded** (`superseded-payment-refunded`, #3340) tells a member that

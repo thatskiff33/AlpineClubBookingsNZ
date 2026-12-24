@@ -26,7 +26,7 @@ import type { Prisma } from "@prisma/client";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
-import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
+import { callXeroApi, getAuthenticatedXeroClient, type MeteredXeroCallOptions } from "@/lib/xero-api-client";
 import { findBookingSupplementaryInvoiceIds } from "@/lib/xero-clearing-allocations";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import {
@@ -152,14 +152,15 @@ function sumDue(invoices: HoldInvoiceReading[]): number | null {
 
 /**
  * Read a booking's invoices from Xero and decide whether any money is against
- * them. Never throws.
+ * them. Never throws. `retries` narrows how long each read may wait, for a
+ * caller that can simply ask again later.
  */
 export async function readHoldPaymentEvidence(hold: {
   id: string;
   bookingId: string;
   xeroInvoiceId: string | null;
   xeroInvoiceNumber: string | null;
-}): Promise<HoldPaymentEvidence> {
+}, retries: Pick<MeteredXeroCallOptions, "maxRetries" | "maxTransientRetries" | "armTransientBreaker"> = {}): Promise<HoldPaymentEvidence> {
   const readStartedAt = new Date();
   const linkOnlyPaid = (): HoldPaymentEvidence => ({
     kind: "paid",
@@ -215,6 +216,7 @@ export async function readHoldPaymentEvidence(hold: {
             resourceType: "INVOICE",
             workflow: "internetBankingHoldPaymentCheck",
             context: `getInvoice(hold payment check ${invoiceId})`,
+            ...retries,
           },
         );
         const invoice = response.body.invoices?.[0];

@@ -43,6 +43,7 @@ import {
   silentEditPaymentRequestKey,
   silentEditPaymentRequestStillWanted,
 } from "@/lib/silent-edit-payment-request";
+import { DEFERRABLE_XERO_READ } from "@/lib/xero-inbound/deleted-payment-links";
 
 const LOG_ID = (cents: number, modificationId = "mod-1") => `email:booking-change-payment-request:${silentEditPaymentRequestKey(modificationId, cents)}`;
 
@@ -69,7 +70,7 @@ const ask = (overrides: Partial<SilentEditPaymentRequestEdit> = {}, additionalAs
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.send.mockResolvedValue({ status: "queued_for_retry", emailLogId: LOG_ID(5_000) });
+  h.send.mockResolvedValue({ status: "queued", emailLogId: LOG_ID(5_000) } satisfies EmailSendOutcome);
 });
 
 describe("sendSilentEditPaymentRequest", () => {
@@ -116,12 +117,14 @@ describe("sendSilentEditPaymentRequest", () => {
 describe("silentEditPaymentRequestStillWanted", () => {
   const AT = new Date("2026-06-30T00:00:00.000Z");
   const row = (id = LOG_ID(5_000), bookingId: string | null = "b1") => ({ id, bookingId, createdAt: AT });
-  /** The booking's changes, minutes from when the row was written; the query's own date filter applies. */
-  const changes = (...all: [minutes: number, priceDiffCents: number, changeFeeCents?: number][]) =>
-    h.modificationFindMany.mockImplementation(async ({ where }: { where: { createdAt: { gt: Date } } }) =>
+  /** What an edit that read no invoice link writes: its money is on the booking's primary invoice. */
+  const ON_PRIMARY = { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } };
+  /** The booking's changes `mod-1`, `mod-2`…, minutes from when the row was written; the query's own filters apply. */
+  const changes = (...all: [minutes: number, priceDiffCents: number, newData?: object][]) =>
+    h.modificationFindMany.mockImplementation(async ({ where }: { where: { id: { not: string }; createdAt: { gt: Date } } }) =>
       all
-        .filter(([minutes]) => AT.getTime() + minutes * 60_000 > where.createdAt.gt.getTime())
-        .map(([, priceDiffCents, changeFeeCents = 0]) => ({ priceDiffCents, changeFeeCents })));
+        .map(([minutes, priceDiffCents, newData = ON_PRIMARY], index) => ({ id: `mod-${index + 1}`, minutes, priceDiffCents, changeFeeCents: 0, newData }))
+        .filter(({ id, minutes }) => id !== where.id.not && AT.getTime() + minutes * 60_000 > where.createdAt.gt.getTime()));
 
   beforeEach(() => {
     h.bookingFindUnique.mockResolvedValue({
@@ -174,6 +177,25 @@ describe("silentEditPaymentRequestStillWanted", () => {
   it("MUTATION: does not take an edit that committed first, but was stamped after this one, for a later ask", async () => {
     changes([-3, 5_000], [-2, 3_000]);
     await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(true);
+  });
+
+  it("MUTATION: never takes the edit it belongs to for a later one, however the row's date compares", async () => {
+    changes([1, 5_000]);
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(true);
+  });
+
+  // Billed once the invoice was issued: the new invoice's notice asks for that change alone, and this
+  // body would still say it replaces every earlier amount. The officer is told nobody has asked for it.
+  it("MUTATION: retires a request a later change with its own invoice made untrue, and says the member was not asked", async () => {
+    changes([-1, 5_000], [1, 3_000, {}]);
+    await expect(silentEditPaymentRequestStillWanted(row())).resolves.toBe(
+      "a later booking change has its own invoice, which does not ask for this $50.00: ask the member for it yourself if it is still owing",
+    );
+  });
+
+  it("MUTATION: reads Xero once, with no retry, because the next run can ask again", async () => {
+    await silentEditPaymentRequestStillWanted(row());
+    expect(h.evidence).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "p1", bookingId: "b1" }), DEFERRABLE_XERO_READ);
   });
 
   it("a later change that raised nothing asked for nothing, so the request stands", async () => {

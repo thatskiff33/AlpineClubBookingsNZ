@@ -40,6 +40,7 @@ import path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { EmailSendOutcome } from "@/lib/email/core";
 import { NO_ADDITIONAL_ASK, reissueUnpaidAdditionalAsk } from "@/lib/additional-payment-ask";
 
 const h = vi.hoisted(() => {
@@ -74,7 +75,7 @@ const h = vi.hoisted(() => {
     sendAnsweredEmail: vi.fn(),
     sendPaymentRequest: vi.fn(async (params: Record<string, unknown>) => {
       void params;
-      return { status: "queued_for_retry" };
+      return { status: "queued", emailLogId: "log-1" } satisfies EmailSendOutcome;
     }),
     loggerError: vi.fn(),
     loggerWarn: vi.fn(),

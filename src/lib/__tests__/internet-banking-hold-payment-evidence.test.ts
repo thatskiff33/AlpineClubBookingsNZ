@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getAuthenticatedXeroClient: vi.fn(),
   findBookingSupplementaryInvoiceIds: vi.fn(),
   cashSliceFindMany: vi.fn(),
+  callXeroApi: vi.fn((call: () => Promise<unknown>, options?: object) => (void options, call())),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -27,7 +28,7 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/xero-api-client", () => ({
   getAuthenticatedXeroClient: mocks.getAuthenticatedXeroClient,
-  callXeroApi: (call: () => Promise<unknown>) => call(),
+  callXeroApi: mocks.callXeroApi,
 }));
 
 vi.mock("@/lib/xero-clearing-allocations", () => ({
@@ -42,6 +43,7 @@ import {
   hasRecordedInvoicePayment,
   readHoldPaymentEvidence,
 } from "@/lib/internet-banking-hold-payment-evidence";
+import { DEFERRABLE_XERO_READ } from "@/lib/xero-inbound/deleted-payment-links";
 import { isRecordedBookingInvoicePayment } from "@/lib/xero-inbound/object-links";
 
 const HOLD = {
@@ -93,6 +95,16 @@ describe("readHoldPaymentEvidence (#3643)", () => {
     });
     expect(evidence.readStartedAt).toBeInstanceOf(Date);
     expect(mocks.getInvoice).toHaveBeenCalledWith("tenant_1", "inv_1");
+  });
+
+  // MUTATION: drop the spread and a caller in the email loop waits out Xero's rate limit.
+  it("reads with its caller's retry limits, and with the client's own when it gives none", async () => {
+    await readHoldPaymentEvidence(HOLD);
+    await readHoldPaymentEvidence(HOLD, DEFERRABLE_XERO_READ);
+
+    const [usual, limited] = mocks.callXeroApi.mock.calls.map(([, options]) => options);
+    expect(usual).not.toHaveProperty("maxRetries");
+    expect(limited).toMatchObject(DEFERRABLE_XERO_READ);
   });
 
   it("says paid in full when Xero shows nothing left owing (the inbound sync is behind)", async () => {

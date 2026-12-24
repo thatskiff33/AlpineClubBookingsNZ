@@ -1445,6 +1445,31 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
         expect(JSON.stringify(queue)).toContain("the booking now owes $100.00, not the $50.00 asked for");
       }, 60_000);
 
+      it.each([
+        ["without emailing", false],
+        ["and emailed", true],
+      ])("not once a later change, saved %s, is billed on its own invoice: officers are told nobody asked for the first", async (_saved, notifyMember) => {
+        await moveByDates(SILENT_MOVED);
+        const first = await expectOnePaymentRequest();
+        const [firstEdit] = await modificationIds();
+        await linkInvoice();
+
+        await moveByDates({ ...MOVED_LONGER, notifyMember });
+        await drainXeroWork();
+        // Its own invoice asks for it, and no second payment request was written.
+        expect(await supplementaryInvoiceOps()).toHaveLength(1);
+        expect(await paymentRequests()).toHaveLength(1);
+        // The frozen clock stamps both edits alike; in life the second is after the first's row.
+        await prisma.bookingModification.updateMany({
+          where: { bookingId: BOOKING_ID, id: { not: firstEdit } },
+          data: { createdAt: new Date(first.createdAt.getTime() + 60_000) },
+        });
+
+        expect(await retryJobDecision(first.id)).toEqual(
+          retiredBecause("a later booking change has its own invoice, which does not ask for this $50.00: ask the member for it yourself if it is still owing"),
+        );
+      }, 60_000);
+
       it("not while Xero cannot say whether it is paid, and never a day after", async () => {
         await moveByDates(SILENT_MOVED);
         const { id } = await expectOnePaymentRequest();

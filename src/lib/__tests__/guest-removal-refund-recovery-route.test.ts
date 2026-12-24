@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 
+import type { EmailSendOutcome } from "@/lib/email/core";
 import { NO_ADDITIONAL_ASK } from "@/lib/additional-payment-ask";
 import { NextRequest } from "next/server";
 
@@ -248,7 +249,7 @@ describe("DELETE /api/bookings/[id]/guests/[guestId] refund recovery", () => {
 
   it("MUTATION (ALP-1069): an officer who removes that guest without emailing still has the member asked, once, for the amount now due", async () => {
     mocks.auth.mockResolvedValue({ user: { id: "officer", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] } });
-    mocks.sendPaymentRequest.mockResolvedValue({ status: "queued_for_retry" });
+    mocks.sendPaymentRequest.mockResolvedValue({ status: "queued", emailLogId: "log-1" } satisfies EmailSendOutcome);
     mocks.removeBookingGuestInTransaction.mockResolvedValue(releasedPromotion());
 
     expect((await DELETE(makeRequest({ notifyMember: false }), { params })).status).toBe(200);

@@ -17,6 +17,9 @@
  * its supplementary invoice's own notice (`INV-PAY-170`), or by Xero's email of
  * a create that still waits, and sends nothing here. One modification asks for
  * one amount, so its row is written once however often the edit is replayed.
+ * One exception, as for an emailed edit: a create already running that built its
+ * invoice before the edit bills the difference on a gap invoice with its own
+ * notice, which says an earlier payer need not pay again.
  *
  * NEVER A STALE AMOUNT. The row is sent by the email retry job, which asks
  * `silentEditPaymentRequestStillWanted` before every send, the first included.
@@ -27,6 +30,7 @@ import { logAudit } from "@/lib/audit";
 import { bookingHasExternalSettlement } from "@/lib/booking-external-settlement";
 import type { RemoveBookingGuestResult } from "@/lib/booking-guest-removal-service";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
+import { recordedPrimaryInvoiceSettlement } from "@/lib/booking-primary-invoice-claim";
 import { DAY_MS } from "@/lib/booking-request-hold";
 import { isRealStayBookingStatus } from "@/lib/booking-status";
 import type { ClubFormat } from "@/lib/club-format";
@@ -43,6 +47,7 @@ import { primaryInvoiceDueCents } from "@/lib/primary-invoice-bills-increase";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { unallocatedAppliedCents } from "@/lib/xero-applied-credit-ledger-state";
+import { DEFERRABLE_XERO_READ } from "@/lib/xero-inbound/deleted-payment-links";
 
 /** What a door's committed edit hands over: its own transaction's figures, never a re-read. */
 export type SilentEditPaymentRequestEdit = Parameters<typeof additionalAskEmailTerms>[0] & {
@@ -73,12 +78,12 @@ function silentEditPaymentRequestLogId(bookingModificationId: string, amountCent
   );
 }
 
-/** The amount a row asks for, read back from its id: exact by round trip, or null. */
-function silentEditPaymentRequestCents(id: string): number | null {
+/** The edit a row belongs to and the amount it asks for, read back from its id: exact by round trip, or null. */
+function silentEditPaymentRequestOf(id: string): { bookingModificationId: string; amountCents: number } | null {
   const [bookingModificationId = "", cents = ""] = id.slice(durableEmailLogId(BOOKING_CHANGE_PAYMENT_REQUEST_TEMPLATE_NAME, "").length).split(":");
   const amountCents = Number(cents);
   if (!bookingModificationId || !Number.isInteger(amountCents)) return null;
-  return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? amountCents : null;
+  return silentEditPaymentRequestLogId(bookingModificationId, amountCents) === id ? { bookingModificationId, amountCents } : null;
 }
 
 /** Why a request will not go, for the audit row; null when its row is the email retry job's to send. */
@@ -172,12 +177,22 @@ const UNREADABLE_INVOICE_WAIT_MS = DAY_MS;
  * asked (`readHoldPaymentEvidence`, `INV-PAY-107`): live from Xero, then the
  * payments the inbound sync recorded. Outside any transaction. While neither
  * can say, this throws and the job leaves the row for its next run, for one
- * day; after that a request that may already be paid is not sent.
+ * day; after that a request that may already be paid is not sent. That next run
+ * is the retry, so the read makes one attempt and never holds up the other
+ * emails behind a rate limit.
+ *
+ * A LATER INCREASE. The body states everything the booking owes and says it
+ * replaces any earlier amount. So a later increase retires it, and the reason
+ * tells an officer whether the member has still been asked: a later edit that
+ * settled on the same primary invoice asked for the whole amount due, while one
+ * made after the invoice was issued is billed on its own invoice, whose notice
+ * asks for that change alone.
  */
 export async function silentEditPaymentRequestStillWanted(row: { id: string; bookingId: string | null; createdAt: Date }): Promise<true | string> {
   if (!row.bookingId) return "the email names no booking";
-  const askedCents = silentEditPaymentRequestCents(row.id);
-  if (askedCents === null) return "the email names no booking change";
+  const request = silentEditPaymentRequestOf(row.id);
+  if (!request) return "the email names no booking change";
+  const askedCents = request.amountCents;
   const [booking, laterModifications] = await Promise.all([
     prisma.booking.findUnique({
       where: { id: row.bookingId },
@@ -192,8 +207,8 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
       },
     }),
     prisma.bookingModification.findMany({
-      where: { bookingId: row.bookingId, createdAt: { gt: row.createdAt } },
-      select: { priceDiffCents: true, changeFeeCents: true },
+      where: { bookingId: row.bookingId, id: { not: request.bookingModificationId }, createdAt: { gt: row.createdAt } },
+      select: { priceDiffCents: true, changeFeeCents: true, newData: true },
     }),
   ]);
   if (!booking || booking.deletedAt) return "the booking no longer exists";
@@ -206,8 +221,10 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
   // "Later" is measured from this row, written once its edit had committed: a
   // modification is stamped when its transaction OPENS, so of two edits waiting
   // on one booking the last to commit can carry the earlier stamp.
-  if (laterModifications.some((later) => later.priceDiffCents + later.changeFeeCents > 0)) {
-    return "a later booking change has asked for what is due";
+  const laterIncreases = laterModifications.filter((later) => later.priceDiffCents + later.changeFeeCents > 0);
+  if (laterIncreases.some((later) => recordedPrimaryInvoiceSettlement(later.newData))) return "a later booking change has asked for what is due";
+  if (laterIncreases.length > 0) {
+    return `a later booking change has its own invoice, which does not ask for this ${formatCents(askedCents, await getClubFormat())}: ask the member for it yourself if it is still owing`;
   }
   const dueCents = primaryInvoiceDueCents({
     finalPriceCents: booking.finalPriceCents,
@@ -220,7 +237,7 @@ export async function silentEditPaymentRequestStillWanted(row: { id: string; boo
     const format = await getClubFormat();
     return `the booking now owes ${formatCents(dueCents, format)}, not the ${formatCents(askedCents, format)} asked for`;
   }
-  const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId });
+  const evidence = await readHoldPaymentEvidence({ ...payment, bookingId: row.bookingId }, DEFERRABLE_XERO_READ);
   if (evidence.kind === "paid") return "money has arrived on the booking's invoice";
   if (evidence.kind === "unreadable") {
     if (Date.now() - row.createdAt.getTime() < UNREADABLE_INVOICE_WAIT_MS) {

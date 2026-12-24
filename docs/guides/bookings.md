@@ -296,13 +296,19 @@ There is one exception. If the change leaves money owing by Internet Banking,
 the member is still sent a payment request for it: the amount now due after
 their account credit, and how to pay it, and nothing else about the change. The
 dialog says so before you choose, and the [Audit Log](audit-log.md) shows both
-that you chose not to email the member and that the request was sent.
+that you chose not to email the member and that the request was queued.
 
 - They get one request. If the member already has an invoice for the booking, a
-  message with the new invoice's number goes instead.
-- The request goes out about 15 minutes after you save. If the booking has been
-  paid, cancelled or changed again by then, it is not sent, and it is listed
-  with the reason on **Admin → Help & system → Email Deliverability**.
+  message with the new invoice's number goes instead. If the invoice was being
+  raised as you saved, both can go; the second says a member who has already
+  paid need not pay again.
+- The request goes out about 15 minutes after you save. If by then the booking
+  has been paid or cancelled, or another change has altered what is owing, it is
+  not sent. **Admin → Help & system → Email Deliverability** lists it with the
+  reason, and says when you need to ask the member yourself.
+- No request goes for a booking with bank money already recorded on it, one
+  marked as paid outside the app, or a place a group organiser pays for. Follow
+  those up yourself.
 - While the booking's **No emails** switch is on nothing is sent. The request is
   listed among the withheld emails on the booking, so you can pass it on.
 - The same request goes when a guest's approval request is declined or runs out
