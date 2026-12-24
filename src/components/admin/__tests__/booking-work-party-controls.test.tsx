@@ -12,6 +12,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 }));
 
 import { BookingWorkPartyControls } from "@/components/admin/booking-work-party-controls";
+import { WORK_PARTY_PREVIEW_FAILED } from "@/components/admin/booking-desk-refusals";
 import { WORK_PARTY_CORRECTION_FIGURES_CHANGED_MESSAGE } from "@/lib/work-party-figures-changed";
 
 /**
@@ -269,7 +270,7 @@ describe("BookingWorkPartyControls after a refused apply", () => {
     const show = await screen.findByRole("button", { name: "Show the new total" });
     await waitFor(() => expect(show).toBeEnabled());
     fireEvent.click(show);
-    expect(await screen.findByText("The booking could not be added to the work party.")).toBeInTheDocument();
+    expect(await screen.findByText(WORK_PARTY_PREVIEW_FAILED)).toBeInTheDocument();
 
     cleanup();
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: 7 } }), { status: 500 })));

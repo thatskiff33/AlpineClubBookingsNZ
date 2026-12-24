@@ -12,7 +12,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  NO_EMAILS_FAILED,
+  NO_EMAILS_SERVER_UNCONFIRMED,
+  NO_EMAILS_UNCONFIRMED,
+} from "@/components/admin/booking-desk-refusals";
+import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
 
@@ -95,26 +102,45 @@ export function BookingNoEmailsControls({
   async function submit(nextNoEmails: boolean) {
     setBusy(true);
     setError("");
+    const fail = (message: string) => {
+      setError(message);
+      toast.error(message);
+    };
     try {
-      const res = await fetch(`/api/admin/bookings/${bookingId}/no-emails`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // The acknowledgement is only meaningful when enabling; the route
-        // refuses an enable without it with a 400.
-        body: JSON.stringify(
-          nextNoEmails
-            ? { noEmails: true, acknowledged: true }
-            : { noEmails: false },
-        ),
-      });
-      const data = await res.json().catch(() => ({}));
+      let res: Response;
+      try {
+        res = await fetch(`/api/admin/bookings/${bookingId}/no-emails`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          // The acknowledgement is only meaningful when enabling; the route
+          // refuses an enable without it with a 400.
+          body: JSON.stringify(
+            nextNoEmails
+              ? { noEmails: true, acknowledged: true }
+              : { noEmails: false },
+          ),
+        });
+      } catch {
+        // A dropped connection may follow the write, so it never says it failed.
+        fail(NO_EMAILS_UNCONFIRMED);
+        return;
+      }
+      const body = await readApiErrorBody(res);
       if (!res.ok) {
-        const message =
-          typeof data.error === "string"
-            ? data.error
-            : "Failed to update the No emails setting";
-        setError(message);
-        toast.error(message);
+        // Any server fault may follow the commit (a connection lost at commit
+        // reaches the route's own 500 too), so only a 4xx is a refusal.
+        fail(
+          writeOutcomeSentence(res.status, body, {
+            failed: NO_EMAILS_FAILED,
+            unconfirmed: NO_EMAILS_SERVER_UNCONFIRMED,
+          }),
+        );
+        return;
+      }
+      const data = jsonObjectOrNull(body);
+      if (data === null) {
+        // A success reply that cannot be read leaves the switch unconfirmed.
+        fail(NO_EMAILS_UNCONFIRMED);
         return;
       }
 
@@ -134,10 +160,6 @@ export function BookingNoEmailsControls({
         );
       }
       router.refresh();
-    } catch {
-      const message = "Failed to update the No emails setting";
-      setError(message);
-      toast.error(message);
     } finally {
       setBusy(false);
     }
