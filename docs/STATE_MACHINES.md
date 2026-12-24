@@ -4786,9 +4786,12 @@ sent to a suppressed address because the email core and the retry cron check
 the suppression record before every send and write the refused send's row
 `BOUNCED`, its body dropped; no other row needs rewriting to stop it.
 Invoices that Xero emails at the app's request do not consult the block (D7).
-If the retry cron cannot read the suppression record, it skips the row and
-leaves it for its next run, counted as `skipped` in the run's result and
-warned about; the email core, for a new send, still proceeds
+If the retry cron cannot read whether the recipient's own address is blocked,
+it skips the row and leaves it for its next run, counted as `skipped` in the
+run's result and warned about. If it cannot read the block a complaint alert
+reports (`replayStillWanted`), it also leaves the row as found for its next
+run, but logs an error only: that row is not counted as `skipped`. The email
+core, for a new send, still proceeds
 on a failed read (**stated limit**, as before #5469). A repeat of the same
 report matches no row (the named one is already `BOUNCED`), is not counted
 again toward suppression, and finds the alert's claim kept (`INV-INT-039`).
