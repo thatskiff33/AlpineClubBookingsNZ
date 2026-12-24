@@ -1410,6 +1410,8 @@ the application's one list. Caddy repeats it, and the same test fails when eithe
 side has a key the other lacks. Nothing on disk says which query parameter is a
 credential, so a new one is added to both by hand. Inside a login address, where
 the query is URL-encoded, everything after the credential is redacted too.
+One case is missed: an OAuth `code` or `state` that comes first in a query
+recorded without its `?`, because on their own both are ordinary words.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.

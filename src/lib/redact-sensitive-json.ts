@@ -250,8 +250,9 @@ const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
 /**
- * `name=value` or `name: value` in a sentence. It also catches a credential that
- * opens a query string recorded without its `?`, as Sentry's `url.query` is.
+ * `name=value` or `name: value` in a sentence. It also catches one of these names
+ * opening a query string recorded without its `?`, as Sentry's `url.query` is. An
+ * OAuth `code` or `state` there is missed: in a sentence they are ordinary words.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
   `\\b(${CREDENTIAL_NAME_ALTERNATIVES}|api[_-]?key|password|stripe[_-]?token)\\s*([:=])\\s*("[^"]*"|'[^']*'|[^,\\s;&]+)`,

@@ -170,9 +170,9 @@ describe("no log records a credential in an address's query", () => {
   });
 
   it.each(caddyRules)("Caddy's %s rule names the same query keys", (_field, expression) => {
-    // The one alternation that a `=`, plain or encoded, follows.
-    const keys = /\(\?:([^()]*)\)\(\?:=\|%\(\?:25\)\*3D\)/.exec(expression)?.[1];
-    expect(keys?.replaceAll("[_-]?", "_").split("|")).toEqual([...TOKEN_QUERY_KEYS]);
+    // The spelling is compared too: `client_secret` alone would miss `client-secret`.
+    const keys = TOKEN_QUERY_KEYS.map((key) => key.replaceAll("_", "[_-]?")).join("|");
+    expect(expression).toContain(`((?i)(?:[?&]|%(?:25)*(?:3F|26))(?:${keys})(?:=|%(?:25)*3D))`);
   });
 
   it.each(TOKEN_QUERY_KEYS)("%s is redacted by both, plain and inside a login redirect", (key) => {
