@@ -33,6 +33,20 @@ export const CANCELLABLE_BOOKING_STATUSES = [
 export type CancellableBookingStatus = (typeof CANCELLABLE_BOOKING_STATUSES)[number];
 
 /**
+ * The no-payment / holding statuses the shared cancel path may flip straight to
+ * CANCELLED with no refund and no external-provider (Stripe/Xero) work. A strict
+ * subset of {@link CANCELLABLE_BOOKING_STATUSES}. This is the exact WHERE set for
+ * the #1311 status-guarded claim-first: a booking that has left this set under
+ * the advisory lock (e.g. a concurrent officer approval converting
+ * AWAITING_REVIEW -> PENDING) must NOT be clobbered to CANCELLED.
+ */
+export const NO_PAYMENT_CANCELLABLE_STATUSES: readonly string[] = [
+  "WAITLISTED",
+  "WAITLIST_OFFERED",
+  "AWAITING_REVIEW",
+] satisfies readonly CancellableBookingStatus[];
+
+/**
  * The statuses a MEMBER-FACING door may cancel from: the service set minus
  * `AWAITING_REVIEW` (#3497, owner decision Option B, 19 Sep 2026).
  *

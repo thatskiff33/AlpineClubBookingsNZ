@@ -448,6 +448,9 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       recordedCents: 30000,
       cashCents: 20000,
       owedCents: null,
+      uncountedExcessCents: null,
+      uncountedWithEarlierAlertsCents: null,
+      uncountedKeptAboveCents: null,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -476,6 +479,30 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(owedRendered).toContain("The member paid more than the booking owes");
     expect(owedRendered).not.toContain("kept the amount");
     expect(owedRendered).toContain("Booking owes: $150.00");
+
+    // #5561: a credit note that stopped counting names its excess, and reads no cash from Xero.
+    mocks.sendUnmuteableAdminAlert.mockClear();
+    await sendAdminBankTransferSettlementFigureAlert(
+      { ...alert, keptReason: null, cashCents: null, owedCents: 20000, uncountedExcessCents: 10000, uncountedWithEarlierAlertsCents: 12000 },
+      CLUB_FORMAT_TEST,
+    );
+    const excessRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
+    expect(excessRendered).toContain("leaves $100.00 of the amount recorded above what the booking accounts for");
+    expect(excessRendered).toContain("Together they are about no more than $120.00");
+    // The opening is true of every cause: this one follows no paid invoice.
+    expect(excessRendered).not.toContain("invoice paid");
+    expect(excessRendered).toContain("Cash Xero shows: check in Xero");
+    expect(excessRendered).toContain("Booking owes: $200.00");
+    expect(excessRendered).toContain("It covers only this change");
+    mocks.sendUnmuteableAdminAlert.mockClear();
+    await sendAdminBankTransferSettlementFigureAlert(
+      { ...alert, keptReason: null, cashCents: null, owedCents: 0, uncountedExcessCents: 10000, uncountedKeptAboveCents: 15000 },
+      CLUB_FORMAT_TEST,
+    );
+    const cancelRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
+    expect(cancelRendered).toContain("In all, $150.00 was kept above the booking's price and any change fee");
+    expect(cancelRendered).toContain("what is left, up to $100.00, is the most this email can be about");
+    expect(cancelRendered).not.toContain("It covers only this change");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {

@@ -28,6 +28,12 @@ vi.mock("@/lib/xero-inbound/failed-card-refund-recount", () => {
 });
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { matchesWhere } from "./support/prisma-where";
+import {
+  IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
+  IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON,
+  IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+} from "@/lib/manual-settlement-reversal-event";
 import {
   decideInternetBankingReceiptFigure,
   paidInvoiceFacts,
@@ -35,7 +41,7 @@ import {
   type CashSettlementTransaction,
 } from "@/lib/xero-inbound/settle-from-cash";
 import { receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { readCashSettlementNotice } from "@/lib/xero-inbound/settle-from-cash-notice";
+import { cashSettlementMarkerInTransaction, readCashSettlementNotice } from "@/lib/xero-inbound/settle-from-cash-notice";
 import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
 
@@ -283,6 +289,27 @@ describe("readCashSettlementNotice (#3979)", () => {
   });
 });
 
+describe("the settle's own marker on an invoice (#3979, #5561)", () => {
+  const uncountedNoteRow = {
+    id: "marker-note",
+    bookingId: "b-1",
+    type: "CANCELLED",
+    reason: IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON,
+    snapshot: { kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND, invoiceId: "inv-1", alertSentAt: null, uncountedNote: { creditNoteId: "cn-1", excessCents: 10_000 } },
+  };
+  const settleRow = { ...uncountedNoteRow, id: "marker-settle", reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON, snapshot: { kind: IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND, invoiceId: "inv-1", alertSentAt: null } };
+  const markerOf = (rows: Array<typeof uncountedNoteRow | typeof settleRow>) =>
+    cashSettlementMarkerInTransaction(
+      { bookingEvent: { findFirst: async ({ where }: { where: Record<string, unknown> }) => rows.find((row) => matchesWhere(row, where)) ?? null } } as never,
+      { bookingId: "b-1", invoiceId: "inv-1", invoiceNumber: "INV-1", notice: null },
+    );
+
+  it("MUTATION (#5561): a later delivery never takes an uncounted note's marker for the settle's own", async () => {
+    await expect(markerOf([uncountedNoteRow])).resolves.toBeNull();
+    await expect(markerOf([uncountedNoteRow, settleRow])).resolves.toMatchObject({ id: "marker-settle" });
+  });
+});
+
 describe("the alert's words (#3979)", () => {
   it("names the kept figure's reason and who corrects it", () => {
     const text = ibSettlementFigureParagraph({ keptReason: "several-payments", owed: null, hasSupplementaryInvoice: false });
@@ -300,6 +327,49 @@ describe("the alert's words (#3979)", () => {
     );
   });
 
+  it("#5561 (INV-PAY-180): says what a note that stopped counting left, and claims neither that it was paid nor that it was returned", () => {
+    const uncounted = (hasSupplementaryInvoice: boolean, uncountedWithEarlierAlerts: string | null = null) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice, uncountedExcess: "$100.00", uncountedWithEarlierAlerts });
+    const text = uncounted(false);
+    // A cut leaves part of the note still counting, so it never says the note no longer counts.
+    expect(text).toContain("A Xero credit note that was taking money off this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves $100.00 of the amount recorded above what the booking accounts for.");
+    expect(text).not.toContain("no longer counts");
+    expect(text).toContain("Those refunds are already taken off, so do not work the figure out again from the amounts below. It covers only this change: money an earlier change left above the booking is not in it. An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.");
+    // The note may have recorded money that really went back, so the officer looks for that first.
+    expect(text).toContain("The app does not know whether the member paid that $100.00, or whether it has already gone back. Check the invoice in Xero, and check first whether the money has already gone back to the member, by a cancellation, a bank transfer or a credit: this credit note may have recorded a refund, and an earlier alert may have been about the same credit note. If this same money was already given back, recorded in the app or not, do not give it back again. Refund or credit it only if the member paid it and has not had it back.");
+    expect(text).not.toContain("has not given that money back");
+    // A cancel can give back the same money, and only the payment's refunded amount stops it.
+    expect(text).toContain("If you give the money back outside the app, or the recorded amount is wrong, ask whoever looks after the club's booking system (the owner or a developer) to correct the payment's recorded and refunded amounts together. If the booking is not cancelled yet, have that done before it is: a later cancellation may otherwise give back some or all of the same money.");
+    expect(text).toContain("If that credit note is back on the invoice in full, the app counts it again and nothing is needed for this alert.");
+    expect(text).not.toContain("kept the amount");
+    expect(text).not.toContain("audit-ib-settled-cash");
+    // The one figure in the sum a void can leave stale is named only when it is in the sum.
+    const stale = "If that supplementary invoice was cancelled in Xero, the figure may be too high";
+    expect(text).not.toContain(stale);
+    expect(uncounted(true)).toContain(stale);
+    // Two alerts about one bank transfer never add up to more than stands above it.
+    expect(text).not.toContain("An earlier alert");
+    expect(uncounted(false, "$120.00")).toContain("An earlier alert about this bank transfer may be about some of the same money. Together they are about no more than $120.00. If money was given back for the earlier alert, and that was not recorded on the payment before the booking was cancelled, take it off that $120.00: what is left is the most this alert can still be about, and never more than $100.00.");
+  });
+
+  it("MUTATION #5561 (INV-PAY-180): a cancel's ask gives all that was kept above the price to take a policy's money off, and a live void's never does", () => {
+    const uncounted = (uncountedKeptAbove?: string | null, uncountedWithEarlierAlerts?: string) =>
+      ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$100.00", uncountedKeptAbove, uncountedWithEarlierAlerts });
+    const onlyThisChange = "It covers only this change: money an earlier change left above the booking is not in it.";
+    const ofTheTotal = `The app worked it out when the booking was cancelled. In all, $150.00 was kept above the booking's price and any change fee, and that can include money the club's own policy kept on an earlier change, which is not owed back. Before refunding anything, take off that $150.00 what a policy kept, and any money given back for an earlier alert that was not recorded on the payment before the booking was cancelled: what is left, up to $100.00, is the most this email can be about. To find what a policy kept, look in the booking's history for any earlier change that lowered the price, and compare that drop, less any change fee, with what was given back for it: the difference may be money the policy kept. The history does not show what was given back, so look at the member's account credit, or at the credit notes in Xero. Leave out any change made before the invoice was paid, including the one this credit note was for. Its credit note in Xero says "Invoice correction". It only lowered the invoice, so that drop is not money a policy kept.`;
+    // An ask with no total reads as a live void's.
+    expect(uncounted()).toBe(uncounted(null));
+    expect(uncounted(null)).toContain(onlyThisChange);
+    // The one sentence is all that differs.
+    expect(uncounted("$150.00")).toBe(uncounted(null).replace(onlyThisChange, () => ofTheTotal));
+    // Beside an earlier alert, money given back for it comes off once: in the sum above, or here where there is none.
+    const both = uncounted("$150.00", "$150.00");
+    expect(both).toContain("Together they are about no more than $150.00, less what a policy kept. The sum above already takes off any money given back for the earlier alert, so do not take it off a second time.");
+    expect(both).not.toContain("take it off that");
+    expect(both.split("not recorded on the payment before the booking was cancelled")).toHaveLength(2);
+    expect(uncounted(null, "$150.00")).toContain("take it off that $150.00: what is left");
+  });
+
   it("renders the figures through the club's format", () => {
     const html = adminBankTransferSettlementFigureTemplate(
       {
@@ -313,6 +383,7 @@ describe("the alert's words (#3979)", () => {
         recordedCents: 30_000,
         cashCents: 20_000,
         owedCents: null,
+        uncountedExcessCents: null, uncountedWithEarlierAlertsCents: null, uncountedKeptAboveCents: null,
         xeroInvoiceNumber: "INV-1",
         xeroInvoiceUrl: null,
         bookingUrl: "https://club.test/bookings/b-1",
