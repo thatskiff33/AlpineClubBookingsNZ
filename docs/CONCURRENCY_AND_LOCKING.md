@@ -9307,13 +9307,17 @@ provider read and the ledger write, the charge's `PaymentRefund` rows and the
 payment's card refund rows, outside every transaction: no lock, key, order,
 writer or Stripe call is added. "Marked on no other row" is therefore read
 unlocked, and that is enough. A slice key names one row's prefix, one charge and
-one amount, so two open rows reach the same earlier key only through a closed row
-both name as maker, for the one slice that key is for. That slice is one debt: a
-refund under its key pays it, however many rows were raised for it. In turn, the
-second row finds the refund marked and holds; racing, both may mark it, and the
-member still gets what the slice owed. A mark another writer lands on THIS row
-between the read and the write fails the compare-and-set, and nothing is sent.
-Limit: a refund Stripe makes after the listing was read is not seen by it.
+one amount: one slice, so one debt. Two rows reach one earlier key only when both
+were raised for that slice, and a refund under its key pays it however many rows
+that was. In turn, the second row finds the refund marked and holds; racing, both
+may mark it, and the member still gets what the slice owed. That rests on the
+debt's earlier rows being the right ones. The recorded maker can be a guess
+(`madeByRow`, two rows with the same metadata), so a refund is taken only when each
+refund whose failure moved the debt proves its row, by that row's mark, by its own
+slice key, or by not being the app's at all (`INV-PAY-176`); otherwise the row is
+held. A mark another writer lands on THIS row between the read and the write fails
+the compare-and-set, and nothing is sent. Limit: a refund Stripe makes after the
+listing was read is not seen by it.
 
 Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
 #5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the

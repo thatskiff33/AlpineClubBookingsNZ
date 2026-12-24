@@ -109,14 +109,20 @@ it, and asking again could pay the member twice.
 **A refund stopped before it was sent** (#4359, #4858). Before the app asks
 Stripe for a card refund again, it reads the refunds Stripe already holds on
 that card charge. It sends nothing, stops retrying and lists the refund here
-straight away when either is true:
+straight away when any of these is true:
 
 - a refund made in the Stripe dashboard since the debt arose is on the charge;
 - for a refund that replaces a superseded payment, another part of the app -
   a booking change whose card refund went through first time, say - has
   since refunded part of the same charge. The app would otherwise send only
   the rest, and if that other refund later failed, the member could be paid
-  twice.
+  twice;
+- the app's own earlier refund for this debt is on the charge, made while its
+  reply was lost, and the app cannot tell for certain that it paid this debt
+  (#5535). When it can tell, it counts that refund as the payment and sends
+  nothing. If the refund named has already paid the member, do not use **Paid
+  another way**: close the row with **Nothing left owed** where it is offered,
+  and otherwise leave it there.
 
 The officers' email and the [audit log](audit-log.md) (under **Payment**) say
 which, and name the Stripe refund. Check the booking and the Stripe refunds,
