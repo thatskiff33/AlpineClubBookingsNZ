@@ -15,7 +15,11 @@ nothing and moves no money. Running it again posts nothing more.
 
 ## How to check it worked
 
-The command prints three things to read:
+If it says "Member-money journal is inactive; nothing to reconcile or release."
+and ends with exit code 1, there is nothing to do. The club's stored currency
+cannot be charged by card, so it has no member-money journal to bring up to date.
+
+Otherwise the command prints three things to read:
 
 - `posted`: how many steps it caught up. One refund can take more than one step
   and one step can write several journal entries, so do not match it to a number

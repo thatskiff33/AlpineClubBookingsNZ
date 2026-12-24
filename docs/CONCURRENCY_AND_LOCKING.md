@@ -8211,14 +8211,21 @@ writers (`INV-LOCK-001`–`003`). Each mutation and its tiers:
   automatic late capture's return) and the lazy refund successor, takes back
   the slice receipt's own collection for a shortfall, funds and reserves, under
   the key's next generation where an earlier one was released without a refund
-  (review F4). A refusal commits nothing; the door that committed earlier
-  stands, and the recovery runner stops the row dead without a retry.
+  (review F4). A refusal commits nothing, and the door that committed earlier
+  stands: the recovery runner, refused for a broken cap, stops the row dead
+  without a retry, while an inline send refused because a dashboard refund paid
+  the slice leaves the row `PENDING`, and the runner, with nothing else owed,
+  closes it `SUCCEEDED` without sending.
 - **R12, an answer and R13** run in the one cash writer (`postCardRefundCash`),
-  always under the Payment row, from three callers.
+  always under the Payment row, from four callers.
   `recordStripeRefundsAgainstTransaction` runs it after its aggregate, under the
   Payment row it took first, before a failed-later debt is kept. A dashboard
   refund's answer and Undo run it after their plan claim (#5535,
-  `followDashboardAnswersInJournal`), and so does the owner's `--reconcile`.
+  `followDashboardAnswersInJournal`). The owner's `--reconcile` runs it for one
+  payment per transaction. `answerSupersededFirstRequest` (#4516) runs it in a
+  transaction of its own, taking the same Payment row, when a superseded
+  intent's refund row finds nothing outstanding and its first request's refund
+  was never answered.
   Every card refund row of the payment is read there, so a run that missed one is
   caught up by the next. The recorder's own transaction runs on
   `PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS`, because its wait for the row counts
