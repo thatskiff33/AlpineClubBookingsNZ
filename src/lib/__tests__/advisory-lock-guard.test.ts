@@ -560,6 +560,13 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "markSpareCardRefundVoidsOnPayment#1",
+    tier: "GLOBAL",
+    reason:
+      "#6010 (owner decision 24 Dec 2026, INV-ADDPAY-069): the nightly marking of a card payment's voided refund notes that its other notes already cover, so they never hold back a later refund. It moves no money, but whether a note is spare is read from the refunded detail, the 'Paid another way' closes and every note on the payment, which global-cohort writers change. First lock of its transaction, then the Payment row (lockPaymentForRefundedTotal), then the gap and hold read again under both, then each spare link row last and NOWAIT (writeBankRefundVoidMarker); a busy link rolls back and the next night tries again. Taken only for a payment an unlocked read found a spare on. No provider call, no email, no new advisory key.",
+    invariant: "INV-LOCK-001",
+  },
+  {
     site: "recordHistoricalCardRefundNote#1",
     tier: "GLOBAL",
     reason:
@@ -1533,6 +1540,7 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // `FOR UPDATE NOWAIT` after lock(1) and the Payment row
   // (`writeBankRefundVoidMarker`); the link-first writers (the inbound link
   // write, #4161's heal) never wait on it, and a busy link defers the note.
+  // #6010's nightly marking of a spare card note goes through it, same order.
   "src/lib/bank-refund-void-follow-up.ts": 1,
   // #2595 reviewed moves lock every selected/destination/old-bed counterpart
   // tuple after the advisory tiers and before their authoritative re-read.

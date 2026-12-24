@@ -1373,15 +1373,47 @@ _Legacy: settles tasks raised before #4317._
   as matching. With no void the key is byte-identical. The create path
   refuses, recording nothing, a VOIDED/DELETED note or one another row raised.
 - **Bank transfers.** Only the nightly follow-up (`INV-ADDPAY-042`) undoes
-  the refund, never the inbound sync (`INV-ADDPAY-021`'s floor): detail,
-  `BANK_REFUND` line and total together, raising the follow-up; nothing is
-  re-raised automatically.
+  the refund, never the inbound sync (`INV-ADDPAY-021`'s floor). **Cards**: an
+  officer is asked (`INV-ADDPAY-069`). Neither note is re-raised automatically.
   Pinned by `xero-refund-note-{void-pointer,crash-window,after-void-key}`,
   `xero-voided-note-recount`, `bank-refund-void-follow-up`,
   `xero-refund-request-note-void`, `xero-canonical-refund-note-void-race`,
   `xero-{refund,account-credit}-note-stale-live-status`, `xero-voided-request-note-retry-routes`,
   `xero-sync`, `xero-booking-repair`, `xero-operation-retry`,
   `xero-operation-outbox` and `xero-hardening`.
+
+### INV-ADDPAY-069
+
+- **A card refund whose Xero credit note was voided waits for an officer; the
+  app never replaces the note by itself**
+  ([#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010),
+  owner decision, 24 Dec 2026; it replaces the 21 Oct 2026 rule of #4250).
+  Stripe proves the money left, so the refund stays recorded
+  (`INV-ADDPAY-021`) and nobody is asked whether the member was paid.
+- **What is held.** `readCardRefundVoidHold` (`card-refund-void-hold.ts`) shares
+  the payment's uncovered card refunds among its voided notes, each up to its
+  own amount, newest void first, one whose amount cannot be read last. The rest
+  was never raised, or its note failed, and is raised as before.
+- **Every automatic door leaves the held part out**: the enqueue (so a later
+  refund too), the note's own run, the nightly check and its list (before its
+  limit), the repair tool, and an officer's Retry, refused with a 409. A run
+  held in full closes `CANCELLED` with `skippedAwaitingOfficer`.
+- **Somebody is told.** Stuck States lists each note and the nightly check
+  alerts, whether or not the booking has a Xero invoice, with counts and
+  payment ids only. A note retired because Xero does not hold it is held too,
+  and never described as one to raise again.
+- **Holding nothing is not being covered.** Each night a voided note is marked
+  spare, for good, only when live notes cover every refund, failed ones too (a
+  close's note: when the close's own do), and no reversal is pending. Being asked
+  twice is the safer error.
+- **A "Paid another way" close's voided note** is listed, sized by its own
+  record (`INV-PAY-122`), holds back that close alone, and never comes off the
+  card ask.
+- Bank transfers: `INV-ADDPAY-042`. `XERO_ENABLE_BANK_REFUND_VOID_WRITES` does
+  not gate cards.
+  Pinned by `card-refund-void-{hold,queued-note}.realdb`,
+  `refunds-missing-credit-notes`, `cron-credit-reconciliation`,
+  `xero-booking-repair` and `xero-operation-routes`.
 
 ### INV-ADDPAY-042
 

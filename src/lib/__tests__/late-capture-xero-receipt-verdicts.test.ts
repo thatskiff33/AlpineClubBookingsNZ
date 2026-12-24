@@ -113,7 +113,7 @@ import {
   readPaidAnotherWayLateCaptureXeroReceipt,
 } from "@/lib/late-capture-xero-receipt";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
-import { readRefundCreditNoteGap } from "@/lib/xero-admin-health";
+import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 import { recordAndNoteRepairedLateCaptureRefunds } from "@/lib/late-capture-repair-refund-record";
 import { readLateCaptureCardRefundsByHand } from "@/lib/late-capture-card-refund-by-hand";
 

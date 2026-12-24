@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { BookingInvoiceSyncFault } from "@/lib/booking-invoice-sync-status";
 import type { BookingProviderMismatchDependencies } from "@/lib/booking-provider-mismatches";
 import { getBookingProviderMismatches } from "@/lib/booking-provider-mismatches";
-import { adminHref, servedAdminPathname } from "@/lib/admin-hubs";
+import { adminAnchorHref, adminHref, servedAdminPathname } from "@/lib/admin-hubs";
+import { refundCreditNoteGap } from "@/lib/__tests__/helpers/refund-credit-note-gap";
+import type { CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
@@ -49,6 +51,8 @@ function makeDeps(overrides: {
     coveredCents?: number;
     uncoveredCents: number;
     resolvedInXeroCents: number;
+    /** #6010: what a voided note holds back. */
+    cardHold?: CardRefundVoidShares;
   };
 }) {
   const booking =
@@ -82,13 +86,13 @@ function makeDeps(overrides: {
     findResolvedBookingInvoiceCreate: vi
       .fn()
       .mockResolvedValue(overrides.resolvedInvoiceCreate ? { id: "op-invoice" } : null),
-    readRefundCreditNoteGap: vi.fn().mockResolvedValue({
+    readRefundCreditNoteGap: vi.fn().mockResolvedValue(refundCreditNoteGap({
       cashRefundCents: 4500,
       coveredCents: 0,
       uncoveredCents: 4500,
       resolvedInXeroCents: 0,
       ...overrides.refundGap,
-    }),
+    })),
   } as unknown as BookingProviderMismatchDependencies;
 }
 
@@ -175,6 +179,26 @@ describe("getBookingProviderMismatches", () => {
       const mismatches = await getBookingProviderMismatches("booking-1", { deps });
 
       expect(mismatches.map((mismatch) => mismatch.id)).toEqual(["xero-credit-note-pending"]);
+    });
+
+    // #6010: a voided note is an officer's to answer, never "the app will raise it".
+    it.each([
+      ["$50 voided", 5000, { awaitingOfficerCents: 5000, noneNeededCents: 0 }, ["xero-credit-note-voided"]],
+      ["$50 voided and $30 never raised", 8000, { awaitingOfficerCents: 5000, noneNeededCents: 0 }, ["xero-credit-note-voided", "xero-credit-note-pending"]],
+      ["$50 answered none needed", 5000, { awaitingOfficerCents: 0, noneNeededCents: 5000 }, []],
+      ["$50 answered none needed and a new $30 refund", 8000, { awaitingOfficerCents: 0, noneNeededCents: 5000 }, ["xero-credit-note-pending"]],
+    ])("%s", async (_case, uncoveredCents, cardHold, expected) => {
+      const deps = makeDeps({
+        refundGap: { cashRefundCents: uncoveredCents, coveredCents: 0, uncoveredCents, resolvedInXeroCents: 0, cardHold },
+        booking: cancelledWithoutRefundNote,
+      });
+
+      const mismatches = await getBookingProviderMismatches("booking-1", { deps });
+
+      expect(mismatches.map((mismatch) => mismatch.id)).toEqual(expected);
+      expect(mismatches.find((mismatch) => mismatch.id === "xero-credit-note-voided")?.href).toBe(
+        expected.includes("xero-credit-note-voided") ? adminAnchorHref("stuck-states", "card-refund-voids") : undefined,
+      );
     });
   });
 

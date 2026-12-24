@@ -379,7 +379,7 @@ let eventSequence = 0;
       expect(await noteRows()).toEqual([expect.objectContaining({ status: "SUCCEEDED", cents: 5_000, allocationInvoiceId: BOOKING_INVOICE })]);
 
       // The nightly credit check reads the payment's note gap: nothing left for it to ask.
-      const { readRefundCreditNoteGap } = await import("@/lib/xero-admin-health");
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
       const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
       await expect(readRefundCreditNoteGap(payment)).resolves.toMatchObject({ uncoveredCents: 0 });
       expect(await noteRows()).toHaveLength(1);

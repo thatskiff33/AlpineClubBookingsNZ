@@ -38,7 +38,13 @@ vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => {
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    payment: { findMany: mocks.findMany },
+    payment: {
+      findMany: mocks.findMany,
+      // #6010: the void hold asks only whether it is a card payment.
+      findUnique: async () => ({ source: "STRIPE" }),
+    },
+    // #6010: no create row raised a voided note here, so none is a "Paid another way" close's.
+    xeroSyncOperation: { findFirst: async () => null },
     // #4936: the pre-filter's one read of the candidates' active refund-note links.
     xeroObjectLink: { findMany: mocks.linkFindMany },
     // #3635 round-3 R1: no refund row names a late capture unless a test says so.
@@ -64,8 +70,8 @@ import { getBookingProviderMismatches } from "@/lib/booking-provider-mismatches"
 import {
   REFUND_CREDIT_NOTE_GRACE_HOURS,
   getRefundsMissingXeroCreditNotes,
-  readRefundCreditNoteGap,
 } from "@/lib/xero-admin-health";
+import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -140,6 +146,7 @@ describe("getRefundsMissingXeroCreditNotes (issue #818/#1162)", () => {
       cashRefundedCents: 4200,
       uncoveredCents: 4200,
       paidAnotherWayUncoveredCents: 0,
+      cardNoteRaisableCents: 4200,
       refundedAt: "2026-06-19T00:00:00.000Z",
     });
   });
@@ -232,6 +239,7 @@ describe("getRefundsMissingXeroCreditNotes (issue #818/#1162)", () => {
         cashRefundedCents: 8000,
         uncoveredCents: 3000,
         paidAnotherWayUncoveredCents: 0,
+        cardNoteRaisableCents: 3000,
         refundedAt: "2026-06-19T00:00:00.000Z",
       },
     ]);
@@ -295,6 +303,7 @@ describe("getRefundsMissingXeroCreditNotes (issue #818/#1162)", () => {
         cashRefundedCents: 4000,
         uncoveredCents: 3000,
         paidAnotherWayUncoveredCents: 0,
+        cardNoteRaisableCents: 3000,
         refundedAt: "2026-06-19T00:00:00.000Z",
       },
     ]);
@@ -314,6 +323,11 @@ describe("getRefundsMissingXeroCreditNotes link-coverage pre-filter (#4936)", ()
     booking: { member: { firstName: "Sam", lastName: "Lee", email: "sam@example.com" } },
   });
   const link = (paymentId: string, metadata: Record<string, unknown>) => ({ localId: paymentId, metadata });
+  /** The links a read asks for: active ones, or (#6010) every one of the payment's. */
+  const serveLinks = (links: Array<ReturnType<typeof link>>) =>
+    mocks.linkFindMany.mockImplementation(async ({ where }: { where: { localId: string | { in: string[] } } }) =>
+      links.filter(({ localId }) => (typeof where.localId === "string" ? localId === where.localId : where.localId.in.includes(localId))),
+    );
   const reachedExactReader = () => mocks.resolveEvidence.mock.calls.map(([payment]) => payment.id);
 
   it("never asks the exact reader about a payment its links' recorded amounts fully cover", async () => {
@@ -345,11 +359,11 @@ describe("getRefundsMissingXeroCreditNotes link-coverage pre-filter (#4936)", ()
     ]);
   });
 
-  it("does not skip on a legacy link with no recorded amount, nor on a link Xero voided", async () => {
+  it("does not skip on a legacy link with no recorded amount, nor on a link Xero voided, which waits for an officer (#6010)", async () => {
     // The exact reader recovers a legacy link's amount from its create payload;
     // the pre-filter may not, so it counts 0 and lets the exact reader judge.
     mocks.findMany.mockResolvedValue([row("pay_legacy", 5000), row("pay_voided", 5000)]);
-    mocks.linkFindMany.mockResolvedValue([
+    serveLinks([
       link("pay_legacy", { status: "AUTHORISED" }),
       link("pay_voided", { amountCents: 5000, status: "VOIDED" }),
     ]);
@@ -358,9 +372,30 @@ describe("getRefundsMissingXeroCreditNotes link-coverage pre-filter (#4936)", ()
     const result = await getRefundsMissingXeroCreditNotes();
 
     expect(reachedExactReader()).toEqual(["pay_legacy", "pay_voided"]);
-    expect(result.payments.map((payment) => [payment.paymentId, payment.uncoveredCents])).toEqual([
-      ["pay_legacy", 3000],
-      ["pay_voided", 5000],
+    expect(result.payments.map((payment) => [payment.paymentId, payment.uncoveredCents])).toEqual([["pay_legacy", 3000]]);
+  });
+
+  it("lists and counts only what a card note may be raised for, before the limit: held payments never crowd one out (#6010)", async () => {
+    // Sixty older payments wait on an officer alone; the nightly check reads fifty.
+    const held = Array.from({ length: 60 }, (_, index) => row(`pay_held_${index}`, 5000));
+    mocks.findMany.mockResolvedValue([...held, row("pay_part", 8000), row("pay_plain", 3000)]);
+    const voided = [...held.map(({ id }) => id), "pay_part"];
+    serveLinks(
+      voided.map((id) => ({
+        id: `link_${id}`,
+        xeroObjectId: `cn_${id}`,
+        updatedAt: new Date("2026-06-20T00:00:00.000Z"),
+        ...link(id, { amountCents: 5000, status: "VOIDED" }),
+      })),
+    );
+
+    const result = await getRefundsMissingXeroCreditNotes({ limit: 50 });
+
+    expect(result.count).toBe(2);
+    // $80 refunded, a $50 note voided: the other $30 was never raised and still is.
+    expect(result.payments.map((payment) => [payment.paymentId, payment.uncoveredCents, payment.cardNoteRaisableCents])).toEqual([
+      ["pay_part", 8000, 3000],
+      ["pay_plain", 3000, 3000],
     ]);
   });
 

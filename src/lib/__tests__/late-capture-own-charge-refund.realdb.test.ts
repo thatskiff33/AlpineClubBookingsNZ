@@ -54,7 +54,7 @@ const KEY_PREFIX = `late_cancel_refund_${BOOKING_ID}_${LATE_INTENT}`;
 
 let prisma: (typeof import("@/lib/prisma"))["prisma"];
 let webhook: typeof import("@/lib/stripe-webhook-service");
-let readRefundCreditNoteGap: (typeof import("@/lib/xero-admin-health"))["readRefundCreditNoteGap"];
+let readRefundCreditNoteGap: (typeof import("@/lib/xero-refund-credit-note-gap"))["readRefundCreditNoteGap"];
 let eventSequence = 0;
 
 /** A Stripe refund as the refund call and the refund list carry it. */
@@ -242,7 +242,7 @@ function stripeRefund(
       process.env.DATABASE_URL = RACE_DB_URL;
       ({ prisma } = await import("@/lib/prisma"));
       webhook = await import("@/lib/stripe-webhook-service");
-      ({ readRefundCreditNoteGap } = await import("@/lib/xero-admin-health"));
+      ({ readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap"));
 
       await deleteFixtures();
       await prisma.member.create({
