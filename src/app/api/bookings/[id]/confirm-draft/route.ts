@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ApiError } from "@/lib/api-error";
 import { parseOptionalJsonRequestBody } from "@/lib/api-json";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
 import { bookingOwner } from "@/lib/booking-owner";
@@ -11,6 +12,7 @@ import {
   acquireLodgeCapacityLock,
   checkCapacityForGuestRanges,
 } from "@/lib/capacity";
+import { draftConfirmationRefusal } from "@/lib/draft-confirmation-refusal";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { seasonSlashLabel } from "@/lib/season-label";
@@ -105,28 +107,9 @@ export async function POST(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  if (booking.status !== BookingStatus.DRAFT) {
-    return NextResponse.json({ error: "Booking is not a draft" }, { status: 400 });
-  }
-
-  // Defence in depth (#2266): a booking with an unresolved admin review must
-  // never confirm. The writers enforce this by parking review-flagged drafts
-  // to AWAITING_REVIEW (booking-create and the modify path alike), so a
-  // review-flagged DRAFT should not exist — but the invariant is a
-  // child-safety gate, so this door checks it too rather than trusting every
-  // writer forever. Fail closed on any non-APPROVED review state.
-  if (booking.requiresAdminReview && booking.adminReviewStatus !== "APPROVED") {
-    return NextResponse.json(
-      { error: "This booking needs admin review before it can be confirmed" },
-      { status: 409 }
-    );
-  }
-
-  if (booking.finalPriceCents !== 0) {
-    return NextResponse.json(
-      { error: "Use the payment flow to complete non-zero bookings" },
-      { status: 400 }
-    );
+  const refusal = draftConfirmationRefusal(booking);
+  if (refusal) {
+    return NextResponse.json({ error: refusal.message }, { status: refusal.status });
   }
 
   // The draft's membership season, from the club's RESOLVED year-end (#5259),
@@ -253,25 +236,14 @@ export async function POST(
       include: { guests: { include: { nights: true } } }, // per-night sets (issue #713)
     });
 
-    if (!freshBooking || freshBooking.status !== BookingStatus.DRAFT) {
-      throw new Error("Booking is no longer a draft");
+    // Asked again under the lock (#2266, #4738): an edit since the outer check
+    // could have confirmed, flagged, priced or deleted the draft.
+    if (!freshBooking) {
+      throw new ApiError("Booking not found", 404);
     }
-
-    // Re-assert the review gate under the lock (#2266): a concurrent edit
-    // could have flagged the draft between the outer read and this claim.
-    if (
-      freshBooking.requiresAdminReview &&
-      freshBooking.adminReviewStatus !== "APPROVED"
-    ) {
-      throw new Error(
-        "This booking needs admin review before it can be confirmed"
-      );
-    }
-
-    // #4738: re-assert $0 under the lock. An edit after the outer check could
-    // have priced the draft; this route must never write PAID for a priced one.
-    if (freshBooking.finalPriceCents !== 0) {
-      throw new Error("Use the payment flow to complete non-zero bookings");
+    const freshRefusal = draftConfirmationRefusal(freshBooking);
+    if (freshRefusal) {
+      throw freshRefusal;
     }
 
     const capacity = await checkCapacityForGuestRanges(
@@ -287,7 +259,7 @@ export async function POST(
     // so bookingHasCapacityOverride would always be false — honouring it would
     // be dead code. See docs/CAPACITY_MODEL.md.
     if (!capacity.available) {
-      throw new Error("Not enough beds available for your dates.");
+      throw new ApiError("Not enough beds available for your dates.", 409);
     }
 
     await tx.payment.create({
@@ -382,6 +354,11 @@ export async function POST(
         buildSameOwnerCoverageOverrideRequiredBody(err),
         { status: 409 },
       );
+    }
+    // Below its subclasses above. A worded refusal that rolled the claim back
+    // (ALP-1087); anything else stays a 500, which the screen calls unconfirmed.
+    if (err instanceof ApiError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
     }
     throw err;
   }
