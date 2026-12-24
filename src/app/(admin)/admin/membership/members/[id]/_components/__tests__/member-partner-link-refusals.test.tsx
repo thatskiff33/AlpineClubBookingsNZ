@@ -8,6 +8,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal";
 import { itWordsA403Save } from "@/lib/__tests__/support/failed-write-cases";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -144,5 +145,23 @@ describe("member partner link card: a refused or failed read", () => {
     expect(await screen.findByText("No partner recorded.")).toBeInTheDocument();
     expect(screen.queryByText("Failed to load partner link")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Assign Partner" })).toBeInTheDocument();
+  });
+});
+
+describe("member partner link card: a refused member search", () => {
+  it("shows the refusal and never says nobody was found beside it", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).includes("/api/admin/members?")
+          ? Response.json({ error: "Forbidden" }, { status: 403 })
+          : Response.json({ confirmed: null, pendingIncoming: [], pendingOutgoing: [] }),
+      ),
+    );
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Assign Partner" }));
+    fireEvent.change(await screen.findByLabelText("Partner search"), { target: { value: "Sam" } });
+    expect(await screen.findByText(MEMBER_SEARCH_FORBIDDEN_REASON, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText("No eligible adult members found.")).not.toBeInTheDocument();
   });
 });

@@ -11,18 +11,14 @@ import {
   getFamilyGroupRequestSubjectName,
   mapFamilyGroupRequestSearchResults,
   type FamilyGroupRequest,
+  type FamilyGroupRequestSearchResult,
   type RequestMemberMatch,
 } from "@/lib/admin-family-group-ui-helpers";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
-import {
-  loadRefusalFromBody,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state";
-import {
-  MEMBER_SEARCH_FALLBACK,
-  MEMBER_SEARCH_FORBIDDEN,
-} from "@/components/admin/family-groups/family-group-refusals";
+import { readMemberSearch } from "@/hooks/member-search-refusal";
+import { saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import { MEMBER_SEARCH_FALLBACK } from "@/components/admin/family-groups/family-group-refusals";
+import { refusalMessageOr } from "@/lib/api-error-message";
 
 // #1789: only the CHILD_REQUEST and GROUP_CREATE decisions email the requester
 // (approve and reject alike), so only those actions open the notify-choice
@@ -161,21 +157,19 @@ export function FamilyGroupRequestReviewSection({
       // with each candidate's CALCULATED AGE and no date of birth, and restricts
       // itself to active, non-archived members capped at ten rows — the filters
       // the members endpoint had to be told about in the query string.
-      const res = await fetch(
-        `/api/admin/family-groups/member-search?q=${encodeURIComponent(query)}${ageTierSearchFilter}${prospectiveParentFilter}`
-      );
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        const refusal = loadRefusalFromBody(res.status, data, MEMBER_SEARCH_FALLBACK, MEMBER_SEARCH_FORBIDDEN);
-        setRequestErrors((current) => ({ ...current, [request.id]: refusal.message }));
+      const url = `/api/admin/family-groups/member-search?q=${encodeURIComponent(query)}${ageTierSearchFilter}${prospectiveParentFilter}`;
+      let found: FamilyGroupRequestSearchResult[];
+      try {
+        const data = await readMemberSearch(await fetch(url), MEMBER_SEARCH_FALLBACK);
+        found = (data.members ?? []) as FamilyGroupRequestSearchResult[];
+      } catch (err) {
+        // A search that was not answered must not read as "none found".
+        const message = refusalMessageOr(err, MEMBER_SEARCH_FALLBACK);
+        setRequestErrors((current) => ({ ...current, [request.id]: message }));
         return;
       }
 
-      const foundMembers = mapFamilyGroupRequestSearchResults(
-        request,
-        data.members ?? []
-      );
+      const foundMembers = mapFamilyGroupRequestSearchResults(request, found);
 
       setRequestSearchResults((current) => ({
         ...current,

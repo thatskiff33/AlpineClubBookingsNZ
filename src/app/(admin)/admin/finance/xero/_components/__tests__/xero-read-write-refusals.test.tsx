@@ -20,7 +20,9 @@ import {
   itShowsEveryAnsweredRefusal,
   itWordsA403Save,
   itWordsABareForbiddenLoad,
+  itWordsARefusedMemberSearch,
 } from "@/lib/__tests__/support/failed-write-cases"
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal"
 import { financeViewForbidden } from "../../../_lib/finance-refusals"
 
 const session = vi.hoisted(() => ({
@@ -83,16 +85,7 @@ async function searchContacts(answer: Answer) {
 
 const CONTACT = { contactId: "xero-1", name: "Riley Chen", firstName: "Riley", lastName: "Chen", email: "riley@example.org", canImportAsMember: true }
 
-async function importContact(answer: Answer) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: string) => {
-      const url = String(input)
-      if (url.startsWith("/api/admin/members?")) return Response.json({ members: [] })
-      if (url.startsWith("/api/admin/xero/search-contacts?")) return Response.json({ contacts: [CONTACT] })
-      return answer()
-    }),
-  )
+function renderSyncPanel() {
   render(
     <ContactSyncPanel
       connected
@@ -109,6 +102,29 @@ async function importContact(answer: Answer) {
     />,
   )
   fireEvent.change(screen.getByPlaceholderText(/Search local members and Xero contacts/i), { target: { value: "Riley" } })
+}
+
+async function searchMembers(answer: Answer) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) =>
+      String(input).startsWith("/api/admin/members?") ? answer() : Response.json({ contacts: [] }),
+    ),
+  )
+  renderSyncPanel()
+}
+
+async function importContact(answer: Answer) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith("/api/admin/members?")) return Response.json({ members: [] })
+      if (url.startsWith("/api/admin/xero/search-contacts?")) return Response.json({ contacts: [CONTACT] })
+      return answer()
+    }),
+  )
+  renderSyncPanel()
   fireEvent.click(await screen.findByRole("button", { name: "Import" }, { timeout: 5000 }))
 }
 
@@ -125,6 +141,41 @@ describe("the Stripe fee card's reads", () => {
     itWordsABareForbiddenLoad({ submit, viewForbidden })
     itKeepsAWordedForbiddenLoad({ submit })
     itShowsEveryAnsweredRefusal({ submit, fallback })
+  })
+})
+
+describe("the contact sync panel's member search", () => {
+  // Finance admins open this panel, and the search route needs Membership view.
+  itWordsABareForbiddenLoad({ submit: searchMembers, viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON })
+  itKeepsAWordedForbiddenLoad({ submit: searchMembers })
+  itWordsARefusedMemberSearch({ submit: searchMembers })
+  itShowsEveryAnsweredRefusal({ submit: searchMembers, fallback: "Failed to search members" })
+
+  const signInPage = () => new Response("<html>Sign in</html>", { status: 200, headers: { "content-type": "text/html" } })
+
+  it.each([
+    ["an HTML page with a 200 status", signInPage],
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ] as Array<[string, Answer]>)("shows the panel's own sentence for %s, and no 'no matches'", async (_label, answer) => {
+    await searchMembers(answer)
+    expect(await screen.findAllByText("Failed to search members")).not.toHaveLength(0)
+    expect(screen.queryByText(/Failed to fetch|JSON|Unexpected token/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No matching/)).not.toBeInTheDocument()
+  })
+
+  it("shows the Xero contact search's own sentence for an HTML page with a 200 status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => (String(input).startsWith("/api/admin/members?") ? Response.json({ members: [] }) : signInPage())),
+    )
+    renderSyncPanel()
+    expect(await screen.findAllByText("Failed to search Xero contacts")).not.toHaveLength(0)
+    expect(screen.queryByText(/JSON|Unexpected token/)).not.toBeInTheDocument()
+  })
+
+  it("still says there are no matches when both searches answered with none", async () => {
+    await searchMembers(() => Response.json({ members: [] }))
+    expect(await screen.findByText(/No matching local members/)).toBeInTheDocument()
   })
 })
 

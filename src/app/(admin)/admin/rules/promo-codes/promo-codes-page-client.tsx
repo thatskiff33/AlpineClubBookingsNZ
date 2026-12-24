@@ -12,6 +12,7 @@ import {
 import { FieldHint, useFieldHint } from "@/components/ui/field-hint";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { ApiRefusalError, refusalMessageOr } from "@/lib/api-error-message";
+import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
 import { refusedWrite } from "@/hooks/refused-write";
 import { xeroReferenceDenial } from "./xero-reference-denial";
 import { Input } from "@/components/ui/input";
@@ -277,8 +278,9 @@ export function PromoCodesPageClient({
   const [assignedMemberIds, setAssignedMemberIds] = useState<string[]>([]);
   const [assignedMembers, setAssignedMembers] = useState<MemberOption[]>([]);
   const [memberSearch, setMemberSearch] = useState("");
-  const [memberResults, setMemberResults] = useState<MemberOption[]>([]);
-  const [searchingMembers, setSearchingMembers] = useState(false);
+  const { results: memberMatches, searching: searchingMembers, error: memberSearchError } =
+    useDebouncedMemberSearch<MemberOption>({ query: memberSearch, params: { pageSize: "10", active: "true" } });
+  const memberResults = memberMatches.filter((m) => !assignedMemberIds.includes(m.id));
 
   const [xeroAccounts, setXeroAccounts] = useState<XeroAccountOption[]>([]);
   const [xeroItems, setXeroItems] = useState<XeroItemOption[]>([]);
@@ -398,43 +400,12 @@ export function PromoCodesPageClient({
     setAssignedMembersOnlyOwnNights(!fixedNightlyGroupCapable);
   }, [fixedNightlyGroupCapable, editingId, assignmentScopeTouched]);
 
-  async function searchMembers(query: string) {
-    if (!lodgeScopeReady) return;
-    setMemberSearch(query);
-    if (query.length < 2) {
-      setMemberResults([]);
-      return;
-    }
-    setSearchingMembers(true);
-    try {
-      const res = await fetch(
-        `/api/admin/members?q=${encodeURIComponent(query)}&pageSize=10&active=true`
-      );
-      if (!res.ok) throw new Error("Failed to search members");
-      const data = await res.json();
-      const members = (data.members || []).map((m: MemberOption) => ({
-        id: m.id,
-        firstName: m.firstName,
-        lastName: m.lastName,
-        email: m.email,
-      }));
-      setMemberResults(
-        members.filter((m: MemberOption) => !assignedMemberIds.includes(m.id))
-      );
-    } catch {
-      setMemberResults([]);
-    } finally {
-      setSearchingMembers(false);
-    }
-  }
-
   function addMember(member: MemberOption) {
     if (!assignedMemberIds.includes(member.id)) {
       setAssignedMemberIds([...assignedMemberIds, member.id]);
       setAssignedMembers([...assignedMembers, member]);
     }
     setMemberSearch("");
-    setMemberResults([]);
   }
 
   function removeMember(memberId: string) {
@@ -475,7 +446,6 @@ export function PromoCodesPageClient({
     setAssignedMemberIds([]);
     setAssignedMembers([]);
     setMemberSearch("");
-    setMemberResults([]);
   }
 
   function startEdit(promo: PromoCode) {
@@ -1576,9 +1546,12 @@ export function PromoCodesPageClient({
                 <div className="relative">
                   <Input
                     value={memberSearch}
-                    onChange={(e) => searchMembers(e.target.value)}
+                    onChange={(e) => { if (lodgeScopeReady) setMemberSearch(e.target.value); }}
                     placeholder="Search members by name or email..."
                   />
+                  {memberSearchError && (
+                    <p role="alert" className="mt-1 text-sm text-destructive">{memberSearchError}</p>
+                  )}
                   {memberResults.length > 0 && (
                     <div className="absolute z-10 w-full mt-1 bg-background border rounded-md shadow-lg max-h-48 overflow-y-auto">
                       {memberResults.map((m) => (
