@@ -10,11 +10,13 @@ import type { WriteWording } from "@/hooks/refused-write";
  * answer. Neither says it failed, and neither repeats harmfully: a refund picked
  * once is no longer a live line to pick, and a second answer is refused.
  *
- * The reloaded list is what shows whether a pick landed. A saved pick reverses
- * the refund's line, so the refund is no longer offered, and the note leaves the
- * list with its last pick. Money to settle cannot show it on its own: an earlier
- * pick for the same note leaves the same kind of item there. Another officer may
- * have answered the note, so a note that has gone proves an answer, not whose.
+ * Neither the reloaded list nor Money to settle proves on its own that a pick
+ * landed, so the sentence uses both. A saved pick reverses the refund's line, so
+ * the refund is no longer offered and the note leaves the list with its last pick.
+ * But a note also leaves when the nightly follow-up defers it, matches it or finds
+ * it a duplicate, or when another officer deals with it, and an earlier pick for
+ * the same note leaves the same kind of item on Money to settle. A deferred note
+ * that still needs a pick comes back.
  */
 
 /** A refusal with no sentence of its own, as the panel has always worded it. */
@@ -25,14 +27,14 @@ export const BANK_REFUND_VOID_WRITES: Record<"pick" | "answer", WriteWording> = 
     failed: FAILED,
     outcome: "the refund was taken back out of the payment's records",
     check:
-      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, the pick was recorded: finish the job on Money to settle, where the refund waits to be re-confirmed.",
+      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, look on Money to settle for a refund to re-confirm on this booking. If it is not there, this pick may not have been recorded, and the note comes back here if it still needs one.",
     contended: true,
   },
   answer: {
     failed: FAILED,
     outcome: "your answer was recorded",
     check:
-      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, an answer was recorded, by you or by another officer.",
+      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, it no longer needs an answer here.",
     contended: true,
   },
 };

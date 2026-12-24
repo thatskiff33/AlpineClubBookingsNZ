@@ -8,7 +8,8 @@ import type { WriteWording } from "@/hooks/refused-write";
  * audit entry and refresh the public pages, so their generic 500 ("Failed to
  * update minimum stay policy") can follow a saved change. A repeat is safe: a
  * change carries the version the list showed, so one that landed is refused as out
- * of date, and a repeated create is refused for its duplicate name.
+ * of date. A repeated create is refused for its duplicate name while the first
+ * policy is active; under a changed name it adds a second one, which the list shows.
  */
 
 export const MIN_STAY_LOAD_FAILED = "Could not load the minimum stay policies.";

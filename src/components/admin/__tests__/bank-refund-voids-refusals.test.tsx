@@ -178,13 +178,13 @@ describe.each([
 describe("the sentences an officer reads", () => {
   it("sends a pick to the reloaded list first, and to Money to settle to finish the job", () => {
     expect(BANK_REFUND_VOID_WRITES.pick.check).toBe(
-      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, the pick was recorded: finish the job on Money to settle, where the refund waits to be re-confirmed.",
+      "Reload this page before picking again. If the note has left the list, or that refund is no longer offered for it, look on Money to settle for a refund to re-confirm on this booking. If it is not there, this pick may not have been recorded, and the note comes back here if it still needs one.",
     );
   });
 
   it("says to copy a typed answer before reloading, and that another officer may have answered", () => {
     expect(BANK_REFUND_VOID_WRITES.answer.check).toBe(
-      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, an answer was recorded, by you or by another officer.",
+      "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, it no longer needs an answer here.",
     );
   });
 });

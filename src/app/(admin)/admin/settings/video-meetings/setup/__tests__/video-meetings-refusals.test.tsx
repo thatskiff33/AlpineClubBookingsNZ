@@ -162,7 +162,7 @@ describe("the sentences name the value by its label only", () => {
 
   it("send a store to the time it was last changed, which a replacement moves and the badge does not show", () => {
     expect(sentence("store")).toBe(
-      'We could not confirm whether the signing key was stored. Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, it was stored.',
+      'We could not confirm whether the signing key was stored. Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, a value was stored then, by you or by another Full Admin.',
     );
     // The words and the badge the sentences point at are the ones on screen.
     render(panel);

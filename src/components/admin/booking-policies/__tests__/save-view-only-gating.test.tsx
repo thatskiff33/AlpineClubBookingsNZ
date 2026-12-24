@@ -766,7 +766,8 @@ describe("open-editor save failures reach the section feedback (#2142)", () => {
 
     // #5347: a sign-in page answers 200 with HTML too, so the policy may not
     // exist and the draft must not be thrown away. A retry of one that landed is
-    // refused by the route for its duplicate name (#2363), never stored twice.
+    // refused by the route for its duplicate name (#2363), unless the officer
+    // changed the name or the first policy is no longer active.
     it("keeps the minimum-stay CREATE form open and says the result could not be confirmed", async () => {
       const fetchMock = vi.fn<
         (url: string, init?: RequestInit) => Promise<Response>

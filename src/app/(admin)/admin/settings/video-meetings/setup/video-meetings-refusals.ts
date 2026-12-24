@@ -19,7 +19,7 @@ import { MIROTALK_CREDENTIAL_LABELS, type MirotalkCredentialKey } from "@/lib/mi
  */
 
 const CHECK_STORE =
-  'Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, it was stored.';
+  'Reload the page before you try again. If "Last changed" under the value shows the time of this attempt, a value was stored then, by you or by another Full Admin.';
 const CHECK_CLEAR =
   'Reload the page before you try again. If the badge beside the value says "not set", or that it comes from the environment, it was cleared.';
 
