@@ -20,9 +20,9 @@
  * its refund to another note.
  *
  * "PAID ANOTHER WAY" CLOSES. A close's note answers its own record and nothing
- * else (`readPaidAnotherWayCloseShare`), and no door re-raises it once a row
- * for it exists. Its voided note is shared within that close alone and
- * reported here, so an officer is told, and never comes off the card ask.
+ * else (`readPaidAnotherWayCloseShare`). Its voided note is shared within that
+ * close alone: it holds back that close's own note (`readCloseVoidShares`), is
+ * reported here so an officer is told, and never comes off the card ask.
  *
  * A link counts as voided by its recorded status, active or not: until #4161's
  * nightly heal turns a cancelled link off, coverage already reads it as
@@ -72,9 +72,9 @@ export interface CardRefundVoidHold {
 
 const NOTHING: CardRefundVoidShares = { awaitingOfficerCents: 0, noneNeededCents: 0 };
 
-/** The refund money held out of a caller's card gap, whichever way it is held. */
-export function heldCardGapCents(hold: CardRefundVoidHold): number {
-  return hold.card.awaitingOfficerCents + hold.card.noneNeededCents;
+/** The refund money held out of a caller's gap, whichever way it is held. */
+export function heldShareCents(shares: CardRefundVoidShares): number {
+  return shares.awaitingOfficerCents + shares.noneNeededCents;
 }
 
 /** What the enqueue, the retry doors and the operations list say of a card note held for an officer. */
@@ -184,6 +184,18 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
 }
 
 /**
+ * What a "Paid another way" close's own voided notes hold back of it. The hold
+ * measures the close's share itself, so read it after sizing the note.
+ */
+export async function readCloseVoidShares(db: HoldStore, paymentId: string, closeId: string): Promise<CardRefundVoidShares> {
+  const own = (await readCardRefundVoidHold(db, paymentId, 0)).notes.filter((note) => note.paidAnotherWayTaskId === closeId);
+  return {
+    awaitingOfficerCents: own.reduce((sum, note) => sum + note.awaitingOfficerCents, 0),
+    noneNeededCents: own.reduce((sum, note) => sum + note.noneNeededCents, 0),
+  };
+}
+
+/**
  * A payment-wide gap split into what an officer must answer for (or said needs
  * no note) and what a card note may be raised for, for a caller that caps an
  * ask rather than measuring the whole gap (`readRefundCreditNoteGap` does
@@ -199,6 +211,6 @@ export async function readUnheldCardGap(
   if (uncoveredCents <= 0) return { unheldCents: 0, held: null };
   const cardGapCents = Math.max(0, uncoveredCents - (await readPaidAnotherWayUncoveredCents(db, paymentId)));
   const hold = await readCardRefundVoidHold(db, paymentId, cardGapCents);
-  const heldCents = heldCardGapCents(hold);
+  const heldCents = heldShareCents(hold.card);
   return heldCents > 0 ? { unheldCents: cardGapCents - heldCents, held: hold.card } : { unheldCents: uncoveredCents, held: null };
 }

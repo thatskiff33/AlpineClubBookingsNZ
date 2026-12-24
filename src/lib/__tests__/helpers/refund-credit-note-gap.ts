@@ -23,6 +23,7 @@ export function refundCreditNoteGap(given: Partial<RefundCreditNoteGap>): Refund
     ...given,
     uncoveredCents,
     paidAnotherWayUncoveredCents,
+    cardGapCents: uncoveredCents - paidAnotherWayUncoveredCents,
     cardHold,
   };
 }

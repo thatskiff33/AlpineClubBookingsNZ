@@ -67,16 +67,28 @@ async function readPaymentVoids(db: Reader, paymentId: string): Promise<{ bookin
   const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
   if (!payment) return null;
   const gap = await readRefundCreditNoteGap(payment, db);
-  const hold = await readCardRefundVoidHold(db, paymentId, gap.uncoveredCents - gap.paidAnotherWayUncoveredCents);
+  const hold = await readCardRefundVoidHold(db, paymentId, gap.cardGapCents);
   return { bookingId: payment.bookingId, notes: hold.notes };
 }
 
-/** Every voided or retired card refund note waiting on an officer's answer. No lock, no write, no provider call. */
-export async function listCardRefundVoidsToAnswer(): Promise<CardRefundVoidToAnswer[]> {
+/**
+ * Every voided or retired card refund note waiting on an officer's answer, and
+ * the payments that could not be measured, so one of them never hides the
+ * rest from the nightly alert. No lock, no write, no provider call.
+ */
+export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefundVoidToAnswer[]; unreadPaymentIds: string[] }> {
   const reader = prisma as unknown as Reader;
   const items: CardRefundVoidToAnswer[] = [];
+  const unreadPaymentIds: string[] = [];
   for (const paymentId of await readCandidatePaymentIds(reader)) {
-    const voids = await readPaymentVoids(reader, paymentId);
+    let voids: Awaited<ReturnType<typeof readPaymentVoids>>;
+    try {
+      voids = await readPaymentVoids(reader, paymentId);
+    } catch (err) {
+      logger.error({ err, paymentId }, "Could not measure a card payment's voided refund notes (#6010)");
+      unreadPaymentIds.push(paymentId);
+      continue;
+    }
     for (const note of voids?.notes ?? []) {
       if (!voids || note.awaitingOfficerCents <= 0) continue;
       items.push({
@@ -92,6 +104,13 @@ export async function listCardRefundVoidsToAnswer(): Promise<CardRefundVoidToAns
       });
     }
   }
+  return { items, unreadPaymentIds };
+}
+
+/** The same rows for a screen, which says it could not load rather than show a short list. */
+export async function listCardRefundVoidsToAnswer(): Promise<CardRefundVoidToAnswer[]> {
+  const { items, unreadPaymentIds } = await readCardRefundVoidsToAnswer();
+  if (unreadPaymentIds.length > 0) throw new Error(`Could not measure the voided refund notes of ${unreadPaymentIds.length} card payment(s)`);
   return items;
 }
 
@@ -106,6 +125,18 @@ function spareNotes(notes: readonly CardRefundVoidedNote[]): CardRefundVoidedNot
 }
 
 /**
+ * How long cover rests on an officer's fresh resolve before a note is marked
+ * spare on it: the request that made the mark can still withdraw it and its
+ * note (`withdrawResolveRecordingRefundNote`), and a spare is never unmarked.
+ */
+const RESOLVE_SETTLING_MS = 60 * 60 * 1000;
+
+async function resolvedJustNow(db: Reader, paymentId: string, now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - RESOLVE_SETTLING_MS);
+  return (await db.xeroSyncOperation.count({ where: { localModel: "Payment", localId: paymentId, manuallyResolvedAt: { gt: since } } })) > 0;
+}
+
+/**
  * Mark one payment's spare voided notes, under `lock(1)` and its Payment row,
  * its gap read again under both; each link row is taken `NOWAIT`, last
  * (`writeBankRefundVoidMarker`). A busy one leaves the whole payment to the
@@ -116,6 +147,7 @@ export async function markSpareCardRefundVoidsOnPayment(paymentId: string, now: 
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
       await lockPaymentForRefundedTotal(tx, paymentId);
+      if (await resolvedJustNow(tx, paymentId, now)) return 0;
       let marked = 0;
       for (const { link } of spareNotes((await readPaymentVoids(tx, paymentId))?.notes ?? [])) {
         const answered = readBankRefundVoidMarker(link.metadata)?.outcome;

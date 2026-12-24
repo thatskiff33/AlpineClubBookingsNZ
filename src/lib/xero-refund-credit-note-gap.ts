@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { heldCardGapCents, readCardRefundVoidHold, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
+import { heldShareCents, readCardRefundVoidHold, type CardRefundVoidShares } from "@/lib/card-refund-void-hold";
 import { prisma } from "@/lib/prisma";
 import { refundNoteUncoveredCents, resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import { readResolvedRefundCreditNoteCoverage, sumRefundCreditNoteCoverageCents } from "@/lib/xero-resolved-in-xero-fences";
@@ -13,6 +13,8 @@ export interface RefundCreditNoteGap {
   uncoveredCents: number;
   /** The part of `uncoveredCents` only a "Paid another way" close's own note may answer. */
   paidAnotherWayUncoveredCents: number;
+  /** The rest of `uncoveredCents`: card refund money no note covers, held or not. */
+  cardGapCents: number;
   /** #6010: the part of `uncoveredCents` waiting on an officer's answer about a voided note, a close's included. */
   awaitingOfficerCents: number;
   /** #6010: the part of `uncoveredCents` an officer said needs no note, a close's included. */
@@ -85,6 +87,7 @@ export async function readRefundCreditNoteGap(
       resolvedInXeroCents: resolved.coveredCents,
       uncoveredCents: 0,
       paidAnotherWayUncoveredCents: 0,
+      cardGapCents: 0,
       awaitingOfficerCents: 0,
       noneNeededCents: 0,
       cardNoteRaisableCents: 0,
@@ -110,9 +113,10 @@ export async function readRefundCreditNoteGap(
     resolvedInXeroCents: resolved.coveredCents,
     uncoveredCents,
     paidAnotherWayUncoveredCents,
+    cardGapCents,
     awaitingOfficerCents: cardHold.awaitingOfficerCents + closesAwaitingCents,
     noneNeededCents: cardHold.noneNeededCents + closesNoneNeededCents,
-    cardNoteRaisableCents: cardGapCents - (hold ? heldCardGapCents(hold) : 0),
+    cardNoteRaisableCents: cardGapCents - (hold ? heldShareCents(hold.card) : 0),
     cardHold,
     unreadableResolvedOperationIds: resolved.unreadableOperationIds,
     lateCaptureExcludedCents,

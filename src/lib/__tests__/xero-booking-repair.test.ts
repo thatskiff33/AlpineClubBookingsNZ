@@ -826,6 +826,7 @@ function createDependencies(state: {
       .fn()
       .mockResolvedValue({
         recordFailed: [],
+        awaitingOfficer: [],
         doubleRefundSuspected: [],
         noted: [],
         alreadyNoted: [],
@@ -8689,6 +8690,7 @@ describe("runBookingXeroRepair", () => {
     const deps = createDependencies({ bookings: [booking] });
     (deps.recordAndNoteRepairedLateCaptureRefunds as ReturnType<typeof vi.fn>).mockResolvedValue({
       recordFailed: ["pi_primary_captured"],
+      awaitingOfficer: [],
       doubleRefundSuspected: [],
       noted: [],
       alreadyNoted: ["pi_additional_captured"],
@@ -8725,6 +8727,7 @@ describe("runBookingXeroRepair", () => {
     const deps = createDependencies({ bookings: [booking] });
     (deps.recordAndNoteRepairedLateCaptureRefunds as ReturnType<typeof vi.fn>).mockResolvedValue({
       recordFailed: [],
+      awaitingOfficer: [],
       doubleRefundSuspected: ["pi_primary_captured"],
       noted: ["pi_additional_captured"],
       alreadyNoted: [],

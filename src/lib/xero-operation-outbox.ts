@@ -8,7 +8,7 @@ import logger from "@/lib/logger";
 import { createXeroMembershipCancellationCreditNote, syncXeroMembershipCancellationContact } from "@/lib/membership-cancellation-xero";
 import { prisma } from "@/lib/prisma";
 import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
-import { cardRefundVoidHeldMessage, readUnheldCardGap } from "@/lib/card-refund-void-hold";
+import { cardRefundVoidHeldMessage, heldShareCents, readCloseVoidShares, readUnheldCardGap } from "@/lib/card-refund-void-hold";
 import { cardRefundNoteRowsWhere, paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
 import { claimXeroSyncOperationToRunning } from "@/lib/xero-operation-claim";
 import { neverReceivedSizingStamp } from "@/lib/xero-payment-credit-note-payload";
@@ -968,7 +968,10 @@ export async function enqueueXeroRefundCreditNoteOperation(
       // Never more than the caller asks for. A covered failed-later close asks
       // for the whole amount (`INV-PAY-151`); the record no longer stores a
       // card-note cover that would shrink it.
-      noteAmountCents = Math.min(refundAmountCents, share.uncoveredCents);
+      // #6010 (`INV-ADDPAY-069`): nor what the close's own voided note holds back.
+      const closeHeld = await readCloseVoidShares(db, paymentId, options.paidAnotherWayTaskId);
+      if (heldShareCents(closeHeld) > 0) heldMessage = cardRefundVoidHeldMessage(closeHeld);
+      noteAmountCents = Math.max(0, Math.min(refundAmountCents, share.uncoveredCents - heldShareCents(closeHeld)));
     } else if (options?.cardRefundId) {
       // #4312 (`INV-ADDPAY-047`): sized by the refund alone, never the payment-wide gap; #5343: within a late capture's receipt.
       const share = await readCardRefundNoteRoom(db, paymentId, options.cardRefundId, options.paymentIntentId);
@@ -995,11 +998,14 @@ export async function enqueueXeroRefundCreditNoteOperation(
       }
       return {
         queueOperationId: null,
-        message: options?.paidAnotherWayTaskId
+        ...(heldMessage !== null ? { heldByVoidedNote: true } : {}),
+        message: heldMessage !== null
+          ? heldMessage
+          : options?.paidAnotherWayTaskId
           ? "This paid-another-way close's own refund credit notes already cover what it paid back."
           : options?.cardRefundId
           ? "This card refund's own refund credit notes already cover it, its late capture's receipt leaves no room, or it gets no note of its own."
-          : heldMessage ?? "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
+          : "No provider-backed Stripe cash refund remains uncovered by refund credit notes for this payment.",
       };
     }
   } else if (canonicalLink) {

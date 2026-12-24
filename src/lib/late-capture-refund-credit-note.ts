@@ -64,7 +64,7 @@ import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefun
  * single-note branch never folds it; older refunds keep the one note for the
  * capture they always had.
  */
-export type LateCaptureNoteResult = "queued" | "nothing-owed" | "failed";
+export type LateCaptureNoteResult = "queued" | "nothing-owed" | "awaiting-officer" | "failed";
 
 export async function noteLateCaptureRefunds(params: {
   paymentId: string;
@@ -87,6 +87,7 @@ export async function noteLateCaptureRefunds(params: {
     ];
     let queuedAny = false;
     let refused = false;
+    let held = false; // #6010 (`INV-ADDPAY-069`): its note was voided in Xero, and an officer answers first.
     for (const ask of asks) {
       const queued = await enqueueXeroRefundCreditNoteOperation(paymentId, ask.cents, {
         refundMethod: "card",
@@ -98,8 +99,9 @@ export async function noteLateCaptureRefunds(params: {
       // A refusal over an unreadable hand-resolved note is logged by the
       // enqueue and wants the note raised by hand; anything else is covered.
       else if ("resolvedInXeroOperationId" in queued && queued.resolvedInXeroOperationId) refused = true;
+      else if ("heldByVoidedNote" in queued) held = true;
     }
-    if (!queuedAny) return refused ? "failed" : "nothing-owed";
+    if (!queuedAny) return refused ? "failed" : held ? "awaiting-officer" : "nothing-owed";
     if (await isXeroConnected()) {
       await kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 });
     }

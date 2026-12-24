@@ -110,8 +110,6 @@ import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note
 import { findResolvedSiblingSince } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { holdsUnrecordedRefundNote, UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
-import { CardRefundNoteHeldError } from "@/lib/card-refund-void-hold";
-import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import {
   isStrayInvoiceAfterCloseOutcome,
@@ -1281,8 +1279,6 @@ export async function retryXeroSyncOperation(
     throw new XeroOperationRetryError(retryMeta.reason ?? "This Xero operation cannot be retried.");
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
-  const heldRefusal = await heldCardNoteRetryRefusal(operation); // #6010 (`INV-ADDPAY-069`)
-  if (heldRefusal) throw new CardRefundNoteHeldError(heldRefusal);
 
   const organiserExtra = readOrganiserExtraAdjustmentPayload(operation.requestPayload);
   if (organiserExtra) {

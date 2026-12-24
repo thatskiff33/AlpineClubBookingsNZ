@@ -44,7 +44,8 @@ import { resolveRefundNoteEligibleCash } from "@/lib/refund-note-eligible-cash";
 import {
   CardRefundNoteHeldError,
   cardRefundVoidHeldMessage,
-  heldCardGapCents,
+  heldShareCents,
+  readCloseVoidShares,
   readCardRefundVoidHold,
   SKIPPED_AWAITING_OFFICER_KEY,
 } from "@/lib/card-refund-void-hold";
@@ -276,7 +277,13 @@ export async function createXeroCreditNote(
   const refundRequestId = options?.refundRequestId ?? null;
   // #4312: a card refund's own row carries no watermark (so an older release's worker runs it as the one note it
   // would have folded into, never a payment-wide delta); it is a delta note all the same, sized on its refund.
-  const watermarkCents = options?.watermarkCents ?? (options?.cardRefundId && !options.paidAnotherWayTaskId ? 0 : undefined);
+  const ownNoteWatermarkCents = options?.watermarkCents ?? (options?.cardRefundId && !options.paidAnotherWayTaskId ? 0 : undefined);
+  // #6010 (`INV-ADDPAY-069`): a card row from before per-refund notes names no watermark, and the single-note
+  // branch below neither sizes its note from the gap nor reads the hold. With a voided note on the payment it is
+  // sized as a delta, so it raises only what no officer must answer for.
+  const watermarkCents =
+    ownNoteWatermarkCents ??
+    (refundRequestId === null && (await readCardRefundVoidHold(prisma, paymentId, 0)).notes.length > 0 ? 0 : undefined);
   // #3827 (D-3813-8): a refund request's own note is never per-delta.
   const isDeltaMode =
     refundRequestId === null &&
@@ -415,7 +422,10 @@ export async function createXeroCreditNote(
           `Refusing to create a Xero refund credit note for payment ${paymentId}: its bank record ${paidAnotherWayTaskId} (a paid-another-way close, a shortfall, a re-confirmed refund or a completed hand-back) is not on this payment`
         );
       }
-      uncoveredCents = share.uncoveredCents;
+      // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back, read after its cover.
+      const closeHeld = await readCloseVoidShares(prisma, paymentId, paidAnotherWayTaskId);
+      if (heldShareCents(closeHeld) > 0) heldMessage = cardRefundVoidHeldMessage(closeHeld);
+      uncoveredCents = share.uncoveredCents - heldShareCents(closeHeld);
       closeCoveredCents = share.coveredCents;
       evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
     } else if (cardRefundId !== null) {
@@ -457,7 +467,7 @@ export async function createXeroCreditNote(
       // void landing in between leaves the money counted covered and held
       // both, so this run raises too little and never the voided note again.
       const hold = await readCardRefundVoidHold(prisma, paymentId, cardGapCents);
-      const heldCents = heldCardGapCents(hold);
+      const heldCents = heldShareCents(hold.card);
       if (heldCents > 0) heldMessage = cardRefundVoidHeldMessage(hold.card);
       uncoveredCents = cardGapCents - heldCents;
       evidenceLog = { ...(heldCents > 0 ? { heldAfterVoidCents: heldCents } : {}), cashRefundCents: evidence.cashRefundCents, cashEvidenceSource: evidence.source, paidAnotherWayUncoveredCents: closesUncoveredCents };

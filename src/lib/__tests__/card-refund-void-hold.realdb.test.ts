@@ -8,11 +8,12 @@
  *   raised as before, one note over two refunds holds both, and an answer of
  *   "none needed" is never undone by a later refund;
  * - a bank-paid ("Paid another way") close's voided note is listed and never
- *   comes off the card ask;
+ *   comes off the card ask, and nothing raises that close's note again;
  * - a legacy void already replaced: the next nightly run marks it spare, so a
  *   later refund is raised; a refund made before that run is asked about
  *   instead, stays asked about, and an officer's answer settles it;
- * - the spare marking under `lock(1)` leaves a busy link to the next run;
+ * - the spare marking under `lock(1)` leaves a busy link, or cover from a
+ *   resolve made within the hour, to the next run;
  * - a late capture kept on a booking Xero was never invoiced for is held and
  *   listed too, although the missing-note list never reads it.
  *
@@ -21,7 +22,7 @@
  * imports this file so CI reaches it; it owns and cleans its own `race-6010h-`
  * fixtures. No Stripe or Xero call is made.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cardRefundVoidRaceFixture, type CardRefundVoidRaceFixture } from "./support/card-refund-void-race-fixture";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
@@ -124,25 +125,9 @@ let f: CardRefundVoidRaceFixture;
     });
 
     it("a bank-paid close on a card payment: its voided note is listed for its own $50, and the card's $30 is still raised", async () => {
-      const { cardRefundPaidAnotherWayOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
       await f.cardPayment();
       await f.cardRefund(3_000);
-      await f.prisma.payment.update({ where: { id: f.paymentId }, data: { refundedAmountCents: { increment: 5_000 } } });
-      await f.prisma.manualRefundTask.create({
-        data: {
-          id: f.taskId, bookingId: f.bookingId, paymentId: f.paymentId, amountCents: 5_000, raisedAmountCents: 5_000, status: "COMPLETED",
-          kind: "CANCELLED_BOOKING_HAND_BACK", reason: `${P} bank-paid close`,
-          occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(`${P}-operation`, { xeroRefundNote: "now" }),
-        },
-      });
-      await f.prisma.xeroSyncOperation.create({
-        data: {
-          direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "SUCCEEDED",
-          queueType: "REFUND_CREDIT_NOTE", xeroObjectId: `${P}-close`, correlationKey: `${P}-close`, idempotencyKey: `${P}-close`,
-          requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 5_000, paidAnotherWayTaskId: f.taskId },
-        },
-      });
-      await f.note({ id: `${P}-close`, cents: 5_000, state: "voided", metadata: { perDelta: true } });
+      await f.closeWithVoidedNote(5_000);
 
       expect(await f.gap()).toEqual({ uncoveredCents: 8_000, paidAnotherWayUncoveredCents: 5_000, awaitingOfficerCents: 5_000, noneNeededCents: 0, cardNoteRaisableCents: 3_000 });
       expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
@@ -150,6 +135,18 @@ let f: CardRefundVoidRaceFixture;
       await f.runQueuedNotes();
       expect(f.made().map((made) => made.cents)).toEqual([3_000]);
       expect(await f.gap()).toMatchObject({ uncoveredCents: 5_000, awaitingOfficerCents: 5_000, cardNoteRaisableCents: 0 });
+    });
+
+    it("MUTATION: nothing raises that close's note again: not the enqueue, nor a row an older release had queued", async () => {
+      await f.cardPayment();
+      await f.closeWithVoidedNote(5_000);
+
+      expect(await f.enqueue(5_000, { paidAnotherWayTaskId: f.taskId })).toMatchObject({ queueOperationId: null, heldByVoidedNote: true });
+      const queued = await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "PENDING", correlationKey: `${P}-again`, idempotencyKey: `${P}-again` } });
+      await f.runQueuedNotes();
+      expect(f.made()).toEqual([]);
+      expect(await f.prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: queued.id } })).toMatchObject({ status: "CANCELLED", responsePayload: { skippedAwaitingOfficer: true } });
+      expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
     });
 
     it("a legacy $50 void already replaced, then a new $30 refund before the first nightly run: the $30 is asked about, stays asked after the run, and an answer settles it", async () => {
@@ -202,6 +199,22 @@ let f: CardRefundVoidRaceFixture;
 
       expect(await markSpares()).toBe(1);
       expect(await outcomeOf(`${P}-none`)).toBe("spare");
+    });
+
+    it("MUTATION: a note covered only by a resolve made within the hour is not marked spare yet, for that resolve can still be withdrawn", async () => {
+      await f.cardPayment();
+      await f.cardRefund(5_000);
+      await f.note({ id: `${P}-old`, cents: 5_000, state: "voided" });
+      await f.note({ id: `${P}-byhand`, cents: 5_000 });
+      const resolvedAt = (minutesAgo: number) => ({ manuallyResolvedAt: new Date(NOW.getTime() - minutesAgo * 60_000) });
+      const row = await f.prisma.xeroSyncOperation.create({
+        data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-byhand`, ...resolvedAt(5) },
+      });
+
+      expect(await markSpares()).toBe(0);
+      expect(await outcomeOf(`${P}-old`)).toBeNull();
+      await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: resolvedAt(24 * 60) });
+      expect(await markSpares()).toBe(1);
     });
 
     it("MUTATION: a voided note whose link row is busy is left to the next nightly run, never waited on", async () => {
@@ -264,6 +277,24 @@ let f: CardRefundVoidRaceFixture;
       const refused = await f.enqueue(5_000, { paymentIntentId: f.intentId });
       expect(refused.queueOperationId).toBeNull();
       expect(await f.noteRows()).toEqual([]);
+      // The repair tool says it waits, never that the note was already raised.
+      const { noteLateCaptureRefunds } = await import("@/lib/late-capture-refund-credit-note");
+      expect(await noteLateCaptureRefunds({ paymentId: f.paymentId, paymentIntentId: f.intentId })).toBe("awaiting-officer");
+    });
+
+    it("a payment that cannot be measured is named, so the nightly alert still goes out, and the screen says it could not load", async () => {
+      await f.cardPayment();
+      await f.cardRefund(5_000);
+      await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+      const gaps = await import("@/lib/xero-refund-credit-note-gap");
+      const { listCardRefundVoidsToAnswer, readCardRefundVoidsToAnswer } = await import("@/lib/card-refund-void-scan");
+      const broken = vi.spyOn(gaps, "readRefundCreditNoteGap").mockRejectedValue(new Error("unreadable"));
+      try {
+        expect((await readCardRefundVoidsToAnswer()).unreadPaymentIds).toContain(f.paymentId);
+        await expect(listCardRefundVoidsToAnswer()).rejects.toThrow("Could not measure");
+      } finally {
+        broken.mockRestore();
+      }
     });
 
     describe("Retry and the operations list", () => {
@@ -310,6 +341,35 @@ let f: CardRefundVoidRaceFixture;
         expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 0, skipped: 1 });
         expect(f.made()).toEqual([]);
         expect(await listed(rowId)).toMatchObject({ awaitsRefundNoteAnswer: true });
+      });
+
+      it("MUTATION: a \"Paid another way\" close's failed row, its note since made by a retry and voided, is refused and listed the same way", async () => {
+        await f.cardPayment();
+        await f.cardRefund(3_000);
+        await f.closeWithVoidedNote(5_000);
+        const row = await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "FAILED", correlationKey: `${P}-first`, idempotencyKey: `${P}-first` } });
+
+        await expect(retry(row.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(ASKED) });
+        expect(await listed(row.id)).toMatchObject({ supported: false, awaitsRefundNoteAnswer: true });
+      });
+
+      it("MUTATION: an older release's $50 row retried beside a new $30 refund makes the $30 only, never the voided $50 again", async () => {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        const rowId = (await f.enqueue(5_000)).queueOperationId!;
+        await f.prisma.xeroSyncOperation.update({
+          where: { id: rowId },
+          data: { status: "FAILED", lastErrorMessage: "Xero refused the credit note", queueType: null, correlationKey: null, requestPayload: { allocation: { amount: 50 } } },
+        });
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+        await f.cardRefund(3_000);
+        await retry(rowId);
+
+        const { processQueuedXeroOperationRetries } = await import("@/lib/xero-operation-queue");
+        await f.withFakeXero(() => processQueuedXeroOperationRetries({ limit: 1 }, CLUB_FORMAT_TEST));
+
+        expect(f.made().map((made) => made.cents)).toEqual([3_000]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
       });
 
       it("a refund beside the held one is still the app's to raise, so Retry goes ahead and the row is not marked", async () => {

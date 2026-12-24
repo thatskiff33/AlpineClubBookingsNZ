@@ -10,7 +10,7 @@ import {
   getRefundsMissingXeroCreditNotes,
 } from "@/lib/xero-admin-health";
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
-import { listCardRefundVoidsToAnswer, markSpareCardRefundVoids } from "@/lib/card-refund-void-scan";
+import { readCardRefundVoidsToAnswer, markSpareCardRefundVoids } from "@/lib/card-refund-void-scan";
 import { findOrphanedAppliedCredits } from "@/lib/orphaned-applied-credit-backfill";
 import { queueWaitingPaidAnotherWayNotesForPayment } from "@/lib/paid-another-way-receipt-note";
 import { recoverLostLateCaptureRecordsForPayment } from "@/lib/late-capture-record-recovery";
@@ -299,16 +299,17 @@ export async function reconcileCreditBalances(): Promise<{
 async function alertOnCardRefundVoidsNightly(): Promise<void> {
   try {
     await markSpareCardRefundVoids();
-    const waiting = await listCardRefundVoidsToAnswer();
-    if (waiting.length === 0) return;
+    const { items: waiting, unreadPaymentIds } = await readCardRefundVoidsToAnswer();
+    if (waiting.length + unreadPaymentIds.length === 0) return;
     // Cron context: the scoped bridge logs at error AND pages Sentry (deduped).
     reportCronError({
       tag: "credit-reconciliation:card-refund-voids-to-answer",
-      message: `${waiting.length} card refund credit note(s) voided or retired in Xero are waiting for an officer's answer`,
+      message: `${waiting.length} card refund credit note(s) voided or retired in Xero are waiting for an officer's answer${unreadPaymentIds.length > 0 ? `, and ${unreadPaymentIds.length} payment(s) could not be checked` : ""}`,
       context: {
         alert: "CARD_REFUND_VOIDS_TO_ANSWER",
         count: waiting.length,
         paymentIds: [...new Set(waiting.map((item) => item.paymentId))],
+        unreadPaymentIds,
         href: adminAnchorHref("stuck-states", "card-refund-voids"),
       },
     });

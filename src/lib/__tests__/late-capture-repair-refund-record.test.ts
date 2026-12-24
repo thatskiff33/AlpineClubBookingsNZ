@@ -33,7 +33,9 @@ vi.mock("@/lib/late-capture-refund-credit-note", () => ({
   noteLateCaptureRefunds: mocks.note,
 }));
 
+import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { recordAndNoteRepairedLateCaptureRefunds } from "@/lib/late-capture-repair-refund-record";
+import { describeRepairedLateCaptureRefund } from "@/lib/late-capture-repair-result-message";
 
 const run = (intents: string[]) =>
   recordAndNoteRepairedLateCaptureRefunds({
@@ -83,6 +85,18 @@ describe("recordAndNoteRepairedLateCaptureRefunds (#3635 N4)", () => {
     expect(outcome.noted).toEqual([]);
     expect(outcome.alreadyNoted).toEqual(["pi_covered"]);
     expect(outcome.noteFailed).toEqual(["pi_failed"]);
+  });
+
+  it("a note voided in Xero is its own list and its own sentence: never raised, never called already raised (#6010)", async () => {
+    mocks.note.mockResolvedValueOnce("awaiting-officer");
+
+    const outcome = await run(["pi_voided"]);
+
+    expect(outcome.awaitingOfficer).toEqual(["pi_voided"]);
+    expect([outcome.noted, outcome.alreadyNoted, outcome.noteFailed]).toEqual([[], [], []]);
+    const said = describeRepairedLateCaptureRefund([{ paymentIntentId: "pi_voided", refundId: "re_1" }], outcome);
+    expect(said).toContain(`The Xero refund credit note for pi_voided was voided in Xero, so none was queued: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
+    expect(said).not.toContain("already raised");
   });
 
   it("escalates a suspected double payment through the webhook's own announcement, and only then", async () => {

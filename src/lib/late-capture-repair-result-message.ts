@@ -1,3 +1,4 @@
+import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import type { RepairedLateCaptureXeroOutcome } from "@/lib/late-capture-repair-refund-record";
 import { isRefusedRefundStatus, refusedRefundAnswerCents } from "@/lib/payment-transaction-status";
@@ -76,6 +77,9 @@ export function describeRepairedLateCaptureRefund(
   }
   if (xero.alreadyNoted.length > 0) {
     sentences.push(`The Xero refund credit note for ${xero.alreadyNoted.join(", ")} was already raised, so none was queued.`);
+  }
+  if (xero.awaitingOfficer.length > 0) {
+    sentences.push(`The Xero refund credit note for ${xero.awaitingOfficer.join(", ")} was voided in Xero, so none was queued: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
   }
   if (xero.noteFailed.length > 0) {
     sentences.push(`Could not queue the Xero refund credit note for ${xero.noteFailed.join(", ")}: raise it by hand in Xero.`);

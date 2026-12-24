@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   readRefundCreditNoteGap: vi.fn(),
   findUnrecordedRefundNoteOperation: vi.fn(),
   markSpareCardRefundVoids: vi.fn(),
-  listCardRefundVoidsToAnswer: vi.fn(),
+  readCardRefundVoidsToAnswer: vi.fn(),
   logger: {
     info: vi.fn(),
     error: vi.fn(),
@@ -55,7 +55,7 @@ vi.mock("@/lib/xero-refund-credit-note-gap", () => ({
 // #6010: the voided card notes, tested over PostgreSQL in `card-refund-void-hold.realdb.test.ts`.
 vi.mock("@/lib/card-refund-void-scan", () => ({
   markSpareCardRefundVoids: mocks.markSpareCardRefundVoids,
-  listCardRefundVoidsToAnswer: mocks.listCardRefundVoidsToAnswer,
+  readCardRefundVoidsToAnswer: mocks.readCardRefundVoidsToAnswer,
 }));
 
 vi.mock("@/lib/orphaned-applied-credit-backfill", () => ({
@@ -121,7 +121,7 @@ beforeEach(() => {
   });
   mocks.findOrphanedAppliedCredits.mockResolvedValue({ scanned: 0, findings: [] });
   mocks.markSpareCardRefundVoids.mockResolvedValue(0);
-  mocks.listCardRefundVoidsToAnswer.mockResolvedValue([]);
+  mocks.readCardRefundVoidsToAnswer.mockResolvedValue({ items: [], unreadPaymentIds: [] });
 });
 
 describe("reconcileCreditBalances", () => {
@@ -508,7 +508,7 @@ describe("reconcileCreditBalances", () => {
     it("marks the spare ones before it reads who is waiting, and both before the missing notes", async () => {
       const order: string[] = [];
       mocks.markSpareCardRefundVoids.mockImplementation(async () => { order.push("spares"); return 1; });
-      mocks.listCardRefundVoidsToAnswer.mockImplementation(async () => { order.push("waiting"); return []; });
+      mocks.readCardRefundVoidsToAnswer.mockImplementation(async () => { order.push("waiting"); return { items: [], unreadPaymentIds: [] }; });
       mocks.getRefundsMissingXeroCreditNotes.mockImplementation(async () => { order.push("missing"); return { count: 0, payments: [] }; });
 
       await reconcileCreditBalances();
@@ -518,7 +518,7 @@ describe("reconcileCreditBalances", () => {
     });
 
     it("tells officers how many wait, with a count and payment ids and nothing else", async () => {
-      mocks.listCardRefundVoidsToAnswer.mockResolvedValue([waiting("link_1", "pay_1"), waiting("link_2", "pay_1"), waiting("link_3", "pay_2")]);
+      mocks.readCardRefundVoidsToAnswer.mockResolvedValue({ items: [waiting("link_1", "pay_1"), waiting("link_2", "pay_1"), waiting("link_3", "pay_2")], unreadPaymentIds: [] });
 
       await reconcileCreditBalances();
 
@@ -528,6 +528,7 @@ describe("reconcileCreditBalances", () => {
           alert: "CARD_REFUND_VOIDS_TO_ANSWER",
           count: 3,
           paymentIds: ["pay_1", "pay_2"],
+          unreadPaymentIds: [],
           href: adminAnchorHref("stuck-states", "card-refund-voids"),
         },
         "3 card refund credit note(s) voided or retired in Xero are waiting for an officer's answer",
@@ -539,6 +540,17 @@ describe("reconcileCreditBalances", () => {
       const said = JSON.stringify([mocks.logger.error.mock.calls, vi.mocked(Sentry.captureMessage).mock.calls]);
       expect(said).not.toContain("CN-0456");
       expect(said).not.toContain("BK-1");
+    });
+
+    it("MUTATION: a payment that could not be checked is alerted too, even when no other note waits", async () => {
+      mocks.readCardRefundVoidsToAnswer.mockResolvedValue({ items: [], unreadPaymentIds: ["pay_9"] });
+
+      await reconcileCreditBalances();
+
+      expect(mocks.logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ alert: "CARD_REFUND_VOIDS_TO_ANSWER", count: 0, paymentIds: [], unreadPaymentIds: ["pay_9"] }),
+        expect.stringContaining("1 payment(s) could not be checked"),
+      );
     });
 
     it("a failed check is logged and never stops the missing notes from being raised", async () => {

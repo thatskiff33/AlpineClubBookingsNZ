@@ -153,7 +153,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     return list.payments.find((row) => row.paymentId === paymentId) ?? null;
   }
 
-  async function enqueue(cents: number, options?: { paymentIntentId?: string }) {
+  async function enqueue(cents: number, options?: { paymentIntentId?: string; paidAnotherWayTaskId?: string }) {
     const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
     return enqueueXeroRefundCreditNoteOperation(paymentId, cents, options);
   }
@@ -165,8 +165,36 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
       select: { id: true, status: true, xeroObjectId: true, requestPayload: true, responsePayload: true },
     });
 
-  /** The REAL outbox over a fake Xero that makes any note it is asked for; `whileCreating` runs inside Xero's answer. */
-  async function runQueuedNotes(whileCreating?: () => Promise<void>) {
+  /** A bank-paid close of `cents` on the payment, whose own note was made and then voided. */
+  async function closeWithVoidedNote(cents: number) {
+    const { cardRefundPaidAnotherWayOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+    await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents } } });
+    await prisma.manualRefundTask.create({
+      data: {
+        id: taskId, bookingId, paymentId, amountCents: cents, raisedAmountCents: cents, status: "COMPLETED",
+        kind: "CANCELLED_BOOKING_HAND_BACK", reason: `${prefix} bank-paid close`,
+        occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(`${prefix}-operation`, { xeroRefundNote: "now" }),
+      },
+    });
+    await prisma.xeroSyncOperation.create({ data: { ...closeNoteRow(cents), status: "SUCCEEDED", xeroObjectId: `${prefix}-close`, correlationKey: `${prefix}-close`, idempotencyKey: `${prefix}-close` } });
+    await note({ id: `${prefix}-close`, cents, state: "voided", metadata: { perDelta: true } });
+  }
+
+  /** A create row for the close's own note, as the enqueue writes it. */
+  const closeNoteRow = (cents: number) => ({
+    direction: "OUTBOUND" as const, entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: paymentId,
+    queueType: "REFUND_CREDIT_NOTE", requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: cents, paidAnotherWayTaskId: taskId },
+  });
+
+  /** The REAL outbox over the fake Xero (`withFakeXero`). */
+  const runQueuedNotes = (whileCreating?: () => Promise<void>) =>
+    withFakeXero(async () => {
+      const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");
+      return processQueuedXeroOutboxOperations();
+    }, whileCreating);
+
+  /** Runs a worker over a fake Xero that makes any note it is asked for; `whileCreating` runs inside Xero's answer. */
+  async function withFakeXero<T>(run: () => Promise<T>, whileCreating?: () => Promise<void>): Promise<T> {
     const accountingApi = {
       createCreditNotes: async (_tenant: string, body: { creditNotes: Array<{ lineItems: Array<{ unitAmount: number }> }> }) => {
         const total = body.creditNotes[0]!.lineItems[0]!.unitAmount;
@@ -190,8 +218,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
       vi.spyOn(invoicePayments, "resolveRefundSettlement").mockResolvedValue({ kind: "unsettled", reason: prefix }),
     ];
     try {
-      const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");
-      return await processQueuedXeroOutboxOperations();
+      return await run();
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
@@ -199,7 +226,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
 
   return {
     prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, note, linkOf, inboundVoid,
-    gap, asked, missingNoteRow, enqueue, noteRows, runQueuedNotes,
+    gap, asked, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,
   };

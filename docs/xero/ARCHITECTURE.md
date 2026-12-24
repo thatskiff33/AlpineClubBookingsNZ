@@ -3616,7 +3616,7 @@ little, which the next nightly check makes good, and never the voided note again
 | A "Paid another way" close's own note voided | the close's own share, listed only | the card ask is unchanged |
 
 **Every door reads it**: the enqueue (`enqueueXeroRefundCreditNoteOperation`),
-the note's own run (`createXeroCreditNoteForRefund`), the nightly check and its
+the note's own run (`createXeroCreditNote`), the nightly check and its
 missing-note list (`readRefundCreditNoteGap`,
 `src/lib/xero-refund-credit-note-gap.ts`; held payments leave the list before its
 limit), the booking repair tool, and an officer's retry
