@@ -59,8 +59,8 @@ import { readPaymentVoids } from "@/lib/card-refund-void-scan";
  * and a Xero outage must not undo or replay that. It says what it did (#3635
  * N4) so a caller reporting to an operator claims no note it did not queue:
  * `queued`, `nothing-owed` (no receipt, or every refunded cent already noted),
- * `awaiting-officer` (#6010, `INV-ADDPAY-069`: its note was voided or retired,
- * so nothing is left to ask for here, but an officer still has to answer), or
+ * `awaiting-officer` (#6010, `INV-ADDPAY-069`: a note on its payment was voided
+ * or retired, so nothing is left to ask for here until an officer answers), or
  * `failed` (logged; the note must be raised by hand).
  *
  * #4312 (`INV-ADDPAY-047`): ON A BANK-TRANSFER PAYMENT the same ask is split

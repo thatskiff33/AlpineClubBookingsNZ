@@ -79,7 +79,7 @@ export function describeRepairedLateCaptureRefund(
     sentences.push(`The Xero refund credit note for ${xero.alreadyNoted.join(", ")} was already raised, so none was queued.`);
   }
   if (xero.awaitingOfficer.length > 0) {
-    sentences.push(`The Xero refund credit note for ${xero.awaitingOfficer.join(", ")} was voided or retired, so none was queued: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
+    sentences.push(`No Xero refund credit note was queued for ${xero.awaitingOfficer.join(", ")}: a refund credit note on the payment was voided or retired, and is waiting for an officer on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".`);
   }
   if (xero.noteFailed.length > 0) {
     sentences.push(`Could not queue the Xero refund credit note for ${xero.noteFailed.join(", ")}: raise it by hand in Xero.`);

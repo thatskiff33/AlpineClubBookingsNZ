@@ -118,6 +118,8 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   const accountCredit = (cents: number) =>
     prisma.memberCredit.create({ data: { memberId, sourceBookingId: bookingId, amountCents: cents, type: "CANCELLATION_REFUND", description: prefix } });
 
+  const setRefundedTotal = (cents: number) => prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: cents } });
+
   const linkOf = (noteId: string) => prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: paymentId, xeroObjectId: noteId } });
 
   async function note({ id, cents, state = "live", marker, metadata, updatedAt }: SeededNote) {
@@ -237,7 +239,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   }
 
   return {
-    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, accountCredit, note, linkOf, inboundVoid,
+    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, accountCredit, setRefundedTotal, note, linkOf, inboundVoid,
     gap, asked, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,

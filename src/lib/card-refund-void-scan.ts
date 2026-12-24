@@ -32,11 +32,10 @@ import { readPaidAnotherWayCash, readPaidAnotherWayCloseShare } from "@/lib/card
 import { readCardRefundVoidHold, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import logger from "@/lib/logger";
-import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
+import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { prisma } from "@/lib/prisma";
 import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
-import { accountCreditDispositionCents, legacyMirrorCashRefundCents } from "@/lib/stripe-cash-refund-evidence";
 import { readPendingCardRefundReversalCents } from "@/lib/xero-card-refund-reversal-outbox";
 import { retiredNotFoundInXero } from "@/lib/xero-missing-refund-note";
 import { readRefundCreditNoteGap, type RefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
@@ -140,21 +139,25 @@ export async function countCardRefundVoidsToAnswer(): Promise<number> {
  * gap is left, and the money no note answers any more is covered too: refunds
  * that failed, those of captures Xero has no receipt for, a close still
  * waiting for its receipt, and what the refunded total holds beyond its refund
- * rows, account credit aside. Without those a gap that closed because its
- * refund went away would read as one a note filled. Account credit is recorded
- * per booking and may not be this payment's, so what the rows prove is the floor.
+ * rows. Without those a gap that closed because its refund went away would read
+ * as one a note filled. The rows are added up here, not taken from the gap's
+ * cash, which is never more than the refunded total: that can fall short (#3640).
+ *
+ * STATED LIMIT: the total also holds account credit and money handed back for
+ * an edit, which no card note answers, and a voided note on such a payment may
+ * never be marked. Neither is taken off: the booking's credit is over-stated on
+ * old bookings (`ACCOUNT_CREDIT_DISPOSITION_WHERE`), and here that would mark a
+ * note for good that nothing replaced.
  */
 async function liveNotesCoverEveryCardRefund(db: Reader, { payment, gap }: PaymentVoids): Promise<boolean> {
   if (gap.cashRefundCents <= 0) return false;
   const paidAnotherWay = await readPaidAnotherWayCash(db, payment.id);
-  const inRefundRowsCents = gap.cashRefundCents + gap.lateCaptureExcludedCents + gap.neverReceivedExcludedCents + paidAnotherWay.awaitingReceiptCents;
-  const onRefundedTotalCents = legacyMirrorCashRefundCents({
-    mirrorCents: payment.refundedAmountCents,
-    accountCreditCents: await accountCreditDispositionCents(db, payment.bookingId),
-    paidAnotherWay: { unnotedCents: paidAnotherWay.unnotedCents, awaitingReceiptCents: 0 },
-  });
-  const failed = await db.paymentRefund.aggregate({ where: { paymentId: payment.id, status: { in: EXCLUDED_LEDGER_REFUND_STATUSES } }, _sum: { amountCents: true } });
-  return gap.coveredCents + gap.paidAnotherWayUncoveredCents >= Math.max(inRefundRowsCents, onRefundedTotalCents) + (failed._sum.amountCents ?? 0);
+  const refunds = await db.paymentRefund.findMany({ where: { paymentId: payment.id }, select: { amountCents: true, status: true } });
+  const sumCents = (rows: typeof refunds) => rows.reduce((sum, row) => sum + row.amountCents, 0);
+  const failedCents = sumCents(refunds.filter((row) => !isRecordedRefundStatus(row.status)));
+  const onRefundRowsCents = sumCents(refunds) - failedCents + paidAnotherWay.notedCents + paidAnotherWay.awaitingReceiptCents;
+  const onRefundedTotalCents = payment.refundedAmountCents - paidAnotherWay.unnotedCents;
+  return gap.coveredCents + gap.paidAnotherWayUncoveredCents >= Math.max(onRefundRowsCents, onRefundedTotalCents) + failedCents;
 }
 
 /** Whether a "Paid another way" close's own live notes answer all of what it paid back. */

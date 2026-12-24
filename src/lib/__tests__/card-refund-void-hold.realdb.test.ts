@@ -265,9 +265,6 @@ let f: CardRefundVoidRaceFixture;
       // The $50 is out of what a note may answer, so the gap is closed: but nothing live covers it.
       expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       expect(await markSpares()).toBe(0);
-      // Nor where account credit of the booking's, recorded against no one payment, would explain the $50 away.
-      await f.accountCredit(5_000);
-      expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-late`)).toBeNull();
     });
 
@@ -283,10 +280,26 @@ let f: CardRefundVoidRaceFixture;
 
       expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
       expect(await markSpares()).toBe(0);
-      // Nor where account credit of the booking's, recorded against no one payment, would explain the $50 away.
-      await f.accountCredit(5_000);
+      // Nor where the payment's refunded total has fallen short of its refunds (#3640) and no longer shows the $50.
+      await f.setRefundedTotal(5_000);
       expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-n50`)).toBeNull();
+    });
+
+    it("MUTATION: a voided note is not marked spare while the refunded total has fallen short of the payment's refunds: the gap is measured no higher than it", async () => {
+      await f.cardPayment();
+      await f.cardRefund(5_000);
+      await f.cardRefund(3_000);
+      await f.note({ id: `${P}-a50`, cents: 5_000, state: "voided" });
+      await f.note({ id: `${P}-b30`, cents: 3_000 });
+      await f.setRefundedTotal(3_000); // #3640: the total lost the $50 its own refund row still shows.
+
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+      expect(await markSpares()).toBe(0);
+      expect(await outcomeOf(`${P}-a50`)).toBeNull();
+      // Once the total is put right, the $50 is asked about.
+      await f.setRefundedTotal(8_000);
+      expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-a50`, heldCents: 5_000 })]);
     });
 
     it("MUTATION: a voided note for a refund older than the payment's refund rows is not marked spare on a later refund's note", async () => {
@@ -301,9 +314,13 @@ let f: CardRefundVoidRaceFixture;
       expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-n50`)).toBeNull();
 
-      // The $50 on the total turns out to be account credit, which no note answers: the $30's note is cover enough.
+      // Nor where the booking has account credit for as much: a restore from before the marker counts as one, and explains no refund.
       await f.accountCredit(5_000);
+      expect(await markSpares()).toBe(0);
+      // Once the $50 has a live note of its own, it is replaced.
+      await f.note({ id: `${P}-again`, cents: 5_000, metadata: { perDelta: true } });
       expect(await markSpares()).toBe(1);
+      expect(await outcomeOf(`${P}-n50`)).toBe("spare");
     });
 
     it("MUTATION: a voided note on a payment with no refund left to note is not marked spare: nothing live covers anything", async () => {

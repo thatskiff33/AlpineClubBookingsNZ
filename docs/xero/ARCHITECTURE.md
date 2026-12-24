@@ -3639,10 +3639,12 @@ than raised. The mark is for good, and holding nothing is not being covered:
 another voided note may have taken the gap, or a refund may have failed. So a
 card note is a spare only when the card gap is zero and live notes add up to
 every refund the payment made, including those that failed, those of a capture
-Xero has no receipt for, and money on the refunded total with no refund row
-(account credit aside); a close's note, only when the close's own live notes
-answer it. A note left unmarked may be asked about later, which is the safer
-error. Nothing is marked while a card refund's reversal is on its way to Xero
+Xero has no receipt for, and money on the refunded total with no refund row; a
+close's note, only when the close's own live notes answer it. A note left
+unmarked may be asked about later, which is the safer error. That is the case on
+a payment whose refunded total also holds account credit or money handed back
+for an edit: neither is taken off, because the credit recorded on an old booking
+can be over-stated, and a mark made on it would be for good. Nothing is marked while a card refund's reversal is on its way to Xero
 (`INV-PAY-151`), which takes cover away when it lands, or within an hour of an
 officer's resolve on the payment, which can still be withdrawn. Locks:
 [Marking a voided card refund note spare](../CONCURRENCY_AND_LOCKING.md#marking-a-voided-card-refund-note-spare-6010).
