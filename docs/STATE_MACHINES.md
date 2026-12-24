@@ -5675,8 +5675,11 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   `recorded-in-xero` or `none-needed` by one officer, once (#6010,
   `INV-ADDPAY-069`; a retired one never `fresh-note`); unanswered -> `spare` by
   the nightly check once live notes cover the payment. `fresh-note` queues a new
-  note PENDING. `none-needed` -> `spare` when it holds nothing any more. No other
-  way out: the marker on the voided link is never removed. The new or recorded
+  note PENDING. `none-needed` -> `spare` when it holds nothing any more.
+  `none-needed` -> unanswered, its reason kept and shown, when a card refund on
+  the payment fails and the app cannot tell which refund the answer was about;
+  `none-needed` is refused (409) while such a refund is still being put right and
+  another note covers part of it. No other way out. The new or recorded
   note, voided in turn, starts again as unanswered
 RUNNING -> Reset stale running -> FAILED, then the organiser adjustment's
   stalled create answers (#4655, `INV-INT-034`): its note is written on the row

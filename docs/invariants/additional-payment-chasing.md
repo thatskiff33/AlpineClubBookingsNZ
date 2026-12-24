@@ -1394,16 +1394,16 @@ _Legacy: settles tasks raised before #4317._
   the payment's uncovered card refunds among its voided notes, each up to its
   own amount, newest void first, unreadable ones last. The rest is raised as
   before.
-- **Every automatic door leaves the held part out**: the enqueue (so a later
-  refund too), the note's own run, the nightly check and its list (before its
-  limit), the repair tool, and an officer's Retry, refused with a 409. A run
-  held in full closes `CANCELLED` with `skippedAwaitingOfficer`.
+- **Every automatic door leaves the held part out**: the enqueue, the note's
+  own run, the nightly check and its list (before its limit), the repair tool,
+  and an officer's Retry, refused with a 409. A run held in full closes `CANCELLED` with `skippedAwaitingOfficer`.
 - **Somebody is told.** Stuck States lists each note and the nightly check
   alerts, with counts and payment ids only. A note retired because Xero does not
   hold it is held too, and never replaced.
 - **One answer, once** (`answerVoidedCardRefundNote`): a new note, one already
   made, or none needed. It moves no money and covers only the amount shown,
-  never another refund, a later one included.
+  never another refund, a later one included. A card refund failing beside
+  others takes "none needed" back: the officer is asked again.
 - **Holding nothing is not being covered.** Each night a voided note is marked
   spare, for good, only when live notes cover every refund, failed ones too (a
   close's note: when the close's own do), and no reversal is pending.

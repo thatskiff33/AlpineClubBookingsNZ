@@ -5348,7 +5348,9 @@ club's format before the transaction (#3565), then takes `lock(1)` and the
 (`isOrganiserChildRefundRow`), then claims with the refund row's status-guarded
 refresh (`recordStripeRefundLedgerEntry`): only the writer whose refresh moves
 the row from counted to failed reverses the mirror, settlement status and
-ledger line and moves the debt, so the webhook and the cron racing on one
+ledger line, settles the payment's "none needed" credit note answers
+([#6010](#an-officers-answer-about-a-voided-card-refund-note-6010)) and moves the
+debt, so the webhook and the cron racing on one
 failure take it back out once (proven by
 `organiser-child-refund.realdb.test.ts`). The debt moves by a status-guarded
 write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its
@@ -9367,9 +9369,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   and the runner sends it; that row's bank close is then refused (#4492). A
   close that commits first is still seen, and the new row is raised held. A
   read only - no new key, no new order.
-- **The same transaction ends by trimming "none needed" credit notes** (#6010):
-  the voided notes' `XeroObjectLink` rows, last and `NOWAIT`. A busy one rolls
-  the recording back, as above
+- **The same transaction ends by settling "none needed" credit notes** (#6010,
+  `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
+  and `NOWAIT`. A busy one rolls the recording back, as above
   ([An officer's answer](#an-officers-answer-about-a-voided-card-refund-note-6010)).
 
 **The cancel card refund shortfall's completion** (`cardShortfallSettlement`,
@@ -10431,22 +10433,33 @@ may be recorded once only, on any payment. One transaction, in this order
    audit row, all in the same transaction.
 
 A busy link (55P03) rolls the whole answer back, and the officer is asked to try
-again in a minute. An outbox row that already existed, or one for another
-amount, rolls it back too: neither is the note the officer asked for. Xero is
+again in a minute. An outbox row this transaction did not write itself, or one
+for another amount, rolls it back too: neither is the note the officer asked
+for. So does "none needed" at step 3 while a card refund on the payment that
+failed is still being put right and another note covers part of it: the amount
+held can still change. Xero is
 read before the transaction and after it, never inside
 (`verifyHandMadeRefundNote`, `reconcileHandMadeNoteAfterRecording`). No lodge or
 member key, no new key.
 
-**A refund that fails later trims too.** `trimNoneNeededVoids`
-(`src/lib/card-refund-void-settle.ts`) also ends
-`keepFailedLaterCardRefundsOwed` (#4104), under the Payment row and without
-`lock(1)`: it takes link rows only, last and `NOWAIT`, so it never waits for a
-writer that holds one while waiting for the Payment row. A busy link rolls that
-recording back; Stripe's resend or the next cron run records it.
+**A refund that fails later settles "none needed" answers too.**
+`settleNoneNeededAfterFailure` (`src/lib/card-refund-void-settle.ts`) trims each
+one, or takes it back so the officer is asked again. Both recorders of a failed
+card refund call it, under the Payment row, and it takes link rows only, always
+`NOWAIT`, so it never waits for a writer that holds one while waiting for the
+Payment row:
+
+- `keepFailedLaterCardRefundsOwed` (#4104), without `lock(1)`, as its last step;
+- `recordOrganiserChildRefundStatus` (#3653), under `lock(1)`, after the refund
+  is taken back out and before its debt is reopened.
+
+A busy link rolls that recording back; Stripe's resend or the next cron run
+records it.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
 same press twice, a refund or a failure committing while the answer waits for
-each lock, a busy link on both paths, and the sharing in dollar amounts.
+each lock, a busy link on both paths, and the sharing in dollar amounts; and by
+`organiser-child-refund.realdb.test.ts` for a joiner's refund.
 Registered site: `answerVoidedCardRefundNote#1`.
 
 ## Resolve by hand records the refund note: `lock(1)`, then the Payment row (#4421)

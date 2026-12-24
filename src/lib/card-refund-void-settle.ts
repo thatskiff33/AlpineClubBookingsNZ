@@ -87,11 +87,12 @@ export async function trimNoneNeededVoids(tx: Prisma.TransactionClient, paymentI
 
 /**
  * After card refunds of `failedCents` were seen to fail
- * (`keepFailedLaterCardRefundsOwed`): trim each "none needed" about a card
- * refund, or take it back and ask again (see the module comment). Taken back,
- * a note may hold up to what its answer was about, and its link keeps that
- * answer, so the officer is told why they are asked twice. A close's note is
- * left alone: no card refund's failure changes what the bank paid.
+ * (`keepFailedLaterCardRefundsOwed`, or `recordOrganiserChildRefundStatus` for
+ * a joiner's): trim each "none needed" about a card refund, or take it back and
+ * ask again (see the module comment). Taken back, a note may hold up to what
+ * its answer was about, and its link keeps that answer, so the officer is told
+ * why they are asked twice. A close's note is left alone: no card refund's
+ * failure changes what the bank paid.
  */
 export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient, paymentId: string, failedCents: number): Promise<void> {
   if (failedCents <= 0) return;

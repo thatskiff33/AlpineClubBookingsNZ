@@ -3602,8 +3602,9 @@ the payment's detail and its gap stays open, held.
 A card payment's gap is payment-wide, so it is shared among the payment's voided
 notes, each up to its own amount: unanswered ones first, newest void first, then
 those answered "none needed". What is left was never raised, or its note failed,
-and is raised as before. A note whose amount cannot be read is shared last and
-takes all that is left.
+and is raised as before. An unanswered note whose "none needed" was taken back
+(below) goes before a newer void, so the officer is asked about the answer they
+gave. A note whose amount cannot be read is shared last and takes all that is left.
 A link counts by its recorded status, active or not, so nothing waits for #4161's
 heal. Coverage is read before the hold: a void landing between the two raises too
 little, which the next nightly check makes good, and never the voided note again.
@@ -3667,7 +3668,7 @@ proves the money left. There is no environment gate:
 | --- | --- | --- |
 | **Make a new credit note** | the marker, and one outbox row for exactly the held amount, naming what the voided note answered (its payment intent, or its "Paid another way" close) and crediting the same invoice | nothing |
 | **I've already made one** | the marker, and a refund-note link to the officer's note, naming the voided link (`voidedLinkId`), its payment intent or close (`paymentIntentId`, `paidAnotherWayTaskId`) and the invoice it credits (`creditsInvoiceId`) | nothing: the new link covers it |
-| **None is needed** | the marker, with the officer's reason | the amount answered, for good, and never asked about again |
+| **None is needed** | the marker, with the officer's reason | the amount answered, unless a card refund on the payment fails later (below) |
 
 The marker is `bankRefundVoid` on the voided link, with that answer as its
 outcome (`fresh-note`, `recorded-in-xero`, `none-needed`), and is the claim: a
@@ -3692,18 +3693,24 @@ read, so:
   would take the money the new note is for. An answer of none needed caps no other: being
   asked twice is the safer error;
 - a note answered "none needed" is trimmed to what it still holds, and becomes a
-  spare at nothing, after every answer on the payment and when a card refund on
-  it is seen to have failed (`keepFailedLaterCardRefundsOwed`). Left whole, it
-  would swallow the next refund and nobody would be asked. This works on the
-  payments whose voids are never marked spare, too.
+  spare at nothing, after every answer on the payment. Left whole, it would
+  swallow the next refund and nobody would be asked. This works on the payments
+  whose voids are never marked spare, too;
+- when a card refund on the payment fails, an organiser-paid joiner's included,
+  each "none needed" about a card refund is settled
+  (`settleNoneNeededAfterFailure`). The gap is one figure for the whole payment,
+  so the app knows the answer was about the failed refund only when the answers
+  account for every card refund there. Then they are trimmed to what is still
+  refunded. Otherwise the answer is taken back and the officer asked again, with
+  the reason given before (`cardRefundVoidAskedAgain` on the link): kept, it
+  could hold back the refund sent again, and trimmed, it could have a note made
+  for money the officer said needs none.
 
-Two limits, both from the gap being one figure for the whole payment. When some
-*other* refund on the payment fails, the app cannot tell which one "none needed"
-was about, and trims to what is still owed. And while another note for the
-payment is still queued, its money reads as uncovered, so a trim made in those
-minutes can leave a "none needed" larger than it should be; the queued note
-then comes out short, and the next answer or failure on the payment trims
-again.
+**None is needed** is refused while a failed card refund on the payment is still
+to be sent again or closed and another note covers part of what is refunded: the
+amount shown would grow once it is sent, and the rest would be raised with nobody
+asked. The other two answers are taken as usual. With two voided notes over one
+refund, "none needed" on the first moves the question to the second.
 
 Locks:
 [An officer's answer about a voided card refund note](../CONCURRENCY_AND_LOCKING.md#an-officers-answer-about-a-voided-card-refund-note-6010).
@@ -3764,9 +3771,10 @@ payment's other card refunds. Check such a payment's notes against its refunds.
 
 A release that asks the officer but has no answer buttons reads all three
 answers and raises nothing by itself, so nothing above applies to it. It ignores
-the cap on the other notes and never trims a "none needed", so it can ask about
+the cap on the other notes and never settles a "none needed", so it can ask about
 more than it should, and a later refund on a payment whose refund failed after
-"none needed" can go without a note until you upgrade again.
+"none needed" can go without a note until you upgrade again. An answer already
+taken back is simply asked about again, without the reason given before.
 
 ### A later refund folded into the first note (#4230)
 
