@@ -26,7 +26,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
+import { loadRefusalFromBody, saveRefusalSentence } from "@/hooks/use-section-edit-state";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import { readValidationDetails } from "@/lib/format-validation-errors";
 
 export type SchoolContactDetails = {
@@ -48,11 +49,23 @@ type LoadState =
   | { kind: "failed"; message: string }
   | { kind: "ready"; school: SchoolContactDetails };
 
-/** A refusal's first validation message, else its sentence, through the shared readers. */
-async function readError(response: Response, fallback: string): Promise<string> {
+// The details route needs the Bookings area at view level to read (#5347).
+const VIEW_FORBIDDEN =
+  "Your admin role cannot view school details. Bookings view access is required. Refresh the page to see the latest permissions.";
+
+/**
+ * A refusal's first validation message, else its sentence, through the shared
+ * readers (#5347): a load passes `viewForbidden` for its bare 403, a write
+ * gets the shared save reason.
+ */
+async function readError(response: Response, fallback: string, viewForbidden?: string): Promise<string> {
   const body = await readApiErrorBody(response);
   const refusal = readValidationDetails(body);
-  return refusal?.formErrors[0] ?? refusal?.fieldErrors[0]?.[1][0] ?? apiErrorMessageFromBody(body, fallback);
+  const shown = refusal?.formErrors[0] ?? refusal?.fieldErrors[0]?.[1][0];
+  if (shown) return shown;
+  return viewForbidden === undefined
+    ? saveRefusalSentence(response.status, body, fallback)
+    : loadRefusalFromBody(response.status, body, fallback, viewForbidden).message;
 }
 
 /** What Xero has of this school, in words an officer can act on. */
@@ -117,7 +130,7 @@ export function SchoolContactEditor(props: {
       try {
         const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) {
-          setState({ kind: "failed", message: await readError(response, "Could not load the school's details.") });
+          setState({ kind: "failed", message: await readError(response, "Could not load the school's details.", VIEW_FORBIDDEN) });
           return;
         }
         const { school } = (await response.json()) as { school: SchoolContactDetails };
