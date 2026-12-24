@@ -1,5 +1,5 @@
-import { ApiRefusalError, apiErrorMessageFromBody, jsonObjectOrNull } from "@/lib/api-error-message";
-import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
+import { contendedWriteRefusalSentence, keptWordedSentence } from "@/hooks/refused-write";
 import {
   loadRefusalFromBody,
   loadRefusalFromResponse,
@@ -131,7 +131,7 @@ export const decline = (response: Response, body: unknown) =>
  * pending" 500 is kept, with the check it cannot promise for a lost commit.
  */
 function decision(response: Response, body: unknown, failed: string): ApiRefusalError {
-  if (response.status === 500 && apiErrorMessageFromBody(body, "") === REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE) {
+  if (response.status === 500 && jsonObjectOrNull(body)?.error === REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE) {
     return new ApiRefusalError(
       `${REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE} Reload the queue and check it before trying again.`,
     );
@@ -155,9 +155,10 @@ export function exceptionDecision(response: Response, body: unknown): ApiRefusal
  * 500 for a correction that could not be read back.
  */
 export function correction(response: Response, body: unknown): string {
-  const saved =
-    jsonObjectOrNull(body)?.corrected === true ||
-    apiErrorMessageFromBody(body, "") === CORRECTION_NOT_RELOADED_MESSAGE;
-  if (saved) return apiErrorMessageFromBody(body, CORRECTION_UNCONFIRMED);
+  const reply = jsonObjectOrNull(body);
+  if (reply?.corrected === true || reply?.error === CORRECTION_NOT_RELOADED_MESSAGE) {
+    const { status } = response;
+    return keptWordedSentence(status, body, CORRECTION_UNCONFIRMED, status) ?? CORRECTION_UNCONFIRMED;
+  }
   return contendedWrite(response, body, "Could not correct this request", CORRECTION_UNCONFIRMED).message;
 }
