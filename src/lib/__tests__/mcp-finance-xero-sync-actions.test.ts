@@ -614,6 +614,7 @@ describe("get_xero_record_activity", () => {
         updatedAt: "2026-06-30T20:00:05.000Z",
         supported: true,
         reason: null,
+        awaitsRefundNoteAnswer: false,
       },
     ],
     links: [

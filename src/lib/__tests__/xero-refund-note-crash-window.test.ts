@@ -1646,19 +1646,22 @@ describe("rows the pre-#3548 early return closed with neither (report and repair
 });
 
 describe("INV-ADDPAY-041 (#4091): the reissue's Xero key names only the voided notes it could replay", () => {
-  /** Raise the refund's note, then let Xero void it as the inbound sync records it: mirror off, pointer released. */
+  /** #6010 (`INV-ADDPAY-069`): on a card payment a reissue runs only once an officer asked for a fresh note. */
+  const FRESH_NOTE_ASKED = { bankRefundVoid: { outcome: "fresh-note", at: "2026-07-01T00:00:00.000Z" } };
+
+  /** Raise the refund's note, let Xero void it as the inbound sync records it (mirror off, pointer released), and have an officer ask for a fresh one. */
   async function raiseThenVoid() {
     queueRefundNote("op_first", 5000, 5000);
     await dispatch("op_first");
     expect([...state.xero.noteKeys.keys()]).toEqual([NOTE_KEY_5000]);
     const link = state.links.find((candidate) => candidate.role === "REFUND_CREDIT_NOTE" && candidate.xeroObjectId === "cn_1")!;
     link.active = false;
-    link.metadata = { ...(link.metadata as Row), status: "VOIDED" };
+    link.metadata = { ...(link.metadata as Row), status: "VOIDED", ...FRESH_NOTE_ASKED };
     state.xero.notes.get("cn_1")!.status = "VOIDED";
     state.payment = { ...state.payment!, xeroRefundCreditNoteId: null };
   }
 
-  it("MUTATION: a reissue after the void names the voided note in its key, so Xero raises a fresh note rather than replaying the voided one (card payment, the #2901 self-heal path)", async () => {
+  it("MUTATION: a reissue after the void names the voided note in its key, so Xero raises a fresh note rather than replaying the voided one (card payment)", async () => {
     await raiseThenVoid();
 
     queueRefundNote("op_reissue", 5000, 5000);
@@ -1721,7 +1724,7 @@ describe("INV-ADDPAY-041 (#4091): the reissue's Xero key names only the voided n
     // Xero voids A: coverage drops to B's 3000, so A's reissue lands on watermark 8000 - B's key.
     const a = state.links.find((link) => link.role === "REFUND_CREDIT_NOTE" && link.xeroObjectId === "cn_1")!;
     a.active = false;
-    a.metadata = { ...(a.metadata as Row), status: "VOIDED" };
+    a.metadata = { ...(a.metadata as Row), status: "VOIDED", ...FRESH_NOTE_ASKED };
     state.payment = { ...state.payment!, xeroRefundCreditNoteId: "cn_2" };
 
     queueRefundNote("op_reissue", 5000, 8000);

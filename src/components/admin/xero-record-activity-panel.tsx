@@ -24,6 +24,7 @@ import {
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
 import { cn } from "@/lib/utils";
+import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-up-copy";
 import { buildXeroRecordActivityUrl } from "@/lib/xero-record-links";
 import type {
   XeroRecordActivityData,
@@ -113,6 +114,11 @@ function OperationItem({
         <Badge variant="default" className={operationStatusClass(operation.status)}>
           {operation.status}
         </Badge>
+        {operation.awaitsRefundNoteAnswer ? (
+          <Badge variant="default" className="bg-warning text-warning-foreground">
+            {AWAITS_REFUND_NOTE_ANSWER_LABEL}
+          </Badge>
+        ) : null}
         <span className="text-sm font-medium">
           {operation.entityType} {operation.operationType}
         </span>
@@ -172,7 +178,7 @@ function OperationItem({
               >
                 {retrying ? "Queueing..." : "Retry in background"}
               </ViewOnlyActionButton>
-            ) : operation.reason && (operation.status === "FAILED" || operation.status === "PARTIAL") ? (
+            ) : operation.reason && (operation.status === "FAILED" || operation.status === "PARTIAL" || operation.awaitsRefundNoteAnswer) ? (
               <p className="text-xs text-muted-foreground">{operation.reason}</p>
             ) : null}
           </div>

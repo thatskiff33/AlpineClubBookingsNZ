@@ -457,8 +457,8 @@ function buildPlan(
   } else if (plannedCoveredCents < target) {
     const remainderCents = target - plannedCoveredCents;
     manualReviewReason = repairable
-      ? `Planned coverage still lands ${formatCents(remainderCents, format)} short of the provider-backed cash refund target; no recoverable local note fills it. The planned changes are safe to apply — once the ledger is honest, the daily credit-reconciliation self-heal issues one note for exactly the uncovered remainder. Never void anything to force an exact landing.`
-      : `Active coverage is ${formatCents(remainderCents, format)} short of the provider-backed cash refund target and no recoverable inactive note fills it. If the notes exist in Xero, record their statuses (--record-statuses) and re-run; otherwise the daily credit-reconciliation self-heal issues the missing note.`;
+      ? `Planned coverage still lands ${formatCents(remainderCents, format)} short of the provider-backed cash refund target; no recoverable local note fills it. The planned changes are safe to apply — once the ledger is honest, the daily credit-reconciliation self-heal issues one note for exactly the uncovered remainder, less any refund whose note was voided in Xero (an officer answers for that on Stuck States). Never void anything to force an exact landing.`
+      : `Active coverage is ${formatCents(remainderCents, format)} short of the provider-backed cash refund target and no recoverable inactive note fills it. If the notes exist in Xero, record their statuses (--record-statuses) and re-run; otherwise the daily credit-reconciliation self-heal issues the missing note, unless a voided note recorded that refund: an officer answers for that on Stuck States.`;
   }
 
   return {

@@ -572,7 +572,7 @@ describe("Stripe per-delta refund notes vs canonical cleanup and reconciliation 
     );
   });
 
-  it("restores the self-heal when a settled note is voided in Xero (#2901 fix round)", async () => {
+  it("leaves a settled note's refund to an officer when it is voided in Xero, and still raises a new shortfall (#2901 fix round, #6010)", async () => {
     await settleBothDeltas();
     expect(await sumCoveredRefundCreditNoteCents("pay_1")).toBe(100);
 
@@ -597,22 +597,19 @@ describe("Stripe per-delta refund notes vs canonical cleanup and reconciliation 
     expect(state.payments[0].xeroRefundCreditNoteId).toBe("cn_90");
     expect(await sumCoveredRefundCreditNoteCents("pay_1")).toBe(90);
 
-    // The detector now sees the honest 10c shortfall and the daily
-    // reconciliation re-enqueues exactly one replacement delta.
-    outboxMocks.enqueueXeroRefundCreditNoteOperation.mockResolvedValue({
-      queueOperationId: "op_reissue",
-    });
-    const missing = await getRefundsMissingXeroCreditNotes();
-    expect(missing.count).toBe(1);
-    expect(missing.payments[0]).toMatchObject({
-      paymentId: "pay_1",
-      uncoveredCents: 10,
-    });
+    // The honest 10c shortfall is the voided note's, so an officer is asked and
+    // the daily reconciliation raises nothing (owner decision, 24 Dec 2026).
+    expect(await getRefundsMissingXeroCreditNotes()).toEqual({ count: 0, payments: [] });
     await reconcileCreditBalances();
-    expect(outboxMocks.enqueueXeroRefundCreditNoteOperation).toHaveBeenCalledWith(
-      "pay_1",
-      10
-    );
+    expect(outboxMocks.enqueueXeroRefundCreditNoteOperation).not.toHaveBeenCalled();
+
+    // A further 25c refund no note was ever raised for still self-heals, for exactly itself.
+    state.payments[0].refundedAmountCents = 125;
+    outboxMocks.enqueueXeroRefundCreditNoteOperation.mockResolvedValue({ queueOperationId: "op_new_refund" });
+    const missing = await getRefundsMissingXeroCreditNotes();
+    expect(missing.payments).toEqual([expect.objectContaining({ paymentId: "pay_1", uncoveredCents: 35, cardNoteRaisableCents: 25 })]);
+    await reconcileCreditBalances();
+    expect(outboxMocks.enqueueXeroRefundCreditNoteOperation.mock.calls).toEqual([["pay_1", 25]]);
   });
 
   it("cleanup deactivates a stamped-VOIDED mirror that is somehow still active (#2901 fix round)", async () => {

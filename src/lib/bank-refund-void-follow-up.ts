@@ -7,6 +7,11 @@ import {
 } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
+  readBankRefundVoidMarker,
+  type BankRefundVoidMarker,
+  type BankRefundVoidMarkerOutcome,
+} from "@/lib/bank-refund-void-marker";
+import {
   BANK_REFUND_VOID_DEFERRAL_ALERT_DAYS,
   classifyVoidedBankRefundNote,
   listBankRefundVoidsForAPerson,
@@ -17,7 +22,6 @@ import {
   type BankRefundVoidClassification,
   type BankRefundVoidUndo,
   type PickRefusal,
-  type BankRefundVoidMarker,
   type ClassifiedVoidedNote,
 } from "@/lib/bank-refund-void-scan";
 import { settlementLineReversal } from "@/lib/booking-ledger-settlement-posting";
@@ -173,17 +177,22 @@ function itemOf(note: ClassifiedVoidedNote, outcome: BankRefundVoidJobOutcome, d
  * Write a handled marker onto a voided note's link, merged into its metadata.
  * The link row is taken `NOWAIT` after the caller's Payment row (see the
  * module comment), and re-read under it: a link that is no longer a voided
- * refund note, or already carries a marker, is left alone.
+ * refund note, or already carries a marker, is left alone - except one with
+ * the outcome `replaces` names (#6010: a card void answered "none needed" that
+ * the payment's other notes have since covered becomes a spare).
  */
 export async function writeBankRefundVoidMarker(
   tx: Prisma.TransactionClient,
   linkId: string,
   marker: BankRefundVoidMarker,
+  options?: { replaces: BankRefundVoidMarkerOutcome },
 ): Promise<boolean> {
   await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" = ${linkId} FOR UPDATE NOWAIT`;
   const link = await tx.xeroObjectLink.findUnique({ where: { id: linkId }, select: { metadata: true } });
   const metadata = asRecord(link?.metadata);
-  if (!link || !metadata || metadata[BANK_REFUND_VOID_MARKER_KEY] !== undefined) return false;
+  if (!link || !metadata) return false;
+  const present = metadata[BANK_REFUND_VOID_MARKER_KEY] !== undefined;
+  if (present && (!options || readBankRefundVoidMarker(metadata)?.outcome !== options.replaces)) return false;
   await tx.xeroObjectLink.update({
     where: { id: linkId },
     data: { metadata: { ...metadata, [BANK_REFUND_VOID_MARKER_KEY]: { ...marker } } as Prisma.InputJsonObject },

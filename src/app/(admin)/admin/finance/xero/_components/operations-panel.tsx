@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { replaceOwnSearch } from "@/hooks/own-address"
-import { AlertTriangle, CheckCircle2 } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Hourglass } from "lucide-react"
 import { useConfirm } from "@/components/confirm-dialog"
 import { FocusedActionError } from "@/components/focused-action-error"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,7 @@ import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access"
 import { FieldHint, useFieldHint } from "@/components/ui/field-hint"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-up-copy"
 import { redactSensitiveText } from "@/lib/redact-sensitive-json"
 import { summarizeXeroOperation } from "@/lib/xero-operation-summaries"
 import { failureStateAfterStatusChange, isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution"
@@ -551,6 +552,8 @@ export function OperationItem({
         <OperationStatusChip status={operation.status} />
         {resolved ? (
           <ToneChip tone="success" icon={CheckCircle2}>{resolutionLabel(operation.manuallyResolvedReason)}</ToneChip>
+        ) : operation.awaitsRefundNoteAnswer ? (
+          <ToneChip tone="warning" icon={Hourglass}>{AWAITS_REFUND_NOTE_ANSWER_LABEL}</ToneChip>
         ) : operation.failureState ? (
           <FailureStateChip state={operation.failureState} />
         ) : null}
@@ -606,7 +609,7 @@ export function OperationItem({
             <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onRetry} disabled={retrying}>
               {retrying ? "Queueing..." : "Retry in background"}
             </ViewOnlyActionButton>
-          ) : operation.reason && isFailedOrPartial ? (
+          ) : operation.reason && (isFailedOrPartial || operation.awaitsRefundNoteAnswer) ? (
             <p className="text-xs text-muted-foreground">{operation.reason}</p>
           ) : null}
           {ownMoneyReceipt && isFailedOrPartial ? (

@@ -188,6 +188,7 @@ function failedOperation(overrides: Partial<XeroOperation> = {}): XeroOperation 
     updatedAt: "2026-06-30T00:00:00.000Z",
     supported: false,
     reason: null,
+    awaitsRefundNoteAnswer: false,
     failureState: "ACTIVE",
     failureStateReason: null,
     failureRootKey: null,

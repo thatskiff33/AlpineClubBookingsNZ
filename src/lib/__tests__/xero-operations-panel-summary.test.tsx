@@ -38,6 +38,7 @@ function makeOperation(overrides: Partial<XeroOperation> = {}): XeroOperation {
     updatedAt: "2026-07-06T00:00:00.000Z",
     supported: false,
     reason: null,
+    awaitsRefundNoteAnswer: false,
     failureState: null,
     failureStateReason: null,
     failureRootKey: null,
@@ -81,6 +82,13 @@ describe("OperationItem summary + raw toggle", () => {
     expect(screen.getByRole("button", { name: "Withdraw this credit" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Mark non-replayable" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Resolve (fixed in Xero)" })).toBeNull();
+  });
+  // #6010 (`INV-ADDPAY-069`): held back by a voided note is neither finished nor failed.
+  it.each(["CANCELLED", "FAILED"] as const)("a %s card note waiting on an officer's answer says so, with the reason and no Retry", (status) => {
+    renderItem(makeOperation({ status, entityType: "CREDIT_NOTE", replayable: status === "FAILED", awaitsRefundNoteAnswer: true, reason: "Not sent: the app asks an officer." }));
+    expect(screen.getByText("Waiting for an officer")).toBeDefined();
+    expect(screen.getByText(/Not sent: the app asks an officer\./)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
   });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(
@@ -168,6 +176,40 @@ describe("OperationItem credit-used-outside-the-app chip (#4220)", () => {
   });
 });
 
+describe("OperationItem for a card note a voided note holds back (#6010)", () => {
+  const reason = "Not sent: a refund credit note on this payment was voided or retired, and the app asks an officer before making another.";
+
+  it("reads as waiting for an officer, not as failed or finished, and offers no Retry", () => {
+    for (const operation of [
+      makeOperation({ status: "FAILED", entityType: "CREDIT_NOTE", replayable: true, failureState: "ACTIVE", awaitsRefundNoteAnswer: true, reason }),
+      makeOperation({ status: "CANCELLED", entityType: "CREDIT_NOTE", awaitsRefundNoteAnswer: true, reason }),
+    ]) {
+      const { unmount } = renderItem(operation);
+      expect(screen.getByText("Waiting for an officer")).toBeDefined();
+      expect(screen.getByText(reason)).toBeDefined();
+      expect(screen.queryByText("Active")).toBeNull();
+      expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+      unmount();
+    }
+  });
+
+  it.each([["REPAIRED", "Repaired"], ["SUPERSEDED", "Superseded"]] as const)("a %s row keeps its own chip, and still offers no Retry", (failureState, label) => {
+    // As `readHeldCardNoteRows` hands it over: held, but waiting for nobody.
+    renderItem(makeOperation({ status: "FAILED", entityType: "CREDIT_NOTE", failureState, supported: false, awaitsRefundNoteAnswer: false, reason }));
+    expect(screen.getByText(label)).toBeDefined();
+    expect(screen.queryByText("Waiting for an officer")).toBeNull();
+    expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+
+  it("is not said of any other failed or cancelled row", () => {
+    for (const status of ["FAILED", "CANCELLED"]) {
+      const { unmount } = renderItem(makeOperation({ status, entityType: "CREDIT_NOTE" }));
+      expect(screen.queryByText("Waiting for an officer")).toBeNull();
+      unmount();
+    }
+  });
+});
+
 describe("OperationItem Mark failed (#3462)", () => {
   it("offers Mark failed on a stale running operation and calls it", () => {
     const onMarkFailed = vi.fn();
@@ -198,7 +240,7 @@ describe("OperationItem Mark failed (#3462)", () => {
 describe("the resolve dialog's text (#4250, owner decision 21 Oct 2026)", () => {
   it("tells an officer resolving a credit note not to replace a voided card refund note by hand", () => {
     expect(resolveDialogDescription("CREDIT_NOTE")).toContain(
-      "If you later void a card refund's credit note in Xero, don't make a replacement by hand: the app raises a fresh one overnight.",
+      "If you later void a card refund's credit note in Xero, the app does not make another by itself: the refund goes on Stuck States for an officer to answer.",
     );
   });
 
