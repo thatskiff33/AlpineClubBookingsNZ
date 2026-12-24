@@ -296,7 +296,7 @@ export async function withdrawAdditionalPaymentAsk(params: {
         ok: false,
         status: 502,
         error:
-          "The card provider would not cancel this request just now (a payment may be in progress). Nothing was changed - try again shortly.",
+          "The card provider did not confirm the cancellation (a payment may be in progress). What the member owes was not changed - try again shortly.",
       };
     }
     intentStatus = result.paymentIntent.status;

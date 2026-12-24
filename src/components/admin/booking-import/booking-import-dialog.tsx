@@ -18,7 +18,15 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import {
+  IMPORT_DROPPED,
+  IMPORT_PREVIEW_FAILED,
+  IMPORT_PREVIEW_FORBIDDEN,
+  IMPORT_STOPPED,
+  IMPORT_UNREADABLE,
+} from "@/components/admin/booking-desk-refusals"
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromBody } from "@/hooks/use-section-edit-state"
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message"
 import {
   BOOKING_IMPORT_COLUMNS,
   inferBookingImportColumnMapping,
@@ -69,7 +77,7 @@ export function BookingImportDialog({
   const [mapping, setMapping] = useState<BookingImportColumnMapping>({})
   const [dateFormat, setDateFormat] = useState<MemberImportDateFormat>(DEFAULT_MEMBER_IMPORT_DATE_FORMAT)
   const [preview, setPreview] = useState<Preview | null>(null)
-  const [progress, setProgress] = useState<{ imported: number; refused: number; remaining: number } | null>(null)
+  const [progress, setProgress] = useState<{ imported: number; refused: number; remaining: number } | "starting" | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
 
@@ -107,11 +115,21 @@ export function BookingImportDialog({
         body: JSON.stringify(fileBody()),
       })
       if (!response.ok) {
-        setError(await apiErrorMessageFromResponse(response, "The file could not be previewed"))
+        // A preview writes nothing: a bare 403 is about previewing, not saving.
+        setError((await loadRefusalFromResponse(response, IMPORT_PREVIEW_FAILED, IMPORT_PREVIEW_FORBIDDEN)).message)
         return
       }
-      setPreview((await response.json()) as Preview)
+      const body = jsonObjectOrNull(await readApiErrorBody(response)) as Preview | null
+      // A reply without its plan is an unreadable reply, never a render crash.
+      if (body === null || typeof body.plan !== "object" || body.plan === null) {
+        setError(IMPORT_PREVIEW_FAILED)
+        return
+      }
+      setPreview(body)
       setStep("preview")
+    } catch {
+      // The preview writes nothing, so a dropped connection is just a failed preview.
+      setError(IMPORT_PREVIEW_FAILED)
     } finally {
       setBusy(false)
     }
@@ -121,8 +139,8 @@ export function BookingImportDialog({
     if (!preview) return
     setBusy(true)
     setError("")
-    const totals = { imported: 0, refused: 0, remaining: preview.plan.importTotals.bookings }
-    setProgress(totals)
+    // No figures until the first slice answers: on a resume, bookings are already imported.
+    setProgress("starting")
     try {
       // One slice per call; the batch key resumes the same batch each time.
       for (;;) {
@@ -131,21 +149,30 @@ export function BookingImportDialog({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...fileBody(), digest: preview.plan.digest }),
         })
+        const reply = await readApiErrorBody(response)
         if (response.status === 409) {
-          const body = (await response.json().catch(() => ({}))) as { error?: string; plan?: BookingImportPlan }
-          if (body.plan) setPreview({ plan: body.plan, existingBatch: preview.existingBatch })
-          setError(body.error ?? "The import could not continue")
+          // The preview changed (or the batch was reversed). Earlier slices may have
+          // imported bookings, and they stay imported and are never imported twice.
+          const plan = jsonObjectOrNull(reply)?.plan as BookingImportPlan | undefined
+          if (plan) setPreview({ plan, existingBatch: preview.existingBatch })
+          setError(saveErrorMessage(saveRefusalFromBody(response.status, reply, "The import could not continue"), "The import could not continue"))
           return
         }
         if (!response.ok) {
-          setError(await apiErrorMessageFromResponse(response, "The import stopped. Confirm again to carry on."))
+          // A 5xx is the screen's own "stopped" sentence, which stays true: a
+          // stopped import carries on from where it stopped, and the batch key
+          // means a booking is never imported twice.
+          setError(saveErrorMessage(saveRefusalFromBody(response.status, reply, IMPORT_STOPPED), IMPORT_STOPPED))
           return
         }
-        const slice = (await response.json()) as ConfirmSlice
-        totals.imported += slice.imported
-        totals.refused += slice.refused
-        totals.remaining = slice.remaining
-        setProgress({ ...totals })
+        const slice = jsonObjectOrNull(reply) as ConfirmSlice | null
+        if (slice === null || typeof slice.remaining !== "number") {
+          // The slice was written but its reply was not readable: say so, not "dropped".
+          setError(IMPORT_UNREADABLE)
+          return
+        }
+        // The route reports the batch's figures to date, so each slice replaces the last.
+        setProgress({ imported: slice.imported, refused: slice.refused, remaining: slice.remaining })
         if (slice.remaining === 0) {
           onOpenChange(false)
           await onImported(slice.batchId)
@@ -153,9 +180,10 @@ export function BookingImportDialog({
         }
       }
     } catch {
-      setError("The connection dropped. Confirm again: bookings already imported are not imported twice.")
+      setError(IMPORT_DROPPED)
     } finally {
       setBusy(false)
+      setProgress(null)
     }
   }
 
@@ -254,7 +282,9 @@ export function BookingImportDialog({
         ) : null}
         {progress && busy ? (
           <p role="status" className="text-sm text-muted-foreground">
-            Imported {progress.imported}, refused {progress.refused}; {progress.remaining} still to do.
+            {progress === "starting"
+              ? "Importing..."
+              : `Imported ${progress.imported}, refused ${progress.refused}; ${progress.remaining} still to do.`}
           </p>
         ) : null}
 

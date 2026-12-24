@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/confirm-dialog";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import { RETURN_TO_WAITLIST_UNCONFIRMED } from "@/components/admin/bed-desk-refusals";
 
 interface AdminReturnToWaitlistControlsProps {
   bookingId: string;
@@ -71,15 +73,17 @@ export function AdminReturnToWaitlistControls({
       }
       // The route knows why — a booking that moved on, a price that appeared, a
       // payment record, a lost claim. Say its words rather than a house guess.
-      const message =
-        typeof data.error === "string" && data.error
-          ? data.error
-          : "Failed to return the booking to the waitlist";
+      // Its busy 503 says nothing was changed and to try again.
+      const message = contendedWriteRefusalSentence(
+        res.status,
+        data,
+        "Failed to return the booking to the waitlist",
+      );
       setError(message);
       toast.error(message);
     } catch {
-      const message =
-        "Could not reach the server. The booking was not returned to the waitlist.";
+      // The request may have reached the server: say it is unconfirmed.
+      const message = RETURN_TO_WAITLIST_UNCONFIRMED;
       setError(message);
       toast.error(message);
     } finally {

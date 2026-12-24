@@ -155,7 +155,7 @@ describe("BedAllocationRemovalDialog", () => {
 
   it("renders one assertive alert role when a preview fails", async () => {
     fetchMock.mockResolvedValueOnce(
-      response({ error: "Preview refused" }, false, 500),
+      response({ error: "Preview refused" }, false, 400),
     );
     renderDialog();
 

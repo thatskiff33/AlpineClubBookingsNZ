@@ -6,7 +6,7 @@ import { clubToday, dateOnlyInstantOf, requireClubTimeZone } from "@/lib/club-ti
 /*
   #4933: a create that runs out of its lock(1) budget, or loses a write
   conflict, rolled back and saved nothing - so `POST /api/bookings` answers a
-  retryable 503 with `Retry-After`, never the generic 400 "Failed to create
+  retryable 503 with `Retry-After`, never the generic "Failed to create
   booking". Prisma's P2028 / P2034 are thrown from each create path's service
   spy; the module mocks below are the ones `create-past-dates-admin.test.ts`
   uses to walk an admin's on-behalf create to the service.
@@ -329,22 +329,22 @@ describe("POST /api/bookings answers transaction contention as a retryable 503 (
     },
   );
 
-  it("a non-contention error on the confirmed path keeps the existing 400", async () => {
+  it("a non-contention error on the confirmed path answers 500, which may follow the commit", async () => {
     h.createConfirmedBooking.mockRejectedValue(prismaError("P2002"));
 
     const res = await POST(makeRequest());
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(500);
     expect(res.headers.get("Retry-After")).toBeNull();
     expect(await res.json()).toEqual({ error: "Failed to create booking" });
   });
 
-  it("a non-contention error on the draft path keeps the existing 400", async () => {
+  it("a non-contention error on the draft path answers 500, which may follow the commit", async () => {
     h.createDraftBooking.mockRejectedValue(prismaError("P2002"));
 
     const res = await POST(makeRequest({ draft: true }));
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Failed to create draft booking" });
   });
 });

@@ -8,6 +8,11 @@ import { useConfirm } from "@/components/confirm-dialog";
 import { ViewOnlyActionButton } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useClubTime } from "@/components/club-time-provider";
+import { contendedWriteRefusalSentence } from "@/hooks/refused-write";
+import {
+  EXCLUSIVE_HOLD_UNCONFIRMED,
+  EXCLUSIVE_RELEASE_UNCONFIRMED,
+} from "@/components/admin/bed-desk-refusals";
 
 /** Admin-only summary of a booking that overlaps this hold (issue #119). */
 export interface ExclusiveHoldConflict {
@@ -170,18 +175,22 @@ export function AdminExclusiveHoldControls({
         router.refresh();
         return;
       }
-      const data = await res.json().catch(() => ({}));
-      const message =
-        data.error ||
-        (hold
+      const data = await res.json().catch(() => null);
+      // The route's busy 503 says nothing was saved and to try again.
+      const message = contendedWriteRefusalSentence(
+        res.status,
+        data,
+        hold
           ? "Failed to set the exclusive hold"
-          : "Failed to clear the exclusive hold");
+          : "Failed to clear the exclusive hold",
+      );
       setError(message);
       toast.error(message);
     } catch {
+      // The request may have reached the server: say it is unconfirmed.
       const message = hold
-        ? "Failed to set the exclusive hold"
-        : "Failed to clear the exclusive hold";
+        ? EXCLUSIVE_HOLD_UNCONFIRMED
+        : EXCLUSIVE_RELEASE_UNCONFIRMED;
       setError(message);
       toast.error(message);
     } finally {

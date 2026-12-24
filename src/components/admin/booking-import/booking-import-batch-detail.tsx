@@ -22,7 +22,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { apiErrorMessageFromResponse } from "@/lib/api-error-message"
+import {
+  IMPORT_BATCH_LOAD_FAILED,
+  IMPORT_BATCH_VIEW_FORBIDDEN,
+  REVERSE_DROPPED,
+  REVERSE_STOPPED,
+  REVERSE_UNREADABLE,
+} from "@/components/admin/booking-desk-refusals"
+import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state"
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message"
 import type { BookingImportBatchSummary } from "@/lib/booking-import/batches"
 import type { BookingImportReversalPlan, BookingImportReversalRowState } from "@/lib/booking-import/reverse"
 import { buildBookingDetailPath } from "@/lib/booking-email-contract"
@@ -62,7 +70,8 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
     try {
       const response = await fetch(`/api/admin/bookings/import/batches/${encodeURIComponent(batchId)}`)
       if (!response.ok) {
-        setLoadError(await apiErrorMessageFromResponse(response, "The import batch could not be loaded"))
+        // A read: a bare 403 is about viewing, and names the access the route needs.
+        setLoadError((await loadRefusalFromResponse(response, IMPORT_BATCH_LOAD_FAILED, IMPORT_BATCH_VIEW_FORBIDDEN)).message)
         return
       }
       setDetail((await response.json()) as Detail)
@@ -91,10 +100,19 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
           body: JSON.stringify(afterLineNumber === null ? {} : { afterLineNumber }),
         })
         if (!response.ok) {
-          setDialogError(await apiErrorMessageFromResponse(response, "The reversal stopped. Reverse again to carry on."))
+          // A 5xx is the screen's own "stopped" sentence, which stays true: a stopped
+          // reversal carries on from where it stopped.
+          setDialogError(saveErrorMessage(await saveRefusalFromResponse(response, REVERSE_STOPPED), REVERSE_STOPPED))
           return
         }
-        const body = (await response.json()) as { rows: { outcome: string }[]; remaining: number; nextAfterLineNumber: number | null }
+        const body = jsonObjectOrNull(await readApiErrorBody(response)) as
+          | { rows: { outcome: string }[]; remaining: number; nextAfterLineNumber: number | null }
+          | null
+        if (body === null || !Array.isArray(body.rows)) {
+          // The slice was written but its reply was not readable: the count shown would be a guess.
+          setDialogError(REVERSE_UNREADABLE)
+          return
+        }
         reversed += body.rows.filter((row) => row.outcome === "REVERSED").length
         kept += body.rows.filter((row) => row.outcome !== "REVERSED").length
         if (body.remaining === 0 || body.nextAfterLineNumber === null) break
@@ -103,21 +121,22 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
       toast.success(`Reversed ${reversed} booking${reversed === 1 ? "" : "s"}${kept ? `; ${kept} kept` : ""}`)
       setConfirming(false)
     } catch {
-      setDialogError("The connection dropped. Reverse again: bookings already reversed are not reversed twice.")
+      setDialogError(REVERSE_DROPPED)
     } finally {
       setBusy(false)
       await load()
     }
   }
 
-  if (loadError) {
-    return (
-      <p role="alert" className="text-sm text-destructive">
-        {loadError}
-      </p>
-    )
-  }
-  if (!detail) return <p className="text-sm text-muted-foreground">Loading...</p>
+  // Once the batch has been shown, a failed reload (after a reversal) keeps the page
+  // and the dialog, and shows its error beside them, saying the figures are old.
+  const loadAlert = loadError ? (
+    <p role="alert" className="text-sm text-destructive">
+      {loadError}
+      {detail ? " The figures below are from before this and may be out of date." : null}
+    </p>
+  ) : null
+  if (!detail) return loadAlert ?? <p className="text-sm text-muted-foreground">Loading...</p>
 
   const { batch, reversal } = detail
   const untouched = reversal.totals.UNTOUCHED
@@ -126,6 +145,7 @@ export function BookingImportBatchDetail({ batchId, canReverse }: { batchId: str
 
   return (
     <div className="space-y-6">
+      {loadAlert}
       <Card>
         <CardHeader>
           <CardTitle headingLevel={2} className="flex items-center gap-2">
