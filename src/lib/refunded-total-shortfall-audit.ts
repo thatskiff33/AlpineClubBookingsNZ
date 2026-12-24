@@ -12,7 +12,8 @@
  * For each captured payment:
  *
  *   expected floor = min(captured, counted card refunds + account-credit dispositions
- *                        + "Paid another way" bank cash + card refund shortfalls paid back)
+ *                        + "Paid another way" bank cash + card refund shortfalls paid back
+ *                        + invoice corrections counted on a paid bank transfer)
  *   shortfall      = expected floor - stored refunded total   (reported when > 0)
  *
  * - Counted card refunds: the payment's `PaymentRefund` rows in a counted status
@@ -26,6 +27,13 @@
  *   shortfall) a late card refund's failure could take that cash out of the
  *   total; such a payment is listed here, short for another reason, and never
  *   rewritten by code.
+ * - ALP-1068 (`INV-PAY-126`): the invoice corrections a paid bank transfer's
+ *   Xero links count, which no row records. Before ALP-1068 the next recount
+ *   dropped them, and a cancel could credit them again. While the booking is
+ *   not cancelled the floor is at least what a recount would store today
+ *   (`readRecountedRefundedTotal`, the recount's own reading), and that recount
+ *   puts the payment right; a cancel that credited too much is a person's to
+ *   decide. It reads nothing more for a payment with no live note link.
  *
  * It is a FLOOR, not an identity: the mirror also carries value no row records
  * (pre-ledger card refunds, #1491's folded modification credit notes), so a
@@ -44,10 +52,10 @@
  * later FAILED - its row no longer counts, so nothing card-side is left to
  * attribute. Since #3640 the writer's floor stops such a subtraction going
  * below the credit, so this can only predate the fix. Those need a person's
- * reading, not the #3640 repair. So does (#4280, #4488) any part of a
- * shortfall only a close's or a paid-back card refund shortfall's bank cash
- * explains: attribution is measured against the floor without either, so a
- * payment's #3640 figure is what it was before.
+ * reading, not the #3640 repair. So does (#4280, #4488, ALP-1068) any part of a
+ * shortfall only a close's or a paid-back card refund shortfall's bank cash, or
+ * an invoice correction, explains: attribution is measured against the floor
+ * without them, so a payment's #3640 figure is what it was before.
  *
  * REPORT ONLY - IT NEVER WRITES AND NEVER REPAIRS. It issues typed SELECTs
  * through Prisma (`INV-OPS-001`), and calls no provider. #4280: in ONE
@@ -62,6 +70,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import {
   type CardRefundBankCash,
   expectedRefundedFloorCents,
+  isPaidByBankTransfer,
   isRecordedRefundStatus,
   NO_CARD_REFUND_BANK_CASH,
 } from "@/lib/payment-transaction-status";
@@ -71,6 +80,7 @@ import { withReadOnlySnapshot } from "@/lib/read-only-snapshot";
 import { ACCOUNT_CREDIT_DISPOSITION_WHERE } from "@/lib/stripe-cash-refund-evidence";
 import { formatCents } from "@/lib/utils";
 import { compareOrdinal } from "@/lib/ordinal-order";
+import { readRecountedRefundedTotal } from "@/lib/xero-inbound/recounted-refunded-total";
 
 /**
  * #4280, #4488: with the bank cash its card refund's bank records hold, by kind
@@ -85,6 +95,10 @@ export interface RefundedTotalShortfallRow extends CardRefundBankCash {
   cardRefundCents: number;
   /** Account-credit dispositions sourced from the payment's booking. */
   accountCreditCents: number;
+  /** ALP-1068: the invoice corrections a paid bank transfer's links count, on no row; 0 for any other payment. */
+  invoiceCorrectionCents: number;
+  /** ALP-1068: what a recount would store with those corrections; 0 with none, and on a cancelled booking. */
+  recountedCents: number;
 }
 
 export interface RefundedTotalShortfallFinding extends RefundedTotalShortfallRow {
@@ -106,14 +120,17 @@ export interface RefundedTotalShortfallAuditResult {
 export function deriveRefundedTotalShortfall(
   row: RefundedTotalShortfallRow
 ): RefundedTotalShortfallFinding | null {
-  const expectedFloorCents = expectedRefundedFloorCents({ ...row, bankCash: row });
+  const expectedFloorCents = Math.max(
+    Math.min(row.amountCents, expectedRefundedFloorCents({ ...row, bankCash: row }) + row.invoiceCorrectionCents),
+    row.recountedCents
+  );
   const shortfallCents = expectedFloorCents - row.refundedAmountCents;
   if (shortfallCents <= 0) {
     return null;
   }
-  // #4280, #4488: only the shortfall below the floor WITHOUT the card refunds'
-  // bank cash is the old arithmetic's to explain; what that cash adds is
-  // another reason.
+  // #4280, #4488, ALP-1068: only the shortfall below the floor WITHOUT the card
+  // refunds' bank cash and the invoice corrections is the old arithmetic's to
+  // explain; what those add is another reason.
   const shortfallBeforeBankCashCents =
     expectedRefundedFloorCents({ ...row, bankCash: NO_CARD_REFUND_BANK_CASH }) - row.refundedAmountCents;
   const attributableCents =
@@ -153,6 +170,10 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
       bookingId: true,
       amountCents: true,
       refundedAmountCents: true,
+      source: true,
+      status: true,
+      xeroInvoiceId: true,
+      transactions: { select: { kind: true, source: true, status: true, refundedAmountCents: true } },
     },
     orderBy: { id: "asc" },
   });
@@ -187,6 +208,19 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
 
   const bankCashByPayment = await readCardRefundBankCashByPayment(db, "all");
 
+  // ALP-1068: one payment at a time, as the recount reads it; one read each where no note is linked.
+  const correctionsByPayment = new Map<string, Pick<RefundedTotalShortfallRow, "invoiceCorrectionCents" | "recountedCents">>();
+  for (const { transactions, ...payment } of payments) {
+    if (!isPaidByBankTransfer({ source: payment.source, transactions })) continue;
+    const rowsRefundedCents = transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0);
+    const recount = await readRecountedRefundedTotal(db, payment, rowsRefundedCents);
+    if (recount.correctionCents <= 0) continue;
+    correctionsByPayment.set(payment.id, {
+      invoiceCorrectionCents: recount.correctionCents,
+      recountedCents: recount.rowsCarryTheCorrection ? 0 : recount.refundedAmountCents,
+    });
+  }
+
   const result: RefundedTotalShortfallAuditResult = {
     scannedPayments: payments.length,
     findings: [],
@@ -202,6 +236,7 @@ export async function auditRefundedTotalShortfallsInSnapshot(db: Prisma.Transact
       cardRefundCents: cardRefundCentsByPayment.get(payment.id) ?? 0,
       accountCreditCents: accountCreditCentsByBooking.get(payment.bookingId) ?? 0,
       ...(bankCashByPayment.get(payment.id) ?? NO_CARD_REFUND_BANK_CASH),
+      ...(correctionsByPayment.get(payment.id) ?? { invoiceCorrectionCents: 0, recountedCents: 0 }),
     });
     if (finding) {
       result.findings.push(finding);
@@ -228,7 +263,8 @@ export function formatRefundedTotalShortfallReport(
     `(captured ${formatCents(finding.amountCents, format)}, stored refunded ${formatCents(finding.refundedAmountCents, format)},` +
     ` card refunds ${formatCents(finding.cardRefundCents, format)}, account credit ${formatCents(finding.accountCreditCents, format)},` +
     ` paid another way ${formatCents(finding.paidAnotherWayCents, format)},` +
-    ` card refund shortfall paid back ${formatCents(finding.shortfallPaybackCents, format)})`;
+    ` card refund shortfall paid back ${formatCents(finding.shortfallPaybackCents, format)},` +
+    ` invoice corrections ${formatCents(finding.invoiceCorrectionCents, format)})`;
 
   const lines = [
     "Refunded-total shortfall audit (#3640, INV-PAY-103) - read only",
@@ -257,6 +293,9 @@ export function formatRefundedTotalShortfallReport(
       "    bank cash with it;",
       "  - (#4488) a late card refund failed after a card refund shortfall was paid back by bank",
       "    and took that bank cash with it;",
+      "  - (ALP-1068) a recount dropped an invoice correction counted on a paid bank transfer, and a",
+      "    cancel since may have credited it again: see the invoice corrections on its line. On a booking",
+      "    not cancelled, its next recount or credit note sync puts it back;",
       "  - a #3640 loss that a later close's or shortfall's cash masked: it counts here, not above;",
       "  - on a payment with several charges, a close and a counted card refund that paid the same",
       "    charge (the member paid twice): see Stuck States' \"paid twice\" list. A late card refund",

@@ -99,17 +99,25 @@ async function hasLiveNoteLink(store: Prisma.TransactionClient, payment: Recount
   return decodeRawRows(returned, NOTE_LINK_ROW, "recount's live note link").some((row) => row.linked);
 }
 
-/** A paid bank transfer's refunded total, from the refunds its rows carry and the corrections its links count. */
-export async function recountedRefundedTotalCents(
+/**
+ * A paid bank transfer's refunded total, from the refunds its rows carry and
+ * the corrections its links count (`correctionCents`), and whether its booking's
+ * status means the rows carry those too. The recount stores the total; the
+ * refunded-total audit reports a stored total below it.
+ */
+export async function readRecountedRefundedTotal(
   store: Prisma.TransactionClient,
   payment: RecountedPayment,
   rowsRefundedCents: number,
-): Promise<number> {
-  if (!(await hasLiveNoteLink(store, payment))) return rowsRefundedCents;
+): Promise<{ refundedAmountCents: number; correctionCents: number; rowsCarryTheCorrection: boolean }> {
+  if (!(await hasLiveNoteLink(store, payment))) {
+    return { refundedAmountCents: rowsRefundedCents, correctionCents: 0, rowsCarryTheCorrection: false };
+  }
   const booking = await store.booking.findUniqueOrThrow({ where: { id: payment.bookingId }, select: { status: true, organiserSettled: true } });
   const links = await decideLinkedRefundedTotalCents(store, [{ ...payment, refundedAmountCents: rowsRefundedCents }]);
   const { cents, correctionCents } = links.get(payment.id) ?? { cents: 0, correctionCents: 0 };
-  const besideRowsCents = ROWS_CARRY_THE_CORRECTION[booking.status] ? 0 : correctionCents;
+  const rowsCarryTheCorrection = ROWS_CARRY_THE_CORRECTION[booking.status];
+  const besideRowsCents = rowsCarryTheCorrection ? 0 : correctionCents;
   const storedCents = Math.max(rowsRefundedCents, Math.min(payment.amountCents, rowsRefundedCents + besideRowsCents));
   const { refundedAmountCents } = await decideXeroRefundedColumns(store, {
     payment: { ...payment, refundedAmountCents: storedCents, booking },
@@ -117,5 +125,5 @@ export async function recountedRefundedTotalCents(
     correctionCents,
     creditNoteId: null,
   });
-  return refundedAmountCents;
+  return { refundedAmountCents, correctionCents, rowsCarryTheCorrection };
 }

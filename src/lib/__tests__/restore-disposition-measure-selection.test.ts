@@ -119,6 +119,8 @@ const finding = (over: Partial<RefundedTotalShortfallFinding>): RefundedTotalSho
   cardRefundCents: 0,
   accountCreditCents: 0,
   ...NO_CARD_REFUND_BANK_CASH,
+  invoiceCorrectionCents: 0,
+  recountedCents: 0,
   expectedFloorCents: 0,
   shortfallCents: 0,
   attributableCents: 0,

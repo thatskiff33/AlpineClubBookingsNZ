@@ -49,6 +49,19 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(fixture).toContain("cancelBooking(");
   });
 
+  it("imports the recount's proof too, with the cases that decide a cancel's credit (ALP-1068)", () => {
+    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
+    expect(harness).toContain('import "./recounted-refunded-total.realdb.test";');
+    const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/recounted-refunded-total.realdb.test.ts"), "utf8");
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain('from "./support/kept-bank-settle-fixture"');
+    for (const name of ["ASK", "CANCEL", "CANCEL UNDER A POLICY", "VOID", "SPLIT", "AUDIT, LIVE", "AUDIT, CANCELLED"]) {
+      expect(suite).toContain(`MUTATION ${name}:`);
+    }
+    expect(suite).toContain("ASK FIRST, THEN THE VOID:");
+    expect(suite).toContain("VOID FIRST, THEN THE ASK:");
+  });
+
   it.each([
     ["voided-modification-note-recount", "reconcileXeroCreditNote"],
     ["bank-transfer-floor-corrections", "syncInternetBankingPaymentsForPaidInvoice"],

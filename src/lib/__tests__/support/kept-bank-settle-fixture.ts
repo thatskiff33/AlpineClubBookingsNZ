@@ -127,6 +127,7 @@ export function keptBankSettleFixture(prefix: string) {
     await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
     await prisma.bedAllocation.deleteMany({ where: { bookingId: BOOKING_ID } });
     await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING_ID } });
+    await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
     await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
     await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });
     await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING_ID } });

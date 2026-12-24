@@ -117,6 +117,8 @@ describe("shortfallChange (reader 3)", () => {
     accountCreditCents: 5000,
     paidAnotherWayCents: 0,
     shortfallPaybackCents: 0,
+    invoiceCorrectionCents: 0,
+    recountedCents: 0,
     expectedFloorCents: 30000,
     shortfallCents: 5000,
     attributableCents: 5000,
@@ -129,6 +131,13 @@ describe("shortfallChange (reader 3)", () => {
 
   it("keeps a finding a genuine grant still explains, with its smaller shortfall", () => {
     expect(shortfallChange(finding, 2000)).toEqual({ drops: false, shortfallTodayCents: 5000, shortfallAfterCents: 2000 });
+  });
+
+  it("MUTATION (ALP-1068) keeps what an invoice correction explains, whatever becomes of the restore", () => {
+    // $300 captured by bank, $100 of it a correction a recount dropped, and a $50 restore read as a disposition today.
+    const corrected = { ...finding, cardRefundCents: 0, refundedAmountCents: 0, expectedFloorCents: 15000, shortfallCents: 15000, attributableCents: 0, unattributedCents: 15000, invoiceCorrectionCents: 10000 };
+    expect(shortfallChange(corrected, 0)).toEqual({ drops: false, shortfallTodayCents: 15000, shortfallAfterCents: 10000 });
+    expect(shortfallChange({ ...corrected, recountedCents: 10000 }, 0)).toEqual({ drops: false, shortfallTodayCents: 15000, shortfallAfterCents: 10000 });
   });
 });
 
