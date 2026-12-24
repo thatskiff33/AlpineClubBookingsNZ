@@ -8,6 +8,7 @@ import {
   countActiveGuestsForNight,
   type GuestNightInput,
 } from "@/lib/booking-guest-stay-ranges";
+import { MissingNightlyRateError } from "./missing-nightly-rate";
 
 // Which membership type's rate rows a guest resolves to, and why (#1930, E4).
 //   OWN_TYPE            — a member priced from their own MEMBER_RATE type.
@@ -423,14 +424,6 @@ export function getNightlyRate(
   };
 }
 
-/** A guest-night no active season prices, so the booking has no total to write. */
-export class MissingNightlyRateError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MissingNightlyRateError";
-  }
-}
-
 /**
  * Check if a group discount applies for a given night.
  * Returns true if the group discount should override isMember to true.
@@ -504,9 +497,7 @@ export function calculateBookingPrice(
 
       const rate = findRateForNight(night, guest.ageTier, effectiveRateTypeId, seasons);
       if (rate === null) {
-        throw new MissingNightlyRateError(
-          `No rate found for ${guest.ageTier} (rate type: ${effectiveRateTypeId}) on ${formatDateOnly(night)}`
-        );
+        throw new MissingNightlyRateError(guest.ageTier, effectiveRateTypeId, night);
       }
       perNightCents.push(rate);
       guestTotal += rate;

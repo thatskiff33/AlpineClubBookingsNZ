@@ -10,7 +10,7 @@ import {
   type GuestInput,
   type PromoCodeInput,
 } from "../pricing"
-import { MissingNightlyRateError } from "../policies/pricing"
+import { MissingNightlyRateError } from "../policies/missing-nightly-rate"
 import { formatDateOnly } from "../date-only"
 import { seasonYearOfStoredDate } from "../financial-year"
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture"

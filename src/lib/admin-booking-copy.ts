@@ -24,7 +24,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
-import { MissingNightlyRateError } from "@/lib/policies/pricing";
+import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import {
   addDaysDateOnly,
   formatDateOnly,

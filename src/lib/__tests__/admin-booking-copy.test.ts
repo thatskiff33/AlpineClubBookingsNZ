@@ -96,7 +96,7 @@ import { BookingMemberNightConflictError } from "@/lib/booking-member-night-conf
 import { LodgeBookingEligibilityError } from "@/lib/lodge-access";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
 import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
-import { MissingNightlyRateError } from "@/lib/policies/pricing";
+import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 /**
@@ -348,7 +348,7 @@ describe("copyBookingToDraft", () => {
     ["a membership type that may not book", new MembershipTypeBookingPolicyError([]), 403, /./],
     [
       "a night with no rate, not in the pricing engine's own words",
-      new MissingNightlyRateError("No rate found for ADULT (rate type: type-1) on 2026-09-10"),
+      new MissingNightlyRateError("ADULT", "type-1", parseDateOnly("2026-09-10")),
       400,
       /^This booking cannot be copied to those dates, because a guest has no nightly rate/,
     ],
