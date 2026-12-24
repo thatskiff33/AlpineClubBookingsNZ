@@ -20,7 +20,7 @@ import { MinimumNightStaySection } from "../minimum-night-stay-section";
 import {
   MIN_STAY_LOAD_FAILED,
   MIN_STAY_VIEW_FORBIDDEN,
-  MINIMUM_STAY_WRITES,
+  minimumStayWrites,
   type MinimumStayWrite,
 } from "../minimum-stay-refusals";
 
@@ -59,6 +59,8 @@ const POLICY = {
   version: 4,
   active: true,
 };
+// This club shows no scope select, so no sentence mentions a lodge.
+const CLUB_WRITES = minimumStayWrites(false);
 const panel: ReactElement = <MinimumNightStaySection />;
 const reply = (status: number, body: unknown) => Response.json(body, { status });
 
@@ -103,7 +105,7 @@ const WRITES = [
 
 describe.each(WRITES)("%s", (button, write: MinimumStayWrite, row) => {
   const listWith = () => reply(200, [row]);
-  const { failed, outcome, check } = MINIMUM_STAY_WRITES[write];
+  const { failed, outcome, check } = CLUB_WRITES[write];
   const unconfirmed = unconfirmedServerWriteMessage(outcome, check);
   const unread = unverifiedWriteMessage(outcome, check);
   const editor = write === "update" || write === "create";
@@ -210,10 +212,17 @@ describe("a row write that succeeds", () => {
 });
 
 describe("the sentences an officer reads", () => {
+  it("say to choose the same lodge again after a reload, for every write to a lodge's own list", () => {
+    for (const [, write] of WRITES) {
+      expect(minimumStayWrites(true)[write].check).toMatch(/reload the page, choose the same lodge under "Rules for" again and check the list/i);
+      expect(CLUB_WRITES[write].check).not.toMatch(/lodge/i);
+    }
+  });
+
   it("say to reload and check the list, where a deleted policy stays as Inactive", async () => {
     const check = "Reload the page and check the list before trying again.";
-    expect(MINIMUM_STAY_WRITES.delete.check).toBe(`${check} A deleted policy stays listed, marked Inactive.`);
-    expect(MINIMUM_STAY_WRITES.activate.check).toBe(check);
+    expect(CLUB_WRITES.delete.check).toBe(`${check} A deleted policy stays listed, marked Inactive.`);
+    expect(CLUB_WRITES.activate.check).toBe(check);
     // The word it points at is the badge on screen.
     serve(() => reply(200, {}), () => reply(200, [{ ...POLICY, active: false }]));
     render(panel);
@@ -222,7 +231,7 @@ describe("the sentences an officer reads", () => {
 
   it("tell the officer to note down what is in the editor before reloading", () => {
     for (const write of ["create", "update"] as const) {
-      expect(MINIMUM_STAY_WRITES[write].check).toBe(
+      expect(CLUB_WRITES[write].check).toBe(
         "What you entered is still in the form. Note it down if you need it, then reload the page and check the list before trying again.",
       );
     }

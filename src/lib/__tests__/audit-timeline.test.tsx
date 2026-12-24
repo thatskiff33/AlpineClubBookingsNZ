@@ -36,6 +36,8 @@ vi.mock("next/link", () => ({
 }));
 
 const fetchMock = vi.fn();
+// What a bare 403 says is pinned in audit-timeline-refusals.test.tsx (#5347).
+const VIEW_FORBIDDEN = "You cannot view this history.";
 
 function auditEntry(
   overrides: Partial<AuditTimelineEntry>
@@ -130,7 +132,7 @@ describe("AuditTimeline", () => {
         )
       );
 
-    render(<AuditTimeline endpoint="/api/member/audit-log" pageSize={2} />);
+    render(<AuditTimeline endpoint="/api/member/audit-log" viewForbiddenReason={VIEW_FORBIDDEN} pageSize={2} />);
 
     expect(await screen.findByText("Payment confirmed")).toBeTruthy();
     expect(screen.getByText("Booking cancelled")).toBeTruthy();
@@ -173,6 +175,7 @@ describe("AuditTimeline", () => {
     const { container } = render(
       <AuditTimeline
         endpoint="/api/admin/audit-log"
+        viewForbiddenReason={VIEW_FORBIDDEN}
         showAdminEntityLinks
         showMetadata
       />
@@ -249,7 +252,7 @@ describe("AuditTimeline spells a stamp in the club's zone (CT-4, #2870)", () => 
 
     stubOneEntry();
     const { container } = render(
-      <AuditTimeline endpoint="/api/admin/audit-log" />,
+      <AuditTimeline endpoint="/api/admin/audit-log" viewForbiddenReason={VIEW_FORBIDDEN} />,
       { wrapper: providerFor(CLUB_ZONE_BEHIND_UTC) },
     );
 
@@ -265,7 +268,7 @@ describe("AuditTimeline spells a stamp in the club's zone (CT-4, #2870)", () => 
     // rather than about a hard-coded 9 May.
     stubOneEntry();
     const { container } = render(
-      <AuditTimeline endpoint="/api/admin/audit-log" />,
+      <AuditTimeline endpoint="/api/admin/audit-log" viewForbiddenReason={VIEW_FORBIDDEN} />,
       { wrapper: providerFor(CLUB_TIME_TEST_ZONE) },
     );
 

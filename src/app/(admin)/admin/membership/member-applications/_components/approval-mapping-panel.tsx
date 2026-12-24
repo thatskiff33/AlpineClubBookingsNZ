@@ -12,7 +12,7 @@ import {
   useJoiningFeePrefill,
   useJoiningFeePreview,
 } from "@/components/admin/joining-fee-preview";
-import { MEMBER_SEARCH_FORBIDDEN_REASON, readRefusalText, writeRefusalText } from "./refusal-text";
+import { MEMBER_SEARCH_FALLBACK, memberSearchRefusalText, writeRefusalText } from "./refusal-text";
 
 // E10 (#1936): the extracted application-approval flow — per-person Create/Map
 // decisions, candidate chips + live search, a field-by-field diff preview, the
@@ -295,13 +295,13 @@ export default function ApprovalMappingPanel({
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`,
       );
       if (!response.ok) {
-        onError(await readRefusalText(response, "Could not search members.", MEMBER_SEARCH_FORBIDDEN_REASON));
+        onError(await memberSearchRefusalText(response));
         return;
       }
       const data = await response.json();
       setSearchResults((prev) => ({ ...prev, [key]: data.members || [] }));
     } catch {
-      onError("Could not search members.");
+      onError(MEMBER_SEARCH_FALLBACK);
     } finally {
       setSearchKey(null);
     }

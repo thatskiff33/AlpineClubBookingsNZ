@@ -8,6 +8,7 @@ import {
   itShowsEveryRefusal,
   itWordsA403Save,
   itWordsABareForbiddenLoad,
+  itWordsARefusedMemberSearch,
 } from "@/lib/__tests__/support/failed-write-cases";
 
 // #1997: the page derives view-only gating from the session matrix via
@@ -51,7 +52,7 @@ function openAt(href: string) {
 
 import MemberApplicationsPage from "@/app/(admin)/admin/membership/member-applications/page";
 import { adminHref } from "@/lib/admin-hubs";
-import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/app/(admin)/admin/membership/member-applications/_components/refusal-text";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/hooks/member-search-refusal";
 
 const fetchMock = vi.fn();
 
@@ -469,6 +470,7 @@ describe("MemberApplicationsPage", () => {
         submit: searchRefused,
         viewForbidden: MEMBER_SEARCH_FORBIDDEN_REASON,
       });
+      itWordsARefusedMemberSearch({ submit: searchRefused });
     });
 
     describe("replacing a nominator", () => {

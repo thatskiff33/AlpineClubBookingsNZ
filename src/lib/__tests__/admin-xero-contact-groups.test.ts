@@ -4,9 +4,10 @@ import {
   type ContactGroupsFetch,
 } from "@/lib/admin-xero-contact-groups";
 
-function mockResponse(input: { ok: boolean; payload: unknown }) {
+function mockResponse(input: { ok: boolean; payload: unknown; status?: number }) {
   return {
     ok: input.ok,
+    status: input.status ?? (input.ok ? 200 : 500),
     json: vi.fn().mockResolvedValue(input.payload),
   };
 }
@@ -145,6 +146,7 @@ describe("loadAdminXeroContactGroups", () => {
     const fetchImpl = vi.fn<ContactGroupsFetch>().mockResolvedValue(
       mockResponse({
         ok: false,
+        status: 429,
         payload: {
           error: "Xero rate limit hit. Please wait a moment and try again.",
         },

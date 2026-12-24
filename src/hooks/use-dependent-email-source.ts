@@ -1,6 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ApiRefusalError, jsonObjectOrNull, refusalMessageOr } from "@/lib/api-error-message";
+import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+
+const SOURCE_FALLBACK = "Could not check where notifications would go";
+
+/**
+ * A bare 403 from `GET /api/admin/members/[id]/dependent-email-source`, which
+ * `requireAdmin` gates on Membership view (#5347). It writes nothing, so the
+ * sentence is about checking, not saving.
+ */
+export const DEPENDENT_EMAIL_SOURCE_VIEW_FORBIDDEN =
+  "Your admin role cannot check where this member's notifications would go. Membership view access is required. Refresh the page to see the latest permissions.";
 
 export type DependentEmailSourceSummary = {
   id: string;
@@ -59,12 +71,18 @@ export function useDependentEmailSource(
         const res = await fetch(
           `/api/admin/members/${encodeURIComponent(id)}/dependent-email-source`,
         );
-        const data = await res.json().catch(() => ({}));
+        const data = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new Error(
-            data.error || "Could not check where notifications would go",
+          throw loadRefusalFromBody(
+            res.status,
+            data,
+            SOURCE_FALLBACK,
+            DEPENDENT_EMAIL_SOURCE_VIEW_FORBIDDEN,
           );
         }
+        // `{ source: null }` is a real answer ("nobody can receive club email"),
+        // so a good status with a page that is not JSON must not read as it.
+        if (jsonObjectOrNull(data) === null) throw new ApiRefusalError(SOURCE_FALLBACK);
         if (!cancelled) {
           setState({
             status: "ready",
@@ -78,10 +96,7 @@ export function useDependentEmailSource(
           setState({
             status: "error",
             source: null,
-            error:
-              err instanceof Error
-                ? err.message
-                : "Could not check where notifications would go",
+            error: refusalMessageOr(err, SOURCE_FALLBACK),
           });
         }
       }

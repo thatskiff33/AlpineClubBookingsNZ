@@ -157,7 +157,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit
-        endpoint={`/api/bookings/${LODGE_A_BOOKING}/requested-room`}
+        audience="member"
       />,
     );
 
@@ -180,6 +180,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit
+        audience="admin"
       />,
     );
 
@@ -199,7 +200,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit
-        endpoint={`/api/bookings/${LODGE_A_BOOKING}/requested-room`}
+        audience="member"
       />,
     );
 
@@ -219,7 +220,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={{ id: "room-attic", name: "Attic", active: false }}
         canEdit
-        endpoint={`/api/bookings/${LODGE_A_BOOKING}/requested-room`}
+        audience="member"
       />,
     );
 
@@ -249,6 +250,7 @@ describe("RequestedRoomEditor room-options scope (#2664)", () => {
         bookingId={LODGE_A_BOOKING}
         initialRoom={null}
         canEdit={false}
+        audience="admin"
       />,
     );
 

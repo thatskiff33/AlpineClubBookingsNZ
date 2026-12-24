@@ -169,6 +169,15 @@ describe("#2425 — the parent picker's truncation hint", () => {
   });
 });
 
+describe("a refused parent search (#5347)", () => {
+  it("shows the refusal and never says nobody was found beside it", () => {
+    renderDialog({ searchResults: [], error: "The search was refused." });
+    expect(screen.getByText("The search was refused.")).toBeInTheDocument();
+    expect(screen.queryByText("No eligible active members found.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Start typing/)).not.toBeInTheDocument();
+  });
+});
+
 describe("#2425 — where the truncated flag comes from", () => {
   async function runSearch(response: { members: unknown[]; total: number }) {
     vi.useFakeTimers();
