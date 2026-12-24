@@ -249,14 +249,16 @@ export function wordedForbiddenRefusal(body: unknown): ApiRefusalError | null {
 }
 
 /**
- * Whether a reply is the frozen 404 a module-gated path gives a caller with no
- * session (`moduleGatedNotFoundResponse` in `src/lib/session-guards.ts`), as it
- * does when the module is off. "Not found" there says nothing about the record,
- * so a screen that shows it tells a signed-out officer the record is gone. A
- * route's own missing-record sentence ("Event not found") is a different body.
+ * The module gate's answer, not a fault: `404 {"error":"Not found"}`, from
+ * `getFeatureFlagBlockResponse` (`src/proxy.ts`) while the club has the module
+ * switched off, and in the same shape from `session-guards.ts` for a caller with
+ * no session. It says nothing about a record, so a screen that shows it tells a
+ * signed-out officer the record is gone. Some routes answer their own missing
+ * record with this same body, so only read a route through this if it words a
+ * missing record differently ("Event not found") or has none to miss.
  */
 export function isModuleGatedNotFound(status: number, body: unknown): boolean {
-  return status === 404 && apiErrorMessageFromBody(body, "") === "Not found";
+  return status === 404 && jsonObjectOrNull(body)?.error === "Not found";
 }
 
 /** The sentence for a caught error: a refusal's own, otherwise `fallback`. */
