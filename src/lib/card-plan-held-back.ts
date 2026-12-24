@@ -52,9 +52,9 @@ import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
 import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
 import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
-import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { compareLedgerRowsNewestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
-import { planCardRefundFromLedger } from "@/lib/payment-transactions";
+import { isCapturedTransactionStatus, isStripeTransaction, planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
@@ -142,7 +142,9 @@ export function unrowedReservedCentsByTransaction(
  * - (#5535) where a dashboard refund an officer said paid no such debt left the
  *   charge, what the debts there owe beyond what the charge still holds, placed
  *   on the other charges before any plan-less row, by the same planner: a debt
- *   is paid out of what the payment holds, so no plan may take it as free. A
+ *   is paid out of what the payment holds, so no plan may take it as free. What
+ *   the Stripe charges cannot take is held on the bank transfers: an officer
+ *   pays that debt another way, and a cancellation's base counts their cash. A
  *   superseded refund owed again is in both readings above
  *   (`supersededOwedAgainHeldByTransaction`), and is placed once.
  * A slice naming no charge of the payment holds nothing.
@@ -166,10 +168,24 @@ export function cardPlanHeldBackByTransaction(input: {
   // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe and refunds in flight, then each row placed before.
   const heldBackByTransaction = new Map(supersededByTransaction);
   for (const [transactionId, owedCents] of owed) heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + owedCents);
-  const place = (cents: number) => {
-    for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) {
-      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
-      heldBackByTransaction.set(slice.paymentTransactionId, (heldBackByTransaction.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
+  const hold = (transactionId: string, cents: number) => {
+    owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
+    heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + cents);
+  };
+  /** Holds what the Stripe charges can take, as the runner would plan it, and returns what they cannot. */
+  const place = (cents: number): number => {
+    const planned = planCardRefundFromLedger(charges, cents, heldBackByTransaction);
+    for (const slice of planned.slices) hold(slice.paymentTransactionId, slice.amountCents);
+    return cents - planned.plannedAmountCents;
+  };
+  /** Holds it on the captured charges no card refund can come out of, newest first: a bank transfer's cash. */
+  const placeOffCard = (cents: number) => {
+    let leftCents = cents;
+    for (const charge of charges.filter((row) => !isStripeTransaction(row) && isCapturedTransactionStatus(row.status)).sort(compareLedgerRowsNewestFirst)) {
+      const heldCents = heldBackByTransaction.get(charge.id) ?? 0;
+      const takenCents = refundHeadroomIncrementCents(charge, heldCents + leftCents) - refundHeadroomIncrementCents(charge, heldCents);
+      if (takenCents > 0) hold(charge.id, takenCents);
+      leftCents -= takenCents;
     }
   };
   for (const [transactionId, owedCents] of owedBesideSetAsideRefundsByTransaction(payment)) {
@@ -177,7 +193,7 @@ export function cardPlanHeldBackByTransaction(input: {
     const heldCents = (heldBackByTransaction.get(transactionId) ?? 0) - inBothCents;
     const charge = charges.find((row) => row.id === transactionId);
     const beyondCents = Math.min(owedCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
-    if (beyondCents > 0) place(beyondCents);
+    if (beyondCents > 0) placeOffCard(place(beyondCents));
   }
   for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) place(cents);
   const held = new Map(supersededByTransaction);
