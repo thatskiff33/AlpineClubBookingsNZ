@@ -590,6 +590,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/servernz-sync-response.ts::auditDownload#0": {"category":"lodge","sink":"createAuditLog","action":"alpine_server.other_lodges.download"},
   "src/lib/servernz-sync-response.ts::auditSyncFailure#0": {"category":"lodge","sink":"createAuditLog","action":"(dynamic) `alpine_server.other_lodges.${direction}`"},
   "src/lib/servernz-sync-response.ts::auditUpload#0": {"category":"lodge","sink":"createAuditLog","action":"alpine_server.other_lodges.upload"},
+  "src/lib/silent-edit-payment-request.ts::sendSilentEditPaymentRequest#0": {"category":"payment","sink":"logAudit","action":"(dynamic) `booking.paymentRequest.${result.kind}`"},
   "src/lib/stored-night-price-repair-store.ts::recordReviewClosurePricing#0": {"category":"payment","sink":"createAuditLog","action":"(dynamic) repaired.length > 0 ? \"booking-payment.stored-night-price.record\" : \"booking-payment.review-closure.reprice\""},
   "src/lib/stripe-fee-tax-treatment-settings.ts::writeStripeFeeTaxTreatment#0": {"category":"admin","sink":"auditLog.create","action":"STRIPE_FEE_TAX_TREATMENT_SAVED"},
   "src/lib/stripe-webhook-service.ts::handlePaymentIntentCanceled#0": {"category":"payment","sink":"logAudit","action":"(dynamic) isAdditionalPayment ? \"booking.modification.payment.canceled\" : \"booking.payment.canceled\"","reviewed":["2581-applied"]},
