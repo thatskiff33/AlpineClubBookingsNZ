@@ -72,11 +72,7 @@ export function BookingStayPreferences({
               bookingId={booking.id}
               initialRoom={booking.requestedRoom}
               canEdit={canEditRequestedRoom}
-              endpoint={
-                canSeeAdminTools
-                  ? undefined
-                  : `/api/bookings/${booking.id}/requested-room`
-              }
+              audience={canSeeAdminTools ? "admin" : "member"}
               lockedNote={
                 bedAllocationLocked && !canSeeAdminTools
                   ? "Your beds have been allocated by the lodge and can no longer be changed here."

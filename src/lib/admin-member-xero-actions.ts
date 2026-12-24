@@ -8,13 +8,20 @@
  * machines and copy because the UX diverges, but the network calls
  * live here so the request/response contract stays in one place.
  *
- * Each function throws an `Error` with the server-provided message
- * when the response is not ok. Callers convert that into the local
- * error display (formError / xeroError / xeroDecisionError etc.).
+ * Each function throws an `Error` whose message is the sentence to show:
+ * the route's own where it words the refusal, otherwise the shared rule's
+ * (#5347), with the reply's recovery flags beside it. Callers put it in the
+ * local error display (formError / xeroError / xeroDecisionError etc.).
  */
 import type { XeroSearchResult } from "@/components/admin/xero-suggested-contact-card";
 import type { XeroPartialSuccessKind } from "@/lib/xero-partial-success";
-import { apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
+import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
+import { sendWrite, type WriteReply, type WriteWording } from "@/hooks/refused-write";
+import {
+  WORDED_XERO_FAULTS,
+  XERO_CONTACT_SEARCH_VIEW_FORBIDDEN,
+  xeroReadRefusal,
+} from "@/hooks/xero-read-refusal";
 
 interface XeroEntranceFeeInvoicePushOptions {
   createEntranceFeeInvoice: boolean;
@@ -75,29 +82,44 @@ export class AdminMemberXeroActionError extends Error {
   }
 }
 
-export const MEMBER_XERO_NETWORK_ERROR =
-  "The service could not be reached. Your selections are still here. Check the member and Xero status, then try again.";
+/** The contact search got no answer. It only reads, so there is nothing to check first. */
+export const XERO_SEARCH_NETWORK_ERROR =
+  "The Xero contact search got no answer. Please try again.";
 
-async function fetchXeroAction(
-  input: RequestInfo | URL,
-  init?: RequestInit,
-): Promise<Response> {
-  try {
-    return init === undefined ? await fetch(input) : await fetch(input, init);
-  } catch {
-    throw new AdminMemberXeroActionError(MEMBER_XERO_NETWORK_ERROR);
-  }
-}
+const CHECK_LINK = "Reload the page and check the member's Xero link before trying again.";
 
-async function readActionError(
-  res: Response,
-  fallback: string,
-): Promise<AdminMemberXeroActionError> {
-  const data = await readApiErrorBody(res);
-  const message = apiErrorMessageFromBody(data, fallback);
-  return typeof data === "object" && data !== null
-    ? new AdminMemberXeroActionError(message, readRecovery(data as XeroActionRecovery))
-    : new AdminMemberXeroActionError(message);
+/**
+ * The three writes in the screens' own words, for `sendWrite` (#5347). Each can
+ * be done and still go unconfirmed: the reply can be lost, and a route's last 500
+ * can follow a commit, or a contact Xero created before the answer dropped. Link
+ * and create keep the 502 and 503 that `getXeroApiErrorInfo` (and, on create, the
+ * busy answer) words for the officer; unlink never calls Xero.
+ */
+const MEMBER_XERO_WRITES = {
+  link: {
+    failed: "Failed to link Xero contact",
+    outcome: "the member was linked to the Xero contact",
+    check: CHECK_LINK,
+    worded: WORDED_XERO_FAULTS,
+  },
+  unlink: {
+    failed: "Failed to unlink Xero contact",
+    outcome: "the member's Xero link was removed",
+    check: CHECK_LINK,
+  },
+  push: {
+    failed: "Failed to create Xero contact",
+    outcome: "a Xero contact was created for this member",
+    check:
+      "It may already exist and be linked, with any joining fee invoice you asked for queued. Reload the page, check the member's Xero link and search Xero for the contact before creating it again.",
+    worded: WORDED_XERO_FAULTS,
+  },
+} satisfies Record<string, WriteWording>;
+
+/** A write that did not come back saved, with whatever recovery flags its reply carried. */
+function writeError(reply: Extract<WriteReply, { ok: false }>): AdminMemberXeroActionError {
+  const recovery = (jsonObjectOrNull(reply.body) ?? {}) as XeroActionRecovery;
+  return new AdminMemberXeroActionError(reply.message, readRecovery(recovery));
 }
 
 function readRecovery(data: XeroActionRecovery): XeroActionRecovery {
@@ -128,20 +150,31 @@ function readRecovery(data: XeroActionRecovery): XeroActionRecovery {
   };
 }
 
+const SEARCH_FALLBACK = "Failed to search Xero contacts";
+
 /**
  * Search Xero contacts by free-text query. Returns the raw contact list
  * including contacts already linked to other members; callers filter as
  * needed.
  */
 export async function searchXeroContacts(query: string): Promise<XeroSearchResult[]> {
-  const res = await fetchXeroAction(
-    `/api/admin/xero/search-contacts?q=${encodeURIComponent(query)}`,
-  );
-  if (!res.ok) {
-    throw await readActionError(res, "Failed to search Xero contacts");
+  let res: Response;
+  try {
+    res = await fetch(`/api/admin/xero/search-contacts?q=${encodeURIComponent(query)}`);
+  } catch {
+    throw new AdminMemberXeroActionError(XERO_SEARCH_NETWORK_ERROR);
   }
-  const data = (await res.json()) as { contacts?: XeroSearchResult[] };
-  return data.contacts ?? [];
+  const data = await readApiErrorBody(res);
+  if (!res.ok) {
+    // A read: a bare 403 says the officer cannot search, not that a save failed.
+    throw new AdminMemberXeroActionError(
+      xeroReadRefusal(res.status, data, SEARCH_FALLBACK, XERO_CONTACT_SEARCH_VIEW_FORBIDDEN).message,
+    );
+  }
+  // A 200 that is not JSON is no answer, never "Xero has no such contact".
+  const answer = jsonObjectOrNull(data) as { contacts?: XeroSearchResult[] } | null;
+  if (answer === null) throw new AdminMemberXeroActionError(SEARCH_FALLBACK);
+  return answer.contacts ?? [];
 }
 
 /**
@@ -151,27 +184,28 @@ export async function linkMemberXeroContact(
   memberId: string,
   xeroContactId: string,
 ): Promise<XeroLinkResponse> {
-  const res = await fetchXeroAction(`/api/admin/members/${memberId}/xero-link`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ xeroContactId }),
-  });
-  if (!res.ok) {
-    throw await readActionError(res, "Failed to link Xero contact");
-  }
-  return (await res.json().catch(() => ({}))) as XeroLinkResponse;
+  const reply = await sendWrite(
+    () =>
+      fetch(`/api/admin/members/${memberId}/xero-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ xeroContactId }),
+      }),
+    MEMBER_XERO_WRITES.link,
+  );
+  if (!reply.ok) throw writeError(reply);
+  return reply.body as XeroLinkResponse;
 }
 
 /**
  * Unlink a local member from its Xero contact.
  */
 export async function unlinkMemberXeroContact(memberId: string): Promise<void> {
-  const res = await fetchXeroAction(`/api/admin/members/${memberId}/xero-unlink`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw await readActionError(res, "Failed to unlink Xero contact");
-  }
+  const reply = await sendWrite(
+    () => fetch(`/api/admin/members/${memberId}/xero-unlink`, { method: "POST" }),
+    MEMBER_XERO_WRITES.unlink,
+  );
+  if (!reply.ok) throw writeError(reply);
 }
 
 /**
@@ -186,35 +220,27 @@ export async function pushMemberToXero(
   memberId: string,
   options: XeroPushOptions,
 ): Promise<XeroPushResult> {
-  const res = await fetchXeroAction(`/api/admin/members/${memberId}/xero-push`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      createEntranceFeeInvoice: Boolean(options.createEntranceFeeInvoice),
-      entranceFeeInvoiceDecision: options.entranceFeeInvoiceDecision,
-      entranceFeeInvoiceSkipReason: options.entranceFeeInvoiceSkipReason,
-      entranceFeeInvoiceAmountCents: options.entranceFeeInvoiceAmountCents,
-      entranceFeeInvoiceNarration: options.entranceFeeInvoiceNarration,
-      forceCreate: Boolean(options.forceCreate),
-    }),
-  });
-  const data = (await res.json().catch(() => ({}))) as
-    | (XeroPushResponse &
-        XeroActionRecovery & {
-          error?: string;
-          suggestedContacts?: XeroSearchResult[];
-        });
+  const reply = await sendWrite(
+    () =>
+      fetch(`/api/admin/members/${memberId}/xero-push`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          createEntranceFeeInvoice: Boolean(options.createEntranceFeeInvoice),
+          entranceFeeInvoiceDecision: options.entranceFeeInvoiceDecision,
+          entranceFeeInvoiceSkipReason: options.entranceFeeInvoiceSkipReason,
+          entranceFeeInvoiceAmountCents: options.entranceFeeInvoiceAmountCents,
+          entranceFeeInvoiceNarration: options.entranceFeeInvoiceNarration,
+          forceCreate: Boolean(options.forceCreate),
+        }),
+      }),
+    MEMBER_XERO_WRITES.push,
+  );
+  if (reply.ok) return { status: "created", data: reply.body as XeroPushResponse };
 
-  if (res.status === 409 && Array.isArray(data.suggestedContacts)) {
-    return { status: "needsDecision", suggestedContacts: data.suggestedContacts };
+  const suggestedContacts = jsonObjectOrNull(reply.body)?.suggestedContacts;
+  if (reply.status === 409 && Array.isArray(suggestedContacts)) {
+    return { status: "needsDecision", suggestedContacts: suggestedContacts as XeroSearchResult[] };
   }
-
-  if (!res.ok) {
-    throw new AdminMemberXeroActionError(
-      apiErrorMessageFromBody(data, "Failed to create Xero contact"),
-      readRecovery(data),
-    );
-  }
-
-  return { status: "created", data };
+  throw writeError(reply);
 }

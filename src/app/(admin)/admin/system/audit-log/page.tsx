@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
 import { useAdminListUrlSync } from "@/hooks/use-admin-list-url-sync";
 import {
   ChevronDown,
@@ -256,37 +257,17 @@ function MemberSearchFilter({
   onClear: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<PickedMember[]>([]);
-  const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
+  const { results, searching: loading, error: searchError } = useDebouncedMemberSearch<PickedMember>({
+    query,
+    params: { pageSize: "8" },
+    onResults: () => setOpen(true),
+  });
+
   useEffect(() => {
-    if (query.trim().length < 2) {
-      setResults([]);
-      setOpen(false);
-      return;
-    }
-
-    const handle = window.setTimeout(async () => {
-      setLoading(true);
-      try {
-        const params = new URLSearchParams({
-          q: query.trim(),
-          pageSize: "8",
-        });
-        const res = await fetch(`/api/admin/members?${params.toString()}`);
-        if (res.ok) {
-          const data = (await res.json()) as { members?: PickedMember[] };
-          setResults(data.members ?? []);
-          setOpen(true);
-        }
-      } finally {
-        setLoading(false);
-      }
-    }, 250);
-
-    return () => window.clearTimeout(handle);
+    if (query.trim().length < 2) setOpen(false);
   }, [query]);
 
   useEffect(() => {
@@ -343,7 +324,10 @@ function MemberSearchFilter({
       {loading ? (
         <p className="text-xs text-muted-foreground">Searching...</p>
       ) : null}
-      {open && (
+      {searchError ? (
+        <p role="alert" className="text-xs text-destructive">{searchError}</p>
+      ) : null}
+      {open && !searchError && (
         <div className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto rounded-md border bg-card shadow-lg">
           {results.length === 0 ? (
             <p className="px-3 py-2 text-sm text-muted-foreground">No members found</p>

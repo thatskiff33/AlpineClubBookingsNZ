@@ -1,11 +1,17 @@
+import { memberSearchRefusal } from "@/hooks/member-search-refusal";
+import { readApiErrorBody } from "@/lib/api-error-message";
 import {
   loadRefusalFromResponse,
   saveErrorMessage,
   saveRefusalFromResponse,
 } from "@/hooks/use-section-edit-state";
 
-/** A bare 403 on the member search: `/api/admin/members` reads at Membership view. */
-export { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
+export const MEMBER_SEARCH_FALLBACK = "Could not search members.";
+
+/** The sentence for a refused member search: the shared rule for both search routes (#5347). */
+export async function memberSearchRefusalText(response: Response): Promise<string> {
+  return memberSearchRefusal(response.status, await readApiErrorBody(response), MEMBER_SEARCH_FALLBACK).message;
+}
 
 /** A bare 403 on the applications list: it reads at Membership view. */
 export const APPLICATIONS_VIEW_FORBIDDEN_REASON =

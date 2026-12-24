@@ -15,6 +15,7 @@ import { BookingChangeRequestsPanel } from "@/components/admin/booking-requests/
 import { PolicyExceptionRequestsPanel } from "@/components/admin/booking-requests/policy-exception-requests-panel";
 import { PublicBookingRequestsPanel } from "@/components/admin/booking-requests/public-booking-requests-panel";
 import * as refusals from "@/components/admin/booking-requests/booking-request-refusals";
+import { MEMBER_SEARCH_FORBIDDEN_REASON, MEMBER_SEARCH_UNAUTHORISED_REASON } from "@/hooks/member-search-refusal";
 import { ADMIN_FORBIDDEN_SAVE_REASON } from "@/components/admin/view-only-action";
 import { CORRECTION_NOT_RELOADED_MESSAGE, REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
 import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
@@ -50,6 +51,7 @@ afterEach(() => {
 });
 
 const bare403 = () => Response.json({ error: "Forbidden" }, { status: 403 });
+const refused401 = () => Response.json({ error: "Unauthorized" }, { status: 401 });
 const fault = () => Response.json({ error: "PrismaClientKnownRequestError" }, { status: 500 });
 const page200 = () => new Response("<html></html>", { status: 200 });
 const busy = () => Response.json({ error: TRANSACTION_CONTENDED_MESSAGE }, { status: 503 });
@@ -166,7 +168,8 @@ describe.each(publicSites)("public request: %s", (_name, row, act, unconfirmed) 
 describe("public request: member search", () => {
   it.each([
     ["a worded 403", worded403, WORDED],
-    ["a bare 403", bare403, refusals.MEMBER_SEARCH_FORBIDDEN],
+    ["a bare 403", bare403, MEMBER_SEARCH_FORBIDDEN_REASON],
+    ["the 401 the search route sends", refused401, MEMBER_SEARCH_UNAUTHORISED_REASON],
     ["a success that cannot be read", page200, "Failed to search members"],
     ["a dropped connection", dropped, "Failed to search members"],
   ])("words %s", async (_case, answer, expected) => {

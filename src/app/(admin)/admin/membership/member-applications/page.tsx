@@ -31,7 +31,7 @@ import ApprovalMappingPanel, {
 } from "./_components/approval-mapping-panel";
 import { notifyAdminQueueChanged } from "@/lib/admin-queue-events";
 import { getAdminPage } from "@/lib/admin-hubs";
-import { APPLICATIONS_VIEW_FORBIDDEN_REASON, MEMBER_SEARCH_FORBIDDEN_REASON, readRefusalText, writeRefusalText } from "./_components/refusal-text";
+import { APPLICATIONS_VIEW_FORBIDDEN_REASON, MEMBER_SEARCH_FALLBACK, memberSearchRefusalText, readRefusalText, writeRefusalText } from "./_components/refusal-text";
 
 type ApplicationStatus =
   | "PENDING_NOMINATORS"
@@ -413,7 +413,7 @@ export default function MemberApplicationsPage() {
         `/api/admin/members?q=${encodeURIComponent(query)}&active=true&pageSize=5`
       );
       if (!response.ok) {
-        setError(await readRefusalText(response, "Could not search members.", MEMBER_SEARCH_FORBIDDEN_REASON));
+        setError(await memberSearchRefusalText(response));
         return;
       }
 
@@ -424,7 +424,7 @@ export default function MemberApplicationsPage() {
         [key]: data.members || [],
       }));
     } catch {
-      setError("Could not search members.");
+      setError(MEMBER_SEARCH_FALLBACK);
     } finally {
       setSearchingReplacementKey(null);
     }

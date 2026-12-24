@@ -153,7 +153,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -177,11 +177,13 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
   });
 
   it("never says Saved when the server refuses, and shows the server's own words", async () => {
+    // A worded 403 keeps its sentence; the bare word "Forbidden" has its own
+    // member wording, pinned in requested-room-editor-refusals.test.tsx (#5347).
     fetchMock
       .mockResolvedValueOnce(roomsCall())
       .mockResolvedValueOnce(
         jsonResponse(403, {
-          error: "Forbidden",
+          error: "Password change required",
         }),
       );
 
@@ -190,7 +192,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -198,7 +200,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
     fireEvent.click(saveButton());
 
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("Forbidden");
+      expect(screen.getByRole("status")).toHaveTextContent("Password change required");
     });
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     // The staged pick stays for the retry; only the stored room is unmoved.
@@ -228,7 +230,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -247,7 +249,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
     );
   });
 
-  it("falls back to plain words when the refusal carries no JSON body", async () => {
+  it("says it could not confirm the save when a server fault carries no JSON body", async () => {
     fetchMock.mockResolvedValueOnce(roomsCall()).mockResolvedValueOnce({
       ok: false,
       status: 500,
@@ -261,7 +263,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -270,9 +272,11 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(
-        "Could not save your room request. Please try again.",
+        "We could not confirm whether your room request was saved. Reload the page to see what the club's records hold before trying again.",
       );
     });
+    // A server fault can follow the commit, so it never says the save failed.
+    expect(screen.getByRole("status")).not.toHaveTextContent("Could not save");
     expect(screen.queryByText("Saved")).not.toBeInTheDocument();
   });
 
@@ -295,7 +299,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -335,7 +339,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -369,7 +373,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -389,7 +393,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={ALPINE}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 
@@ -417,7 +421,7 @@ describe("RequestedRoomEditor save honesty (#2654)", () => {
         bookingId="booking-1"
         initialRoom={null}
         canEdit
-        endpoint="/api/bookings/booking-1/requested-room"
+        audience="member"
       />,
     );
 

@@ -27,7 +27,7 @@ below, and the log says which reason applies.
 | --- | --- |
 | Task sandboxes have no GitHub write (ALP-83): no CLAIM, LANE-SYNC, review, ready or close-out comment | Orchestrator, as `thatskiff33-agents` |
 | The project ships by pull request, so Sekreton never merges | Orchestrator merges under gate #3959 |
-| Sekreton runs `lint`, `knip`, `kept-change-realdb`, `fast-censuses`, `migrations`, `docs-links` and, with at least 7 GiB, `typecheck:src` and `related-tests` (`test:related`) | Orchestrator runs full `typecheck`, skipped related tests, `test:named`, mutations and other realdb suites locally and fixes red PR CI |
+| Sekreton runs `lint`, `knip`, `kept-change-realdb`, `fast-censuses`, `migrations`, `docs-links` and, with at least 7 GiB, `typecheck:src` and `related-tests` (`test:related`) | Orchestrator runs full `typecheck`, skipped or narrowed related tests, `test:named`, mutations and other realdb suites locally and fixes red PR CI |
 | Wide Vitest runs or full typechecks can kill the sandbox (exit 137) | Briefs leave heavy runs to the orchestrator and require commits after each step. On 137, send `request_changes` with that rule |
 | Agents can't push to a branch someone else opened | Orchestrator finishes released PRs in a local worktree |
 | Task plans must be approved, and dependent tasks only start once their predecessors ship | Orchestrator approves plans and edits dependencies when the board changes |
