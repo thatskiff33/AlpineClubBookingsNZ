@@ -262,7 +262,7 @@ flowchart TD
     `sensitiveInclusion: "refused"`;
   - a fourth lookup in a question is refused, and a lookup that finds nothing still
     counts, so guessing costs the same as asking;
-  - the line under the answer counts the events whose member was named, so a naming the
+  - the line under the answer counts the events whose member's name it was given, so a lookup the
     operator did not ask for is visible;
   - each lookup takes one exact event id and the domain's own areas, and there is no
     search by person;
@@ -284,7 +284,7 @@ flowchart TD
   The summary, details, metadata and network fields stay out of its reach. It also reads
   the kind and time of every email the site records, and who a booking email was for. Who
   sign-in, account and other mail was for can often be inferred; the same section of
-  ADR-007 accepts that.
+  ADR-007 records that as the lane's assessment, not the owner's decision.
 
 ## Fail-closed control matrix
 
@@ -346,9 +346,12 @@ Every trigger produces a structured, non-spending, non-mutating fallback
   [ADR-004 §1](decisions/ADR-004-sensitive-context-retention-redaction-audit-metadata.md#still-refused-and-why).
 - **Who an audit event was recorded against, and email delivery** — **decided by the
   owner on 18 December 2026 (Sekreton ALP-946).** DECIDED, 18 Dec 2026 (owner, decision pop-up in the Sekreton lane session): fix, loosen and simplify AI Diagnostics. This item relaxes the AuditLog actor exclusion and adds email delivery evidence, as the owner chose.
-  What that accepts is AC11. The tick, the limit of three, the area rule and the wording
-  are the lane's. Email delivery adds no new reach: it reads one record in the
-  investigation, and returns no address, wording or id.
+  What that accepts is naming the member recorded against an audit event. The tick, the
+  limit of three, the area rule and the wording are the lane's. So is AC11's assessment of
+  a leaked database credential, including that who other mail was for can be inferred: that
+  was not put to the owner. The email delivery tool adds no new reach, because it reads one
+  record in the investigation and returns no address, wording or id. The credential's own
+  reach is wider, and AC11 says how.
 - **Provider-side processing.** Excerpts are processed outside NZ; mitigated by
   the acknowledged disclosure, bounded/redacted excerpts, opt-in PII, and
   whatever retention the club arranges with the provider (ADR-004, ADR-006) —

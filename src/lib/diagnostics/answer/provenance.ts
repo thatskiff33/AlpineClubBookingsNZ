@@ -179,11 +179,15 @@ export const DIAGNOSTICS_PROVENANCE_CAVEATS = {
     "the deployed code could not be consulted, so nothing in this answer comes from it",
 } as const;
 
-/** "The member recorded against 1 audit event was named", pluralised (ALP-946). */
+/**
+ * "The assistant was given the name of the member recorded against 1 audit event",
+ * pluralised (ALP-946). Given, not "named": the count is of what a lookup returned, and
+ * the answer may not use it, or may never have arrived.
+ */
 export function diagnosticsEventActorsNamedCaveat(count: number): string {
   return count === 1
-    ? "the member recorded against 1 audit event was named"
-    : `the members recorded against ${count} audit events were named`;
+    ? "the assistant was given the name of the member recorded against 1 audit event"
+    : `the assistant was given the names of the members recorded against ${count} audit events`;
 }
 
 /** "1 record found by search joined this question", pluralised. */

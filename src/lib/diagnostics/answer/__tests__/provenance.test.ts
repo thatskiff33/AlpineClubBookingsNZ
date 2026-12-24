@@ -574,15 +574,15 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
     const one = line({ found: 1, named: 1 });
     expect(one.eventActorsNamedCount).toBe(1);
     expect(one.line).toBe(
-      "Read from Booking blockers, just now — the member recorded against 1 audit event was named.",
+      "Read from Booking blockers, just now — the assistant was given the name of the member recorded against 1 audit event.",
     );
     // Information about whom the answer is about, not a hole in it.
     expect(one.hasCaveat).toBe(false);
     expect(line({ found: 3, named: 2 }).line).toContain(
-      "the members recorded against 2 audit events were named",
+      "the assistant was given the names of the members recorded against 2 audit events",
     );
     expect(diagnosticsEventActorsNamedCaveat(3)).toBe(
-      "the members recorded against 3 audit events were named",
+      "the assistant was given the names of the members recorded against 3 audit events",
     );
     for (const none of [undefined, { found: 0, named: 0 }, { found: 2, named: 0 }]) {
       const provenance = line(none);
@@ -620,7 +620,7 @@ describe("the line names the control that would have allowed a read (ALP-945)", 
       const named = line({ found: 1, named: 1 });
       expect(named).not.toContain("so no record's data was read —");
       expect(named).toContain(
-        `no record was chosen, so no record's data was read beyond audit events — ${remedy.replace(/\.$/, "")}; the member recorded against 1 audit event was named.`,
+        `no record was chosen, so no record's data was read beyond audit events — ${remedy.replace(/\.$/, "")}; the assistant was given the name of the member recorded against 1 audit event.`,
       );
       // An event was read even when it names nobody.
       const nobody = line({ found: 2, named: 0 });

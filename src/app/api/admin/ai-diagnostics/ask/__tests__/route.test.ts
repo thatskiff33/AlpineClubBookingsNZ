@@ -858,7 +858,7 @@ describe("the line says which control would have allowed a read (ALP-945)", () =
     ).json();
     expect(json.provenance.eventActorsNamedCount).toBe(1);
     expect(json.provenance.line).toContain(
-      "the member recorded against 1 audit event was named",
+      "the assistant was given the name of the member recorded against 1 audit event",
     );
     expect(json.provenance.line).not.toContain("so no record's data was read —");
   });

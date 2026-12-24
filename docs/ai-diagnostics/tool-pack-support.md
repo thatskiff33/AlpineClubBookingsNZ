@@ -425,7 +425,7 @@ What bounds it, since an audit event is not a record an operator can select:
   to Membership, the name can be searched for, and an exact search on what that finds can
   join the member, as one of the three it allows.
 
-The line under the answer counts the events whose member was named, because the person
+The line under the answer counts the events whose member's name the assistant was given, because the person
 may be nobody the operator chose.
 
 What that does **not** bound: the event need not belong to a selected record, and the

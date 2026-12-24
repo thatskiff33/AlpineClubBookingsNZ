@@ -169,7 +169,8 @@ addendum describes: on the next deploy, with no migration and no second path.
   address or wording. The allowlist of template names is in the application too, so a
   direct connection reads the kind and time of every email, including a declined-card
   notice, and sign-in and account mail.
-- **Accepted risk: who that other mail was for can often be worked out.** No address or
+- **Accepted by the lane, not put to the owner: who that other mail was for can often be
+  worked out.** No address or
   recipient column is readable for it, but that does not hide the person. Many of these
   emails are sent in the same moment as an audited action, and the audit row gives that
   action, its record id and its recorded member. Matching the two on kind and time names
