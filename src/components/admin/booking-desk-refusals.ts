@@ -51,7 +51,7 @@ export interface DeskWrite {
 
 export function deskWriteSentence(status: number, body: unknown, write: DeskWrite): string {
   const fallback = status >= 500 ? write.unconfirmed : write.failed;
-  if (write.rolledBack !== undefined && status === 500 && jsonObjectOrNull(body)?.error === write.rolledBack) {
+  if (write.rolledBack !== undefined && keptWordedSentence(status, body, "", 500) === write.rolledBack) {
     return write.rolledBack;
   }
   for (const worded of write.worded ?? []) {
