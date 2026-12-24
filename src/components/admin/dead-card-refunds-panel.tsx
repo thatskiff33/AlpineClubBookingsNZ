@@ -66,6 +66,8 @@ export interface DeadCardRefundPanelRow {
   cardNoteCoversCents: number;
   /** Its last failure looked like a timeout or network error: Stripe may have refunded. */
   stripeMayHaveRefunded: boolean;
+  /** #5535: the Stripe refunds the app held it on; absent or empty when nothing held it. */
+  refundsToCheck?: string[];
   /** #4368: with nothing left owed, the later Stripe refunds its "Nothing left owed" close names. */
   laterStripeRefunds: LaterStripeRefundPanelRow[];
   /** #4368: why "Try the card again" is not offered, or null when it is. */
@@ -102,6 +104,20 @@ function DialogXeroPromise({ row, bankNoteWording, format }: { row: DeadCardRefu
 /** The warning a refund whose last failure may have reached Stripe carries, on its row and in its dialog. */
 export const STRIPE_MAY_HAVE_REFUNDED_WARNING =
   "Stripe may have refunded: check the Stripe dashboard first.";
+
+/**
+ * #5535: which Stripe refunds the app stopped a card refund on, on its row and in its dialog. Without them an officer
+ * can take another refund for the one meant, and pay by bank a member who already has the money.
+ */
+function RefundsToCheck({ refundIds = [], className }: { refundIds?: string[]; className: string }) {
+  if (refundIds.length === 0) return null;
+  return (
+    <p className={`${className} font-medium break-words text-warning-11`}>
+      The app sent nothing. Check {refundIds.length === 1 ? "this Stripe refund" : "these Stripe refunds"} before paying
+      the member: {refundIds.join(", ")}
+    </p>
+  );
+}
 
 /**
  * #3372 (owner, 7 Oct 2026: "Count + add close action"): the card refunds
@@ -448,6 +464,7 @@ export function DeadCardRefundsPanel({
                 {row.stripeMayHaveRefunded ? (
                   <div className="text-xs font-medium text-warning-11">{STRIPE_MAY_HAVE_REFUNDED_WARNING}</div>
                 ) : null}
+                <RefundsToCheck refundIds={row.refundsToCheck} className="text-xs" />
               </div>
               <CardRefundRowButtons
                 row={row}
@@ -501,6 +518,7 @@ export function DeadCardRefundsPanel({
               {target?.stripeMayHaveRefunded ? (
                 <p className="font-medium text-warning-11">{STRIPE_MAY_HAVE_REFUNDED_WARNING}</p>
               ) : null}
+              <RefundsToCheck refundIds={target?.refundsToCheck} className="text-sm" />
               <p className="text-muted-foreground">
                 Settle it here, not with a new refund in the Stripe dashboard.
               </p>

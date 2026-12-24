@@ -4,6 +4,7 @@ import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { earlierKeyRefundsToHold, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
+import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import {
   lockPaymentForRefundedTotal,
@@ -26,15 +27,16 @@ import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-sli
 /**
  * A hold: the row goes to the guarded terminal failure, audited and alerted
  * (`failPaymentRecoveryOperation`), and nothing is sent. Every hold is this
- * class, so each takes the same path; its message, which starts with the Stripe
- * refunds to check, is what officers read in the email and on Stuck States.
+ * class, so each takes the same path. Its message starts with the Stripe refunds
+ * to check (`refundsToCheckSentence`): the officers' email quotes it whole, and
+ * Stuck States reads those refunds back from it (`refundsToCheckIn`).
  */
 export class UnattributedCardRefundBeforeResendError extends Error {
   constructor(
     readonly stripeRefundIds: string[],
     message = "A refund made outside the app may already have paid this debt (INV-PAY-145). The app sent nothing and stopped automatic retries. Check the Stripe refunds and the booking before paying anything else. If one Stripe refund could have paid more than one debt, record which one paid this debt on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If that refund leaves nothing owed, close it with Nothing left owed in Stuck States.",
   ) {
-    super(`Stripe ${stripeRefundIds.length === 1 ? "refund" : "refunds"} to check: ${stripeRefundIds.join(", ")}. ${message}`);
+    super(`${refundsToCheckSentence(stripeRefundIds)} ${message}`);
   }
 }
 

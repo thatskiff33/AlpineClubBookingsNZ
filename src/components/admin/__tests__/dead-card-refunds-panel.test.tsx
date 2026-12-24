@@ -277,6 +277,18 @@ describe("the Paid another way dialog", () => {
     expect(screen.getAllByText(STRIPE_MAY_HAVE_REFUNDED_WARNING)).toHaveLength(2);
   });
 
+  it("names the Stripe refunds the app held it on, on its row and in its dialog (#5535)", () => {
+    openDialog(row({ refundsToCheck: ["re_own", "re_other"] }));
+    const named = screen.getAllByText(/Check these Stripe refunds before paying the member: re_own, re_other$/);
+    expect(named).toHaveLength(2);
+    expect(within(screen.getByRole("dialog")).getByText(/re_own, re_other/)).toBe(named[1]);
+  });
+
+  it("names no Stripe refund on a row nothing held", () => {
+    openDialog(row({ refundsToCheck: [] }));
+    expect(screen.queryByText(/The app sent nothing/)).toBeNull();
+  });
+
   it("MUTATION: sends 'full' with the whole amount, then thanks with the Xero outcome and refreshes", async () => {
     openDialog();
     fireEvent.click(fullChoice());

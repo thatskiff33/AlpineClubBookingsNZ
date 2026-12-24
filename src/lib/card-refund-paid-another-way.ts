@@ -44,6 +44,7 @@ import {
   type LaterStripeRefund,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { deadRowClaimWhere, lockDeadCardRefundRow } from "@/lib/card-refund-dead-row-lock";
 import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
@@ -208,6 +209,8 @@ export interface DeadCardRefundRow {
   cardNoteCoversCents: number;
   /** Its last failure looked like a timeout or a network error, so Stripe may have refunded after all. */
   stripeMayHaveRefunded: boolean;
+  /** #5535: the Stripe refunds the app held it on, for the officer to check; empty when nothing held it. */
+  refundsToCheck: string[];
   /**
    * #4368: with nothing left owed (`owedCents` 0, and nothing of its own unsent),
    * the Stripe refunds the attribution gives it, which its "Nothing left owed"
@@ -331,6 +334,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
           wholeAmountOnly: true,
           ...xero,
           stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(operation.lastError),
+          refundsToCheck: refundsToCheckIn(operation.lastError),
           laterStripeRefunds: [],
           tryCardAgainRefusal: entry.kind === "legacy-group" ? LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL : null,
           settleKind: entry.kind,
@@ -353,6 +357,7 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
         xeroRefundNote: xeroPlan ? paidAnotherWayXeroPromise(xeroPlan) : "none",
         cardNoteCoversCents: xeroPlan?.xeroRefundNote === "now" ? (xeroPlan.cardNoteCoversCents ?? 0) : 0,
         stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(operation.lastError),
+        refundsToCheck: refundsToCheckIn(operation.lastError),
         laterStripeRefunds: later,
         tryCardAgainRefusal: tryCardAgainRefusal(operation.payment, operation, owed, bankCloseRefusal),
         settleKind: "charge" as const,
