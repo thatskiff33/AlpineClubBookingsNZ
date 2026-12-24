@@ -3,8 +3,8 @@
  * ONCE DID (#5561, `INV-PAY-180`): what a note that stopped counting, or counts
  * for less, can still explain. The paid cancel sizes its asks by it
  * (`uncounted-note-cancel.ts`) and the sender's recheck caps one by it
- * (`uncounted-note-excess.ts`). A module of its own because the first of those
- * imports the second.
+ * (`uncounted-note-excess.ts`), except for a note split over invoices. A module
+ * of its own because the first of those imports the second.
  *
  * Reads only, on the caller's client; it takes no lock.
  */
@@ -30,6 +30,25 @@ export async function readStoppedNotes(
   const corrections = [...(await invoiceCorrectionNoteIds(await readEditNoteIdsOfBookings([payment.bookingId], tx), tx))];
   if (corrections.length === 0) return none;
   return readStoppedCents(tx, corrections, invoiceId);
+}
+
+/**
+ * The recheck's cap for the note an ask names: what it takes less off this
+ * payment's invoice than it once did, or null for no cap. Null when nothing can
+ * be read about it, and when an allocation link of it, on or off, names another
+ * invoice: the refunded total counts those cents on this payment too (#5466,
+ * `anchoredAllocations`), and the reading above, one invoice's, does not see
+ * them stop.
+ */
+export async function readStoppedNoteCapCents(
+  tx: Prisma.TransactionClient,
+  payment: Pick<Payment, "id" | "bookingId" | "source" | "xeroInvoiceId">,
+  creditNoteId: string,
+): Promise<number | null> {
+  const invoiceId = (await decisionInvoiceIdsOf([payment], tx)).get(payment.id);
+  const allocations = (await readNoteAllocationLinks([creditNoteId], tx, { includeInactive: true })).map(clearingAllocationOf);
+  if (allocations.some((allocation) => allocation !== null && allocation.invoiceId !== invoiceId)) return null;
+  return (await readStoppedNotes(tx, payment)).get(creditNoteId) ?? null;
 }
 
 /** A voided note takes off nothing; one never on this invoice is left out. */

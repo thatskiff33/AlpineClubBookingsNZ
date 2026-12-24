@@ -133,9 +133,11 @@ covered the money. That figure can include money the club's own policy kept. For
 example, $300 is recorded and a $100 correction is cancelled while the booking is
 $300, so no email goes. The booking is then cut to $200, and a 50% policy gives
 back $50 and keeps $50. When the booking is cancelled, the email asks about that
-$50, which the club was right to keep. The email says so: money kept by policy is
-not owed back, so check the booking's history for an earlier change that kept
-money before refunding anything.
+$50, which the club was right to keep. Money kept by policy is not owed back, but
+the booking's history does not show the amount kept. Work it out before refunding
+anything: find the earlier change that lowered the price, and compare that drop
+with what was given back for it. Here the price dropped $100 and $50 was given
+back, so the other $50 is what the policy kept and nothing is owed.
 
 **Checking recorded bank-transfer amounts is an operator task.** After an
 upgrade that brings this change, ask whoever runs the club's booking system to

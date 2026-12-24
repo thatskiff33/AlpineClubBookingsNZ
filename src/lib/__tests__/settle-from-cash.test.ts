@@ -356,7 +356,7 @@ describe("the alert's words (#3979)", () => {
     const uncounted = (uncountedAskedByCancel?: boolean) =>
       ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$50.00", uncountedAskedByCancel });
     const onlyThisChange = "It covers only this change: money an earlier change left above the booking is not in it.";
-    const mayIncludeKept = "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit. That money is not owed back: check the booking's history for an earlier change that kept money before refunding anything.";
+    const mayIncludeKept = "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back. Before refunding anything, look in the booking's history for an earlier change that lowered the price, and compare that drop with what was given back for it: the difference may be money the policy kept.";
     // An ask from before the mark reads as a live void's.
     expect(uncounted()).toBe(uncounted(false));
     expect(uncounted(false)).toContain(onlyThisChange);

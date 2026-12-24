@@ -500,7 +500,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       CLUB_FORMAT_TEST,
     );
     const cancelRendered = renderDefaultBody("admin-bank-transfer-settlement-figure", capturedUnmuteableTemplateData());
-    expect(cancelRendered).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit");
+    expect(cancelRendered).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back");
     expect(cancelRendered).not.toContain("It covers only this change");
   });
 

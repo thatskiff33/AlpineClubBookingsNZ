@@ -56,7 +56,7 @@ export function ibSettlementFigureParagraph(input: {
       `A Xero credit note that was taking money off this bank transfer has stopped counting, or counts for less than it did, usually because it was cancelled in Xero, taken off the invoice, or had its amount on the invoice cut. After the refunds that still count and any refund already promised to the member, that leaves ${input.uncountedExcess} of the amount recorded above what the booking accounts for.`,
       "Those refunds are already taken off, so do not work the figure out again from the amounts below.",
       input.uncountedAskedByCancel
-        ? "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit. That money is not owed back: check the booking's history for an earlier change that kept money before refunding anything."
+        ? "The app worked it out when the booking was cancelled, so it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back. Before refunding anything, look in the booking's history for an earlier change that lowered the price, and compare that drop with what was given back for it: the difference may be money the policy kept."
         : "It covers only this change: money an earlier change left above the booking is not in it.",
       "An extra payment still being asked for, or billed on a supplementary invoice, is not part of this bank transfer.",
     );

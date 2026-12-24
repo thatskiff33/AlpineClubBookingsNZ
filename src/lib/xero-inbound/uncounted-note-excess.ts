@@ -53,7 +53,7 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } fro
 import { prisma } from "@/lib/prisma";
 import { readCountedNoteRows } from "@/lib/xero-account-credit-note-reading";
 import { decisionInvoiceIdsOf } from "./bank-transfer-payment-of-invoice";
-import { readStoppedNotes } from "./stopped-note-cents";
+import { readStoppedNoteCapCents } from "./stopped-note-cents";
 import { supplementaryBilledCents } from "./supplementary-billed";
 import type { XeroRefundedColumns } from "./xero-refunded-columns";
 
@@ -209,9 +209,10 @@ export async function writeUncountedNoteMarker(
  * now, or null when nothing it asked about is left above the booking and the
  * marker has been closed. Its excess can only shrink: money another change left
  * above the booking is that change's to report. So an ask that names its note is
- * capped at what that note still leaves (`readStoppedNotes`, the cancel's own
- * reading): with the note back on the invoice, money a policy kept is not asked
- * about in its place. A note it can read nothing about caps nothing.
+ * capped at what that note still leaves (`readStoppedNoteCapCents`): with the
+ * note back on the invoice, money a policy kept is not asked about in its place.
+ * A note it can read nothing about caps nothing, nor does one split over another
+ * invoice: the ask then stands at its own excess and what is above the booking.
  *
  * On a cancelled booking the price says nothing, so all that is still kept
  * stands above it. The cancel itself cut the ask to what it kept above the price
@@ -234,7 +235,7 @@ export async function recheckUncountedNoteExcess(marker: {
     const facts = await readPaymentFacts(tx, payment.id);
     const above = await readAboveBooking(tx, facts);
     const { creditNoteId, excessCents } = snapshot.uncountedNote;
-    const noteCents = (creditNoteId === null ? undefined : (await readStoppedNotes(tx, facts)).get(creditNoteId)) ?? excessCents;
+    const noteCents = (creditNoteId === null ? null : await readStoppedNoteCapCents(tx, facts, creditNoteId)) ?? excessCents;
     const leftCents = Math.min(excessCents, noteCents, above.aboveCents);
     if (leftCents <= 0) {
       await tx.bookingEvent.updateMany({

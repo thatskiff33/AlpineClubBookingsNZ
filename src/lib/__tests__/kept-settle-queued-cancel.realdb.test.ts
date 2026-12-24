@@ -74,6 +74,10 @@ const REFUND = { noteId: "race-4449-refund", modificationId: "race-4449-modifica
 const OLD_CORRECTION = { noteId: "race-4449-old-correction", modificationId: "race-4449-modification-old" };
 // #5561: a later price rise, billed on its own supplementary invoice.
 const RISE_MODIFICATION_ID = "race-4449-modification-rise";
+// #5561: another booking, on whose invoice part of a split correction sits.
+const OTHER_BOOKING_ID = "race-4449-other-booking";
+const OTHER_PAYMENT_ID = "race-4449-other-payment";
+const OTHER_INVOICE_ID = "race-4449-other-invoice";
 const CHECK_IN = new Date("2027-09-01T00:00:00.000Z");
 const CHECK_OUT = new Date("2027-09-02T00:00:00.000Z");
 
@@ -139,7 +143,9 @@ async function clean(): Promise<void> {
   await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
   await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });
   await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING_ID } });
-  await prisma.booking.deleteMany({ where: { id: BOOKING_ID } });
+  await prisma.bookingEvent.deleteMany({ where: { bookingId: OTHER_BOOKING_ID } });
+  await prisma.payment.deleteMany({ where: { id: OTHER_PAYMENT_ID } });
+  await prisma.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
 }
 
 /**
@@ -454,6 +460,39 @@ async function keptWithCorrection(priceCents: number): Promise<void> {
   await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
   await syncNote(CORRECTION, 10_000);
   await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+}
+
+/** The REAL inbound credit-note sync of the AUTHORISED correction as Xero lists it: what it takes off each invoice. */
+async function syncSplitNote(allocations: Array<{ invoiceId: string; cents: number }>, updatedDateUTC: Date): Promise<void> {
+  const appliedCents = allocations.reduce((sum, { cents }) => sum + cents, 0);
+  await syncFakeXeroCreditNote({
+    creditNoteID: CORRECTION.noteId,
+    creditNoteNumber: `CN-${CORRECTION.noteId}`,
+    status: "AUTHORISED",
+    total: 150,
+    appliedAmount: appliedCents / 100,
+    remainingCredit: (15_000 - appliedCents) / 100,
+    updatedDateUTC,
+    allocations: allocations.map(({ invoiceId, cents }) => ({ invoice: { invoiceID: invoiceId }, amount: cents / 100 })),
+    payments: [],
+  });
+}
+
+/** $300 recorded on a kept settle at a $150 price, its $150 correction split: $100 on this booking's invoice, $50 on another booking's. All $150 counts refunded here (#5466). */
+async function keptWithSplitCorrection(): Promise<void> {
+  await prisma.booking.create({
+    data: {
+      id: OTHER_BOOKING_ID, memberId: MEMBER_ID, lodgeId: LODGE_ID, checkIn: new Date("2027-10-01T00:00:00.000Z"), checkOut: new Date("2027-10-02T00:00:00.000Z"),
+      status: "CONFIRMED", totalPriceCents: 10_000, finalPriceCents: 10_000,
+      payment: { create: { id: OTHER_PAYMENT_ID, amountCents: 10_000, source: "INTERNET_BANKING", status: "PENDING", reference: "BOOKING-RACE4449B", xeroInvoiceId: OTHER_INVOICE_ID } },
+    },
+  });
+  await bookInvoicedAndCutTo(15_000);
+  await queueModificationNote(CORRECTION, 15_000, { noteWording: "invoice-correction" });
+  await syncSplitNote([{ invoiceId: INVOICE_ID, cents: 10_000 }, { invoiceId: OTHER_INVOICE_ID, cents: 5_000 }], new Date("2026-06-30T11:00:00.000Z"));
+  await settleKept([{ id: CORRECTION.noteId, cents: 10_000 }]);
+  expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 15_000 });
+  expect(await excessMarkers()).toEqual([]);
 }
 
 /** The inbound cron's sweep, ten minutes after every marker was written: the uncounted excesses it emailed. */
@@ -1085,7 +1124,7 @@ async function paymentFigures() {
     expect(alerts).toMatchObject([{ uncountedExcessCents: 5_000, uncountedAskedByCancel: true }]);
     const { ibSettlementFigureParagraph } = await import("@/lib/ib-settlement-figure-note");
     const text = ibSettlementFigureParagraph({ keptReason: null, owed: null, hasSupplementaryInvoice: false, uncountedExcess: "$50.00", uncountedAskedByCancel: alerts[0]!.uncountedAskedByCancel });
-    expect(text).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit. That money is not owed back");
+    expect(text).toContain("it can include money the club's own cancellation or change policy kept on an earlier edit, and that money is not owed back");
     expect(text).not.toContain("is not in it");
   }, 60_000);
 
@@ -1104,6 +1143,17 @@ async function paymentFigures() {
     expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
     expect(await sweptExcesses()).toEqual([]);
     expect(await excessMarkers()).toEqual([]);
+  }, 60_000);
+
+  it.each([
+    { change: "its $50 taken off the other booking's invoice", stop: () => syncSplitNote([{ invoiceId: INVOICE_ID, cents: 10_000 }], new Date("2026-06-30T12:00:00.000Z")), cents: 5_000 },
+    { change: "voided whole", stop: () => voidNote(CORRECTION, 15_000), cents: 15_000 },
+  ])("MUTATION (#5561) EXCESS ALERT, SPLIT OVER TWO BOOKINGS' INVOICES: a 15,000c correction with 5,000c of it on another booking's invoice, $change, is emailed about for all $cents cents it stopped counting here", async ({ stop, cents }) => {
+    await keptWithSplitCorrection();
+    await stop();
+    expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 15_000 - cents });
+    expect(await excessMarkers()).toMatchObject([{ amountCents: cents, snapshot: { uncountedNote: { creditNoteId: CORRECTION.noteId, excessCents: cents } } }]);
+    expect(await sweptExcesses()).toEqual([cents]);
   }, 60_000);
 
   it("MUTATION (#5561) EXCESS AT THE CANCEL, STILL COUNTED: a correction still on the invoice leaves nothing above the price, so the cancel records nothing", async () => {

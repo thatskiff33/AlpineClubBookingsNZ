@@ -13,6 +13,7 @@ vi.mock("@/lib/xero-inbound/bank-transfer-payment-of-invoice", () => ({ decision
 vi.mock("@/lib/xero-inbound/shared-note-owner", () => ({ readEditNoteIdsOfBookings: mocks.noteIds, readNoteAllocationLinks: mocks.allocations }));
 
 import { IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON, IB_UNCOUNTED_NOTE_EXCESS_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
+import { readStoppedNoteCapCents } from "@/lib/xero-inbound/stopped-note-cents";
 import { recordCancelKeptNoteExcess } from "@/lib/xero-inbound/uncounted-note-cancel";
 
 const create = vi.fn();
@@ -266,5 +267,28 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.corrections.mockResolvedValue(new Set());
     await record();
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("what caps the recheck of an ask that names its note (#5561)", () => {
+  /** The links as the reader gives them: the switched-off ones only when asked for. */
+  const allocated = (links: Array<ReturnType<typeof allocation>>) =>
+    mocks.allocations.mockImplementation(async (_ids, _tx, options?: { includeInactive?: boolean }) => links.filter((link) => link.active || options?.includeInactive));
+
+  it("a note on this payment's invoice alone caps at what it takes less off it than it once did", async () => {
+    allocated([allocation("cn-1", 10_000), allocation("cn-1", 7_000, { active: true })]);
+    expect(await readStoppedNoteCapCents(tx, payment, "cn-1")).toBe(3_000);
+    allocated([allocation("cn-1", 10_000, { active: true })]);
+    expect(await readStoppedNoteCapCents(tx, payment, "cn-1")).toBe(0);
+  });
+
+  it.each([{ active: true }, { active: false }])("MUTATION: a note with a link to another invoice, active $active, gives no cap: its cents there counted on this payment too", async ({ active }) => {
+    allocated([allocation("cn-1", 10_000, { active: true }), allocation("cn-1", 5_000, { active, invoiceId: "inv-2" })]);
+    expect(await readStoppedNoteCapCents(tx, payment, "cn-1")).toBeNull();
+  });
+
+  it("a note no allocation was ever read for gives no cap", async () => {
+    allocated([]);
+    expect(await readStoppedNoteCapCents(tx, payment, "cn-1")).toBeNull();
   });
 });
