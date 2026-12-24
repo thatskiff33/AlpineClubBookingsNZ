@@ -15,8 +15,8 @@ None
   journal, all in that one transaction. On an open one it writes what it wrote before. The journal context is read before the transaction
   (`INV-LOCK-004`). The automatic match (`settleListedDashboardRefunds`) still takes only the Payment row, and now stores
   its email as owed in that same transaction and reads each listed refund's stored status under that row, so an old
-  listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds an
-  undone match's debt, and what a part close leaves of it, on other charges where its own is spent: a read under the locks its callers already hold. The
+  listing cannot match a refund already recorded as failed. The plan of a new card refund (`cardPlanHeldBackByTransaction`) holds a debt
+  an officer said a dashboard refund did not pay (its match undone, or recorded as paying none), and what a part close leaves of it, on other charges where its own is spent: a read under the locks its callers already hold. The
   failed-later writer takes the Payment row as before and reads the payment's answers
   under it. No lock site is added or moved, so the inventory (`INV-LOCK-003`) and `advisory-lock-guard.test.ts` are
   unchanged.
@@ -33,7 +33,7 @@ None
   an Undo and the runner, and an Undo and a refund failing later, each in both orders; and matching the refund to the new
   row beside "Paid another way" on that row, in both orders. A member merge is run first and the Undo after it, in
   sequence.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6046, #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
   #5793 built the answers and their locks, and #6027 made the journal follow them; this change keeps both orders and
   adds the closed case. #6039 changed how a stored alert is withdrawn, which the new email reuses (`ALERT_WITHDRAWN`).
   #5949, #5953, #5975, #5982 and #5986 hold back card cash still owed, and #5939, #5978 and #5981 read the owed figure:

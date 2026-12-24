@@ -906,12 +906,12 @@ more"), each linking to the booking; its **Open** link goes to that list, or to
 Background Jobs for operations still retrying (#4959). Payment and money check
 (#4910) lists need Finance and Membership view; unnamed-guest lists, Membership
 view.
-Card refunds Stripe gave up on are settled on their row, never by a new Stripe
-dashboard refund (#4368): **Paid another way**, a confirmed **Try the card
-again**, or **Nothing left owed** once a later Stripe refund, which its dialog
-names, covers it. A row may also offer **Record the Stripe refund**. **Refunds
-matched automatically** (#5535): a confirmed **Undo match** owes the money
-again. All are view-only without Finance edit.
+Card refunds Stripe gave up on settle on their row, never by a new
+dashboard refund (#4368): **Paid another way**, confirmed **Try the card
+again**, or **Nothing left owed** once a later refund, named in its
+dialog, covers it. Some offer **Record the Stripe refund**. **Refunds matched
+automatically** (#5535): confirmed **Undo match** owes it again. All need
+Finance edit.
 Voided card refund notes: read-only (#6010).
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)

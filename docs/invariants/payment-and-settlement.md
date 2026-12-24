@@ -4217,21 +4217,22 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   against recorded refunds alone, keeps the debt.
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
   skip cash open refunds owe** (ALP-1033, ALP-1035, ALP-1047,
-  ALP-1048, ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a duplicate capture's (#5955). Undone-match
-  debt (`INV-PAY-176`) spills onto other charges. Caps keep the superseded figure; short edit-review and
-  late-capture plans refuse.
-- **Doors:** cancellation and its preview; an edit's own-card plan, an edit
+  ALP-1048, ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a
+  duplicate capture's (#5955). Undone and "pays none" debt (`INV-PAY-176`)
+  spills onto other charges. Caps keep the superseded figure; short edit-review
+  and late-capture plans refuse.
+- **Doors:** cancellation, its preview; an edit's own-card plan, an edit
   review's; a refund request and its ceilings; a
   capacity race's plan, on its own capture (shortfall: a task);
   booking-change credit; a recovery row's first plan; manual
   hand-backs; "Paid another way" on another dead
   refund (closing the superseded refund uses its charge); primary
   handler's late-capture refund (`INV-PAY-178`).
-- **Group cancellation sizes every child past it under `lock(1)`**
+- **Group cancellation sizes children past it under `lock(1)`**
   (ALP-1060); its mirror writes bank receipts; the webhook refunds its late capture.
 - **The race.** The hand-off flips the charge captured under the Payment row,
-  then writes the refund row before closing its cancel row, so a queued claim
-  sees one live (`INV-LOCK-001`–`INV-LOCK-003`).
+  then writes the refund row before closing its cancel row: a queued claim sees
+  one live (`INV-LOCK-001`–`INV-LOCK-003`).
 - Proven by `superseded-capture-hold-back`,
   `cancel-card-refund-shortfall-preview` and `clipped-mirror-open-hand-back`
   (`.test.ts`), and `superseded-refund-*-hold-back`,
@@ -5096,7 +5097,7 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 Officers are told of automatic answers and can undo them (owner, #5535).
 
 - One live `CardRefundDashboardAnswer` (`undoneAt` null) per refund.
-- Automatic only with exactly one candidate, which no other unanswered
+- Automatic only with one candidate, which no other unanswered
   outside-app refund of that amount has. A candidate is an unmarked slice
   of the refund's amount on this charge, its debt raised by the refund's
   whole second. Off-charge and empty plans are not guessed. Else one open
@@ -5111,20 +5112,18 @@ Officers are told of automatic answers and can undo them (owner, #5535).
 - **Owed:** one that "pays none", or was undone, counts against a planned
   slice only by its mark (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
-  open row is never refused: it is unmarked, a re-queued one held again. A
-  closed row stays closed, its debt on a dead row
-  (`card_refund_still_owed_answer-<answer>`); refused unless the payment then
-  owes exactly the slice more. That row's debt counts as raised when first
-  raised (`owedSince`), so a later refund can be named on it. An Undo names the
-  answer shown.
+  open row is unmarked, a re-queued one held again. A closed row stays closed,
+  its debt on a dead row (`card_refund_still_owed_answer-<answer>`), dated from
+  when first raised (`owedSince`); refused unless the payment then owes exactly
+  the slice more. An Undo names the answer shown.
 - **Told:** an automatic match stores its alert in its transaction
-  (INV-INT-042), withdrawn if undone first; nothing waits on it.
+  (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
   owed on its own row (INV-PAY-142). A canceled one's mark clears, on status
   alone, unless another row owes it.
 - The journal follows in the transaction: `refund-answer:<id>` pays the
   debt through its slice's reservation; Undo reverses both once; cash
-  stands. The census lists disagreement.
+  stands.
 - The automatic writer locks the Payment row, an officer's `lock(1)` first. A
   lost claim writes nothing.
 - Pinned by `card-refund-dashboard-answer.test.ts` and siblings.
