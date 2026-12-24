@@ -147,6 +147,11 @@ describe("what a paid cancel keeps for a credit note no void reported (#5561)", 
     mocks.allocations.mockResolvedValue([allocation("cn-1", 10_000, { active: true }), allocation("cn-2", 5_000)]);
     await record({ paidAboveRefundableCents: 5_000 });
     expect(recorded()).toEqual([note("cn-2", 5_000, { withEarlierAlertsCents: 5_000 })]);
+    // It may ask about the same note again; the email says to look for money an earlier alert gave back (`settle-from-cash.test.ts`).
+    mocks.allocations.mockResolvedValue([allocation("cn-1", 5_000)]);
+    asks.mockResolvedValue([standingAsk(null, 5_000)]);
+    await record({ paidAboveRefundableCents: 10_000 });
+    expect(recorded()[1]).toEqual(note("cn-1", 5_000));
   });
 
   it("MUTATION: an ask not yet emailed that may share money with an emailed one says so too, though its figure stands", async () => {

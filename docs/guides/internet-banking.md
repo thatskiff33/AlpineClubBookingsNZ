@@ -107,7 +107,8 @@ When the email arrives:
 
 1. Check first whether the money has already gone back to the member, by a
    cancellation, a bank transfer or a credit. The credit note may have recorded a
-   refund.
+   refund, or an earlier alert may have been about the same one: never give the
+   same money back twice.
 2. Check the invoice in Xero. Refund or credit the amount only if the member paid
    it and has not had it back.
 3. If you give it back outside the app, have that recorded on the payment

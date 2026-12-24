@@ -91,7 +91,8 @@ function planAsks(asks: StandingAsk[], stopped: Map<string, number>, keptAboveCe
     .map(([creditNoteId, cents]) => ({ creditNoteId, cents: cents - reportedCents(asks, creditNoteId) }))
     .filter(({ cents }) => cents > 0);
   // An ask that named no note may be about any of them, so one still to be emailed speaks for these first. One already
-  // emailed does not: its note may be back on the invoice, and the shared total below covers any cents they share.
+  // emailed does not: its note may be back on the invoice, and silence would lose another's money. So the new ask can be
+  // about the same note, and the email always says to look for money an earlier alert already gave back.
   const stoppedCents = unreported.reduce((sum, note) => sum + note.cents, 0) - reportedCents(waiting, null);
   const excessCents = Math.max(0, Math.min(leftCents, stoppedCents));
 
