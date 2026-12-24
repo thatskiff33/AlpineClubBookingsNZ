@@ -44,5 +44,5 @@ None
   an error log. That exposes, for those minutes, a match still waiting for its email: the first send failed or never
   started, nobody was eligible, or the runner made it and the sweep was to send it. Each still shows in the list. An
   older worker that closes a debt an Undo raised would leave that close unmatched in the journal, so the deploy note asks
-  officers not to use Undo until only the new release runs. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
+  officers not to use Undo until only the new release runs, and not to close such a debt after a rollback. Guide: `docs/CONCURRENCY_AND_LOCKING.md`.
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.

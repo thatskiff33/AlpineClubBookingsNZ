@@ -514,7 +514,7 @@ export async function dashboardRefundChoicesByOperation(
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { id: answer.stripeRefundId, createdSeconds });
+      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { id: answer.stripeRefundId, createdSeconds, amountCents: answer.amountCents });
       if (!answer.answered) {
         if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
       } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });

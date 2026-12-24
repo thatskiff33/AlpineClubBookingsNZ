@@ -647,8 +647,8 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > minutes after a send that failed, and a day later when nobody could receive
 > it. It is dropped for good if the match is undone, or Stripe fails that
 > refund, before any officer has it. If one officer already has it, a copy that
-> failed for another can still arrive afterwards; Stuck States shows whether the
-> match still stands.
+> could not be sent to another officer is tried again later, and can still arrive
+> after the match is undone; Stuck States shows whether the match still stands.
 >
 > During the switch to this version, a server still running the version before
 > does not know this alert. A match it makes sends no email, and one still

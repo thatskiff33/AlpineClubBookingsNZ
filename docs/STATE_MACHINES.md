@@ -6406,6 +6406,11 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
+(none)                (#5535 a refund recorded as paying none, or whose match
+                       was undone, failing later: no row changes and none is
+                       raised. The officers are emailed once
+                       (not-resent-answered); a debt it was once matched to
+                       stays on its own row; INV-PAY-176)
 PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        undone and the mark cleared, guarded on status alone;
                        left when another row already owes that failure, and on

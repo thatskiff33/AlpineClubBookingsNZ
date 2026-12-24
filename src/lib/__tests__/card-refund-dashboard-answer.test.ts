@@ -214,6 +214,11 @@ describe("a debt an Undo owes again", () => {
     expect(dashboardRefundCandidates(refund(), [later("re_other"), later()], CHARGE)).toEqual([]);
   });
 
+  it("MUTATION: what a part close left of that debt is not the refund's, so its question is not asked there", () => {
+    const rest = debt({ ...later("re_dash"), slices: [{ index: 0, amountCents: 1_500, paymentTransactionId: CHARGE, undoneRefundId: "re_dash" }] });
+    expect(debtCouldBePaidBy(rest, refund())).toBe(false);
+  });
+
   it("MUTATION: only the slice the Undo owes again is a candidate on a newer debt", () => {
     const two = debt({ raisedAtMs: RAISED + 86_400_000, slices: [
       { index: 0, amountCents: 4_000, paymentTransactionId: CHARGE },

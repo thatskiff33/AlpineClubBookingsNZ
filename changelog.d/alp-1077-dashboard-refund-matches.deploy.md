@@ -4,8 +4,10 @@ operator
 
 ## What to do
 
-During the deploy, while the old and new versions both run, ask the finance officers not to use **Undo match** on Admin → Stuck States. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
+During the deploy, while the old and new versions both run, ask the finance officers not to use **Undo match** on **Admin → Help & system → Stuck States**. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
+
+If you go back to the old version after an officer has used **Undo match** on a closed card refund, ask the officers not to close the card refund that the Undo raised again until the new version is running, for the same reason.
 
 ## How to check it worked
 
-Once only the new version is running, the **Refunds matched automatically** list on Stuck States opens, and officers can use **Undo match** again.
+Confirm only the new version is serving requests and running background jobs before telling officers they can use **Undo match** again.

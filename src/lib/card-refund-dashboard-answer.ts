@@ -70,13 +70,17 @@ export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: num
 /**
  * #5535: whether a refund could be a debt's at all - the one test every reader below asks. The debt was raised in time
  * (`debtRaisedByRefund`), or it is the row of its own an Undo of THIS refund's match raised after the old row closed:
- * newer than the refund, but the same debt, so an Undo made by mistake can be answered "this debt".
+ * newer than the refund, but the same debt, so an Undo made by mistake can be answered "this debt". Not what a part
+ * close left of that debt: it is no longer the refund's amount, so no answer could name it.
  */
 export function debtCouldBePaidBy(
-  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "undoneRefundId">[] },
-  refund: { id: string; createdSeconds: number },
+  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "undoneRefundId" | "amountCents">[] },
+  refund: Pick<DashboardRefundView, "id" | "createdSeconds" | "amountCents">,
 ): boolean {
-  return debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => slice.undoneRefundId === refund.id);
+  return (
+    debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) ||
+    debt.slices.some((slice) => slice.undoneRefundId === refund.id && slice.amountCents === refund.amountCents)
+  );
 }
 
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */

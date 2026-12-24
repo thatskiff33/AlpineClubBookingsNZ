@@ -202,7 +202,10 @@ dashboard, or an older group refund - that fails is not asked for again and is
 not counted under Refunds owed. The officers are emailed with its Stripe refund
 id, and the [audit log](audit-log.md) records it under **Payment**. Find it in
 the Stripe dashboard: if the member is still owed, pay them another way and
-record it - never with a new refund in the Stripe dashboard. Raise no refund note for it in Xero: the card refund
+record it - never with a new refund in the Stripe dashboard. If an officer
+recorded that it paid no debt here, or undid its match to one, a card refund it
+was once matched to is owed, or already settled, on its own row: settle that
+row, and don't pay it a second time. Raise no refund note for it in Xero: the card refund
 credit note raised while Stripe counted it, if there is one, already records
 it, and a second note would credit them twice. If they are no longer owed, the Xero
 reconciliation report lists that note as refund coverage above the refunded
