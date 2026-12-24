@@ -28,10 +28,10 @@ None
   and `card-refund-void-queued-note.realdb.test.ts`: a busy link, a refund committing while the marking waits, a void
   landing between the run's two reads, a void landing after a Retry was queued, a resolve committing between the
   marking's reads, one withdrawn between them, and a marking that waits for each of its two locks on its own.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6024, #6008, #5834, #5841, #5831, #5824, #5769, #5761, #5734, #5737, #5722. Open: #6025 (ALP-958).
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6024, #6008, #5834, #5841, #5831, #5824, #5769, #5761, #5734, #5737, #5722, #6025, #6027.
   #6008 made bank-transfer card notes ask an officer; this change shares its marker writer and its voided-note reading
-  rather than adding a second. #6025 changes `xero-operation-outbox.ts` too; it had not merged when this branch last
-  took `main`, and whichever lands second merges `main` in. Counterpart writers: officers' resolves that record a note
+  rather than adding a second. #6025 and #6027 merged first and are in this branch: #6025 changes only primary invoice creates in
+  `xero-operation-outbox.ts`, never a refund note, and #6027 writes the member-money journal, not a Xero note. Counterpart writers: officers' resolves that record a note
   (`claimResolveRecordingRefundNote`, `withdrawResolveRecordingRefundNote`) and every refunded-total writer take
   `lock(1)` or the Payment row first. The plain resolve and its withdrawal (`claimResolvedInXeroMark`,
   `withdrawResolvedInXeroMark`) and a card refund reversal's run take neither, so the marking orders its reads around
