@@ -95,6 +95,8 @@ describe("the row a still-owed rest was first owed on", () => {
     // Undone, part closed, then undone again: `by` says what first took the debt off the origin.
     expect(await chain("card_refund_still_owed_answer-ans2")).toEqual(["op-1", "undone-answer"]);
     expect(await chain("card_refund_still_owed_answer-ans3")).toEqual(["op-1", "part-close"]);
+    // Every row it came off, nearest first: a refund can fail on any of them.
+    expect((await cardRefundStillOwedChain(db, "card_refund_still_owed_answer-ans2"))?.rows.map((row) => row.id)).toEqual(["op-3", "op-2", "op-1"]);
     expect(await chain("card_refund_still_owed_answer-none")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-gone")).toBeNull();
     expect(await chain("card_refund_still_owed_answer-")).toBeNull();

@@ -67,11 +67,12 @@ export async function cardRefundStillOwedOrigin(store: OriginStore, idempotencyK
   return (await cardRefundStillOwedChain(store, idempotencyKey))?.origin ?? null;
 }
 
-/** That row, and what first carried the debt off it (`by`): a part close, or the Undo of its match. */
+/** That row, what first carried the debt off it (`by`: a part close, or the Undo of its match), and every row it came off, nearest first. */
 export async function cardRefundStillOwedChain(
   store: OriginStore,
   idempotencyKey: string,
-): Promise<{ origin: CardRefundStillOwedOrigin; by: CardRefundStillOwedSource["kind"] } | null> {
+): Promise<{ origin: CardRefundStillOwedOrigin; by: CardRefundStillOwedSource["kind"]; rows: CardRefundStillOwedOrigin[] } | null> {
+  const rows: CardRefundStillOwedOrigin[] = [];
   let key = idempotencyKey;
   let source = cardRefundStillOwedSource(key);
   for (let links = 0; source !== null && links < MAX_LINKS; links += 1) {
@@ -79,10 +80,11 @@ export async function cardRefundStillOwedChain(
     if (!operationId) return null;
     const closed = await store.paymentRecoveryOperation.findUnique({ where: { id: operationId }, select: CARD_REFUND_STILL_OWED_ORIGIN_SELECT });
     if (!closed) return null;
+    rows.push(closed);
     const by = source.kind;
     key = closed.idempotencyKey;
     source = cardRefundStillOwedSource(key);
-    if (source === null) return { origin: closed, by };
+    if (source === null) return { origin: closed, by, rows };
   }
   return null;
 }

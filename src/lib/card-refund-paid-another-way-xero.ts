@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { Prisma } from "@prisma/client";
-import { cardRefundStillOwedOrigin } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundStillOwedChain } from "@/lib/card-refund-still-owed-origin";
 
 import type { ClubTimeZone } from "@/lib/club-time";
 import { decideLateCapture } from "@/lib/late-capture-kept-xero-rules";
@@ -354,10 +354,12 @@ export async function failedLaterCardNoteCoverCents(
 ): Promise<number> {
   // #4516 review M4: a still-owed rest is the rest of the row it was first owed
   // on, so the failed refunds that row owed are this rest's to answer too, up
-  // to the rest. Read on its own, its fresh plan records none, and a bank note
-  // would be queued for money a card note already credits.
-  const origin = await cardRefundStillOwedOrigin(db, operation.idempotencyKey);
-  const failedCents = Math.min(operation.amountCents, failedRefundCentsOf(origin ?? operation));
+  // to the rest. Its fresh plan records none, and a bank note would be queued
+  // for money a card note already credits. #5535: a refund an officer recorded
+  // on a still-owed row can fail there too, so the row's own count beside
+  // those of every row its debt came off.
+  const carriedFrom = (await cardRefundStillOwedChain(db, operation.idempotencyKey))?.rows ?? [];
+  const failedCents = Math.min(operation.amountCents, [operation, ...carriedFrom].reduce((sum, row) => sum + failedRefundCentsOf(row), 0));
   if (failedCents <= 0) return 0;
   const payment = await db.payment.findUnique({ where: { id: paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
   if (!payment) return 0;
