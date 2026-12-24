@@ -283,6 +283,14 @@ describe("#5535: a dashboard refund's match undone after the appeal's card refun
     expect(approvedAppealRefundedCents(2_500, outcome ?? {})).toBe(1_800);
   });
 
+  it("MUTATION: where both rows were closed as paid another way in part, both unpaid rests count", async () => {
+    const paid = owedAgain("ans1", { status: "SUCCEEDED", succeededAt: new Date("2026-06-22T00:00:00.000Z") });
+    const close = (id: string, amountCents: number, raisedAmountCents: number) =>
+      ({ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(id, { xeroRefundNote: "now" }), status: "COMPLETED", amountCents, raisedAmountCents });
+    const outcome = await outcomeOf(db({ operations: [closedRow, paid], answers, tasks: [close("op-1", 1_300, 1_500), close("op-ans1", 600, 1_000)] }));
+    expect(outcome).toMatchObject({ cardRefundOwedCents: 0, cardRefundClosedUnpaidCents: 600 });
+  });
+
   it("another card refund's undone match is not this appeal's, and nothing more is read where no debt is owed again", async () => {
     expect(await outcomeOf(db({ operations: [closedRow, owedAgain("ans1")], answers: [{ id: "ans1", paymentRecoveryOperationId: "op-other" }] }))).toMatchObject({ cardRefundState: "made", cardRefundOwedCents: 0 });
     const store = db();
