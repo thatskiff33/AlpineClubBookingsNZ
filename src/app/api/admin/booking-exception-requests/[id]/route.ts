@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE } from "@/lib/booking-request-write-copy";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { clubTime } from "@/lib/club-time/server";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
-
 import { ApiError } from "@/lib/api-error";
 import { logAudit } from "@/lib/audit";
 import logger from "@/lib/logger";
@@ -652,7 +652,7 @@ export async function PATCH(
         id,
         status: "REQUESTED",
         keptPending: true,
-        error: "The approval could not be completed. The request is still pending.",
+        error: REQUEST_APPROVAL_NOT_COMPLETED_MESSAGE,
       },
       { status: 500 },
     );
