@@ -211,7 +211,9 @@ export function BookingWorkPartyRemoveControls({
               </p>
             )}
           </div>
-          <DialogFooter className="gap-2">
+          {/* Three nowrap buttons can outgrow the dialog, so the row wraps
+              (gap, not space-x, spaces wrapped rows). */}
+          <DialogFooter className="gap-2 sm:flex-wrap sm:space-x-0">
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
               Cancel
             </Button>

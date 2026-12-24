@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
-import { TOKEN_PATH_PREFIXES } from "@/lib/token-bearing-url";
+import { TOKEN_PATH_PREFIXES, TOKEN_QUERY_KEYS } from "@/lib/token-bearing-url";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
@@ -132,6 +132,55 @@ describe("no log records the address of a [token] route in full", { timeout: CEN
     const pattern = new RegExp(expression.replaceAll("(?i)", ""), "g");
     for (const { address } of tokenRoutes) {
       for (const logged of [address, ...redirectsTo(address)]) {
+        expect(logged.replace(pattern, "$1$2$3REDACTED")).toBe(logged.replace(TOKEN, "REDACTED"));
+      }
+    }
+  });
+});
+
+/**
+ * A credential in an address's query. Every key is listed by hand in
+ * `TOKEN_QUERY_KEYS`: nothing on disk says which query parameter is a secret.
+ */
+describe("no log records a credential in an address's query", () => {
+  // The shape `encodePreviewGrant` makes: two base64url parts.
+  const GRANT = `${TOKEN}.${TOKEN}`;
+  const DISPLAY = `/display?previewGrant=${GRANT}`;
+  const addresses = [
+    DISPLAY,
+    `/api/display/state?previewGrant=${GRANT}`,
+    `/display?lodge=1&previewGrant=${GRANT}`,
+    ...redirectsTo(DISPLAY),
+    ...redirectsTo(`/display?lodge=1&previewGrant=${GRANT}`),
+  ];
+
+  it.each(addresses)("the application redacts %s", (address) => {
+    expect(redactSensitiveText(`GET ${address}&ref=1 200`)).toBe(
+      `GET ${address.replace(GRANT, "[REDACTED]")}&ref=1 200`,
+    );
+  });
+
+  it.each(caddyRules)("Caddy's %s rule redacts a preview grant", (_field, expression) => {
+    const pattern = new RegExp(expression.replaceAll("(?i)", ""), "g");
+    for (const address of addresses) {
+      expect(`${address}&ref=1`.replace(pattern, "$1$2$3REDACTED")).toBe(
+        `${address.replace(GRANT, "REDACTED")}&ref=1`,
+      );
+    }
+  });
+
+  it.each(caddyRules)("Caddy's %s rule names the same query keys", (_field, expression) => {
+    // The spelling is compared too: `client_secret` alone would miss `client-secret`.
+    const keys = TOKEN_QUERY_KEYS.map((key) => key.replaceAll("_", "[_-]?")).join("|");
+    expect(expression).toContain(`((?i)(?:[?&]|%(?:25)*(?:3F|26))(?:${keys})(?:=|%(?:25)*3D))`);
+  });
+
+  it.each(TOKEN_QUERY_KEYS)("%s is redacted by both, plain and inside a login redirect", (key) => {
+    const address = `/page?${key}=${TOKEN}`;
+    for (const logged of [address, ...redirectsTo(address)]) {
+      expect(redactSensitiveText(logged)).toBe(logged.replace(TOKEN, "[REDACTED]"));
+      for (const [, expression] of caddyRules) {
+        const pattern = new RegExp(expression.replaceAll("(?i)", ""), "g");
         expect(logged.replace(pattern, "$1$2$3REDACTED")).toBe(logged.replace(TOKEN, "REDACTED"));
       }
     }
