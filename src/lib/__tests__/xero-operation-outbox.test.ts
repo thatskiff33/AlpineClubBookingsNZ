@@ -896,9 +896,9 @@ describe("enqueueXeroBookingInvoiceOperation", () => {
         ).resolves.toMatchObject({ queueOperationId: "op_new" });
 
         // Whether ANY other create records an edit's ask: a newer one that does not must not hide it.
-        const { OR: _xeroWouldEmail, status: _canRun, ...ofThisInvoice } = runningCreateMarking.where;
+        const { correlationKey, direction, entityType, operationType, localModel, localId } = runningCreateMarking.where;
         expect(lateReads()).toEqual([
-          [{ where: { ...ofThisInvoice, id: { not: "op_new" }, invoiceEmailDelivery: "ASKED_BY_EDIT" }, select: { id: true } }],
+          [{ where: { correlationKey, direction, entityType, operationType, localModel, localId, id: { not: "op_new" }, invoiceEmailDelivery: "ASKED_BY_EDIT" }, select: { id: true } }],
         ]);
         expect(mocks.updateManyOperation.mock.calls).toEqual([
           [{ ...runningCreateMarking, where: { ...runningCreateMarking.where, id: "op_new" } }],

@@ -762,7 +762,8 @@ async function expectFeeAskedOnNewPrimaryInvoice(): Promise<void> {
     await moveByDates();
     await drainXeroWork();
     const [edits] = await primaryInvoiceOps();
-    await prisma.xeroSyncOperation.update({ where: { id: edits!.id }, data: { status: "FAILED" } });
+    // Older than the next by more than the frozen clock would make it, so the next is the newest for certain.
+    await prisma.xeroSyncOperation.update({ where: { id: edits!.id }, data: { status: "FAILED", createdAt: new Date("2026-06-30T00:00:00.000Z") } });
     // One a marking missed: newer than the edit's, and still recorded as to be sent.
     const missed = (await outbox.enqueueXeroBookingInvoiceOperation(BOOKING_ID, { invoiceEmailDelivery: "SEND" })).queueOperationId!;
     await prisma.xeroSyncOperation.update({ where: { id: missed }, data: { status: "FAILED" } });

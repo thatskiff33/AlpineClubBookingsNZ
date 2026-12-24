@@ -229,7 +229,7 @@ async function markCreatesThatCanRun(bookingId: string, paymentId: string, live:
   if (marked.count > 0) {
     logger.info(
       { ...read, creates: marked.count },
-      "A booking edit asked the member itself while this booking's primary Xero invoice create was under way, so a retry of it will not have Xero email the invoice, nor will that run unless it has already (#5603)",
+      "A booking edit asked the member itself while this booking's primary Xero invoice create could still run, so no later run of it will have Xero email the invoice, nor will one under way unless it has already (#5603)",
     );
   } else if (live && !xeroEmailsNothingOn(readXeroInvoiceEmailInstruction(live.invoiceEmailDelivery))) {
     logger.warn(

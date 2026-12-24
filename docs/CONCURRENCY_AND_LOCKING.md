@@ -848,12 +848,12 @@ Limits. The first three favour the email:
   the first fails, the create fails before any invoice exists.
 - A marking that fails beside a live create, or after the insert, is logged, not
   thrown, so the edit still queues its credit allocation; so is a failed read, or
-  mark, after another caller's insert. A failure of the first statement alone
-  loses nothing: the last one covers the same creates and still runs. A create of the invoice may then stay
+  mark, after another caller's insert. A create of the invoice may then stay
   unmarked and Xero may email it, on that run or a retry. The log gives the row
   the caller was handed, its status and instruction, and the key all the
   invoice's creates share, and tells the officer to check Xero and give the
-  member the net amount.
+  member the net amount. Where only the first statement fails, nothing is lost:
+  the last one covers the same creates and still runs.
 - A marking that fails with no live create is thrown, and the edit queues
   neither a create nor an allocation, as before this change.
 - If the process dies between the edit's commit and the mark, there is no mark,
