@@ -24,6 +24,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { cardRefundVoidRaceFixture, type CardRefundVoidRaceFixture } from "./support/card-refund-void-race-fixture";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const P = "race-6010h";
@@ -290,6 +291,25 @@ let f: CardRefundVoidRaceFixture;
         await expect(retry(rowId)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(ASKED) });
         expect(await f.prisma.xeroSyncOperation.count({ where: { correlationKey: { contains: rowId } } })).toBe(0);
         expect(await listed(rowId)).toEqual({ supported: false, reason: expect.stringContaining(ASKED), awaitsRefundNoteAnswer: true });
+      });
+
+      it.each([
+        ["a queued note's row", {}],
+        ["an older release's row, with no queue type and no watermark", { queueType: null, correlationKey: null, requestPayload: { allocation: { amount: 50 } } }],
+      ])("MUTATION: voided after the Retry of %s was queued: the retry is skipped, no note is made, and the failed row still says it waits", async (_, shape) => {
+        await f.cardPayment();
+        await f.cardRefund(5_000);
+        const rowId = (await f.enqueue(5_000)).queueOperationId!;
+        await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "FAILED", lastErrorMessage: "Xero refused the credit note", ...shape } });
+        await retry(rowId);
+        await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+
+        const { processQueuedXeroOperationRetries } = await import("@/lib/xero-operation-queue");
+        const result = await processQueuedXeroOperationRetries({ limit: 1 }, CLUB_FORMAT_TEST);
+
+        expect(result).toMatchObject({ processed: 1, succeeded: 0, failed: 0, skipped: 1 });
+        expect(f.made()).toEqual([]);
+        expect(await listed(rowId)).toMatchObject({ awaitsRefundNoteAnswer: true });
       });
 
       it("a refund beside the held one is still the app's to raise, so Retry goes ahead and the row is not marked", async () => {

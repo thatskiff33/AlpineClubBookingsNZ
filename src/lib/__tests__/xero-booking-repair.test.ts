@@ -1177,6 +1177,25 @@ describe("runBookingXeroRepair", () => {
     });
   });
 
+  // `INV-ADDPAY-041`: the app never replaces a voided card note by itself, so the
+  // automatic arm asks for the rest alone.
+  describe("#6010: a cancelled card booking whose $50 refund note was voided", () => {
+    it.each([
+      ["$30 beside it was never raised: asks for the $30", 8000, [{ paymentId: "payment_1", refundAmountCents: 3000 }]],
+      ["nothing else is owed: asks for nothing", 5000, []],
+    ])("MUTATION: %s", async (_, refundedCents, asked) => {
+      const deps = createDependencies({
+        bookings: [makeBooking({ status: "CANCELLED", payment: { ...makeBooking().payment, refundedAmountCents: refundedCents, status: "PARTIALLY_REFUNDED" } })],
+        links: [paymentLink({ id: "link_void", xeroObjectType: "CREDIT_NOTE", xeroObjectId: "cn_void", role: "REFUND_CREDIT_NOTE", active: false, metadata: { amountCents: 5000, perDelta: true, status: "VOIDED" } })],
+      });
+      deps.readRefundCreditNoteGap = vi.fn().mockResolvedValue(refundCreditNoteGap({ cashRefundCents: refundedCents, uncoveredCents: refundedCents, cardHold: { awaitingOfficerCents: 5000, noneNeededCents: 0 } }));
+
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
+
+      expect(report.passes[0].bookings[0].actions.filter((action) => action.type === "QUEUE_REFUND_CREDIT_NOTE").map((action) => action.payload)).toEqual(asked);
+    });
+  });
+
   describe("#4685: the missing account-credit note names its credit", () => {
     const credit = (id: string, amountCents: number) => ({
       id, amountCents, type: "CANCELLATION_REFUND", description: "Cancellation refund for booking booking_",
