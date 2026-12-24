@@ -2327,7 +2327,7 @@ describe("ADR-004 §1 consent declarations (#2785)", () => {
     // One event reference and nothing else: in what the model is told, in what is
     // required, and in what the parser really accepts.
     const eventRef = z.string().min(20).max(40).regex(/^[a-z0-9]+$/);
-    const wrongInputs = [
+    const wrongInputs: Record<string, unknown>[] = [
       {
         inputSchema: {
           ...exempt.inputSchema,
