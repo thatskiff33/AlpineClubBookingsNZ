@@ -42,9 +42,14 @@ import {
   XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
 } from "@/lib/booking-email-suppression";
 import {
+  BOOKING_FRESH_COPY_LABELS,
+  BOOKING_FRESH_COPY_TEMPLATES,
+} from "@/lib/booking-fresh-email-copy-templates";
+import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
 } from "@/lib/email-message-audit-defaults";
+import { shouldPersistEmailHtml } from "@/lib/email/internal";
 import {
   EMAIL_RETRY_MAX_ATTEMPTS,
   FIRST_EMAIL_ATTEMPT,
@@ -120,6 +125,17 @@ const XERO_SENT_TEMPLATES: ReadonlySet<string> = new Set([
   XERO_GROUP_SETTLEMENT_INVOICE_EMAIL_TEMPLATE,
 ]);
 
+/**
+ * The emails an officer can send again from the booking's own page, by the title that
+ * page gives them. Only the ones a row may name: saying the page also sends a payment
+ * link would tell the operator what an `other_notice` row was.
+ */
+const FRESH_COPY_TITLES = BOOKING_FRESH_COPY_TEMPLATES.filter((template) =>
+  NAMED_TEMPLATES.has(template),
+)
+  .map((template) => BOOKING_FRESH_COPY_LABELS[template].title.toLowerCase())
+  .join(" or ");
+
 function projectTemplate(value: unknown): string {
   const name = String(value ?? "");
   if (NAMED_TEMPLATES.has(name)) return name;
@@ -148,10 +164,25 @@ type DeliveryFacts = {
   attempts: number;
   blocked: boolean;
   handoverState: EmailHandoverState | null;
+  /** Whether this template's wording is kept, without which nothing can replay it. */
+  keepsCopy: boolean;
   sent: boolean;
 };
 
 const HELD_BY_ENVIRONMENT = "held_by_environment_settings";
+const ACCEPTED_BY_MAIL_SERVER = "accepted_by_mail_server";
+const BOUNCED_AFTER_SENDING = "bounced_after_sending";
+
+/**
+ * The outcomes that prove the email was handed to the mail server, and so the only ones
+ * `lastAttemptAt` is returned beside. The column is NOT "last tried" in general: it is
+ * also set when the row is written, by the stranded-email sweep on an email nobody sent,
+ * when a row is retired, and back-dated when an officer presses Try again.
+ */
+const PROVES_A_HAND_OVER: ReadonlySet<string> = new Set([
+  ACCEPTED_BY_MAIL_SERVER,
+  BOUNCED_AFTER_SENDING,
+]);
 
 /**
  * What one row says happened, by status.
@@ -159,10 +190,16 @@ const HELD_BY_ENVIRONMENT = "held_by_environment_settings";
  * NOT `keyedEmailRowState` (`src/lib/email/keyed-email-state.ts`), and deliberately so.
  * That rule decides whether a member counts as TOLD, for a caller about to act on it,
  * and it reads the stored bodies and the replay window to do it. This role is granted
- * neither body, so whether the retry job will replay a failed row is not something it
- * can know; it reports only what the granted columns show, and the scope line says
- * where to look for the rest. What the two do share, the ceiling, the first attempt and
- * the unconfirmed-delivery rule, comes from `retry-selection.ts`.
+ * neither body, so it cannot know that the retry job WILL replay a failed row. It can
+ * know that the job will NOT: a template whose wording is never kept has nothing to
+ * replay, and `shouldPersistEmailHtml` answers that from the granted template name. What
+ * the two do share, the ceiling, the first attempt and the unconfirmed-delivery rule,
+ * comes from `retry-selection.ts`.
+ *
+ * `failed_no_copy_to_resend` BESIDE `other_notice` NARROWS WHAT THE EMAIL WAS, and that
+ * is accepted: wording is withheld from storage because it carried a code or a link, so
+ * the operator could infer that much. It cannot single out the declined-card notices the
+ * name is hidden for, because those keep their wording.
  *
  * A STORED BLOCK REASON CAN BE OUT OF DATE. The gate that writes it runs before any
  * hand-over, but a retry that later claims the row leaves the reason there until it
@@ -175,24 +212,23 @@ const OUTCOME_BY_STATUS: Record<
   EmailLogStatus,
   (facts: DeliveryFacts) => string
 > = {
-  SENT: () => "accepted_by_mail_server",
+  SENT: () => ACCEPTED_BY_MAIL_SERVER,
   QUEUED: ({ attempts, handoverState }) =>
     handoverState === "PENDING" && attempts === FIRST_EMAIL_ATTEMPT
       ? "waiting_to_send"
       : "handed_over_unconfirmed",
-  FAILED: ({ attempts, blocked, handoverState }) => {
+  FAILED: ({ attempts, blocked, handoverState, keepsCopy }) => {
     if (blocked && (handoverState === null || handoverState === "PENDING")) {
       return HELD_BY_ENVIRONMENT;
     }
     if (isUnconfirmedDeliveryAwaitingOfficer({ attempts, handoverState })) {
       return "may_have_been_sent_unconfirmed";
     }
-    return attempts >= EMAIL_RETRY_MAX_ATTEMPTS
-      ? "failed_no_more_retries"
-      : "failed_below_retry_ceiling";
+    if (attempts >= EMAIL_RETRY_MAX_ATTEMPTS) return "failed_no_more_retries";
+    return keepsCopy ? "failed_below_retry_ceiling" : "failed_no_copy_to_resend";
   },
   BOUNCED: ({ handoverState, sent }) => {
-    if (sent) return "bounced_after_sending";
+    if (sent) return BOUNCED_AFTER_SENDING;
     return handoverState === "PENDING"
       ? "address_blocked_before_sending"
       : "bounced_or_address_blocked";
@@ -211,10 +247,11 @@ function isKeyOf<K extends string>(
   return Object.hasOwn(record, value);
 }
 
-/** The two fields that read the delivery columns, decided together. */
+/** The three fields that read the delivery columns, decided together. */
 function projectDelivery(row: Record<string, unknown>): {
   outcome: string;
   blockReason: string | null;
+  lastAttemptAt: string | null;
 } {
   const status = String(row.delivery_status ?? "");
   const block =
@@ -231,17 +268,21 @@ function projectDelivery(row: Record<string, unknown>): {
     !(handover === null || isKeyOf(HANDOVER_STATES, handover)) ||
     attempts === null
   ) {
-    return { outcome: UNRECOGNISED_STATE, blockReason };
+    return { outcome: UNRECOGNISED_STATE, blockReason, lastAttemptAt: null };
   }
   const outcome = OUTCOME_BY_STATUS[status]({
     attempts,
     blocked: block !== null,
     handoverState: handover,
+    keepsCopy: shouldPersistEmailHtml(String(row.template_name ?? "")),
     sent: instantOrNull(row.sent_at) !== null,
   });
   return {
     outcome,
     blockReason: outcome === HELD_BY_ENVIRONMENT ? blockReason : null,
+    lastAttemptAt: PROVES_A_HAND_OVER.has(outcome)
+      ? instantOrNull(row.last_attempt_at)
+      : null,
   };
 }
 
@@ -307,9 +348,9 @@ const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
   id: DIAGNOSTICS_EMAIL_DELIVERY_STATE_TOOL_ID,
   source: "select_only_sql",
   label: "Whether booking emails were sent",
-  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it was for (booking_owner; another_member, somebody other than the booking's owner; no_member_recorded; member_record_missing, a member record since merged or removed; or unrecognised_state, usually because the booking itself is gone), and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "handed_over_unconfirmed" means a send started, or may have, and no result is recorded. "waiting_to_send" on an email recorded more than ${NEVER_SENT_AFTER_DAYS} days ago means it was never sent. "failed_below_retry_ceiling" can include an email not yet tried, or one whose earlier send was cut off and may have arrived, and this tool cannot tell whether the retry job will send it again; "failed_no_more_retries" may never have been tried either. "withheld_by_choice" means the booking's "No emails" switch was on, or whoever created the booking chose not to email the member: this tool cannot tell which. retryCounter is a stored counter that is also set to its limit to stop retries: never report it as how many times an email was sent or tried. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
+  description: `Shows what happened to the booking emails recorded for ONE selected booking, or for ONE selected member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, newest first, at most ${AID6B_HISTORY_ROW_LIMIT}. Use it when someone says they never got an email. Each row gives the kind of email, its outcome, why it was held if it was, who it was for (booking_owner; another_member, somebody other than the booking's owner; no_member_recorded; member_record_missing, a member record since merged or removed; or unrecognised_state, usually because the booking itself is gone), and when. "accepted_by_mail_server" means the mail server took it: never report it as delivered to an inbox or as read. "handed_over_unconfirmed" means a send started, or may have, and no result is recorded. "waiting_to_send" on an email recorded more than ${NEVER_SENT_AFTER_DAYS} days ago means it was never sent. "failed_below_retry_ceiling" can include an email not yet tried, or one whose earlier send was cut off and may have arrived, and this tool cannot tell whether the retry job will send it again. "failed_no_copy_to_resend" failed, or was stopped before it was sent, and the retry job never sends it again, because its wording is not kept; the feature that sent it may send its own again. "failed_no_more_retries" may never have been tried, or may have arrived from an earlier send that was cut off. "withheld_by_choice" means the booking's "No emails" switch was on, or whoever created the booking chose not to email the member: this tool cannot tell which. retryCounter is a stored counter that is also set to its limit to stop retries: never report it as how many times an email was sent or tried. lastAttemptAt is given only for an email the mail server took; empty does not mean it was never tried. "other_notice" is an email whose kind this tool does not name: say only that there is one. It never returns an address, a subject line, the wording, an error message or any id, and it is READ ONLY: it cannot send, resend or cancel an email, and you must never say that one was.`,
   requiredAreas: ["support", "bookings", "membership"],
-  evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family-group and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member, older emails are deleted under the club's retention setting, and emails to a member record since merged into this one are listed only under their booking. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet, and whether the retry job will send it again is shown on ${adminMenuPath("email-deliverability")}, not here.`,
+  evidenceScope: `Emails recorded against one booking, or booking emails recorded for one member in the last ${MEMBER_EMAIL_WINDOW_DAYS} days, at most ${AID6B_HISTORY_ROW_LIMIT}, newest first. For a member this covers BOOKING mail only: sign-in, membership, family-group and other account mail is never here. Nothing returned is not proof that nothing was sent: an email can be recorded without its booking or its member, older emails are deleted under the club's retention setting, and emails to a member record since merged into this one are listed only under their booking. An email the mail server accepted was not necessarily delivered or read. A failed email below the retry ceiling may not have been tried yet: ${adminMenuPath("email-deliverability")} lists a failed email only once it has no retries left. An officer can send a fresh ${FRESH_COPY_TITLES} from the booking's own page. The invoice emails Xero sends are recorded only when they were withheld, so having no row for one says nothing about whether it was sent. A chore roster for a dependant who uses a parent's address is recorded against the parent.`,
   argsSchema: emailDeliveryArgsSchema,
   inputSchema: {
     type: "object",
@@ -341,7 +382,6 @@ const emailDeliveryState = defineDiagnosticsTool<EmailDeliveryArgs>({
     recipient: projectRecipient(row.recipient),
     retryCounter: countOrNull(row.attempts),
     createdAt: instantOrNull(row.created_at),
-    lastAttemptAt: instantOrNull(row.last_attempt_at),
     sentAt: instantOrNull(row.sent_at),
   }),
   rowLimit: AID6B_HISTORY_ROW_LIMIT,

@@ -11,7 +11,7 @@ import {
   EmailHandoverState,
   EmailLogStatus,
 } from "@prisma/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   XERO_BOOKING_INVOICE_EMAIL_TEMPLATE,
@@ -21,10 +21,15 @@ import {
   EMAIL_AUDIT_DEFAULTS,
   type EmailAuditTemplateName,
 } from "@/lib/email-message-audit-defaults";
+import { NON_RETRYABLE_EMAIL_LOG_TEMPLATES } from "@/lib/email/internal";
 import {
   EMAIL_RETRY_MAX_ATTEMPTS,
   FIRST_EMAIL_ATTEMPT,
 } from "@/lib/email/retry-selection";
+
+// The pack asks `email/internal.ts` which templates keep their wording, and that module
+// can reach the client. Nothing in this file may.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import {
   createDiagnosticsConsentLedger,
@@ -57,6 +62,9 @@ function row(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+/** A booking notice whose wording is kept, so the retry job may be able to send it. */
+const KEEPS_A_COPY = "booking-cancelled";
 
 const outcomeOf = (overrides: Record<string, unknown>) =>
   tool.project(row(overrides)).outcome;
@@ -303,6 +311,7 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
       // The same row after an officer pressed Try again.
       "failed_below_retry_ceiling",
       {
+        template_name: KEEPS_A_COPY,
         delivery_status: "FAILED",
         block_reason: "ENVIRONMENT_DECLARATION_MISSING",
         handover_state: "UNCONFIRMED",
@@ -328,6 +337,7 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     [
       "failed_below_retry_ceiling",
       {
+        template_name: KEEPS_A_COPY,
         delivery_status: "FAILED",
         handover_state: "STARTED",
         attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1,
@@ -346,6 +356,84 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     ["withheld_test_site", { delivery_status: "SKIPPED_NON_PRODUCTION" }],
   ])("reports %s for %j", (outcome, columns) => {
     expect(outcomeOf(columns)).toBe(outcome);
+  });
+
+  describe("a failed email below the retry ceiling", () => {
+    const failed = {
+      delivery_status: "FAILED",
+      handover_state: "STARTED",
+      attempts: FIRST_EMAIL_ATTEMPT,
+    };
+
+    it("says the retry job never sends one whose wording was not kept", () => {
+      // `shouldPersistEmailHtml` decides it, so this holds for a template added to
+      // the set tomorrow, named to the assistant or not.
+      expect(NON_RETRYABLE_EMAIL_LOG_TEMPLATES.size).toBeGreaterThan(20);
+      for (const template_name of NON_RETRYABLE_EMAIL_LOG_TEMPLATES) {
+        expect(outcomeOf({ ...failed, template_name }), template_name).toBe(
+          "failed_no_copy_to_resend",
+        );
+        // At the ceiling the ordinary outcome is already true of it.
+        expect(
+          outcomeOf({
+            ...failed,
+            template_name,
+            attempts: EMAIL_RETRY_MAX_ATTEMPTS,
+          }),
+          template_name,
+        ).toBe("failed_no_more_retries");
+      }
+    });
+
+    it("cannot tell for every other template, or for a name it does not know", () => {
+      const kept = Object.keys(EMAIL_AUDIT_DEFAULTS).filter(
+        (name) => !NON_RETRYABLE_EMAIL_LOG_TEMPLATES.has(name),
+      );
+      expect(kept).toContain(KEEPS_A_COPY);
+      for (const template_name of [...kept, null, "", "toString", "not-a-template"]) {
+        expect(outcomeOf({ ...failed, template_name }), String(template_name)).toBe(
+          "failed_below_retry_ceiling",
+        );
+      }
+    });
+
+    it("points to the page that helps, and never claims Email Deliverability lists it", () => {
+      expect(tool.evidenceScope).toContain(
+        "lists a failed email only once it has no retries left",
+      );
+      expect(tool.evidenceScope).not.toMatch(/send it again is shown on/);
+      // Only the emails that page can send again, and only by names a row may carry.
+      expect(tool.evidenceScope).toContain(
+        "booking confirmation or pre-arrival reminder",
+      );
+      expect(tool.evidenceScope).toContain("the booking's own page");
+      expect(tool.evidenceScope).not.toContain("payment link");
+    });
+  });
+
+  it("gives the last attempt only where the outcome proves a hand-over", () => {
+    // The column is also stamped when the row is written, by the sweep over an email
+    // nobody sent, on retirement, and back-dated when an officer presses Try again.
+    const proven = new Set<string>();
+    for (const delivery_status of Object.values(EmailLogStatus)) {
+      for (const handover_state of [null, ...Object.values(EmailHandoverState)]) {
+        for (const attempts of [FIRST_EMAIL_ATTEMPT, EMAIL_RETRY_MAX_ATTEMPTS]) {
+          for (const sent_at of [null, "2026-06-30T20:15:02Z"]) {
+            const { outcome, lastAttemptAt } = tool.project(
+              row({ delivery_status, handover_state, attempts, sent_at }),
+            );
+            if (lastAttemptAt !== null) proven.add(String(outcome));
+          }
+        }
+      }
+    }
+    expect([...proven].sort()).toEqual([
+      "accepted_by_mail_server",
+      "bounced_after_sending",
+    ]);
+    expect(tool.project(row({ delivery_status: "DELIVERED" })).lastAttemptAt).toBe(
+      null,
+    );
   });
 
   it("reads every status, block reason and handover value the schema has", () => {
@@ -407,6 +495,14 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     expect(tool.evidenceScope).toContain("not proof that nothing was sent");
     expect(tool.evidenceScope).toContain("not necessarily delivered or read");
     expect(tool.evidenceScope).toContain("may not have been tried yet");
+    // `recordWithheldBookingEmail` is the only writer of either Xero invoice row.
+    expect(tool.evidenceScope).toContain(
+      "invoice emails Xero sends are recorded only when they were withheld",
+    );
+    // `admin-roster-service.ts` records the member whose address was used.
+    expect(tool.evidenceScope).toContain(
+      "chore roster for a dependant who uses a parent's address is recorded against the parent",
+    );
     expect(tool.evidenceScope).toContain("older emails are deleted");
     expect(tool.evidenceScope).toContain("merged");
   });
@@ -415,6 +511,13 @@ describe("diagnostics.email_delivery_state (ALP-946)", () => {
     // The counter is written to its limit to STOP retries, on emails nobody tried.
     expect(tool.description).toContain("never report it as how many times");
     expect(tool.description).toContain("may never have been tried");
+    // An UNCONFIRMED row an officer retried, whose retry then failed at the ceiling.
+    expect(tool.description).toContain(
+      "or may have arrived from an earlier send that was cut off",
+    );
+    expect(tool.description).toContain(
+      "lastAttemptAt is given only for an email the mail server took",
+    );
     // Two writers record the same status, and the columns cannot tell them apart.
     expect(tool.description).toContain('"No emails" switch');
     expect(tool.description).toContain("whoever created the booking");
