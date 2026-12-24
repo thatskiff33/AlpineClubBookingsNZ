@@ -133,12 +133,12 @@ import {
   bookingConfirmedTemplate,
   bookingGuestsCancelledTemplate,
   bookingModifiedTemplate,
-  bookingChangeInvoiceTemplate,
   bookingPendingTemplate,
   setupIntentFailedTemplate,
   savedCardChargeFailedTemplate,
   splitGuestPortionCancelledTemplate,
 } from "@/lib/email-templates/booking";
+import { bookingChangeInvoiceTemplate, bookingChangePaymentRequestTemplate } from "@/lib/email-templates/booking-change-invoice";
 import {
   bookingPolicyExceptionApprovedTemplate,
   bookingPolicyExceptionRefusedTemplate,
@@ -956,6 +956,8 @@ const GENERATED_CASES: EmailRenderCase[] = [
     bookingModificationTypeLabel("modificationType-1") },
   { id: "bookingChangeInvoiceTemplate:minimal", fn: "bookingChangeInvoiceTemplate", render: () =>
     bookingChangeInvoiceTemplate({ firstName: "firstName-1 <&>", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), amountCents: 5000, xeroInvoiceNumber: "xeroInvoiceNumber-5 <&>", paymentReference: "paymentReference-6 <&>" }, CLUB_FORMAT_TEST) },
+  { id: "bookingChangePaymentRequestTemplate:minimal", fn: "bookingChangePaymentRequestTemplate", render: () =>
+    bookingChangePaymentRequestTemplate({ firstName: "firstName-1 <&>", checkIn: new Date("2026-03-04T00:00:00.000Z"), checkOut: new Date("2026-03-05T00:00:00.000Z"), amountCents: 5000, paymentNote: "paymentNote-5 <&>" }, CLUB_FORMAT_TEST) },
   { id: "bookingModifiedTemplate:minimal", fn: "bookingModifiedTemplate", render: () =>
     bookingModifiedTemplate({ addedGuests: [], firstName: "firstName-1", modificationType: "modificationType-2", oldCheckIn: new Date("2026-03-04T00:00:00.000Z"), oldCheckOut: new Date("2026-03-05T00:00:00.000Z"), newCheckIn: new Date("2026-03-06T00:00:00.000Z"), newCheckOut: new Date("2026-03-07T00:00:00.000Z"), oldGuestCount: 107, newGuestCount: 108, oldFinalPriceCents: 109, newFinalPriceCents: 110, changeFeeCents: 111, refundAmountCents: 112, additionalAmountCents: 113, appliedCreditGivenBackCents: 0, unpaidAskCancelled: false, refundByBankTransfer: null, refundDestination: "own" }, CLUB_FORMAT_TEST) },
   { id: "bookingModifiedTemplate:full", fn: "bookingModifiedTemplate", render: () =>

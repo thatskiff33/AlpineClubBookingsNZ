@@ -529,7 +529,7 @@ export async function retryFailedEmails(): Promise<{
         continue;
       }
 
-      if (!(await replayStillWanted(emailLog))) continue; // #5433: an ended waitlist offer is retired, not sent
+      if (!(await replayStillWanted(emailLog))) continue; // #5433: an email that has stopped being true is retired, not sent
 
       if (ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(emailLog.templateName)) {
         // #2362: `bookingId` is not enough to repeat the privacy decision. An

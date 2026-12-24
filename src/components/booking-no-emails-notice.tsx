@@ -44,3 +44,34 @@ export function BookingNoEmailsNotice({ className }: { className?: string }) {
     </div>
   );
 }
+
+/**
+ * What an officer is told before saving a booking edit without emailing the
+ * member (`INV-LOCKOUT-073`): "Save without emailing" withholds the change
+ * email, never the request for what the change adds by Internet Banking
+ * (`sendSilentEditPaymentRequest`). One sentence, shown wherever that choice can
+ * leave an amount owing, so no screen promises more silence than the booking
+ * keeps.
+ *
+ * Nor more than is sent. "Usually": some increases are asked for by nobody, such
+ * as one on an unpaid booking with no invoice while Xero is off (ALP-1076).
+ * "May not": a reduction sends no request of its own, so a member asked for more
+ * before it still holds the higher figure, but an invoice Xero has yet to email
+ * goes out at the new price.
+ *
+ * Not shown while the booking's "No emails" switch is on: that switch withholds
+ * the request too, and `BookingNoEmailsNotice` says so instead.
+ */
+const SILENT_EDIT_PAYMENT_NOTE =
+  "If this change adds to what the member owes by Internet Banking, they are usually still sent a payment request. If it lowers what they owe, they may not be told the new amount, so tell them yourself.";
+
+export function SilentEditPaymentNotice() {
+  return (
+    <p
+      data-testid="silent-edit-payment-notice"
+      className="rounded-md border border-warning-6 bg-warning-3 px-3 py-2 text-sm text-warning-11"
+    >
+      {SILENT_EDIT_PAYMENT_NOTE}
+    </p>
+  );
+}

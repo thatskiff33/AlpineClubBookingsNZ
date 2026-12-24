@@ -81,6 +81,7 @@ import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { nonMemberHoldEnd } from "@/lib/non-member-hold-end";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
+import { sendSilentEditPaymentRequest } from "@/lib/silent-edit-payment-request";
 import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
@@ -1294,16 +1295,12 @@ export async function POST(
     // receives the message it received before this stage, at the same address.
     // The relation was loaded in the same transaction, so this is no staler than
     // the read it replaces.
-    const member = {
-      email: result.memberEmail,
-      firstName: result.memberFirstName,
-    };
     if (notifyMember !== false) {
       sendBookingModifiedEmail({
         bookingId: result.booking.id,
         recipientMemberId: result.memberId,
-        email: member.email,
-        firstName: member.firstName,
+        email: result.memberEmail,
+        firstName: result.memberFirstName,
         modificationType: "GUEST_ADD",
         oldCheckIn: result.booking.checkIn,
         oldCheckOut: result.booking.checkOut,
@@ -1331,6 +1328,9 @@ export async function POST(
       }, format).catch((err) =>
         logger.error({ err, bookingId }, "Failed to send booking modified email")
       );
+    } else {
+      // `INV-LOCKOUT-073`: what an Internet Banking change left owing is still asked for.
+      void sendSilentEditPaymentRequest({ edit: result, additionalMint, actorMemberId: session.user.id, ipAddress }, format);
     }
 
     return NextResponse.json({
