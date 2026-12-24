@@ -985,7 +985,7 @@ async function paymentFigures() {
   it.each([
     ["VOIDED", voidNote],
     ["REMOVED FROM THE INVOICE", removeAllocation],
-  ] as const)("CANCEL FIRST, THEN %s: a cancel that takes the locks ahead of a correction's change queued behind the settle credits $200, as one made before the change does, and once its credit's own note is in Xero the floor's alert tells an officer the recorded refunds are $100 more", async (_label, change) => {
+  ] as const)("CANCEL FIRST, THEN %s: a cancel that takes the locks ahead of a correction's change queued behind the settle credits 200 dollars, as one made before the change does, and once its credit's own note is in Xero the floor's alert tells an officer the recorded refunds are 100 dollars more", async (_label, change) => {
     // At the whole receipt's price, so only the correction holds the credit to $200.
     await bookInvoicedAndCutTo(30_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
@@ -1016,7 +1016,7 @@ async function paymentFigures() {
   it.each([
     ["THE INBOUND SYNC", () => Promise.resolve(), () => syncNote(CORRECTION, 10_000)],
     ["THE APP'S OWN COMPLETION", () => claimOutboundNote(CORRECTION), () => completeOutboundNote(CORRECTION, 10_000)],
-  ] as const)("CANCEL FIRST, THEN COUNTED BY %s: a cancel that takes the locks ahead of a correction's allocation queued behind the settle credits the $200 the cut price allows, the same as after it, and the settle's own alert covers the figure it kept", async (_label, prepare, write) => {
+  ] as const)("CANCEL FIRST, THEN COUNTED BY %s: a cancel that takes the locks ahead of a correction's allocation queued behind the settle credits the 200 dollars the cut price allows, the same as after it, and the settle's own alert covers the figure it kept", async (_label, prepare, write) => {
     await bookInvoicedAndCutTo(20_000);
     await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
     await prepare();
