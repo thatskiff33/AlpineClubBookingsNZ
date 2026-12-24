@@ -908,7 +908,10 @@ describe("multi-transaction refund allocation (#1097)", () => {
         return { count: 1 };
       }),
     };
-    Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore });
+    // The slice-key check reads the ledger and marks in one transaction (#5535); its reads are this store's own rows.
+    const tx = { ...ctx.store, paymentRecoveryOperation: recoveryStore, payment: { ...ctx.store.payment,
+      findUnique: vi.fn(async () => ({ ...ctx.payment, transactions: ctx.transactions, refunds: [...ctx.refunds.values()], recoveryOperations: [row] })) } };
+    Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore, $transaction: vi.fn(async (run: (store: typeof tx) => unknown) => run(tx)) });
     const made: Array<ReturnType<typeof stripeRefund> & { metadata: Record<string, string> }> = [];
     const remembered = new Map<string, (typeof made)[number]>();
     mocks.processRefund.mockImplementation(async (args) => {

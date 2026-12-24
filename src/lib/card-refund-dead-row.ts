@@ -24,6 +24,7 @@ import {
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
+import { refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -184,6 +185,18 @@ export function lastErrorSuggestsStripeMayHaveRefunded(lastError: string | null)
   return /time[- ]?out|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|network|connection (?:error|reset|closed|refused)|StripeConnectionError|StripeAPIError|status(?:Code)?\D{0,3}5\d\d\b|has already been refunded|greater than (?:the )?unrefunded amount|idempotent requests can only be used with the same parameters|idempotency_error/i.test(
     lastError,
   );
+}
+
+/** What a dead row's last failure (`lastError`) tells the officer reading Stuck States. */
+export interface CardRefundLastFailure {
+  /** It looked like a timeout or a network error, so Stripe may have refunded after all. */
+  stripeMayHaveRefunded: boolean;
+  /** #5535: the Stripe refunds the app held the row on, for the officer to check; empty when nothing held it. */
+  refundsToCheck: string[];
+}
+
+export function cardRefundLastFailure(lastError: string | null): CardRefundLastFailure {
+  return { stripeMayHaveRefunded: lastErrorSuggestsStripeMayHaveRefunded(lastError), refundsToCheck: refundsToCheckIn(lastError) };
 }
 
 /**
