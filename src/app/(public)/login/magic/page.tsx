@@ -252,7 +252,7 @@ function SignInCard({ status, onPress }: { status: Status; onPress: () => void }
       <Card>
         <CardHeader className="space-y-1">
           <CardTitle headingLevel={1} className="text-center text-2xl font-bold">
-            You&apos;re not signed in yet
+            We couldn&apos;t confirm your sign-in
           </CardTitle>
           <CardDescription className="text-center">
             {EMAIL_LINK_RETRY_MESSAGE}

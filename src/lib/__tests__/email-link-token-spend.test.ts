@@ -13,15 +13,9 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => {
   const prismaCalls: string[] = [];
   // One live token row. Deleting it is what "spent" means for both links.
-  const state = { row: null as Record<string, unknown> | null, failNextRead: false };
+  const state = { row: null as Record<string, unknown> | null, failNext: "" };
   const answers: Record<string, () => unknown> = {
-    findUnique: () => {
-      if (state.failNextRead) {
-        state.failNextRead = false;
-        throw new Error("connection lost");
-      }
-      return state.row;
-    },
+    findUnique: () => state.row,
     delete: () => {
       state.row = null;
       return {};
@@ -47,6 +41,10 @@ const mocks = vi.hoisted(() => {
           {
             get: (_model, method: string) => async () => {
               prismaCalls.push(`${model}.${method}`);
+              if (state.failNext === method) {
+                state.failNext = "";
+                throw new Error("connection lost");
+              }
               return method in answers ? answers[method]() : {};
             },
           },
@@ -54,7 +52,14 @@ const mocks = vi.hoisted(() => {
       },
     },
   );
-  return { prismaCalls, state, prisma, applyRateLimit: vi.fn() };
+  return {
+    prismaCalls,
+    state,
+    prisma,
+    applyRateLimit: vi.fn(),
+    isXeroConnected: vi.fn(),
+    updateXeroContact: vi.fn(),
+  };
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -75,10 +80,16 @@ vi.mock("@/lib/member-email-inheritance", () => ({
     .fn()
     .mockResolvedValue({ examined: 0, repointed: 0, cleared: 0, unresolved: [] }),
 }));
+vi.mock("@/lib/xero-token-store", () => ({ isXeroConnected: mocks.isXeroConnected }));
+vi.mock("@/lib/xero-contacts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/xero-contacts")>()),
+  updateXeroContact: mocks.updateXeroContact,
+}));
 
 import * as confirmEmailChangeRoute from "@/app/api/auth/confirm-email-change/route";
 import * as verifyBookingRequestRoute from "@/app/api/booking-requests/verify/[token]/route";
 import * as verifyEmailRoute from "@/app/api/auth/verify-email/route";
+import logger from "@/lib/logger";
 
 const TOKEN = "a".repeat(64);
 
@@ -104,7 +115,11 @@ const ACCOUNT_LINKS = [
 
 beforeEach(() => {
   mocks.prismaCalls.length = 0;
+  mocks.state.failNext = "";
   mocks.applyRateLimit.mockReset().mockResolvedValue(null);
+  mocks.isXeroConnected.mockReset().mockResolvedValue(false);
+  vi.mocked(logger.error).mockClear();
+  mocks.updateXeroContact.mockReset().mockResolvedValue(undefined);
 });
 
 describe.each(ACCOUNT_LINKS)("$page", ({ page, route, row, done, refused }) => {
@@ -184,7 +199,7 @@ describe.each(ACCOUNT_LINKS)("$page", ({ page, route, row, done, refused }) => {
 
   // `INV-AUTH-017`: the page keeps its button when an answer names no page.
   it("a server fault names no outcome page, and the link still works", async () => {
-    mocks.state.failNextRead = true;
+    mocks.state.failNext = "findUnique";
     const failed = await press({ token: TOKEN });
     expect(failed.status).toBe(500);
     expect(await failed.json()).toEqual({ error: "Internal server error" });
@@ -196,6 +211,64 @@ describe.each(ACCOUNT_LINKS)("$page", ({ page, route, row, done, refused }) => {
     mocks.applyRateLimit.mockResolvedValue(new Response("{}", { status: 429 }));
     expect((await press({ token: TOKEN })).status).toBe(429);
     expect(mocks.prismaCalls).toEqual([]);
+  });
+});
+
+// The page keeps its button after a fault, so a fault answered once the work is
+// done would tell the member to try again with a link that is already spent.
+describe("a finished change is reported as finished (INV-AUTH-017)", () => {
+  const press = (route: { POST: typeof verifyEmailRoute.POST }) =>
+    route.POST(
+      new NextRequest("http://localhost/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: TOKEN }),
+      }),
+    );
+  const row = { id: "tok1", memberId: "m1", expiresAt: new Date("2999-01-01") };
+
+  beforeEach(() => {
+    mocks.state.row = {
+      ...row,
+      newEmail: "new@example.com",
+      member: { id: "m1", email: "old@example.com", firstName: "A", lastName: "B", xeroContactId: "x1" },
+    };
+    mocks.isXeroConnected.mockResolvedValue(true);
+  });
+
+  it("when the linked members can't be read, and the member's own Xero contact still updates", async () => {
+    mocks.state.failNext = "findMany";
+    const response = await press(confirmEmailChangeRoute);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ redirectTo: "/profile?emailChanged=true" });
+    expect(mocks.prismaCalls).toContain("member.findMany");
+    expect(mocks.state.failNext).toBe("");
+    await vi.waitFor(() =>
+      expect(mocks.updateXeroContact).toHaveBeenCalledExactlyOnceWith(
+        "x1",
+        expect.objectContaining({ email: "new@example.com" }),
+        expect.objectContaining({ localId: "m1" }),
+      ),
+    );
+  });
+
+  it.each(["isXeroConnected", "updateXeroContact"] as const)("when Xero fails at %s", async (step) => {
+    mocks[step].mockRejectedValue(new Error("Xero is down"));
+    const response = await press(confirmEmailChangeRoute);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ redirectTo: "/profile?emailChanged=true" });
+    await vi.waitFor(() =>
+      expect(logger.error).toHaveBeenCalledWith(expect.anything(), "Failed to update Xero contact email"),
+    );
+  });
+
+  it("when an address is already verified and its link can't be deleted", async () => {
+    mocks.state.row = { ...row, member: { id: "m1", emailVerified: true } };
+    mocks.state.failNext = "delete";
+    const response = await press(verifyEmailRoute);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ redirectTo: "/login?verified=true" });
+    expect(mocks.state.failNext).toBe("");
   });
 });
 

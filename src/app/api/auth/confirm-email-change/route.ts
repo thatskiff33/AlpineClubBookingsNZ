@@ -189,13 +189,23 @@ export async function POST(request: NextRequest) {
       throw err;
     }
 
-    const inheritedLinkedMembers = await prisma.member.findMany({
-      where: {
-        inheritEmailFromId: record.memberId,
-        xeroContactId: { not: null },
-      },
-      select: XERO_CONTACT_SYNC_SELECT,
-    });
+    // The change is committed: a failure from here on is logged, never answered
+    // as a fault (`INV-AUTH-017`), and the member's own contact still syncs.
+    const inheritedLinkedMembers = await prisma.member
+      .findMany({
+        where: {
+          inheritEmailFromId: record.memberId,
+          xeroContactId: { not: null },
+        },
+        select: XERO_CONTACT_SYNC_SELECT,
+      })
+      .catch((err: unknown) => {
+        logger.error(
+          { err, memberId: record.memberId },
+          "Failed to read the linked members whose Xero contacts need the new email"
+        );
+        return [];
+      });
     const xeroContactMembers = [
       ...(record.member.xeroContactId
         ? [{ ...record.member, email: record.newEmail }]

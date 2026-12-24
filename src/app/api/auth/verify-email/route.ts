@@ -45,8 +45,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (record.member.emailVerified) {
-      // Already verified - clean up token and redirect to login
-      await prisma.emailVerificationToken.delete({ where: { id: record.id } });
+      // Already verified - clean up token and redirect to login. A failed
+      // clean-up is logged: the address is verified either way (`INV-AUTH-017`).
+      await prisma.emailVerificationToken
+        .delete({ where: { id: record.id } })
+        .catch((err: unknown) => {
+          logger.error({ err, memberId: record.memberId }, "Failed to delete a used verification token");
+        });
       return NextResponse.json({ redirectTo: "/login?verified=true" });
     }
 

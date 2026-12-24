@@ -301,6 +301,8 @@ describe("/login/magic", () => {
     await openLink(<MagicLinkPage />);
     fireEvent.click(button(label));
     expect(await screen.findByText(EMAIL_LINK_RETRY_MESSAGE)).toBeVisible();
+    // The session may have arrived with the answer lost, so no claim either way.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("We couldn't confirm your sign-in");
     expect(screen.queryByText(/didn't work|already been used/)).toBeNull();
     // With no answer the address keeps the link, so a reload or Back works too.
     expect(replaceState).toHaveBeenCalledTimes(scrubs);
@@ -318,6 +320,7 @@ describe("/login/magic", () => {
     await openLink(<MagicLinkPage />);
     fireEvent.click(button(label));
     expect(await screen.findByText(EMAIL_LINK_RETRY_MESSAGE)).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("We couldn't confirm your sign-in");
     expect(mocks.signIn).not.toHaveBeenCalled();
     // The link still works after a reload.
     expect(replaceState).not.toHaveBeenCalled();
