@@ -6398,8 +6398,9 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
 (none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
                        card_refund_still_owed_answer-<answer>, born dead
                        (PENDING, attempts spent), so nothing sends it; an
-                       officer closes it with Paid another way, or records the
-                       refund as paying it after all; INV-PAY-176)
+                       officer closes it with Paid another way, or, while it is
+                       still for the whole amount, records the refund as
+                       paying it after all; INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
                        writer re-plans that slice on its next key. A debt

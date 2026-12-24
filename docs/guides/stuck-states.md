@@ -417,8 +417,9 @@ and still counts in **Refunds owed**:
   **Refunds owed** shows only what is left.
 
 If you undid the wrong match, use **Record the Stripe refund** on the row that
-owes the money and record that the refund paid it after all. That is then your
-own record, so it does not return to this list.
+owes the money, while that row is still for the whole amount, and record that
+the refund paid it after all. That is then your own record, so it does not return
+to this list.
 
 Some rows say why they can't be undone instead of offering the button:
 

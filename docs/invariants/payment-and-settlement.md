@@ -4209,22 +4209,22 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
   `readSupersededCaptureOwnership`): what a `REFUND_SUPERSEDED_PAYMENT` not yet
   `SUCCEEDED` would send (`reArmWouldSendCents`), held or dead included; while a
   `CANCEL_PAYMENT_INTENT` is in flight, all its captured charge; and what open
-  rows owe again after Stripe later failed one. Capped at the charge.
+  rows owe again after a later Stripe failure. Capped at the charge.
 - **Read under the Payment row** with the plan or allocation, and off any paid
   figure with the open hand-backs. No card plan, credit, mirror fold or hand-back
   takes it. An empty reading changes no slice, amount or Stripe key. A stored plan
   is never rewritten. A missing plan the hold-back or a bank charge would shrink,
   against recorded refunds alone, keeps the debt.
 - **Card plans, edits' and cancels' sizing, and `lock(1)` credit and hand-backs
-  skip cash open card refunds owe** (ALP-1033 and later,
-  `readCardPlanHeldBack`), bar a duplicate capture's (#5955). Undone-match
+  skip cash open refunds owe** (ALP-1033, ALP-1035, ALP-1047,
+  ALP-1048, ALP-1056, ALP-1061, ALP-1063, `readCardPlanHeldBack`), bar a duplicate capture's (#5955). Undone-match
   debt (`INV-PAY-176`) spills onto other charges. Caps keep the superseded figure; short edit-review and
   late-capture plans refuse.
 - **Doors:** cancellation and its preview; an edit's own-card plan, an edit
   review's; a refund request and its ceilings; a
   capacity race's plan, on its own capture (shortfall: a task);
-  booking-change credit; a plan-less recovery row's first plan; a manual
-  hand-back; "Paid another way" on another dead card
+  booking-change credit; a recovery row's first plan; manual
+  hand-backs; "Paid another way" on another dead
   refund (closing the superseded refund uses its charge); primary
   handler's late-capture refund (`INV-PAY-178`).
 - **Group cancellation sizes every child past it under `lock(1)`**
@@ -5091,7 +5091,7 @@ backed credit), **`INV-PAY-168`** (what finance sees).
 
 ## INV-PAY-176
 
-Officers are told of an automatic answer and can undo it (owner, #5535).
+Officers are told of automatic answers and can undo them (owner, #5535).
 
 - One live `CardRefundDashboardAnswer` (`undoneAt` null) per refund.
 - Automatic only with exactly one candidate, which no other unanswered
@@ -5106,8 +5106,8 @@ Officers are told of an automatic answer and can undo it (owner, #5535).
 - An officer names the debt or "pays none"; neither re-queues nor closes the
   row (INV-PAY-149 does). An answered slice is never sent
   (INV-MONEY-048).
-- **Owed:** one that "pays none", or was undone, counts only against a slice
-  carrying its mark (`refundsPlacedByMarkOnly`).
+- **Owed:** one that "pays none", or was undone, counts against a planned
+  slice only by its mark (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing and leaves a question. An
   open row is never refused: it is unmarked, a re-queued one held again. A
   closed row stays closed, its debt on a dead row

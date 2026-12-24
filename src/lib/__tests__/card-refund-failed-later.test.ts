@@ -524,7 +524,7 @@ describe("the officers' alert", () => {
     // #4104 review (D2): which refund, and what to do about it.
     ["not-resent", /card refund re_1 of \$40\.00 .*did not make it for this booking .* not asked for again .*pay them another way and record it; never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it/],
     // #5535: a debt it was once matched to is owed on its own, so this message never asks for it again.
-    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, or undone its match to one, .*settle that one under "Card refunds Stripe gave up on" on the Stuck states page, and do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
+    ["not-resent-answered", /card refund re_1 of \$40\.00 .*paid none of this booking's card refunds, or undone its match to one, .*settle that one under "Card refunds Stripe gave up on" on the Stuck states page if it is listed there \(if not, the app is still trying it, or it is settled\), and do not pay it a second time because of this message\. .*never make a new refund in the Stripe dashboard\. Raise no refund note for it in Xero/],
   ] as const)("says what a %s decision means, once", async (outcome, words) => {
     await alertFailedLaterCardRefunds([{ ...debt, outcome } as FailedLaterCardRefundDebt]);
     expect(alertPaymentRecoveryOfficers).toHaveBeenCalledTimes(1);
