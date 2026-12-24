@@ -9,8 +9,9 @@
  * parse error. The list read showed the browser's own words for a dropped
  * connection and never the route's sentence. Each now shows the route's own
  * sentence for a 4xx and for the busy lodge lock's 503 (ALP-1100), this screen's
- * fallback otherwise, and the fallback again when the request never arrives. A 403 keeps its own
- * permission sentence (pinned in lodge-config-action-attention.test.tsx).
+ * fallback otherwise, and the fallback again when the request never arrives. A
+ * 403 keeps its own permission sentence (pinned in
+ * lodge-config-action-attention.test.tsx).
  */
 
 import "@testing-library/jest-dom/vitest";
