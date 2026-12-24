@@ -542,14 +542,14 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "answerDashboardRefund#1",
     tier: "GLOBAL",
     reason:
-      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. No money, no Xero row and no provider call. No new advisory key.",
+      "#5535 (INV-PAY-176): an officer records which Stripe dashboard refund paid a card-refund debt. Marking the debt's slice changes what that dead row still owes, which Paid another way, Nothing left owed and Try the card again (lockDeadCardRefundRow#1) read and claim under lock(1). First lock of its transaction, then the answer re-read, then the Payment row (lockPaymentForRefundedTotal) before the owed figure is read, then a status-, attempts- and plan-guarded updateMany. After the claim the member-money journal's answer for that refund posts through the one cash writer under the Payment row already held (postCardRefundCash, no booking row and no other lock); its context is resolved before the transaction. No cash moves, no Xero row and no provider call. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {
     site: "undoDashboardRefundAnswer#1",
     tier: "GLOBAL",
     reason:
-      "#5535 (INV-PAY-176): undoing an officer's or the automatic dashboard-refund answer clears the slice mark and can restore the re-send hold through markPaymentRecoveryOperationFailed. It changes what a dead row owes, so it takes the same order as answerDashboardRefund#1 and lockDeadCardRefundRow#1: lock(1) first, then the Payment row, then guarded updateMany claims. The exhaustion email is sent after commit. No new advisory key.",
+      "#5535 (INV-PAY-176): undoing an officer's or the automatic dashboard-refund answer clears the slice mark and can restore the re-send hold through markPaymentRecoveryOperationFailed. It changes what a dead row owes, so it takes the same order as answerDashboardRefund#1 and lockDeadCardRefundRow#1: lock(1) first, then the Payment row, then guarded updateMany claims, then the journal's answer reversed once with its funding through the same cash writer. The exhaustion email is sent after commit. No new advisory key.",
     invariant: "INV-LOCK-001",
   },
   {

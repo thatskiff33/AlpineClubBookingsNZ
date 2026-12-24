@@ -1,5 +1,8 @@
 import type { Prisma } from "@prisma/client";
-import { isStripeKeyOfSenderPrefix } from "../../payment-recovery-keys";
+import { cardRefundOperationStripeKeyPrefix } from "../../card-refund-stripe-key-prefix";
+import { parseRefundAllocationPlan } from "../../open-card-refund-owed";
+import { isStripeKeyOfSenderPrefix, refundSliceStripeIdempotencyKey } from "../../payment-recovery-keys";
+import { isRecordedRefundStatus } from "../../payment-transaction-status";
 import { lockMemberMoneyPayment, readMemberMoneyApplicationState } from "./application-read";
 import { refundFamilyKey } from "./application-state";
 import { eventPosted } from "./booking-journal-read";
@@ -26,6 +29,8 @@ import { MemberMoneyReservationRefused, reserveMemberMoneyRefund } from "./store
  * slice's refund debt: the debt's family is funded from the slice's own capture receipt, and the reservation is
  * written under Stripe's own idempotency key for that slice, verbatim (`refundSliceStripeIdempotencyKey`).
  *
+ * 0. A slice a live dashboard answer records as paid (#5535, `INV-PAY-176`) is refused, whether or not the booking is in
+ *    the journal: Stripe made that refund under no key of ours, so a send would be a second refund, not a replay.
  * 1. A capture with no R06 receipt, a booking outside the journal's population, a door whose R05 is not in the
  *    journal, or a receipt on a member a merge moved away from: no reservation. The slice is sent exactly as
  *    today and its refund later posts unapplied (census `RESERVATION_SKIPPED_NO_RECEIPT`, `UNAPPLIED_CARD_REFUND`).
@@ -39,9 +44,9 @@ import { MemberMoneyReservationRefused, reserveMemberMoneyRefund } from "./store
  *    replayed only if it reserved the same slice (capture, charge and cents; review L1), else refused, unless the
  *    sender found no refund made under the key and only the cents moved (round-2 review C: released, and the next
  *    generation reserved at the new cents); one that
- *    answered a refund means Stripe made it and will replay it, so nothing is reserved again; otherwise (none, or
- *    each released without a refund) the key's next generation is reserved, so the slice never leaves unreserved
- *    (review F4).
+ *    answered a refund of ours means Stripe made it and will replay it, so nothing is reserved again; otherwise (none,
+ *    each released without a refund, or each answered by a dashboard refund since undone or failed, `keyAnswers`, #5535)
+ *    the key's next generation is reserved, so the slice never leaves unreserved (review F4).
  * 5. The slice is funded from its receipt, taking back that receipt's own collection for any shortfall.
  * 6. C3 and C4 are checked and the reservation written. A broken cap throws `MemberMoneyReservationRefused`
  *    BEFORE Stripe is asked; nothing here commits, the door that committed earlier stands, and the caller reports
@@ -63,8 +68,8 @@ export interface CardRefundSliceReservation {
   obligation: CardRefundObligationRef;
   /** Stripe's idempotency key for the slice, verbatim. */
   attemptKey: string;
-  /** The sender's Stripe key prefix (`idempotencyKeyPrefix`, or a row's own key): the keys it may supersede. */
-  senderKeyPrefix: string;
+  /** The sender's Stripe key prefix (`idempotencyKeyPrefix`, or a row's own key): the keys it may supersede. Null supersedes none. */
+  senderKeyPrefix: string | null;
   paymentTransactionId: string;
   amountCents: number;
   /** Every key of the plan being sent, made slices included: a reservation under any other key is superseded. */
@@ -82,8 +87,92 @@ export type CardRefundReservationOutcome =
   | { outcome: "reserved"; reservationId: string; attemptKey: string; replayed: boolean }
   | { outcome: "skipped"; reason: "inactive" | "outside-population" | "no-receipt" | "no-obligation" | "merged-debtor" | "key-already-decided" };
 
-/** Steps 1-6 for one slice, inside the caller's short root-client transaction. */
+/** A recovery row's plan, each slice with the attempt key its sender sends it under (`INV-SSOT`). */
+export function recoveryRowSlices(row: Parameters<typeof cardRefundOperationStripeKeyPrefix>[0] & { allocationPlan: Prisma.JsonValue }) {
+  const senderKeyPrefix = cardRefundOperationStripeKeyPrefix(row);
+  return { senderKeyPrefix, slices: (parseRefundAllocationPlan(row.allocationPlan) ?? [])
+    .map((slice) => ({ slice, attemptKey: refundSliceStripeIdempotencyKey(senderKeyPrefix, slice) })) };
+}
+
+/** How a key's answered generation was spent: by a refund Stripe made under it, or by a dashboard refund, standing or since reversed. */
+type KeyAnswer = "ours" | "dashboard" | "dashboard-reversed";
+
+const GENERATION_SELECT = { id: true, attemptKey: true, obligationId: true, stripePaymentIntentId: true, paymentTransactionId: true, amountCents: true,
+  obligation: { select: { obligationKey: true } },
+  release: { select: { reason: true, stripeRefundId: true, application: { select: { journal: { select: { reversedBy: { select: { id: true } } } } } } } },
+} as const satisfies Prisma.MemberMoneyRefundReservationSelect;
+type KeyGeneration = Prisma.MemberMoneyRefundReservationGetPayload<{ select: typeof GENERATION_SELECT }>;
+
+const keyGenerations = (tx: Db, stripeKey: string): Promise<KeyGeneration[]> =>
+  tx.memberMoneyRefundReservation.findMany({ where: reservationGenerationsWhere(stripeKey), select: GENERATION_SELECT });
+
+/**
+ * WHAT ANSWERED EACH GENERATION OF A KEY (#5535, `INV-PAY-176`), the one reading of it; null for one still open, or
+ * released with no refund. A refund of ours spends its key, reversed or not: one Stripe later failed is still what the
+ * key replays. A dashboard refund never does: Stripe made it under no key of ours, so once its answer is reversed (an
+ * officer's Undo, or Stripe failing it) the slice's next send is a new refund.
+ */
+async function keyAnswers(tx: Db, generations: readonly KeyGeneration[]): Promise<(KeyAnswer | null)[]> {
+  const answered = generations.map(({ release }) => (release?.reason === "ANSWERED" ? release : null));
+  const refundIds = answered.flatMap((release) => release?.stripeRefundId ?? []);
+  if (refundIds.length === 0) return answered.map((release) => (release ? "ours" : null));
+  const dashboard = new Set((await tx.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: { in: refundIds }, answered: true },
+    select: { stripeRefundId: true } })).map((answer) => answer.stripeRefundId));
+  return answered.map((release) => {
+    if (!release) return null;
+    if (release.stripeRefundId === null || !dashboard.has(release.stripeRefundId)) return "ours";
+    return release.application?.journal.reversedBy ? "dashboard-reversed" : "dashboard";
+  });
+}
+
+/**
+ * THE SLICE A LATE REFUND OF OURS PAID (#5535, `INV-PAY-176`): what a key reserved, when every generation of it was
+ * answered by a dashboard refund and each of those answers has been reversed. Nothing else has used the key, so a refund
+ * Stripe made under it is the slice's own, found late. Null otherwise: a key with no generation (a refund from before
+ * M4c), one open, one released with no refund, or one a refund answers now.
+ */
+export async function sliceOfUndoneDashboardAnswers(tx: Db, stripeKey: string): Promise<{
+  obligationKey: string; stripePaymentIntentId: string; paymentTransactionId: string; amountCents: number;
+} | null> {
+  const generations = await keyGenerations(tx, stripeKey);
+  const [first] = generations; // a key names one slice of one debt, so any generation says which
+  if (!first || !(await keyAnswers(tx, generations)).every((answer) => answer === "dashboard-reversed")) return null;
+  return { obligationKey: first.obligation.obligationKey, stripePaymentIntentId: first.stripePaymentIntentId,
+    paymentTransactionId: first.paymentTransactionId, amountCents: first.amountCents };
+}
+
+/**
+ * Step 0 (#5535, `INV-PAY-176`): refuse a slice that a live dashboard answer records as paid, by the record itself, so a
+ * booking outside the journal, or an answer the journal could not post, is held the same. The answer is written under
+ * the Payment row taken here, so it is either seen or waits for this claim. The slice is the one its row marks, or the
+ * record's own number when the row has lost the mark. One whose refund Stripe has since failed paid nothing: the run
+ * recording that failure releases it after this reads.
+ */
+async function refuseSlicePaidInDashboard(tx: Db, input: CardRefundSliceReservation): Promise<void> {
+  const answers = await tx.cardRefundDashboardAnswer.findMany({ where: { paymentId: input.paymentId, answered: true, undoneAt: null, paymentRecoveryOperationId: { not: null } },
+    select: { stripeRefundId: true, sliceIndex: true, operation: { select: { id: true, type: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true, allocationPlan: true } } } });
+  for (const { stripeRefundId, sliceIndex, operation } of answers) {
+    const slices = operation ? recoveryRowSlices(operation).slices : [];
+    const paid = slices.find(({ slice }) => slice.madeRefundId === stripeRefundId) ?? (sliceIndex === null ? undefined : slices[sliceIndex]);
+    if (paid?.attemptKey !== input.attemptKey) continue;
+    const refund = await tx.paymentRefund.findUnique({ where: { stripeRefundId }, select: { status: true } });
+    if (refund && !isRecordedRefundStatus(refund.status)) continue;
+    throw new MemberMoneyReservationRefused([`key ${input.attemptKey}'s slice is recorded as paid by Stripe dashboard refund ${stripeRefundId}, so a reservation to send it would refund it twice`]);
+  }
+}
+
+/** Steps 0-6 for one slice, inside the caller's short root-client transaction. */
 export async function reserveCardRefundSlice(tx: Db, context: BookingJournalContext, input: CardRefundSliceReservation): Promise<CardRefundReservationOutcome> {
+  const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } });
+  if (payment) {
+    await lockMemberMoneyPayment(tx, payment.bookingId);
+    await refuseSlicePaidInDashboard(tx, input);
+  }
+  return claimCardRefundSlice(tx, context, input);
+}
+
+/** Steps 1-6, without step 0: the claim the journal makes for a dashboard refund's own answer (`applyDashboardAnswer`), which that record names. */
+export async function claimCardRefundSlice(tx: Db, context: BookingJournalContext, input: CardRefundSliceReservation): Promise<CardRefundReservationOutcome> {
   if (isBookingJournalInactive(context)) return { outcome: "skipped", reason: "inactive" };
   const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } });
   if (!payment || !(await eventPosted(tx, memberMoneyEventKeys.bookingCharge(payment.bookingId)))) return { outcome: "skipped", reason: "outside-population" };
@@ -114,14 +203,12 @@ export async function reserveCardRefundSlice(tx: Db, context: BookingJournalCont
   for (const reservation of state.reservations) {
     const stripeKey = stripeKeyOfReservation(reservation.attemptKey);
     if (!familyIds.has(reservation.obligationId) || reservation.capture !== capture || input.planAttemptKeys.includes(stripeKey)
-      || !isStripeKeyOfSenderPrefix(stripeKey, input.senderKeyPrefix)) continue;
+      || input.senderKeyPrefix === null || !isStripeKeyOfSenderPrefix(stripeKey, input.senderKeyPrefix)) continue;
     await releaseMemberMoneyRefundReservation(tx, context, { bookingId, reservationId: reservation.id, reason: "SUPERSEDED_KEY",
       source: { kind: "PAYMENT", id: input.paymentTransactionId, version: `superseded:${reservation.attemptKey}` } });
   }
 
-  const generations = await tx.memberMoneyRefundReservation.findMany({ where: reservationGenerationsWhere(input.attemptKey),
-    select: { id: true, attemptKey: true, obligationId: true, stripePaymentIntentId: true, paymentTransactionId: true, amountCents: true,
-      release: { select: { reason: true } } } });
+  const generations = await keyGenerations(tx, input.attemptKey);
   let open = generations.find((generation) => !generation.release);
   if (open && input.unsentKeyMayResize && familyIds.has(open.obligationId) && open.stripePaymentIntentId === capture
     && open.paymentTransactionId === input.paymentTransactionId && open.amountCents !== input.amountCents) {
@@ -139,7 +226,7 @@ export async function reserveCardRefundSlice(tx: Db, context: BookingJournalCont
     }
     return { outcome: "reserved", reservationId: open.id, attemptKey: open.attemptKey, replayed: true };
   }
-  if (generations.some((generation) => generation.release?.reason === "ANSWERED")) return { outcome: "skipped", reason: "key-already-decided" };
+  if ((await keyAnswers(tx, generations)).some((answer) => answer !== null && answer !== "dashboard-reversed")) return { outcome: "skipped", reason: "key-already-decided" };
   const attemptKey = reservationGenerationKey(input.attemptKey, generations.length + 1);
   const fundingKey = memberMoneyEventKeys.refundFunding(attemptKey);
   const funding = await fundRefundFromReceipt(tx, context, { bookingId, receiptLineId: receipt.id, obligationKey: tip.key, amountCents: input.amountCents,

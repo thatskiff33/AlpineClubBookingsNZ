@@ -2294,7 +2294,7 @@ describe("createXeroInvoiceForBooking", () => {
       itself, for what is due after account credit. Xero's email goes out inside
       the create, before the credit is allocated, and would show the whole worth.
 
-      THE MUTATION THAT FAILS IT: drop the `xeroInvoiceEmailIsAskedByEdit` term
+      THE MUTATION THAT FAILS IT: drop the `bookingEditAskedForInvoice` term
       from `shouldEmailInvoice` in xero-booking-invoices.ts.
     */
     it("MUTATION: does not ask Xero to email an invoice the booking edit asked for itself, and records no withhold (#5288)", async () => {
@@ -2323,6 +2323,98 @@ describe("createXeroInvoiceForBooking", () => {
         invoiceSendWithheldByBookingSwitch: false,
         invoiceSendWithheldForEnvironment: false,
       });
+    });
+
+    /*
+      #5603: a booking edit can mark the row while this run is under way. The
+      email is decided on the row as it stands then, not only as it was read
+      before the first provider call.
+
+      THE MUTATION THAT FAILS IT: decide the email on
+      `queuedInvoiceEmailInstruction` alone in xero-booking-invoices.ts.
+    */
+    it("MUTATION: does not ask Xero to email an invoice whose booking was edited while the create ran (#5603)", async () => {
+      operationSays(null);
+      mocks.xeroClientInstance.accountingApi.createInvoices.mockImplementationOnce(async () => {
+        operationSays("ASKED_BY_EDIT");
+        return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-001" }] } };
+      });
+
+      await expect(
+        createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") }),
+      ).resolves.toBe("inv_1");
+
+      expect(mocks.xeroClientInstance.accountingApi.emailInvoice).not.toHaveBeenCalled();
+      expect(mocks.prisma.emailLog.create).not.toHaveBeenCalled();
+      expect(completionPayload()).toMatchObject({ invoiceSendError: null, invoiceSendSkipped: true });
+    });
+
+    /*
+      THE MUTATION THAT FAILS IT: drop the read just before `sendXeroInvoiceEmail`
+      in xero-booking-invoices.ts, leaving only the one before the "No emails" gate.
+    */
+    it("MUTATION: does not ask Xero to email it when the edit's mark lands while the send is being cleared (#5603)", async () => {
+      operationSays("SEND");
+      // The email decision has read SEND; the edit marks the row as the "No emails" switch is read.
+      const booking = withMoneyBuildUpProjection(internetBankingBooking());
+      let markedAtTheGate = false;
+      mocks.prisma.booking.findUnique.mockImplementation(async (args: { select?: { noEmails?: boolean } }) => {
+        if (args.select?.noEmails) {
+          operationSays("ASKED_BY_EDIT");
+          markedAtTheGate = true;
+        }
+        return booking;
+      });
+
+      await expect(
+        createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") }),
+      ).resolves.toBe("inv_1");
+
+      expect(markedAtTheGate).toBe(true);
+      expect(mocks.xeroClientInstance.accountingApi.emailInvoice).not.toHaveBeenCalled();
+      // The edit asked the member: no fault, no withheld row, and the run is complete.
+      expect(mocks.prisma.emailLog.create).not.toHaveBeenCalled();
+      expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "op_1" }),
+        expect.objectContaining({ status: "SUCCEEDED" }),
+      );
+      expect(completionPayload()).toMatchObject({
+        invoiceSendError: null,
+        invoiceSendSkipped: true,
+        invoiceSendWithheldByCreationChoice: false,
+        invoiceSendWithheldByBookingSwitch: false,
+        invoiceSendWithheldForEnvironment: false,
+      });
+    });
+
+    it("writes no withheld row under \"No emails\" for an invoice the edit asked for while the create ran (#5603)", async () => {
+      mocks.prisma.booking.findUnique.mockResolvedValue(
+        withMoneyBuildUpProjection(internetBankingBooking({ noEmails: true })),
+      );
+      operationSays(null);
+      mocks.xeroClientInstance.accountingApi.createInvoices.mockImplementationOnce(async () => {
+        operationSays("ASKED_BY_EDIT");
+        return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-001" }] } };
+      });
+
+      await createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") });
+
+      expect(mocks.prisma.emailLog.create).not.toHaveBeenCalled();
+    });
+
+    it("still links the invoice, on the instruction first read, when the later reads fail (#5603)", async () => {
+      operationSays("SEND");
+      mocks.xeroClientInstance.accountingApi.createInvoices.mockImplementationOnce(async () => {
+        mocks.prisma.xeroSyncOperation.findUnique.mockRejectedValue(new Error("connection lost"));
+        return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-001" }] } };
+      });
+
+      await expect(
+        createXeroInvoiceForBooking("booking_1", { syncOperation: xeroClaim("op_1") }),
+      ).resolves.toBe("inv_1");
+
+      expect(mocks.xeroClientInstance.accountingApi.emailInvoice).toHaveBeenCalledTimes(1);
+      expect(mocks.prisma.payment.updateMany).toHaveBeenCalled();
     });
 
     it("emails the invoice exactly as before when the officer chose to send", async () => {
@@ -2378,19 +2470,34 @@ describe("createXeroInvoiceForBooking", () => {
       ).toHaveBeenCalled();
     });
 
-    it("reads nothing at all when no dispatcher claimed a row for this run", async () => {
+    it("reads no instruction at the start when no dispatcher claimed a row for this run, and its own row before the email", async () => {
       // A self-minting run has no enqueuer and therefore no instruction; asking
-      // the row we are about to write would be asking ourselves.
+      // the row we are about to write would be asking ourselves. Once written it
+      // is live, though, so an edit can mark it while this runs (#5603).
+      let readsBeforeXero = -1;
+      mocks.xeroClientInstance.accountingApi.createInvoices.mockImplementationOnce(async () => {
+        readsBeforeXero = mocks.prisma.xeroSyncOperation.findUnique.mock.calls.length;
+        return { body: { invoices: [{ invoiceID: "inv_1", invoiceNumber: "INV-001" }] } };
+      });
+
       await expect(createXeroInvoiceForBooking("booking_1")).resolves.toBe(
         "inv_1",
       );
 
-      expect(
-        mocks.prisma.xeroSyncOperation.findUnique,
-      ).not.toHaveBeenCalled();
+      expect(readsBeforeXero).toBe(0);
+      // As it decides on the email, and again just before the send.
+      expect(mocks.prisma.xeroSyncOperation.findUnique).toHaveBeenCalledTimes(2);
       expect(
         mocks.xeroClientInstance.accountingApi.emailInvoice,
       ).toHaveBeenCalled();
+    });
+
+    it("does not ask Xero to email it when an edit marked the row this run minted itself (#5603)", async () => {
+      operationSays("ASKED_BY_EDIT");
+
+      await expect(createXeroInvoiceForBooking("booking_1")).resolves.toBe("inv_1");
+
+      expect(mocks.xeroClientInstance.accountingApi.emailInvoice).not.toHaveBeenCalled();
     });
 
     it("touches nothing persistent: not the switch, not the contact's address", async () => {

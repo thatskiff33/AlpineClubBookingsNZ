@@ -18,7 +18,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { beforeEach, expect, inject, vi } from "vitest";
-import { SAFE_DEFAULT_CONFIG } from "@/config/club";
+// Not from "@/config/club": that module imports the logger, and whatever a setup
+// file reaches, every test counts as related to (vitest-setup-import-graph.test.ts).
+import { SAFE_DEFAULT_CONFIG } from "@/config/safe-default-config";
 
 import { applyRealdbTimeouts, RESOLVED_TIMEOUTS_KEY } from "./src/lib/__tests__/support/realdb-timeouts";
 

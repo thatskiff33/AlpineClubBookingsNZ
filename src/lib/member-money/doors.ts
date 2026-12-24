@@ -48,7 +48,7 @@ export { closeKeptCaptureReturn, postRefundObligation, withdrawRefundObligation,
 export { postHandBackCloseOut, postHandBackObligation, postHandBackPayment, postKeptCapture, reverseHandBackCloseOut, reverseKeptCapture } from "./internal/hand-backs";
 // #5197, #5480: a journal hand-back reopened by an officer (or a dispute-loss one after a late win) owes its debt again.
 export { lowerReopenedHandBackObligation, restoreHandBackObligation } from "./internal/hand-backs";
-export { reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
+export { recoveryRowSlices, reserveCardRefundSlice, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "./internal/refund-reservations";
 export { postCardRefundCash } from "./internal/refund-cash";
 export { postPaidAnotherWayClose, type PaidAnotherWayJournalClose, type PaidAnotherWayRest } from "./internal/refund-closes";
 // #5268 review: a dead card refund row's debt lowered with the row by the developer's repair (`INV-PAY-169`).

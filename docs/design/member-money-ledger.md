@@ -664,7 +664,13 @@ whose cents differ is `CENTS`; one naming no single debt (a watermark note) or a
 missing R05 or R12 is `COMPONENT_UNUSABLE`; a debt an earlier note already
 covers is `ALREADY_COVERED`. The coverage key refuses a race that loses; the
 losing document retries once, sees the winner and records `ALREADY_COVERED`, so
-it still has a manifest (#5553; all three roles here). A bank note's R14 is read
+it still has a manifest (#5553; all three roles here). One limit: a Stripe
+dashboard refund's note keeps its cover when the answer that named its debt is
+undone (#5535), so the note of the refund that then pays the debt records
+`ALREADY_COVERED`. The first note is still standing in Xero, so neither release
+reason (`VOIDED`, `NOT_FOUND`) is true of it, and a new reason is a schema change
+for the milestone that sends from these manifests. Nothing sent changes: both
+notes go to Xero as before, for two real refunds. A bank note's R14 is read
 from what is posted: `paidAnotherWay(record)` for a close, else
 `handBackPaid(task)` for a hand-back (including a cancellation noted on its own
 record, a card-shortfall part and a review closed by hand), each at its live
@@ -1350,7 +1356,12 @@ key's next generation, `<key>#<n>`, while Stripe is sent the key unchanged
 beyond it, the preflight adopts the key's evidence first, `INV-PAY-147`). A
 replayed refusal releases nothing again, so that generation stays open until the
 same sender's next key supersedes it, or the census lists it for the OPERATOR
-release. A key a refund answered reserves nothing. A retry replays its claim
+release. A key a refund of ours answered reserves nothing: Stripe replays that
+refund. A dashboard refund's answer never spends a key (`INV-PAY-176`), because
+Stripe made it under no key of ours and a send would be a second refund. So a
+slice a live dashboard answer records as paid is refused before Stripe is asked,
+whether or not the booking is in the journal, and once that answer is reversed
+the slice's next send reserves the key's next generation. A retry replays its claim
 only for the same slice; a superseded row's one request, found unused at
 Stripe, is reserved again at its new amount. With no receipt, no R05 in the
 journal, or a receipt on a member a merge moved away from, nothing is reserved
@@ -1363,7 +1374,48 @@ The cash writer posts R12 once per counted refund, applied only through the
 reservation its own key names (the sender's, or Stripe's `refundSliceKey`
 evidence), else unapplied. A key arriving later answers an unapplied R12 while
 it still counts. R13 reverses the answer, the cash and the answered
-reservation's funding once, so the re-send funds again. A failed refund whose
+reservation's funding once, so the re-send funds again.
+
+A Stripe dashboard refund carries no key of ours, so its answer follows the
+one record of what it paid (`CardRefundDashboardAnswer`, #5535,
+`INV-PAY-176`). The run that posts it is the one that writes that record: the
+automatic answer, an officer's and an Undo each call the cash writer
+(`followDashboardAnswersInJournal`) in their own transaction, and any later run
+of it on the payment catches up one that missed. A live answer naming a debt
+reserves the marked slice as its sender would and answers the R12 through that
+reservation. Undo reverses the answer and its funding once; the R12 stands,
+unapplied again. A new answer posts under the answer's next key
+(`refundAnswerChain`), so no event is ever posted twice. A run first reverses
+every failed refund and every answer no longer given, and posts after, so an
+answer that took over another refund's slice finds the slice's key free. A slice
+whose debt is not in the journal, or that breaks a cap, posts nothing here: the
+officer's record stands and the census goes on listing the refund.
+
+An app refund of unknown outcome can turn up after a dashboard refund was
+recorded as paying its slice, when that answer has used its reservation. It
+stays unapplied while the answer stands, because the member was refunded twice.
+Once every use of its key is a dashboard answer since reversed, it reserves the
+key's next generation and answers it, for the same charge and cents only
+(`applyLateRefund`). A refund from before M4c, whose key reserved nothing, stays
+unapplied.
+
+An answer, and the reversal of one no longer given, are catch-ups: a rule of the
+journal that refuses one takes back that step alone, and never stops a refund
+being recorded. R12 and R13 are the cash itself, so a refusal of either is the
+caller's. A refusal is logged as an error in a run that first recorded or
+answered the refund or undid an answer, and for an answer tried after the run's
+reversals posted one; otherwise as a warning.
+
+Two limits. An officer whose answer the journal refused sees no sign of it: the
+debt record they made stands and is right, only the journal's entry is missing,
+and the refund census lists it for the owner, who runs it. And a dashboard
+refund whose R12 itself posted applied (`--reconcile`, before #5535, on a refund
+with no R12 yet and its slice's reservation open) keeps that application through
+an Undo, because an answer never moves cash. The census lists it, with every
+other refund whose posted pay its record no longer gives
+(`DASHBOARD_ANSWER_DISAGREES`).
+
+A failed refund whose
 key's reservation is still open releases it (REFUSED) when the failure is first
 seen. A "Paid another way" close posts R14 from the close record, funded from the
 allocation's receipts and trimmed to what is open, and closes the row's unmade
@@ -1376,8 +1428,9 @@ family's D4 successor is posted lazily, under the Payment row, by the first
 refund writer that finds the owner moved.
 
 **Expected after M4c, until the milestone that answers unapplied refunds.** A
-refund that posts unapplied (a debt raised before M4c, a Stripe dashboard
-refund, a refund on a member a merge moved away from) pays no refund obligation,
+refund that stays unapplied (a debt raised before M4c, a Stripe dashboard refund
+not yet recorded as paying a debt, a refund on a member a merge moved away from)
+pays no refund obligation,
 so the receipt census's `OVER_COLLECTED` stays listed for its booking: the
 capture's receipt still counts as collected against a charge the refund has in
 fact given back. The refund census lists the refund itself
