@@ -19,7 +19,7 @@ import { cardRefundIdOfNoteRow, readCardRefundNoteShare, type CardRefundNoteShar
 
 type NoteRoomStore = Pick<
   Prisma.TransactionClient,
-  "manualRefundTask" | "paymentRefund" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation" | "paymentRecoveryOperation"
+  "manualRefundTask" | "paymentRefund" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer"
 >;
 type ShareRoomStore = NoteRoomStore & Parameters<typeof readCardRefundNoteShare>[0];
 
