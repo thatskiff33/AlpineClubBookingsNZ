@@ -15,43 +15,6 @@ export const pending: Record<string, readonly string[]> = {
   "src/components/admin/bank-refund-voids-to-answer-panel.tsx": [
     "raw: typeof data.error === \"string\" ? data.error : \"Could not record that.\"",
   ],
-  // Booking desk and requests
-  "src/app/(admin)/admin/booking-desk/book/page.tsx": [
-    "generic: apiRefusalFromResponse(res, fallback)",
-    "raw: data.error || \"Failed to create booking\"",
-    "raw: data.error || \"Failed to save draft\"",
-  ],
-  "src/components/admin/booking-fresh-email-copies-panel.tsx": [
-    "raw: data.error || \"The fresh copy could not be sent.\"",
-  ],
-  "src/components/admin/booking-import/booking-import-batch-detail.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The import batch could not be loaded\")",
-    "generic: apiErrorMessageFromResponse(response, \"The reversal stopped. Reverse again to carry on.\")",
-  ],
-  "src/components/admin/booking-import/booking-import-dialog.tsx": [
-    "generic: apiErrorMessageFromResponse(response, \"The file could not be previewed\")",
-    "generic: apiErrorMessageFromResponse(response, \"The import stopped. Confirm again to carry on.\")",
-  ],
-  "src/components/admin/booking-no-emails-controls.tsx": [
-    "raw: typeof data.error === \"string\" ? data.error : \"Failed to update the No emails setting\"",
-  ],
-  "src/components/admin/booking-manual-payment-controls.tsx": [
-    "raw: data?.error ?? \"Could not record this payment.\"",
-  ],
-  "src/components/admin/booking-work-party-controls.tsx": [
-    "generic: apiErrorMessageFromBody(data, \"Could not load the work parties for this booking.\")",
-    "generic: apiErrorMessageFromBody(data, \"The booking could not be added to the work party.\")",
-  ],
-  "src/components/admin/booking-work-party-remove-controls.tsx": [
-    "generic: apiErrorMessageFromBody(data, \"The booking could not be removed from the work party.\")",
-    "generic: apiErrorMessageFromBody(data, \"Could not load this booking's work party.\")",
-  ],
-  "src/components/admin/resend-additional-payment-button.tsx": [
-    "raw: data.error || \"Unable to send the payment request right now.\"",
-  ],
-  "src/components/admin/withdraw-additional-payment-button.tsx": [
-    "raw: data.error || \"Unable to withdraw the payment request right now.\"",
-  ],
   // One-off writes
   "src/app/(admin)/admin/settings/video-meetings/setup/video-meetings-setup.tsx": [
     "raw: data?.error ?? \"Could not store that value.\"",
