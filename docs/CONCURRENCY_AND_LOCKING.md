@@ -9208,8 +9208,11 @@ other caller of the cash writer holds the same Payment row, so an answer, its
 Undo and a refund recorded together post in turn, and each reads the live answer
 under that row. The sender's reservation takes it too, so a slice is either
 reserved before the answer or refused after it. Two settles, an Undo against a
-recorder, and an officer's answer against a recorder are forced in both orders in
-`card-refund-dashboard-answer-journal.realdb.test.ts`.
+recorder, an officer's answer against a recorder, and a sender's reservation
+against the automatic answer are forced in both orders in
+`card-refund-dashboard-answer-journal.realdb.test.ts`. A slice reserved before
+the answer may still be sent, because no lock here reaches Stripe: the refund
+census lists that second refund.
 
 Slice evidence (#4510, `INV-PAY-147`) adds one writer and no key. Once a
 charge's provider read and ledger write have finished, the preflight marks the

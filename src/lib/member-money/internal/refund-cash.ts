@@ -85,8 +85,9 @@ type CatchUp = (stripeRefundId: string, post: () => Promise<number>) => Promise<
 /**
  * THE ONE CATCH-UP STEP (#5535): post all of it or none. What the journal's rules refuse (`MemberMoneyPlanError`: a broken
  * cap, a slice another refund pays) takes back what this step posted and goes no further, so one answer that cannot be
- * posted never stops the payment's other refunds being recorded; any other fault is the caller's. The first run to meet
- * the refusal logs it as an error and each later one as a warning: a cap that never clears is refused on every run.
+ * posted never stops the payment's other refunds being recorded; any other fault is the caller's. A refusal is an
+ * error in a run that first recorded or answered the refund, undid an answer or reversed what no longer stands, and a
+ * warning in every other: a cap that never clears is refused on every run.
  */
 function catchUpStep(tx: Db, bookingId: string, isNew: (stripeRefundId: string) => boolean): CatchUp {
   return async (stripeRefundId, post) => {
@@ -128,7 +129,8 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
     orderBy: { stripeRefundId: "asc" },
     select: { stripeRefundId: true, stripePaymentIntentId: true, amountCents: true, status: true, stripeCreatedAt: true, createdAt: true, updatedAt: true } });
   const dashboard = await dashboardAnswers(tx, input.paymentId);
-  const catchUp = catchUpStep(tx, booking.bookingId, (id) => input.undone !== undefined || input.firstRecorded?.has(id) === true || input.justAnswered?.has(id) === true);
+  let reversed = 0; // by this run, so what a later step is refused is news
+  const catchUp = catchUpStep(tx, booking.bookingId, (id) => reversed > 0 || input.undone !== undefined || input.firstRecorded?.has(id) === true || input.justAnswered?.has(id) === true);
   let posted = 0;
   // What no longer stands goes first, a failed refund's and an answer no longer given: the slice either paid may be the one another refund's answer now pays.
   for (const row of rows) {
@@ -149,6 +151,7 @@ export async function postCardRefundCash(tx: Db, context: BookingJournalContext,
       posted++;
     }
   }
+  reversed = posted;
   for (const row of rows) {
     if (!isRecordedRefundStatus(row.status)) continue;
     const attemptKey = input.attemptKeys.get(row.stripeRefundId);

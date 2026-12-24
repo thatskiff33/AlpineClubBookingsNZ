@@ -394,6 +394,17 @@ const unanswered = async (debt: Debt) => {
     await answered(debt);
   });
 
+  it.each(["the answer", "the sender"])("the automatic answer and the slice's own send, %s first: a send is refused after the answer, and reserved before it", async (first) => {
+    const debt = await owedCardRefund({ status: "PENDING", attempts: 0 });
+    await record(debt);
+    const results = await (first === "the answer" ? raced(debt, () => settle(debt), () => send(debt)) : raced(debt, () => send(debt), () => settle(debt)));
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", first === "the answer" ? "rejected" : "fulfilled"]);
+    if (results[1]!.status === "rejected") expect(results[1]!.reason).toMatchObject({ name: "MemberMoneyReservationRefused", message: expect.stringContaining(debt.refundId) });
+    else expect(results[0]).toMatchObject({ value: { outcome: "reserved" } });
+    await answered(debt); // either way the dashboard refund pays the debt, once
+    expect(await answers(debt)).toHaveLength(1);
+  });
+
   it.each(["the Undo", "the recorder"])("an Undo and the recorder saving the refund as failed, %s first, reverse its answer, cash and funding once", async (first) => {
     const debt = await owedCardRefund({ status: "FAILED", attempts: 5 });
     await record(debt);

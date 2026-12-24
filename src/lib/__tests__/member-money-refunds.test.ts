@@ -668,6 +668,20 @@ describe("the journal follows a dashboard refund's answer (#5535, INV-PAY-176)",
     expect([beside.release(replanned), beside.answers("re_app"), beside.caps()]).toEqual([null, [], []]);
   });
 
+  it("MUTATION: a late refund refused in the run that reverses the dashboard answer is an error, and a warning on each run after", async () => {
+    const t = await lostReply();
+    expect(await t.lateRefund()).toBe(1); // the spare while the dashboard answer stands
+    const reservations = t.db.tx.memberMoneyRefundReservation; // the journal refuses its claim, on every run
+    reservations.createMany = (async () => { throw new MemberMoneyPlanError([`${MEMBER_MONEY_CAP_PROBLEMS.C1}: no receipt left`]); }) as unknown as typeof reservations.createMany;
+    const [error, warn] = [vi.spyOn(logger, "error").mockImplementation(() => undefined as never), vi.spyOn(logger, "warn").mockImplementation(() => undefined as never)];
+    await t.refund(t.row, "re_dash", 8_000, "failed");
+    expect([t.answers("re_app"), error.mock.calls.length, warn.mock.calls.length]).toEqual([[], 1, 0]);
+    expect(await t.follow()).toBe(0);
+    expect([error.mock.calls.length, warn.mock.calls.length]).toEqual([1, 1]);
+    error.mockRestore();
+    warn.mockRestore();
+  });
+
   it.each(["dashboard", "own key"])("MUTATION: a stored state already past a cap refuses the %s answer alone: the payment's other refunds are still recorded", async (kind) => {
     const t = await dashboardRefund();
     await t.reserve(t.row, { scope: "cancellation", id: t.id }, t.key, 8_000);
