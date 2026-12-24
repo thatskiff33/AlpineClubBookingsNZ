@@ -27,10 +27,9 @@ type ForceSyncType = "CONTACT" | "INVOICE" | "MEMBERSHIP"
 const IMPORT_FALLBACK = "Failed to import Xero contact"
 const MEMBER_SEARCH_FALLBACK = "Failed to search members"
 
-/** A refused member search is worded by its own rule, not as a read of Xero (#5347). */
+/** A refused member search is worded by its own rule, not as a read of Xero; anything else is the fallback (#5347). */
 function memberSearchMessage(err: unknown): string {
-  if (err instanceof XeroRequestError) return memberSearchRefusal(err.status, err.body, MEMBER_SEARCH_FALLBACK).message
-  return err instanceof Error ? err.message : MEMBER_SEARCH_FALLBACK
+  return err instanceof XeroRequestError ? memberSearchRefusal(err.status, err.body, MEMBER_SEARCH_FALLBACK).message : MEMBER_SEARCH_FALLBACK
 }
 
 export function ContactSyncPanel({
@@ -448,7 +447,7 @@ export function ContactSyncPanel({
               setSelectedBooking={setSelectedBooking}
               bookingResults={bookingResults}
               setBookingResults={setBookingResults}
-              clearError={clearActionError}
+              clearError={clearActionError} searchFailed={error !== ""}
               disabled={recoveryActive}
             />
             <Button
@@ -498,6 +497,8 @@ function ForceSyncPicker(props: {
   bookingResults: ForceSyncBookingOption[]
   setBookingResults: (bookings: ForceSyncBookingOption[]) => void
   clearError: () => void
+  /** An error is showing, so an empty list is not an answer: never "no matches" beside it (#5347). */
+  searchFailed: boolean
   disabled: boolean
 }) {
   if (props.type === "INVOICE") return <BookingPicker {...props} />
@@ -513,6 +514,7 @@ function BookingPicker({
   bookingResults,
   setBookingResults,
   clearError,
+  searchFailed,
   disabled,
 }: Parameters<typeof ForceSyncPicker>[0]) {
   return (
@@ -547,7 +549,7 @@ function BookingPicker({
               ))}
             </div>
           ) : null}
-          {bookingSearch.trim().length >= 2 && !bookingSearching && bookingResults.length === 0 ? <p className="mt-1 text-xs text-muted-foreground">No matching bookings found yet.</p> : null}
+          {bookingSearch.trim().length >= 2 && !bookingSearching && !searchFailed && bookingResults.length === 0 ? <p className="mt-1 text-xs text-muted-foreground">No matching bookings found yet.</p> : null}
         </div>
       )}
     </div>
@@ -559,6 +561,7 @@ function MemberPicker(props: Parameters<typeof ForceSyncPicker>[0]) {
   const noResults =
     props.memberSearch.trim().length >= 2 &&
     !searching &&
+    !props.searchFailed &&
     props.memberResults.length === 0 &&
     props.xeroContactResults.length === 0
 

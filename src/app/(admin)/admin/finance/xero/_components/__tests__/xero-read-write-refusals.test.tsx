@@ -150,6 +150,33 @@ describe("the contact sync panel's member search", () => {
   itKeepsAWordedForbiddenLoad({ submit: searchMembers })
   itWordsARefusedMemberSearch({ submit: searchMembers })
   itShowsEveryAnsweredRefusal({ submit: searchMembers, fallback: "Failed to search members" })
+
+  const signInPage = () => new Response("<html>Sign in</html>", { status: 200, headers: { "content-type": "text/html" } })
+
+  it.each([
+    ["an HTML page with a 200 status", signInPage],
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ] as Array<[string, Answer]>)("shows the panel's own sentence for %s, and no 'no matches'", async (_label, answer) => {
+    await searchMembers(answer)
+    expect(await screen.findAllByText("Failed to search members")).not.toHaveLength(0)
+    expect(screen.queryByText(/Failed to fetch|JSON|Unexpected token/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/No matching/)).not.toBeInTheDocument()
+  })
+
+  it("shows the Xero contact search's own sentence for an HTML page with a 200 status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => (String(input).startsWith("/api/admin/members?") ? Response.json({ members: [] }) : signInPage())),
+    )
+    renderSyncPanel()
+    expect(await screen.findAllByText("Failed to search Xero contacts")).not.toHaveLength(0)
+    expect(screen.queryByText(/JSON|Unexpected token/)).not.toBeInTheDocument()
+  })
+
+  it("still says there are no matches when both searches answered with none", async () => {
+    await searchMembers(() => Response.json({ members: [] }))
+    expect(await screen.findByText(/No matching local members/)).toBeInTheDocument()
+  })
 })
 
 describe("importing a Xero contact as a member", () => {
