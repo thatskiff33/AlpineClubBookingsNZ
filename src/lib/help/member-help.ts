@@ -250,7 +250,7 @@ const profileHelp: HelpPageContent = {
       title: "Your account and sign-in",
       details: [
         "Account Information shows your membership type, status, age tier, and subscription state — your subscription status decides whether you book at member rates.",
-        "Change Email sends a verification link to the new address; the change only takes effect after you click it.",
+        "Change Email sends a verification link to the new address; the change only takes effect after you open it and press Confirm my new email.",
         "Two-factor authentication and, where the club enables them, an email sign-in link or linked Google account are all managed in Security.",
       ],
     },
@@ -274,7 +274,7 @@ const profileHelp: HelpPageContent = {
   questions: [
     {
       q: "How do I change my email or password?",
-      a: "In the Security and Change Email sections of your profile. A password change applies immediately and must meet the club's live policy; an email change only takes effect after you click the verification link sent to the new address.",
+      a: "In the Security and Change Email sections of your profile. A password change applies immediately and must meet the club's live policy; an email change only takes effect after you open the verification link sent to the new address and press Confirm my new email.",
     },
     {
       q: "How does family billing work?",

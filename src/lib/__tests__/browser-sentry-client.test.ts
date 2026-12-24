@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SENTRY_BROWSER_CONFIG_PATH } from "@/lib/privacy-retention-replay";
 
-const sentry = vi.hoisted(() => ({ init: vi.fn(), breadcrumbsIntegration: vi.fn(), captureRouterTransitionStart: vi.fn() }));
+const sentry = vi.hoisted(() => ({ init: vi.fn(), getClient: vi.fn(), breadcrumbsIntegration: vi.fn(), captureRouterTransitionStart: vi.fn() }));
 vi.mock("@sentry/nextjs", () => sentry);
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });

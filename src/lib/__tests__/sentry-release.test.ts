@@ -13,6 +13,7 @@ import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 // Only `init` matters here: the tests read the options each runtime hands it.
 const sentry = vi.hoisted(() => ({
   init: vi.fn(),
+  getClient: vi.fn(),
   nativeNodeFetchIntegration: vi.fn(() => ({ name: "NodeFetch" })),
   breadcrumbsIntegration: vi.fn(() => ({ name: "Breadcrumbs" })),
   captureRouterTransitionStart: vi.fn(),

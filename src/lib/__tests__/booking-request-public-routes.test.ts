@@ -156,7 +156,7 @@ import {
   PaymentLinkPaymentRecoveryError,
 } from "@/lib/payment-link-intent";
 import { POST as submitBookingRequest } from "@/app/api/booking-requests/route";
-import { GET as verifyBookingRequestRoute } from "@/app/api/booking-requests/verify/[token]/route";
+import { POST as verifyBookingRequestRoute } from "@/app/api/booking-requests/verify/[token]/route";
 import { POST as quoteBookingRequest } from "@/app/api/booking-requests/quote/route";
 import { GET as getBookingRequestSettingsRoute } from "@/app/api/booking-requests/settings/route";
 import { GET as getPayLink } from "@/app/api/pay/[token]/route";
@@ -464,10 +464,10 @@ describe("POST /api/booking-requests", () => {
   });
 });
 
-describe("GET /api/booking-requests/verify/[token]", () => {
+describe("POST /api/booking-requests/verify/[token]", () => {
   function verifyRequest(token: string) {
     return verifyBookingRequestRoute(
-      new NextRequest(`http://localhost/api/booking-requests/verify/${token}`),
+      new NextRequest(`http://localhost/api/booking-requests/verify/${token}`, { method: "POST" }),
       { params: Promise.resolve({ token }) }
     );
   }

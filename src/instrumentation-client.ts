@@ -1,13 +1,13 @@
 import { initializeBrowserSentry } from "@/lib/observability/browser-sentry-client";
 import * as Sentry from "@sentry/nextjs";
 import { getAppVersion } from "@/lib/app-version";
-import {
-  redactSensitiveJson,
-  redactSensitiveQueryParams,
-  redactSensitiveText,
-} from "@/lib/redact-sensitive-json";
+import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
+  redactSentSegmentNames,
+  redactTokensInHeaders,
+  redactTokensInJson,
+  redactTokensInText,
   scrubBreachedPasswordRangeDeep,
   SENTRY_PRIVACY_INIT_OPTIONS,
 } from "@/lib/sentry-privacy-options";
@@ -54,35 +54,45 @@ void initializeBrowserSentry(dsn => {
     // Scrub sensitive data from Sentry payloads
     beforeSend(event) {
       if (event.message) {
-        event.message = redactSensitiveText(event.message);
+        event.message = redactTokensInText(event.message);
+      }
+
+      // #5954: often `METHOD <raw path>`, and a path can hold a live token.
+      if (event.transaction) {
+        event.transaction = redactTokensInText(event.transaction);
       }
 
       if (event.request?.url) {
-        event.request.url = redactSensitiveText(event.request.url);
+        event.request.url = redactTokensInText(event.request.url);
       }
 
       if (event.request?.query_string) {
-        event.request.query_string = redactSensitiveQueryParams(
-          event.request.query_string
+        event.request.query_string = redactTokensInJson(
+          redactSensitiveQueryParams(event.request.query_string)
         ) as typeof event.request.query_string;
       }
 
+      // #5954: the address of the page before, among them.
+      if (event.request?.headers) {
+        event.request.headers = redactTokensInHeaders(event.request.headers);
+      }
+
       if (event.request?.data) {
-        event.request.data = redactSensitiveJson(event.request.data);
+        event.request.data = redactTokensInJson(event.request.data);
       }
 
       if (event.extra) {
-        event.extra = redactSensitiveJson(event.extra) as typeof event.extra;
+        event.extra = redactTokensInJson(event.extra) as typeof event.extra;
       }
 
       if (event.breadcrumbs) {
-        event.breadcrumbs = redactSensitiveJson(
+        event.breadcrumbs = redactTokensInJson(
           event.breadcrumbs
         ) as typeof event.breadcrumbs;
       }
 
       if (event.exception?.values) {
-        event.exception.values = redactSensitiveJson(
+        event.exception.values = redactTokensInJson(
           event.exception.values
         ) as typeof event.exception.values;
       }
@@ -95,7 +105,7 @@ void initializeBrowserSentry(dsn => {
     beforeBreadcrumb(breadcrumb) {
       // #4610: a fetch breadcrumb to the breached-password range is dropped.
       const kept = dropBreachedPasswordRangeBreadcrumb(breadcrumb);
-      return kept && (redactSensitiveJson(kept) as typeof breadcrumb);
+      return kept && (redactTokensInJson(kept) as typeof breadcrumb);
     },
 
     // Filter out noisy errors. `ignoreErrors` string patterns are SUBSTRING
@@ -112,6 +122,7 @@ void initializeBrowserSentry(dsn => {
       "Network request failed",
     ],
   });
+  redactSentSegmentNames(Sentry.getClient());
 });
 
 // Instrument Next.js router transitions for performance tracing

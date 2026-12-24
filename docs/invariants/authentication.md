@@ -14,8 +14,9 @@ keys a limit on an account rather than an internet address, any code that
 writes `passwordHash`, the session token's `jwt` callback and
 `sessionIssuedAt`, `lastAuthenticatedAt` and `requireRecentAuth`, a
 passkey used as a second sign-in step, a passkey used to sign in without a
-password, how an authenticator-app code is accepted, or how an email builds
-or places a single-use link.
+password, how an authenticator-app code is accepted, how an email builds
+or places a single-use link, or what the page an emailed link opens does before
+its button is pressed.
 
 Index: [`docs/DOMAIN_INVARIANTS.md`](../DOMAIN_INVARIANTS.md) — every `INV-*` ID
 with a one-line description of what it covers. ID scheme and allocation rules:
@@ -432,3 +433,32 @@ This file holds only the rules.
   connection it approved (`INV-MCP-005`).
 - **Options and the check have separate address limiters,** 30 per 15 minutes
   each, not the password budget (`INV-AUTH-004`).
+
+## INV-AUTH-017
+
+- **Opening an emailed link never spends its token** (#5954). This binds the
+  email verification (`/verify-email`), email change (`/confirm-email-change`),
+  booking request (`/booking-requests/verify/<token>`) and sign-in
+  (`/login/magic`) links. Mail scanners and link previews open links and run the
+  page's scripts, so no page load, GET or script on load may spend one. Only a
+  press of the page's button does.
+- **The spending endpoints take POST.** `/api/auth/verify-email` and
+  `/api/auth/confirm-email-change` answer a GET by redirecting to their page: no
+  database call, nothing taken from the rate limit.
+  `/api/booking-requests/verify/<token>` has no GET. The sign-in page calls
+  `signIn("magic-link")` from the press.
+- **One press, one request.** Each page drops a second press while the first is
+  in flight. The server still claims or deletes the token as before; the button
+  is not the single-use guard.
+- **An answer that says nothing about the link keeps the button.** A 405, a rate
+  limit, a server error or a lost connection asks the person to try again and
+  never calls the link invalid. The account endpoints' 500 names no
+  `redirectTo`; the sign-in page keeps the token in memory. Once the work is
+  committed, a later failure is logged and the answer is still success.
+- **The token waits in the page's address, so records of it are redacted:**
+  Caddy's log filter, and Sentry's events and spans. Replay does not run there,
+  and each page renders `NoReferrerMeta`.
+- `src/app/__tests__/email-link-click-to-spend.test.tsx` holds the pages and
+  `src/lib/__tests__/email-link-token-spend.test.ts` the endpoints. A new
+  emailed link that acts belongs in both.
+- Stated limit: a scanner that presses buttons can still spend a link.

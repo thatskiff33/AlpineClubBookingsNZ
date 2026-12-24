@@ -132,7 +132,7 @@ export function usePasskeySignIn({
         {notice === "unverified" && (
           <Alert variant="warning" title="Please verify your email">
             <p>
-              Check your inbox for a verification email. Click the link to verify your account.
+              Check your inbox for a verification email. Open the link and press Verify my email.
             </p>
           </Alert>
         )}

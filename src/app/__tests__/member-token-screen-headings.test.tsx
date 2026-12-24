@@ -191,8 +191,7 @@ describe("/booking-requests token screens", () => {
     expectOneLevelOneHeading("Booking Quote");
   });
 
-  it("verify: loading", () => {
-    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  it("verify: waiting for the button", () => {
     render(<BookingRequestVerifyClient token="tok-1" clubLodgeName="Test Lodge" />);
     expectOneLevelOneHeading("Booking Request Confirmation");
   });
