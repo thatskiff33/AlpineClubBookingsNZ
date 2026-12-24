@@ -306,11 +306,12 @@ export const WAITLISTER = {
 // each member five exception requests in 24 hours and one full run of that spec
 // sends all five, so a retry signed in as the first attempt's member is refused
 // whatever it was retrying. Seeded exactly like WAITLISTER; no other spec signs
-// in as them.
+// in as them. The surname sorts last on purpose: admin-member-detail.spec.ts
+// finds its members on the first page of the member list.
 export const EXCEPTION_REQUESTERS = [
-  { email: demoEmail("esme-asker"), firstName: "Esme", lastName: "Asker" },
-  { email: demoEmail("ezra-asker"), firstName: "Ezra", lastName: "Asker" },
-  { email: demoEmail("etta-asker"), firstName: "Etta", lastName: "Asker" },
+  { email: demoEmail("esme-waiver"), firstName: "Esme", lastName: "Waiver" },
+  { email: demoEmail("ezra-waiver"), firstName: "Ezra", lastName: "Waiver" },
+  { email: demoEmail("etta-waiver"), firstName: "Etta", lastName: "Waiver" },
 ] as const;
 
 // --- Waitlist fixtures (e2e/waitlist.spec.ts) ----------------------------
