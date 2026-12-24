@@ -215,6 +215,29 @@ describe("event-actor entries (ALP-946)", () => {
     },
   );
 
+  it("never says an event with no stored actor names nobody or was automatic", () => {
+    // Most automatic writers store NO actor, often beside a subject, and a row from
+    // before `actorMemberId` existed has only `memberId`, which the Audit Log shows as
+    // its actor and this role cannot read. Only two writers use a `system:` name.
+    for (const tool of DIAGNOSTICS_EVENT_ACTOR_TOOLS) {
+      for (const truth of [
+        "not_recorded (no acting member is stored in the field this tool reads",
+        "usual for automatic jobs and payment-provider callbacks",
+        "the event may still concern a member",
+        "an older entry may still show a name on the Audit Log",
+        "system (written under a system name, not a member; few events are, so most automatic ones read not_recorded)",
+      ]) {
+        expect(tool.description, tool.id).toContain(truth);
+      }
+      expect(tool.description, tool.id).not.toMatch(
+        /names nobody|an automatic process, not a person/,
+      );
+      expect(tool.evidenceScope, tool.id).toContain(
+        "not_recorded does not mean the event concerns no member",
+      );
+    }
+  });
+
   it("never claims the person named is the person who acted", () => {
     // `createAuditLog` stores `memberId` as the actor when a writer names none.
     const hedge =

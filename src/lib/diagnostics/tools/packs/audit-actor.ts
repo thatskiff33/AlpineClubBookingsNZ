@@ -28,6 +28,12 @@
  *    also ticked people search and holds the membership area; an EXACT search on the
  *    result can then join that member, as one of the three that search allows.
  *
+ * `not_recorded` IS A FACT ABOUT ONE COLUMN, NOT ABOUT THE EVENT. Most automatic writers
+ * (payment callbacks, the hold reaper, the age-up job) leave `actorMemberId` null, often
+ * beside a subject; only two write a `system:` name. A row from before that column
+ * existed has only `memberId`, which the Audit Log falls back to (`audit-query.ts`) and
+ * this role holds no grant on. So the strings say what is stored, not who was involved.
+ *
  * NEVER RETURNED: a member id, `summary`, `details`, `metadata`, an address, a network
  * or device identifier. The role holds no grant on any of those columns.
  */
@@ -93,7 +99,7 @@ const ACTOR_IS_DELETED = deletedAccountSql('m."deletedAt"', 'm."email"');
  * One statement for all five entries, and the only one in the registry that names
  * `actorMemberId`.
  *
- * THE ORDER OF THE STATES IS THE CONTRACT. "Nobody recorded" and "a system process"
+ * THE ORDER OF THE STATES IS THE CONTRACT. No stored actor and a `system:` name
  * are decided from the audit row alone, before the join is asked anything; a member who
  * erased their account is `account_deleted` and THE STATEMENT ITSELF returns null for
  * their name, so the name of an erased member never leaves the database.
@@ -163,9 +169,9 @@ function defineEventActorTool(
     id: DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS[domain],
     source: "select_only_sql",
     label,
-    description: `Names ${RECORDED_AGAINST}, for ONE audit event in the categories ${categories.join(", ")}. Use it when a question is about who, and an earlier result already gave you the event: eventRef must be copied from an event-correlation or audit-history result. Report the name as "${RECORDED_AGAINST}" and never as proof that they did it. actorState says what was found: named; not_recorded (the event names nobody); system (an automatic process, not a person); account_deleted (they have since deleted their account, so no name is given); member_record_missing; name_unavailable. At most ${DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX} events in one question can be looked up across every event-actor tool, and a lookup is used up even if it finds nothing, so choose the events that matter. It needs the personal-details tick. It never returns a member id, an event description, stored metadata, an IP address or a device, and it is READ ONLY.`,
+    description: `Names ${RECORDED_AGAINST}, for ONE audit event in the categories ${categories.join(", ")}. Use it when a question is about who, and an earlier result already gave you the event: eventRef must be copied from an event-correlation or audit-history result. Report the name as "${RECORDED_AGAINST}" and never as proof that they did it. actorState says what was found: named; not_recorded (no acting member is stored in the field this tool reads: usual for automatic jobs and payment-provider callbacks; the event may still concern a member, and an older entry may still show a name on the Audit Log); system (written under a system name, not a member; few events are, so most automatic ones read not_recorded); account_deleted (they have since deleted their account, so no name is given); member_record_missing; name_unavailable. At most ${DIAGNOSTICS_EVENT_ACTOR_LOOKUP_MAX} events in one question can be looked up across every event-actor tool, and a lookup is used up even if it finds nothing, so choose the events that matter. It needs the personal-details tick. It never returns a member id, an event description, stored metadata, an IP address or a device, and it is READ ONLY.`,
     requiredAreas: AUDIT_CORRELATION_DOMAIN_AREAS[domain],
-    evidenceScope: `One audit event, matched only in the categories ${categories.join(", ")}, and ${RECORDED_AGAINST}. Nothing returned means no event with that reference is filed in THOSE categories: it may be filed in another domain's, or carry no category, which no diagnostics tool can read. It does not mean nobody was recorded. ${adminMenuPath("audit-log")} shows every event with its actor.`,
+    evidenceScope: `One audit event, matched only in the categories ${categories.join(", ")}, and ${RECORDED_AGAINST}. Nothing returned means no event with that reference is filed in THOSE categories: it may be filed in another domain's, or carry no category, which no diagnostics tool can read. It does not mean nobody was recorded. And not_recorded does not mean the event concerns no member. ${adminMenuPath("audit-log")} shows every event, with the actor it lists.`,
     argsSchema: eventActorArgsSchema,
     inputSchema: {
       type: "object",
