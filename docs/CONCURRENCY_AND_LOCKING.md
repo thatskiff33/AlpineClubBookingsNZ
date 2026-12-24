@@ -9325,11 +9325,12 @@ row, then the recovery row, as in the failed-later writer below; no advisory key
 is taken and no provider call runs inside. A lost write sends nothing and
 overwrites no mark. When every refund the app made on the charge is on this plan
 already, it neither reads nor locks. With or without a mark, the claim is read
-once more, by the same predicate and outside any transaction, just before the
-plan is handed over to send (`requireClaimStillHeld`, #5535): a run that stalled
+once more, by the same predicate and outside any transaction, before the plan is
+handed over to send (`requireClaimStillHeld`, #5535): a run that stalled
 past the stale reaper while an officer closed its row as "Paid another way" sends
-nothing. Limit: a claim lost between that read and the request to Stripe is not
-seen. Across mixed
+nothing. Limit: a claim lost between that read and a request to Stripe is not
+seen. The read covers the whole plan, so with several slices only the first send
+follows it closely. Across mixed
 workers, a key an old worker sent without evidence is refused by Stripe for 24
 hours when sent with it (`idempotency_error`). `refundPaymentTransactions` then
 sends that key once more with the old body, which Stripe answers with the

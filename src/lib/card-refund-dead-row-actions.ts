@@ -53,8 +53,10 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  *   the status every reader takes as "nothing more to send", with `lastError`
  *   saying why (`NOTHING_LEFT_OWED_MARKER`; nothing parses it), and each slice
  *   one refund of its cents fills is marked with it (#5535,
- *   `markedWithCoveringRefunds`), so no other debt can use that refund and its
- *   later failure is owed again as this debt's. Refused (409)
+ *   `markedWithCoveringRefunds`), so no other debt can use a refund that carries
+ *   the mark, and its later failure is owed again as this debt's. A slice that
+ *   re-sends a failure is left unmarked (#4312), so another debt can still use
+ *   the refund it closed on. Refused (409)
  *   unless, under the locks, nothing is owed, the attribution names a refund,
  *   and the refunds it names are the ones the treasurer saw. A $0 read off the
  *   payment's cap alone names no refund that paid the row: a developer closes

@@ -532,6 +532,7 @@ async function resentTwice(debt: Debt) {
       // bank close stays refused. What the officer does instead is in the row's own words.
       const row = (await anotherWay.listDeadCardRefunds()).find((each) => each.operationId === first.id);
       expect(row?.paidAnotherWayRefusal).toContain("A refund Stripe failed later is on this payment");
+      expect(row?.paidAnotherWayRefusal).toContain("waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid");
       await expect(paidAnotherWay(first.id)).rejects.toMatchObject({ status: 409, message: row?.paidAnotherWayRefusal });
       expect((await rowOf(first.id)).lastError).toContain("If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short");
     });

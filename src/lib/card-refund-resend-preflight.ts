@@ -4,7 +4,7 @@ import type Stripe from "stripe";
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
-import { refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import {
   lockPaymentForRefundedTotal,
@@ -62,7 +62,7 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
     const outsideOnly = outsideAppRefundIds.filter((id) => !appRefundIds.includes(id));
     super(
       [...appRefundIds, ...outsideOnly],
-      "The app made a refund that may already have paid this debt, or may have been counted toward another one, and the app cannot tell which (INV-PAY-147, #5535). The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If those refunds already paid it, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there. If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay that by bank transfer if it is anything, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed."
+      APP_REFUND_HOLD_REASON + " The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If it has already been paid, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there. If Stuck States does not offer Paid another way on this row, waiting will not bring it back: work out what the member is still short, pay only that by bank transfer if it is anything, write what you paid in Comments on the member's record, and tell whoever looks after the site. The row then stays on Stuck States until a later release can close it: do not pay it a second time because it is still listed."
         + (outsideOnly.length === 0 ? "" : ` Made outside the app, not by it: ${outsideOnly.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`),
     );
   }
@@ -229,8 +229,9 @@ const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
  * no mark. A run can stall in the reads above past the stale reaper, and an
  * officer can then close the row as Paid another way: a run that woke and sent
  * would pay the member twice. A plain read of the claim (`heldPaymentRecoveryClaimWhere`),
- * outside every transaction and lock, so a claim lost between it and the request
- * to Stripe is not seen.
+ * outside every transaction and lock, so a claim lost between it and a request
+ * to Stripe is not seen. It is read once for the whole plan: only the first
+ * slice's send follows it closely.
  */
 async function requireClaimStillHeld(operation: PreflightInput["operation"]): Promise<void> {
   const held = await prisma.paymentRecoveryOperation.findUnique({ where: heldPaymentRecoveryClaimWhere(operation), select: { id: true } });

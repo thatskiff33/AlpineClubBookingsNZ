@@ -130,8 +130,11 @@ with **Paid another way**.
 
 **When the refund is one the app made itself, first work out what the member
 has had back in all** (#5535). Add up the refunds on the payment that went
-through in Stripe, and compare that with everything the club owed back on the
-booking:
+through in Stripe **and every bank transfer already paid for the booking**,
+including one paid for another refund on this list. A row closed with **Paid
+another way** has left the list, so look for it in the [audit log](audit-log.md)
+under **Payment**, and look for a transfer noted in **Comments** on the member's
+record. Compare the total with everything the club owed back on the booking:
 
 - **They have been paid short:** pay them the rest and use **Paid another way**.
 - **They have been paid in full:** never use **Paid another way**. Close the row
@@ -148,13 +151,26 @@ once another refund on the payment has failed later: it then shows here as a row
 of its own. Waiting will not bring the button back, even after that other refund
 has gone through.
 
-1. Work out what the member is still short. Count a refund that is still on its
-   way to them as paid.
-2. If that is anything, pay it by bank transfer.
-3. Tell whoever looks after the site, and say what you paid.
+1. Work out what the member is still short, counting Stripe refunds and bank
+   transfers as above. Count a refund that is still on its way to them as paid.
+2. If that is anything, pay only that by bank transfer.
+3. Write it down where the next officer will look: open the member's page,
+   **Contact & Personal**, **Edit**, and add the booking, the amount and the date
+   to **Comments** ([Members](members.md#the-member-detail-page)). That needs
+   membership edit; if you do not have it, ask someone who does. Do not use the
+   booking's own **Notes**: the member can change them, and they are locked once
+   the booking is cancelled.
+4. Tell whoever looks after the site, and say what you paid.
+
+For example, two booking changes owe a member $40 each. One refund fails, the
+officer pays that $40 by bank and closes its row, and the other row is still
+here with no button. Stripe alone makes the member look $80 short; they are
+short $40.
 
 The row stays on this list until a later release can close it. **Do not pay it a
-second time because it is still listed.**
+second time because it is still listed.** Until then your bank transfer is on no
+row here, no entry in the member's money journal and no Xero note: the comment
+you wrote is its only record in the app.
 
 One case is different: a refund that replaces a superseded payment. If the
 refund its email names has since failed, **Paid another way** comes back on that
@@ -520,8 +536,7 @@ buttons here. This is every such state (#5268):
 A refund that only waits is not on this table. Where a row says a refund
 Stripe failed later has not gone back to the card yet (#4492), wait for that; no
 developer is needed. A row stopped because the app made a refund itself is not
-waiting, even where it says the card is asked for the money again: follow "When
-this row does not offer Paid another way" under
+waiting: follow "When this row does not offer Paid another way" under
 [Close a card refund Stripe gave up on](#close-a-card-refund-stripe-gave-up-on).
 
 

@@ -19,6 +19,7 @@ vi.mock("@/lib/payment-transactions", () => ({
   lockPaymentForRefundedTotal: lockPayment,
   PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS: { maxWait: 10_000, timeout: 30_000 },
 }));
+import { heldOnAppRefund } from "@/lib/card-refund-hold-refunds";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
@@ -355,6 +356,10 @@ describe("card refund preflight", () => {
       expect(message.startsWith(`Stripe ${held.length === 1 ? "refund" : "refunds"} to check: ${held.join(", ")}. The app made a refund that may already have paid this debt`)).toBe(true);
       expect(message).toContain("The app sent nothing and stopped automatic retries");
       expect(message).toContain("do not make a new Stripe dashboard refund");
+      // Stripe refunds alone would hide a bank transfer made for another row, and pay the member twice.
+      expect(message).toContain("Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States");
+      expect(message).toContain("write what you paid in Comments on the member's record");
+      expect(heldOnAppRefund(message)).toBe(true);
       expect(updateMany).not.toHaveBeenCalled();
       expect(list).toHaveBeenCalledTimes(1);
       expect(queueRecordedCardRefundNotes).toHaveBeenCalledTimes(1);

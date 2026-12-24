@@ -6466,6 +6466,12 @@ too, one the app made is owed again on a row of its own, but its maker is read
 from the refund's metadata; one made in the Stripe dashboard is alerted and
 audited, and owed on no row (`not-resent`, `INV-PAY-128`).
 
+Only a mark stops a dashboard refund being recorded against a second debt. Two
+closes leave none: that re-sent slice's, and any an older release made. The
+refund either row closed on can then be used again: matched to, or recorded by an
+officer against, another open debt of the same cents, which then reads as paid.
+Closing that gap is a follow-up task.
+
 Before a keyed slice is sent, the journal reserves its debt (`refundPaymentTransactions`,
 #4516). A refused reservation sends nothing. The runner, refused for a broken
 cap, stops the row as above; an inline send refused because a dashboard refund

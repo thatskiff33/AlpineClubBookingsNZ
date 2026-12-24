@@ -154,8 +154,10 @@ async function loadOpen(tx: DashboardAnswerClient, paymentId: string): Promise<O
  * The refunds marked on any card refund row of the payment, closed ones too
  * (#5535): each paid that row's debt. A dashboard refund's match, automatic or an
  * officer's, reads this under the Payment row it holds. "Nothing left owed" and
- * both matches mark such a refund under that row too, so one refund is never
- * recorded as paying a second debt.
+ * both matches mark such a refund under that row too, so a refund that carries a
+ * mark is never recorded as paying a second debt. Limit: two closes leave no mark,
+ * one on a slice that re-sends a failure (`sliceResendsAFailure`) and one an older
+ * release made, so the refund either used can still be recorded on another debt.
  */
 export async function refundsMarkedOnPayment(tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">, paymentId: string): Promise<Set<string>> {
   return refundIdsMarkedOnRows(

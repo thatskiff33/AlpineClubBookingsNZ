@@ -90,6 +90,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { APP_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -744,6 +745,22 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     expect(refuse(superseded, [later({ status: "SUCCEEDED", lastError: "Closed by the treasurer: nothing left owed, a later Stripe refund covers it (#4368)" })])).toMatch(/has not gone back to the card/);
     expect(refuse(superseded, [later({ allocationPlan: [{ paymentTransactionId: "different", amountCents: 15_000 }], paymentIntentId: "different" })])).toBeNull();
     expect(refuse(superseded, [later({ allocationPlan: null, paymentIntentId: superseded.paymentIntentId })])).not.toBeNull();
+  });
+  it.each(["PENDING", "FAILED", "SUCCEEDED"])("MUTATION: #5535: a row held on the app's own refund beside a %s failed-later sibling is told what to do instead of waiting", (status) => {
+    const held = deadOperation({ lastError: `Stripe refund to check: re_own. ${APP_REFUND_HOLD_REASON} The app sent nothing.` });
+    expect(refuse(held, [later({ status })])).toBe(
+      "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site.",
+    );
+    expect(refuse(held, [])).toBeNull();
+  });
+  it.each([
+    ["Stripe's own refusal", "Stripe: card_declined"],
+    ["no failure recorded", null],
+    ["a hold for a dashboard refund", "Stripe refund to check: re_dash. A refund made outside the app may already have paid this debt (INV-PAY-145)."],
+  ])("MUTATION: #5535: every other row keeps its text: %s", (_which, lastError) => {
+    expect(refuse(deadOperation({ lastError }))).toBe(
+      "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way.",
+    );
   });
   it("the try-again hint cannot recommend a refused bank close", () => {
     const refusal = refuse();

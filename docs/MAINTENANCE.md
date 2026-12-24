@@ -3314,12 +3314,17 @@ way**: it stays in Refunds owed until ALP-1091 ships.
 
 A row held under #5535 offers no **Paid another way** at all once any refund on
 the payment has failed later, whether that one has since been sent or not
-(`paidAnotherWayRefusal`), and waiting will not bring it back. The officer works
-out what the member is still short, pays that by bank transfer if it is anything,
-and tells you. Note what was paid: the row stays on Stuck States until a later
-release can close it, and it must not be paid a second time because it is still
-listed. The same goes for a row that reads as owing nothing while the member is
-short, after a cancellation took the rest of the charge and a counted refund then
+(`paidAnotherWayRefusal`), and waiting will not bring it back; the row says so.
+The officer works out what the member is still short, pays only that by bank
+transfer if it is anything, writes it in **Comments** on the member's record, and
+tells you. Count what has gone back in Stripe **and by bank transfer**, including
+a transfer made for another row on the list: counting Stripe alone can pay the
+member twice. The row stays on Stuck States until a later release can close it,
+and it must not be paid a second time because it is still listed. Limit: until
+then that bank payment is on no row, journal entry or Xero note.
+
+Handle a row that reads as owing nothing while the member is short the same way,
+after a cancellation took the rest of the charge and a counted refund then
 failed: it must not be closed with **Nothing left owed**.
 
 In the member-money journal the app's own refund stays on the debt whose key it
