@@ -27,7 +27,7 @@ import {
   type MemberIdentityOption,
   type SharedEmailCluster,
 } from "@/lib/admin-family-group-ui-helpers";
-import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
+import { useFamilyGroupMemberSearch } from "@/components/admin/family-groups/use-family-group-member-search";
 import {
   loadRefusalFromResponse,
   saveErrorMessage,
@@ -103,28 +103,10 @@ export function FamilyGroupEditor({
     [group?.members]
   );
 
-  // #2568: the family-group lookup rather than the members admin search — every
-  // row carries the calculated age needed to link the right person, and no date
-  // of birth. Its own filters cover active/non-archived and the ten-row cap, so
-  // no `active`/`pageSize` parameters are sent (`type=primary` was never a
-  // parameter the members endpoint parsed, so nothing is lost by dropping it).
-  const { results: rawSearchResults, searching } =
-    useDebouncedMemberSearch<MemberIdentityOption>({
-      query: memberSearch,
-      endpoint: "/api/admin/family-groups/member-search",
-    });
-  const searchResults = useMemo(() => {
-    const selectedIds = new Set(selectedMembers.map((member) => member.id));
-    return rawSearchResults
-      .filter((member) => !selectedIds.has(member.id))
-      .map((member) => ({
-        id: member.id,
-        firstName: member.firstName,
-        lastName: member.lastName,
-        email: member.email,
-        ageLabel: member.ageLabel,
-      }));
-  }, [rawSearchResults, selectedMembers]);
+  const { searchResults, searching, searchError } = useFamilyGroupMemberSearch(
+    memberSearch,
+    selectedMembers,
+  );
 
   const refreshEditor = useCallback(async () => {
     setLoading(true);
@@ -499,6 +481,11 @@ export function FamilyGroupEditor({
                 <div className="absolute right-3 top-2.5 text-xs text-muted-foreground">
                   Searching...
                 </div>
+              )}
+              {searchError && (
+                <p role="alert" className="mt-1 text-sm text-danger-11">
+                  {searchError}
+                </p>
               )}
               {searchResults.length > 0 && (
                 <div className="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-md border bg-card shadow-lg">

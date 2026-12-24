@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import { HeartHandshake, Trash2 } from "lucide-react"
 import { buildHrefWithReturnTo } from "@/lib/internal-return-path"
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search"
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy"
 import type {
   SerializedPartnerLinkState,
   SerializedPartnerLinkView,
@@ -118,14 +119,11 @@ export function MemberPartnerLinkCard({
   // partnerLinkEligibleFor filters server-side (active adults, not this
   // member, no existing confirmed partner) so a page of results is never
   // emptied by client-side filtering.
-  const {
-    results: searchResults,
-    searching,
-    error: searchError,
-  } = useDebouncedMemberSearch<PartnerSearchResult>({
+  const { results: searchResults, searching, error: searchError } = useDebouncedMemberSearch<PartnerSearchResult>({
     query: search,
     enabled: assignOpen,
     params: { pageSize: "8", partnerLinkEligibleFor: memberId },
+    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
   })
 
   async function performAssign(partnerMemberId: string, notifyMember: boolean) {

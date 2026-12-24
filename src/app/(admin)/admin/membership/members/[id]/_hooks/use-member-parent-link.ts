@@ -4,6 +4,7 @@ import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { shouldDefaultLinkSideEffects } from "@/lib/admin-member-detail-helpers";
 import { useDebouncedMemberSearch } from "@/hooks/use-debounced-member-search";
+import { MEMBER_SEARCH_FORBIDDEN_REASON } from "@/components/admin/induction-template-refusal-copy";
 import type { LinkParentSearchResult, MemberDetail } from "../_types";
 import {
   saveErrorMessage,
@@ -52,6 +53,7 @@ export function useMemberParentLink({
       (member?.parentLinks?.length ?? 0) < 2,
     params: { pageSize: "8", parentLinkEligibleFor: memberId ?? "" },
     errorFallback: "Failed to search parent members",
+    viewForbiddenReason: MEMBER_SEARCH_FORBIDDEN_REASON,
   });
 
   const parentLinkSearchResults = useMemo(
