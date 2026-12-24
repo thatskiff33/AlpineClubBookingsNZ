@@ -55,10 +55,11 @@ export async function POST(
     }
     // #1888 — unexpected (non-ApiError) errors must not leak their message to
     // the client; the raw error stays in the log only.
+    // 500, not 400: the fault can follow the commit or be a connection lost at it.
     logger.error({ err: error, bookingId }, "Failed to copy booking");
     return NextResponse.json(
       { error: "Failed to copy booking" },
-      { status: 400 },
+      { status: 500 },
     );
   }
 }
