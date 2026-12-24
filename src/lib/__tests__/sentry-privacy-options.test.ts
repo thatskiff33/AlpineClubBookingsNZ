@@ -8,6 +8,7 @@ import {
   BREACHED_PASSWORD_RANGE_URL,
   isBreachedPasswordRangeUrl,
 } from "@/lib/breached-password-endpoint";
+import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactTokensInJson,
@@ -385,5 +386,36 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(redactTokensInText(`Bearer ${TOKEN} /pay/${TOKEN} [1]`)).toBe("Bearer [REDACTED] /pay/[REDACTED] [1]");
     expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
     expect(redactTokensInText("[1]")).toBe("[1]");
+  });
+
+  // The words around an address can name its owner, so Sentry never gets them
+  // (ALP-1095). Stored failure messages keep them.
+  it.each(["jane@example.test", "jane%40example.test", "0211234567"])(
+    "sends none of the text before JSON when it holds %s",
+    (value) => {
+      const text = `Mail to Jane Doe ${value} failed {"status":400}`;
+      const sent = '[REDACTED]{"status":400}';
+      expect(redactTokensInText(text)).toBe(sent);
+      expect(redactTokensInJson({ note: text, cause: new Error(text) })).toMatchObject({
+        note: sent,
+        cause: { message: sent },
+      });
+      // `beforeSend` puts a query through this one first.
+      expect(redactTokensInJson(redactSensitiveQueryParams(text))).toBe(sent);
+      expect(redactTokensInJson(redactSensitiveQueryParams({ q: text }))).toEqual({ q: sent });
+    },
+  );
+
+  it("redactTokensInJson judges what the first pass turned into text", () => {
+    const error = new Error("failed");
+    error.name = `Bearer ${TOKEN}`;
+    expect(
+      redactTokensInJson({
+        error,
+        count: BigInt("64211234567"),
+        // Beside a redacted address, a number in the JSON is judged as text too.
+        note: `/pay/${TOKEN} {"n":64211234567}`,
+      }),
+    ).toMatchObject({ error: { name: "Bearer [REDACTED]" }, count: "[REDACTED]", note: "[REDACTED]" });
   });
 });

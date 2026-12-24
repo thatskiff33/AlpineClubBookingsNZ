@@ -368,6 +368,60 @@ describe("redact-sensitive-json", () => {
     expect(redactSensitiveText(text)).toBe(text);
   });
 
+  describe("text before JSON on the same line (ALP-1095)", () => {
+    const TOKEN = "a1b2c3d4".repeat(4);
+
+    it.each([
+      ["a bearer token", `Bearer ${TOKEN}`, "Bearer [REDACTED]"],
+      ["a password", "login failed, password=not-a-real-one", "login failed, password=[REDACTED]"],
+      ["a named token", `access_token: ${TOKEN}`, "access_token:[REDACTED]"],
+      ["a Stripe secret", "key sk_test_notARealKey", "key [REDACTED]"],
+      ["a quoted sensitive field", '"passwordHash": "not-a-hash",', '"passwordHash":"[REDACTED]",'],
+    ])("redacts %s as it does without the JSON", (_what, text, redacted) => {
+      expect(redactSensitiveText(text)).toBe(redacted);
+      expect(redactSensitiveText(`${text} {"status":400}`)).toBe(`${redacted} {"status":400}`);
+      expect(redactSensitiveText(`${text} [1]`)).toBe(`${redacted} [1]`);
+      expect(redactSensitiveJson({ err: new Error(`${text} {"status":400}`) })).toMatchObject({
+        err: { message: `${redacted} {"status":400}` },
+      });
+      expect(redactSensitiveRecord({ note: `${text} {"status":400}` })).toEqual({
+        note: `${redacted} {"status":400}`,
+      });
+    });
+
+    // A stored Xero failure is read by an officer: the sentence says why it failed.
+    it.each([
+      ["an address", "jane@example.test"],
+      ["an address inside other text", "<mailto:jane@example.test>,"],
+      ["a URL-encoded address", "/members?q=jane%40example.test&page=2"],
+      ["a phone number", "0211234567"],
+      ["a phone number with a prefix", "021-12345678"],
+    ])("hides the whole word holding %s and keeps the sentence", (_what, word) => {
+      const stored = redactSensitiveText(`Contact ${word} was rejected {"status":400}`);
+      expect(stored).toBe('Contact [REDACTED] was rejected {"status":400}');
+      // The panels redact the stored message again to show it.
+      expect(redactSensitiveText(stored)).toBe(stored);
+      // Without the JSON, the whole text still goes.
+      expect(redactSensitiveText(`Contact ${word} was rejected`)).toBe("[REDACTED]");
+    });
+
+    it("leaves ordinary words and ids before JSON alone", () => {
+      const text =
+        'Xero op cmqdxeu50002101n22w2ivcas for 12345678-ab12-4cde-8f01-23456789abcd at node_modules/@scope/pkg/index.js: {"status":400}';
+      expect(redactSensitiveText(text)).toBe(text);
+    });
+
+    // The address patterns take time with the square of a word's length, so a
+    // word too long to be an address is never given to them.
+    it("hides a word too long to be an address unread when it holds an @", () => {
+      const long = "x".repeat(400);
+      expect(redactSensitiveText(`at ${long}@y {"a":1}`)).toBe('at [REDACTED] {"a":1}');
+      expect(redactSensitiveText(`at ${long}%40y {"a":1}`)).toBe('at [REDACTED] {"a":1}');
+      expect(redactSensitiveText(`at ${long} {"a":1}`)).toBe(`at ${long} {"a":1}`);
+      expect(redactSensitiveText(`at ${long},0211234567 {"a":1}`)).toBe('at [REDACTED] {"a":1}');
+    });
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw

@@ -247,6 +247,12 @@ const SENSITIVE_STRING_VALUE_PATTERNS = [
  * the value unmasked.
  */
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
+/**
+ * The longest word given to the email patterns when the text before JSON is
+ * judged word by word. An address is at most 254 characters, and the patterns'
+ * time grows with the square of a word's length.
+ */
+const MAX_EMAIL_WORD_LENGTH = 320;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
 /**
@@ -355,11 +361,26 @@ function isSensitiveQueryKey(key: string) {
   return isSensitiveJsonKey(key) || isTokenQueryKey(key);
 }
 
+function hasPhoneLikeDigits(value: string) {
+  return PHONE_LIKE_DIGIT_RUN.test(value.replace(UUID_SHAPE, "uuid"));
+}
+
 function isSensitiveStringValue(value: string) {
   return (
     SENSITIVE_STRING_VALUE_PATTERNS.some((pattern) => pattern.test(value)) ||
-    PHONE_LIKE_DIGIT_RUN.test(value.replace(UUID_SHAPE, "uuid"))
+    hasPhoneLikeDigits(value)
   );
+}
+
+/**
+ * `isSensitiveStringValue` for one word, without its cost on a long one. No
+ * pattern there matches across a space, so judging each word finds what judging
+ * the whole text would. An email address holds an `@` or a `%40`; a word with
+ * one that is over `MAX_EMAIL_WORD_LENGTH` counts as sensitive unread.
+ */
+function isSensitiveWord(word: string) {
+  if (!/@|%40/.test(word)) return hasPhoneLikeDigits(word);
+  return word.length > MAX_EMAIL_WORD_LENGTH || isSensitiveStringValue(word);
 }
 
 /**
@@ -377,19 +398,34 @@ type MemoisedSubtree = {
 type RedactionContext = {
   maxDepth: number;
   maxEntries: number;
+  /** See `RedactionOptions`. */
+  blankTextBeforeJson: boolean;
   entries: number;
   ancestors: WeakSet<object>;
   rendered: Map<object, Map<number, MemoisedSubtree>>;
   circularHits: number;
 };
 
+/** What a caller may ask of the log path. */
+type RedactionOptions = {
+  /**
+   * An email address or phone-like number in the text before JSON blanks all of
+   * that text, not only the word holding it. For Sentry: the words around an
+   * address can name its owner. A stored failure message keeps its sentence,
+   * which is what tells an officer why Xero refused.
+   */
+  blankTextBeforeJson?: boolean;
+};
+
 function createContext(
   maxDepth: number,
-  maxEntries: number
+  maxEntries: number,
+  { blankTextBeforeJson = false }: RedactionOptions = {}
 ): RedactionContext {
   return {
     maxDepth,
     maxEntries,
+    blankTextBeforeJson,
     entries: 0,
     ancestors: new WeakSet<object>(),
     rendered: new Map<object, Map<number, MemoisedSubtree>>(),
@@ -397,8 +433,12 @@ function createContext(
   };
 }
 
-function createLogContext(): RedactionContext {
-  return createContext(MAX_LOG_REDACTION_DEPTH, MAX_LOG_REDACTION_ENTRIES);
+function createLogContext(options?: RedactionOptions): RedactionContext {
+  return createContext(
+    MAX_LOG_REDACTION_DEPTH,
+    MAX_LOG_REDACTION_ENTRIES,
+    options
+  );
 }
 
 function createRecordContext(): RedactionContext {
@@ -433,7 +473,6 @@ function redactJsonStringCandidate(
     return null;
   }
 
-  const prefix = redactAddressSecrets(trimmed.slice(0, firstBraceIndex));
   const jsonCandidate = trimmed.slice(firstBraceIndex);
 
   let parsed: unknown;
@@ -472,9 +511,8 @@ function redactJsonStringCandidate(
   const outerRendered = ctx.rendered;
   ctx.rendered = new Map<object, Map<number, MemoisedSubtree>>();
   try {
-    return `${prefix}${JSON.stringify(
-      redactSensitiveJsonValue(parsed, 0, ctx)
-    )}`;
+    const json = JSON.stringify(redactSensitiveJsonValue(parsed, 0, ctx));
+    return `${redactTextBeforeJson(trimmed.slice(0, firstBraceIndex), ctx)}${json}`;
   } catch {
     return null;
   } finally {
@@ -485,15 +523,41 @@ function redactJsonStringCandidate(
 /**
  * Every secret an ADDRESS carries, in its path or its query, blanked out
  * wherever in `value` the address stands.
- * `redactSensitiveText` starts with this, on the text before any JSON too. A
- * Sentry Replay recording stops here, because the rest judges whole log lines:
- * one run of digits would blank a page's entire stylesheet.
+ * `redactSecretsInText` starts with this. A Sentry Replay recording stops here,
+ * because the rest judges whole log lines: one run of digits would blank a
+ * page's entire stylesheet.
  */
 export function redactAddressSecrets(value: string): string {
   return redactTokenQueries(
     redactTokenPaths(redactSensitiveQueryString(value), REDACTED_SECRET),
     REDACTED_SECRET
   );
+}
+
+/** Every rule that blanks a secret where it stands and keeps the text around it. */
+function redactSecretsInText(value: string): string {
+  return redactAddressSecrets(value)
+    .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, quote: string, key: string) =>
+      isSensitiveJsonKey(key)
+        ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
+        : match
+    )
+    .replace(TOKEN_KEY_VALUE_PATTERN, `$1$2${REDACTED_SECRET}`)
+    .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
+    .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);
+}
+
+/**
+ * The text before JSON, by the same rules as any other text. Only the two that
+ * blank a whole value differ: here an email address or a phone-like number
+ * costs the word holding it, or everything under `blankTextBeforeJson`.
+ */
+function redactTextBeforeJson(text: string, ctx: RedactionContext): string {
+  const redacted = redactSecretsInText(text);
+  const kept = redacted.replace(/\S+/g, (word) =>
+    isSensitiveWord(word) ? REDACTED_SECRET : word
+  );
+  return ctx.blankTextBeforeJson && kept !== redacted ? REDACTED_SECRET : kept;
 }
 
 function redactSensitiveTextValue(
@@ -505,16 +569,7 @@ function redactSensitiveTextValue(
     return redactedJsonCandidate;
   }
 
-  const redactedValue = redactAddressSecrets(value)
-    .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, quote: string, key: string) =>
-      isSensitiveJsonKey(key)
-        ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
-        : match
-    )
-    .replace(TOKEN_KEY_VALUE_PATTERN, `$1$2${REDACTED_SECRET}`)
-    .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
-    .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);
-
+  const redactedValue = redactSecretsInText(value);
   return isSensitiveStringValue(redactedValue) ? REDACTED_SECRET : redactedValue;
 }
 
@@ -780,17 +835,23 @@ function redactSafely<T>(run: () => T, fallback: T): T {
   }
 }
 
-export function redactSensitiveText(value: string): string {
+export function redactSensitiveText(
+  value: string,
+  options?: RedactionOptions
+): string {
   return redactSafely(
-    () => redactSensitiveTextValue(value, createLogContext()),
+    () => redactSensitiveTextValue(value, createLogContext(options)),
     REDACTION_FAILED
   );
 }
 
 /** The LOG and Sentry path: bounded depth, cycle-safe, never throws. */
-export function redactSensitiveJson(value: unknown): unknown {
+export function redactSensitiveJson(
+  value: unknown,
+  options?: RedactionOptions
+): unknown {
   return redactSafely(
-    () => redactSensitiveJsonValue(value, 0, createLogContext()),
+    () => redactSensitiveJsonValue(value, 0, createLogContext(options)),
     REDACTION_FAILED
   );
 }
@@ -810,9 +871,10 @@ export function redactSensitiveRecord(value: unknown): unknown {
   );
 }
 
+/** An address's query, as an object or a string. Only Sentry records one. */
 export function redactSensitiveQueryParams(value: unknown): unknown {
   return redactSafely(() => {
-    const ctx = createLogContext();
+    const ctx = createLogContext({ blankTextBeforeJson: true });
 
     if (typeof value === "string") {
       return redactSensitiveTextValue(value, ctx);
