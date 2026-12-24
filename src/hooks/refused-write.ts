@@ -1,4 +1,10 @@
-import { ApiRefusalError, apiErrorMessageFromBody, readApiErrorBody } from "@/lib/api-error-message";
+import {
+  ApiRefusalError,
+  apiErrorMessageFromBody,
+  jsonObjectOrNull,
+  readApiErrorBody,
+} from "@/lib/api-error-message";
+import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 import {
   fullAdminSaveRefusalSentence,
   saveErrorMessage,
@@ -86,6 +92,8 @@ export interface WriteOutcome {
   worded?: readonly number[];
   /** The route answers a busy transaction with its worded 503. */
   contended?: boolean;
+  /** Only a Full Admin may make this write, so a bare 403 says that ({@link fullAdminWriteRefusalSentence}). */
+  fullAdmin?: boolean;
 }
 
 export function writeOutcomeSentence(status: number, body: unknown, write: WriteOutcome): string {
@@ -93,6 +101,9 @@ export function writeOutcomeSentence(status: number, body: unknown, write: Write
   for (const worded of write.worded ?? []) {
     const kept = keptWordedSentence(status, body, fallback, worded);
     if (kept !== null) return kept;
+  }
+  if (write.fullAdmin) {
+    return fullAdminWriteRefusalSentence(status, body, fallback, write.contended ? CONTENDED_STATUS : undefined);
   }
   return write.contended
     ? contendedWriteRefusalSentence(status, body, fallback)
@@ -117,6 +128,60 @@ export function fullAdminWriteRefusalSentence(
     fullAdminSaveRefusalSentence(status, body, fallback) ??
     ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE
   );
+}
+
+/**
+ * One write in a screen's own words, for {@link sendWrite}. The unconfirmed
+ * sentences are built from `outcome` and `check`, so a screen never writes them.
+ */
+export interface WriteWording extends Omit<WriteOutcome, "unconfirmed"> {
+  /** What may have happened, read as "whether {outcome}": "the note was saved". */
+  outcome: string;
+  /** Full sentences telling the officer how to find out before trying again. */
+  check: string;
+}
+
+/**
+ * What a write came to. `body` is the success reply's JSON object. A refusal
+ * carries the sentence to show and the reply it came from; `status` is `null`
+ * when there was no answer, or a success reply that could not be read.
+ */
+export type WriteReply =
+  | { ok: true; body: Record<string, unknown> }
+  | (RefusedWrite & { ok: false; status: number | null; body: unknown });
+
+/**
+ * Sends a write and words every way it can fail (#5347). A refused reply is
+ * worded by {@link writeOutcomeSentence}. No answer, or a 2xx that is not a JSON
+ * object, is unconfirmed, never "saved" and never "failed": the request may have
+ * reached the route before the connection dropped, and a redirect to a sign-in
+ * page also answers 200 with HTML (`src/lib/unverified-write-copy.ts`). The
+ * caller leaves what the officer typed on screen. Only for a route that answers a
+ * success with a JSON object.
+ */
+export async function sendWrite(send: () => Promise<Response>, write: WriteWording): Promise<WriteReply> {
+  const unread: WriteReply = {
+    ok: false,
+    message: unverifiedWriteMessage(write.outcome, write.check),
+    forbidden: false,
+    status: null,
+    body: null,
+  };
+  let response: Response;
+  try {
+    response = await send();
+  } catch {
+    return unread;
+  }
+  const { status } = response;
+  const body = await readApiErrorBody(response);
+  if (response.ok) {
+    const saved = jsonObjectOrNull(body);
+    return saved === null ? unread : { ok: true, body: saved };
+  }
+  const unconfirmed = unconfirmedServerWriteMessage(write.outcome, write.check);
+  const message = writeOutcomeSentence(status, body, { ...write, unconfirmed });
+  return { ok: false, message, forbidden: status === 403, status, body };
 }
 
 /** {@link fullAdminWriteRefusalSentence} as the error a write throws. */

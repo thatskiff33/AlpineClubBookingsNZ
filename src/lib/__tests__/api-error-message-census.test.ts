@@ -206,7 +206,7 @@ describe("private failed-response readers (#2931, #3445, INV-SSOT)", () => {
    * different — one that reads a second key, appends a validation error's
    * issue list, or bounds a remote provider's text — still hands the sentence
    * itself to the shared module and keeps only its extension, the way
-   * `xero/_components/api.ts`, `email-message-settings-panel.tsx` and
+   * `xero/_components/api.ts`, `email-settings-refusals.ts` and
    * `admin-member-xero-actions.ts` do; it is allowlisted above only when even
    * that is not the right shape, with the reason written beside the path.
    */

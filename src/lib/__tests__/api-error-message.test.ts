@@ -13,7 +13,7 @@ import {
   refusalMessageOr,
   wordedForbiddenRefusal,
 } from "@/lib/api-error-message";
-import { templateErrorMessage } from "@/components/admin/email-settings/email-message-settings-panel";
+import { emailPreviewRefusal, sendEmailWrite } from "@/components/admin/email-settings/email-settings-refusals";
 
 const FALLBACK = "Failed to save";
 
@@ -108,26 +108,27 @@ describe("apiErrorMessageFromBody", () => {
 });
 
 /**
- * The readers that are DELIBERATELY different keep their extension and hand
- * only the sentence to the shared rule, so the two answers above hold there
- * too. Pin the one that is easiest to state as a contract: a validation
- * error's issue list is joined onto the headline, and the headline is still the
- * shared rule's sentence — never an empty headline with a list hanging off it.
+ * The email template panel is DELIBERATELY different: it keeps the shared rule's
+ * sentence and appends a validation error's issue list to it, so the two answers
+ * above hold there too. Pin the one that is easiest to state as a contract: the
+ * issue list is joined onto the headline, and the headline is still the shared
+ * rule's sentence, never an empty headline with a list hanging off it.
  */
 describe("a deliberately different reader stays different, on top of the shared rule", () => {
-  it("prefers the validation issue list the email template panel appends", () => {
-    expect(
-      templateErrorMessage(
-        { error: "Invalid email template", issues: [{ message: "Subject is required" }] },
-        FALLBACK,
-      ),
-    ).toBe("Invalid email template: Subject is required");
-    expect(
-      templateErrorMessage({ error: "", issues: [{ message: "Subject is required" }] }, FALLBACK),
-    ).toBe(`${FALLBACK}: Subject is required`);
-    expect(
-      templateErrorMessage({ error: { code: 7 }, issues: [] }, FALLBACK),
-    ).toBe(FALLBACK);
+  const FAILED = "Failed to save email template";
+  const refusedSave = (body: unknown) => sendEmailWrite("template", async () => Response.json(body, { status: 400 }));
+
+  it("prefers the validation issue list the email template panel appends", async () => {
+    expect(await refusedSave({ error: "Invalid email template", issues: [{ message: "Subject is required" }] })).toMatchObject({
+      message: "Invalid email template: Subject is required",
+    });
+    expect(await refusedSave({ error: "", issues: [{ message: "Subject is required" }] })).toMatchObject({
+      message: `${FAILED}: Subject is required`,
+    });
+    expect(await refusedSave({ error: { code: 7 }, issues: [] })).toMatchObject({ message: FAILED });
+    expect(emailPreviewRefusal(400, { error: "Invalid email template", issues: [{ message: "Subject is required" }] }).message).toBe(
+      "Invalid email template: Subject is required",
+    );
   });
 });
 

@@ -31,7 +31,18 @@ import {
   AdminViewOnlySectionBanner,
   ViewOnlyActionButton,
 } from "@/components/admin/view-only-action";
-import { apiErrorMessageFromBody, apiRefusalFromResponse, refusalMessageOr, wordedForbiddenRefusal } from "@/lib/api-error-message";
+import { readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
+import type { WriteReply } from "@/hooks/refused-write";
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state";
+import {
+  EMAIL_SETTINGS_VIEW_FORBIDDEN,
+  LOAD_SETTINGS_FALLBACK,
+  LOAD_TEMPLATES_FALLBACK,
+  PREVIEW_FALLBACK,
+  emailPreviewRefusal,
+  emailPreviewReply,
+  sendEmailWrite,
+} from "@/components/admin/email-settings/email-settings-refusals";
 
 // Lodge identity (lodge name, travel note, door code) is no longer edited here;
 // it comes from each lodge's own settings (Admin → Lodges).
@@ -98,8 +109,6 @@ interface TemplateDefinition {
   staleContent?: TemplateStaleContent | null;
 }
 
-const LOAD_SETTINGS_FALLBACK = "Failed to load email settings";
-
 const settingFields: Array<{
   key: keyof EmailSettings;
   label: string;
@@ -112,26 +121,6 @@ const settingFields: Array<{
   { key: "contactEmail", label: "Contact email" },
   { key: "publicUrl", label: "Public URL" },
 ];
-
-// The template write/preview routes reject an invalid body with a generic
-// "Invalid email template" plus a list of specific issues. Showing only the
-// generic line left an admin guessing what to change (#2267), so join the
-// explanations onto it — every rule the server enforces already carries a
-// plain-English message.
-export function templateErrorMessage(responseBody: unknown, fallback: string): string {
-  const body = responseBody as { issues?: Array<{ message?: string }> } | null | undefined;
-  const headline = apiErrorMessageFromBody(body, fallback);
-  const details = Array.isArray(body?.issues)
-    ? Array.from(
-        new Set(
-          body.issues
-            .map((issue) => issue?.message)
-            .filter((message): message is string => Boolean(message)),
-        ),
-      )
-    : [];
-  return details.length > 0 ? `${headline}: ${details.join("; ")}` : headline;
-}
 
 // A filled chip is the only hint that a token is required, and it says nothing
 // about the tokens that satisfy the same requirement instead (#2267). Spell the
@@ -349,7 +338,8 @@ export function EmailMessageSettingsPanel() {
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [forbiddenSave, setForbiddenSave] = useState(false);
+  // The sentence of a 403 on a write, kept on screen until the next write.
+  const [forbiddenSave, setForbiddenSave] = useState<string | null>(null);
   // Email settings and templates are edited under the Support & System area (the
   // write routes enforce support:edit), so gate the editors on that area (#1940).
   const canEdit = useAdminAreaEditAccess("support");
@@ -383,8 +373,12 @@ export function EmailMessageSettingsPanel() {
         fetch("/api/admin/email-settings", { credentials: "same-origin" }),
         fetch("/api/admin/email-templates", { credentials: "same-origin" }),
       ]);
-      if (!settingsResponse.ok) throw await apiRefusalFromResponse(settingsResponse, LOAD_SETTINGS_FALLBACK);
-      if (!templatesResponse.ok) throw await apiRefusalFromResponse(templatesResponse, "Failed to load email templates");
+      if (!settingsResponse.ok) {
+        throw await loadRefusalFromResponse(settingsResponse, LOAD_SETTINGS_FALLBACK, EMAIL_SETTINGS_VIEW_FORBIDDEN);
+      }
+      if (!templatesResponse.ok) {
+        throw await loadRefusalFromResponse(templatesResponse, LOAD_TEMPLATES_FALLBACK, EMAIL_SETTINGS_VIEW_FORBIDDEN);
+      }
       const settingsBody = await settingsResponse.json();
       const templatesBody = await templatesResponse.json();
       const nextTemplates = templatesBody.templates as TemplateDefinition[];
@@ -472,31 +466,33 @@ export function EmailMessageSettingsPanel() {
     setShowDiff(false);
   }
 
+  /** A refused or unconfirmed write: its sentence as a toast, and a 403 also as the standing notice. */
+  function refuse(reply: Extract<WriteReply, { ok: false }>) {
+    if (reply.forbidden) setForbiddenSave(reply.message);
+    toast.error(reply.message);
+  }
+
   async function saveSettings() {
     if (!settings) return;
     setSavingSettings(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
       // Only the editable club-level fields are persisted; the strict API schema
       // rejects the lodge-identity keys the response may still carry.
       const payload = Object.fromEntries(
         settingFields.map((field) => [field.key, settings[field.key]]),
       );
-      const response = await fetch("/api/admin/email-settings", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok) {
-        if (response.status === 403 && !wordedForbiddenRefusal(body)) setForbiddenSave(true);
-        throw new Error(apiErrorMessageFromBody(body, "Failed to save email settings"));
-      }
-      setSettings(body.settings);
+      const reply = await sendEmailWrite("settings", () =>
+        fetch("/api/admin/email-settings", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      );
+      if (!reply.ok) return refuse(reply);
+      if (reply.body.settings) setSettings(reply.body.settings as EmailSettings);
       toast.success("Email settings saved");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save email settings");
     } finally {
       setSavingSettings(false);
     }
@@ -505,32 +501,26 @@ export function EmailMessageSettingsPanel() {
   async function saveTemplate() {
     if (!currentTemplate) return;
     setSavingTemplate(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
-      const response = await fetch("/api/admin/email-templates", {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          templateName: currentTemplate.key,
-          subject,
-          // Fork #38: the rich body. The server sanitises it and derives the
-          // stored plain text from it; rows saved before the feature keep
-          // plain rendering until re-saved here.
-          bodyHtml,
+      const reply = await sendEmailWrite("template", () =>
+        fetch("/api/admin/email-templates", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            templateName: currentTemplate.key,
+            subject,
+            // Fork #38: the rich body. The server sanitises it and derives the
+            // stored plain text from it; rows saved before the feature keep
+            // plain rendering until re-saved here.
+            bodyHtml,
+          }),
         }),
-      });
-      const responseBody = await response.json().catch(() => null);
-      if (!response.ok) {
-        if (response.status === 403 && !wordedForbiddenRefusal(responseBody)) setForbiddenSave(true);
-        throw new Error(
-          templateErrorMessage(responseBody, "Failed to save email template"),
-        );
-      }
+      );
+      if (!reply.ok) return refuse(reply);
       toast.success("Email template saved");
       await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save email template");
     } finally {
       setSavingTemplate(false);
     }
@@ -554,25 +544,21 @@ export function EmailMessageSettingsPanel() {
     });
     if (!confirmed) return;
     setSavingTemplate(true);
-    setForbiddenSave(false);
+    setForbiddenSave(null);
     try {
-      const response = await fetch("/api/admin/email-templates/reset", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ templateName: currentTemplate.key }),
-      });
-      const responseBody = await response.json().catch(() => null);
-      if (!response.ok) {
-        if (response.status === 403 && !wordedForbiddenRefusal(responseBody)) setForbiddenSave(true);
-        throw new Error(apiErrorMessageFromBody(responseBody, "Failed to reset email template"));
-      }
+      const reply = await sendEmailWrite("reset", () =>
+        fetch("/api/admin/email-templates/reset", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ templateName: currentTemplate.key }),
+        }),
+      );
+      if (!reply.ok) return refuse(reply);
       setSubject(currentTemplate.defaultSubject);
       setBodyHtml(plainTextToEmailBodyHtml(currentTemplate.defaultBody));
       toast.success("Email template reset");
       await load();
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to reset email template");
     } finally {
       setSavingTemplate(false);
     }
@@ -592,16 +578,14 @@ export function EmailMessageSettingsPanel() {
           bodyHtml,
         }),
       });
-      const responseBody = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(
-          templateErrorMessage(responseBody, "Failed to preview email template"),
-        );
-      }
-      setPreviewSubject(responseBody.subject);
-      setPreviewHtml(responseBody.html);
+      const responseBody = await readApiErrorBody(response);
+      if (!response.ok) throw emailPreviewRefusal(response.status, responseBody);
+      const rendered = emailPreviewReply(responseBody);
+      if (!rendered) throw new Error(PREVIEW_FALLBACK);
+      setPreviewSubject(rendered.subject);
+      setPreviewHtml(rendered.html);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to preview email template");
+      toast.error(refusalMessageOr(error, PREVIEW_FALLBACK));
     }
   }
 
@@ -636,7 +620,7 @@ export function EmailMessageSettingsPanel() {
     <div>
       {viewOnlyBanner}
       <div className="space-y-8">
-      {forbiddenSave ? <AdminForbiddenSaveNotice /> : null}
+      {forbiddenSave ? <AdminForbiddenSaveNotice>{forbiddenSave}</AdminForbiddenSaveNotice> : null}
       {staleOverrideCount > 0 ? (
         <div className="rounded-md border border-warning-6 bg-warning-3 p-3 text-sm text-warning-11">
           {staleOverrideCount} stale template override
