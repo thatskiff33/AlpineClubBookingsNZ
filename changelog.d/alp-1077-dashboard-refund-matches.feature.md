@@ -7,11 +7,16 @@
   **Stuck States** has a new list, **Refunds matched automatically**, with the matches of the last 90 days. Most have an
   **Undo match** button, for officers with Finance edit, that keeps working after the card refund has closed. The money
   is owed again, once. If the card refund had closed, it is listed under **Card refunds Stripe gave up on** for you to
-  settle there. If it was still open, it goes on being owed, and the app sends nothing for it until someone records which
-  Stripe refund paid it. Undoing never sends money. Where the card refund has closed and the payment no longer holds
-  enough to owe it again, or another refund paid it as well, the row says why it can't be undone. An undone match can't be put back
-  on the list, but an officer can still record that the refund paid the debt after all. Once a match is more than 90 days
-  old, it can't be undone if its card refund has closed.
+  settle there. If it was still open, it stays open, and the app sends nothing for it for now. Once it is listed under
+  **Card refunds Stripe gave up on**, open **Record the Stripe refund** on its row. If no Stripe refund paid the debt,
+  choose **This refund paid none of these debts**. Then use **Try the card again** or **Paid another way**. Undoing never
+  sends money. Where the booking has another card refund of the same amount, the app warns first: undoing could have the
+  member paid twice.
+
+  Where the card refund has closed, the row says why the match can't be undone if the payment no longer holds enough to
+  owe it again, another refund paid it as well, or a refund that Stripe failed later is on the payment. An undone match
+  can't be put back on the list, but an officer can still record that the refund paid the debt after all. Once a match is
+  more than 90 days old, it can't be undone if its card refund has closed.
 
   Once a match has been undone, or a dashboard refund is recorded as paying none of the debts, **Refunds owed** and
   **Net Collected** no longer count that refund as paying the debt it happens to fit. Those figures can change for a

@@ -547,7 +547,7 @@ operation is recorded as made; a failed refund that names no debt moves none:
 - **A late failure of an operation already reopened** moves it
   `SUCCEEDED -> FAILED`, dead at once with the finance alert
   (`markPaymentRecoveryOperationFailed`, `INV-PAY-056`), and is never reopened
-  again: a card that keeps failing refunds late reaches the Stuck states page,
+  again: a card that keeps failing refunds late reaches Stuck States,
   where an officer uses "Try the card again" or "Paid another way". "Try the
   card again" keeps the mark, so its next late failure is dead at once too.
 - **An operation closed "Paid another way"** stays `SUCCEEDED`
@@ -6440,8 +6440,10 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        locks and compare-and-set on the plan. Refused (409)
                        where the payment would not then owe exactly that slice
                        more: everything it took has gone back, other debts
-                       take what it still holds, or another refund paid the
-                       slice too; INV-PAY-176)
+                       (a late capture's reserved refund too) take what it
+                       still holds, another refund paid the slice too, or a
+                       refund Stripe failed later is on the payment, so no
+                       officer could close the new row; INV-PAY-176)
 (none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
                        card_refund_still_owed_answer-<answer>, born dead
                        (PENDING, attempts spent), so nothing sends it; an
@@ -6449,6 +6451,15 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        still for the whole amount, records as paying it this
                        refund after all, or another made since the debt was
                        first raised (owedSince); INV-PAY-176)
+PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
+                       first recorded after that undo: the open row the debt
+                       moved to is marked with it, by its slice key, compare-
+                       and-set; an officer closes it with Nothing left owed.
+                       If it fails instead, nothing is raised while a row the
+                       debt moved to is open or was settled on the card; one
+                       closed "Paid another way", or two debts that could each
+                       have sent it, raises a row held for a person;
+                       INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
                        writer re-plans that slice on its next key. A debt

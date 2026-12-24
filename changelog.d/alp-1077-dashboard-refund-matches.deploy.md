@@ -6,7 +6,13 @@ operator
 
 During the deploy, while the old and new versions both run, ask the finance officers not to use **Undo match** on **Admin → Help & system → Stuck States**. The old version does not know a debt that an Undo raised again, so if it closed that row in those minutes it would leave the closing entry unmatched in the member money journal.
 
-If you go back to the old version after an officer has used **Undo match** on a closed card refund, ask the officers not to close the card refund that the Undo raised again until the new version is running, for the same reason.
+A page opened before the switch gets an error on **Undo**. Ask officers to refresh Stuck States after the deploy.
+
+If you go back to the old version:
+
+- After an officer has used **Undo match** on a closed card refund, ask the officers not to close the card refund that the Undo raised again until the new version is running, for the same reason.
+- The old version again counts a Stripe refund whose match was undone, or that was recorded as paying none of the debts, as paying a card refund it happens to fit. Ask the officers not to use **Nothing left owed** on a card refund of the same amount on that payment until the new version is running: the member may still be owed it.
+- The old version drops any email about a match that has not been sent yet, and it is not sent later. Before going back, or as soon as the new version runs again, read through **Refunds matched automatically** and tell a finance officer about the matches made around that time.
 
 ## How to check it worked
 

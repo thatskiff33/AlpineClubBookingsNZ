@@ -788,6 +788,41 @@ const unanswered = async (debt: Debt) => {
       expect(await appOwes(debt)).toBe(OWED);
     });
 
+    // The runner's claim on another debt is written while the ask waits on that row, so the ask's own plan claim is lost.
+    it("MUTATION: asks again after a real lost claim: the debt the runner took meanwhile is not matched, and its refund is a question", async () => {
+      const { debt } = await closedMatch({ paidCents: 40_000 });
+      const { type, bookingId, paymentId, paymentIntentId } = await row(debt.operationId);
+      const beside = await db.paymentRecoveryOperation.create({ data: { type, bookingId, paymentId, paymentIntentId, status: "FAILED", attempts: 1, amountCents: 3_000, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: 3_000 }],
+        idempotencyKey: `payment_recovery_modification_refund_${debt.id}`, nextRetryAt: RAISED_AT, createdAt: RAISED_AT } });
+      const second = { ...listed(debt), id: `re_${debt.id}_second`, amount: 3_000, created: refundCreatedSeconds + 60 };
+      await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [second] });
+      let claimed: Promise<unknown> = Promise.resolve();
+      stripeRaceHooks.listRefunds = async () => {
+        await new Promise<void>((held, notHeld) => {
+          claimed = holderClient.$transaction(async (tx) => {
+            await tx.paymentRecoveryOperation.update({ where: { id: beside.id }, data: { status: "PROCESSING", attempts: 2 } });
+            const holder = await backendPid(tx);
+            held();
+            await untilBlockedBy(db, [holder]);
+          }, { timeout: 20_000, maxWait: 5_000 });
+          claimed.catch(notHeld);
+        });
+        return [listed(debt), second];
+      };
+      const settles = vi.spyOn(store, "settleListedDashboardRefunds");
+      try {
+        await undo(debt);
+        await claimed;
+        expect(settles).toHaveBeenCalledTimes(2);
+        await expect(settles.mock.results[0]!.value).rejects.toThrow("lost the plan claim");
+      } finally {
+        settles.mockRestore();
+      }
+      expect(await db.cardRefundDashboardAnswer.findMany({ where: { stripeRefundId: second.id } })).toMatchObject([{ answered: false, undoneAt: null }]);
+      expect(await row(beside.id)).toMatchObject({ status: "PROCESSING", allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: 3_000 }] });
+      expect(await owedAgain(debt)).toHaveLength(1);
+    });
+
     // The listing can show a failure before its webhook does. That webhook's writer reads the refund's answer to find the
     // debt it paid, so the Undo's own read must not release it first: nobody would be owed the closed debt again.
     it("leaves a refund Stripe lists as failed to the writer that records the failure, which owes its closed debt again", async () => {

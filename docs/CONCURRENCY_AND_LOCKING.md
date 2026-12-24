@@ -9289,7 +9289,11 @@ again (`closedMatchUndo`), clears the closed row's mark with a compare-and-set o
 status, attempts and plan (`writeAnsweredPlan`), and raises the debt on a new
 row under a unique key made from the undone answer
 (`createStillOwedCardRefundRow`), then stamps the answer undone, guarded on
-`undoneAt` null. A lost guard rolls all of it back. No new key, tier or order
+`undoneAt` null. It also reads, under those locks, the open late-capture
+reservations no recovery row says (`readUnrowedReservedCentsByPayment`): they take
+part of what the payment holds. A late capture's refund is reserved under the
+Payment row, so it is read before the undo or waits for it.
+A lost guard rolls all of it back. No new key, tier or order
 (`INV-LOCK-001`, `INV-LOCK-002`); the site is the undo's, already registered
 (`INV-LOCK-003`). Its counterparts:
 
@@ -9308,6 +9312,10 @@ row under a unique key made from the undone answer
   raises none. One debt either way. The match reads its listing before it holds
   the Payment row, so it also reads the refund's stored status under that row: a
   listing older than the failure matches nothing.
+- **The refund recorder** takes the Payment row alone. A refund the closed row
+  sent, its reply lost, may be recorded after the undo: `markOwnRefundsOnMovedDebts`
+  then marks the row the debt moved to, by the same compare-and-set. A lost one
+  marks nothing and the next delivery tries again. A row being sent is left alone.
 - **Paid another way, Nothing left owed and Try the card again** queue on
   `lock(1)`, so each reads the debt before the undo or after it.
 - **A member merge** takes neither lock. It moves the answer's
@@ -9322,7 +9330,8 @@ After an undo of a closed row commits, and with no lock held, the undo reads the
 charge's refunds from Stripe once and gives them to the automatic writer above,
 in that writer's own transaction (`askWhichOtherRefundPaid`). A dashboard refund
 made after the old row closed is then asked about on the new row. Only refunds
-the app has recorded and Stripe lists as made are handed over. A refund Stripe
+the app has recorded and Stripe lists as made are handed over, and beside one that
+is left out no other of its amount is matched by itself (`askOnlyCents`). A refund Stripe
 has failed is left to the failed-later writer, which reads its answer to find the
 debt it paid. If the automatic writer fails, such as by losing its compare-and-set
 to the runner, it runs once more; a second failure is logged and changes nothing.
