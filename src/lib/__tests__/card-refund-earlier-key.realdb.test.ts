@@ -189,14 +189,16 @@ async function webhook(debt: Debt, refunds: Stripe.Refund[]) {
   await notes.queueRecordedCardRefundNotes({ payment: recorded.payment!, paymentIntentId: debt.intentId, deltaCents: Math.max(recorded.appliedCents, 0), refunds, newlyCountedRefundIds: recorded.newlyCountedRefundIds });
 }
 
-/** Stripe reports this refund failed: its list says so, and the failure is recorded as its webhook records it. */
-async function fails(debt: Debt, provider: ReturnType<typeof stripe>, refundId: string) {
+/** Stripe reports these refunds failed: its list says so, and the failures are recorded in one delivery, as their webhook records them. */
+async function failsTogether(debt: Debt, provider: ReturnType<typeof stripe>, refundIds: readonly string[]) {
   for (const list of [provider.made, provider.elsewhere]) {
-    const at = list.findIndex((refund) => refund.id === refundId);
-    if (at >= 0) list[at] = { ...list[at]!, status: "failed" };
+    list.forEach((refund, at) => {
+      if (refundIds.includes(refund.id)) list[at] = { ...refund, status: "failed" };
+    });
   }
   await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...provider.made, ...provider.elsewhere] });
 }
+const fails = (debt: Debt, provider: ReturnType<typeof stripe>, refundId: string) => failsTogether(debt, provider, [refundId]);
 /** The row a refund's later failure raised. */
 const raisedFor = (refundId: string) => db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${refundId}` } });
 /** The row's attempts spent, so Stuck States offers its actions. */
@@ -723,6 +725,129 @@ async function resentTwice(debt: Debt) {
       expect(await refundedCents(debt)).toBe(OWED);
       // The debt is paid once here. The first row still reads as owing, as one debt has two rows.
       expect(await stillOwed(debt, raised.id)).toBe(OWED);
+    });
+  });
+
+  describe.each([["outside", false], ["in", true]] as const)("one debt refunded twice, on a booking %s the journal", (_where, journal) => {
+    describe.each([["with", true], ["without", false]] as const)("the app's own refund %s its slice's key", (_with, keyed) => {
+      /** Stripe keeps the app's refund as an older release sent it: with the row's metadata, and no key of the slice. */
+      const asSent = (provider: ReturnType<typeof stripe>) => {
+        if (keyed) return;
+        const { [REFUND_SLICE_KEY_METADATA]: _key, ...metadata } = provider.made[0]!.metadata!;
+        provider.made[0] = { ...provider.made[0]!, metadata };
+      };
+      /** What the member has by card: every refund Stripe made that has not failed. */
+      const has = (provider: ReturnType<typeof stripe>) => [...provider.made, ...provider.elsewhere].reduce((cents, refund) => cents + (refund.status === "failed" ? 0 : refund.amount), 0);
+      /** Every open row run until none sends anything more, as the cron would. */
+      async function sendAll(debt: Debt) {
+        for (let round = 0; round < 3; round += 1) for (const { id } of await openRows(debt)) await run(id);
+      }
+      const owedNow = async (debt: Debt) => Promise.all((await openRows(debt)).map(({ id }) => stillOwed(debt, id)));
+
+      /** 40.00 is owed. The app's refund is made and its reply lost; a dashboard refund answers the debt, whose row closes on it. */
+      async function refundedTwice(recorded: "before" | "after") {
+        const debt = await owedCardRefund(journal);
+        const provider = stripe(debt, { lostReplies: 1 });
+        expect(await run(debt.operationId)).toBe("failed");
+        asSent(provider);
+        const own = provider.made[0]!;
+        const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
+        provider.elsewhere.push(dashboard);
+        await webhook(debt, recorded === "before" ? [own, dashboard] : [dashboard]);
+        expect(await run(debt.operationId)).toBe("succeeded");
+        if (recorded === "after") await webhook(debt, [own, dashboard]);
+        expect((await rowOf(debt.operationId)).allocationPlan).toMatchObject([{ madeRefundId: dashboard.id }]);
+        expect([await refundedCents(debt), has(provider)]).toEqual([2 * OWED, 2 * OWED]);
+        return { debt, provider, own, dashboard };
+      }
+
+      it.each(["before", "after"] as const)("owes nothing when only the app's own fails: 40.00 of 40.00 is back (recorded %s the close)", async (recorded) => {
+        const { debt, provider, own } = await refundedTwice(recorded);
+        await fails(debt, provider, own.id);
+        expect(await openRows(debt)).toEqual([]);
+        await sendAll(debt);
+        expect([provider.made.length, has(provider), await refundedCents(debt)]).toEqual([1, OWED, OWED]);
+      });
+
+      it.each([
+        ["the app's own first", (own: string, dashboard: string) => [[own], [dashboard]]],
+        ["the dashboard's first", (own: string, dashboard: string) => [[dashboard], [own]]],
+        ["both in one delivery", (own: string, dashboard: string) => [[own, dashboard]]],
+      ] as const)("owes 40.00 once, and sends it once, when both fail: %s", async (_order, order) => {
+        for (const recorded of ["before", "after"] as const) {
+          const { debt, provider, own, dashboard } = await refundedTwice(recorded);
+          for (const ids of order(own.id, dashboard.id)) await failsTogether(debt, provider, ids);
+          expect(await owedNow(debt)).toEqual([OWED]);
+          expect([has(provider), await refundedCents(debt)]).toEqual([0, 0]);
+          await sendAll(debt);
+          expect([has(provider), await refundedCents(debt), await openRows(debt)]).toEqual([OWED, OWED, []]);
+          expect(provider.made).toHaveLength(2);
+        }
+      });
+
+      /**
+       * 100.00 paid, and an edit owes 40.00. The app's refund and a dashboard one both go through, the dashboard one marked on
+       * the row. A cancellation then refunds the 20.00 left, so both have been spent on it.
+       */
+      async function cancelledWhileBothCounted(row: "open" | "closed") {
+        await db.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100 } });
+        const debt = await paidByCard(journal, 1_500);
+        await db.booking.update({ where: { id: debt.id }, data: { status: "PAID" } });
+        const edit = await owedEdit(debt, "edit", 0, journal ? CHARGED : undefined);
+        const provider = stripe(debt, { lostReplies: 1 });
+        expect(await run(edit.id)).toBe("failed");
+        asSent(provider);
+        const own = provider.made[0]!;
+        const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
+        provider.elsewhere.push(dashboard);
+        await webhook(debt, [dashboard]);
+        if (row === "closed") expect(await run(edit.id)).toBe("succeeded");
+        await webhook(debt, [own, dashboard]);
+        expect((await rowOf(edit.id)).allocationPlan).toMatchObject([{ madeRefundId: dashboard.id }]);
+        vi.setSystemTime(new Date(Date.now() + 60_000));
+        expect((await cancel.cancelBooking(debt.id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
+        expect([await refundedCents(debt), has(provider)]).toEqual([CHARGED, CHARGED]);
+        vi.setSystemTime(new Date(Date.now() + 60_000));
+        return { debt, provider, own, dashboard, edit };
+      }
+
+      it("reads 40.00 as owed on the open row when the dashboard refund fails after the cancellation: 60.00 of 100.00 is back", async () => {
+        const { debt, provider, own, dashboard, edit } = await cancelledWhileBothCounted("open");
+        await fails(debt, provider, dashboard.id);
+        expect([has(provider), await refundedCents(debt)]).toEqual([6_000, 6_000]);
+        expect((await openRows(debt)).map(({ id }) => id)).toEqual([edit.id]);
+        expect(await stillOwed(debt, edit.id)).toBe(OWED);
+        await expectHeld(provider, edit.id, [own]);
+        expect(await stillOwed(debt, edit.id)).toBe(OWED);
+      });
+
+      it.each(["open", "closed"] as const)("holds 40.00 for an officer when only the app's own fails after the cancellation, the row %s", async (row) => {
+        const { debt, provider, own } = await cancelledWhileBothCounted(row);
+        await fails(debt, provider, own.id);
+        const held = await raisedFor(own.id);
+        expect(held.attempts).toBe(5);
+        const sent = provider.asked.length;
+        await run(held.id);
+        expect(provider.asked).toHaveLength(sent);
+        expect([has(provider), await refundedCents(debt), await stillOwed(debt, held.id)]).toEqual([6_000, 6_000, OWED]);
+      });
+
+      it.each([
+        ["the app's own first", "open", (own: string, dashboard: string) => [[own], [dashboard]]],
+        ["the dashboard's first", "open", (own: string, dashboard: string) => [[dashboard], [own]]],
+        ["both in one delivery", "open", (own: string, dashboard: string) => [[own, dashboard]]],
+        ["the app's own first", "closed", (own: string, dashboard: string) => [[own], [dashboard]]],
+        ["the dashboard's first", "closed", (own: string, dashboard: string) => [[dashboard], [own]]],
+        ["both in one delivery", "closed", (own: string, dashboard: string) => [[own, dashboard]]],
+      ] as const)("reads 80.00 as owed when both fail after the cancellation: %s, the row %s", async (_order, row, order) => {
+        const { debt, provider, own, dashboard } = await cancelledWhileBothCounted(row);
+        for (const ids of order(own.id, dashboard.id)) await failsTogether(debt, provider, ids);
+        expect([has(provider), await refundedCents(debt)]).toEqual([2_000, 2_000]);
+        expect(await owedNow(debt)).toEqual([OWED, OWED]);
+        await sendAll(debt);
+        // At most the 80.00 is sent, and what is not sent still reads as owed.
+        expect(has(provider) + (await owedNow(debt)).reduce((sum, cents) => sum + cents, 0)).toBe(CHARGED);
+      });
     });
   });
 
