@@ -384,14 +384,7 @@ export type RecordedByPrimaryOrGap =
   | { kind: "gap-invoice"; operationId: string; gapSend?: GapSendState }
   | { kind: "part"; cents: number; gapSend?: GapSendState };
 
-type GapAttempt = {
-  status: string;
-  requestPayload: Prisma.JsonValue | null;
-  xeroObjectId: string | null;
-  responsePayload: Prisma.JsonValue | null;
-  lastErrorCode: string | null;
-  manuallyResolvedAt: Date | null;
-};
+type GapAttempt = Prisma.XeroSyncOperationGetPayload<{ select: typeof GAP_SEND_STATE_SELECT }>;
 
 /** Whether one row's own evidence says its attempt may have reached Xero ({@link gapPaymentMayBeInXero}). Pure. */
 function attemptMayHaveReachedXero(row: GapAttempt): boolean {
@@ -418,7 +411,7 @@ function attemptMayHaveReachedXero(row: GapAttempt): boolean {
  * row's anchor and correlation key, so the same evidence is asked of those.
  */
 export async function gapPaymentMayBeInXero(
-  row: GapAttempt & { localModel: string | null; localId: string | null; correlationKey: string | null },
+  row: GapAttempt,
   store: Pick<Prisma.TransactionClient, "xeroObjectLink" | "xeroSyncOperation"> = prisma,
 ): Promise<boolean> {
   if (attemptMayHaveReachedXero(row)) return true;
