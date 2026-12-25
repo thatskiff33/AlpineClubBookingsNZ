@@ -38,10 +38,14 @@ const rows = {
   payment: { id: "pay-1", bookingId: BOOKING, xeroInvoiceId: null as string | null, transactions: [] as WhereRow[] },
 };
 const reads: string[] = [];
+/** Another writer's commit, landing once `reads` is this long. */
+let commit = { afterReads: 0, write: () => {} };
 const createMarker = vi.fn();
 const many = (table: () => WhereRow[], name: string) => async ({ where }: { where: WhereInput }) => {
   reads.push(name);
-  return table().filter((row) => matchesWhere(row, where));
+  const found = table().filter((row) => matchesWhere(row, where));
+  if (reads.length === commit.afterReads) commit.write();
+  return found;
 };
 const tx = {
   bookingModification: { findMany: many(() => rows.edits, "edits") },
@@ -141,6 +145,7 @@ const liveGap = () => {
 beforeEach(() => {
   createMarker.mockReset();
   reads.length = 0;
+  commit = { afterReads: 0, write: () => {} };
   rows.edits = [edit(FIRST, 5_000), edit(SECOND, 4_000)];
   rows.operations = [];
   rows.links = [];
@@ -182,8 +187,30 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await settleFigure()).toBe(0);
     expect(await noteFigure()).toBe(9_000);
     expect(await noteFigure([FIRST])).toBe(4_000);
-    // The operations are always read before the links, so one raised between the two is seen.
-    expect(reads.lastIndexOf("operations")).toBeLessThan(reads.lastIndexOf("links"));
+  });
+
+  it("MUTATION: one sent while the figure is being read is never sized as the first edit's own", async () => {
+    // $50 less $20: read as the first edit's own, it would be $50.
+    rows.edits = [edit(FIRST, 5_000), edit(SECOND, -2_000)];
+    const figures = async (afterReads: number, read: () => Promise<number>) => {
+      const sending = gapQueued(3_000, { status: "RUNNING" });
+      rows.operations = [sending];
+      rows.links = [];
+      reads.length = 0;
+      commit = {
+        afterReads,
+        write: () => {
+          rows.operations = [{ ...sending, status: "SUCCEEDED", xeroObjectId: "inv-gap" }];
+          rows.links = [link(FIRST, "inv-gap")];
+        },
+      };
+      return read();
+    };
+    // Sent after the edits, the rows still to come, the links or the rows that raised them were read.
+    for (const afterReads of [1, 2, 3, 4]) expect(await figures(afterReads, noteFigure)).toBe(3_000);
+    // The settle counts it only once its link was there to read.
+    expect(await figures(1, settleFigure)).toBe(3_000);
+    for (const afterReads of [2, 3]) expect(await figures(afterReads, settleFigure)).toBe(0);
   });
 
   it("MUTATION: one withdrawn before it was sent bills nothing, and never takes the edit's own invoice for its own", async () => {
@@ -195,6 +222,9 @@ describe("a supplementary invoice that bills several edits is counted for all it
     rows.links = [link(FIRST, "inv-own")];
     expect(await settleFigure()).toBe(5_000);
     expect(await noteFigure()).toBe(5_000);
+    // Withdrawn at the same amount as that invoice, so under the same key: still not its own.
+    rows.operations[0] = gapQueued(5_000, { status: "CANCELLED" });
+    expect(await noteFigure([SECOND])).toBe(5_000);
   });
 
   it("MUTATION: one that failed is not live because the first edit has a live invoice of its own", async () => {
@@ -323,8 +353,8 @@ describe("a gap invoice raised before its row listed the edits it bills (ALP-107
     rows.links = [link(FIRST, "inv-gap")];
   };
 
-  it("MUTATION: still reads as all it bills, and its edits are read again from the primary invoice's stored figures", async () => {
-    unlisted();
+  /** The primary invoice, whose create stored the figures the gap check reads both edits from. */
+  const primaryWithFigures = () => {
     rows.payment.xeroInvoiceId = "inv-primary";
     rows.operations.push({
       ...queued(BOOKING, 0),
@@ -342,9 +372,22 @@ describe("a gap invoice raised before its row listed the edits it bills (ALP-107
         },
       },
     });
+  };
+
+  it("MUTATION: still reads as all it bills, and its edits are read again from the primary invoice's stored figures", async () => {
+    unlisted();
+    primaryWithFigures();
     expect(await settleFigure()).toBe(9_000);
     expect(await noteFigure([SECOND])).toBe(5_000);
     expect(await noteFigure([FIRST])).toBe(4_000);
+  });
+
+  it("MUTATION: an edit's own invoice, with no gap mark, is never read as one", async () => {
+    rows.operations = [queued(FIRST, 5_000, { invoiceId: "inv-own" })];
+    rows.links = [link(FIRST, "inv-own")];
+    primaryWithFigures();
+    expect(await settleFigure()).toBe(5_000);
+    expect(await noteFigure([SECOND])).toBe(5_000);
   });
 
   it("without those figures only the edit it is anchored on is known to be in it", async () => {

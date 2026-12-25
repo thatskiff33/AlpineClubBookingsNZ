@@ -49,6 +49,17 @@ export async function supplementaryBilledCents(
         select: { id: true, localId: true, operationType: true },
       })
     : [];
+  const links = await tx.xeroObjectLink.findMany({
+    where: {
+      localModel: "BookingModification",
+      localId: { in: modifications.map((modification) => modification.id) },
+      xeroObjectType: "INVOICE",
+      role: "SUPPLEMENTARY_INVOICE",
+      active: true,
+    },
+    select: { localId: true, xeroObjectId: true, metadata: true },
+  });
+  // Read after the links: a send writes its row's invoice and its link together, so every link read has its row here.
   // Not narrowed to queued rows: an officer's Retry raises the invoice from a row of its own, with no queue type.
   const creates = await tx.xeroSyncOperation.findMany({
     where: {
@@ -61,16 +72,6 @@ export async function supplementaryBilledCents(
     },
     select: { id: true, localId: true, correlationKey: true, xeroObjectId: true, requestPayload: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-  const links = await tx.xeroObjectLink.findMany({
-    where: {
-      localModel: "BookingModification",
-      localId: { in: modifications.map((modification) => modification.id) },
-      xeroObjectType: "INVOICE",
-      role: "SUPPLEMENTARY_INVOICE",
-      active: true,
-    },
-    select: { localId: true, xeroObjectId: true, metadata: true },
   });
 
   const comingIds = new Set(notYetLinked.map((row) => row.id));
