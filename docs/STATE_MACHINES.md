@@ -577,7 +577,10 @@ Before writing either, initiation asks Stripe about any card payment the
 settlement holds (`INV-PAY-181`): one still processing refuses the request; one
 that succeeded settles the group by card, or is left to the webhook's refund
 when it no longer matches the bill; and only an unpaid, cancelled or refunded
-one is replaced by the invoice.
+one is replaced by the invoice. A card settle asks the same before it starts
+another payment. A payment Stripe shows refunded in full moves the settlement to
+`REFUNDED` instead of `SUCCEEDED` when its webhook arrives, so the group still
+owes.
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted

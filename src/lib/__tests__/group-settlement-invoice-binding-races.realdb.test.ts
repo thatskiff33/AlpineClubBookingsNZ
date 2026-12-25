@@ -1108,7 +1108,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         });
       });
 
-      it("card, bank transfer, the invoice released, card again for the same $90.00: a key of its own, so a live payment and not the cancelled one", async () => {
+      it("card, bank transfer, the invoice released, card again for the same $90.00, twice round: a key of its own each time, so a live payment and not the cancelled one", async () => {
         await child(CHILD_A, "CONFIRMED", 4_500);
         await child(CHILD_B, "CONFIRMED", 4_500);
         const stripe = await import("@/lib/stripe");
@@ -1120,19 +1120,21 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", paymentIntentId: NEW_INTENT });
         // The first card payment created the row under an id of its own; the fixtures clean up by this one.
         await prisma.groupBookingSettlement.update({ where: { groupBookingId: GROUP_ID }, data: { id: SETTLEMENT_ID } });
-        hoursLater(1);
-        await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "invoice_sent", amountCents: 9_000 });
-        expect(cancelled).toHaveBeenCalledWith(NEW_INTENT);
-        hoursLater(72);
-        await reapStaleGroupSettlements(new Date());
-        expect((await groupMoney()).settlement).toMatchObject({ status: "FAILED", stripePaymentIntentId: null });
+        // Twice round: each release leaves a row with no payment on it, so only when it changed tells the two apart.
+        for (const [round, dropped, next] of [[0, NEW_INTENT, `${NEW_INTENT}_2`], [1, `${NEW_INTENT}_2`, `${NEW_INTENT}_3`]] as const) {
+          hoursLater(round * 100 + 1);
+          await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "invoice_sent", amountCents: 9_000 });
+          expect(cancelled).toHaveBeenCalledWith(dropped);
+          hoursLater(round * 100 + 72);
+          await reapStaleGroupSettlements(new Date());
+          expect((await groupMoney()).settlement).toMatchObject({ status: "FAILED", stripePaymentIntentId: null });
+          await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", paymentIntentId: next });
+        }
 
-        await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", paymentIntentId: `${NEW_INTENT}_2` });
-
-        expect(new Set(keys).size).toBe(2);
-        expect(made.size).toBe(2);
+        expect(new Set(keys).size).toBe(3);
+        expect(made.size).toBe(3);
         expect((await groupMoney()).settlement).toEqual({
-          source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: `${NEW_INTENT}_2`,
+          source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: `${NEW_INTENT}_3`,
         });
       });
     });

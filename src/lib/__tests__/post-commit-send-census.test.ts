@@ -327,7 +327,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     calls: 2,
     after: ["createGroupSettlementInvoice", "commitChildrenToConfirmed"],
     reason:
-      "#5433 PR 7 (B1): reconcileCapturedSettlementIntent calls applyGroupSettlementSucceeded, which commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). One call follows the children's commit on the card path, when the intent has already succeeded; the other is counted after the Internet Banking branch's invoice transaction, which returns first.",
+      "#5433 PR 7 (B1): reconcileCapturedSettlementIntent calls applyGroupSettlementSucceeded, which commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). Both calls run before any transaction of their own, on an intent that has already succeeded. The card path's is counted after the Internet Banking branch's invoice transaction, which returns first.",
   },
   "src/lib/group-late-joiner.ts#releaseJoinersLeftBehindPaidSettlements#notifyJoinersReleasedToMemberPays": {
     calls: 1,

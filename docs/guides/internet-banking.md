@@ -209,7 +209,8 @@ Stripe cannot be reached, nothing is invoiced and they are asked to try again,
 and to contact the club if it keeps happening. If an organiser does, check the
 club's Stripe key: waiting never clears a revoked key, or a restricted one
 without the access `DEPLOYMENT.md` lists. A card payment that was started but never paid is dropped,
-and the invoice is sent.
+and the invoice is sent. Choosing card again checks the same way, so a group
+whose card payment was already taken is never asked to pay by card twice.
 
 **When the organiser cancels a group they paid for.** Each joiner's refund is
 recorded in the app's ledger, and the club repays the organiser by bank
