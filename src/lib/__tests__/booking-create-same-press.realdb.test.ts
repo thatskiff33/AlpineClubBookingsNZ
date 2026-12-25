@@ -177,7 +177,8 @@ const ONE_BOOKING = { bookings: 1, guestsPerNight: [2, 2], owedCents: FULL_PRICE
 /** The first press made the booking and the second was given that same booking. */
 function expectReplayed(first: Reply, second: Reply, replay: { amountOwedCents: number; hasGroup: boolean } = { amountOwedCents: FULL_PRICE, hasGroup: false }) {
   expect(first, JSON.stringify(first.body)).toMatchObject({ status: 201 });
-  expect(second, JSON.stringify(second.body)).toMatchObject({ status: 200, body: { id: first.body.id, status: first.body.status, replay } });
+  // Exactly this: the row can carry officer-only columns by the time a repeat asks.
+  expect(second, JSON.stringify(second.body)).toEqual({ status: 200, body: { id: first.body.id, status: first.body.status, replay } });
 }
 
 /** Both orders of two presses at once: one made the booking, the other was given it. */

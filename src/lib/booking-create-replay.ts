@@ -9,7 +9,7 @@ import {
   endedAttemptMessage,
   type BookingAttemptEnd,
   type BookingAttemptInput,
-  type BookingReplay,
+  type SavedBookingReply,
 } from "@/lib/booking-create-attempt";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
@@ -156,26 +156,31 @@ export interface BookingCreatePress {
 }
 
 /**
- * The first booking as it stands now, in the create's own shape, with what the
- * page needs to go where the first press would have. Reads only: the first press
- * did the sending, the credit and the invoice.
+ * The first booking as it stands now: only what the page needs to go where the
+ * first press would have, never the row, which an officer may have written notes
+ * on since. Reads only: the first press did the sending, the credit and the
+ * invoice.
  */
 async function replayResponse(bookingId: string): Promise<Response> {
-  const { payment, groupBookingAsOrganiser, ...booking } = await prisma.booking.findUniqueOrThrow({
+  const booking = await prisma.booking.findUniqueOrThrow({
     where: { id: bookingId },
-    include: {
-      guests: true,
+    select: {
+      id: true,
+      status: true,
+      finalPriceCents: true,
       payment: { select: { status: true, changeFeeCents: true } },
       groupBookingAsOrganiser: { select: { id: true } },
     },
   });
-  const replay: BookingReplay = {
-    amountOwedCents: isBookingOwnAmountOwed({ status: booking.status, payment })
-      ? (await readBookingAmountOwed({ ...booking, payment })).dueCents
-      : 0,
-    hasGroup: groupBookingAsOrganiser !== null,
+  const answer: SavedBookingReply = {
+    id: booking.id,
+    status: booking.status,
+    replay: {
+      amountOwedCents: isBookingOwnAmountOwed(booking) ? (await readBookingAmountOwed(booking)).dueCents : 0,
+      hasGroup: booking.groupBookingAsOrganiser !== null,
+    },
   };
-  return NextResponse.json({ ...booking, replay }, { status: 200 });
+  return NextResponse.json(answer, { status: 200 });
 }
 
 async function answerForEarlierPress(earlier: EarlierPress, format: ClubDateFormat): Promise<Response> {
