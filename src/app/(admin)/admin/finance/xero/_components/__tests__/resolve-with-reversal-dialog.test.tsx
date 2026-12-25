@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { useResolveWithReversalDialog, type ResolveWithReversalAnswer } from "../resolve-with-reversal-dialog"
+
+/**
+ * ALP-1102: "Resolve by hand" on a failed card refund's reversal asks whether
+ * its invoice was made in Xero. Neither answer is picked for the officer, the
+ * number is asked only when they say it was made, and a refusal keeps the
+ * dialog open with what was typed.
+ */
+function Harness({ submit, saidNoneMade = false }: { submit: (answer: ResolveWithReversalAnswer) => Promise<string | null>; saidNoneMade?: boolean }) {
+  const { openResolveWithReversal, resolveWithReversalDialog } = useResolveWithReversalDialog()
+  return (
+    <div>
+      <button type="button" onClick={() => openResolveWithReversal({ amountLabel: "$30.00", saidNoneMade, submit })}>open</button>
+      {resolveWithReversalDialog}
+    </div>
+  )
+}
+
+const MADE = "I made the invoice in Xero"
+const NONE = "No invoice was made"
+const NUMBER = "Xero invoice number"
+const record = () => screen.getByRole("button", { name: "Record the answer" })
+
+async function open(props: Parameters<typeof Harness>[0]) {
+  render(<Harness {...props} />)
+  fireEvent.click(screen.getByText("open"))
+  await screen.findByRole("dialog")
+}
+
+describe("the reversal invoice's resolve dialog (ALP-1102)", () => {
+  it("MUTATION: picks neither answer, and records nothing until one is given", async () => {
+    await open({ submit: vi.fn(async () => null) })
+    expect(screen.getByLabelText(MADE)).toHaveProperty("checked", false)
+    expect(screen.getByLabelText(NONE)).toHaveProperty("checked", false)
+    expect(screen.queryByLabelText(NUMBER)).toBeNull()
+    expect(record()).toHaveProperty("disabled", true)
+    expect(screen.getByText(/It must be for exactly \$30\.00 and approved/)).toBeDefined()
+  })
+
+  it("asks for the number once it was made, and sends it as typed with the reason", async () => {
+    const submit = vi.fn(async () => null)
+    await open({ submit })
+    fireEvent.click(screen.getByLabelText(MADE))
+    expect(record()).toHaveProperty("disabled", true)
+    fireEvent.change(screen.getByLabelText(NUMBER), { target: { value: "INV-0123" } })
+    fireEvent.click(record())
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ reversalInvoiceNumber: "INV-0123", reason: "Checked in Xero" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  it("sends that none was made, and no number typed before the officer changed their mind", async () => {
+    const submit = vi.fn(async () => null)
+    await open({ submit })
+    fireEvent.click(screen.getByLabelText(MADE))
+    fireEvent.change(screen.getByLabelText(NUMBER), { target: { value: "INV-0123" } })
+    fireEvent.click(screen.getByLabelText(NONE))
+    fireEvent.click(record())
+    await waitFor(() => expect(submit).toHaveBeenCalledWith({ noReversalInvoiceMade: true, reason: "Checked in Xero" }))
+  })
+
+  it("asks only for the number where an officer already said none was made", async () => {
+    await open({ submit: vi.fn(async () => null), saidNoneMade: true })
+    expect(screen.getByLabelText(MADE)).toHaveProperty("checked", true)
+    expect(screen.queryByLabelText(NONE)).toBeNull()
+    expect(screen.getByLabelText(NUMBER)).toBeDefined()
+  })
+
+  it("stays open while Xero is checked, then shows the refusal with what was typed; Enter submits", async () => {
+    let answer!: (refusal: string | null) => void
+    const submit = vi.fn(() => new Promise<string | null>((resolve) => (answer = resolve)))
+    await open({ submit })
+    fireEvent.click(screen.getByLabelText(MADE))
+    fireEvent.change(screen.getByLabelText(NUMBER), { target: { value: "INV-0999" } })
+    fireEvent.keyDown(screen.getByLabelText(NUMBER), { key: "Enter" })
+    expect(await screen.findByRole("button", { name: "Checking…" })).toHaveProperty("disabled", true)
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(screen.getByRole("dialog")).toBeDefined()
+
+    await act(async () => answer("Xero has no invoice numbered INV-0999."))
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toBe("Xero has no invoice numbered INV-0999.")
+    const field = screen.getByLabelText(NUMBER)
+    expect(field).toHaveProperty("value", "INV-0999")
+    expect(field.getAttribute("aria-describedby")).toBe(alert.id)
+    expect(field.getAttribute("aria-invalid")).toBe("true")
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+})

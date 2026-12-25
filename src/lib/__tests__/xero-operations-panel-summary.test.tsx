@@ -56,7 +56,7 @@ const noop = () => {};
 
 function renderItem(
   operation: XeroOperation,
-  { canEdit = true, onMarkFailed = noop }: { canEdit?: boolean; onMarkFailed?: () => void } = {},
+  { canEdit = true, onMarkFailed = noop, onResolve = noop }: { canEdit?: boolean; onMarkFailed?: () => void; onResolve?: () => void } = {},
 ) {
   return render(
     <OperationItem
@@ -68,7 +68,7 @@ function renderItem(
       markingFailed={false}
       onRetry={noop}
       onMarkNonReplayable={noop}
-      onResolve={noop}
+      onResolve={onResolve}
       onMarkFailed={onMarkFailed}
     />,
   );
@@ -91,6 +91,30 @@ describe("OperationItem summary + raw toggle", () => {
     expect(screen.getByText("Waiting for an officer")).toBeDefined();
     expect(screen.getByText(/Not sent: the app asks an officer\./)).toBeDefined();
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+  });
+  // ALP-1102 (`INV-INT-028`): "resolved" alone does not say whether a reversal's invoice was made in Xero.
+  it("MUTATION: a reversal resolved by hand without saying asks, one said not to have been made takes a number found since, and any other resolved row asks nothing", () => {
+    const resolved = { status: "FAILED", manuallyResolvedAt: "2026-06-30T00:00:00.000Z", manuallyResolvedReason: "Done in Xero" } as const;
+    const onResolve = vi.fn();
+    const { unmount } = renderItem(makeOperation({ ...resolved, resolveReversalInvoiceAmountCents: 3_000 }), { onResolve });
+    expect(screen.getByText("Needs an answer")).toBeDefined();
+    expect(screen.getByText(/nobody has said whether its invoice was made in Xero/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Say if it was made" }));
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const none = renderItem(makeOperation({ ...resolved, resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: true }));
+    expect(screen.queryByText("Needs an answer")).toBeNull();
+    expect(screen.getByText("An officer said no invoice was made in Xero.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Record its invoice" })).toBeDefined();
+    none.unmount();
+
+    renderItem(makeOperation(resolved));
+    expect(screen.queryByRole("button", { name: /Say if it was made|Record its invoice/ })).toBeNull();
+  });
+  it("a view-only officer cannot answer a resolved reversal's question", () => {
+    renderItem(makeOperation({ status: "FAILED", manuallyResolvedAt: "2026-06-30T00:00:00.000Z", resolveReversalInvoiceAmountCents: 3_000 }), { canEdit: false });
+    expect(screen.getByRole("button", { name: "Say if it was made" })).toHaveProperty("disabled", true);
   });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(

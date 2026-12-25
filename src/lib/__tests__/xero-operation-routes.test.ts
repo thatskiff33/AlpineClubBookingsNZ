@@ -487,6 +487,24 @@ describe("Xero operation admin retry routes", () => {
     });
   });
 
+  it("MUTATION: keeps a reversal resolved by hand on the active list until it says whether its invoice was made, with the amount to ask about, and never counts it as hidden (ALP-1102)", async () => {
+    const at = new Date("2026-04-14T09:00:00Z");
+    const row = {
+      id: "op_reversal", direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: "pay_1", status: "FAILED", replayable: true, queueType: "CARD_REFUND_REVERSAL_INVOICE",
+      requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: "booking_1", paymentId: "pay_1", closeTaskId: "close_1", amountCents: 3_000, closedOn: "2026-04-14" },
+      responsePayload: null, manuallyResolvedAt: at, createdAt: at, updatedAt: at,
+    };
+    mocks.xeroOperationFindMany.mockResolvedValue([row]);
+    mocks.xeroOperationCount.mockResolvedValue(0);
+    mocks.resolveFailedXeroOperationStates.mockResolvedValue(new Map([["op_reversal", { state: "ACTIVE", reason: "r", rootKey: "k", representativeOperationId: "op_reversal" }]]));
+
+    const response = await listOperations(new NextRequest("http://localhost/api/admin/xero/operations?failureState=ACTIVE"));
+
+    expect((await response.json()).data).toMatchObject([{ id: "op_reversal", resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false }]);
+    expect(mocks.xeroOperationFindMany).toHaveBeenCalledWith({ where: { status: "FAILED", OR: [{ manuallyResolvedAt: null }, { id: { in: ["op_reversal"] } }] }, orderBy: { createdAt: "desc" } });
+    expect(mocks.xeroOperationCount).toHaveBeenCalledWith({ where: { status: "FAILED", manuallyResolvedAt: { not: null }, id: { notIn: ["op_reversal"] } } });
+  });
+
   it("reports nothing hidden, and runs no extra count, when no failure-state filter is set (#4220)", async () => {
     mocks.xeroOperationFindMany.mockResolvedValue([]);
     mocks.xeroOperationCount.mockResolvedValue(0);
@@ -725,6 +743,13 @@ describe("Xero operation admin retry routes", () => {
       method: "POST",
       body: JSON.stringify({ reason: "Credit note raised by hand in Xero." }),
     });
+
+  it.each([{ reversalInvoiceNumber: "INV-0123" }, { noReversalInvoiceMade: true }])("MUTATION: refuses an answer about a reversal invoice (%o) on a row that is not one, and marks nothing (ALP-1102)", async (answer) => {
+    const response = await resolveOperation(new NextRequest("http://localhost", { method: "POST", body: JSON.stringify({ reason: "Done by hand in Xero.", ...answer }) }), { params: Promise.resolve({ id: "op_failed" }) });
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatch(/does not ask for a reversal invoice/);
+    expect(mocks.xeroOperationUpdateMany).not.toHaveBeenCalled();
+  });
 
   it("refuses to resolve an applied-credit allocation, deallocation or overpayment return, and says to retry it (#3635, #5204)", async () => {
     for (const queueType of ["APPLIED_CREDIT_ALLOCATION", "APPLIED_CREDIT_DEALLOCATION", "APPLIED_CREDIT_CASH_RETURN"]) {
