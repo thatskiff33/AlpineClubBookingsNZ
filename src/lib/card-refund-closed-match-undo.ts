@@ -10,7 +10,7 @@ import { refundPlanWithoutMark } from "@/lib/card-refund-dashboard-answer-releas
 import { deadCardRefundRowKind, deadCardRefundStillOwed, paidAnotherWayRefusal, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
-import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, operationWindowTakes, parseRefundAllocationPlan, recordedAfterClose, unsentSliceCents } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, openRowsOwingMore, operationWindowTakes, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
@@ -78,15 +78,6 @@ export const owedElsewhereCents = (paid: Pick<MatchedDebtPaidBy, "owedElsewhere"
 
 const plannedSlices = (row: DeadCardRefundPayment["recoveryOperations"][number]) => parseRefundAllocationPlan(row.allocationPlan) ?? [];
 
-/** What each open row but this one has still to send, by row id. */
-function unsentOnOtherRows(payment: DeadCardRefundPayment, operationId: string): Map<string, number> {
-  return new Map(
-    attributeRecordedRefunds(payment).operations
-      .filter(({ operation }) => operation.id !== operationId && isOpenCardRefundOperationStatus(operation.status))
-      .map(({ operation, slices }) => [operation.id, slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0)]),
-  );
-}
-
 /**
  * The refund that also paid the match's debt, or null: one for the same amount on the same charge that Stripe made while a
  * row that held the debt was open (`operationWindowTakes`), such as the app's own request whose reply was lost. That row is
@@ -119,10 +110,8 @@ export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { o
   if (noted) {
     const stillNoted = own.flatMap((refund) => (refund === noted ? [] : refund.stripeRefundId));
     const mark = { madeRefundId: noted.stripeRefundId, ...(stillNoted.length > 0 ? { ownRefundIds: stillNoted } : {}) };
-    const before = unsentOnOtherRows(payment, matched.id);
     const rows = withPlan(payment, matched.id, plannedSlices(matched).map((slice) => (slice.madeRefundId === match.stripeRefundId ? { ...slice, ...mark } : slice)));
-    const after = unsentOnOtherRows(onceUndone(payment, match.stripeRefundId, rows), matched.id);
-    const owedElsewhere = [...after].map(([operationId, cents]) => ({ operationId, cents: cents - (before.get(operationId) ?? 0) })).filter(({ cents }) => cents > 0);
+    const owedElsewhere = openRowsOwingMore(payment, onceUndone(payment, match.stripeRefundId, rows), matched.id);
     return { stripeRefundId: noted.stripeRefundId, mark, owedElsewhere };
   }
   if (match.ownOnly) return null;

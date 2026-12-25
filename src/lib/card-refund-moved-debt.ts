@@ -21,7 +21,8 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  * after: nothing went back, and the debt it was for is owed, or settled, on the row it moved to. Owing it again on a
  * third row would pay the member twice.
  *
- * - `"still-owed"`: a row the debt moved to is still open, or every one closed on a card refund: nothing new is owed.
+ * - `"still-owed"`: a row the debt moved to is still open, or every one closed on a card refund, or an open row that had
+ *   counted it owes it again by itself: no row is raised.
  * - `"paid-another-way"`: none is open, and one was closed on a bank transfer: a person checks, nothing is sent.
  * - `"unclear"`: a debt that moved and one that did not could each have made it: a person checks, nothing is sent.
  * - null: no debt it could have been sent for has moved, or the attribution says which row counted it, or one closed on it.

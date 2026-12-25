@@ -95,6 +95,7 @@ import {
   carriesCardRefundOperationMetadata,
   cardRefundSliceFilledBy,
   isOpenCardRefundOperationStatus,
+  openRowsOwingMore,
   parseRefundAllocationPlan,
   recordedAfterClose,
 } from "@/lib/open-card-refund-owed";
@@ -145,9 +146,11 @@ export type FailedLaterCardRefundDebt = {
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
    * paid no debt here, so a debt it was once matched to is owed on its own;
    * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
-   * on another card refund (`operationId`), which is the one owed now.
+   * on another card refund (`operationId`), which is the one owed now;
+   * `owed-where-counted` (#5535): its debt had moved to another row, and by its
+   * amount it had counted on an open one (`operationId`), which owes that again.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -303,9 +306,10 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * earlier failure of any of those rows' debts (`rowsRaisedFor`). #5535: where the
  * paying row owed an undone match's debt again, the rows that debt came off
  * (`undoneFrom`), which may hold the close; and where the debt it was sent for is
- * now, if an Undo or a part close has moved it since (`movedDebt`).
+ * now, if an Undo or a part close has moved it since (`movedDebt`), with the
+ * open rows that owe more because it failed (`owingMore`).
  */
-type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; raisedForThem: string[]; answered: boolean; undoneFrom: string[]; movedDebt: MovedDebt };
+type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; raisedForThem: string[]; answered: boolean; undoneFrom: string[]; movedDebt: MovedDebt; owingMore: Array<{ operationId: string; cents: number }> };
 
 /**
  * #5535: every row raised because a refund of one of these rows failed
@@ -365,7 +369,9 @@ async function findOwner(
     orderBy: RECORDED_CARD_REFUND_ORDER_BY,
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
   });
-  const filled = cardRefundSliceFilledBy(cardRefundPaymentBeforeFailure({ ...payment, recoveryOperations: rows, refunds, dashboardRefundAnswers }, refundId), refundId);
+  const failed = { ...payment, recoveryOperations: rows, refunds, dashboardRefundAnswers };
+  const counted = cardRefundPaymentBeforeFailure(failed, refundId);
+  const filled = cardRefundSliceFilledBy(counted, refundId);
   const row = filled ? open.find((each) => each.id === filled.operation.id) : undefined;
   // A closed row's refund is owed by a row of its own, and so (CM) is one this
   // row's runner did not send: it sends its unmarked slice anyway. An open row
@@ -387,7 +393,7 @@ async function findOwner(
     const filledBy = answeredBy?.id ?? filled?.operation.id ?? null;
     const undoneFrom = filledBy ? await undoneMatchRowIds(tx, rows, filledBy) : [];
     const raisedForThem = rowsRaisedFor(rows, [filledBy, ...undoneFrom, ...senderIds]);
-    if (answeredBy) return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null };
+    if (answeredBy) return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, owingMore: [] };
     const movedDebt = await whereMovedDebtIs({
       rows,
       carriedTo,
@@ -396,7 +402,7 @@ async function findOwner(
       filled: filled && { operationId: filled.operation.id, sliceIndex: filled.sliceIndex },
       paidAnotherWay: (operationIds) => closedPaidAnotherWay(tx, operationIds),
     });
-    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt };
+    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, owingMore: openRowsOwingMore(counted, failed) };
   }
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null };
 }
@@ -506,12 +512,17 @@ export async function keepFailedLaterCardRefundOwed(
   // names: the debt it was taken for is already owed again.
   const paidNoDebt = !owner.answered && refundsPlacedByMarkOnly(answersBefore).has(refund.id);
   if (!paidNoDebt && refund.metadata?.bookingId === payment.bookingId && owner.movedDebt === "still-owed") {
-    // #5535: owed, or settled, on the row its debt moved to. Nothing new is owed and nobody has anything to do; the
-    // audit log keeps why, on this transaction.
-    if (kind === "transition") {
-      await auditFailedLaterNotResent(tx, { ...failure, why: "what it was made for had moved to another card refund on this booking, so nothing more is owed" });
-    }
-    return {};
+    // #5535: owed, or settled, on the row its debt moved to, so no row is raised. An open row that had counted it by its
+    // amount owes that again by itself, and the officers are told once; with none, nobody has anything to do. The audit
+    // log keeps why, on this transaction.
+    if (kind !== "transition") return {};
+    const [owing] = owner.owingMore;
+    await auditFailedLaterNotResent(tx, {
+      ...failure,
+      why: `what it was made for had moved to another card refund on this booking, so ${owing ? "no new one is raised: the one that had counted it owes that amount again" : "nothing more is owed"}`,
+    });
+    if (!owing) return {};
+    return { debt: { outcome: "owed-where-counted", operationId: owing.operationId, bookingId: payment.bookingId, paymentIntentId, amountCents: owedElsewhereCents({ owedElsewhere: owner.owingMore }), stripeRefundId: refund.id } };
   }
   if (paidNoDebt || (!owner.answered && refund.metadata?.bookingId !== payment.bookingId)) {
     // Not the club's to re-send: made by hand in the Stripe dashboard (and
@@ -631,6 +642,9 @@ export async function keepFailedLaterCardRefundsOwed(
 const NO_SECOND_XERO_NOTE =
   "Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it, and a second note would credit the member twice. If they are no longer owed, the Xero reconciliation report lists that note as refund coverage above the refunded total, for you to correct in Xero.";
 
+/** #5535: how to settle a card refund that owes again and may still be one the app is trying. */
+const PAY_IF_LISTED = `If that one is listed under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States, pay the member another way and close it there: ${SETTLE_NOT_IN_DASHBOARD}. If it is not listed, the app is still trying it: do not pay it as well`;
+
 function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
   switch (debt.outcome) {
     case "raised":
@@ -651,8 +665,10 @@ function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
     case "not-resent-answered":
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. An officer had recorded that it paid none of this booking's card refunds, or undone its match to one, so it is not asked for again. A card refund it was once matched to is owed, or already settled, on its own: settle that one under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States if it is listed there (if not, the app is still trying it, or it is settled), and do not pay it a second time because of this message. If this refund was made for something else the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
+    case "owed-where-counted":
+      return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed, so no money went back. The app had counted it on a card refund on this booking, which owes ${amount} again. ${PAY_IF_LISTED}.`;
     case "owed-elsewhere":
-      return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed. Another Stripe refund had already paid the card refund it was recorded against, so nothing is owed on that one. The app had counted that other refund on a different card refund on this booking, which is still owed ${amount}. If that one is listed under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States, pay the member another way and close it there: ${SETTLE_NOT_IN_DASHBOARD}. If it is not listed, the app is still trying it: do not pay it as well.`;
+      return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed. Another Stripe refund had already paid the card refund it was recorded against, so nothing is owed on that one. The app had counted that other refund on a different card refund on this booking, which is still owed ${amount}. ${PAY_IF_LISTED}.`;
   }
 }
 

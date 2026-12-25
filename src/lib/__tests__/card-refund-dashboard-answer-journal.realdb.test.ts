@@ -1162,6 +1162,10 @@ const unanswered = async (debt: Debt) => {
       const recordOwn = async (debt: Debt, over: { unkeyed?: boolean } = {}) =>
         transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [await own(debt, over)] });
       const failOwn = async (debt: Debt, over: { unkeyed?: boolean } = {}) => statusSync.recordRefusedCardRefund(await own(debt, { ...over, status: "failed" }) as never);
+      const failTold = async (debt: Debt) => {
+        const refunds = [await own(debt, { status: "failed" })];
+        return db.$transaction((tx) => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds, store: tx }));
+      };
       const raisedFor = (debt: Debt) => db.paymentRecoveryOperation.findMany({ where: { idempotencyKey: `card_refund_failed_later_re_${debt.id}_own` } });
       const stillOwedRows = (debt: Debt) => db.paymentRecoveryOperation.findMany({ where: { bookingId: debt.id, idempotencyKey: { startsWith: "card_refund_still_owed_" } }, orderBy: { id: "asc" } });
       let frozenNow: Date;
@@ -1497,7 +1501,10 @@ const unanswered = async (debt: Debt) => {
         await recordOwn(debt);
         expect([await owed(other), await appOwes(debt), await memberGot(debt)]).toEqual([0, 0, 3 * OWED]);
         if (end === "stands") return;
-        await failOwn(debt);
+        // In the writer's own words, so what the officers are told is seen too: once, however often Stripe says it.
+        const { failedLaterDebts } = await failTold(debt);
+        expect(failedLaterDebts).toMatchObject([{ outcome: "owed-where-counted", operationId: other.operationId, amountCents: OWED, stripeRefundId: `re_${debt.id}_own` }]);
+        expect((await failTold(debt)).failedLaterDebts).toEqual([]);
         expect([await raisedFor(debt), await owed(other), await appOwes(debt)]).toEqual([[], OWED, OWED]);
         await closeAnotherWay(other);
         expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 3 * OWED]);
