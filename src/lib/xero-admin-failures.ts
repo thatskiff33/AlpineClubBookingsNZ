@@ -1,6 +1,7 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
+import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { asRecord, readString } from "@/lib/xero-json";
 import { parseXeroOperationRequeueOriginalId } from "@/lib/xero-operation-queue";
 
@@ -17,6 +18,7 @@ export interface XeroFailureResolution {
 
 export interface XeroFailedOperationOverview {
   totalFailedRows: number;
+  /** The active failures, and the resolved reversals still to say whether their invoice was made: those need an officer, never a retry. */
   activeFailedCount: number;
   legacyFailedCount: number;
   activeOperations: XeroSyncOperation[];
@@ -401,7 +403,7 @@ export async function getFailedXeroOperationOverview(options?: {
 
   return {
     totalFailedRows: failedOperations.length,
-    activeFailedCount: activeOperations.length,
+    activeFailedCount: activeOperations.length + (await readUnstatedReversalRowIds(prisma)).length,
     legacyFailedCount: Math.max(failedOperations.length - activeOperations.length, 0),
     activeOperations,
     resolutions,

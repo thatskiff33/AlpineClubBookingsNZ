@@ -1049,6 +1049,71 @@ as already repaired), Resolve says so and refuses: that note stands for the
 refund. Don't make another by hand; if you already did, don't record it, and
 ask the treasurer whether to void it.
 
+### Resolve a failed refund's reversal invoice
+
+When a card refund fails after its credit note reached Xero and you close it as
+**Paid another way**, the app makes an invoice in Xero that puts the money back.
+If Xero refuses that invoice, the job shows as **Failed** under **Xero →
+Operations**. Fix what the error names and retry it if you can. Otherwise choose
+**Resolve (fixed in Xero)** and pick one:
+
+- **I made the invoice in Xero.** Type its number as Xero shows it (for example
+  `INV-0123`). It must be an approved or paid sales invoice, for the booking's
+  Xero contact and exactly the amount the box shows, and not recorded here for
+  anything else. It must also be in the same currency as the booking's invoice:
+  the app compares the amount only, and does not check the currency. Also record
+  it as paid into the club's Stripe account in Xero; the app does not check that
+  part either. If you made one invoice for two failed
+  refunds, its amount matches neither job: void it in Xero and make one invoice
+  for each.
+- **No invoice was made.** Look in Xero first, on the member's contact: the app
+  may have made it before the job failed. The failed refund's credit note then
+  stays counted.
+
+If the job changed after you opened it, the app refuses your answer. Reload the
+page and read the job again, as it may now name an invoice.
+
+The answer decides how much other refunds on the payment still need in Xero. If
+one of them had its credit note voided, giving the number can put it back on
+[Stuck States](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)
+for a larger amount. The app never makes that credit note by itself.
+
+A job resolved before the app asked this stays on the failed list, marked **Needs
+an answer**. Press **Say if it was made** and answer the same way. If you said
+none was made and find the invoice later, press **Record its invoice** (choose
+**All failures** to see the job). A number cannot be changed once recorded, even
+if you void that invoice in Xero later: the failed refund's credit note then
+counts again, and the app takes no other invoice in its place. Ask the treasurer
+before you void a recorded one.
+
+#### When Xero made the invoice and the app could not record it
+
+The job then says "Xero made the invoice for this failed refund, but the app
+could not record it", with a link that opens the invoice in Xero. **Do not
+retry**: that could make a second invoice, so the app refuses it. Either:
+
+- open the invoice, and give its number here. Then record its payment into the
+  club's Stripe account in Xero yourself: the app does not do that for an invoice
+  whose number you gave; or
+- void the invoice in Xero, then say that none was made, or give the number of
+  another you made. The app checks in Xero that the first is voided, and refuses
+  if it cannot read Xero.
+
+If the job says the invoice **already belongs to another failed refund**, leave
+that invoice as it is. Make another for this refund and give its number, or say
+that none was made.
+
+Sometimes the app's own attempt was only stuck, and its invoice arrives after you
+answered. The app alerts the officers and does not use that invoice. If you had
+said none was made, the job asks again: record the invoice it links to. If
+you had given another invoice's number, Xero now holds two for one refund, so
+void the one the alert links to. If the one you gave was voided since, ask the
+treasurer before you void either. If the alert says the job already has another
+reversal invoice and the job shows as failed, press **Retry** to finish it: it
+makes no second invoice. If an alert says its invoice was voided before its
+Stripe receipt, void any other you made in its place too: the app takes no other
+for that refund.
+
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which
 stops it being run again (it stays listed), and ask the treasurer what Xero

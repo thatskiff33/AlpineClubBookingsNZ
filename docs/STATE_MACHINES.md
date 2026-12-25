@@ -2394,6 +2394,20 @@ total less the member's own applied credit, and alert on their own. For an
 organisation's booking both raise one hand-back task instead of a credit
 (`handBackOrganisationLateCash`, ALP-1111).
 
+A later transfer on that cancelled booking's invoice, a member's or an
+organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
+`oweLaterCashAfterCancel`):
+
+```text
+payment settled, an earlier transfer credited or handed back as late, no part-payment review
+  PAID event, invoice cash read in full, more than was credited or handed back
+  -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
+     + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
+     + ledger REFUND_OBLIGATION, and an alert after commit
+  same cash total again -> nothing, whatever that task's status
+  cash not read in full, or no more than was handled -> nothing
+```
+
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and
 `reconcilePaymentAggregates` keeps it. Against a receipt recorded at the stored
@@ -2921,15 +2935,21 @@ OPEN -> DISMISSED   (#3643, owner decision 28 Sep 2026: the ONLY close of a
                      `ManualRefundTask_completed_amount_present`): the payment is
                      settled in Xero, not here. The dismissal quiets the Xero
                      repair tool's manual-review finding for the booking, and a
-                     reopen re-arms it. See `INV-PAY-107`.)
+                     reopen re-arms it. It takes `pg_advisory_xact_lock(1)`
+                     and is refused (409) when the cash noted on the review is
+                     not what the officer's screen showed (ALP-1117). See
+                     `INV-PAY-107` and `INV-PAY-108`.)
 DISMISSED -> OPEN   (#3643, orchestrator decision 3: the inbound Xero sync,
                      when a PAID event arrives for a payment with a
                      part-payment review. It moves no money: it writes onto the
                      review when it learned the invoice was paid and the
-                     invoice's cash, once, and reopens it, status-fenced under
-                     `pg_advisory_xact_lock(1)` and audited as a reopen with no
-                     actor. An OPEN review gets the same note and stays OPEN. An
-                     email is attempted, best-effort; the note is the record.
+                     invoice's cash, and reopens it, fenced on the status and the
+                     note it read under `pg_advisory_xact_lock(1)` and audited
+                     as a reopen with no actor. Once per cash total: a replay
+                     changes nothing, a larger total read in full notes and
+                     reopens again (ALP-1117). An OPEN review gets the
+                     same note and stays OPEN. An email is attempted,
+                     best-effort; the note is the record.
                      See `INV-PAY-108`.)
 ```
 
@@ -5769,6 +5789,25 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   withdrawn mark takes the note and retires the link (audited; a failed
   withdrawal alerts); a PARTIAL row naming no note and an unreadable amount
   are refused (Mark non-replayable)
+  a FAILED or PARTIAL reversal invoice of a failed card refund, not yet linked
+  (ALP-1102, INV-INT-054): the mark needs the number of the invoice made in
+  Xero, checked there first and then linked, or the officer's word that none was
+  made; refused, nothing written, when the row changed since the read, a retry
+  is running, or the invoice is recorded for something else. Resolved without
+  either (an older release) -> still on the active failure list, still counted
+  as on its way, until an officer says. None made -> a number, if the invoice
+  turns up; a number is final; the first mark and reason stay. None made ->
+  neither, when the app's own stalled run comes back with an invoice: the row
+  asks again, naming it (`recordCreatedReversalInvoice`)
+RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
+  run whose invoice Xero made and the app could not record, in the write that
+  names it; another run's claim on the row ends there. No Retry, Requeue or Retry
+  all; Mark failed and the stale reset keep the code -> an officer's answer
+  clears it ("none was made", or another number, only once Xero shows the named
+  invoice voided or deleted, or it is another failed refund's), or a run that
+  records its invoice does
+RUNNING -> FAILED when a run finds its close already has another reversal on
+  record: Retry finishes that one, making no second invoice
   the create's own call, stalled past a Mark failed and a resolve recording a
   note, then answers (#4426): its note is recorded only under a
   guarded claim refusing a row whose resolve recorded a note -> lost:
@@ -5808,6 +5847,10 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   `none-needed` -> unanswered, its reason kept and shown, when a card refund on
   the payment fails and the app cannot tell which refund the answer was about,
   or when the nightly check finds the answer overtaken (`readOutlivedNoneNeeded`);
+  any answer -> unanswered, for the money it did not settle, when an officer gives
+  the number of a failed refund's reversal invoice (`askAgainForReturnedMoney`,
+  `INV-INT-054`), what "a new note" and "already made" settled staying off the
+  note's amount for good (`cardRefundVoidSettledCents`);
   `none-needed` is refused (409) while such a refund is still being put right and
   another note covers part of it, and so is either other answer there when
   another voided note is left holding less than its share. No

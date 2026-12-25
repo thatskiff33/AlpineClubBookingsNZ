@@ -12,16 +12,10 @@ import { transactionContendedResponse } from "@/lib/transaction-contended-respon
 // `INV-SSOT` (#3030): the one non-negative-integer-cents rule, not a fourth
 // inline `.number().int().nonnegative()`.
 import { nonNegativeCentsSchema } from "@/lib/cents-schema";
-import {
-  completionMessage,
-  dismissalMessage,
-  RETIRED_EDIT_REVIEW_REFUSAL,
-} from "@/lib/manual-refund-task-copy";
+import { completionMessage, dismissalMessage, RETIRED_EDIT_REVIEW_REFUSAL } from "@/lib/manual-refund-task-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
-import {
-  MANUAL_PAYMENT_NOTE_MAX,
-  resolveManualRefundTask,
-} from "@/lib/manual-refund-task-resolution";
+import { shownLateCashSchema } from "@/lib/late-cash-task-marks";
+import { MANUAL_PAYMENT_NOTE_MAX, resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { clubFormatValues } from "@/lib/club-format-server";
 import { bankRefundVoidAnswerBodySchema, bankRefundVoidAnswerMessage, prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterCompletion } from "@/lib/bank-refund-void-answer";
 import { requireRecentAuth } from "@/lib/require-recent-auth";
@@ -105,6 +99,8 @@ const bodySchema = z.discriminatedUnion("resolution", [
       /** #5355 (`INV-PAY-175`): a bank or cash hand-back's reason, which the door checks under its locks; and, for "paid another way" only, cash or bank. */
       dismissReason: z.enum(HAND_BACK_DISMISS_REASONS).optional().nullable(),
       handedBackInCash: z.boolean().optional().nullable(),
+      /** ALP-1117 (`INV-PAY-108`): the late cash the screen showed on a part-payment review (null: none), so cash noted since refuses the dismissal. */
+      shownLateCash: shownLateCashSchema.optional().nullable(),
     })
     .strict(),
 ]);
@@ -217,6 +213,7 @@ export async function POST(
             note: parsed.data.note ?? null,
             actingMemberId: guard.session.user.id,
             recordedNightPrices: null,
+            shownLateCash: parsed.data.shownLateCash,
           },
       format,
     );

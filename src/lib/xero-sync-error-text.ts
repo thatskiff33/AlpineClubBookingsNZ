@@ -3,6 +3,7 @@ import { isXeroCashCreditRefusalError } from "@/lib/xero-cash-credit-refusal";
 import { isStripeXeroPostingStop } from "@/lib/stripe-xero-posting-payload";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
  * #3462: THE text of a Xero sync failure, read from whatever was thrown. One
@@ -27,6 +28,8 @@ export function namedXeroErrorCode(error: unknown): string | null {
   if (isCreditNoteSpentOutsideAppError(error)) return error.code;
   // #4997: a Stripe posting held for a Xero lock, or stopped for a reference conflict, names why.
   if (isStripeXeroPostingStop(error)) return error.code;
+  // ALP-1102: a reversal invoice made in Xero and not recorded says so.
+  if (error instanceof ReversalInvoiceRecordFailedError) return error.code;
   return isXeroCashCreditRefusalError(error) ? error.code : null;
 }
 

@@ -280,6 +280,8 @@ import "./kept-settle-queued-cancel.realdb.test";
 import "./recounted-refunded-total.realdb.test";
 // ALP-1111: an organisation's transfer that finds no beds left is owed back by one hand-back task, as cash after a cancel is.
 import "./organisation-late-capacity-hand-back.realdb.test";
+// ALP-1117: a second transfer after a cancel is owed back once, and cash that meets a review's dismissal is never lost.
+import "./later-cash-after-cancel.realdb.test";
 // #4449 review: a kept settle takes a card refund Stripe failed later off the total it decides (#4370).
 import "./kept-settle-failed-card-refund.realdb.test";
 // #4449 verify: one bank-transfer floor alert per payment per inbound credit-note sync.
@@ -775,6 +777,12 @@ import "./xero-refund-note-link-repair-void-race.realdb.test";
 import "./card-refund-void-hold.realdb.test";
 import "./card-refund-void-answer.realdb.test";
 import "./card-refund-void-queued-note.realdb.test";
+// ALP-1102 reuses it to prove a failed card refund's reversal resolved by hand
+// is asked about: its number makes the officer answer for the whole voided
+// refund again, "none was made" leaves the old note counted, and two writers at
+// once record one answer. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns
+// and cleans its own `race-1102-` fixtures.
+import "./card-refund-void-hand-resolved-reversal.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
 // waits wins, two retries make one allocation and close the row once SUCCEEDED,

@@ -241,7 +241,8 @@ import {
   type XeroInvoiceSendOutcome,
 } from "@/lib/xero-booking-invoice-outcome";
 import { sanitizeForJson } from "@/lib/xero-sync";
-import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { NOT_AN_UNRECORDED_REVERSAL_INVOICE, UNRECORDED_REVERSAL_INVOICE_RETRY_REASON } from "@/lib/xero-unrecorded-reversal-invoice";
 import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
 import {
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
@@ -315,6 +316,25 @@ describe("#4688: a row whose refund note Xero made but the app could not record 
 
   it("an officer's resolve says resolved, not unrecorded", () => {
     expect(getXeroOperationRetryMeta(unrecorded({ manuallyResolvedAt: RESOLVED_AT }))).toEqual({ supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON });
+  });
+});
+
+describe("ALP-1102: a row naming a reversal invoice Xero made but the app could not record is never offered for retry (INV-INT-054)", () => {
+  const reversal = (overrides: Record<string, unknown> = {}) =>
+    makeOperation({
+      queueType: "CARD_REFUND_REVERSAL_INVOICE",
+      requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: "booking_1", paymentId: "pay_123", closeTaskId: "close_1", amountCents: 3_000, closedOn: "2026-06-20" },
+      ...overrides,
+    });
+
+  it("MUTATION: refuses it with its own reason; the same row with no code, or another code, is retryable", () => {
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE }))).toEqual({ supported: false, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON });
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: null })).supported).toBe(true);
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: "400" })).supported).toBe(true);
+  });
+
+  it("an officer's resolve says resolved, not unrecorded", () => {
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE, manuallyResolvedAt: RESOLVED_AT }))).toEqual({ supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON });
   });
 });
 
@@ -1928,7 +1948,7 @@ describe("retryXeroSyncOperation", () => {
 
       expect(mocks.supplementaryReplayMayRecordPayment).toHaveBeenCalledWith({ operationId: "op_queued", bookingId: "book_123", bookingModificationId: "mod_123" });
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: { AND: [{ status: "FAILED", manuallyResolvedAt: null, replayable: true }, { id: "op_queued", requestPayload: { equals: expect.anything() } }] },
+        where: { AND: [{ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }, { id: "op_queued", requestPayload: { equals: expect.anything() } }] },
         data: expect.objectContaining({ status: "PENDING" }),
       });
       expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
@@ -3394,7 +3414,7 @@ describe("retryXeroSyncOperation", () => {
         message: "Queued the kept-payment Xero invoice for retry.",
       });
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true }),
+        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({ status: "PENDING", requestPayload: queued }),
       });
     }
@@ -3445,7 +3465,7 @@ describe("retryXeroSyncOperation", () => {
         message: "Queued the failed-card-refund reversal invoice for retry.",
       });
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true }),
+        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({ status: "PENDING", requestPayload: expected }),
       });
     }
@@ -3489,7 +3509,7 @@ describe("retryXeroSyncOperation", () => {
       select: { id: true },
     });
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       // #3953 round 11: the stored payload - the intent the note step reads,
       // and the charge day - is kept as it stands, never written back.
       data: expect.objectContaining({ status: "PENDING" }),
@@ -3866,7 +3886,7 @@ describe("retryXeroSyncOperation", () => {
       message: "Queued the group settlement invoice operation for retry.",
     });
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       data: expect.objectContaining({ status: "PENDING", requestPayload: payload }),
     });
   });
@@ -3908,7 +3928,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
 
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       data: expect.objectContaining({
         status: "PENDING",
         requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1" },
@@ -4009,7 +4029,7 @@ describe("retryXeroSyncOperation", () => {
       );
       expect(mocks.updateManyOperation).toHaveBeenCalledTimes(1);
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true }),
+        where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({
           status: "PENDING",
           // The blanked id is dropped, not carried back into the queue.

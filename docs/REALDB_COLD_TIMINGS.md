@@ -153,7 +153,14 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
   `booking-change-request-execution` (495 s) and `bank-refund-void-follow-up`
   (460 s). Those are times inside the combined run, with other files' rows
   around them. They are not cold, stand-alone times. Here, alone, the last two
-  took 11.4 s and 8.2 s.
+  took 11.4 s and 8.2 s. In a shared run a file's time includes its wait for the
+  race database, because the files take turns on it
+  (`support/realdb-file-serialisation.ts`), so files queued behind the race
+  protocol report about the protocol's own time.
+- 25 Dec 2026 (ALP-1137): over ten PR runs shard 3's job took 15.5 to 23.8
+  minutes and each other shard's median was under 12, because shard 3 also ran
+  `concurrency-lock-races`. No shard runs that file any more; the "Advisory-lock
+  race protocol" job does.
 
 ## Sizing
 
