@@ -10,6 +10,7 @@ import { isCalendarDate } from "@/lib/club-time";
 import { cancelledInvoiceStatus, isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 // Anchored on the Payment; the close record is in the payload and the
 // idempotency key.
@@ -164,11 +165,39 @@ export function saysNoReversalInvoiceWasMade(row: { manuallyResolvedAt: Date | n
   return row.manuallyResolvedAt !== null && asRecord(asRecord(row.responsePayload)?.[NO_REVERSAL_INVOICE_MADE_KEY]) !== null;
 }
 
-/** The row's response payload with that statement added, or with an earlier one taken out once the invoice's number is given. */
-export function responsePayloadStating(responsePayload: unknown, statedNoneAt: Date | null): Prisma.InputJsonObject {
+/** The response-payload key of the Xero id of an invoice Xero made for this row that is not recorded (`REVERSAL_INVOICE_UNRECORDED`). */
+const UNRECORDED_REVERSAL_INVOICE_KEY = "unrecordedReversalInvoiceId";
+
+/** The Xero id of the unrecorded invoice the row names, or null. */
+export function namedReversalInvoiceId(responsePayload: unknown): string | null {
+  return readString(asRecord(responsePayload)?.[UNRECORDED_REVERSAL_INVOICE_KEY]);
+}
+
+/**
+ * The row's response payload saying one thing of its invoice: that an officer
+ * said none was made, that Xero made one nobody has recorded, or, given
+ * neither, that nothing is left to answer. Whatever it said before is taken out.
+ */
+export function responsePayloadStating(responsePayload: unknown, says: { noneMadeAt: Date } | { unrecordedInvoiceId: string } | null): Prisma.InputJsonObject {
   const kept = { ...asRecord(responsePayload) };
   delete kept[NO_REVERSAL_INVOICE_MADE_KEY];
-  return { ...kept, ...(statedNoneAt ? { [NO_REVERSAL_INVOICE_MADE_KEY]: { at: statedNoneAt.toISOString() } } : {}) } as Prisma.InputJsonObject;
+  delete kept[UNRECORDED_REVERSAL_INVOICE_KEY];
+  if (says && "noneMadeAt" in says) kept[NO_REVERSAL_INVOICE_MADE_KEY] = { at: says.noneMadeAt.toISOString() };
+  if (says && "unrecordedInvoiceId" in says) kept[UNRECORDED_REVERSAL_INVOICE_KEY] = says.unrecordedInvoiceId;
+  return kept as Prisma.InputJsonObject;
+}
+
+/**
+ * What a failed run stores as its row's response: undefined, the error itself,
+ * unless its record failed, when the row keeps the invoice's id beside it.
+ */
+export function failedReversalResponse(error: unknown): Prisma.InputJsonObject | undefined {
+  return error instanceof ReversalInvoiceRecordFailedError ? responsePayloadStating({ error }, { unrecordedInvoiceId: error.invoiceId }) : undefined;
+}
+
+/** Whether the invoice is on record as the reversal of some failed refund, on any payment: live, voided or deleted. */
+export async function isRecordedReversalInvoice(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, invoiceId: string): Promise<boolean> {
+  return (await db.xeroObjectLink.findFirst({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: CARD_REFUND_REVERSAL_INVOICE_ROLE }, select: { id: true } })) !== null;
 }
 
 /**

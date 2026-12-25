@@ -27,6 +27,16 @@ export const XERO_ORPHANED_STALE_RUNNING_ERROR_CODE = "ORPHANED_STALE_RUNNING";
 export const XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE = "REFUND_NOTE_UNRECORDED";
 
 /**
+ * ALP-1102 (`INV-INT-054`): the code on a failed card refund's reversal row
+ * when Xero made the invoice and the app could not record it. The row's message
+ * and response payload name the invoice (`xero-unrecorded-reversal-invoice.ts`).
+ * While it is there and nobody has resolved the row, Retry refuses it. A stale
+ * reset and Mark failed keep it; recording the invoice, or the officer's
+ * answer, lifts it.
+ */
+export const XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE = "REVERSAL_INVOICE_UNRECORDED";
+
+/**
  * #4692 review (`INV-INT-035`): the code a refund-note create carries while it
  * waits in PENDING behind that fence (`XeroRefundCreditNoteUnrecordedError`),
  * so the outbox scan and the retry drain space it out

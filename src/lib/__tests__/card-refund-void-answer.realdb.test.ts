@@ -87,7 +87,7 @@ let f: CardRefundVoidRaceFixture;
     /** The officer's statement on a reversal row resolved by hand, as the resolve route records it. */
     const saidNoneMade = async (id: string) => {
       const { responsePayloadStating } = await import("@/lib/xero-card-refund-reversal-outbox");
-      await f.prisma.xeroSyncOperation.update({ where: { id }, data: { responsePayload: responsePayloadStating(null, new Date()) } });
+      await f.prisma.xeroSyncOperation.update({ where: { id }, data: { responsePayload: responsePayloadStating(null, { noneMadeAt: new Date() }) } });
     };
     /** Wait until exactly `count` sessions are waiting on another's lock. */
     const blockedBackends = (count: number) =>

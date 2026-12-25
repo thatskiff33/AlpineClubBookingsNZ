@@ -56,6 +56,7 @@ import { parseRefundMethod } from "@/lib/xero-refund-method";
 import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   CARD_REFUND_REVERSAL_PAYMENT_ROLE,
+  failedReversalResponse,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
@@ -248,6 +249,10 @@ async function chooseDocumentDate(
   }
 }
 
+/** What a run that lost to another reversal leaves on its row. Never "voided": the panel would say Xero refused the job. */
+const ANOTHER_REVERSAL_ON_RECORD_MESSAGE =
+  "This refund's reversal invoice is already on record. Press Retry to finish this job: it makes no second invoice.";
+
 /**
  * Send one reversal. The outbox has already claimed the row. Xero is called
  * here, outside any transaction. An invoice link, active or not, is not
@@ -376,7 +381,7 @@ export async function createXeroCardRefundReversalInvoice(
       sent = { lines: [line], taxRendering };
       // Linked before its receipt, and only while no officer has resolved this row (`INV-INT-054`).
       await recordCreatedReversalInvoice({
-        operationId: syncOperation.id,
+        claim: syncOperation,
         reversal: queued,
         invoiceId,
         invoiceNumber,
@@ -436,8 +441,14 @@ export async function createXeroCardRefundReversalInvoice(
     });
     return invoiceId;
   } catch (error) {
-    if (error instanceof ReversalInvoiceNotRecordedError) throw error;
-    await failXeroSyncOperation(syncOperation, error, undefined, { keepResolvedByHand: true });
+    // On record without this run, or answered by an officer: only a row nobody
+    // resolved, whose close has another reversal, is left for this run to end.
+    const notRecorded = error instanceof ReversalInvoiceNotRecordedError ? error : null;
+    if (notRecorded && !notRecorded.closeHasAnother) throw error;
+    await failXeroSyncOperation(syncOperation, error, failedReversalResponse(error), {
+      keepResolvedByHand: true,
+      lastErrorMessage: notRecorded ? ANOTHER_REVERSAL_ON_RECORD_MESSAGE : undefined,
+    });
     throw error;
   }
 }

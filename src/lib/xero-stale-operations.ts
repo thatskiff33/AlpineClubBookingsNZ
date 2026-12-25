@@ -4,6 +4,7 @@ import { WEBHOOK_PROCESSING_LEASE_MINUTES } from "@/lib/webhook-processing-lease
 import {
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
+  XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
 
 // #4278: re-exported so existing importers keep one name; the definition is in the client-safe module.
@@ -135,6 +136,9 @@ function carriedStaleRunningCause(row: {
   return at === -1 ? null : message.slice(at + CARRIED_CAUSE_LEAD.length) || null;
 }
 
+/** The rows naming a document Xero made that the app could not record: a refund note (#4688), or a failed refund's reversal invoice (ALP-1102, `INV-INT-054`). */
+const UNRECORDED_DOCUMENT_CODES: readonly string[] = [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE];
+
 type StaleResetWriter = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 
 /**
@@ -153,7 +157,9 @@ type StaleResetWriter = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
  * the fence on its payment's refund notes stays up until Resolve by hand; the
  * plain FAILED write never matches it, even under `only`, so a stamp landing
  * after Mark failed's read is never overwritten (that Mark failed then answers
- * "not stale", and a second press keeps the code).
+ * "not stale", and a second press keeps the code). ALP-1102: a row naming an
+ * unrecorded reversal invoice (`XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE`)
+ * is kept the same way, so Retry stays off it.
  */
 export async function writeStaleRunningXeroOperationReset(
   where: Prisma.XeroSyncOperationWhereInput,
@@ -172,8 +178,8 @@ export async function writeStaleRunningXeroOperationReset(
           {
             lastErrorCode: {
               notIn: only
-                ? [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE]
-                : [XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE],
+                ? [...UNRECORDED_DOCUMENT_CODES]
+                : [XERO_PARTIAL_REPAIR_RUNNING_CODE, ...UNRECORDED_DOCUMENT_CODES],
             },
           },
         ],
@@ -188,11 +194,11 @@ export async function writeStaleRunningXeroOperationReset(
     count.failed = failed.count;
   }
   if (only === undefined || only === "UNRECORDED") {
-    // #4688: the unrecorded note's code stays on the row; only the status and completion move.
-    // The message names the note: Mark failed's carries it forward (`carriedStaleRunningCause`),
+    // #4688: the unrecorded document's code stays on the row; only the status and completion move.
+    // The message names the document: Mark failed's carries it forward (`carriedStaleRunningCause`),
     // and the bulk reset's generic one is not written over it (#4692 review).
     const unrecorded = await db.xeroSyncOperation.updateMany({
-      where: { ...where, lastErrorCode: XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE },
+      where: { ...where, lastErrorCode: { in: [...UNRECORDED_DOCUMENT_CODES] } },
       data: {
         status: "FAILED",
         lastErrorMessage: only === "UNRECORDED" ? lastErrorMessage : undefined,
@@ -295,8 +301,8 @@ export async function markStaleRunningXeroOperationFailed(
     previousErrorMessage: row.lastErrorMessage,
   };
   const returnedTo = row.lastErrorCode === XERO_PARTIAL_REPAIR_RUNNING_CODE ? "PARTIAL" : "FAILED";
-  // #4688: a row holding an unrecorded refund note goes to FAILED keeping its code (the payment's fence).
-  const write = returnedTo === "PARTIAL" ? "PARTIAL" : row.lastErrorCode === XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE ? "UNRECORDED" : "FAILED";
+  // #4688, ALP-1102: a row naming an unrecorded document goes to FAILED keeping its code.
+  const write = returnedTo === "PARTIAL" ? "PARTIAL" : row.lastErrorCode !== null && UNRECORDED_DOCUMENT_CODES.includes(row.lastErrorCode) ? "UNRECORDED" : "FAILED";
   const marked = await prisma.$transaction(async (tx) => {
     const reset = await writeStaleRunningXeroOperationReset(
       {

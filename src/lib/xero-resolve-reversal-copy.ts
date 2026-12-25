@@ -50,9 +50,25 @@ export const RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE = "The invoice number st
 export const RESOLVE_REVERSAL_SAID_NONE_MESSAGE = "Recorded: no reversal invoice was made in Xero, so the failed refund's credit note still counts.";
 export const RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE = "An officer already said no reversal invoice was made for this job.";
 
-/** What a second officer is told once the close's reversal invoice is on record. */
+/** "None", or another number, on a job that names an invoice Xero still shows as live. */
+export const RESOLVE_REVERSAL_NAMED_INVOICE_LIVE_MESSAGE = "Xero made an invoice for this job, and it is still live there. The job's error message links to it. Give that invoice's number, or void it in Xero first and then answer again.";
+
+/** The same answer when Xero could not show that invoice. `why` is what the read refused with. */
+export function namedReversalInvoiceUnreadMessage(why: string | null): string {
+  return `Xero made an invoice for this job, and this answer can be taken only once the app sees it voided in Xero. ${why ?? "Xero did not return that invoice. Check it there, then try again."}`;
+}
+
+/**
+ * What a second officer is told once the close's reversal invoice is on record.
+ * One voided since keeps its place: another number cannot replace it.
+ */
 export function reversalInvoiceOnRecordMessage(recordedNumber: string | null): string {
-  return `This failed refund's reversal invoice is already on record${recordedNumber ? ` as ${recordedNumber}` : ""}. Check Xero: if that is not the right invoice, ask the treasurer.`;
+  return `This failed refund's reversal invoice is already on record${recordedNumber ? ` as ${recordedNumber}` : ""}, and another number cannot replace it, even if it was voided. Voiding it in Xero makes the failed refund's credit note count again. If it is not the right invoice, ask the treasurer.`;
+}
+
+/** An invoice that is already the reversal of another failed refund, on any payment. */
+export function reversalInvoiceForAnotherRefundMessage(invoiceNumber: string): string {
+  return `Invoice ${invoiceNumber} is already on record for another failed refund. One invoice reverses one refund, so make another in Xero for this one and give its number, or say that none was made.`;
 }
 
 export function reversalInvoiceUsedElsewhereMessage(invoiceNumber: string): string {

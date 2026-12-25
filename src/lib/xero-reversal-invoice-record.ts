@@ -22,6 +22,11 @@
  * was out: one invoice reverses one refund. That run's record fails, and the
  * row and the officers are told this refund still needs its own.
  *
+ * A row left with an invoice it could not record names it, under a code that
+ * keeps Retry off it (`xero-unrecorded-reversal-invoice.ts`). Recording an
+ * invoice clears that name, or a row whose receipt then failed could be neither
+ * retried nor resolved.
+ *
  * Lock order: the Payment row, the operation row, the link, as the resolve's
  * claim takes them (`claimResolveSayingReversal`). No provider call runs here.
  */
@@ -36,20 +41,33 @@ import { formatCents } from "@/lib/utils";
 import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   cardRefundReversalInvoiceLink,
+  isRecordedReversalInvoice,
+  namedReversalInvoiceId,
   responsePayloadStating,
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { traceLateXeroObject } from "@/lib/xero-late-note-trace";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { stampedBy, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { describeUnrecordedObject, stalledAttemptCameBack } from "@/lib/xero-success-after-resolution-alert";
 import { sanitizeForJson, upsertXeroObjectLink } from "@/lib/xero-sync";
+import {
+  NEEDS_ITS_OWN_REVERSAL_INVOICE,
+  nameReversalInvoice,
+  ReversalInvoiceRecordFailedError,
+  unrecordedReversalInvoiceMessage,
+} from "@/lib/xero-unrecorded-reversal-invoice";
 
 /** The audit action of a reversal invoice Xero made that the worker did not record. */
 export const LATE_REVERSAL_INVOICE_NOT_RECORDED_ACTION = "xero.refund_reversal_invoice.late_invoice_not_recorded";
 
 export interface CreatedReversalInvoice {
-  operationId: string;
+  /** This run's claim of its operation row. */
+  claim: XeroOperationClaim;
   reversal: Pick<QueuedCardRefundReversalInvoiceOutboxPayload, "bookingId" | "paymentId" | "closeTaskId" | "amountCents">;
   invoiceId: string;
+  /** Kept on the link, the log and the audit metadata; never in a text (`nameReversalInvoice`). */
   invoiceNumber: string | null;
   documentDate: string;
   /** The request as sent, kept on the row. */
@@ -70,13 +88,14 @@ type NotRecordedOutcome = "same-invoice" | "another-invoice" | "voided-invoice" 
  */
 export class ReversalInvoiceNotRecordedError extends Error {
   constructor(readonly outcome: NotRecordedOutcome, invoice: CreatedReversalInvoice) {
-    super(`Xero answered with reversal invoice ${named(invoice)}, which Xero operation ${invoice.operationId} ${outcome === "same-invoice" ? "already has on record. Nothing more to do." : "did not record. Do not retry: check it in Xero."}`);
+    super(`Xero answered with reversal invoice ${nameReversalInvoice(invoice.invoiceId)}, which Xero operation ${invoice.claim.id} ${outcome === "same-invoice" ? "already has on record. Nothing more to do." : "did not record. Do not retry: check it in Xero."}`);
     this.name = "ReversalInvoiceNotRecordedError";
   }
-}
 
-function named(invoice: Pick<CreatedReversalInvoice, "invoiceId" | "invoiceNumber">): string {
-  return `${invoice.invoiceNumber ?? invoice.invoiceId} (Xero id ${invoice.invoiceId})`;
+  /** The close has a different reversal on record: a Retry finishes that one and makes no other. */
+  get closeHasAnother(): boolean {
+    return this.outcome === "another-invoice" || this.outcome === "voided-invoice";
+  }
 }
 
 /** What the close has on record, this invoice first: a voided or deleted one stays on record, its link inactive. */
@@ -92,22 +111,18 @@ async function readCloseRecord(db: Pick<Prisma.TransactionClient, "xeroObjectLin
 
 /** The invoice is on record as another failed refund's reversal, on this payment or any other. */
 class AnotherRefundsInvoiceError extends Error {
-  constructor(invoice: CreatedReversalInvoice) {
-    super(`Reversal invoice ${named(invoice)} is already on record for another failed refund.`);
+  constructor(invoiceId: string) {
+    super(`Reversal invoice ${invoiceId} is on record for another failed refund.`);
     this.name = "AnotherRefundsInvoiceError";
   }
-}
-
-async function refuseAnotherRefundsInvoice(tx: Prisma.TransactionClient, invoice: CreatedReversalInvoice): Promise<void> {
-  const link = await tx.xeroObjectLink.findFirst({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceId, role: CARD_REFUND_REVERSAL_INVOICE_ROLE }, select: { id: true } });
-  if (link) throw new AnotherRefundsInvoiceError(invoice);
 }
 
 /**
  * Record the invoice, or trace it and throw {@link ReversalInvoiceNotRecordedError}.
  * A record that fails for any other reason (its locks were held too long, say)
- * is traced too, and throws a message telling the officer to resolve the row
- * with the number: a Retry could make a second invoice.
+ * is traced too, and throws {@link ReversalInvoiceRecordFailedError}, whose
+ * message tells the officer to resolve the row with the number: a Retry could
+ * make a second invoice.
  */
 export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoice): Promise<void> {
   let outcome: NotRecordedOutcome | "recorded" | "record-failed";
@@ -120,7 +135,7 @@ export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoi
   }
   if (outcome === "recorded") return;
   if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, failure);
-  if (outcome === "record-failed") throw new Error(notRecordedRowMessage(invoice, failure), { cause: failure });
+  if (outcome === "record-failed") throw new ReversalInvoiceRecordFailedError(invoice.invoiceId, failure instanceof AnotherRefundsInvoiceError, { cause: failure });
   throw new ReversalInvoiceNotRecordedError(outcome, invoice);
 }
 
@@ -135,8 +150,11 @@ const FAILED_LOOK_PAUSE_MS = 1_000;
  * was lost still recorded the invoice. Otherwise the row names the invoice at
  * once, before anyone is told: the worker never fails a row an officer resolved,
  * so a "none was made" is taken back here, and an answer being given to a row
- * nobody has resolved loses to this write. One write guarded on the row as it
- * was read, with no other lock; a row changed meanwhile is read again. Never
+ * nobody has resolved loses to this write. That row is failed at once too, so
+ * officers can answer it, and a claim another run holds on it is taken off: no
+ * later failure, part-success or give-back of that run lands over the name.
+ * One write guarded on the row as it was read, with no other lock; a row
+ * changed meanwhile is read again. Never
  * throws: a database that stays away leaves the alert to say what to check, or
  * only the log if it is still away then (`traceLateXeroObject`).
  */
@@ -154,64 +172,70 @@ async function standAfterFailedRecord(invoice: CreatedReversalInvoice, failure: 
 
 /** One look, and its write. Null when the row changed in between. */
 async function lookAfterFailedRecord(invoice: CreatedReversalInvoice, failure: unknown): Promise<NotRecordedOutcome | "recorded" | "record-failed" | null> {
-  const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: invoice.operationId }, select: { manuallyResolvedAt: true, responsePayload: true, updatedAt: true } });
+  const { claim } = invoice;
+  const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: claim.id }, select: { status: true, startedAt: true, manuallyResolvedAt: true, responsePayload: true, updatedAt: true } });
+  const { responsePayload, ...asRead } = row;
   const resolved = row.manuallyResolvedAt !== null;
   const onRecord = await readCloseRecord(prisma, invoice);
   if (onRecord === "this-invoice") return resolved ? "same-invoice" : "recorded";
   if (onRecord !== "none") return onRecord;
-  const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice, failure);
-  const named = await prisma.xeroSyncOperation.updateMany({ where: { id: invoice.operationId, manuallyResolvedAt: row.manuallyResolvedAt, updatedAt: row.updatedAt }, data: { lastErrorMessage, responsePayload: resolved ? responsePayload : undefined } });
+  const named = await prisma.xeroSyncOperation.updateMany({
+    where: { id: claim.id, ...asRead },
+    data: {
+      ...namingTheInvoice(responsePayload, invoice, failure),
+      ...(resolved ? {} : { status: "FAILED", completedAt: new Date(), startedAt: stampedBy(row, claim) ? undefined : null }),
+    },
+  });
   if (named.count !== 1) return null;
   return resolved ? "resolved-by-hand" : "record-failed";
 }
 
 async function recordOrStandDown(invoice: CreatedReversalInvoice): Promise<NotRecordedOutcome | "recorded"> {
-  const { operationId, reversal } = invoice;
+  const { claim, reversal } = invoice;
   return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, reversal.paymentId);
     const onRecord = await readCloseRecord(tx, invoice);
     if (onRecord === "another-invoice" || onRecord === "voided-invoice") return onRecord;
-    if (onRecord === "none") await refuseAnotherRefundsInvoice(tx, invoice);
+    if (onRecord === "none" && (await isRecordedReversalInvoice(tx, invoice.invoiceId))) throw new AnotherRefundsInvoiceError(invoice.invoiceId);
+    const { responsePayload } = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: claim.id }, select: { responsePayload: true } });
     const claimed = await tx.xeroSyncOperation.updateMany({
-      where: { id: operationId, manuallyResolvedAt: null },
-      data: { requestPayload: sanitizeForJson(invoice.requestPayload) },
+      where: { id: claim.id, manuallyResolvedAt: null },
+      data: {
+        requestPayload: sanitizeForJson(invoice.requestPayload),
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        responsePayload: namedReversalInvoiceId(responsePayload) === null ? undefined : responsePayloadStating(responsePayload, null),
+      },
     });
     if (onRecord === "this-invoice") return claimed.count === 1 ? "recorded" : "same-invoice";
     if (claimed.count === 1) {
       await upsertXeroObjectLink(cardRefundReversalInvoiceLink(reversal, invoice), { store: tx });
       return "recorded";
     }
-    const row = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId }, select: { responsePayload: true } });
-    const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice);
-    await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { responsePayload, lastErrorMessage } });
+    await tx.xeroSyncOperation.update({ where: { id: claim.id }, data: namingTheInvoice(responsePayload, invoice) });
     return "resolved-by-hand";
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
-/** A row resolved by hand, asked about again: any "none was made" is taken back, and it names the invoice. */
-const askedForItsNumber = (responsePayload: unknown, invoice: CreatedReversalInvoice, failure?: unknown) => ({
-  responsePayload: responsePayloadStating(responsePayload, null),
-  lastErrorMessage: notRecordedRowMessage(invoice, failure),
+/** The row names the invoice, under the code that keeps Retry off it; any "none was made" is taken back, so a resolved row is asked about again. */
+const namingTheInvoice = (responsePayload: unknown, { invoiceId }: CreatedReversalInvoice, failure?: unknown) => ({
+  lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
+  lastErrorMessage: unrecordedReversalInvoiceMessage(invoiceId, failure instanceof AnotherRefundsInvoiceError),
+  responsePayload: responsePayloadStating(responsePayload, { unrecordedInvoiceId: invoiceId }),
 });
 
-const NEEDS_ITS_OWN_INVOICE = "One invoice reverses one refund, so make another in Xero for this one and record its number on this operation, or say that none was made.";
-
-/** What the officer reads on the row. */
-function notRecordedRowMessage(invoice: CreatedReversalInvoice, failure?: unknown): string {
-  if (failure instanceof AnotherRefundsInvoiceError) return `${failure.message} Do not retry. ${NEEDS_ITS_OWN_INVOICE}`;
-  return `Xero made reversal invoice ${named(invoice)}, but the app has not recorded it. Do not retry. Record its number on this operation, or void it in Xero and say that none was made.`;
-}
+const RETRY_FINISHES_IT = "If the operation is failed and not resolved, press Retry to finish it: it makes no second invoice.";
 
 /** What the officers are told to do about the invoice. */
 function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", failure: unknown): string {
   if (failure instanceof AnotherRefundsInvoiceError && (reason === "record-failed" || reason === "resolved-by-hand")) {
-    return `An officer gave it as another failed refund's reversal, so the app did not record it here or a payment against it. Do not void it or retry the operation. ${NEEDS_ITS_OWN_INVOICE}`;
+    return `An officer gave it as another failed refund's reversal, so the app did not record it here or a payment against it. Do not void it or retry the operation. ${NEEDS_ITS_OWN_REVERSAL_INVOICE}`;
   }
   if (reason === "another-invoice") {
-    return "This refund's reversal invoice was already on record, so Xero may now hold two. Check in Xero, and void this one: the one on record is the one the app counts. The app did not record this one or a payment against it.";
+    return `This refund's reversal invoice was already on record, so Xero may now hold two. Check in Xero, and void this one: the one on record is the one the app counts. The app did not record this one or a payment against it. ${RETRY_FINISHES_IT}`;
   }
   if (reason === "voided-invoice") {
-    return "This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it.";
+    return `This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it. ${RETRY_FINISHES_IT}`;
   }
   const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, ask the treasurer first." : "";
   return `The app did not record it or a payment against it. Do not retry the operation. Open it under Xero operations and record this invoice's number, or void the invoice in Xero and say that none was made.${byHand}`;
@@ -219,7 +243,7 @@ function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record
 
 /** Log, audit and alert the unrecorded invoice, each step caught (`traceLateXeroObject`). */
 async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", error?: unknown): Promise<void> {
-  const { operationId, reversal, invoiceId, invoiceNumber } = invoice;
+  const { claim: { id: operationId }, reversal, invoiceId, invoiceNumber } = invoice;
   const trace = { operationId, ...reversal, invoiceId, invoiceNumber, reason };
   logger.warn({ ...trace, ...(error === undefined ? {} : { err: error }) }, "Failed card refund's reversal invoice made in Xero and not recorded (INV-INT-029, ALP-1102)");
   const next = nextSteps(reason, error);
@@ -240,19 +264,19 @@ async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<Not
         severity: "important",
         outcome: "blocked",
         summary: "Failed card refund's reversal invoice made in Xero, not recorded",
-        details: `Xero made invoice ${named(invoice)}. ${next}`,
+        details: `Xero made reversal invoice ${nameReversalInvoice(invoiceId)}. ${next}`,
         metadata: { ...trace, rowFound: row !== null },
       });
     },
     lateObject: async () => ({
       xeroObjectType: "INVOICE",
       xeroObjectId: invoiceId,
-      xeroObjectNumber: invoiceNumber,
+      xeroObjectNumber: null,
       amount: await clubFormatValues().then((format) => formatCents(reversal.amountCents, format), () => null),
       bookingId: reversal.bookingId,
     }),
     alertMessage: (_row, late) =>
-      `${reason === "record-failed" ? `The app could not record ${describeUnrecordedObject(late)}, made in Xero for a failed card refund.` : `On this Xero operation, ${stalledAttemptCameBack(late)}`} ${next}`,
+      `${reason === "record-failed" ? `The app could not record ${describeUnrecordedObject(late)}, made in Xero for a failed card refund.` : `On this Xero operation, ${stalledAttemptCameBack(late)}`} Open it in Xero: ${buildXeroInvoiceUrl(invoiceId)}. ${next}`,
     alertWarning: "Failed card refund's reversal invoice made in Xero is not recorded on its operation (INV-INT-029, ALP-1102)",
   });
 }

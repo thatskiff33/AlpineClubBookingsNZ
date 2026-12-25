@@ -688,7 +688,7 @@ let f: CardRefundVoidRaceFixture;
         await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED", manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
         expect(await markSpares()).toBe(0);
         const { responsePayloadStating } = await import("@/lib/xero-card-refund-reversal-outbox");
-        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { responsePayload: responsePayloadStating(null, NOW) } });
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { responsePayload: responsePayloadStating(null, { noneMadeAt: NOW }) } });
         expect(await markSpares()).toBe(1);
         expect(await outcomeOf(`${P}-n40`)).toBe("spare");
       });

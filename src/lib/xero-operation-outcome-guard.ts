@@ -224,7 +224,7 @@ function holdsOwnRecordedXeroSuccess(row: { status: string; startedAt: Date | nu
   return holdsRecordedXeroSuccess(row.status) && stampedBy(row, claim);
 }
 
-/** The row carries this claim's `startedAt` (both null included). */
-function stampedBy(row: { startedAt: Date | null }, claim: XeroOperationClaim): boolean {
+/** The row carries this claim's `startedAt` (both null included). ALP-1102: also read by the reversal invoice's record. */
+export function stampedBy(row: { startedAt: Date | null }, claim: XeroOperationClaim): boolean {
   return (row.startedAt?.getTime() ?? null) === (claim.startedAt?.getTime() ?? null);
 }

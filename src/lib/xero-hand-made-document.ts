@@ -83,8 +83,13 @@ export function theLiveHandMadeDocument<T>(
   return { document, status };
 }
 
-/** The refusal of a document for the wrong amount. `expected` is already in the club's money format. */
+/**
+ * The refusal of a document for the wrong amount. `expected` is already in the
+ * club's money format. ALP-1102: a reversal invoice made for two failed refunds
+ * at once is the likely one, and "none was made" would be untrue, so it says
+ * what to do.
+ */
 export function wrongHandMadeAmountMessage(asked: HandMadeDocumentAsked, amountCents: number | null, expected: string, format: ClubFormat): string {
   const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, format);
-  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.`;
+  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.${asked.purpose === "reverse this refund" ? " If you made one invoice for two failed refunds, void it in Xero and make one for each." : ""}`;
 }

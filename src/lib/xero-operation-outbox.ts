@@ -72,7 +72,7 @@ import {
 import { createXeroSupplementaryInvoice } from "@/lib/xero-supplementary-invoices";
 import { createXeroKeptLateCaptureInvoice } from "@/lib/xero-kept-late-capture-invoice";
 import { createXeroCardRefundReversalInvoice } from "@/lib/xero-card-refund-reversal-invoice";
-import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
+import { failedReversalResponse, XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
 import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
@@ -2582,7 +2582,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
         failedRow = await failXeroSyncOperation(
           outcomeClaim,
           error instanceof Error ? error : new Error(String(error)),
-          undefined,
+          failedReversalResponse(error),
           { keepCancelled: true, ...(queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE && { keepResolvedByHand: true }) } // ALP-1102: nor over what an officer said of a reversal.
         );
       } catch (failErr) {

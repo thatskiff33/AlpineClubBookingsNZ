@@ -29,6 +29,13 @@ export function XeroFailureExplanation({
         <span className="font-medium">What to do: </span>
         {explanation.nextStep}
       </p>
+      {explanation.xeroLink ? (
+        <p className="text-sm">
+          <a href={explanation.xeroLink.url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+            {explanation.xeroLink.label}
+          </a>
+        </p>
+      ) : null}
       <details className="text-xs text-muted-foreground">
         <summary className="cursor-pointer">Show technical details</summary>
         <p className="mt-1 break-words font-mono">{explanation.technicalDetail}</p>

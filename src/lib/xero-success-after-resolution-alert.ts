@@ -99,10 +99,11 @@ function objectLabel(type: string | null | undefined): string {
 /**
  * The late object as an officer reads it: "credit note CN-B for $200.00
  * (Xero id cn-b, booking b-1)". #4656: also the refund note a record that
- * could not get its locks left unrecorded (`recordCreatedRefundNote`).
+ * could not get its locks left unrecorded (`recordCreatedRefundNote`). One
+ * given no number is named by its Xero id alone.
  */
 export function describeUnrecordedObject(late: UnrecordedXeroObject): string {
-  return `${objectLabel(late.xeroObjectType)} ${late.xeroObjectNumber ?? late.xeroObjectId}${late.amount ? ` for ${late.amount}` : ""} (Xero id ${late.xeroObjectId}${late.bookingId ? `, booking ${late.bookingId}` : ""})`;
+  return `${objectLabel(late.xeroObjectType)}${late.xeroObjectNumber ? ` ${late.xeroObjectNumber}` : ""}${late.amount ? ` for ${late.amount}` : ""} (Xero id ${late.xeroObjectId}${late.bookingId ? `, booking ${late.bookingId}` : ""})`;
 }
 
 /** The sentence every late-object alert opens its story with: a stalled attempt came back and made it. */
