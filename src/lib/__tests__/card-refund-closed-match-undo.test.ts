@@ -211,6 +211,14 @@ describe("what the list and the email say of a match", () => {
     expect(standing(twoParts)).toEqual(refused(MATCH_NOTHING_LEFT));
   });
 
+  // Off the list already, its other $30.00 past what the payment took: the Undo would still leave $110.00 owed on no screen.
+  it("MUTATION: refuses where the row was off the list before the Undo as well", () => {
+    const over = open({ amountCents: 8_000, recoveryOperations: [row({ status: "FAILED", succeededAt: null, amountCents: 11_000,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }, { paymentTransactionId: "txn-1", amountCents: 3_000 }] })] });
+    expect(deadCardRefundToSettle(over, "op-1")).toBeNull();
+    expect(standing(over)).toEqual(refused(MATCH_NOTHING_LEFT));
+  });
+
   // Marked on this row instead, the app's own refund leaves the other debt it had counted on: that debt would go from the list.
   it("MUTATION: refuses where another open debt would leave the list, the refund noted here having counted on it", () => {
     const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };

@@ -1288,7 +1288,7 @@ const unanswered = async (debt: Debt) => {
       });
 
       // Lane round 2, M3: the row an Undo raises names the row it came off, for the version before. Here that is no re-send of it.
-      it("MUTATION: another part of the same card refund, its own refund failing after the Undo, is still sent again by itself", async () => {
+      it.each(["still open", "paid by bank"])("MUTATION: another part of the same card refund, its own refund failing after the Undo, is still sent again by itself, the row the Undo raised %s", async (state) => {
         const debt = await owedCardRefund({ status: "FAILED", attempts: 5, paidCents: 40_000 });
         await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { amountCents: OWED + 2_000, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }, { paymentTransactionId: debt.row.id, amountCents: 2_000 }] } });
         const part = { ...(await own(debt, { unkeyed: true })), amount: 2_000 };
@@ -1298,10 +1298,12 @@ const unanswered = async (debt: Debt) => {
         await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000) } });
         vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
         await undo(debt);
-        expect(await row((await again(debt)).operationId)).toMatchObject({ amountCents: OWED, allocationPlan: [{ madeByOperationId: debt.operationId }] });
+        const owing = await again(debt);
+        expect(await row(owing.operationId)).toMatchObject({ amountCents: OWED, allocationPlan: [{ madeByOperationId: debt.operationId }] });
+        if (state === "paid by bank") await closeAnotherWay(owing);
         await statusSync.recordRefusedCardRefund({ ...part, status: "failed" } as never);
         expect(await raisedFor(debt)).toMatchObject([{ status: "PENDING", attempts: 0, amountCents: 2_000 }]);
-        expect(await appOwes(debt)).toBe(OWED + 2_000);
+        expect(await appOwes(debt)).toBe((state === "still open" ? OWED : 0) + 2_000);
       });
 
       it.each(["still open", "paid by bank"])("MUTATION: follows the debt on through a part close too, the last row %s", async (last) => {
