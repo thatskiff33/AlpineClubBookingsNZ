@@ -19,3 +19,9 @@ export const EMAIL_ADDRESS_VALUE_PATTERNS: readonly RegExp[] = [
   // so an email in a URL survived byte-identical into Sentry.
   /[^\s@/\\%]+%40[^\s@/\\%]+\.[^\s@/\\%]+/i,
 ];
+
+/**
+ * What every pattern above needs a value to hold, so a value without one can
+ * skip them: they are slow on a long word. Widen it with any new spelling.
+ */
+export const EMAIL_AT_SIGN = /@|%40/;

@@ -8,6 +8,7 @@ import {
   BREACHED_PASSWORD_RANGE_URL,
   isBreachedPasswordRangeUrl,
 } from "@/lib/breached-password-endpoint";
+import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactTokensInJson,
@@ -385,5 +386,80 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(redactTokensInText(`Bearer ${TOKEN} /pay/${TOKEN} [1]`)).toBe("Bearer [REDACTED] /pay/[REDACTED] [1]");
     expect(redactTokensInText("/dashboard?x=[1]")).toBe("/dashboard?x=[1]");
     expect(redactTokensInText("[1]")).toBe("[1]");
+  });
+
+  // The words around an address can name its owner, so Sentry never gets them
+  // (ALP-1095). Stored failure messages keep them.
+  it.each(["jane@example.test", "jane%40example.test", "0211234567"])(
+    "sends none of the text before JSON when it holds %s",
+    (value) => {
+      const text = `Mail to Jane Doe ${value} failed {"status":400}`;
+      const sent = '[REDACTED]{"status":400}';
+      expect(redactTokensInText(text)).toBe(sent);
+      expect(redactTokensInJson({ note: text, cause: new Error(text) })).toMatchObject({
+        note: sent,
+        cause: { message: sent },
+      });
+      // `beforeSend` puts a query through this one first.
+      expect(redactTokensInJson(redactSensitiveQueryParams(text))).toBe(sent);
+      expect(redactTokensInJson(redactSensitiveQueryParams({ q: text }))).toEqual({ q: sent });
+    },
+  );
+
+  it("sends the rest of a line whose text before JSON held a token", () => {
+    const json = `{"path":"/node_modules/@scope/pkg","ids":[${"1000,".repeat(80)}1]}`;
+    expect(redactTokensInJson({ note: `Bearer ${TOKEN} failed ${json}` })).toEqual({
+      note: `Bearer [REDACTED] failed ${json}`,
+    });
+    // An address beside what an earlier pass redacted still costs the whole line.
+    expect(redactTokensInText('/pay/[REDACTED] jane@example.test {"a":1}')).toBe("[REDACTED]");
+  });
+
+  it.each([`/pay/${TOKEN}`, `Bearer ${TOKEN}`])("sends nothing of a line with %s and an address before its JSON", (secret) => {
+    expect(redactTokensInJson(`${secret} sent to jane@example.test {"to":"Jane Doe"}`)).toBe("[REDACTED]");
+  });
+
+  // As for text without JSON: the words around what the line still holds go too.
+  it.each([
+    ["an address in a value", '{"note":"jane@example.test"}'],
+    ["an address inside a longer value", '{"a":{"note":"sent to jane@example.test today"}}'],
+    ["a phone number under a sensitive key", '{"phone":64211234567}'],
+    ["a phone number in JSON inside the JSON", '{"m":"{\\"n\\":64211234567}"}'],
+  ])("sends nothing of a line redacted before whose JSON still holds %s", (_what, json) => {
+    expect(redactTokensInText(`/pay/[REDACTED] for Jane Doe ${json}`)).toBe("[REDACTED]");
+  });
+
+  it("judges a redacted line with long JSON without stalling", () => {
+    const line = `/pay/[REDACTED] ${JSON.stringify(Array(2000).fill({ id: 1, c: "abc".repeat(20) }))}`;
+    const started = process.hrtime.bigint();
+    expect(redactTokensInText(line)).toBe(line);
+    expect(realElapsedMs(started)).toBeLessThan(2_000);
+  });
+
+  it("sends nothing of a redacted line whose JSON names a person in a key", () => {
+    expect(redactTokensInJson(`/pay/${TOKEN} for Jane Doe {"jane@example.test":1}`)).toBe("[REDACTED]");
+  });
+
+  it("sends the rest of a line when only a line inside it, or its last value, is hidden", () => {
+    const inner = JSON.stringify(`Bearer ${TOKEN} failed {"at":1782864000000}`);
+    expect(redactTokensInJson(`Sync failed {"m":${inner},"Message":"Due date is required"}`)).toBe(
+      'Sync failed {"m":"[REDACTED]","Message":"Due date is required"}',
+    );
+    expect(redactTokensInJson(`GET /pay/${TOKEN} failed, token: ["x"]`)).toBe(
+      'GET /pay/[REDACTED] failed, token: "[REDACTED]"',
+    );
+  });
+
+  it("redactTokensInJson judges what the first pass turned into text", () => {
+    const error = new Error("failed");
+    error.name = `Bearer ${TOKEN}`;
+    expect(
+      redactTokensInJson({
+        error,
+        count: BigInt("64211234567"),
+        // Beside a redacted address, a number in the JSON is judged as text too.
+        note: `/pay/${TOKEN} {"n":64211234567}`,
+      }),
+    ).toMatchObject({ error: { name: "Bearer [REDACTED]" }, count: "[REDACTED]", note: "[REDACTED]" });
   });
 });
