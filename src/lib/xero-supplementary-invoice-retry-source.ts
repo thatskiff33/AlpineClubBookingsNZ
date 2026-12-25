@@ -153,8 +153,20 @@ async function keyBillsTheChangeItself(operation: RetriedRow): Promise<boolean> 
   return !change || operation.correlationKey === buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: operation.localId!, ...change });
 }
 
-/** Sends the officer to the retry of the queued row's money they are offered: the failures list shows the newest attempt of one key only, so where that one or the queued row is marked non-replayable, none is. */
+/** The row that says the invoice queued at `queuedAt` was made by hand: the queued row itself, or any marked since. */
+function markedMadeByHand(rows: XeroSyncOperation[], queuedId: string | undefined, queuedAt: Date | undefined): XeroSyncOperation | undefined {
+  return rows.find((row) => row.manuallyResolvedAt && (row.id === queuedId || (queuedAt && row.manuallyResolvedAt > queuedAt)));
+}
+
+/**
+ * Sends the officer to the retry of the queued row's money they are offered: the
+ * failures list shows the newest attempt of one key only, so where that one or the
+ * queued row is marked non-replayable, none is. Nor is one where that money was
+ * marked as made by hand, which its own retry would refuse.
+ */
 function retryTheOtherReason(queued: XeroSyncOperation, rows: XeroSyncOperation[]): string {
+  const byHand = markedMadeByHand(rows, queued.id, queued.createdAt);
+  if (byHand) return MADE_BY_HAND_REASON(byHand.id);
   const offered = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && queued.correlationKey && row.correlationKey === queued.correlationKey) ?? queued;
   const setAside = [offered, queued].find((row) => row.replayable === false);
   return setAside ? OTHER_NOT_REPLAYABLE_REASON(setAside.id) : RETRY_THE_OTHER_REASON(offered.id);
@@ -183,8 +195,7 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow): Prom
   const onItsWay = [...others, ...(await readActiveCreatesOfChanges(alsoBilled))].find((row) => XERO_ACTIVE_OPERATION_STATUSES.some((status) => status === row.status));
   if (onItsWay) return refused(ALREADY_ON_ITS_WAY_REASON(onItsWay.id));
 
-  const queuedAt = source?.row.createdAt ?? operation.createdAt;
-  const byHand = others.find((row) => row.manuallyResolvedAt && (row.id === source?.row.id || (queuedAt && row.manuallyResolvedAt > queuedAt)));
+  const byHand = markedMadeByHand(others, source?.row.id, source?.row.createdAt ?? operation.createdAt);
   if (byHand) return refused(MADE_BY_HAND_REASON(byHand.id));
 
   const links = await prisma.xeroObjectLink.findMany({

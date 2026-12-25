@@ -267,6 +267,17 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     await expect(refusal(retried)).resolves.toContain("marked non-replayable, so there is nothing to retry");
   });
 
+  it.each([
+    ["the queued row", "queued"],
+    ["a later attempt at it", "ninety-again"],
+  ])("MUTATION: never sends the officer to a $90.00 request made by hand before this attempt, marked on %s", async (_which, markedId) => {
+    const rows = [combined(), attempt("ninety-again", FIRST, 9_000)];
+    const markedAt = new Date(QUEUED_AT.getTime() + 10 * 60_000);
+    Object.assign(rows.find(({ id }) => id === markedId)!, { manuallyResolvedAt: markedAt });
+    const fifty = attempt("fifty", FIRST, 5_000, { createdAt: new Date(markedAt.getTime() + 60_000) });
+    await expect(refusal(fifty)).resolves.toContain(`already marked as made by hand in Xero (operation ${markedId})`);
+  });
+
   it("MUTATION: that $50.00 attempt is refused, too, once the $90.00 request was withdrawn", async () => {
     combined({ status: "CANCELLED" });
     await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("was withdrawn");
