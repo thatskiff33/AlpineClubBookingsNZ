@@ -12,6 +12,7 @@ import { redactSensitiveQueryParams } from "@/lib/redact-sensitive-json";
 import {
   dropBreachedPasswordRangeBreadcrumb,
   redactTokensInJson,
+  redactTokensInQuery,
   redactTokensInText,
   ROUTER_ADDRESS_HEADERS,
   scrubBreachedPasswordRange,
@@ -19,6 +20,7 @@ import {
   scrubBreachedPasswordRangeSpan,
   SENTRY_PRIVACY_INIT_OPTIONS,
 } from "@/lib/sentry-privacy-options";
+import { TOKEN_QUERY_KEYS } from "@/lib/token-bearing-url";
 
 const ROOT = path.resolve(__dirname, "../../..");
 
@@ -324,6 +326,32 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     const span = sent("GET /page", { [key]: value });
     expect(JSON.stringify(span)).not.toContain(TOKEN);
     expect(span.attributes[key]).toContain("[REDACTED]");
+  });
+
+  // On its own `code` or `state` is an ordinary word, so the key says it is a query.
+  it.each(TOKEN_QUERY_KEYS)("scrubs a query that %s opens, recorded without its ?", (key) => {
+    const query = `${key}=${TOKEN}&page=2`;
+    const redacted = `${key}=[REDACTED]&page=2`;
+    expect(sent("GET /page", { "url.query": query }).attributes["url.query"]).toBe(redacted);
+    expect(redactTokensInJson({ data: { "url.query": query } })).toEqual({ data: { "url.query": redacted } });
+    expect(redactTokensInQuery(query)).toBe(redacted);
+  });
+
+  it("still hides the rest of such a query by the log's rules", () => {
+    const query = `code=${TOKEN}&q=jane@example.test`;
+    expect(redactTokensInQuery(query)).toBe("[REDACTED]");
+    expect(sent("GET /page", { "url.query": query }).attributes["url.query"]).toBe("[REDACTED]");
+  });
+
+  it("leaves those words alone in an ordinary query and outside one", () => {
+    const query = "status=PAID&postcode=1&statement=2";
+    expect(sent("GET /page", { "url.query": query }).attributes["url.query"]).toBe(query);
+    expect(redactTokensInQuery(query)).toBe(query);
+    const prose = "state=CONFIRMED failed with code=P2002";
+    expect(sent(prose, { "db.query.summary": prose })).toMatchObject({
+      name: prose,
+      attributes: { "db.query.summary": prose },
+    });
   });
 
   it("scrubs the span name and header lists", () => {
