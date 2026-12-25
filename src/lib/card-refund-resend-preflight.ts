@@ -120,6 +120,7 @@ export async function preflightCardRefundResend({
       paymentTransactionId: charge.id,
       refunds: onCharge,
       fallbackPaymentIntentId: charge.stripePaymentIntentId,
+      runningOperationId: operation.id,
     });
     if (!recorded.payment) throw new Error("Refund preflight could not reconcile the payment (INV-PAY-145)");
     // Exact answers (INV-PAY-176) commit before the slice-key mark and the

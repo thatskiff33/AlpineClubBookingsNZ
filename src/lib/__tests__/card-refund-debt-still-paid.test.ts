@@ -128,7 +128,8 @@ describe("the refund that would pay an open row's slice once the one marked on i
 
 describe("an equal refund that pays nothing the app knows of", () => {
   const closedOnOwn = row({ allocationPlan: [slice("re_own")] });
-  const stands = (of: Payment, alsoFailing: string[] = []) => equalRefundPaysNothingKnown(of, { rowIds: ["op-edit"], debt: DEBT, alsoFailing: new Set(alsoFailing) });
+  const stands = (of: Payment, alsoFailing: string[] = [], { failedRefundId = "re_own", ours = true } = {}) =>
+    equalRefundPaysNothingKnown(of, { rowIds: ["op-edit"], debt: DEBT, failedRefundId, ours, alsoFailing: new Set(alsoFailing) });
 
   it("MUTATION: may have paid the debt the app's own did, so the 40.00 is a person's", () => {
     expect(stands(payment([closedOnOwn], [failed("re_own", 5), refund("re_dash", 6)]))).toBe(true);
@@ -143,6 +144,19 @@ describe("an equal refund that pays nothing the app knows of", () => {
     ["an officer said it paid none of the debts here", refund("re_dash", 6), [{ stripeRefundId: "re_dash", answered: true, source: "officer", paymentRecoveryOperationId: null }], []],
   ] as const)("MUTATION: not when %s", (_why, other, answers, alsoFailing) => {
     expect(stands(payment([closedOnOwn], [failed("re_own", 5), other], [...answers]), [...alsoFailing])).toBe(false);
+  });
+
+  // Rows here have no `attempts` when a door closed them itself, in the request that raised them.
+  it.each([
+    ["the app's own failed, its row closed by its door, and it was made later", true, 0, 5, 6, true],
+    ["the app's own failed, its row closed by its door, and it was made earlier", true, 0, 6, 5, false],
+    ["the app's own failed, its row closed by a worker, and it was made earlier", true, 1, 6, 5, true],
+    ["a dashboard refund failed, and it was made later", false, 1, 5, 6, true],
+    ["a dashboard refund failed, and it was made earlier", false, 1, 6, 5, false],
+    ["a dashboard refund failed, and both were made in one second", false, 1, 5, 5, false],
+  ] as const)("MUTATION: when %s", (_when, ours, attempts, failedAt, otherAt, expected) => {
+    const closed = row({ allocationPlan: [slice("re_gone")], attempts });
+    expect(stands(payment([closed], [failed("re_gone", failedAt), refund("re_other", otherAt)]), [], { failedRefundId: "re_gone", ours })).toBe(expected);
   });
 
   it("MUTATION: not when another row is marked with it, or it pays one by its amount", () => {

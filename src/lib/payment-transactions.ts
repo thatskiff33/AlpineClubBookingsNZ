@@ -907,6 +907,7 @@ export async function recordStripeRefundsAgainstTransaction({
   store = prisma,
   journal: givenJournal,
   attemptKeys,
+  runningOperationId,
 }: {
   paymentId: string;
   paymentTransactionId: string;
@@ -920,6 +921,8 @@ export async function recordStripeRefundsAgainstTransaction({
   journal?: BookingJournalContext;
   /** #4516: the attempt key a sender made each refund under (its own, even when Stripe's evidence lacks it). */
   attemptKeys?: ReadonlyMap<string, string>;
+  /** #5535: the recovery row whose own run is recording what Stripe lists, before it sends. */
+  runningOperationId?: string;
 }) {
   const journal = await resolveCardRefundJournalBeforeTransaction(store, givenJournal);
   // Each refund's attempt key: Stripe's `refundSliceKey` evidence (`INV-PAY-147`), then the sender's own.
@@ -1015,7 +1018,7 @@ export async function recordStripeRefundsAgainstTransaction({
     await markOwnRefundsOnMovedDebts(db, { paymentId, paymentTransactionId, sent: refunds.map(({ id, metadata }) => ({ id, metadata, sliceKey: refundKeys.get(id) })) });
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
-    const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
+    const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId, runningOperationId });
 
     return {
       payment,

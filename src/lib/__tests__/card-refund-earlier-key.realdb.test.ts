@@ -867,6 +867,16 @@ async function resentTwice(debt: Debt) {
           expect([provider.made.length, has(provider), await refundedCents(debt), await owedNow(debt)]).toEqual([1, OWED, OWED, [OWED]]);
         });
 
+        it("holds 40.00 for an officer when the app's own fails after the request that raised the debt closed it, and the officer had refunded it since", async () => {
+          const { debt, provider, own } = await closedOnTheAppsOwn();
+          // The door refunded and closed its own row: no worker ever claimed it.
+          await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { attempts: 0 } });
+          await fails(debt, provider, own.id);
+          expect(await raisedFor(own.id)).toMatchObject({ attempts: 5, lastError: expect.stringContaining("may already have paid the member what it was for") });
+          await sendAll(debt);
+          expect([provider.made.length, has(provider), await refundedCents(debt), await owedNow(debt)]).toEqual([1, OWED, OWED, [OWED]]);
+        });
+
         it("owes nothing when only the dashboard one fails: 40.00 of 40.00 is back", async () => {
           const { debt, provider, dashboard } = await closedOnTheAppsOwn();
           await fails(debt, provider, dashboard.id);
@@ -984,6 +994,24 @@ async function resentTwice(debt: Debt) {
         expect([has(provider), await refundedCents(debt), await owedNow(debt)]).toEqual([2_000, 2_000 + OWED, [OWED]]);
       });
     });
+  });
+
+  it.each([["outside", false], ["in", true]] as const)("holds 40.00 for an officer when a debt closed on one dashboard refund, a second was made, and the first fails, on a booking %s the journal", async (_where, journal) => {
+    const debt = await owedCardRefund(journal);
+    const provider = stripe(debt);
+    const first = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
+    provider.elsewhere.push(first);
+    await webhook(debt, [first]);
+    expect(await run(debt.operationId)).toBe("succeeded");
+    expect((await rowOf(debt.operationId)).allocationPlan).toMatchObject([{ madeRefundId: first.id }]);
+    const second = listed(debt, "again", { created: refundCreatedSeconds + 60 });
+    provider.elsewhere.push(second);
+    await webhook(debt, [first, second]);
+    await fails(debt, provider, first.id);
+    const held = await raisedFor(first.id);
+    expect(held).toMatchObject({ attempts: 5, lastError: expect.stringContaining("may already have paid the member what it was for") });
+    for (const { id } of await openRows(debt)) await run(id);
+    expect([provider.asked, await refundedCents(debt), await stillOwed(debt, held.id)]).toEqual([[], OWED, OWED]);
   });
 
   /**
@@ -1195,10 +1223,10 @@ async function resentTwice(debt: Debt) {
    */
   describe.each([["with", true], ["without", false]] as const)("two equal debts, and the first one's refund fails, sent %s its slice's key", (_with, keyed) => {
     describe.each([["the same metadata", "modify_dates_refund_"], ["other metadata", "guest_remove_refund_"]] as const)("the second one's refunds carrying %s", (_what, prefix) => {
-      type Moment = "between two runs" | "before the app has recorded it" | "while the app waits for Stripe's answer" | "once its answer is recorded, and before its row closes";
+      type Moment = "between two runs" | "and the app's next run is the first to see it" | "before the app has recorded it" | "while the app waits for Stripe's answer" | "once its answer is recorded, and before its row closes";
 
       // Sent with its slice's key, the app never asks again, so there is no answer to record.
-      const moments: Moment[] = ["between two runs", "before the app has recorded it", "while the app waits for Stripe's answer", ...(keyed ? [] : ["once its answer is recorded, and before its row closes" as const])];
+      const moments: Moment[] = ["between two runs", "and the app's next run is the first to see it", "before the app has recorded it", "while the app waits for Stripe's answer", ...(keyed ? [] : ["once its answer is recorded, and before its row closes" as const])];
       it.each(moments)(
         "gives 80.00 of 80.00 back when it fails %s", async (moment) => {
           const debt = await paidByCard(false);
@@ -1234,6 +1262,9 @@ async function resentTwice(debt: Debt) {
             await webhook(debt, made);
             await dead(second.id); // tried before, so no worker or door is on it
             await firstFails();
+          } else if (moment === "and the app's next run is the first to see it") {
+            await webhook(debt, made);
+            made[0] = { ...made[0]!, status: "failed" };
           } else if (moment === "before the app has recorded it") {
             await firstFails();
           } else if (moment === "while the app waits for Stripe's answer") {
@@ -1255,6 +1286,12 @@ async function resentTwice(debt: Debt) {
           }
           await db.paymentRecoveryOperation.update({ where: { id: second.id }, data: { status: "PENDING", attempts: 1 } });
           await run(first.id);
+          if (moment === "and the app's next run is the first to see it") {
+            // Its own run is not refused what it reads, or every try would be spent on it. It moves its slice to a key the next one sends.
+            expect((await rowOf(first.id)).allocationPlan).toMatchObject([{ stripeKeySuffix: "refused1" }]);
+            await run(first.id);
+            expect(made).toHaveLength(2);
+          }
           // Stripe delivers a refused report again, and every open row runs until none has more to send.
           for (let round = 0; round < 4; round += 1) {
             await deliver();
@@ -1283,6 +1320,21 @@ async function resentTwice(debt: Debt) {
     }
     expect(provider.made).toHaveLength(1);
     expect(provider.asked).toHaveLength(1);
+    expect(await refundedCents(debt)).toBe(CHARGED);
+  });
+
+  it("sends a superseded intent's refund again when its own next run is the first to see that it failed", async () => {
+    const debt = await paidByCard(false);
+    await db.paymentRecoveryOperation.create({ data: { id: debt.operationId, type: "REFUND_SUPERSEDED_PAYMENT", bookingId: debt.id, paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, paymentIntentId: debt.intentId,
+      amountCents: CHARGED, idempotencyKey: `payment_recovery_cancel_${debt.chargeId}_${debt.intentId}`, createdAt: RAISED_AT } });
+    const provider = stripe(debt, { lostReplies: 1 });
+    expect(await run(debt.operationId)).toBe("failed");
+    const lost = provider.made[0]!;
+    await webhook(debt, [lost]);
+    expect(await refundedCents(debt)).toBe(CHARGED);
+    provider.made[0] = { ...lost, status: "failed" };
+    await run(debt.operationId);
+    expect(provider.made.map(({ status, amount }) => [status, amount])).toEqual([["failed", CHARGED], ["succeeded", CHARGED]]);
     expect(await refundedCents(debt)).toBe(CHARGED);
   });
 });
