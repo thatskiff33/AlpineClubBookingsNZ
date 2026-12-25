@@ -1461,10 +1461,11 @@ was made in Xero, so an officer says so.
 - **Once.** Under `lock(1)`, then the Payment row; any change to the row since
   it was read refuses with a 409, and so does one since the officer opened it
   (`operationUpdatedAt`). "None" may later give way to a number; a number is
-  final. A row already resolved keeps its first officer, time and
-  reason. Every refusal is audited.
+  final. A resolved row keeps its first officer, time and
+  reason. Refusals are audited.
 - **The app's own late invoice is never linked over an answer**
-  (`recordCreatedReversalInvoice`). It is reported; "none" is taken back.
+  (`recordCreatedReversalInvoice`). It is reported; "none" is taken back. Nor
+  is another failed refund's.
 
 Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
 `xero-operation-routes.test.ts`, `xero-admin-failures.test.ts` and

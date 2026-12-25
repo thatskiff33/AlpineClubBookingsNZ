@@ -10885,7 +10885,10 @@ before the other reads. If the run is first, the claim finds the link and
 refuses. If the officer is first, the run links nothing. Where they had given a
 number, that invoice stands and the run's is reported to officers. Where they had
 said none was made, that answer is taken back in the same write, so the row is
-listed again, counted as pending, and asks for the number. If that transaction
+listed again, counted as pending, and asks for the number. An invoice already on
+record for another failed refund fails the record: one invoice reverses one
+refund. On one payment its row orders the two; on two payments nothing does, so
+a claim and a record that commit at the same instant could both take it. If that transaction
 fails, the row is made to name the invoice, and any "none was made" taken back,
 by one write guarded on the row's `updatedAt`, with no other lock, before the
 officers are told. A write that loses to an officer's answer, or a look that

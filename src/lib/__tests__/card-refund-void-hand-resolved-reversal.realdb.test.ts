@@ -673,6 +673,33 @@ let f: CardRefundVoidRaceFixture;
         expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([]);
       });
 
+      it.each([
+        { where: "on another payment", localId: () => `${P}-other-payment`, saidNone: false },
+        { where: "on this payment", localId: () => f.paymentId, saidNone: false },
+        { where: "on another payment, after \"none was made\" here", localId: () => `${P}-other-payment`, saidNone: true },
+      ])("MUTATION: an officer gave the late invoice as another failed refund's, $where: it reverses that one only, and this row asks for its own", async ({ localId, saidNone }) => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        if (saidNone) expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
+        const theirs = await f.prisma.xeroObjectLink.create({
+          data: { localModel: "Payment", localId: localId(), xeroObjectType: "INVOICE", xeroObjectId: LATE_ID, role: "CARD_REFUND_REVERSAL_INVOICE", active: true, metadata: { closeTaskId: `${P}-other-close`, amountCents: 3_000 } },
+        });
+        try {
+          expect((await run.comesBack()).error).not.toBeNull();
+          expect(await f.prisma.xeroObjectLink.findMany({ where: { xeroObjectId: LATE_ID } })).toEqual([theirs]);
+          expect(receipts).not.toHaveBeenCalled();
+          expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", xeroObjectId: null, lastErrorMessage: expect.stringContaining("already on record for another failed refund") });
+          const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
+          expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual(saidNone ? [rowId] : []);
+          expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining("Do not void it")]);
+          expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+          expect(await linkedInvoices()).toContainEqual({ xeroObjectId: `${P}-rev`, active: true });
+        } finally {
+          await f.prisma.xeroObjectLink.deleteMany({ where: { id: theirs.id } });
+        }
+      });
+
       it("marked failed and nobody resolved it: the late invoice is linked and its row succeeds, as before", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
