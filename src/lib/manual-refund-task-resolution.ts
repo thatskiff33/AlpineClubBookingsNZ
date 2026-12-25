@@ -38,7 +38,7 @@ import { decideJournalHandBackDismissal, dismissOffersRaisedInError, lockCancell
 import { editRefundHandBackDismissAfterCancelMessage, zeroCompletionRefusal } from "@/lib/manual-refund-task-copy";
 import { recordBankRefundVoidAnswerInTransaction } from "@/lib/bank-refund-void-answer";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
-import { isEditRefundHandBackTask, isNonCancellationHandBackTask, lateCashNoted, refundRequestIdOfHandBack,
+import { isEditRefundHandBackTask, isNonCancellationHandBackTask, refundRequestIdOfHandBack,
   isPartPaymentReviewTask, nonCancellationHandBackCompletedSnapshot, manualRefundTaskSettlementRefusal } from "@/lib/manual-refund-task-settlement-rules";
 import { groupOrganiserHandBackRefusal, isGroupOrganiserHandBackTask } from "@/lib/group-organiser-hand-back-rules";
 // #3498: what a settle MAY repair is the plan module's; the writes are the store's.
@@ -70,6 +70,7 @@ export type { ManualRefundTaskResolution } from "@/lib/manual-refund-task-resolu
 import type { ManualRefundTaskResolution } from "@/lib/manual-refund-task-resolution-input";
 import { MANUAL_REFUND_TASK_RESOLUTION_SELECT } from "@/lib/manual-refund-task-resolution-select";
 import type { ClubFormat } from "@/lib/club-format";
+import { lateCashNoted } from "@/lib/late-cash-task-marks";
 import { isLateCaptureHandBackTask } from "@/lib/late-capture-hand-back-task";
 import { persistLateCaptureApprovalRefundDebt, prepareLateCaptureDecision } from "@/lib/late-capture-refund-approval";
 import { settleKeptLateCaptureRecordOnApproval } from "@/lib/xero-kept-late-capture-invoice";
@@ -170,8 +171,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const task = await tx.manualRefundTask.findUnique({ where: { id: taskId }, select: MANUAL_REFUND_TASK_RESOLUTION_SELECT });
     if (!task) throw new ManualBookingPaymentError("Refund task not found.", 404);
     if (task.status !== ManualRefundTaskStatus.OPEN) throw new ManualBookingPaymentError("This refund task has already been closed.", 409);
-    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run took no booking row before its Payment row, as an approval's plan must (#5997: it holds lock(1) either way)
-    if (lateCashNoted(task) !== lateCashNoted(head)) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1117 (`INV-PAY-108`): cash was noted on this review while the dismissal waited for lock(1), so the officer has not seen it
+    if (task.lateCaptureApprovalIntentId !== head?.lateCaptureApprovalIntentId || lateCashNoted(task) !== lateCashNoted(input.shownLateCash === undefined ? head : input.shownLateCash)) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409); // ALP-1047 review: the late-capture hold stamped its marker after the unlocked head read, so this run took no booking row before its Payment row, as an approval's plan must (#5997: it holds lock(1) either way). ALP-1117 (`INV-PAY-108`): cash was noted on this review after the officer's screen was read, or while the dismissal waited for lock(1), so they have not seen it
     if (task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW) await lockBookingOwnerCreditLedger(bookingOwner(task.booking).memberId, tx); // INV-LOCK-002: the owner's credit key under the booking row, before any Payment row; the review's credit writes re-enter it
     assertNoUnfinishedReopen(task); // #5355 review MEDIUM 2: under the locks taken so far, before the claim
     // #3213 (`INV-PAY-051`): the DISMISS-ONLY door. Refused before the claim and

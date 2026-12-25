@@ -124,6 +124,12 @@ async function resolve(taskId: string, resolution: "completed" | "dismissed", di
 
 const dismissReview = () => resolve(REVIEW_ID, "dismissed");
 
+/** A dismissal from a screen that showed this much late cash on the review, or none. */
+async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt: Date; partPaymentReviewXeroPaidCents: number } | null): Promise<unknown> {
+  const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+  return resolveManualRefundTask({ taskId: REVIEW_ID, resolution: "dismissed", note: "Settled in Xero", actingMemberId: OFFICER_ID, recordedNightPrices: null, shownLateCash }, CLUB_FORMAT_TEST);
+}
+
 (RUN ? describe : describe.skip)("bank transfers that arrive after a cancel, against PostgreSQL (ALP-1117)", { timeout: 60_000 }, () => {
   let alert: ReturnType<typeof vi.spyOn>;
   let cancelledEmail: ReturnType<typeof vi.spyOn>;
@@ -226,6 +232,14 @@ const dismissReview = () => resolve(REVIEW_ID, "dismissed");
       expect(await refundDebts(later.id)).toEqual([{ faceCents: 18_000, debtorKind: owner }]);
       expect((await receiptsNow()).map((row) => row.amountCents).sort()).toEqual([12_000, 18_000]);
       expect(alertsNow()).toHaveLength(2);
+    });
+
+    it.each(OWNERS)("MUTATION ANOTHER TASK, %s: a card payment captured late on the same payment is not counted as cash handed back", async (owner) => {
+      await cancelledUnpaid(owner);
+      await prisma.manualRefundTask.create({ data: { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "DELETED_BOOKING_LATE_CAPTURE", amountCents: 4_000, raisedAmountCents: 4_000, reason: "race-1117 late card capture" } });
+      await deliverCash(12_000);
+      await deliverCash(30_000);
+      expect((await tasksNow()).map((task) => task.amountCents)).toContain(18_000);
     });
 
     it.each(OWNERS)("a third transfer owes only what the second did not, %s", async (owner) => {
@@ -360,6 +374,17 @@ const dismissReview = () => resolve(REVIEW_ID, "dismissed");
       expect(alertsNow()).toHaveLength(1);
       // Read again, with the cash in front of the officer, it may be dismissed.
       await dismissReview();
+      expect(await reviewNow()).toMatchObject({ status: "DISMISSED" });
+    });
+
+    it.each(OWNERS)("MUTATION STALE SCREEN, %s: a dismissal from a screen read before the cash was noted is refused, and one that showed it is not", async (owner) => {
+      await cancelledUnpaid(owner);
+      await reviewRaised();
+      await deliverCash(30_000);
+      await expect(dismissReviewShowing(null)).rejects.toMatchObject({ status: 409 });
+      const { status, partPaymentReviewXeroPaidAt, partPaymentReviewXeroPaidCents } = await reviewNow();
+      expect({ status, partPaymentReviewXeroPaidCents }).toEqual({ status: "OPEN", partPaymentReviewXeroPaidCents: 30_000 });
+      await dismissReviewShowing({ partPaymentReviewXeroPaidAt: partPaymentReviewXeroPaidAt!, partPaymentReviewXeroPaidCents: partPaymentReviewXeroPaidCents! });
       expect(await reviewNow()).toMatchObject({ status: "DISMISSED" });
     });
 

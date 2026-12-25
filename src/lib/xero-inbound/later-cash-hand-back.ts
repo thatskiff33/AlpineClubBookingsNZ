@@ -32,12 +32,12 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
+import { LATER_CASH_HAND_BACK_KEY_PREFIX, laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
-import {
-  isNonCancellationHandBackTask, isPartPaymentReviewTask, isRefundRequestHandBackTask, LATER_CASH_HAND_BACK_KEY_PREFIX, laterCashHandBackOccurrenceKey,
-} from "@/lib/manual-refund-task-settlement-rules";
+import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
+import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
@@ -79,7 +79,8 @@ function isLateCashTask(task: HandBackTaskRow): boolean {
  * earlier transfer is on record as late. Pure, over rows the caller has read.
  *
  * A cancellation's own hand-back counts whatever its status: an officer who
- * dismissed it answered for that money. An approved refund request pays a
+ * dismissed it answered for that money. No other task on the payment does: a card
+ * payment captured late, say, is not this invoice's cash. An approved refund request pays a
  * dismissed hand-back's money after all, so of those two only the larger counts.
  * An officer's reopen may have lowered a task, with the rest already returned,
  * so when every receipt was sized from the invoice's cash the figure is never
@@ -87,7 +88,7 @@ function isLateCashTask(task: HandBackTaskRow): boolean {
  */
 export function lateCashHandledCents(input: { creditedCents: number; tasks: readonly HandBackTaskRow[]; receipts: readonly ReceiptRow[] }): number | null {
   const { creditedCents, tasks, receipts } = input;
-  const own = tasks.filter((task) => !isNonCancellationHandBackTask(task) && !isPartPaymentReviewTask(task));
+  const own = tasks.filter(isCancellationOwnHandBack);
   if (creditedCents === 0 && !own.some(isLateCashTask)) return null;
   const raised = (rows: readonly HandBackTaskRow[]) => sumCents(rows.map(handBackRaisedCents));
   const dismissed = (task: HandBackTaskRow) => task.status === ManualRefundTaskStatus.DISMISSED;
@@ -195,6 +196,9 @@ export async function oweLaterCashAfterCancel(
   );
   return { cents, invoiceCashCents: cash.knownCents, alreadyHandledCents, receiptId: receipt?.id ?? null };
 }
+
+/** What an alert about a capped or partial credit says of cash still to come. */
+export const LATER_CASH_OWED_SENTENCE = "If more cash arrives for this invoice later it will NOT credit automatically — a manual refund task is raised for it.";
 
 /** What the officers are told when a later transfer raised a task, and the figure beside it. */
 export function laterCashAlert(laterCash: LaterCash, format: ClubFormat): { amountCents: number; errorMessage: string } {

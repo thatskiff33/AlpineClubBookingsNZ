@@ -21,7 +21,9 @@ vi.mock("@/lib/member-money/doors", () => ({ postHandBackObligation: mocks.postH
 vi.mock("@/lib/payment-transactions", () => ({ reconcilePaymentAggregates: mocks.reconcilePaymentAggregates }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => ({ refundedCentsNoRowShows: mocks.refundedCentsNoRowShows, foldCorrectionBesideHandBack: vi.fn() }));
 
-import { laterCashHandBackOccurrenceKey, lateCashNoted, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { laterCashHandBackOccurrenceKey, lateCashNoted } from "@/lib/late-cash-task-marks";
+import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
+import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { lateCashCents, ORGANISATION_LATE_CASH_SENTENCE } from "@/lib/xero-inbound/organisation-hand-back";
@@ -63,6 +65,15 @@ describe("what a cancellation already credited or handed back (ALP-1117)", () =>
     expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(12_000)])).toBe(12_000);
     expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(15_000)])).toBe(15_000);
     expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(15_000, "DISMISSED")])).toBe(12_000);
+  });
+
+  it.each([
+    ["a card payment captured late", { kind: "DELETED_BOOKING_LATE_CAPTURE", reason: "Captured after the booking was deleted." }],
+    ["one from before tasks had a kind", { kind: null, reason: automaticCancelledBookingRefundTaskReasons("intent-1")[0] }],
+    ["an edit's review", { kind: "EDIT_FINANCIAL_REVIEW", reason: "Review." }],
+    ["a card refund that fell short", { occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank"), reason: "Shortfall." }],
+  ])("MUTATION: a task that is not this cancellation's own hand-back is not money given back for the invoice: %s", (_name, overrides) => {
+    expect(handled(12_000, [task(4_000, overrides)])).toBe(12_000);
   });
 
   it("MUTATION: never reads less than receipts sized from the cash, but a receipt kept at the stored figure cannot say", () => {

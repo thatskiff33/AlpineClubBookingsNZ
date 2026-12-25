@@ -72,7 +72,7 @@ export interface IbSettledCashRow {
   bookingStatus: string;
   xeroInvoiceId: string;
   xeroInvoiceNumber: string | null;
-  /** The captured PRIMARY row's figure - what the ledger's bank receipt posts. */
+  /** The invoice's captured PRIMARY rows' total - what the ledger's bank receipts post. A later transfer adds a row (ALP-1117). */
   recordedCents: number;
   /** `Payment.amountCents`, which refund and credit caps read. */
   paymentAmountCents: number;
@@ -90,7 +90,7 @@ export interface IbSettledCashRow {
 export interface IbSettledCashAuditResult {
   /** Captured bank-transfer receipts read. */
   scanned: number;
-  /** Receipts whose figure differs from the cash on record. */
+  /** Invoices whose receipts' total differs from the cash on record. */
   differences: IbSettledCashRow[];
   /** Payments whose refunded total exceeds what their rows record. */
   folded: IbSettledCashRow[];
@@ -200,18 +200,19 @@ export async function auditIbSettledCash(db: Pick<typeof prisma, "payment" | "xe
         row.xeroInvoiceId !== null &&
         (CAPTURED_TRANSACTION_STATUS_LIST as readonly string[]).includes(row.status),
     );
-    for (const receipt of receipts) {
-      const invoiceId = receipt.xeroInvoiceId!;
+    result.scanned += receipts.length;
+    for (const invoiceId of new Set(receipts.map((receipt) => receipt.xeroInvoiceId!))) {
+      const invoiceReceipts = receipts.filter((receipt) => receipt.xeroInvoiceId === invoiceId);
+      const recordedCents = invoiceReceipts.reduce((sum, receipt) => sum + receipt.amountCents, 0);
       const paymentLinks = links.filter((link) => link.localId === payment.id);
-      result.scanned += 1;
       const cash = recordedInvoiceCash(paymentLinks, invoiceId);
       const row: IbSettledCashRow = {
         paymentId: payment.id,
         bookingId: payment.bookingId,
         bookingStatus: payment.booking.status,
         xeroInvoiceId: invoiceId,
-        xeroInvoiceNumber: receipt.xeroInvoiceNumber,
-        recordedCents: receipt.amountCents,
+        xeroInvoiceNumber: invoiceReceipts[0]!.xeroInvoiceNumber,
+        recordedCents,
         paymentAmountCents: payment.amountCents,
         refundedAmountCents: payment.refundedAmountCents,
         rowsRefundedCents,
@@ -221,7 +222,7 @@ export async function auditIbSettledCash(db: Pick<typeof prisma, "payment" | "xe
       };
       if (payment.refundedAmountCents > rowsRefundedCents) result.folded.push(row);
       if (cash.evidence !== "payments") result.unjudged.push(row);
-      else if (cash.cashCents !== receipt.amountCents) result.differences.push(row);
+      else if (cash.cashCents !== recordedCents) result.differences.push(row);
     }
   }
   return result;
