@@ -58,10 +58,11 @@ export const MEMBER_PHOTO_CHANGE_FORBIDDEN =
   `Your photo was not changed because access was refused. ${SIGN_IN_AGAIN}`;
 
 /**
- * A change to the member's own booking: its notes, arrival time, cancellation or
- * draft confirmation. Those routes answer a bare 403 only to somebody who does
- * not own the booking, and the page checked the owner when it opened, so the
- * sign-in has changed since.
+ * A change to the member's own booking: its notes, arrival time, cancellation,
+ * deletion, draft confirmation or switch to Internet Banking, and opening it as
+ * a group or changing who can join. A bare 403 from those routes is only for
+ * somebody who does not own the booking, or a proxy's, and the page checked the
+ * owner when it opened, so the sign-in has changed since.
  */
 export const MEMBER_BOOKING_CHANGE_FORBIDDEN =
   `Your booking was not changed because access was refused. ${SIGN_IN_AGAIN}`;
@@ -69,3 +70,14 @@ export const MEMBER_BOOKING_CHANGE_FORBIDDEN =
 /** The refund figures shown before a member cancels, refused the same way. */
 export const MEMBER_CANCEL_PREVIEW_FORBIDDEN =
   `The cancellation details could not be shown because access was refused. ${SIGN_IN_AGAIN}`;
+
+/** A refund appeal or a change request, which ask the club for something and change nothing themselves. */
+export const MEMBER_REQUEST_FORBIDDEN =
+  `Your request was not sent because access was refused. ${SIGN_IN_AGAIN}`;
+
+/**
+ * An organiser settling their group's combined bill. The same request is also how
+ * the card asks about a payment just made, so this never says nothing was paid.
+ */
+export const MEMBER_GROUP_SETTLE_FORBIDDEN =
+  `Your group's bill could not be checked because access was refused. ${SIGN_IN_AGAIN}`;

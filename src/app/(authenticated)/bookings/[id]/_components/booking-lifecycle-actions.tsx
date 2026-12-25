@@ -44,7 +44,7 @@ export function BookingLifecycleActions({
   /** #3956: ...and the group cancel's own refund to that card is not made yet, so the appeal waits (`combinedRefundPending`). */
   organiserCardAppealPending?: boolean;
 }) {
-  const { viewerAuthorizationRole, actingOnBehalf, canManageBooking } = viewer;
+  const { viewerAuthorizationRole, actingOnBehalf, canManageBooking, refusalAudience } = viewer;
   const { canCancel, isDeleted } = access;
   const { maxRefundableCents, appealCardRefundOwedCents } = payment;
   const { refundAppealDescription } = messages;
@@ -76,6 +76,7 @@ export function BookingLifecycleActions({
           bookingId={booking.id}
           mode="draft"
           returnHref={backHref}
+          audience={refusalAudience}
         />
       ) : null}
 
@@ -84,6 +85,7 @@ export function BookingLifecycleActions({
           bookingId={booking.id}
           mode="cancelled"
           returnHref={backHref}
+          audience={refusalAudience}
         />
       ) : null}
 
@@ -111,6 +113,7 @@ export function BookingLifecycleActions({
         maxRefundableCents > 0 && (
           <RefundAppealButton
             bookingId={booking.id}
+            audience={refusalAudience}
             maxRefundableCents={maxRefundableCents}
             description={refundAppealDescription}
             organiserCardRefund={organiserCardAppeal}

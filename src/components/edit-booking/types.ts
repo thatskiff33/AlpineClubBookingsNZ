@@ -3,6 +3,7 @@ import type { MinimumStayViolation } from "@/lib/booking-policies";
 import type { AggregatedPolicyExceptions } from "@/lib/booking-policy-exceptions";
 import type { MemberGuestConsentPreview } from "@/lib/member-guest-consent-preview";
 import type { EditQuotedFigures } from "@/lib/edit-quoted-figures";
+import type { RefusalAudience } from "@/hooks/refused-write";
 
 /**
  * The wire shapes the edit-booking panel is handed and the ones it reads back.
@@ -91,6 +92,12 @@ export interface BookingData {
    * reads as "not the owner".
    */
   viewerIsBookingOwner?: boolean;
+  /**
+   * #5347: who a refused change request is worded for, as the page decided it.
+   * Optional so existing fixtures stay valid; absent reads as the member, who is
+   * never told about an admin role.
+   */
+  refusalAudience?: RefusalAudience;
   finalPriceCents: number;
   totalPriceCents: number;
   discountCents: number;
