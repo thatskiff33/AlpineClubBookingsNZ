@@ -48,7 +48,7 @@ import {
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import { reconcileXeroInvoice } from "@/lib/xero-inbound/invoice";
-import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
 import { xeroCalendarDateText } from "@/lib/xero-provider-dates";
 import { readRefundCreditNoteGap } from "@/lib/xero-refund-credit-note-gap";
@@ -208,7 +208,7 @@ export async function claimResolveSayingReversal(input: {
         responsePayload: responsePayloadStating(row.responsePayload, invoice ? null : now),
         // Never on a PARTIAL row: the inbound sync reads one's invoice as the booking's own (`recoverBookingScopedLinksFromOutboundOperations`).
         ...(invoice && row.status === "FAILED"
-          ? { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceId, xeroObjectNumber: invoice.invoiceNumber, xeroObjectUrl: buildXeroInvoiceUrl(invoice.invoiceId) }
+          ? { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceId, xeroObjectNumber: invoice.invoiceNumber, xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)) }
           : {}),
       },
     });

@@ -207,6 +207,8 @@ const EXISTENCE_READS: Record<string, string> = {
     "tests bankCashRecorded before loading the conflict marker; the selected ledger id is never consumed.",
   "src/lib/xero-operation-retry.ts > retryXeroSyncOperation > recordPayment":
     "wraps this read directly in Boolean to decide recordPayment for the supplementary invoice.",
+  "src/lib/xero-resolve-reversal-invoice.ts > refuseInvoiceUsedElsewhere > used":
+    "tests used to refuse an invoice already recorded for something else; no row id is consumed.",
 };
 
 /**
