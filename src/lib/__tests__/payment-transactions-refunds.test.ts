@@ -163,8 +163,10 @@ function createRefundStore() {
   const store = {
     // #3640: the one raw read the card-refund writer makes - the ledger
     // writers' migration row. Answered in the physical shape PostgreSQL
-    // returns, so the writer's row decoder runs for real.
+    // returns, so the writer's row decoder runs for real. ALP-1068: and the
+    // recount's, whether a paid bank transfer has a live note link: none here.
     $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      if (strings.join("?").includes('"XeroObjectLink"')) return [{ linked: false }];
       if (strings.join("?").includes("to_regclass")) {
         return [{ present: ledger.historyTablePresent }];
       }
@@ -1590,6 +1592,40 @@ describe("#3267 - reconcilePaymentAggregates and the Payment's intent pointer (I
     await reconcilePaymentAggregates({ paymentId: payment.id, store: store as any });
 
     expect(stampedIntent(store)).toBeNull();
+  });
+});
+
+describe("ALP-1068 - what a recount reads for a counted invoice correction (INV-PAY-126)", () => {
+  /*
+    A paid bank transfer can hold a correction no row carries, so its recount
+    looks at the links; `recounted-refunded-total.realdb.test.ts` proves the
+    totals. Here, what it costs the payments that cannot hold one. The store has
+    no `booking` and no `xeroObjectLink`, so any read past the counted one throws.
+  */
+  function bankTransfer(status: "SUCCEEDED" | "PENDING") {
+    const context = createRefundStore();
+    context.payment.source = PaymentSource.INTERNET_BANKING;
+    context.payment.status = status;
+    context.payment.stripePaymentIntentId = null;
+    Object.assign(context.transaction, { source: PaymentSource.INTERNET_BANKING, status, stripePaymentIntentId: null, paymentMethodId: null, refundedAmountCents: status === "PENDING" ? 0 : 1200 });
+    return context;
+  }
+
+  it("a card payment, and a bank transfer not yet paid, read no link", async () => {
+    for (const { store, payment } of [createRefundStore(), bankTransfer("PENDING")]) {
+      await reconcilePaymentAggregates({ paymentId: payment.id, store: store as any });
+      expect(store.$queryRaw).not.toHaveBeenCalled();
+      expect(store.payment.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ refundedAmountCents: 0 }) }));
+    }
+  });
+
+  it("a paid bank transfer with no live note link makes that one read, and keeps the sum of its rows", async () => {
+    const { store, payment } = bankTransfer("SUCCEEDED");
+    await reconcilePaymentAggregates({ paymentId: payment.id, store: store as any });
+    expect(store.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(store.payment.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ refundedAmountCents: 1200, status: PaymentStatus.PARTIALLY_REFUNDED }) }),
+    );
   });
 });
 

@@ -96,6 +96,12 @@ const RAW_READ_INVENTORY: Record<string, number> = {
   // a catalog function no Prisma model exposes. Its one boolean is
   // schema-decoded through `decodeRawRows` before any row is written.
   "src/lib/audit-expiry-backfill.ts": 1,
+  // ALP-1068: whether any live link could make a paid bank transfer count an
+  // invoice correction, for the recount of one payment, and the same links read
+  // once for the refunded-total audit. Both join links to the booking's edits,
+  // and `XeroObjectLink` has no relation to join on. Their rows (one boolean; a
+  // kind and an id) are schema-decoded through `decodeRawRows`.
+  "src/lib/xero-inbound/live-note-link.ts": 2,
   // #4162: the voided bank-transfer refund note scan's candidate ids - a status
   // read the way the link reader reads it (trimmed, any case) joined to the
   // payment's source, which no Prisma JSON filter expresses. Its rows are

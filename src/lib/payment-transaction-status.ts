@@ -17,7 +17,7 @@
  * (`payment-ledger-order.ts`, itself a leaf), so both can depend on it without
  * `payment-transactions.ts` and the ledger sync importing each other.
  */
-import { PaymentStatus, type PaymentTransactionKind } from "@prisma/client";
+import { PaymentSource, PaymentStatus, PaymentTransactionKind } from "@prisma/client";
 
 import { compareLedgerRowsOldestFirst, type LedgerOrderedRow } from "@/lib/payment-ledger-order";
 
@@ -262,6 +262,27 @@ export function captureRefundState(row: {
         ? 0
         : Math.max(row.amountCents - row.refundedAmountCents, 0),
   };
+}
+
+/**
+ * ALP-1068 (`INV-PAY-126`): whether a payment is a bank transfer whose own
+ * receipt is captured, the only kind that can hold an invoice correction no row
+ * carries. One home for the recount that keeps it and the audit that looks for
+ * a total that lost it.
+ */
+export function isPaidByBankTransfer(payment: {
+  source: PaymentSource;
+  transactions: ReadonlyArray<{ kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus }>;
+}): boolean {
+  return (
+    payment.source === PaymentSource.INTERNET_BANKING &&
+    payment.transactions.some(
+      (row) =>
+        row.kind === PaymentTransactionKind.PRIMARY &&
+        row.source === PaymentSource.INTERNET_BANKING &&
+        isCapturedTransactionStatus(row.status)
+    )
+  );
 }
 
 /**

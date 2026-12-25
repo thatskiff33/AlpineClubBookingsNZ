@@ -77,6 +77,8 @@ export async function decideXeroRefundedColumns(
     correctionCents?: number;
     creditNoteId: string | null;
     creditNoteNumber?: string | null;
+    /** ALP-1068: decide the bank-transfer floor without logging it (`bankTransferFloorCents`). */
+    quiet?: boolean;
   },
 ): Promise<XeroRefundedColumns> {
   const { payment } = input;
@@ -104,6 +106,7 @@ export async function decideXeroRefundedColumns(
     correctionCents: input.correctionCents ?? 0,
     creditNoteId: input.creditNoteId,
     creditNoteNumber: input.creditNoteNumber ?? null,
+    quiet: input.quiet,
   });
   const unrefundsCardPayment =
     payment.source === PaymentSource.STRIPE &&

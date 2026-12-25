@@ -41,7 +41,25 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("EXCESS ALERT, ALREADY CANCELLED:");
     expect(suite).toContain("EXCESS ALERT, NEVER PAID:");
     expect(suite).toContain("EXCESS AT THE CANCEL, KEPT BY A POLICY:");
-    expect(suite).toContain("syncFakeXeroCreditNote");
+    // ALP-1068: the settle, sync and cancel it drives are shared with the recount's proof, and still the real ones.
+    expect(suite).toContain('from "./support/kept-bank-settle-fixture"');
+    const fixture = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/support/kept-bank-settle-fixture.ts"), "utf8");
+    expect(fixture).toContain("syncFakeXeroCreditNote");
+    expect(fixture).toContain("syncInternetBankingPaymentsForPaidInvoice");
+    expect(fixture).toContain("cancelBooking(");
+  });
+
+  it("imports the recount's proof too, with the cases that decide a cancel's credit (ALP-1068)", () => {
+    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
+    expect(harness).toContain('import "./recounted-refunded-total.realdb.test";');
+    const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/recounted-refunded-total.realdb.test.ts"), "utf8");
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain('from "./support/kept-bank-settle-fixture"');
+    for (const name of ["ASK", "CANCEL", "CANCEL UNDER A POLICY", "VOID", "SPLIT", "AUDIT, LIVE", "AUDIT, CANCELLED"]) {
+      expect(suite).toContain(`MUTATION ${name}:`);
+    }
+    expect(suite).toContain("ASK FIRST, THEN THE VOID:");
+    expect(suite).toContain("VOID FIRST, THEN THE ASK:");
   });
 
   it.each([
