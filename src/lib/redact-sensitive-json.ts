@@ -259,13 +259,15 @@ const STRIPE_SECRET_VALUE_PATTERN =
 const FRAGMENTS = nameAlternatives(CREDENTIAL_KEY_FRAGMENTS);
 const WHOLE_CREDENTIAL_NAMES = `${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS)}|${FRAGMENTS}`;
 const TEXT_CREDENTIAL_NAMES = `(?:${WHOLE_CREDENTIAL_NAMES}|(?<!\\w-+)(?!-)(?=[\\w-]*(?:${FRAGMENTS})(?!ar[iy]))[\\w-]+)`;
+/** A quoted value, which may be JSON with its quotes escaped. */
+const QUOTED_VALUE = `"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*'`;
 /**
- * `name=value` or `name: value` in a sentence. A quoted value may be JSON with its
- * quotes escaped. Where the value is another credential's name (`secret: password: x`),
- * that one's value goes too.
+ * `name=value` or `name: value` in a sentence. Where the value runs on into another
+ * credential's name (`secret: password: x`), that one's value goes too, and a scheme
+ * joined on is left to the rules for those.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*((?:[^,\\s;&:="']*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*(?:"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*'|[^,\\s;&]+))`,
+  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(${QUOTED_VALUE}|(?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*(?:${QUOTED_VALUE}[^,\\s;&]*|[^,\\s;&](?:(?!\\b(?:Basic|Bearer)\\s)[^,\\s;&])*))`,
   "gi"
 );
 /** What stands in for a hidden address: see `markFor`. */
@@ -274,6 +276,8 @@ const HIDDEN_ADDRESS = "hidden@address.invalid";
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
 /** Where another credential starts, which a rule of its own reads. */
 const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES}|authorization["'\\\\]*)\\s*[:=]|(?:Basic|Bearer)\\s)`;
+/** The same after a mark that no token holds, where a longer name may start too. */
+const NEXT_NAME = `(?<![\\w.~+/-])${TEXT_CREDENTIAL_NAMES}\\s*[:=]`;
 /** JSON after a scheme is a provider's reply (`401 token: Bearer {"Message":...}`). */
 const NOT_JSON = `(?![{[]+(?:["'\\\\\\s]|$))`;
 /**
@@ -284,7 +288,7 @@ const NOT_JSON = `(?![{[]+(?:["'\\\\\\s]|$))`;
  * `token: (Bearer <value>)`. The last group is the whole word: it may hold an address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+)(?:("[^"\\n]*[^"\\s:=]"|'[^'\\n]*[^'\\s:=]')(?!\\w)|(["'\\\\]*)(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${VALUE_CHAR}+?(?=${NEXT_CREDENTIAL}|(?!${VALUE_CHAR})))`,
+  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+)(?:("[^"\\n]*[^"\\s:=]"|'[^'\\n]*[^'\\s:=]')(?!\\w)|(["'\\\\]*)(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${VALUE_CHAR}+?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR})))`,
   "gi"
 );
 /** A credential's name and `=` before JSON. `redactJsonStringCandidate` says why not a colon. */
