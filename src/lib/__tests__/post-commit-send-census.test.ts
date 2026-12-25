@@ -323,11 +323,11 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Already recovered: the treasurer's mid-stay alert is a once-ever claim that the group reaper re-drives from the payer-switch events (alertStartedStayPayerSwitches, #3672).",
   },
-  "src/lib/group-settlement.ts#createGroupSettlementIntent#applyGroupSettlementSucceeded": {
+  "src/lib/group-settlement.ts#createGroupSettlementIntent#reconcileCapturedSettlementIntent": {
     calls: 2,
     after: ["createGroupSettlementInvoice", "commitChildrenToConfirmed"],
     reason:
-      "#5433 PR 7 (B1): applyGroupSettlementSucceeded commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). One call follows the children's commit on the card path, when the intent has already succeeded; the other is counted after the Internet Banking branch's invoice transaction, which returns first.",
+      "#5433 PR 7 (B1): reconcileCapturedSettlementIntent calls applyGroupSettlementSucceeded, which commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). One call follows the children's commit on the card path, when the intent has already succeeded; the other is counted after the Internet Banking branch's invoice transaction, which returns first.",
   },
   "src/lib/group-late-joiner.ts#releaseJoinersLeftBehindPaidSettlements#notifyJoinersReleasedToMemberPays": {
     calls: 1,
