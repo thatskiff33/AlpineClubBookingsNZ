@@ -9,6 +9,7 @@
  * exactly what following a link out of `/book` and back does.
  */
 import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { madeUpPressKey } from "@/lib/__tests__/support/made-up-press-key";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearWizardWork,
@@ -530,7 +531,7 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
   // ALP-1093: the key of a press whose reply was lost still finds its booking.
   it("takes over an unanswered press's key on a ?workParty= visit", async () => {
     navigation.searchParams = new URLSearchParams("workParty=wp-1");
-    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    const attemptKey = madeUpPressKey(1);
     saveWizardWork(savedWork({ attemptKey }));
     stubFetch({
       workPartyJoin: { lodgeId: "lodge-a", checkIn: "2026-09-05", checkOut: "2026-09-08" },

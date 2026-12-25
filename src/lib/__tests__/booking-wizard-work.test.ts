@@ -10,6 +10,7 @@ import {
 } from "@/lib/booking-wizard-work";
 import { parseCalendarDate, type CalendarDate } from "@/lib/club-time";
 import { MEMBER_GUEST_CONSENT_PREVIEW_VALUES } from "@/lib/member-guest-consent-preview";
+import { madeUpPressKey } from "./support/made-up-press-key";
 
 const STORAGE_KEY = "booking-wizard-work";
 const TODAY = parseCalendarDate("2026-07-01") as CalendarDate;
@@ -86,7 +87,7 @@ describe("booking wizard work storage (#4950)", () => {
 
   // `INV-PAY-181`: a press after a reload has to say which press it repeats.
   it("keeps the key of a press the server has not answered for, but nothing that is not one", () => {
-    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    const attemptKey = madeUpPressKey(1);
     saveWizardWork(work({ attemptKey }));
     expect(loadWizardWork("member-1")).toEqual(work({ attemptKey }));
     saveWizardWork(work({ attemptKey: "1" }));
@@ -172,7 +173,7 @@ describe("reconcileRestoredWork (#4950)", () => {
     ["reversed", "2026-08-03", "2026-08-01"],
     ["empty", "2026-08-01", "2026-08-01"],
   ])("drops %s dates and what hangs off them, keeping the party", (_label, checkIn, checkOut) => {
-    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    const attemptKey = madeUpPressKey(1);
     const restored = reconcileRestoredWork(work({ checkIn, checkOut, attemptKey }), context);
     expect(restored).toMatchObject({
       checkIn: null,

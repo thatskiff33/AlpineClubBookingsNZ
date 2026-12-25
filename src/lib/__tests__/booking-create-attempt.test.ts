@@ -12,8 +12,9 @@ import {
   replySettlesKey,
 } from "@/lib/booking-create-attempt";
 import { fingerprintOf } from "@/lib/booking-create-replay";
+import { madeUpPressKey } from "./support/made-up-press-key";
 
-const KEY = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+const KEY = madeUpPressKey(1);
 
 describe("replySettlesKey (INV-PAY-181)", () => {
   it.each([
@@ -112,7 +113,7 @@ describe("fingerprintOf", () => {
   };
 
   it("is the same for the same ask under another key, or once the credit is spent", () => {
-    const other = { ...ask.attempt, key: "6f4e3b0a-6a59-4a7a-8f3a-6f3a2d1c0b9a" };
+    const other = { ...ask.attempt, key: madeUpPressKey(2) };
     expect(fingerprintOf({ ...ask, attempt: other })).toBe(fingerprintOf(ask));
     expect(fingerprintOf({ ...ask, applyCreditCents: undefined })).toBe(fingerprintOf(ask));
   });

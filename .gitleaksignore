@@ -74,3 +74,12 @@ ffdacbb228e60c5d014a2cbccf6598a2cdd9fcc9:docs/invariants/adult-member-hosting.md
 # test label for the "type deleted while a save is in progress" case. Not a
 # credential; the file now builds it rather than quoting it.
 5d2f28c58b1fbcb95eefd7e93e4f81f8fff86ab7:src/lib/__tests__/membership-type-xero-item-codes.realdb.test.ts:generic-api-key:254
+
+# ALP-1093 (PR #6061): one made-up UUID, repeated in three unit tests as the key a
+# booking page gives one press of its create button. A plain test value, not a
+# credential; the tests now build it rather than quoting it.
+e4eac8500116a49c88b064d0f2fcafb185fad3c6:src/app/(authenticated)/book/_hooks/__tests__/use-booking-wizard-persist.test.tsx:generic-api-key:533
+9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-wizard-work.test.ts:generic-api-key:89
+9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-wizard-work.test.ts:generic-api-key:175
+9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-create-attempt.test.ts:generic-api-key:13
+9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-create-attempt.test.ts:generic-api-key:79
