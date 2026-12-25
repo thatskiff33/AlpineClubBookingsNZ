@@ -241,6 +241,15 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
     expect(row().lastErrorMessage).toBe(error!.message);
   });
 
+  it.each([{ namesItsOwn: false }, { namesItsOwn: true }])("MUTATION: sees for itself that the invoice reverses another failed refund, whatever failed the record (its own named: $namesItsOwn)", async ({ namesItsOwn }) => {
+    if (namesItsOwn) Object.assign(row(), { status: "FAILED", startedAt: null, lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
+    world.links = [linkOf("inv-late", { localId: "pay-2", metadata: { closeTaskId: "close-2" } })];
+    expect((await failure())!.message).toContain("already on record for another failed refund");
+    expect(namedReversalInvoiceId(row().responsePayload)).toBe(namesItsOwn ? "inv-first" : "inv-late");
+    expect(alertKeys()).toEqual(["xero-success-after-resolution:op-1:inv-late"]);
+    expect(alerted()).toContain("Do not void it");
+  });
+
   it("takes another run's claim off the row, so nothing of that run lands over the name", async () => {
     row().startedAt = new Date("2026-07-01T00:10:00.000Z");
     await failure();

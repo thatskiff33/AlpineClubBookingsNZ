@@ -25,7 +25,6 @@ const world = vi.hoisted(() => ({
   askedAgainCents: 0,
   busy: undefined as undefined | (() => Error),
   reconcile: vi.fn(),
-  notify: vi.fn(),
   alert: vi.fn(),
 }));
 const row = () => world.row as XeroSyncOperation;
@@ -75,7 +74,6 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   getAuthenticatedXeroClient: async () => ({ tenantId: "tenant", xero: { accountingApi: { getInvoices: (...args: unknown[]) => world.invoices(...args), getInvoice: (...args: unknown[]) => world.invoice(...args) } } }),
   callXeroApi: async (run: () => Promise<unknown>) => run(),
 }));
-vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: async (...args: unknown[]) => world.notify(...args) }));
 vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: async (...args: unknown[]) => world.alert(...args) }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: async (...args: unknown[]) => world.reconcile(...args) }));
 vi.mock("@/lib/xero-operation-resolve-guards", () => ({ findRetryRunningOrSince: async () => (world.retrying ? { id: "retry" } : null), resolvePrecheckRefusal: async () => world.precheck }));
@@ -124,7 +122,6 @@ beforeEach(() => {
   world.invoices.mockReset().mockResolvedValue({ body: { invoices: [MADE] } });
   world.invoice.mockReset();
   world.reconcile.mockReset().mockResolvedValue(undefined);
-  world.notify.mockReset().mockResolvedValue(undefined);
   world.alert.mockReset();
 });
 
@@ -165,7 +162,6 @@ describe("which rows ask, and for what (ALP-1102)", () => {
       expect(await give({})).toBeNull();
       expect(world.reconcile).toHaveBeenCalledWith("inv-1", expect.anything());
       expect(world.alert).not.toHaveBeenCalled();
-      expect(world.notify).not.toHaveBeenCalled();
     });
 
     it("tells the officers of one voided in Xero, found by this read or before it", async () => {
@@ -183,7 +179,8 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     it("tells the officers of one it cannot read", async () => {
       world.reconcile.mockRejectedValue(new Error("down"));
       expect(await give({})).toBeNull();
-      expect(JSON.stringify(world.notify.mock.calls)).toContain("Check it is still approved or paid in Xero");
+      expect(report()).toContain("could not be read again from Xero");
+      expect(report()).toContain("xero-success-after-resolution:op-1:unread:inv-1");
     });
 
     it("leaves one with its receipt on record alone, and reads nothing for an answer it refuses or a row already resolved", async () => {
@@ -286,9 +283,11 @@ describe("recording the answer (ALP-1102)", () => {
 
   it("tells the officers when the recorded invoice cannot be read again", async () => {
     world.reconcile.mockRejectedValue(new Error("down"));
-    world.notify.mockRejectedValue(new Error("mail down"));
+    world.alert.mockRejectedValue(new Error("mail down"));
     expect(await number()).toMatchObject({ metadata: { reversalInvoiceId: "inv-hand" } });
-    const { errorMessage } = world.notify.mock.calls[0]![0] as { errorMessage: string };
+    const { key, alert: { errorMessage } } = world.alert.mock.calls[0]![0] as { key: string; alert: { errorMessage: string } };
+    // Its own key, sent once and stored: the hourly Xero alert may be used up when Xero is away.
+    expect(key).toBe("xero-success-after-resolution:op-1:unread:inv-hand");
     expect(errorMessage).toContain("inv-hand");
     expect(errorMessage).not.toContain("INV-7");
   });

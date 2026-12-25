@@ -136,11 +136,11 @@ export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoi
     failure = error;
     decided = await standAfterFailedRecord(invoice, failure);
   }
-  const { outcome, replaced } = decided;
+  const { outcome, replaced, anotherRefunds = failure instanceof AnotherRefundsInvoiceError } = decided;
   if (replaced !== null) await traceReplacedInvoice(invoice, replaced);
   if (outcome === "recorded") return;
-  if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, failure);
-  if (outcome === "record-failed") throw new ReversalInvoiceRecordFailedError(invoice.invoiceId, failure instanceof AnotherRefundsInvoiceError, { cause: failure });
+  if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, anotherRefunds, failure);
+  if (outcome === "record-failed") throw new ReversalInvoiceRecordFailedError(invoice.invoiceId, anotherRefunds, { cause: failure });
   throw new ReversalInvoiceNotRecordedError(outcome, invoice);
 }
 
@@ -185,9 +185,11 @@ async function lookAfterFailedRecord(invoice: CreatedReversalInvoice, failure: u
   if (onRecord === "this-invoice") return { outcome: resolved ? "same-invoice" : "recorded", replaced: null };
   if (onRecord !== "none") return { outcome: onRecord, replaced: null };
   const other = await replacedName(prisma, responsePayload, invoice);
+  // Asked again here: a record that failed for want of a session, say, never got to ask.
+  const anotherRefunds = failure instanceof AnotherRefundsInvoiceError || (await isRecordedReversalInvoice(prisma, invoice.invoiceId));
   // Another refund's invoice never takes the place of this refund's own: the row goes on naming that one, under no run's claim.
-  const keeps = failure instanceof AnotherRefundsInvoiceError ? other : null;
-  const naming = keeps === null ? namingTheInvoice(responsePayload, invoice, failure) : namingTheInvoice(responsePayload, { invoiceId: keeps });
+  const keeps = anotherRefunds ? other : null;
+  const naming = keeps === null ? namingTheInvoice(responsePayload, invoice, anotherRefunds) : namingTheInvoice(responsePayload, { invoiceId: keeps });
   const named = await prisma.xeroSyncOperation.updateMany({
     where: { id: claim.id, ...asRead },
     data: {
@@ -196,13 +198,15 @@ async function lookAfterFailedRecord(invoice: CreatedReversalInvoice, failure: u
     },
   });
   if (named.count !== 1) return null;
-  return { outcome: resolved ? "resolved-by-hand" : "record-failed", replaced: keeps === null ? other : null };
+  return { outcome: resolved ? "resolved-by-hand" : "record-failed", replaced: keeps === null ? other : null, anotherRefunds };
 }
 
 /** What the record, or the look after one that failed, decided. `replaced`: another invoice the row named until this run's write. */
 interface Decision {
   outcome: NotRecordedOutcome | "recorded" | "record-failed";
   replaced: string | null;
+  /** The look found this run's invoice on record as another failed refund's reversal, or did not. */
+  anotherRefunds?: boolean;
 }
 
 /** The invoice the row names, where it is not this one or another failed refund's: Xero forgot the key and made two, and once this run writes the row names only this one. */
@@ -242,17 +246,17 @@ async function recordOrStandDown(invoice: CreatedReversalInvoice): Promise<Decis
 }
 
 /** The row names the invoice, under the code that keeps Retry off it; any "none was made" is taken back, so a resolved row is asked about again. */
-const namingTheInvoice = (responsePayload: unknown, { invoiceId }: Pick<CreatedReversalInvoice, "invoiceId">, failure?: unknown) => ({
+const namingTheInvoice = (responsePayload: unknown, { invoiceId }: Pick<CreatedReversalInvoice, "invoiceId">, anotherRefunds = false) => ({
   lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
-  lastErrorMessage: unrecordedReversalInvoiceMessage(invoiceId, failure instanceof AnotherRefundsInvoiceError),
+  lastErrorMessage: unrecordedReversalInvoiceMessage(invoiceId, anotherRefunds),
   responsePayload: responsePayloadStating(responsePayload, { unrecordedInvoiceId: invoiceId }),
 });
 
 const RETRY_FINISHES_IT = `If the operation is failed and not resolved, press Retry to finish it: ${RETRY_MAKES_NO_SECOND_INVOICE}`;
 
 /** What the officers are told to do about the invoice. */
-function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", failure: unknown): string {
-  if (failure instanceof AnotherRefundsInvoiceError && (reason === "record-failed" || reason === "resolved-by-hand")) {
+function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", anotherRefunds: boolean): string {
+  if (anotherRefunds && (reason === "record-failed" || reason === "resolved-by-hand")) {
     return `An officer gave it as another failed refund's reversal, so the app did not record it here or a payment against it. Do not void it or retry the operation. If the operation names a different invoice, that one is this refund's: record its number instead. Otherwise: ${NEEDS_ITS_OWN_REVERSAL_INVOICE}`;
   }
   if (reason === "another-invoice") {
@@ -272,8 +276,8 @@ async function traceReplacedInvoice(invoice: CreatedReversalInvoice, replaced: s
 }
 
 /** Report an invoice this run made and did not record. */
-async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", error?: unknown): Promise<void> {
-  await traceMadeInvoice(invoice, { reason, next: nextSteps(reason, error), error });
+async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", anotherRefunds: boolean, error: unknown): Promise<void> {
+  await traceMadeInvoice(invoice, { reason, next: nextSteps(reason, anotherRefunds), error });
 }
 
 /** Log, audit and alert the invoice, each step caught (`traceLateXeroObject`). */

@@ -47,22 +47,39 @@ export async function reversalVoidedBeforeReceipt(
     invoice = await onRecord();
   }
   if (!invoice || invoice.active) return false;
-  await reportVoided(operationId, invoice.xeroObjectId, close.bookingId);
+  await reportVoided({ operationId, invoiceId: invoice.xeroObjectId, bookingId: close.bookingId });
   return true;
 }
 
-/** Never throws. */
-async function reportVoided(operationId: string, invoiceId: string, bookingId: string): Promise<void> {
+/**
+ * Read a recorded invoice from Xero again where no later run will. An officer
+ * is told, once, of one that could not be read: a void made before its link
+ * would go on counting as cover.
+ */
+export async function rereadTellingOfficers({ operationId, invoiceId, bookingId }: RecordedReversalInvoice): Promise<void> {
+  if (await rereadRecordedReversalInvoice(invoiceId)) return;
+  await tellOfficersOnce({ operationId, invoiceId, bookingId }, {
+    later: "unread",
+    message: `The invoice on record as a failed card refund's reversal, ${nameReversalInvoice(invoiceId)}, could not be read again from Xero. Open it there and check it is still approved or paid: ${buildXeroInvoiceUrl(invoiceId)}. If it was voided, the app still counts it: ask the treasurer.`,
+    warning: "Failed card refund's reversal invoice could not be read again (ALP-1102)",
+  });
+}
+
+interface RecordedReversalInvoice { operationId: string; invoiceId: string; bookingId: string }
+
+const reportVoided = (invoice: RecordedReversalInvoice) =>
+  tellOfficersOnce(invoice, {
+    later: "voided-before-receipt",
+    message: `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoice.invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoice.invoiceId)}. It stays on record for that refund, so the app makes no other and takes no other number, and the refund's credit note counts again. If you made another invoice in its place, void that one too.`,
+    warning: "Failed card refund's reversal invoice was voided in Xero before its receipt (ALP-1102)",
+  });
+
+/** One alert ever for each thing said of an invoice (`later`), stored and sent again if it fails. Never throws. */
+async function tellOfficersOnce({ operationId, invoiceId, bookingId }: RecordedReversalInvoice, { later, message, warning }: { later: string; message: string; warning: string }): Promise<void> {
   try {
     const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId } });
-    await unrecordedLateSuccessAlert(
-      row,
-      { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: null, bookingId },
-      `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoiceId)}. It stays on record for that refund, so the app makes no other and takes no other number, and the refund's credit note counts again. If you made another invoice in its place, void that one too.`,
-      "Failed card refund's reversal invoice was voided in Xero before its receipt (ALP-1102)",
-      "voided-before-receipt",
-    )();
+    await unrecordedLateSuccessAlert(row, { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, xeroObjectNumber: null, bookingId }, message, warning, later)();
   } catch (error) {
-    logger.error({ err: error, operationId, invoiceId }, "Could not report a reversal invoice voided before its receipt (ALP-1102)");
+    logger.error({ err: error, operationId, invoiceId, later }, "Could not tell the officers of a recorded reversal invoice (ALP-1102)");
   }
 }
