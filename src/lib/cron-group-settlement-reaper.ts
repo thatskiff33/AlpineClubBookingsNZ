@@ -743,8 +743,8 @@ async function invoiceAllowsRelease(
  * Revert the settlement's CONFIRMED unpaid children to PAYMENT_PENDING under
  * the same advisory lock the settle path takes. Returns null when the
  * settlement was paid, or its clock restarted, since the scan, or a bed was
- * claimed moments ago: the payment, or the attempt at one, wins (ALP-1126). The payment id returned is the locked
- * row's, so the one voided is the one the released beds were on.
+ * claimed moments ago: the payment, or the attempt at one, wins (ALP-1126). The
+ * payment id returned is the locked row's: the one the released beds were on.
  */
 async function releaseSettlementChildren(
   settlementId: string,
