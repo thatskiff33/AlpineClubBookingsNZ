@@ -2228,36 +2228,37 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
 
 ## INV-PAY-181
 
-**Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (the
-same rule for one booking).
+**Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (one
+booking).
 
 - **A group's card payment is never replaced, by invoice or by card, until
   Stripe has been asked about it** (ALP-1108, ALP-1113). Both settle paths read
-  the settlement's intent first, outside any transaction
+  its intent first, outside any transaction
   (`group-settlement-card-payment.ts`):
   - `processing`: a `PAYMENT_PROCESSING` 409;
-  - `succeeded`: reconciled through the card apply, whatever the total now is.
-    It settles the bill it paid, or is refunded;
-  - unreadable: nothing is charged or invoiced (bank transfer: a 503). One
-    Stripe says this account does not hold is replaced; its message is the only
-    signal, so an unnamed wrong-account key reads the same;
-  - anything else is replaced, and cancelled after commit;
-  - refund history: never read (#1883). A capture Stripe shows refunded in full
-    counts as that, marked here or not; one refunded in part is still a capture.
-- **The webhook's apply asks too**, before it settles anyone: a capture
-  refunded in full marks the settlement REFUNDED. A failed read throws, so
-  Stripe redelivers.
-- **Each write re-checks under `lock(1)`**: the child commit before it claims a
-  bed, the invoice settle and the card attach before they write. A payment
-  applied since: "already settled", nothing written. One this attempt did not
-  read, or its own since refunded: a 409, except from the card's child commit. A
-  card payment not attached is cancelled.
+  - `succeeded`: reconciled through the card apply, which settles the bill it
+    paid or leaves it to the webhook's refund;
+  - unreadable: nothing is charged or invoiced. One Stripe says this account
+    does not hold is replaced; an unnamed wrong-account key reads the same;
+  - refunded in full, here or in Stripe: replaced, never re-read (#1883);
+  - anything else: replaced, then cancelled after commit.
+- **The webhook's apply asks too**: a capture refunded in full marks the
+  settlement REFUNDED, and the delivery that marks it alerts the admins. A
+  failed read throws, so Stripe redelivers; a permission refusal also alerts,
+  once per payment.
+- **Each write re-checks under `lock(1)`.** A payment applied since: "already
+  settled", nothing written. One this attempt did not read, or its own since
+  refunded: a 409. The card's child commit refuses only once it has claimed a
+  joiner; that claim rolls back. A card payment not attached is cancelled.
+- **The card attach re-totals the group.** A changed total is a 409 with no
+  client secret, but the row is still written: the reaper releases claimed beds
+  only through a PENDING or FAILED row, and the next key must differ. It
+  replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
+  PARTIALLY_REFUNDED.
 - **Every new attempt has its own idempotency key** (`settlementAttempt`: the
-  row's intent and `updatedAt`), so Stripe never replays a dropped payment. Two
-  presses of one attempt share it.
-- **Left to the webhook's refund:** a payment that starts processing, or is
-  captured and not yet applied, after the read, once the settlement has left it
-  or a claimed joiner has changed the total. The database cannot show either.
+  row's intent and `updatedAt`). Two presses of one attempt share it.
+- **Left to the webhook's refund:** a payment processing or captured after the
+  read, once the settlement has left it or its total has changed.
 - Pinned by `group-settlement.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 

@@ -741,22 +741,33 @@ Minimum production categories:
 - Stripe restricted key (#5069): the secret key may be a restricted key
   (`rk_…`) instead of the standard one. Besides the access the Stripe setup
   wizard lists, it needs read access to balance transactions and payouts, plus
-  read access to the objects they expand (charges, refunds, disputes): the
+  read access to the objects they expand (charges and refunds, one resource in
+  Stripe's permission reference, and disputes): the
   payments cron's `stripe-balance-evidence` task reads them all and changes
   none. The exact names of these permissions in the Stripe dashboard are
   unverified until the owner's sandbox capture (`docs/TESTING.md`). If one is
   missing, Background Jobs shows a warning on "Stripe balance evidence" that
   quotes Stripe's own refusal, which names the resource still missing, and no
-  evidence is stored; that task stops no payment or refund. A missing read
-  access to charges also stops every group card payment being recorded
-  (`INV-PAY-181`). Before a succeeded payment settles a group, the app reads its
+  evidence is stored; that task stops no payment or refund.
+  Confirm the key can create refunds. In Stripe's permission reference
+  (<https://docs.stripe.com/stripe-apps/reference/permissions>) that access
+  includes reading charges. A key that cannot read them also stops every group
+  card payment being recorded (`INV-PAY-181`). Before a succeeded payment settles a group, the app reads its
   charge to see whether it was refunded: when Stripe's webhook reports the
   payment, when the organiser's page checks it as they come back from paying,
   and when the group is settled again. Without the access the money is taken but
-  the group stays unpaid: the webhook delivery fails and Stripe sends it again
-  until the access is granted, settling by card ends in an error, and settling
-  by bank transfer in a 503 with no invoice. Background Jobs does not show any
-  of these. A group can still start a card payment.
+  the group stays unpaid: the webhook delivery fails, settling by card ends in
+  an error, and settling by bank transfer in a 503 with no invoice. Background
+  Jobs does not show any of these; admins with the **payment failure**
+  notification switched on are emailed once for each payment whose webhook
+  Stripe refused. A group can still start a card payment. In live mode Stripe
+  tries again for up to three days. After that, someone must press Resend on the
+  event in the Stripe dashboard, which works for up to 15 days after the event.
+  Until the payment is recorded the group reads as unpaid. After about 48 hours,
+  or sooner near check-in, the clean-up may release its beds and email the
+  organiser that no money was taken, although it was. If the beds have been
+  released, the resent event refunds the payment and the organiser must pay
+  again.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at
   **Admin → Finance → Xero Setup** (#2080; Full Admin only) and stored encrypted; the

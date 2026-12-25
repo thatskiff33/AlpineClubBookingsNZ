@@ -7612,13 +7612,30 @@ it takes a lodge lock or claims a bed, and the bank-transfer settle or card
 attach transaction before it retires, writes or queues anything. A payment
 applied since ends the request as already settled with nothing written. A
 payment this attempt did not read refuses a bank-transfer settle in either
-transaction, and a card settle at the attach, which also refuses when an invoice
-has come and gone since. An attach that writes nothing cancels its fresh intent
-after the commit; the intent another press of the same attempt attached (one
-idempotency key, one intent) is let through instead, unless it has been refunded
-since. The counterpart writers are
-the card apply, the card attach, the bank-transfer settle and the reaper, all on
-`lock(1)`. A capture not yet applied is invisible to the row, so it stays with
+transaction, and so does a card settle's, which also refuses when an invoice has
+come and gone since. The card's child commit asks that after its claim loop, and
+only when it claimed a joiner, so the throw rolls the claim back and the other
+window's payment still matches its group; a press that claims nobody is left to
+the attach. An attach that writes nothing cancels its fresh intent after the
+commit; the intent another press of the same attempt attached (one idempotency
+key, one intent) is let through instead, unless it has been refunded since.
+
+The attach replaces a PENDING, FAILED or REFUNDED row, never a SUCCEEDED or
+PARTIALLY_REFUNDED one. In the same transaction it re-totals the CONFIRMED
+organiser-settled children, with the apply's own query. A total that moved since
+the claim (another window's claim, a joiner who left, the reaper's release)
+still commits the row, then refuses with no client secret. Beds claimed by a
+refused attempt are released only when a settlement row exists and is PENDING or
+FAILED, and an unchanged row would give the next press the same key.
+
+The counterpart writers are the card apply, the card attach, the bank-transfer
+settle, the refunded and failed marks and the reaper, all on `lock(1)`. Two
+settlement writes take no `lock(1)`: the refund flips in
+`settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
+(`group-cancel.ts`). They are safe because they act only on a SUCCEEDED
+settlement with a frozen refund plan on a CANCELLED group, which no settle here
+writes to. During a blue/green deploy the old version keeps its own behaviour:
+until it has stopped, it can still overwrite a paid row. A capture not yet applied is invisible to the row, so it stays with
 the webhook's superseded-capture refund. The apply asks Stripe whether its
 capture was refunded before it opens its transaction. No lock key, order or site
 is added.

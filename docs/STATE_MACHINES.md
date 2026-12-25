@@ -580,7 +580,10 @@ when it no longer matches the bill; and only an unpaid, cancelled or refunded
 one is replaced by the invoice. A card settle asks the same before it starts
 another payment. A payment Stripe shows refunded in full moves the settlement to
 `REFUNDED` instead of `SUCCEEDED` when its webhook arrives, so the group still
-owes.
+owes, and the admins are alerted by the delivery that recorded it. A card settle
+whose group total changed before its payment was attached leaves the settlement
+`PENDING` on that payment but gives nobody the means to pay it; the next settle
+replaces it.
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted
