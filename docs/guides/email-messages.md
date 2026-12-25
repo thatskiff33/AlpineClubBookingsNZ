@@ -666,6 +666,31 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > marks every email to the address on a bounce or a complaint (a "not spam"
 > report included), as before, and sends no complaint alert.
 
+> **Upgrade note (#5535, matched Stripe refunds).** A new alert,
+> **Admin Dashboard Refund Matched** (`admin-dashboard-refund-matched`), tells the
+> officers each time the app decides by itself that a refund made in the Stripe
+> dashboard paid a card refund a member was owed (owner decision, 24 Dec 2026).
+> It gives the booking, the member, the amount and the Stripe refund, and leads
+> to **Stuck States**, where the match
+> [can be undone](stuck-states.md#undo-a-refund-the-app-matched-by-itself). It
+> usually goes while the card refund is still open, so it offers the undo even
+> though the list may refuse it later: the list then says why, and what to do for
+> a member who is still out of pocket. It goes once per match to officers who
+> receive **Payment failures** alerts, and never for a match an officer records.
+> A match the app makes while it retries a card refund is emailed within about 15
+> minutes. Its wording is editable like the others. If it cannot be sent at once, it is
+> kept and tried again until an officer has it, for up to 7 days: every 15
+> minutes after a send that failed, and a day later when nobody could receive
+> it. It is dropped for good if the match is undone, or Stripe fails that
+> refund, before any officer has it. If one officer already has it, a copy that
+> could not be sent to another officer is tried again later, and can still arrive
+> after the match is undone; Stuck States shows whether the match still stands.
+>
+> During the switch to this version, a server still running the version before
+> does not know this alert. A match it makes sends no email, and one still
+> waiting for its email in those minutes can lose it. Both are still on the Stuck
+> States list.
+
 > **Upgrade note (#5433, card-payment confirmations).** A member's **Booking
 > Confirmed** email after paying by card is no longer lost if the payment is
 > saved and the app is interrupted before the email goes. That applies to a

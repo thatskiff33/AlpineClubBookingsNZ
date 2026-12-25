@@ -17,7 +17,7 @@ import { getNetCollectedCashParts } from "@/lib/payment-net-collected";
 import { PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
 import {
   cardRefundFailedLaterRefundId,
-  cardRefundStillOwedCloseRecordId,
+  cardRefundStillOwedSource,
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
 } from "@/lib/payment-recovery-keys";
@@ -103,6 +103,9 @@ export type DeadCardRefundOperation = Prisma.PaymentRecoveryOperationGetPayload<
   select: typeof DEAD_CARD_REFUND_OPERATION_SELECT;
 }>;
 
+/** #5535: `undoneRefundId` goes with what is left of an undone match's debt, so its cash stays held (`owedBesideSetAsideRefundsByTransaction`). */
+export type UnsentCardRefundSlice = { paymentTransactionId: string; amountCents: number; undoneRefundId?: string };
+
 /** What one dead card refund still has to send: its own unsent slices, and what the figures say is owed. */
 export interface DeadCardRefundStillOwed {
   /** Its own unsent slices, before any cap. */
@@ -112,7 +115,7 @@ export interface DeadCardRefundStillOwed {
   /** The transactions its unsent slices are on, in its plan's order. */
   unsentTransactionIds: string[];
   /** #4516: its unsent slices, what each still had to send, in its plan's order (a still-owed rest's plan). */
-  unsent: { paymentTransactionId: string; amountCents: number }[];
+  unsent: UnsentCardRefundSlice[];
 }
 
 /**
@@ -150,7 +153,11 @@ export function deadCardRefundStillOwed(payment: DeadCardRefundPayment, operatio
     unsentTransactionIds: [
       ...new Set(unsent.map((slice) => slice.paymentTransactionId).filter((id) => id !== "")),
     ],
-    unsent: unsent.map((slice) => ({ paymentTransactionId: slice.paymentTransactionId, amountCents: unsentSliceCents(slice) })),
+    unsent: unsent.map((slice) => ({
+      paymentTransactionId: slice.paymentTransactionId,
+      amountCents: unsentSliceCents(slice),
+      ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}),
+    })),
   };
 }
 
@@ -220,9 +227,23 @@ export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, opera
     .sort((left, right) => left.madeAt.localeCompare(right.madeAt) || compareOrdinal(left.stripeRefundId, right.stripeRefundId));
 }
 
-/** A failed-later row or a still-owed rest: raised dead for a person (`tryCardAgainRefusal`). */
+/**
+ * What there is to settle on a dead card refund owed on its own payment, or null
+ * where "Card refunds Stripe gave up on" leaves it out (#4368 review C): with
+ * nothing owed and no Stripe refund the attribution gives this row, no button
+ * there could settle it. The list reads this, and so does the guard that keeps
+ * an officer's answer from taking an open debt off it (#5535,
+ * `openDebtLeavesTheList`).
+ */
+export function deadCardRefundToSettle(payment: DeadCardRefundPayment, operationId: string): { owed: DeadCardRefundStillOwed; later: LaterStripeRefund[] } | null {
+  const owed = deadCardRefundStillOwed(payment, operationId);
+  const later = owed.owedCents === 0 ? laterStripeRefundsCovering(payment, operationId) : [];
+  return owed.owedCents <= 0 && later.length === 0 ? null : { owed, later };
+}
+
+/** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
 function raisedForAPerson(idempotencyKey: string): boolean {
-  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedCloseRecordId(idempotencyKey) !== null;
+  return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
 }
 
 /**
@@ -238,8 +259,9 @@ function raisedForAPerson(idempotencyKey: string): boolean {
  *   failed later that is not asked for again (`INV-PAY-128`, `INV-PAY-142`: a
  *   retry that failed too, one made before the cutoff, one after a "Paid
  *   another way" close of the row that made it - the member may already be
- *   paid), and a part close's still-owed rest (#4516: "a later close settles
- *   it"). Those are settled with "Paid another way".
+ *   paid), a part close's still-owed rest (#4516: "a later close settles
+ *   it"), and the debt of a match undone after its row closed (#5535: an Undo
+ *   never sends). Those are settled with "Paid another way".
  * - Its last failure says Stripe may have refunded after all
  *   (`lastErrorSuggestsStripeMayHaveRefunded`): a re-arm runs outside Stripe's
  *   24-hour key window, and a refund made under the key before slice evidence
@@ -354,7 +376,7 @@ export function paidAnotherWayRefusal(
   // #5535: nothing sends a row held on the app's own refund, so its officer is told what to do instead of waiting.
   return heldOnAppRefund(operation.lastError)
     ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site."
-    : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way.";
+    : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }
 
 /** What a re-arm's send is read from: the row's stored plan, or a superseded intent's own charge (review S1). */

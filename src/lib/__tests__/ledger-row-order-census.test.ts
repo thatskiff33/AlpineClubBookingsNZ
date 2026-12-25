@@ -72,6 +72,9 @@ const RELATION_READ_KEYS = new Set(["select", "include", "where", "orderBy", "ta
  * they decide.
  */
 const UNORDERED_ROW_SETS: Record<string, string> = {
+  // #5535: a late-capture refund reserved with no card refund row yet, counted before an Undo owes a debt again.
+  "src/lib/card-plan-held-back.ts > readUnrowedReservedCentsByPayment":
+    "each charge's reserved cents, looked up by its id and added up per payment; a sum, whatever the order.",
   // #4380: the refunded captures among those the credit-release sweep recorded.
   "src/lib/credit-release-xero-payment.ts > followUpRecordedLateCaptures":
     "the intents of refunded captures, filtered to the late ones as a set; each gets the idempotent follow-up, whatever the order.",

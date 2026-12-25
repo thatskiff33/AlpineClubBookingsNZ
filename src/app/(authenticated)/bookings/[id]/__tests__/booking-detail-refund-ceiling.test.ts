@@ -30,6 +30,7 @@ function resolve(
       refundedAmountCents: options.refundedAmountCents ?? 7500,
       creditAppliedCents: 0,
       _count: { transactions: 1 },
+      dashboardRefundAnswers: [],
       recoveryOperations: options.recoveryOperations ?? [],
       refunds: [],
       manualRefundTasks,

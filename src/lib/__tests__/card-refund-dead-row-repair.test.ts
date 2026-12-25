@@ -184,6 +184,7 @@ function paymentOf(operation: DeadCardRefundOperation, refunds: Refund[] = [othe
     additionalAmountCents: 0,
     additionalPaymentStatus: null,
     transactions: [{ kind: "ADDITIONAL", status: "SUCCEEDED", amountCents: SUPERSEDED_CENTS }],
+    dashboardRefundAnswers: [],
     recoveryOperations: [
       {
         id: operation.id,
@@ -423,7 +424,7 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
         lastError: null,
         paymentIntentId: "pi_sup",
       };
-      const withReview = { ...payment, recoveryOperations: [...payment.recoveryOperations, review] } as unknown as DeadCardRefundPayment;
+      const withReview = { ...payment, dashboardRefundAnswers: [], recoveryOperations: [...payment.recoveryOperations, review] } as unknown as DeadCardRefundPayment;
       return { operation, payment: withReview, charges: repairChargeFacts(withReview, chargesOf() as never, stripeAgrees([refund])) };
     }
 
@@ -487,7 +488,7 @@ describe("procedure A, decided: lower a superseded refund to what its charge hol
       lastError: null,
       paymentIntentId: "pi_sup",
     };
-    const withSibling = { ...payment, recoveryOperations: [...payment.recoveryOperations, failedLater] } as unknown as DeadCardRefundPayment;
+    const withSibling = { ...payment, dashboardRefundAnswers: [], recoveryOperations: [...payment.recoveryOperations, failedLater] } as unknown as DeadCardRefundPayment;
     const decision = planOwedShrink({ operation, payment: withSibling, charges: repairChargeFacts(withSibling, chargesOf() as never, stripeAgrees([otherDoor()])) });
     expect(decision.kind).toBe("refuse");
   });

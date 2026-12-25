@@ -26,7 +26,7 @@ const LIVE = {
 // A card payment with a captured ledger row: the capture evidence a refunded
 // status needs to count in Net Collected (`getNetCollectedPaymentParts`).
 // #3372 (7 Oct 2026): no card refund outstanding unless a case says so.
-const CARD = { source: "STRIPE", _count: { transactions: 1 }, recoveryOperations: [], refunds: [] };
+const CARD = { source: "STRIPE", _count: { transactions: 1 }, recoveryOperations: [], refunds: [], dashboardRefundAnswers: [] };
 
 const EXPECTED_REPORT_STATUS_VALUES = [
   "PENDING",

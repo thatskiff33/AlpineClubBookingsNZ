@@ -1337,7 +1337,7 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
   });
 
   it.each([
-    [{ cardRefundState: "dead", cardRefundOwedCents: 1000 }, "$15.00", "$10.00 of the card refund is still owed: its retries ran out."],
+    [{ cardRefundState: "dead", cardRefundOwedCents: 1000 }, "$15.00", "$10.00 of the card refund is still owed, and is not being retried."],
     [
       { cardRefundState: "not_queued", cardRefundOwedCents: 2500, cardRefundRefusedCents: 1500, cardRefundUnansweredCents: 1000 },
       "$0.00",

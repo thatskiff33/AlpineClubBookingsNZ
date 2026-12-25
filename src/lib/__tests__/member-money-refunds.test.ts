@@ -955,7 +955,7 @@ describe("which debt a recovery row pays", () => {
     expect(cardRefundObligationOfRecoveryKey(row("edit_financial_review_refund_recovery_task"))).toEqual({ kind: "door", ref: { scope: "review", id: "task" } });
     expect(cardRefundObligationOfRecoveryKey(row("payment_recovery_refund_tx_pi", "REFUND_SUPERSEDED_PAYMENT"))).toEqual({ kind: "door", ref: { scope: "capture-return", id: "pi", ensureFaceCents: 700 } });
     expect(cardRefundObligationOfRecoveryKey(row("card_refund_failed_later_re_1"))).toEqual({ kind: "failed-later", stripeRefundId: "re_1" });
-    expect(cardRefundObligationOfRecoveryKey(row("card_refund_still_owed_record"))).toEqual({ kind: "still-owed", closeRecordId: "record" });
+    expect(cardRefundObligationOfRecoveryKey(row("card_refund_still_owed_record"))).toEqual({ kind: "still-owed", source: { kind: "part-close", recordId: "record" } });
     for (const key of ["organiser_child_refund_mod_x", "group_settlement_refund_recovery_s", "payment_recovery_cancel_tx_pi", "something_else"]) {
       expect(cardRefundObligationOfRecoveryKey(row(key))).toBeNull();
     }

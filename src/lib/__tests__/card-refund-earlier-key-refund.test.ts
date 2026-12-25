@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { describe, expect, it } from "vitest";
 import { earlierKeyRefundsToHold, type CardRefundSenderRow } from "@/lib/card-refund-earlier-key-refund";
+import { buildCardRefundOwedAfterUndoRecoveryKey, buildCardRefundStillOwedRecoveryKey } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundOperationRefundMetadata, refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
@@ -35,12 +36,13 @@ const stamped = (id: string, maker: CardRefundSenderRow, metadata = cardRefundOp
   refund(id, { ...metadata, [REFUND_SLICE_KEY_METADATA]: refundSliceStripeIdempotencyKey(cardRefundOperationStripeKeyPrefix(maker), slice()) });
 
 /** What holds `sending`: `failed` refunds are listed by Stripe but do not count, `counted` ones do both. */
-function holds(sending: CardRefundSenderRow, others: CardRefundSenderRow[], counted: Stripe.Refund[], failed: Stripe.Refund[] = []) {
+function holds(sending: CardRefundSenderRow, others: CardRefundSenderRow[], counted: Stripe.Refund[], failed: Stripe.Refund[] = [], carriedFrom: Record<string, string> = {}) {
   return earlierKeyRefundsToHold({
     operationId: sending.id,
     plan: sending.allocationPlan as unknown as RefundAllocationSlice[],
     paymentTransactionId: "charge",
     rows: [sending, ...others],
+    carriedFrom: new Map(Object.entries(carriedFrom)),
     listed: [...counted, ...failed],
     counted,
   });
@@ -115,5 +117,40 @@ describe("a refund whose slice key a row of this debt builds", () => {
   it("ignores a refund this plan is marked with, and a slice already made", () => {
     const made = { ...raised, allocationPlan: row("plan", { allocationPlan: [slice({ madeRefundId: "re_mine" })] }).allocationPlan };
     expect(holds(made, [cancel], [stamped("re_app", cancel), stamped("re_mine", cancel)], [refund("re_dashboard")])).toEqual([]);
+  });
+});
+
+/** An Undo of a closed match, and a part "Paid another way" close, move the debt with no refund failing (INV-PAY-176, INV-PAY-122). */
+describe("a debt owed again on a row of its own", () => {
+  const first = cancellation([slice({ owedAgain: true })]);
+  const UNDONE = buildCardRefundOwedAfterUndoRecoveryKey("answer1");
+  const PART = buildCardRefundStillOwedRecoveryKey("record1");
+  const owedAgain = (key: string, id: string, allocationPlan: RefundAllocationSlice[]) => row(id, { idempotencyKey: key, stripeKeyPrefix: key, allocationPlan });
+  const undone = owedAgain(UNDONE, "undone", [slice({ undoneRefundId: "re_first" })]);
+  const link = { [UNDONE]: "cancel" };
+
+  it("MUTATION: holds on the first row's own refund, with its slice key or its metadata alone", () => {
+    expect(holds(undone, [first], [stamped("re_app", first)], [], link)).toEqual(["re_app"]);
+    expect(holds(undone, [first], [unstamped("re_app", first)], [], link)).toEqual(["re_app"]);
+    expect(holds(undone, [first], [stamped("re_app", first)])).toEqual([]); // what finds it is the link
+  });
+  it("MUTATION: holds a row raised when the refund that paid it failed, through a chain of Undos", () => {
+    const NEXT = buildCardRefundOwedAfterUndoRecoveryKey("answer2");
+    const second = owedAgain(NEXT, "second", [slice({ madeRefundId: "re_dashboard" })]);
+    const raised = raisedFor("re_dashboard", "second");
+    const chain = { ...link, [NEXT]: "undone" };
+    expect(holds(raised, [second, undone, first], [stamped("re_app", first)], [refund("re_dashboard")], chain)).toEqual(["re_app"]);
+    expect(holds(raised, [second, undone, first], [stamped("re_app", undone)], [refund("re_dashboard")], chain)).toEqual(["re_app"]);
+  });
+  it("MUTATION: holds the rest a part close left, on the whole refund the closed row sent", () => {
+    const rest = owedAgain(PART, "rest", [slice({ amountCents: 1_500 })]);
+    const closed = cancellation();
+    expect(holds(rest, [closed], [stamped("re_app", closed)], [], { [PART]: "cancel" })).toEqual(["re_app"]);
+    expect(holds(rest, [closed], [unstamped("re_app", closed)], [], { [PART]: "cancel" })).toEqual(["re_app"]);
+  });
+  it("MUTATION: sends the rest beside a refund that paid another slice of the closed row", () => {
+    const rest = owedAgain(PART, "rest", [slice({ amountCents: 1_500 })]);
+    const closed = cancellation([slice({ madeRefundId: "re_app" }), slice({ amountCents: 2_500 })]);
+    expect(holds(rest, [closed], [stamped("re_app", closed)], [], { [PART]: "cancel" })).toEqual([]);
   });
 });

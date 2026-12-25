@@ -1,5 +1,6 @@
 import { PaymentStatus, PaymentTransactionKind, Prisma } from "@prisma/client";
 
+import { LIVE_DASHBOARD_ANSWERS_READ } from "@/lib/card-refund-live-answers";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { CARD_REFUND_OPERATION_WHERE } from "@/lib/open-card-refund-owed";
 import { netCollectedScopedPayments, summarizeCollectedCash, type CollectedCashSummary, type NetCollectedPaymentRow } from "@/lib/payment-net-collected";
@@ -174,6 +175,7 @@ export const netCollectedCardRefundSelect = Prisma.validator<Prisma.PaymentSelec
     orderBy: RECORDED_CARD_REFUND_ORDER_BY,
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
   },
+  dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ, // #5535
 });
 
 export const netCollectedPaymentSelect = Prisma.validator<Prisma.PaymentSelect>()({

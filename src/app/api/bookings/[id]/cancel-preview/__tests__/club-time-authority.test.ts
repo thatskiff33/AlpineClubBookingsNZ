@@ -91,7 +91,7 @@ vi.mock("@/lib/prisma", () => ({
           status: "SUCCEEDED", amountCents: 40_000, refundedAmountCents: 0, stripePaymentIntentId: null, additionalPaymentIntentId: null,
           transactions: [{ id: "txn-1", source: "STRIPE", stripePaymentIntentId: "pi_1", status: "SUCCEEDED", amountCents: 40_000, refundedAmountCents: 0, createdAt: new Date("2026-06-01T00:00:00.000Z") }],
           // ALP-1033: no open card refund row owes the charge.
-          recoveryOperations: [], refunds: [],
+          recoveryOperations: [], refunds: [], dashboardRefundAnswers: [],
         }),
       },
       // ALP-1054: no card refund is reserved and unrecorded on the charge.

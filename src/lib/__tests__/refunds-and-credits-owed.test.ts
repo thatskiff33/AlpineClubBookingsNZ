@@ -322,6 +322,7 @@ describe("a refused edit refund counts in Refunds owed (#4083)", () => {
     amountCents: 20_000,
     refundedAmountCents: 6_000,
     capturedLedgerRows: 2,
+    dashboardRefundAnswers: [],
     recoveryOperations: [
       {
         id: "op-edit-refund-refused",
@@ -446,6 +447,7 @@ describe("#3924 round 4 (M7): a hand-back promised on a payment that shows no ca
       status: "PARTIALLY_REFUNDED",
       source: "INTERNET_BANKING",
       _count: { transactions: 0 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
     };

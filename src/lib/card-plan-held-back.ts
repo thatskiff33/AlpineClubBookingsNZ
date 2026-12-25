@@ -50,11 +50,11 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import { assertGlobalLockHeld } from "@/lib/global-lock-held";
 import { readOpenRefundReservationsOnCharges } from "@/lib/member-money";
-import { isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
-import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents } from "@/lib/open-card-refund-owed-by-charge";
-import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, openCardRefundOwedCents, parseRefundAllocationPlan, type CardRefundOwedPaymentRow } from "@/lib/open-card-refund-owed";
+import { openCardRefundOwedByTransaction, openPlanlessCardRefundUnsentCents, owedBesideSetAsideRefundsByTransaction } from "@/lib/open-card-refund-owed-by-charge";
+import { compareLedgerRowsNewestFirst, compareLedgerRowsOldestFirst, LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { isStripeKeyOfSenderPrefix } from "@/lib/payment-recovery-keys";
-import { planCardRefundFromLedger } from "@/lib/payment-transactions";
+import { isCapturedTransactionStatus, isStripeTransaction, planCardRefundFromLedger } from "@/lib/payment-transactions";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 
@@ -126,6 +126,21 @@ export function unrowedReservedCentsByTransaction(
 }
 
 /**
+ * #5535 (`INV-PAY-176`): THE CHARGES A DEBT AN OFFICER PAYS ANOTHER WAY COMES OUT OF once its own charge is empty: the bank
+ * transfers, newest first, then the card charges, oldest first. The debt left the card by hand, so the cash a card refund
+ * can still send is the last it takes, and a late capture's own charge, the newest and refunded whole or not at all
+ * (`INV-PAY-178`), the very last. One order for what such a debt holds here and for what its close writes
+ * (`closeCardRefundPaidAnotherWay`), so the close takes what was held (`INV-SSOT`). Pure.
+ */
+export function chargesForDebtPaidAnotherWay<Charge extends Pick<CardPlanCharge, "source" | "stripePaymentIntentId" | "status" | "createdAt" | "insertionSeq">>(charges: readonly Charge[]): Charge[] {
+  const captured = charges.filter((charge) => isCapturedTransactionStatus(charge.status));
+  return [
+    ...captured.filter((charge) => !isStripeTransaction(charge)).sort(compareLedgerRowsNewestFirst),
+    ...captured.filter((charge) => isStripeTransaction(charge)).sort(compareLedgerRowsOldestFirst),
+  ];
+}
+
+/**
  * Pure: the cents of each charge a new card plan leaves alone, by transaction
  * id, summed per charge and capped at what the charge still holds:
  * - the superseded-capture hold-back (`supersededByTransaction`);
@@ -138,7 +153,14 @@ export function unrowedReservedCentsByTransaction(
  *   a missing plan, after the superseded hold-back and (money re-review R1)
  *   what the stored-plan rows owe and the refunds in flight - if those send first, their charges hold
  *   that much less, so the derived plan lands past them. Each row placed holds
- *   back its cents from the next, as its made refund will.
+ *   back its cents from the next, as its made refund will;
+ * - (#5535) where a dashboard refund an officer said paid no such debt left the
+ *   charge, what the debts there owe beyond what the charge still holds, placed
+ *   on the other charges before any plan-less row, in the order its close will
+ *   take them (`chargesForDebtPaidAnotherWay`): a debt is paid out of what the
+ *   payment holds, so no plan and no cancellation's base may take it as free. A
+ *   superseded refund owed again is in both readings above
+ *   (`supersededOwedAgainHeldByTransaction`), and is placed once.
  * A slice naming no charge of the payment holds nothing.
  *
  * `planningOperationId` (ALP-1033) is the plan-less row the runner is deriving
@@ -148,22 +170,41 @@ export function unrowedReservedCentsByTransaction(
  */
 export function cardPlanHeldBackByTransaction(input: {
   supersededByTransaction: ReadonlyMap<string, number>;
+  supersededOwedAgainHeldByTransaction?: ReadonlyMap<string, number>;
   payment: CardRefundOwedPaymentRow;
   charges: readonly CardPlanCharge[];
   planningOperationId?: string;
   inFlightByTransaction?: ReadonlyMap<string, number>;
 }): Map<string, number> {
-  const { supersededByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
+  const { supersededByTransaction, supersededOwedAgainHeldByTransaction, payment, charges, planningOperationId, inFlightByTransaction } = input;
   const owed = openCardRefundOwedByTransaction(payment);
   for (const [transactionId, cents] of inFlightByTransaction ?? []) owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
   // What a plan-less row's derived plan lands past: the superseded hold-back, what stored plans owe and refunds in flight, then each row placed before.
   const heldBackByTransaction = new Map(supersededByTransaction);
   for (const [transactionId, owedCents] of owed) heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + owedCents);
-  for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) {
-    for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) {
-      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
-      heldBackByTransaction.set(slice.paymentTransactionId, (heldBackByTransaction.get(slice.paymentTransactionId) ?? 0) + slice.amountCents);
+  const hold = (transactionId: string, cents: number) => {
+    owed.set(transactionId, (owed.get(transactionId) ?? 0) + cents);
+    heldBackByTransaction.set(transactionId, (heldBackByTransaction.get(transactionId) ?? 0) + cents);
+  };
+  /** Holds what an officer will pay another way on the charges its close will write it to. */
+  const placeAsItsClose = (cents: number) => {
+    let leftCents = cents;
+    for (const charge of chargesForDebtPaidAnotherWay(charges)) {
+      const heldCents = heldBackByTransaction.get(charge.id) ?? 0;
+      const takenCents = refundHeadroomIncrementCents(charge, heldCents + leftCents) - refundHeadroomIncrementCents(charge, heldCents);
+      if (takenCents > 0) hold(charge.id, takenCents);
+      leftCents -= takenCents;
     }
+  };
+  for (const [transactionId, owedCents] of owedBesideSetAsideRefundsByTransaction(payment)) {
+    const inBothCents = supersededOwedAgainHeldByTransaction?.get(transactionId) ?? 0;
+    const heldCents = (heldBackByTransaction.get(transactionId) ?? 0) - inBothCents;
+    const charge = charges.find((row) => row.id === transactionId);
+    const beyondCents = Math.min(owedCents, heldCents - (charge ? refundHeadroomIncrementCents(charge, heldCents) : 0));
+    if (beyondCents > 0) placeAsItsClose(beyondCents);
+  }
+  for (const cents of openPlanlessCardRefundUnsentCents(payment, planningOperationId)) {
+    for (const slice of planCardRefundFromLedger(charges, cents, heldBackByTransaction).slices) hold(slice.paymentTransactionId, slice.amountCents);
   }
   const held = new Map(supersededByTransaction);
   for (const [transactionId, owedCents] of owed) {
@@ -183,7 +224,7 @@ export function cardPlanHeldBack(input: {
 }): CardPlanHeldBack {
   const { superseded, payment, ...rest } = input;
   if (!payment) return { superseded, byTransaction: superseded.byTransaction, owedHeldCents: 0 };
-  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, payment, ...rest });
+  const byTransaction = cardPlanHeldBackByTransaction({ supersededByTransaction: superseded.byTransaction, supersededOwedAgainHeldByTransaction: superseded.owedAgainHeldByTransaction, payment, ...rest });
   let heldCents = 0;
   for (const cents of byTransaction.values()) heldCents += cents;
   return { superseded, byTransaction, owedHeldCents: Math.max(0, heldCents - superseded.totalCents) };
@@ -268,6 +309,33 @@ export async function readUnrowedReservedCentsOnCharge(db: CardPlanHeldBackDb, p
   const { payment } = await readOpenCardRefundDebt(db, paymentId);
   if (!payment) return 0;
   return (await readUnrowedReservedCents(db, payment, [{ id: transactionId }], undefined)).get(transactionId) ?? 0;
+}
+
+/**
+ * #5535 (`INV-PAY-176`): the same cents over every charge of each payment, by payment id, for the reading of whether an
+ * undone match's debt could be owed again beside them (`closedMatchUndo`). One query for the rows and one for the
+ * reservations, however many payments; a payment with none reserved has no entry.
+ */
+export async function readUnrowedReservedCentsByPayment(
+  db: Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation"> & Parameters<typeof readOpenRefundReservationsOnCharges>[0],
+  payments: readonly { id: string }[],
+): Promise<Map<string, number>> {
+  const paymentIds = [...new Set(payments.map((payment) => payment.id))];
+  const charges = await db.paymentTransaction.findMany({ where: { paymentId: { in: paymentIds } }, select: { id: true, paymentId: true } });
+  const reservations = await readOpenRefundReservationsOnCharges(db, charges.map((charge) => charge.id));
+  if (reservations.length === 0) return new Map();
+  const rows = await db.paymentRecoveryOperation.findMany({
+    where: { paymentId: { in: paymentIds }, ...CARD_REFUND_OPERATION_WHERE },
+    select: { id: true, type: true, status: true, idempotencyKey: true, bookingId: true, stripeKeyPrefix: true },
+  });
+  const openPrefixes = rows.filter((row) => isOpenCardRefundOperationStatus(row.status)).map(cardRefundOperationStripeKeyPrefix);
+  const reserved = unrowedReservedCentsByTransaction(reservations, openPrefixes);
+  const byPayment = new Map<string, number>();
+  for (const { id, paymentId } of charges) {
+    const cents = reserved.get(id) ?? 0;
+    if (cents > 0) byPayment.set(paymentId, (byPayment.get(paymentId) ?? 0) + cents);
+  }
+  return byPayment;
 }
 
 /**
