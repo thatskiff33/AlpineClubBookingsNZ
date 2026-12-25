@@ -757,6 +757,7 @@ describe("redact-sensitive-json", () => {
       "token: Bearer (x)newPassword=Basic 'hush'",
       "token: Bearer x.secret= hush",
       "secret: xtoken:Bearer hush",
+      'secret=abc\\nnewPassword:"x"\\n\\"Proxy-Authorization\\":\\"Bearer hush\\"',
     ])("hides the second of two credentials that run together: %s", (line) => {
       expect(redactSensitiveText(line)).not.toContain("hush");
     });

@@ -277,7 +277,7 @@ const QUOTED_VALUE = `(?:"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*')`;
  * holds one keeps what follows it.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(?:(${QUOTED_VALUE})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*)((?:${QUOTED_VALUE}[^,\\s;&]*|[^,\\s;&](?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION})[^,\\s;&])*)))`,
+  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(?:(${QUOTED_VALUE})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*)((?:${QUOTED_VALUE}|[^,\\s;&])(?:(?!\\b(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION})[^,\\s;&])*))`,
   "gi"
 );
 /**
