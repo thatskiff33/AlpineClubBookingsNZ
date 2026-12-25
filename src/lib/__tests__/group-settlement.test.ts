@@ -2898,7 +2898,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
     );
     // A claimed joiner is CONFIRMED from then on, so the attach's re-total sees them.
     mocks.bookingUpdateMany.mockImplementation(
-      async ({ where, data }: { where: { id: string }; data: { status?: BookingStatus } }) => {
+      async ({ where, data }: { where: { id: string }; data: { status?: (typeof rows)[number]["status"] } }) => {
         const row = rows.find((candidate) => candidate.id === where.id);
         if (row && data.status) row.status = data.status;
         return { count: 1 };
