@@ -20,9 +20,8 @@ export function DiscardedChoicesNotice({
       {promoCodes.length > 0 && (
         <p>
           {promoCodes.length === 1
-            ? `Promo code ${promoCodes[0]} was taken off.`
-            : `Promo codes ${promoCodes.join(", ")} were taken off.`}{" "}
-          Apply it again below if this booking should still have it.
+            ? `Promo code ${promoCodes[0]} was taken off. Apply it again below if this booking should still have it.`
+            : `Promo codes ${promoCodes.join(", ")} were taken off. Apply them again below if this booking should still have them.`}
         </p>
       )}
       {creditCameOff && <p>Account credit was unticked. Tick it again below to use it.</p>}

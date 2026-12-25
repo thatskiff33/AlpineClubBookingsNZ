@@ -33,11 +33,12 @@ const codesOf = (promos: PromoResult[]) => promos.flatMap((promo) => (promo.code
  * each is worked out for ONE party, stay and lodge. A discount in particular is
  * a sum of cents, not a rule: taken off another party's quote it shows a wrong
  * total. So a page that changes the party, the stay or the lodge calls
- * `discardPrice`, which drops all three together, and has no way to drop one and
- * forget another.
+ * `discardPrice`, which drops the three together. The page still holds the party
+ * and the stay, so it has to make that call; both pages keep it beside the setter.
  *
  * `discarded` is what a page shows to say a code has to be applied again. A code
- * leaves it when it is applied again, and credit when it is ticked again.
+ * leaves it when it is applied again, or when it is the only one left and another
+ * is applied in its place. Credit leaves it when it is ticked again.
  */
 export function useBookingPrice<Quote>() {
   const [price, setPrice] = useState<BookingPrice<Quote>>(NO_PRICE);
@@ -49,8 +50,11 @@ export function useBookingPrice<Quote>() {
   const setAppliedPromos = useCallback((next: SetStateAction<PromoResult[]>) => {
     setPrice((current) => {
       const appliedPromos = typeof next === "function" ? next(current.appliedPromos) : next;
-      const applied = new Set(codesOf(appliedPromos));
-      const promoCodes = current.discarded.promoCodes.filter((code) => !applied.has(code));
+      const applied = codesOf(appliedPromos);
+      const waiting = current.discarded.promoCodes;
+      const before = new Set([...waiting, ...codesOf(current.appliedPromos)]);
+      const replaced = waiting.length === 1 && applied.some((code) => !before.has(code));
+      const promoCodes = replaced ? [] : waiting.filter((code) => !applied.includes(code));
       return { ...current, appliedPromos, discarded: { ...current.discarded, promoCodes } };
     });
   }, []);
@@ -63,7 +67,7 @@ export function useBookingPrice<Quote>() {
     }));
   }, []);
 
-  /** The party, the stay or the lodge changed. `keepCredit` is for one that keeps the credit tick. */
+  /** The party, the stay or the lodge changed. `keepCredit` leaves the credit tick, for a stay put back as it was. */
   const discardPrice = useCallback(({ keepCredit = false }: { keepCredit?: boolean } = {}) => {
     setPrice(({ appliedPromos, useCredit, discarded }) => ({
       priceQuote: null,

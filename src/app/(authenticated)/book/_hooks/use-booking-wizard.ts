@@ -665,6 +665,7 @@ export function useBookingWizard() {
     }
   }
 
+  /** Every way the booker changes who is on the booking: it drops what was worked out for the old party. */
   function handleGuestsChange(nextGuests: GuestData[]) {
     setGuests(nextGuests);
     discardPrice();
@@ -1160,9 +1161,7 @@ export function useBookingWizard() {
     if (partyAtCeiling(guests)) return;
     if (fm.canBeBooked === false) return;
     const dateStrings = getBookingDateStrings();
-    discardPrice();
-    setMemberNightConflicts([]);
-    setGuests([
+    handleGuestsChange([
       ...guests,
       {
         firstName: fm.firstName,
@@ -1203,8 +1202,7 @@ export function useBookingWizard() {
    *
    * The relink itself is `relinkCollidingGuestToMember`, which matches by
    * NORMALISED NAME and never by index; what stays here is the wizard's own
-   * bookability precondition and what every party change drops: the price
-   * (`discardPrice`) and the member-night conflicts.
+   * bookability precondition.
    */
   function bookCollidingGuestAsDependant(
     normalizedName: string,
@@ -1217,17 +1215,15 @@ export function useBookingWizard() {
       familyMember,
     );
     if (!next) return;
-    setGuests(next);
-    discardPrice();
-    setMemberNightConflicts([]);
+    handleGuestsChange(next);
   }
 
   /**
    * Add a member the booker found through MG3's finder (#2308).
    *
    * A member guest changes the party as a family member does — it prices at
-   * member rates and counts toward the group discount — so it drops the same
-   * things: the price (`discardPrice`) and the member-night conflicts.
+   * member rates and counts toward the group discount — so it goes through
+   * `handleGuestsChange` too.
    *
    * The three guards are the family path's three guards: already added, at
    * capacity, and — the difference — no `canBeBooked` check, because the finder
@@ -1247,9 +1243,7 @@ export function useBookingWizard() {
     if (partyAtCeiling(guests)) return;
     const dateStrings = getBookingDateStrings();
     setMemberGuestAddError(null);
-    discardPrice();
-    setMemberNightConflicts([]);
-    setGuests([
+    handleGuestsChange([
       ...guests,
       {
         firstName: candidate.firstName,

@@ -346,6 +346,22 @@ describe("what the officer is told", () => {
     expect(notice()).not.toBeInTheDocument()
   })
 
+  it("goes once another code is applied in its place, and then names only that one", async () => {
+    await reachReview()
+    await applyCode()
+    await click("Back")
+    await click("Two visitors")
+    await toReview()
+    await applyCode("WINTER")
+    expect(notice()).not.toBeInTheDocument()
+    await click("Back")
+    await click("One visitor")
+    await toReview()
+    expect(
+      screen.getByText("Promo code WINTER was taken off. Apply it again below if this booking should still have it."),
+    ).toBeInTheDocument()
+  })
+
   it("covers the credit tick, which then asks for the new price", async () => {
     availableCreditCents = 90_000
     await reachReview()

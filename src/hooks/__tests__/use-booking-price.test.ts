@@ -53,6 +53,19 @@ describe("useBookingPrice", () => {
     expect(price.current.discarded).toEqual({ promoCodes: ["EARLY10"], credit: false });
   });
 
+  it("forgets the last code waiting once another is applied in its place, not one of several", () => {
+    const price = priced("EARLY10", "WINTER");
+    const apply = (code: string) =>
+      act(() => price.current.setAppliedPromos((current) => [...current, promo(code)]));
+    act(() => price.current.discardPrice());
+    apply("SPRING");
+    expect(price.current.discarded.promoCodes).toEqual(["EARLY10", "WINTER"]);
+    apply("WINTER");
+    expect(price.current.discarded.promoCodes).toEqual(["EARLY10"]);
+    apply("SUMMER");
+    expect(price.current.discarded.promoCodes).toEqual([]);
+  });
+
   it("keeps the credit tick for a change that asks it to", () => {
     const price = priced("EARLY10");
     act(() => price.current.discardPrice({ keepCredit: true }));

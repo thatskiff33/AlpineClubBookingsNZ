@@ -339,8 +339,8 @@ export default function AdminBookPage() {
     setPriceLoading(false);
   }
 
-  // The party and the stay change only here, because the quote, the codes and
-  // the credit choice were worked out for the ones being replaced.
+  // One booking's party and stay change only here, because the quote, the codes
+  // and the credit choice were worked out for the ones being replaced.
   function changeGuests(next: GuestData[]) {
     invalidatePendingQuote();
     setGuests(next);

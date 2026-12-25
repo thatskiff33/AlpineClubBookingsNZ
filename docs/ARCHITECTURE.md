@@ -2094,7 +2094,7 @@ and its state machine (the wizard's state, effects, and handlers) in the
 `src/app/(authenticated)/book/_hooks/use-booking-wizard` hook, with the page
 shell as a thin consumer that renders the step views. The quote, promo codes and
 credit tick live in `src/hooks/use-booking-price`, which the wizard and the
-booking desk share, so whatever changes the booking drops all three together. Shared admin/member logic lives in
+booking desk share: a change to the guests, dates or lodge discards them there. Shared admin/member logic lives in
 `src/lib/`: `admin-member-xero-actions` wraps the Xero contact actions used by
 both the members list and detail page, `member-serialization` centralises DTO
 shape, `member-lifecycle-actions` owns archive/delete request handling, and
