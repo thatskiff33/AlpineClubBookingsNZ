@@ -32,6 +32,9 @@ const SAVE_DEBOUNCE_MS = 250;
  */
 export type RestoredWorkNotice = "kept" | "datesDropped";
 
+/** The wizard's own inputs; this hook adds whose they are and the attempt key. */
+type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
+
 /**
  * Keeps the booking wizard's inputs in this tab and brings them back (#4950).
  *
@@ -50,6 +53,10 @@ export type RestoredWorkNotice = "kept" | "datesDropped";
  * starts keeping only once the visit has dates: a Join that fills nothing in
  * (a finished work party, an unbookable lodge) leaves the older kept copy as
  * it was for the next plain visit.
+ *
+ * It also holds the key of the create press the server has not answered for yet
+ * (`INV-PAY-182`, `use-booking-attempt.ts`), so a reload presses with the same one.
+ * A Join visit takes over that key and nothing else.
  */
 export function useWizardWorkPersistence({
   enabled,
@@ -64,7 +71,7 @@ export function useWizardWorkPersistence({
   onRestore,
 }: {
   enabled: boolean;
-  /** Skip the restore, and keep this visit's work once it has dates. */
+  /** Bring back only the press key, and keep this visit's work once it has dates. */
   freshEntry?: boolean;
   memberId: string | null;
   lodges: readonly LodgeOption[];
@@ -73,19 +80,25 @@ export function useWizardWorkPersistence({
   lodgesForbidden: boolean;
   today: CalendarDate;
   /** The inputs to keep now, or null when there is nothing worth keeping. */
-  work: Omit<SavedWizardWork, "memberId"> | null;
+  work: KeepableWork | null;
   onRestore: (work: SavedWizardWork) => void;
 }) {
   const [restoreSettled, setRestoreSettled] = useState(false);
   const [restoredWorkNotice, setRestoredWorkNotice] =
     useState<RestoredWorkNotice | null>(null);
   const stoppedRef = useRef(false);
-  const pendingSaveRef = useRef<SavedWizardWork | null>(null);
+  const leftRef = useRef(false);
+  const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
+  /** The inputs as last rendered, saved or not, for a save that cannot wait. */
+  const currentWorkRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
+  const attemptKeyRef = useRef<string | null>(null);
   const applyRestoredWork = useEffectEvent(onRestore);
 
   useEffect(() => {
     if (restoreSettled || !enabled || stoppedRef.current) return;
     if (freshEntry) {
+      if (!memberId) return;
+      attemptKeyRef.current = loadWizardWork(memberId)?.attemptKey ?? null;
       setRestoreSettled(true);
       return;
     }
@@ -93,6 +106,8 @@ export function useWizardWorkPersistence({
     // the member's work away. A refusal (forbidden) means no lodge is bookable.
     if (!memberId || lodgesLoading || lodgesFailed) return;
     const saved = loadWizardWork(memberId);
+    // Kept even when the rest is thrown away: the press may still have booked.
+    if (saved) attemptKeyRef.current = saved.attemptKey;
     const restored =
       saved && !lodgesForbidden
         ? reconcileRestoredWork(saved, {
@@ -100,7 +115,8 @@ export function useWizardWorkPersistence({
             today,
           })
         : null;
-    if (saved && !restored) clearWizardWork();
+    // A copy still holding a key stays until the next save writes over it.
+    if (saved && !restored && saved.attemptKey === null) clearWizardWork();
     if (saved && restored) {
       applyRestoredWork(restored);
       const datesDropped = saved.checkIn !== null && restored.checkIn === null;
@@ -139,7 +155,7 @@ export function useWizardWorkPersistence({
     const pending = pendingSaveRef.current;
     pendingSaveRef.current = null;
     // Every way of stopping empties the pending save, so none is left here.
-    if (pending) saveWizardWork(pending);
+    if (pending) saveWizardWork({ ...pending, attemptKey: attemptKeyRef.current });
   }, []);
 
   // Serialised so the save effect runs when the CONTENT changes, not on every
@@ -151,9 +167,11 @@ export function useWizardWorkPersistence({
   useEffect(() => {
     if (serialisedWork === null || stoppedRef.current) {
       pendingSaveRef.current = null;
+      currentWorkRef.current = null;
       return;
     }
     pendingSaveRef.current = JSON.parse(serialisedWork) as SavedWizardWork;
+    currentWorkRef.current = pendingSaveRef.current;
     const timer = window.setTimeout(flushPendingSave, SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [serialisedWork, flushPendingSave]);
@@ -161,21 +179,42 @@ export function useWizardWorkPersistence({
   // Leaving by a link unmounts the wizard; leaving by refresh or close fires
   // `pagehide`. Either way the last change is written before it is lost.
   useEffect(() => {
+    leftRef.current = false;
     window.addEventListener("pagehide", flushPendingSave);
     return () => {
       window.removeEventListener("pagehide", flushPendingSave);
       flushPendingSave();
+      leftRef.current = true;
     };
   }, [flushPendingSave]);
+
+  const readAttemptKey = useCallback(() => attemptKeyRef.current, []);
+
+  /**
+   * Hold the press's key, or null once the server has answered for it. Written
+   * straight away, not after the delay: the caller is about to send a request
+   * whose reply a reload can lose. A reply that lands after the member has left
+   * the page changes nothing: they never read it, so the kept key must still find
+   * that booking, and a newer visit may have saved over this one's work.
+   */
+  const keepAttemptKey = useCallback((attemptKey: string | null) => {
+    if (leftRef.current) return;
+    attemptKeyRef.current = attemptKey;
+    if (currentWorkRef.current && !stoppedRef.current) {
+      saveWizardWork({ ...currentWorkRef.current, attemptKey });
+    }
+  }, []);
 
   /**
    * The booking has left the wizard (submitted, waitlisted, saved as a draft,
    * or sent as an exception request): forget the work and keep nothing more
-   * for the rest of this visit.
+   * for the rest of this visit. Not once the member has left with a press
+   * unanswered: the card step they never saw is reached by pressing again.
    */
   const stopKeepingWork = useCallback(() => {
     stoppedRef.current = true;
     pendingSaveRef.current = null;
+    if (leftRef.current && attemptKeyRef.current !== null) return;
     clearWizardWork();
     setRestoredWorkNotice(null);
   }, []);
@@ -201,6 +240,8 @@ export function useWizardWorkPersistence({
     restoreSettled,
     restoredWorkNotice,
     noteDatesDropped,
+    readAttemptKey,
+    keepAttemptKey,
     stopKeepingWork,
     startAgain,
   };

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { bookingAmountOwedCents, type BookingAmountOwed } from "@/lib/booking-payment-state";
+import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
 
 /**
@@ -14,9 +15,11 @@ import { deriveBookingAppliedCreditCents } from "@/lib/member-credit";
  * full worth by design, #3864, and does not read this): the `/pay/<token>` page and its card intent, the pay-link
  * emails, the booking page (its narrative, pay card and
  * `{amountDue}` token, read once per page load), the member's card intent
- * (`create-payment-intent`, both reads, the second under its transaction) and
- * the member dashboard's Payment Owed card (`member-dashboard.ts`, #4944). So
- * a page, the email a member opens it from and the charge cannot disagree.
+ * (`create-payment-intent`, both reads, the second under its transaction), and,
+ * through `readBookingOwnDueCents` below, the member dashboard's Payment Owed
+ * card (`member-dashboard.ts`, #4944) and the answer to a repeated press of a
+ * create button (`booking-create-replay.ts`, ALP-1093). So a page, the email a
+ * member opens it from and the charge cannot disagree.
  *
  * NOT "IS IT PAID?" (#4069, `INV-PAY-159`). This sizes what an UNPAID booking's
  * pay step asks; it takes off credit, never cash already received. Whether a
@@ -63,4 +66,17 @@ export async function readBookingAmountOwed(
     appliedCreditCents,
   });
   return { owedCents, dueCents: Math.max(0, owedCents), appliedCreditCents };
+}
+
+/**
+ * What a booking's own price still asks for now: the floored `dueCents`, or 0
+ * without a read once the booking is not payment-owed or its payment has succeeded.
+ */
+export async function readBookingOwnDueCents(booking: {
+  id: string;
+  status: string;
+  finalPriceCents: number;
+  payment: { status: string; changeFeeCents: number | null } | null;
+}): Promise<number> {
+  return isBookingOwnAmountOwed(booking) ? (await readBookingAmountOwed(booking)).dueCents : 0;
 }
