@@ -72,7 +72,7 @@ export interface MatchedDebtPaidBy {
   stripeRefundId: string;
   /** What its slice carries once the match is off it: that refund's mark, and any other refund of ours still noted there. */
   mark: Pick<RefundAllocationSlice, "madeRefundId" | "ownRefundIds">;
-  /** The other open rows that owe more then: by amount alone, that refund had counted on them. */
+  /** The open rows that owe more then, this one's other slices among them: by amount alone, that refund had counted on them. */
   owedElsewhere: Array<{ operationId: string; cents: number }>;
   /** By amount alone it counted on another row, closed before the refund was recorded: one paid by bank reads as paid back twice. */
   countedLate: boolean;
@@ -117,7 +117,7 @@ export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { o
   });
   const paidBy = (stripeRefundId: string, mark: MatchedDebtPaidBy["mark"]): MatchedDebtPaidBy => {
     const rows = withPlan(payment, matched.id, plannedSlices(matched).map((slice) => (slice.madeRefundId === match.stripeRefundId ? { ...slice, ...mark } : slice)));
-    return { stripeRefundId, mark, owedElsewhere: openRowsOwingMore(payment, onceUndone(payment, match.stripeRefundId, rows), matched.id), countedLate: late.has(stripeRefundId) };
+    return { stripeRefundId, mark, owedElsewhere: openRowsOwingMore(payment, onceUndone(payment, match.stripeRefundId, rows)), countedLate: late.has(stripeRefundId) };
   };
   const notes = debt.ownRefundIds ?? [];
   const own = payment.refunds.filter((refund) => notes.includes(refund.stripeRefundId) && free(refund) && !marked.has(refund.stripeRefundId) && !spent.has(refund.stripeRefundId));

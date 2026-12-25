@@ -165,6 +165,17 @@ describe("the app's own refund, recorded after an equal debt had closed without 
     expect(refusal).toBe(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: true }));
   });
 
+  // The same, the third debt being another slice of this very row.
+  it("MUTATION: is refused where another slice of the open row itself would read as owed, its own refund having paid it", () => {
+    const slices = [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }, { paymentTransactionId: "txn-1", amountCents: 8_000 }];
+    const e = paidByBank({ createdAt: new Date(RAISED.getTime() + 60_000) });
+    const base = three(e);
+    const held = { ...base, refundedAmountCents: 24_000, recoveryOperations: [row({ status: "FAILED", succeededAt: null, amountCents: 16_000, allocationPlan: slices }), e],
+      refunds: [...base.refunds, { ...own, stripeRefundId: "re_z", createdAt: new Date(LATER.getTime() + 60_000), stripeCreatedAt: new Date(REFUNDED.getTime() + 60_000) }] } as DeadCardRefundPayment;
+    const { refusal } = dashboardMatchUndoStanding(held, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, { now: LATER, reservedCents: 0, cameOff: [] });
+    expect(refusal).toBe(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: true }));
+  });
+
   // Its slice's mark, or an officer, says which debt it paid: that $80.00 is spent, and this debt is owed.
   it.each([["still closed on the match", row()], ["open", row({ status: "FAILED", succeededAt: null })]])("MUTATION: does not count for this debt, %s, once a mark says it paid the other one", (_, matched) => {
     const marked = paidByBank({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_own" }] });

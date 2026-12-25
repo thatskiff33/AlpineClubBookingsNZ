@@ -642,10 +642,10 @@ export function unsentSliceCents(slice: CardRefundSlice): number {
 }
 
 /** #5535: the open rows that have more still to send in one reading of a payment than in the one before it, and by how much. */
-export function openRowsOwingMore(before: CardRefundAttributionRow, after: CardRefundAttributionRow, exceptId: string | null = null): Array<{ operationId: string; cents: number }> {
+export function openRowsOwingMore(before: CardRefundAttributionRow, after: CardRefundAttributionRow): Array<{ operationId: string; cents: number }> {
   const unsent = (payment: CardRefundAttributionRow) =>
     attributeRecordedRefunds(payment).operations
-      .filter(({ operation }) => operation.id !== exceptId && isOpenCardRefundOperationStatus(operation.status))
+      .filter(({ operation }) => isOpenCardRefundOperationStatus(operation.status))
       .map(({ operation, slices }) => ({ operationId: operation.id, cents: slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0) }));
   const was = new Map(unsent(before).map(({ operationId, cents }) => [operationId, cents]));
   return unsent(after).map(({ operationId, cents }) => ({ operationId, cents: cents - (was.get(operationId) ?? 0) })).filter(({ cents }) => cents > 0);
