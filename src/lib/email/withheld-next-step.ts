@@ -10,11 +10,13 @@ import { SPLIT_GUEST_PAYMENT_LINK_TEMPLATE } from "./owed-notice-templates";
  *                 already has. An officer who re-sent it could make it two.
  *   own-feature   no body is kept, but the feature that sends it tries again
  *                 with a new one (`FEATURE_RESENT_TEMPLATES`).
- *   fresh-link    a split guest's payment link. The confirm-pending job mints
- *                 another only when the hold next runs out, two days on, or
- *                 never: check-in may come first, and a link asked for on the
- *                 payment page stays active undelivered, which stops the job.
- *                 One an officer sends replaces it, and the job then sends none.
+ *   fresh-link    a split guest's payment link. The confirm-pending job may mint
+ *                 another when the hold next runs out, up to about two days on,
+ *                 but not once check-in day has ended or while a link is active,
+ *                 as one asked for on the payment page stays, undelivered. (The
+ *                 owed-notice sweep may replace one that could not be revoked
+ *                 sooner.) One an officer sends replaces it, and the app then
+ *                 sends none.
  *   not-recorded  its row could not be created. Nothing should send it, but a
  *                 create whose answer was lost leaves a row the stranded-email
  *                 sweep does send, so nobody can say which.

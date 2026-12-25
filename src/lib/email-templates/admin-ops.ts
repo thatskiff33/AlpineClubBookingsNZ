@@ -334,8 +334,9 @@ export function adminEmailDeliveryFailedTemplate(data: {
 /**
  * What officers are told for each next step. Every sentence has to hold however
  * late it is read, so an email another job sends is never called unsent for
- * good. Only `by-hand` and `fresh-link` say to send a fresh one straight away;
- * the app sends nothing itself for the first, or once a new link is active.
+ * good. Only `by-hand` and `fresh-link` say to send a fresh one straight away:
+ * no job sends the first again for this fault, and none sends another link
+ * while the officer's is active.
  */
 const WITHHELD_EMAIL_WORDING: Record<WithheldEmailNextStep, { outcome: string; whatToDo: string }> = {
   "retry-job": {

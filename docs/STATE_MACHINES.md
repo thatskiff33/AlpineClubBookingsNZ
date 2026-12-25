@@ -4793,9 +4793,11 @@ run, with no second alert. Without one, nothing replays the row. Officers get an
 - no body, but the email's own feature sends a new one on its next run
   (`hosting-coverage-lost`, `pre-arrival-reminder`): do not send one yet;
 - a split guest's payment link (`split-guest-payment-link`): the confirm-pending
-  job may mint another, but not for two days, and never while an undelivered link
-  is active or once check-in day has ended. So send a fresh one from the booking
-  page; it replaces any earlier link, and the job then sends none;
+  job may mint another when the hold next runs out, up to about two days on. It
+  mints none while a link is active or once check-in day has ended. If the
+  undelivered link could not be revoked, the owed-notice sweep may replace it
+  sooner. So send a fresh one from the booking page; it replaces any earlier link,
+  and the app then sends none;
 - no body otherwise: it will not be retried, so check the booking and send a
   fresh one;
 - the row could not be created: the app cannot say, so wait and ask the recipient.
@@ -4805,7 +4807,8 @@ nothing): the retry job or the sweep has it, and the sweep alerts officers itsel
 when no body was kept. A refused write is not that case, and still alerts. The alert
 is throttled in memory per booking, template and answer, and capped overall
 (`FAIL_CLOSED_ALERT_GLOBAL_MAX`). While the database cannot list the officers
-either, or past that cap, only the log records the withhold. Pinned by
+either, or past that cap, only the server log and the email's own row record the
+withhold. Pinned by
 `booking-no-emails-gate.test.ts` and `withheld-next-step.test.ts`.
 
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
