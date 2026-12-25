@@ -301,10 +301,17 @@ describe("estimateChangeRequestAddedGuests (#4030)", () => {
     });
   });
 
-  it("says the nights can't be priced when no active season covers them", async () => {
-    mocks.loadActiveSeasonRates.mockResolvedValue([]);
+  it.each([
+    ["no active season covers them", []],
+    ["their season has no rate for the added guest", [{ ...SEASON, rates: SEASON.rates.filter((rate) => rate.ageTier !== "CHILD") }]],
+  ])("says the nights can't be priced for want of a rate when %s", async (_why, seasons) => {
+    mocks.loadActiveSeasonRates.mockResolvedValue(seasons);
     const estimate = await estimateChangeRequestAddedGuests(booking(), [child("Ari")]);
-    expect(estimate).toEqual({ outcome: "unpriced", message: expect.stringMatching(/can't be priced/) });
+    expect(estimate).toEqual({
+      outcome: "unpriced",
+      message:
+        "These nights can't be priced at the moment, because a guest has no nightly rate for one of the nights. You can still send the request; the booking officer confirms the price when they approve it.",
+    });
   });
 });
 
