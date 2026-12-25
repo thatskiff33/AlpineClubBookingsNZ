@@ -386,7 +386,7 @@ async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt
       for (const cents of deliveries.slice(1)) await deliverCash(cents);
       const tasks = await tasksNow();
       expect(tasks.map((task) => task.amountCents)).toEqual(owed);
-      for (const task of reversed ? tasks.toReversed() : tasks) expect(await paidBack(task.id)).toEqual([task.amountCents]);
+      for (const task of reversed ? [...tasks].reverse() : tasks) expect(await paidBack(task.id)).toEqual([task.amountCents]);
       expect(await xeroShortCents()).toBe(0);
       // The same report again owes nothing and queues no further note.
       const notes = await queuedNotes();
