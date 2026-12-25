@@ -25,6 +25,7 @@ import {
   sweepStrandedQueuedEmails,
 } from "@/lib/email/handover";
 import { EMAIL_RETRY_MAX_ATTEMPTS, RETAINS_REPLAYABLE_EMAIL_BODY, STRANDED_QUEUED_MAX_AGE_MS } from "@/lib/email/retry-selection";
+import { CHECK_FOR_A_NEWER_COPY } from "@/lib/email/withheld-next-step";
 
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 const STRANDED_AT = new Date(NOW.getTime() - 31 * 60_000);
@@ -219,7 +220,8 @@ describe("sweepStrandedQueuedEmails", () => {
       status: "FAILED",
       attempts: EMAIL_RETRY_MAX_ATTEMPTS,
       lastAttemptAt: NOW,
-      errorMessage: expect.stringContaining("Never sent"),
+      // The queue's note repeats what the alert says to do, from the one constant (INV-SSOT).
+      errorMessage: expect.stringMatching(new RegExp(`^Never sent: .* ${CHECK_FOR_A_NEWER_COPY.replaceAll(".", "\\.")}`)),
     });
     expect(mocks.alert).toHaveBeenCalledWith({
       recipient: "bodiless@example.org",

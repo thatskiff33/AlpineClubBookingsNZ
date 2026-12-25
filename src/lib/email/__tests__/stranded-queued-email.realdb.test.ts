@@ -504,10 +504,12 @@ let review: typeof import("@/lib/email-failure-review");
       expect(await read(row.id)).toEqual(settled);
     }
 
-    // The new attempt's own FAILED write and its officer alert both landed.
-    expect(settled).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, errorMessage: "race-5298 smtp timeout", messageId: null }));
-    const retryAlerts = alerts.raised.mock.calls.filter(([alert]) => alert.recipient === to && alert.stranded === undefined);
-    expect(retryAlerts).toEqual([[expect.objectContaining({ attemptCount: 3 })]]);
+    // The new attempt's own FAILED write and its officer alert both landed, and
+    // both still say the first copy may have arrived (ALP-1121). The first of
+    // the two alerts is the sweep's.
+    expect(settled).toEqual(expect.objectContaining({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED", errorMessage: "race-5298 smtp timeout", messageId: null }));
+    const told = { recipient: to, templateName: row.templateName, stranded: "unconfirmed" };
+    expect(alerts.raised.mock.calls.filter(([alert]) => alert.recipient === to)).toEqual([[told], [told]]);
 
     moveClock(THIRTY_ONE_MINUTES);
     await retryFailedEmails();

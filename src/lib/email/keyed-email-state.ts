@@ -15,7 +15,8 @@
  *   crash-during-the-provider-call limit: the provider may have it), or such a
  *   row the stranded-email sweep has since flagged `UNCONFIRMED` at the retry
  *   ceiling (#5298, `INV-INT-043`): it may still have been delivered, so it
- *   reads as it did while `QUEUED` until an officer's Try again requeues it;
+ *   reads as it did while `QUEUED` until an officer's Try again requeues it,
+ *   and again if that try fails (ALP-1121);
  * - `withheld`: held back by design, the booking's "No emails" or a
  *   non-production copy. Told, for every decision but the admin waitlist page,
  *   which still shows a live offer nobody was told about;

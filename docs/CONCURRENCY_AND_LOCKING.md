@@ -3464,7 +3464,9 @@ mispricing a booking.
   guard against the committed row, so it matches nothing: a late sender sends
   nothing (`handover_lost`), and a sweep after the sender's claim leaves the row
   alone. The retry job's own `FAILED -> QUEUED` claim now also writes `STARTED`,
-  so a crash after it is flagged, never re-sent. No transaction, advisory key,
+  so a crash after it is flagged, never re-sent. That claim is also guarded on
+  the row's `handoverState` as read, because a failed replay puts `UNCONFIRMED`
+  back from that reading (ALP-1121). No transaction, advisory key,
   tier or order (INV-LOCK-001, INV-LOCK-002); this entry is the site's
   registration (INV-LOCK-003). The provider call stays outside any transaction.
 
