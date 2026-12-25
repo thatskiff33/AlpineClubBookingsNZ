@@ -262,6 +262,7 @@ import {
   STORED_EVIDENCE_DISCLOSURE,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_MEMBER_SUMMARY_TOOL_ID =
   "diagnostics.member_diagnostic_summary";
@@ -1128,7 +1129,7 @@ const memberAuditHistory = defineDiagnosticsTool<MembershipAuditArgs>({
   ],
   project: (row) => ({
     eventRef: recordRefOrNull(row.event_ref) ?? "",
-    action: stableCodeOrNull(row.action_code),
+    action: projectAuditActionCode(row.action_code),
     categoryCode: stableCodeOrNull(row.category_code),
     severityCode: stableCodeOrNull(row.severity_code),
     outcomeCode: stableCodeOrNull(row.outcome_code),

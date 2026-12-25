@@ -114,6 +114,7 @@ import {
   untrustedTextOrNull,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_PAYMENT_SUMMARY_TOOL_ID =
   "diagnostics.payment_diagnostic_summary";
@@ -1136,7 +1137,7 @@ const financeAuditHistory = defineDiagnosticsTool<FinanceAuditArgs>({
   ],
   project: (row) => ({
     eventRef: recordRefOrNull(row.event_ref) ?? "",
-    action: stableCodeOrNull(row.action_code),
+    action: projectAuditActionCode(row.action_code),
     categoryCode: stableCodeOrNull(row.category_code),
     severityCode: stableCodeOrNull(row.severity_code),
     outcomeCode: stableCodeOrNull(row.outcome_code),

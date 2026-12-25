@@ -1,0 +1,2 @@
+- **AI Diagnostics no longer loses the name of some events in a record's history** (Sekreton ALP-1083).
+  When you asked what had happened to one booking, payment or member, events with a long internal code came back as "(unparseable)", so the assistant could not say what they were or look them up. More than 20 kinds of event were affected, including a school or group booking request approved twice and a booking payment suspected of being refunded twice. Every event the system records now comes back with its full code. Nothing to do after upgrading.

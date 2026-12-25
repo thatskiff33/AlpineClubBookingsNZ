@@ -426,6 +426,7 @@ import {
   stableCodeOrNull,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_BOOKING_SUMMARY_TOOL_ID =
   "diagnostics.booking_diagnostic_summary";
@@ -1409,7 +1410,7 @@ const bookingRecordAuditHistory = defineDiagnosticsTool<BookingIdArgs>({
   ],
   project: (row) => ({
     eventRef: recordRefOrNull(row.event_ref) ?? "",
-    action: stableCodeOrNull(row.action_code),
+    action: projectAuditActionCode(row.action_code),
     categoryCode: stableCodeOrNull(row.category_code),
     severityCode: stableCodeOrNull(row.severity_code),
     outcomeCode: stableCodeOrNull(row.outcome_code),
