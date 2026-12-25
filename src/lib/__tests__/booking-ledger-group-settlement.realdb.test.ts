@@ -41,6 +41,8 @@ import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
 /** #4627: a posting context for the doors this suite drives directly. */
 const JOURNAL = memberMoneyTestContext();
+/** The charge as Stripe has it, so the apply need not ask whether it was refunded (`INV-PAY-181`). */
+const KEPT_CHARGE = { latest_charge: { refunded: false } as Stripe.Charge };
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
@@ -372,7 +374,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
 
     it("CARD: the real settle confirms each child on the ledger and posts its share under the settlement; owed(b) is zero", async () => {
       const capturedAt = new Date("2026-06-15T13:00:00.000Z");
-      const result = await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS, created: capturedAt.getTime() / 1000 }, CLUB_FORMAT_TEST);
+      const result = await settle.applyGroupSettlementSucceeded({ id: CARD.pi, amount: 2 * CHILD_CENTS, latest_charge: { ...KEPT_CHARGE.latest_charge, created: capturedAt.getTime() / 1000 } }, CLUB_FORMAT_TEST);
       expect(result).toMatchObject({ outcome: "settled" });
       const receipt = await prisma.memberMoneyEvent.findUniqueOrThrow({ where: { eventKey: money.memberMoneyEventKeys.groupReceipt(CARD.settlement) } });
       expect(receipt.effectiveAt).toEqual(capturedAt);
@@ -489,7 +491,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
     });
 
     it("#3653: a refund Stripe accepted as pending and then failed is reversed on the ledger with its row", async () => {
-      const result = await settle.applyGroupSettlementSucceeded({ id: SWEEP.pi, amount: CHILD_CENTS }, CLUB_FORMAT_TEST);
+      const result = await settle.applyGroupSettlementSucceeded({ id: SWEEP.pi, amount: CHILD_CENTS, ...KEPT_CHARGE }, CLUB_FORMAT_TEST);
       expect(result).toMatchObject({ outcome: "settled" });
       const [child] = SWEEP.children;
       stripe.pendNextRefund();
@@ -656,7 +658,7 @@ let census: typeof import("@/lib/booking-ledger-projection-census-store");
 
     it("FIX ROUND F: the pre-#3653 plan's replay posts a mirrored child's refund line by the plan, once", async () => {
       const [child] = LEGACY.children;
-      expect(await settle.applyGroupSettlementSucceeded({ id: LEGACY.pi, amount: CHILD_CENTS }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
+      expect(await settle.applyGroupSettlementSucceeded({ id: LEGACY.pi, amount: CHILD_CENTS, ...KEPT_CHARGE }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
       // What a colour before #3854 left: the plan frozen, the group refunded,
       // the child cancelled and its mirror written, but no ledger line.
       await prisma.groupBookingSettlement.update({
