@@ -35,6 +35,7 @@ function renderCard(overrides: Partial<Parameters<typeof ChangeRequestCard>[0]> 
     hasEditorChanges: false,
     editorChanges: {},
     guestContext: {
+      audience: "member",
       booking: {
         id: "bk-1",
         checkIn: "2026-06-30",
@@ -229,6 +230,7 @@ describe("ChangeRequestCard — structured guests (#4030)", () => {
         hasEditorChanges
         editorChanges={{}}
         guestContext={{
+          audience: "member",
           booking: {
             id: "bk-1",
             checkIn: "2026-08-10",

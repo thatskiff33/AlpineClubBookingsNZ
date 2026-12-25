@@ -13,7 +13,8 @@ import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
  * page; a refusal leaves it in place, so focus is handed back (#5442).
  *
  * An officer can send one for the member, so a refusal is worded for `audience`
- * (#5347).
+ * (#5347). It is handed back for the card's price estimate, so the two are
+ * always worded for the same reader.
  */
 export function useChangeRequestSubmission(bookingId: string, audience: RefusalAudience) {
   const [reason, setReason] = useState("");
@@ -52,5 +53,5 @@ export function useChangeRequestSubmission(bookingId: string, audience: RefusalA
     return reply.ok;
   }
 
-  return { reason, setReason, submitting, error, success, submit };
+  return { audience, reason, setReason, submitting, error, success, submit };
 }
