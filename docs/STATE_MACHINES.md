@@ -6480,7 +6480,8 @@ PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
                        closed "Paid another way", or two debts that could each
                        have sent it, raises a row held for a person. Where it
                        had counted on another debt, that one is owed again: by
-                       itself if open, on a row raised for it if closed on it;
+                       itself if open, on a row raised for it if closed on it,
+                       and the officers are told either way;
                        INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
