@@ -1415,15 +1415,19 @@ also records a query on its own, without the `?`, and that is read as a query to
 The value of a `Basic` or `Bearer` authorisation is hidden wherever its
 `Authorization` name stands in front, in quotes or not. Without that name, a word
 after "Basic" goes only when it decodes to a user name and password, so "Basic
-membership" stays readable. A quoted value after "Bearer" goes only when it has a
-digit or a capital inside it: `Bearer "invalid_token"` stays, and so does a token
-made only of plain words, which cannot be told from it. After a credential's name, as in
-`token: Bearer ...`, the value goes whatever characters it holds.
+membership" stays readable. A quoted value after "Bearer" goes only when it holds
+the characters of a token, with a digit or a capital inside it.
+`Bearer "invalid_token"` stays, and so does a token made only of plain words, which
+cannot be told from it.
 
-One list says which names hold a credential: `CREDENTIAL_KEYS` and
-`CREDENTIAL_KEY_FRAGMENTS` (`src/lib/sensitive-json-keys.ts`). A key in JSON and a
-name in a sentence (`newPassword=...`) are both read from it. A name that only
-contains one of them is hidden too, so `passwordResetCount=4` loses its number.
+A name that holds a credential hides the value after it, in a sentence
+(`newPassword=...`, `token: Bearer ...`) as in JSON. Both read the names from
+`src/lib/sensitive-json-keys.ts`; `CREDENTIAL_NAMES` in
+`src/lib/token-bearing-url.ts` adds the ones that are not hidden as a JSON key, such
+as `token`. The value ends at a space, `,`, `;` or `&` unless it is in quotes, so a
+password holding one of those keeps what follows it. The rule goes by the name
+alone. "Signing secret: not set" loses "not", and `passwordResetCount=4` loses its
+number.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.

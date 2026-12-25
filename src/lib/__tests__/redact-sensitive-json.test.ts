@@ -637,6 +637,8 @@ describe("redact-sensitive-json", () => {
       ["escaped quotes", `sent \\"authorization\\": Bearer \\"${VALUE}\\"`, 'sent \\"authorization\\": Bearer \\"[REDACTED]\\"'],
       ["quotes and no header name", `sent Bearer "${VALUE}", got 401`, 'sent Bearer "[REDACTED]", got 401'],
       ["quotes after the header, though it is a word", 'Authorization: Bearer "membership"', 'Authorization: Bearer "[REDACTED]"'],
+      ["quotes, holding a space", 'Authorization: Bearer "p@ hush", got 401', 'Authorization: Bearer "[REDACTED]", got 401'],
+      ["quotes, holding a comma", "Authorization: Bearer 'p,hush' was sent", "Authorization: Bearer '[REDACTED]' was sent"],
       ["a character no token has", "Authorization: Bearer p@hush, got 401", "Authorization: Bearer [REDACTED], got 401"],
     ])("hides a Bearer value in %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
@@ -685,6 +687,8 @@ describe("redact-sensitive-json", () => {
       ["password: abc[1234]", "password:[REDACTED]"],
       ['login failed, secret=abc{"a":1}', "login failed, secret=[REDACTED]"],
       ["Authorization: Basic abc[1234]", "Authorization: Basic [REDACTED]"],
+      ["password=abc[1, 2] was refused", "password=[REDACTED] was refused"],
+      ['newPassword: abc["x", "hush"] was refused', "newPassword:[REDACTED] was refused"],
     ])("hides a bracket that is part of the value: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
       expect(redactSensitiveText(line, { blankTextBeforeJson: true })).toBe(redacted);
@@ -706,10 +710,13 @@ describe("redact-sensitive-json", () => {
       ["password: Basic hush:hush", "password:[REDACTED] [REDACTED]"],
       ["token: Bearer (hush)", "token:[REDACTED] [REDACTED]"],
       ["token: Bearer [hush]", "token:[REDACTED] [REDACTED]"],
-      ['token: Bearer "p@ hush" done', "token:[REDACTED] [REDACTED] done"],
-      ["token: Bearer 'p@ hush' done", "token:[REDACTED] [REDACTED] done"],
+      ['token: Bearer "p@ hush" done', "token:[REDACTED] \"[REDACTED]\" done"],
+      ["token: Bearer 'p@ hush' done", "token:[REDACTED] '[REDACTED]' done"],
       [`token: (Bearer ${VALUE})`, "token:[REDACTED]Bearer [REDACTED]"],
-      [`token: x(Basic "${BASIC}")`, "token:[REDACTED]Basic [REDACTED])"],
+      [`token: x(Basic "${BASIC}")`, 'token:[REDACTED]Basic "[REDACTED]")'],
+      ["token: Bearer p'hush was refused", "token:[REDACTED] [REDACTED] was refused"],
+      ['token: Bearer p"hush was refused', "token:[REDACTED] [REDACTED] was refused"],
+      ["token: Bearer p\\hush was refused", "token:[REDACTED] [REDACTED] was refused"],
     ])("hides a value holding what no real token has: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
@@ -737,9 +744,19 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).not.toContain("hush");
     });
 
+    it.each([
+      ["Unexpected token: 20261225 in reply from Xero", "Unexpected token:[REDACTED] in reply from Xero"],
+      ["password=0211234567 was refused", "password=[REDACTED] was refused"],
+      ["api_key: 1782864000000 has expired", "api_key:[REDACTED] has expired"],
+      ['Invalid token: 20261225 {"status":400}', 'Invalid token:[REDACTED] {"status":400}'],
+    ])("keeps the sentence round a number after a name that a reply uses as a word: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(line, { blankTextBeforeJson: true })).toBe(redacted);
+    });
+
     it("still judges the line by an address or a number it hides", () => {
       for (const value of ["jane@example.test", "0211234567"]) {
-        for (const name of ["newPassword=", "secret: ", "Authorization: Basic ", 'Authorization: Bearer "', "token: Bearer ("]) {
+        for (const name of ["newPassword=", "secret: ", "password: password: ", "Authorization: Basic ", 'Authorization: Bearer "', "token: Bearer ("]) {
           expect(redactSensitiveText(`${name}${value} used by Jane`)).toBe("[REDACTED]");
           const beforeJson = redactSensitiveText(`${name}${value} was refused {"status":400}`);
           expect(beforeJson).toMatch(/\[REDACTED\]"? was refused \{"status":400\}$/);

@@ -1,15 +1,16 @@
-/**
- * Keys that name one credential. A key anywhere and a name in a sentence are both
- * read from these two lists. `_` stands for `_`, `-` or nothing, and case never
- * matters.
- */
+// The names of a credential. A key in JSON and a name in a sentence are both read
+// from the three lists below. `_` stands for `_`, `-` or nothing, and case never
+// matters. `CREDENTIAL_NAMES` (`src/lib/token-bearing-url.ts`) adds the names that
+// are a credential in a sentence or an address and not as a key, such as `token`.
+
+/** An OAuth token, which an address may carry too. */
+export const OAUTH_TOKEN_KEYS = ["access_token", "refresh_token", "id_token"] as const;
+
+/** Other keys that name one credential. */
 export const CREDENTIAL_KEYS = [
   // The AI app connection's internal sign-in header, `x-mcp-principal`
   // (ALP-653). It stands in for the cookie on a loopback call.
   "x_mcp_principal",
-  "access_token",
-  "refresh_token",
-  "id_token",
   "api_key",
   "stripe_token",
 ] as const;
@@ -43,7 +44,7 @@ export const normalizedNames = (names: readonly string[]) =>
 
 /** Exact normalized keys redacted from logs and stored diagnostic payloads. */
 export const SENSITIVE_JSON_KEYS = new Set([
-  ...normalizedNames(CREDENTIAL_KEYS),
+  ...normalizedNames([...OAUTH_TOKEN_KEYS, ...CREDENTIAL_KEYS]),
   "authorization",
   "cookie",
   "setcookie",

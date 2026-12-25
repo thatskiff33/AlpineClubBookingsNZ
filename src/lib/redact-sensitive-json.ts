@@ -266,11 +266,22 @@ const QUOTED_VALUE = `(?:"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*')`;
 /**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
  * credential's name (`secret: password: x`), that one's value goes too, and a scheme
- * joined on is left to the rules for those.
+ * joined on is left to the rules for those. `,`, `;`, `&` and a space end an unquoted
+ * value, because they are what separates it from the next pair: a password that
+ * holds one keeps what follows it.
  */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(${QUOTED_VALUE}|(?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*(?:${QUOTED_VALUE}[^,\\s;&]*|[^,\\s;&](?:(?!\\b(?:Basic|Bearer)\\s)[^,\\s;&])*))`,
+  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(?:(${QUOTED_VALUE})|((?:[^,\\s;&]*?\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*)*)((?:${QUOTED_VALUE}[^,\\s;&]*|[^,\\s;&](?:(?!\\b(?:Basic|Bearer)\\s)[^,\\s;&])*)))`,
   "gi"
+);
+/**
+ * Names after which a number costs only itself, because a reply uses them as words:
+ * "Invalid token: 20261225 in reply". After a longer name, such as `newPassword`, the
+ * value still decides for the whole line: see `markFor`.
+ */
+const SENTENCE_NAME_PATTERN = new RegExp(
+  `\\b(?:${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS)}|password)$`,
+  "i"
 );
 /** What stands in for a hidden address: see `markFor`. */
 const HIDDEN_ADDRESS = "hidden@address.invalid";
@@ -282,20 +293,29 @@ const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES}|authorization["'\\\\
 const NEXT_NAME = `(?<![\\w.~+/-])${TEXT_CREDENTIAL_NAMES}\\s*[:=]`;
 /** JSON after a scheme is a provider's reply (`401 token: Bearer {"Message":...}`). */
 const NOT_JSON = `(?![{[]+(?:["'\\\\\\s]|$))`;
+/** A phrase in quotes, read from inside them. One ending in `:` or `=` is the text between two. */
+const QUOTED_PHRASE = ['"', "'"]
+  .map((mark) => `(?<=${mark})[^${mark}\\n\\\\]*[^${mark}\\s:=\\\\](?=\\\\?${mark}(?!\\w))`)
+  .join("|");
 /**
  * `token: Bearer <value>`. This runs first because the pattern above would hide
  * the word `Bearer` alone and leave the value standing. The name says that a
- * credential follows, so the value may hold any character, or be a quoted phrase.
- * It stops where another credential starts. A word may be joined on in front, as in
- * `token: (Bearer <value>)`. The last group is the whole word: it may hold an address.
+ * credential follows, so the value may be a quoted phrase, or hold any character but
+ * the ones that end a value in `TOKEN_KEY_VALUE_PATTERN`; a quote or backslash ends
+ * it too unless a letter or digit follows. It stops where another credential starts.
+ * A word may be joined on in front, as in `token: (Bearer <value>)`. The last group
+ * is the whole word: it may hold an address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+)(?:("[^"\\n]*[^"\\s:=]"|'[^'\\n]*[^'\\s:=]')(?!\\w)|(["'\\\\]*)(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${VALUE_CHAR}+?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR})))`,
+  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))(?:${VALUE_CHAR}|["'\\\\]+(?=\\w))+?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!["'\\\\]*\\w|${VALUE_CHAR})))`,
   "gi"
 );
-/** A credential's name and `=` before JSON. `redactJsonStringCandidate` says why not a colon. */
+/**
+ * A credential's name and `=` before JSON, or a value that JSON is joined on to, as in
+ * `password: abc[1, 2]`. `redactJsonStringCandidate` says why not a colon alone.
+ */
 const JSON_CREDENTIAL_PATTERN = new RegExp(
-  `\\b${TEXT_CREDENTIAL_NAMES}\\s*=\\s*(?=${JSON_START.source})`,
+  `\\b${TEXT_CREDENTIAL_NAMES}\\s*(?:=\\s*|[:=]\\s*[^,\\s;&:="'{[]+)(?=${JSON_START.source})`,
   "gi"
 );
 /**
@@ -304,7 +324,7 @@ const JSON_CREDENTIAL_PATTERN = new RegExp(
  */
 const schemeValuePattern = (scheme: string) =>
   new RegExp(
-    `(authorization["'\\\\]*\\s*[:=][\\s"'\\\\[]*|\\b)(${scheme}\\s+["'\\\\]*)${NOT_JSON}(${VALUE_CHAR}+)`,
+    `(authorization["'\\\\]*\\s*[:=][\\s"'\\\\[]*|\\b)(${scheme}\\s+["'\\\\]*)${NOT_JSON}(${QUOTED_PHRASE}|${VALUE_CHAR}+)`,
     "gi"
   );
 const BASIC_VALUE_PATTERN = schemeValuePattern("Basic");
@@ -644,8 +664,9 @@ function isBasicCredential(value: string): boolean {
 
 /**
  * Whether `value` is a token rather than a word a sentence quotes: `Bearer "reason"`
- * and `Bearer "invalid_token"` say what went wrong. A real token has a digit or a
- * capital inside it, and one made only of plain words cannot be told from them.
+ * and `Bearer "invalid_token"` say what went wrong. A real token holds only letters,
+ * digits and a few marks, with a digit or a capital inside it, and one made only of
+ * plain words cannot be told from them.
  */
 function isBearerCredential(value: string): boolean {
   return (
@@ -740,13 +761,14 @@ function redactSecretsInText(value: string, hideJson = true): string {
   const redacted = (hideJson ? redactJsonCredentials(pairs) : pairs)
     .replace(
       SCHEME_VALUE_PATTERN,
-      (_match, name: string, phrase = "", quote = "", word = "") =>
-        `${name}${quote}${markFor(phrase || word)}`
+      (_match, name: string, phrase = "", word = "") => `${name}${markFor(phrase || word)}`
     )
     .replace(
       TOKEN_KEY_VALUE_PATTERN,
-      (_match, name: string, separator: string, credential: string) =>
-        `${name}${separator}${markFor(credential)}`
+      (_match, name: string, separator: string, quoted = "", next = "", rest = "") =>
+        `${name}${separator}${
+          !next && SENTENCE_NAME_PATTERN.test(name) ? REDACTED_SECRET : markFor(quoted || next + rest)
+        }`
     )
     .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
     .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);

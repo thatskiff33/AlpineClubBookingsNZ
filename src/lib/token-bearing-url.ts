@@ -1,3 +1,5 @@
+import { OAUTH_TOKEN_KEYS } from "@/lib/sensitive-json-keys";
+
 /**
  * The addresses that carry a credential, as a path segment or a query
  * parameter. They can land in webserver, proxy, callbackUrl and observability
@@ -37,9 +39,7 @@ export const TOKEN_PATH_PREFIXES = [
  * stands for `_`, `-` or nothing, and case never matters.
  */
 const CREDENTIAL_NAMES = [
-  "access_token",
-  "refresh_token",
-  "id_token",
+  ...OAUTH_TOKEN_KEYS,
   "client_secret",
   "payment_intent_client_secret",
   "setup_intent_client_secret",
