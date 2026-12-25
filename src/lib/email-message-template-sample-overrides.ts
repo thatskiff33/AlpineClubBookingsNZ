@@ -5,6 +5,7 @@
  */
 import type { EmailAuditTemplateName } from "@/lib/email-message-audit-defaults";
 import { bookingBumpReason } from "@/lib/booking-bump-reason";
+import { EMAIL_WITHHELD_ALERT_SAMPLES } from "@/lib/email-message-withheld-alert";
 import { INVOICE_NOTICE_SAMPLES } from "@/lib/email-message-invoice-notices";
 import { organiserJoinerAppealRefundSentence } from "@/lib/booking-modified-email-copy";
 import {
@@ -57,5 +58,6 @@ export const TEMPLATE_SAMPLE_VALUE_OVERRIDES: Partial<
   "admin-booking-bumped": { reason: bookingBumpReason(false) },
   // #5501: the composed title line, as sendAdminIssueReportAlert writes it.
   "admin-issue-report": { pageTitleLine: issueReportPageTitleLine("Book a Stay") },
+  ...EMAIL_WITHHELD_ALERT_SAMPLES,
   ...INVOICE_NOTICE_SAMPLES,
 };

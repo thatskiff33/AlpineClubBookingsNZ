@@ -195,7 +195,7 @@ row per page:
 | `docs/agents/PROMPT_INJECTION_GUIDE.md` | 300 |
 | `docs/agents/REVIEW_SEVERITY.md` | 400 |
 | `docs/agents/SCOPED_CONTEXT.md` | 850 |
-| `docs/agents/SEKRETON_ORCHESTRATOR.md` | 1800 |
+| `docs/agents/SEKRETON_ORCHESTRATOR.md` | 1870 |
 | `docs/agents/SUBAGENT_GUIDE.md` | 1100 |
 
 ## Screen map

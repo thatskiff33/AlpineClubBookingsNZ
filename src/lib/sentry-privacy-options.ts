@@ -1,7 +1,11 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
-import { redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
+import {
+  redactAddressSecrets,
+  redactSensitiveJson,
+  redactSensitiveText,
+} from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
@@ -189,6 +193,23 @@ export function redactTokensInText(text: string): string {
   return redactSensitiveText(text, SENTRY_REDACTION);
 }
 
+/** An address's query on a span or a breadcrumb, recorded without its `?`. */
+const QUERY_ATTRIBUTE = "url.query";
+
+/**
+ * `redactTokensInText` for a query recorded without its `?`. An OAuth `code` or
+ * `state` that opens it is an ordinary word to the log redactor, so the address
+ * rules read it again with the `?` put back.
+ */
+function redactTokensInQueryText(query: string): string {
+  return redactAddressSecrets(`?${redactTokensInText(query)}`).slice(1);
+}
+
+/** The text at `key` of a span's attributes or a breadcrumb's data, redacted. */
+function redactTokensAt(key: string, text: string): string {
+  return key === QUERY_ATTRIBUTE ? redactTokensInQueryText(text) : redactTokensInText(text);
+}
+
 /**
  * `redactSensitiveJson`, with `redactTokensInText` on every string it kept. That
  * second pass judges what the first one made into text: a bigint's digits, an
@@ -199,9 +220,20 @@ export function redactTokensInJson(value: unknown): unknown {
     if (typeof node === "string") return redactTokensInText(node);
     if (Array.isArray(node)) return node.map(redactStrings);
     if (node === null || typeof node !== "object") return node;
-    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, redactStrings(item)]));
+    return Object.fromEntries(
+      Object.entries(node).map(([key, item]) => [
+        key,
+        typeof item === "string" ? redactTokensAt(key, item) : redactStrings(item),
+      ]),
+    );
   };
   return redactStrings(redactSensitiveJson(value, SENTRY_REDACTION));
+}
+
+/** `redactTokensInJson` for an event's `query_string`, an object or a string. */
+export function redactTokensInQuery(query: unknown): unknown {
+  const redacted = redactTokensInJson(query);
+  return typeof redacted === "string" ? redactTokensInQueryText(redacted) : redacted;
 }
 
 /**
@@ -228,7 +260,7 @@ function scrubSpan(span: SentryStreamedSpan): SentryStreamedSpan {
   for (const [key, value] of Object.entries(scrubbed.attributes ?? {})) {
     if (USER_AGENT_KEY.test(key)) continue;
     if (typeof value === "string") {
-      scrubbed.attributes[key] = redactTokensInText(value);
+      scrubbed.attributes[key] = redactTokensAt(key, value);
     } else if (Array.isArray(value)) {
       scrubbed.attributes[key] = value.map((item: unknown) =>
         typeof item === "string" ? redactTokensInText(item) : item,
