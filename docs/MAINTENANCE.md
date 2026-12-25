@@ -4115,7 +4115,7 @@ was held as account credit, which an organisation does not have, and queued an
 account-credit note. Once that note is in Xero the payment reads as refunded, so
 no screen offers the money back. The report's last section lists these bookings
 (`organisationLateCash` in the JSON), with what was reported, the note, and
-whether a hand-back task names the payment. It stays listed after you put it
+whether a cancellation's own hand-back task names the payment. It stays listed after you put it
 right, because the list is of what the app wrote, not of what is owed. Use a
 backup taken after the old version stopped: it can settle one more transfer
 while the new version is being switched in.
@@ -4124,9 +4124,17 @@ For each booking:
 
 1. In Xero and on the bank statement, find how much arrived for it, and whether
    the club has already paid any of it back.
-2. If money is still owed, pay it to the organisation by bank transfer. The app
-   has no record to close for it.
-3. Settle the account-credit note, so Xero ends with one note for the cash:
+2. Open **Money to settle** on the admin payments page and look for any task for
+   this booking, whatever it was raised for. The report names only a
+   cancellation's own task, so an approved refund request's does not show there.
+   - **One is open:** settle the money through it and do not pay separately.
+   - **A closed one shows money already returned:** pay only what is still owed.
+   - **There is none:** pay what is owed to the organisation by bank transfer.
+     The app has no record to close for it.
+3. Settle the account-credit note, so Xero ends with one note for the cash.
+   Marking a task paid back can raise a refund note of its own. If it did, record
+   the payment against that one, and remove in Xero what is left over on the
+   account-credit note. Otherwise:
    - **In Xero:** record the bank payment against it, for what was owed only.
      The old version sized the note at the whole payment when Xero did not say
      how much arrived, so it can be more: remove what is left over in Xero.

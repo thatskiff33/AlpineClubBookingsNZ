@@ -2762,14 +2762,18 @@ cancelled:
   settle cancels.
 
 The last two are one rule, `handBackOrganisationLateCash` (ALP-1111): the same
-hand-back task and refund debt, and no account credit or account-credit note,
-because an organisation has no account to hold it. They put on the rows only what
-fits beside the cash to be handed back, so recording the hand-back is never
-refused because of it. When Xero says cash arrived but not how much, the task is
-for the receipt less the corrections already in Xero: $200 where a $300 invoice
-was corrected by $100. The task and the alert say nobody has read that figure and
-ask for the bank statement to be checked before anyone pays or closes it, as they
-do when only part of the cash could be read; if a different amount arrived, the
+hand-back task and, only where the booking's charge is already in the money
+journal, the same refund debt. Neither gives account credit or queues an
+account-credit note, because an organisation has no account to hold it. They
+put on the rows only what fits beside the cash to be handed back, so recording
+the hand-back is never refused because of it. When Xero says cash arrived but not
+how much, the task is for the receipt less the invoice corrections: $200 where a
+$300 invoice was corrected by $100. That takes off the larger of what the invoice lists and what
+the app has stored, never both, because they are two readings of the same notes.
+An invoice that carries several payments lists no share for each, so only the
+stored figure counts there. The task and the alert say nobody has read that figure
+and ask for the bank statement to be checked before anyone pays or closes it, as
+they do when only part of the cash could be read; if a different amount arrived, the
 task is dismissed as raised in error and the credit note is raised by hand.
 
 **Limits.** Four corrections are never put on the rows: one first counted after

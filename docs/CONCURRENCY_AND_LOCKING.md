@@ -9731,7 +9731,7 @@ payment run one after the other and the second reads what the first applied;
 an older task's dismissal or reduction never changes a younger one's share. Mark
 paid reads the same rule under `lock(1)` and the booking row, before its own
 Payment row. No new advisory key or row-lock statement. Every other hand-back writer and the late-cash mint hold
-`lock(1)`. An organisation's late-cash hand-back (`invoice-paid-effects.ts`)
+`lock(1)`. An organisation's late-cash hand-back (`organisation-hand-back.ts`)
 posts its R05 after the delivery's Payment row, so it reads the owner plainly
 rather than taking the booking row: no Payment -> booking edge, and no member
 merge moves an organisation's booking (#4516 review C). Re-taking the row later in the same
