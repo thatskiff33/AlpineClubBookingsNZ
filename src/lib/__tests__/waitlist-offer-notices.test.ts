@@ -585,6 +585,7 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
     { bookingId: "withheld", offeredAt: OFFERED_AT },
     { bookingId: "replaying", offeredAt: OFFERED_AT },
     { bookingId: "stale-replay", offeredAt: OFFERED_AT },
+    { bookingId: "unconfirmed", offeredAt: OFFERED_AT },
     { bookingId: "past-cutoff", offeredAt: OFFERED_AT },
     { bookingId: "legacy", offeredAt: OFFERED_AT },
     { bookingId: "no-offer-time", offeredAt: null },
@@ -609,6 +610,8 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
           { id: emailId("replaying"), status: "QUEUED", attempts: 2, lastAttemptAt: NOW },
           // Round 3, item 1: a replay left QUEUED long ago reads as sent (the provider may have it).
           { id: emailId("stale-replay"), status: "QUEUED", attempts: 2, lastAttemptAt: new Date(NOW.getTime() - HOUR) },
+          // ALP-1124: it may already have arrived, so it is told; the officers hear nothing.
+          { id: emailId("unconfirmed"), status: "FAILED", attempts: 3, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
           { id: emailId("withheld"), status: "SKIPPED_NO_EMAILS", attempts: 1, lastAttemptAt: NOW },
         ]),
       },
@@ -616,8 +619,11 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
     };
     const neverTold = await findNeverToldWaitlistOffers(tx as never, offers);
     expect([...neverTold].sort()).toEqual(["bounced", "failed", "owed", "past-cutoff", "replaying"]);
-    // The read carries the last attempt, which tells a live replay from a stale one (round 3, item 1).
-    expect(tx.emailLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ select: expect.objectContaining({ lastAttemptAt: true }) }));
+    // The read carries the last attempt, which tells a live replay from a stale one (round 3, item 1), and the
+    // handover, which tells an email that may have arrived from one never sent (ALP-1124); never the bodies.
+    expect(tx.emailLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ select: { id: true, status: true, attempts: true, lastAttemptAt: true, handoverState: true } }),
+    );
   });
 
   it("reads nothing when no lapsed offer has an offer time", async () => {

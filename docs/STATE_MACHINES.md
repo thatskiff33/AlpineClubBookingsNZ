@@ -3704,7 +3704,10 @@ records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
 body to replay as exhausted, and a non-production copy's withheld email as held
-back, needing nothing.
+back, needing nothing. An email that may already have arrived (`UNCONFIRMED` at
+the retry ceiling, `INV-INT-043`) shows as `unconfirmed`: told, but with
+`needsOperatorAction: true`, because an officer must check with the member
+before pressing Try again (ALP-1124).
 A booking carrying the per-booking "No emails" switch (#2258) is excluded from
 waitlist candidacy, so no NEW offer is made to a member who would not be told.
 The exclusion is not retroactive: a switch turned on while an offer is already
@@ -3825,8 +3828,11 @@ that has just moved on (the "No emails" switch is set without lock(1) too, so
 the restart's read of it can be stale by a moment; the only effect is an
 extended window for an email then withheld). A lapsed offer counts as never
 told when its offer email's row is not told, whatever else remains (a
-`FAILED` row at that moment, or a bounce reported for that email after
-`SENT`), or, with
+`FAILED` row at that moment, unless it may already have arrived
+(`UNCONFIRMED` at the ceiling, ALP-1124; this includes one an officer's Try
+again had requeued and nothing had sent again, because the lapse retires it to
+the ceiling first and the first copy may still have arrived), or a bounce
+reported for that email after `SENT`), or, with
 no row, when its notice still stands or passed its cut-off unsent; an offer
 made before #5433, which wrote neither, counts as told. Such a lapse sends no
 "offer expired" email; the revert, the re-offer pass and its rotation are

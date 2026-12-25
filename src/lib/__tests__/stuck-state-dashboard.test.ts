@@ -410,6 +410,7 @@ describe("getStuckStateDashboard", () => {
           severity: "critical",
           owner: "Admin",
           count: 1,
+          summary: expect.stringContaining("or may already have arrived"),
         }),
         expect.objectContaining({
           id: "bed-allocation-unplaceable",

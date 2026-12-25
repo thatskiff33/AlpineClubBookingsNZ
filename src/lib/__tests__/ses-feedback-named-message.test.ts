@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { EmailLogStatus } from "@prisma/client";
+import { type EmailHandoverState, EmailLogStatus } from "@prisma/client";
 import type { EmailComplaintReplayAlert } from "@/lib/admin-alert-once-replayable";
 
 /*
@@ -32,6 +32,7 @@ type Row = {
   errorMessage: string | null;
   attempts: number;
   lastAttemptAt: Date;
+  handoverState: EmailHandoverState | null;
   sentAt: Date | null;
   createdAt: Date;
   htmlBody: string | null;
@@ -175,6 +176,7 @@ function row(overrides: Partial<Row> & Pick<Row, "id">): Row {
     errorMessage: null,
     attempts: 1,
     lastAttemptAt: SENT_AT,
+    handoverState: null,
     sentAt: SENT_AT,
     createdAt: SENT_AT,
     htmlBody: null,
