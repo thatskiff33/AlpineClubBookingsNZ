@@ -134,9 +134,8 @@ export async function recordAttempt(
 export interface BookingCreatePress {
   /** The 429, held until look 1: a repeat is answered even over the limit. */
   rateLimited: Response | null;
-  /** Set by look 1 for a key that has made nothing yet. */
-  attempt?: BookingCreateAttempt;
-  format?: ClubDateFormat;
+  /** Set by look 1, with the club's format for wording an answer later. */
+  keyed?: { attempt: BookingCreateAttempt; format: ClubDateFormat };
   /** Look 1 answered, so the handler's response is final. */
   answered?: boolean;
 }
@@ -192,13 +191,13 @@ export async function lookBeforeCreate(
   },
 ): Promise<Response | null> {
   if (!input.ask.attempt) return press.rateLimited;
-  press.format = input.format;
-  press.attempt = {
+  const attempt = {
     requestedById: input.requestedById,
     requestKey: input.ask.attempt.key,
     fingerprint: fingerprintOf(input.ask),
   };
-  const earlier = await lookUpAttempt(prisma, press.attempt);
+  press.keyed = { attempt, format: input.format };
+  const earlier = await lookUpAttempt(prisma, attempt);
   if (!earlier) return press.rateLimited;
   const answer = await answerForEarlierPress(earlier, input.format);
   press.answered = true;
@@ -207,10 +206,10 @@ export async function lookBeforeCreate(
 
 /** Look 3. Null leaves the route's own answer standing, as does a failed look. */
 async function lookOnceMore(press: BookingCreatePress): Promise<Response | null> {
-  if (!press.attempt || !press.format) return null;
+  if (!press.keyed) return null;
   try {
-    const earlier = await lookUpAttempt(prisma, press.attempt);
-    return earlier && (await answerForEarlierPress(earlier, press.format));
+    const earlier = await lookUpAttempt(prisma, press.keyed.attempt);
+    return earlier && (await answerForEarlierPress(earlier, press.keyed.format));
   } catch (err) {
     logger.error({ err }, "Could not check whether an earlier press made this booking");
     return null;
@@ -235,8 +234,8 @@ export function answerRepeatPresses(
       if (press.rateLimited) return press.rateLimited;
       return response.ok ? response : ((await lookOnceMore(press)) ?? response);
     } catch (err) {
-      if (err instanceof BookingCreateReplayError && press.format) {
-        return answerForEarlierPress(err.earlier, press.format);
+      if (err instanceof BookingCreateReplayError && press.keyed) {
+        return answerForEarlierPress(err.earlier, press.keyed.format);
       }
       const answer = press.rateLimited ?? (await lookOnceMore(press));
       if (answer) return answer;

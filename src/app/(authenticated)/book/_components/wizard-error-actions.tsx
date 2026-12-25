@@ -29,18 +29,21 @@ export function hasWizardErrorActions({
   memberNightConflicts,
   errorPaymentTargets,
   exceptionOffered,
+  earlierBookingId,
 }: Pick<
   Wizard,
   | "lodgeUnresolved"
   | "guestProfileBlocks"
   | "memberNightConflicts"
   | "errorPaymentTargets"
+  | "earlierBookingId"
 > & { exceptionOffered: boolean }): boolean {
   return (
     lodgeUnresolved ||
     guestProfileBlocks.length > 0 ||
     memberNightConflicts.length > 0 ||
     errorPaymentTargets.length > 0 ||
+    earlierBookingId !== null ||
     exceptionOffered
   );
 }
@@ -48,7 +51,8 @@ export function hasWizardErrorActions({
 /**
  * What a refused booking offers the member to do about it (#4945): retry the
  * lodge lookup, fix a guest's profile, deal with a member-night conflict, pay a
- * subscription, or go to the Booking Officer request. It is the body of the wizard's one error box
+ * subscription, open the booking an earlier press made, or go to the Booking
+ * Officer request. It is the body of the wizard's one error box
  * (`FocusedActionError` in `page.tsx`), moved here so the page stays the shell
  * that wires the wizard together. The box owns the `role="alert"` region and
  * the focus; nothing here is a live region of its own.
@@ -64,6 +68,7 @@ export function WizardErrorActions({
   removingConflictGuestId,
   errorPaymentTargets,
   exceptionOffered,
+  earlierBookingId,
 }: {
   lodgeUnresolved: Wizard["lodgeUnresolved"];
   retryLodgeOptions: Wizard["retryLodgeOptions"];
@@ -76,6 +81,7 @@ export function WizardErrorActions({
   errorPaymentTargets: Wizard["errorPaymentTargets"];
   /** The refusal is one a Booking Officer can allow, so the request card is on the review step. */
   exceptionOffered: boolean;
+  earlierBookingId: Wizard["earlierBookingId"];
 }) {
   const format = useClubFormat();
   return (
@@ -95,6 +101,19 @@ export function WizardErrorActions({
             Go to the request
           </a>
         </p>
+      )}
+      {earlierBookingId && (
+        <Button
+          asChild
+          size="sm"
+          variant="outline"
+          className="border-danger-6 text-danger-11 hover:bg-danger-3"
+        >
+          <Link href={`/bookings/${earlierBookingId}`}>
+            <ExternalLink className="mr-2 h-4 w-4" />
+            Open that booking
+          </Link>
+        </Button>
       )}
       {/*
         #2701: the booking was refused because no lodge could be determined.

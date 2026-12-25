@@ -32,6 +32,9 @@ const SAVE_DEBOUNCE_MS = 250;
  */
 export type RestoredWorkNotice = "kept" | "datesDropped";
 
+/** The wizard's own inputs; this hook adds whose they are and the attempt key. */
+type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
+
 /**
  * Keeps the booking wizard's inputs in this tab and brings them back (#4950).
  *
@@ -50,6 +53,9 @@ export type RestoredWorkNotice = "kept" | "datesDropped";
  * starts keeping only once the visit has dates: a Join that fills nothing in
  * (a finished work party, an unbookable lodge) leaves the older kept copy as
  * it was for the next plain visit.
+ *
+ * It also holds the key of the create press the server has not answered for yet
+ * (`INV-PAY-181`, `use-booking-attempt.ts`), so a reload presses with the same one.
  */
 export function useWizardWorkPersistence({
   enabled,
@@ -73,14 +79,17 @@ export function useWizardWorkPersistence({
   lodgesForbidden: boolean;
   today: CalendarDate;
   /** The inputs to keep now, or null when there is nothing worth keeping. */
-  work: Omit<SavedWizardWork, "memberId"> | null;
+  work: KeepableWork | null;
   onRestore: (work: SavedWizardWork) => void;
 }) {
   const [restoreSettled, setRestoreSettled] = useState(false);
   const [restoredWorkNotice, setRestoredWorkNotice] =
     useState<RestoredWorkNotice | null>(null);
   const stoppedRef = useRef(false);
-  const pendingSaveRef = useRef<SavedWizardWork | null>(null);
+  const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
+  /** The inputs as last rendered, saved or not, for a save that cannot wait. */
+  const currentWorkRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
+  const attemptKeyRef = useRef<string | null>(null);
   const applyRestoredWork = useEffectEvent(onRestore);
 
   useEffect(() => {
@@ -102,6 +111,7 @@ export function useWizardWorkPersistence({
         : null;
     if (saved && !restored) clearWizardWork();
     if (saved && restored) {
+      attemptKeyRef.current = restored.attemptKey;
       applyRestoredWork(restored);
       const datesDropped = saved.checkIn !== null && restored.checkIn === null;
       // A copy holding only the lodge and the member themselves is what a fresh
@@ -139,7 +149,7 @@ export function useWizardWorkPersistence({
     const pending = pendingSaveRef.current;
     pendingSaveRef.current = null;
     // Every way of stopping empties the pending save, so none is left here.
-    if (pending) saveWizardWork(pending);
+    if (pending) saveWizardWork({ ...pending, attemptKey: attemptKeyRef.current });
   }, []);
 
   // Serialised so the save effect runs when the CONTENT changes, not on every
@@ -151,9 +161,11 @@ export function useWizardWorkPersistence({
   useEffect(() => {
     if (serialisedWork === null || stoppedRef.current) {
       pendingSaveRef.current = null;
+      currentWorkRef.current = null;
       return;
     }
     pendingSaveRef.current = JSON.parse(serialisedWork) as SavedWizardWork;
+    currentWorkRef.current = pendingSaveRef.current;
     const timer = window.setTimeout(flushPendingSave, SAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [serialisedWork, flushPendingSave]);
@@ -167,6 +179,20 @@ export function useWizardWorkPersistence({
       flushPendingSave();
     };
   }, [flushPendingSave]);
+
+  const readAttemptKey = useCallback(() => attemptKeyRef.current, []);
+
+  /**
+   * Hold the press's key, or null once the server has answered for it. Written
+   * straight away, not after the delay: the caller is about to send a request
+   * whose reply a reload can lose.
+   */
+  const keepAttemptKey = useCallback((attemptKey: string | null) => {
+    attemptKeyRef.current = attemptKey;
+    if (currentWorkRef.current && !stoppedRef.current) {
+      saveWizardWork({ ...currentWorkRef.current, attemptKey });
+    }
+  }, []);
 
   /**
    * The booking has left the wizard (submitted, waitlisted, saved as a draft,
@@ -201,6 +227,8 @@ export function useWizardWorkPersistence({
     restoreSettled,
     restoredWorkNotice,
     noteDatesDropped,
+    readAttemptKey,
+    keepAttemptKey,
     stopKeepingWork,
     startAgain,
   };

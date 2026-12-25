@@ -55,7 +55,9 @@ import {
 import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
-import { postBooking, quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
+import { quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
+import { useDeskBookingPress } from "./_hooks/use-desk-booking-press";
+import { earlierBookingIdFrom } from "@/lib/booking-create-attempt";
 import { CreditCard, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -161,6 +163,8 @@ export default function AdminBookPage() {
   // The admin-audience `reason` a XERO_LOCK_DATE_CHECK_FAILED 503 carries
   // (#2105) — drives the "Go to Xero setup" link on a reconnect-required cause.
   const [errorReason, setErrorReason] = useState<string | null>(null);
+  const [earlierBooking, setEarlierBooking] = useState<{ id: string; message: string } | null>(null);
+  const pressCreate = useDeskBookingPress();
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
   const [availableBeds, setAvailableBeds] = useState(lodgeCapacity);
@@ -653,6 +657,35 @@ export default function AdminBookPage() {
     setNotifyDialogOpen(true);
   }
 
+  /** What Confirm and Save as Draft both send. */
+  function buildCreatePayload(hostingReason: string | undefined) {
+    return {
+      checkIn: checkIn!,
+      checkOut: checkOut!,
+      guests,
+      notes: notes || undefined,
+      ...createRequestPromoFields(appliedPromos),
+      expectedArrivalTime: expectedArrivalTime || undefined,
+      applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
+      lodgeId,
+      forMemberId: selectedMember!.id,
+      // #2721: only the answers that still describe a live collision travel; see
+      // `declarationsPayload`. A draft is a create door like any other: the guard
+      // runs before the draft/confirmed fork, exactly as the hosting check does.
+      dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
+      memberReviewJustification: requiresAdminReviewLocal
+        ? memberReviewJustification.trim() || undefined
+        : undefined,
+      ...(hostingReason ? { adultMemberHostingReason: hostingReason } : {}),
+    };
+  }
+
+  function showRefusal(message: string, data: Record<string, unknown>) {
+    const id = earlierBookingIdFrom(data);
+    setEarlierBooking(id ? { id, message } : null);
+    actionFailure.fail(message);
+  }
+
   async function submitBooking(opts: {
     notifyMember: boolean;
     confirmOverCapacity?: boolean;
@@ -661,38 +694,19 @@ export default function AdminBookPage() {
     setSubmitting(true);
     actionFailure.clear();
     setErrorReason(null);
-    const checkInStr = checkIn!;
-    const checkOutStr = checkOut!;
 
-    const reply = await postBooking({
-      checkIn: checkInStr,
-      checkOut: checkOutStr,
-      guests,
-      notes: notes || undefined,
-      ...createRequestPromoFields(appliedPromos),
-      expectedArrivalTime: expectedArrivalTime || undefined,
-      applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
-      lodgeId,
-      forMemberId: selectedMember!.id,
-      // #2721: only the answers that still describe a live collision travel;
-      // see `declarationsPayload`.
-      dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
+    const reply = await pressCreate({
+      ...buildCreatePayload(opts.hostingReason),
       paymentMethod:
         showPaymentMethodChoice && paymentMethod === "internet_banking"
           ? "internet_banking"
           : "stripe",
-      memberReviewJustification: requiresAdminReviewLocal
-        ? memberReviewJustification.trim() || undefined
-        : undefined,
       notifyMember: opts.notifyMember,
       // allowPastDates only when the check-in is genuinely in the past; the
       // server rejects the flag with a future check-in.
       ...(isRetroactive ? { allowPastDates: true } : {}),
       ...(opts.confirmOverCapacity ? { confirmOverCapacity: true } : {}),
-      ...(opts.hostingReason
-        ? { adultMemberHostingReason: opts.hostingReason }
-        : {}),
-    }, false);
+    }, shownAtPress, false);
 
     if (reply.kind === "saved") {
       router.push(`/bookings/${reply.id}`);
@@ -737,7 +751,7 @@ export default function AdminBookPage() {
     // XERO_PERIOD_LOCKED / XERO_LOCK_DATE_CHECK_FAILED and every other error
     // surface verbatim in the existing banner. A reconnect-required lock-date
     // check failure additionally offers a link to the Xero setup page (#2105).
-    actionFailure.fail(reply.message);
+    showRefusal(reply.message, data);
     setErrorReason(typeof data.reason === "string" ? data.reason : null);
     setSubmitting(false);
   }
@@ -745,31 +759,12 @@ export default function AdminBookPage() {
   async function handleSaveAsDraft(opts: { hostingReason?: string } = {}) {
     setSavingDraft(true);
     actionFailure.clear();
-    const checkInStr = checkIn!;
-    const checkOutStr = checkOut!;
 
-    const reply = await postBooking({
-      checkIn: checkInStr,
-      checkOut: checkOutStr,
-      guests,
-      notes: notes || undefined,
-      ...createRequestPromoFields(appliedPromos),
-      expectedArrivalTime: expectedArrivalTime || undefined,
-      applyCreditCents: appliedCreditCents > 0 ? appliedCreditCents : undefined,
-      lodgeId,
-      draft: true,
-      forMemberId: selectedMember!.id,
-      // #2721: only the answers that still describe a live collision travel.
-      // A draft is a create door like any other — the guard runs before the
-      // draft/confirmed fork, exactly as the hosting check does.
-      dependantIdentityDeclarations: dependantIdentity.declarationsPayload,
-      memberReviewJustification: requiresAdminReviewLocal
-        ? memberReviewJustification.trim() || undefined
-        : undefined,
-      ...(opts.hostingReason
-        ? { adultMemberHostingReason: opts.hostingReason }
-        : {}),
-    }, true);
+    const reply = await pressCreate(
+      { ...buildCreatePayload(opts.hostingReason), draft: true },
+      shownAtPress,
+      true,
+    );
 
     if (reply.kind === "saved") {
       router.push(`/bookings/${reply.id}`);
@@ -797,7 +792,7 @@ export default function AdminBookPage() {
       setSavingDraft(false);
       return;
     }
-    actionFailure.fail(reply.message);
+    showRefusal(reply.message, data);
     setSavingDraft(false);
   }
 
@@ -812,6 +807,7 @@ export default function AdminBookPage() {
     ? Math.min(availableCreditCents, finalPriceBeforeCredit)
     : 0;
   const remainingToPay = finalPriceBeforeCredit - appliedCreditCents;
+  const shownAtPress = { quotedPriceCents: finalPriceBeforeCredit, useCredit };
   const showPaymentMethodChoice = internetBankingEnabled && remainingToPay > 0;
 
   /*
@@ -941,7 +937,11 @@ export default function AdminBookPage() {
         error={actionFailure.error}
         attentionKey={actionFailure.attentionKey}
         action={
-          errorReason === "reconnect_required" ? (
+          earlierBooking && earlierBooking.message === actionFailure.error ? (
+            <Link href={`/bookings/${earlierBooking.id}`} className="font-medium underline">
+              Open that booking
+            </Link>
+          ) : errorReason === "reconnect_required" ? (
             <Link href={adminHref("xero-setup")} className="font-medium underline">
               Go to Xero setup
             </Link>
