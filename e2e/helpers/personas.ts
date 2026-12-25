@@ -1,6 +1,7 @@
 // Demo-seed personas (prisma/demo-seed.ts). Passwords come from the seed's
 // DEMO_SEED_PASSWORD default; override E2E_DEMO_PASSWORD if the seed was run
 // with a custom one.
+import { must } from "../../src/lib/indexed-access";
 import { EMAIL_2FA_ENROLLEE, PASSKEY_ENROLLEE } from "./fixtures";
 
 export const DEMO_PASSWORD = process.env.E2E_DEMO_PASSWORD ?? "demo1234";
@@ -46,3 +47,19 @@ export const personas = {
     lastName: PASSKEY_ENROLLEE.lastName,
   },
 } satisfies Record<string, Persona>;
+
+/**
+ * This attempt's member, from a list seeded with one per Playwright attempt. For
+ * a spec that spends a per-member allowance no reset gives back
+ * (docs/E2E_PLAYWRIGHT.md, "A per-member daily BUDGET is state that no reset
+ * gives back").
+ */
+export function personaForAttempt(
+  members: readonly Persona[],
+  retry: number,
+): Persona {
+  return must(
+    members[retry],
+    `no seeded member for retry ${retry}; seed one per Playwright attempt`,
+  );
+}
