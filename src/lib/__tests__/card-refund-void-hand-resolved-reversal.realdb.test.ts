@@ -33,6 +33,7 @@ import { raceSession } from "./support/race-session-double";
 // The harness's one `@/lib/auth` double: the resolve route reads the officer's session from it.
 vi.mock("@/lib/auth", async () => (await import("./support/race-session-double")).raceAuthDouble());
 
+const FROZEN_AT = new Date("2026-07-01T00:00:00.000Z");
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const P = "race-1102";
 const OFFICER_ID = `${P}-officer`;
@@ -64,6 +65,8 @@ let f: CardRefundVoidRaceFixture;
     });
 
     beforeEach(async () => {
+      // The race harness runs many suites in one file, and one before this leaves the clock half a second on.
+      vi.setSystemTime(FROZEN_AT);
       await f.clear();
       await f.prisma.auditLog.deleteMany({ where: { memberId: OFFICER_ID } });
       raceSession.current = { user: { id: OFFICER_ID, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true } };
@@ -1174,7 +1177,7 @@ let f: CardRefundVoidRaceFixture;
           await retry(rowId);
           const { claimXeroSyncOperationToRunning } = await import("@/lib/xero-operation-claim");
           const second = await claimXeroSyncOperationToRunning(rowId, {});
-          expect(second).toEqual({ id: rowId, startedAt: new Date("2026-07-01T00:00:00.000Z") });
+          expect(second).toEqual({ id: rowId, startedAt: FROZEN_AT });
           await recordFindsNoSession();
           await run.comesBack();
           expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", startedAt: null, completedAt: expect.any(Date), ...UNRECORDED });
