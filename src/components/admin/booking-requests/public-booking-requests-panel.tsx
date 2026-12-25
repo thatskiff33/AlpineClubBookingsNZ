@@ -465,7 +465,7 @@ export function PublicBookingRequestsPanel({
   const [declineReasons, setDeclineReasons] = useState<Record<string, string>>({});
   // #2263: per-request approval inputs for a member whole-lodge request — the
   // officer-confirmed headcount, and the manual total that is the mandatory
-  // fallback when no season covers the dates.
+  // fallback when no season has a rate for every guest and night.
   const [wholeLodgeHeadcounts, setWholeLodgeHeadcounts] = useState<
     Record<string, string>
   >({});

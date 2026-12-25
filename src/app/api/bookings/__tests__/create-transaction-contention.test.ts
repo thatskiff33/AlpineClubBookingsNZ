@@ -257,6 +257,11 @@ vi.mock("@/lib/member-draft-summary", () => ({ getMemberDraftSummary: h.getMembe
 
 import { POST } from "@/app/api/bookings/route";
 import { MCP_PRINCIPAL_HEADER } from "@/lib/mcp/principal";
+import {
+  MISSING_NIGHTLY_RATE_MESSAGE,
+  MissingNightlyRateError,
+  missingNightlyRateOfficerMessage,
+} from "@/lib/policies/missing-nightly-rate";
 
 const BUSY_MESSAGE =
   "The booking system is busy right now. Nothing was saved, so please try again in a moment.";
@@ -379,6 +384,59 @@ describe("POST /api/bookings answers transaction contention as a retryable 503 (
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "Failed to create draft booking" });
+  });
+});
+
+/*
+  ALP-1101: a guest-night no season prices rolled back or never began a write,
+  so it is a refusal in the reader's own terms. As a 500 it told the member the
+  booking may have been made. Nothing saved, on each path, is proved on a real
+  database by `booking-create-same-press.realdb.test.ts`, cases (u).
+*/
+describe("POST /api/bookings refuses a night with no nightly rate (ALP-1101)", () => {
+  const missingRate = () => new MissingNightlyRateError("ADULT", "rate-type-internal-id", new Date("2026-07-31T00:00:00.000Z"));
+  const readers = [
+    { reader: "a member", forMember: false, error: MISSING_NIGHTLY_RATE_MESSAGE },
+    { reader: "an officer", forMember: true, error: missingNightlyRateOfficerMessage() },
+  ];
+  const paths = [
+    { path: "confirmed", body: {}, log: "Booking create refused: no nightly rate; nothing was saved" },
+    { path: "draft", body: { draft: true }, log: "Draft booking create refused: no nightly rate; nothing was saved" },
+    { path: "waitlisted", body: { waitlist: true }, log: "Waitlisted booking create refused: no nightly rate; nothing was saved" },
+  ];
+
+  it.each(paths.flatMap((path) => readers.map((reader) => ({ ...path, ...reader }))))(
+    "$path, for $reader: 400 in their words, and the raw error in the log only",
+    async ({ body, log, forMember, error }) => {
+      if (!forMember) {
+        h.hasAccessRole.mockReturnValue(true);
+        h.hasAdminAccess.mockReturnValue(false);
+        h.managementRole.mockReturnValue("USER");
+        h.memberFindUnique.mockResolvedValue({ active: true, emailVerified: true });
+      }
+      h.createConfirmedBooking.mockRejectedValue(missingRate());
+      h.createDraftBooking.mockRejectedValue(missingRate());
+      h.createWaitlistedBooking.mockRejectedValue(missingRate());
+      if ("waitlist" in body) {
+        h.createConfirmedBooking.mockResolvedValue({ type: "capacityExceeded", fullNights: ["2026-07-31"] });
+      }
+
+      const res = await POST(makeRequest(forMember ? body : { ...body, forMemberId: undefined }));
+
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error });
+      expect(h.logger.warn).toHaveBeenCalledWith({ err: expect.any(MissingNightlyRateError) }, log);
+      expect(h.logger.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it("asks a member to go to the club, tells an officer what to check, and names no rate type", () => {
+    expect(MISSING_NIGHTLY_RATE_MESSAGE).toBe(
+      "This booking cannot be priced, because a guest has no nightly rate for one of the nights. Ask the club to set the rate, then try again.",
+    );
+    expect(missingNightlyRateOfficerMessage()).toBe(
+      "This booking cannot be priced, because a guest has no nightly rate for one of the nights. Check that a season covers the dates and has a rate for every guest.",
+    );
   });
 });
 

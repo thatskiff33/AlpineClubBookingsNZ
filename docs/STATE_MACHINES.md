@@ -5903,7 +5903,9 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   refund-payment failure completes PARTIAL first. The outbox's busy and
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
-  claimed the row after the officer's read -> 409, nothing written, no audit
+  claimed the row after the officer's read -> 409, nothing written, no audit.
+  A supplementary invoice whose key is PENDING or RUNNING on another row is
+  refused the same way, as the mark would not stop that send (INV-PAY-183)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or
@@ -5923,6 +5925,12 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   none (#3971)
   the organiser adjustment, the applied-credit allocation and deallocation and
   a late capture's released change invoice also go back on the SAME row
+  (a retried change invoice: the row it was first queued on)
+a change's supplementary invoice, or a second ask (INV-PAY-183) -> the queued
+  row stays FAILED and each Retry sends on a NEW row (SUCCEEDED, PARTIAL or
+  FAILED) under the queued row's correlation key and amounts; the newest FAILED
+  row of the key is the one offered. Refused (409, no write) where that could
+  bill part of the money or bill it twice
   stalled RUNNING -> Reset stale running -> FAILED -> Retry -> PENDING, then
   the stalled run fails late (#4673, INV-INT-029): refused, the row stays
   PENDING with no error, the stalled run counts it skipped, and the queued run

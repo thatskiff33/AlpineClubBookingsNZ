@@ -387,7 +387,7 @@ export function MissingContactsPanel({
           variant="outline"
           size="sm"
           disabled={busy !== null}
-          onClick={() => void runDryRun()}
+          onClick={() => { onMessage(""); void runDryRun() }}
         >
           {busy === "dry-run" ? (
             <Loader2 className="mr-1 h-4 w-4 animate-spin" />
@@ -497,7 +497,7 @@ export function MissingContactsPanel({
               }
               size="sm"
               disabled={busy !== null || snapshot.pushable === 0}
-              onClick={() => void createContacts()}
+              onClick={() => { onMessage(""); void createContacts() }}
             >
               {busy === "run" ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
               {busy === "run"

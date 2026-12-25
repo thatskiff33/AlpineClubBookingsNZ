@@ -56,7 +56,7 @@ function totalFor(isMember: boolean) {
       rateMembershipTypeId,
       rateSource,
     })),
-  }).totalPriceCents;
+  })?.totalPriceCents;
 }
 
 describe("non-member booking pricing parity (#1935)", () => {

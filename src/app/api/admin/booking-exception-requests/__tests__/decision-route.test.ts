@@ -667,6 +667,27 @@ describe("PATCH — approve", () => {
     );
   });
 
+  it("passes on a booking service's refusal, and keeps the request pending (ALP-1101)", async () => {
+    const { ApiError } = await import("@/lib/api-error");
+    mocks.approve.mockRejectedValue(new ApiError("This booking cannot be priced.", 400));
+    const res = await PATCH(
+      patchRequest({
+        action: "approve",
+        source: "MODIFICATION",
+        expectedVersion: 3,
+        confirm: true,
+      }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      id: "req-1",
+      status: "REQUESTED",
+      keptPending: true,
+      error: "This booking cannot be priced.",
+    });
+  });
+
   it("refuses a guest-authorisation failure with its own status, not as kept-pending", async () => {
     const { BookingGuestValidationError } = await import("@/lib/booking-guests");
     mocks.approve.mockRejectedValue(
