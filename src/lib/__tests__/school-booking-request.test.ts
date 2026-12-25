@@ -2114,7 +2114,7 @@ describe("approveSchoolBookingRequest", () => {
     );
   });
 
-  it("names the mapped contact (not the raw request) on the manual-invoice notification (#1255 decision 3)", async () => {
+  it("quotes the mapped contact's address (not the raw request's) on the manual-invoice notification (#1255 decision 3)", async () => {
     mockedFindUnique.mockResolvedValue(schoolRequest() as never);
     mockedModuleEnabled.mockResolvedValue(false); // Xero off → manual invoice
     // Map to an existing SCHOOL contact whose name/email differ from the request.
@@ -2149,11 +2149,11 @@ describe("approveSchoolBookingRequest", () => {
       Before this stage the invoiced party was a Member row, so the mapped
       contact's name was the best available stand-in for the school. The school
       now has a record of its own, and that record is the invoiced party, so it
-      names the notification. The mapping still decides who OWNS the booking
-      locally, and that is unchanged and asserted above.
+      names the notification. The mapping still decides who the school's contact
+      is, and that is unchanged and asserted above.
 
-      The contact ADDRESS still comes from the booking owner, because that is
-      who the club actually writes to about this booking.
+      The ADDRESS still comes from that contact, because that is who the club
+      actually writes to about this booking.
     */
     expect(mockedSendManualInvoice).toHaveBeenCalledWith(
       expect.objectContaining({
