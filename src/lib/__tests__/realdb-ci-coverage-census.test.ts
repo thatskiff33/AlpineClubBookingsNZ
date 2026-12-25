@@ -108,6 +108,9 @@ function ownJobProblems({ file, job: id }: (typeof OWN_JOB_FILES)[number], jobs:
     // Another key, such as a `shell:` that ignores its script, could make either step do nothing.
     const extra = [runAt, checkAt].flatMap((at) => Object.keys(steps[at] ?? {})).filter((key) => !["name", "env", "run"].includes(key));
     if (extra.length > 0) problems.push(`"${id}" runs or checks ${file} in a step with \`${extra.join("`, `")}\``);
+    // So could a variable, such as a `BASH_ENV` that exits first.
+    const env = [runAt, checkAt].flatMap((at) => Object.keys(steps[at]?.env ?? {})).filter((name) => name !== "RUN_CONCURRENCY_RACE_TESTS");
+    if (env.length > 0) problems.push(`"${id}" runs or checks ${file} with \`${env.join("`, `")}\` set`);
   }
   for (const key of ["if", "needs", "continue-on-error", "strategy", "defaults"]) {
     if (own[key] !== undefined) problems.push(`"${id}" has a job-level \`${key}\``);
@@ -151,10 +154,13 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   });
 
   it("proves each own-job file in its own job as a shard would, and that job is required (ALP-1137)", () => {
-    const { jobs } = parseWorkflowYaml(ci);
+    const { jobs, defaults } = parseWorkflowYaml(ci);
     expect(OWN_JOB_FILES.length).toBeGreaterThan(0);
+    // A `shell` set for the whole workflow would reach every step that proves a file ran.
+    expect(defaults, "ci.yml has workflow-level `defaults:`").toBeUndefined();
     // MUTATION (ALP-1137): the job pointed at another file, its last step removed, its
-    // RUN_CONCURRENCY_RACE_TESTS dropped, or its name taken off verify's poll each fail here.
+    // RUN_CONCURRENCY_RACE_TESTS dropped, a BASH_ENV on that step, or its name taken off
+    // verify's poll each fail here.
     expect(OWN_JOB_FILES.flatMap((entry) => ownJobProblems(entry, jobs))).toEqual([]);
   });
 
@@ -182,6 +188,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(problemsAfter((own) => { own.steps[0]!["continue-on-error"] = "true"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a conditional or advisory step`]);
     for (const at of [-1, -2]) {
       expect(problemsAfter((own) => { own.steps.at(at)!.shell = 'bash -c "true {0}"'; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" runs or checks ${file} in a step with \`shell\``]);
+      expect(problemsAfter((own) => { own.steps.at(at)!.env = { RUN_CONCURRENCY_RACE_TESTS: "1", BASH_ENV: "exit.sh" }; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" runs or checks ${file} with \`BASH_ENV\` set`]);
     }
     expect(problemsAfter((own) => { own.defaults = { run: { shell: 'bash -c "true {0}"' } }; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a job-level \`defaults\``]);
     expect(problemsAfter((own, jobs) => {
