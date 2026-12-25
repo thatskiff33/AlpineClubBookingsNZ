@@ -295,6 +295,7 @@ let f: CardRefundVoidRaceFixture;
       expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 409 });
       expect(await resolve(rowId, thirtyMade({ id: `${P}-other` }))).toMatchObject({ status: 409 });
       expect(await reversalLinks()).toHaveLength(1);
+      expect((await rowOf(rowId)).responsePayload).not.toHaveProperty("noReversalInvoiceMade");
       expect(await xeroCents()).toBe(3_000);
     });
 
@@ -310,6 +311,64 @@ let f: CardRefundVoidRaceFixture;
       expect(await xeroCents()).toBe(6_000);
     });
 
+    it("MUTATION: money free to be raised already is not asked about: only what the number returned is", async () => {
+      const rowId = await failedThirtyBesideVoidedFifty();
+      await holdTheFiftyTo(1_000);
+      expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 1_000, cardNoteRaisableCents: 1_000 });
+      expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+      expect(await f.gap()).toMatchObject({ uncoveredCents: 5_000, awaitingOfficerCents: 4_000, cardNoteRaisableCents: 1_000 });
+    });
+
+    it("MUTATION: an invoice the app's own run made and linked is on record already: no answer is taken for it, and the row resolves as any other", async () => {
+      const rowId = await failedThirtyBesideVoidedFifty();
+      await linkedByTheWorker(rowId);
+      expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409, text: expect.stringContaining("already on record") });
+      expect(await resolve(rowId, {})).toMatchObject({ status: 200 });
+      expect(await reversalLinks()).toHaveLength(1);
+      expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+    });
+
+    it("MUTATION: the Xero operations list asks about a reversal for its whole amount, says when none was made, and asks nothing once it is linked", async () => {
+      const { readResolveReversalPrompts } = await import("@/lib/xero-resolve-reversal-invoice");
+      const prompt = async (rowId: string) => (await readResolveReversalPrompts([await rowOf(rowId)]))(rowId);
+      const rowId = await failedThirtyBesideVoidedFifty();
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false });
+      await resolve(rowId, { noReversalInvoiceMade: true });
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: true });
+      await linkedByTheWorker(rowId);
+      expect(await prompt(rowId)).toEqual({ resolveReversalInvoiceAmountCents: null, reversalSaidNoneMade: false });
+    });
+
+    it("MUTATION: a statement left on a row nobody has resolved says nothing: the reversal is still pending", async () => {
+      const rowId = await failedThirtyBesideVoidedFifty();
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { responsePayload: { noReversalInvoiceMade: { at: "2026-06-30T00:00:00.000Z" } } } });
+      const { readPendingCardRefundReversalCents } = await import("@/lib/xero-card-refund-reversal-outbox");
+      expect(await readPendingCardRefundReversalCents(f.prisma, f.paymentId)).toBe(3_000);
+    });
+
+    it("MUTATION: a partly done row is never given the invoice as its own object, which the inbound sync would read as the booking's bill", async () => {
+      const rowId = await failedThirtyBesideVoidedFifty();
+      await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "PARTIAL" } });
+      expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+      expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedReason: REASON, xeroObjectId: null });
+      expect(await reversalLinks()).toHaveLength(1);
+    });
+
+    /** Hold the voided $50 note to these cents, as another note's answer would (`freezeOtherVoidShares`). */
+    async function holdTheFiftyTo(cents: number): Promise<string> {
+      const { id } = await f.linkOf(`${P}-n50`);
+      await f.prisma.$executeRaw`UPDATE "XeroObjectLink" SET "metadata" = "metadata" || jsonb_build_object('cardRefundVoidShareCents', ${cents}::int) WHERE "id" = ${id}`;
+      return id;
+    }
+
+    /** The reversal as the worker links it. */
+    async function linkedByTheWorker(rowId: string) {
+      const { closeTaskId } = (await rowOf(rowId)).requestPayload as { closeTaskId: string };
+      await f.prisma.xeroObjectLink.create({
+        data: { localModel: "Payment", localId: f.paymentId, xeroObjectType: "INVOICE", xeroObjectId: `${P}-worker`, role: "CARD_REFUND_REVERSAL_INVOICE", active: true, metadata: { closeTaskId, amountCents: 3_000 } },
+      });
+    }
+
     describe("what is refused, with nothing recorded", () => {
       const nothingRecorded = async (rowId: string) => {
         expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", manuallyResolvedAt: null, xeroObjectId: null });
@@ -318,18 +377,20 @@ let f: CardRefundVoidRaceFixture;
       };
 
       it.each([
-        ["neither answer", () => ({}), 400],
-        ["both answers", () => ({ ...thirtyMade(), noReversalInvoiceMade: true as const }), 400],
-        ["a number Xero does not have", () => ({ reversalInvoiceNumber: "INV-none" }), 409],
-        ["an invoice for the $20 shown, not the $30 reversed", () => thirtyMade({ cents: 2_000 }), 409],
-        ["one not approved", () => thirtyMade({ status: "DRAFT" }), 409],
-        ["a voided one", () => thirtyMade({ status: "VOIDED" }), 409],
-        ["a bill, not a sales invoice", () => thirtyMade({ type: "ACCPAY" }), 409],
-        ["someone else's invoice", () => thirtyMade({ contactId: "contact-other" }), 409],
-        ["the booking's own invoice", () => thirtyMade({ id: `inv-${P}` }), 409],
-      ] as Array<[string, () => Said, number]>)("MUTATION: %s", async (_case, said, status) => {
+        ["neither answer", () => ({}), 400, "or say that none was made"],
+        ["both answers", () => ({ ...thirtyMade(), noReversalInvoiceMade: true as const }), 400, "not both"],
+        ["a number Xero does not have", () => ({ reversalInvoiceNumber: "INV-none" }), 409, "Xero has no invoice numbered"],
+        ["an invoice for the $20 shown, not the $30 reversed", () => thirtyMade({ cents: 2_000 }), 409, "is for $20.00 in Xero, not $30.00"],
+        ["a number two invoices carry", () => (thirtyMade({ id: `${P}-twin`, number: `INV-${P}-rev` }), thirtyMade()), 409, "more than one invoice numbered"],
+        ["a refund note's number", () => ({ ...thirtyMade(), creditNoteNumber: "CN-1" }), 409, "doesn't take a credit note number"],
+        ["one not approved", () => thirtyMade({ status: "DRAFT" }), 409, "is draft in Xero"],
+        ["a voided one", () => thirtyMade({ status: "VOIDED" }), 409, "is voided in Xero"],
+        ["a bill, not a sales invoice", () => thirtyMade({ type: "ACCPAY" }), 409, "is not a sales invoice"],
+        ["someone else's invoice", () => thirtyMade({ contactId: "contact-other" }), 409, "is for a different contact"],
+        ["the booking's own invoice", () => thirtyMade({ id: `inv-${P}` }), 409, "is the booking's own invoice"],
+      ] as Array<[string, () => Said, number, string]>)("MUTATION: %s", async (_case, said, status, saying) => {
         const rowId = await failedThirtyBesideVoidedFifty();
-        expect(await resolve(rowId, said())).toMatchObject({ status });
+        expect(await resolve(rowId, said())).toMatchObject({ status, text: expect.stringContaining(saying) });
         await nothingRecorded(rowId);
         expect(await audits(rowId)).toEqual([expect.objectContaining({ outcome: "failure" })]);
       });
@@ -341,11 +402,39 @@ let f: CardRefundVoidRaceFixture;
         await nothingRecorded(rowId);
       });
 
+      it("MUTATION: a live copy of the same job is queued: it could make the invoice again", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const { correlationKey, requestPayload, queueType } = await rowOf(rowId);
+        await f.prisma.xeroSyncOperation.create({
+          data: { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "PENDING", correlationKey, queueType, requestPayload: requestPayload as object },
+        });
+        expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409, text: expect.stringContaining("A new copy of this Xero document is queued") });
+        await nothingRecorded(rowId);
+      });
+
+      it("MUTATION: neither the booking's invoice nor its owner has a Xero contact, or the payment is gone: there is nothing to check an invoice against", async () => {
+        const { verifyHandMadeReversalInvoice } = await import("@/lib/xero-resolve-reversal-invoice");
+        const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+        await failedThirtyBesideVoidedFifty();
+        const { reversalInvoiceNumber: invoiceNumber } = thirtyMade() as { reversalInvoiceNumber: string };
+        const verify = (paymentId: string) => f.withFakeXero(() => verifyHandMadeReversalInvoice({ paymentId, invoiceNumber, expectedAmountCents: 3_000, format: CLUB_FORMAT_TEST }));
+        await expect(verify(`${P}-no-such-payment`)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("no longer exists") });
+        const { xeroInvoiceId } = await f.prisma.payment.findUniqueOrThrow({ where: { id: f.paymentId } });
+        const { xeroContactId } = await f.prisma.member.findUniqueOrThrow({ where: { id: f.memberId } });
+        await f.prisma.payment.update({ where: { id: f.paymentId }, data: { xeroInvoiceId: null } });
+        await f.prisma.member.update({ where: { id: f.memberId }, data: { xeroContactId: null } });
+        try {
+          await expect(verify(f.paymentId)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("cannot be checked") });
+        } finally {
+          await f.prisma.payment.update({ where: { id: f.paymentId }, data: { xeroInvoiceId } });
+          await f.prisma.member.update({ where: { id: f.memberId }, data: { xeroContactId } });
+        }
+      });
+
       it("MUTATION: the voided note's link held by another writer: refused at once, and the whole answer is undone", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
-        const { id } = await f.linkOf(`${P}-n50`);
-        // Held to its $20, as another note's answer leaves it, so the number must write to it.
-        await f.prisma.$executeRaw`UPDATE "XeroObjectLink" SET "metadata" = "metadata" || '{"cardRefundVoidShareCents": 2000}'::jsonb WHERE "id" = ${id}`;
+        // Held to its $20, so the number must write to it.
+        const id = await holdTheFiftyTo(2_000);
         await f.prisma.$transaction(async (tx) => {
           await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" = ${id} FOR UPDATE`;
           expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409, text: expect.stringContaining(BUSY) });
@@ -398,6 +487,62 @@ let f: CardRefundVoidRaceFixture;
           expect(await pressed).toMatchObject({ status: 409, text: expect.stringContaining(CHANGED) });
         });
         expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedAt: null });
+        expect(await reversalLinks()).toEqual([]);
+      });
+
+      /** The claim alone, on the row as it stands: what landed after the route's own reads. */
+      async function claimNoneMade(rowId: string) {
+        const { claimResolveSayingReversal, readReversalToResolve } = await import("@/lib/xero-resolve-reversal-invoice");
+        const operation = await rowOf(rowId);
+        return claimResolveSayingReversal({ operation, reversal: readReversalToResolve(operation)!, invoice: null, readAt: new Date(), reason: REASON, resolvedById: OFFICER_ID });
+      }
+
+      it("MUTATION: the claim refuses a reversal linked since the route looked", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        await linkedByTheWorker(rowId);
+        await expect(claimNoneMade(rowId)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already on record") });
+        expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedAt: null });
+      });
+
+      it("MUTATION: the claim refuses a row whose queued Retry is running", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const { buildXeroOperationRequeueCorrelationKey } = await import("@/lib/xero-operation-queue");
+        const { XERO_REQUEUE_OPERATION_TYPE } = await import("@/lib/xero-hardening-shared");
+        await f.prisma.xeroSyncOperation.create({
+          data: { direction: "OUTBOUND", entityType: "INVOICE", operationType: XERO_REQUEUE_OPERATION_TYPE, localModel: "Payment", localId: f.paymentId, status: "RUNNING", correlationKey: buildXeroOperationRequeueCorrelationKey(rowId), startedAt: new Date("2026-06-30T00:00:00.000Z") },
+        });
+        await expect(claimNoneMade(rowId)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(CHANGED) });
+        expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedAt: null });
+      });
+
+      it("MUTATION: an invoice voided in Xero after it was checked and before it was recorded counts as nothing at once", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        await f.withFakeXero(async () => {
+          let pressed!: ReturnType<typeof resolve>;
+          await f.prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+            pressed = resolve(rowId, thirtyMade());
+            await blockedBackends(1);
+            thirtyMade({ status: "VOIDED" });
+          }, { timeout: 20_000 });
+          expect(await pressed).toMatchObject({ status: 200 });
+        });
+        expect(await reversalLinks()).toEqual([expect.objectContaining({ active: false })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
+      });
+
+      it("MUTATION: another writer changes the row between the claim's read and its write: the write takes nothing, and nothing is recorded", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        await f.withFakeXero(async () => {
+          let pressed!: ReturnType<typeof resolve>;
+          await f.prisma.$transaction(async (tx) => {
+            await tx.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "PENDING", updatedAt: new Date("2026-07-01T00:05:00.000Z") } });
+            pressed = resolve(rowId, thirtyMade());
+            await blockedBackends(1);
+          }, { timeout: 20_000 });
+          expect(await pressed).toMatchObject({ status: 409, text: expect.stringContaining(CHANGED) });
+        });
+        expect(await rowOf(rowId)).toMatchObject({ status: "PENDING", manuallyResolvedAt: null });
         expect(await reversalLinks()).toEqual([]);
       });
 

@@ -38,6 +38,8 @@ export type FixtureAnswer = { answer: "fresh-note" } | { answer: "recorded-in-xe
 export interface HandMadeInvoice {
   id: string;
   cents: number;
+  /** `INV-<id>` unless given. */
+  number?: string;
   status?: string;
   type?: string;
   contactId?: string;
@@ -295,8 +297,9 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   /** An invoice the officer has made in Xero themself. Returns its number. */
   const invoiceMadeInXero = (invoice: HandMadeInvoice) => {
     handMadeInvoices = [...handMadeInvoices.filter(({ id }) => id !== invoice.id), invoice];
-    return `INV-${invoice.id}`;
+    return numberOf(invoice);
   };
+  const numberOf = ({ id, number = `INV-${id}` }: HandMadeInvoice) => number;
 
   /** The REAL outbox over the fake Xero (`withFakeXero`). */
   const runQueuedNotes = (whileCreating?: () => Promise<void>) =>
@@ -310,8 +313,8 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     updatedDateUTC: new Date("2026-06-30T00:00:00.000Z"), contact: { contactID: `contact-${prefix}` },
   });
 
-  const asXeroInvoice = ({ id, cents, status = "AUTHORISED", type = "ACCREC", contactId = `contact-${prefix}` }: HandMadeInvoice) => ({
-    invoiceID: id, invoiceNumber: `INV-${id}`, status, type, total: cents / 100, date: "2026-06-30", contact: { contactID: contactId }, payments: [],
+  const asXeroInvoice = ({ id, cents, number, status = "AUTHORISED", type = "ACCREC", contactId = `contact-${prefix}` }: HandMadeInvoice) => ({
+    invoiceID: id, invoiceNumber: numberOf({ id, cents, number }), status, type, total: cents / 100, date: "2026-06-30", contact: { contactID: contactId }, payments: [],
   });
 
   let xeroIsFake = false;
@@ -332,7 +335,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
       // The notes an officer made themself, found by number and read again by id.
       getCreditNotes: async (_tenant: string, _since: unknown, where: string) => ({ body: { creditNotes: handMade.filter(({ id }) => where.includes(`"CN-${id}"`)).map(asXeroNote) } }),
       getCreditNote: async (_tenant: string, id: string) => ({ body: { creditNotes: handMade.filter((note) => note.id === id).map(asXeroNote) } }),
-      getInvoices: async (_tenant: string, _since: unknown, where: string) => ({ body: { invoices: handMadeInvoices.filter(({ id }) => where.includes(`"INV-${id}"`)).map(asXeroInvoice) } }),
+      getInvoices: async (_tenant: string, _since: unknown, where: string) => ({ body: { invoices: handMadeInvoices.filter((invoice) => where.includes(`"${numberOf(invoice)}"`)).map(asXeroInvoice) } }),
       getInvoice: async (_tenant: string, id: string) => {
         const own = handMadeInvoices.filter((invoice) => invoice.id === id).map(asXeroInvoice);
         return { body: { invoices: own.length > 0 ? own : [{ contact: { contactID: `contact-${prefix}` } }] } };
