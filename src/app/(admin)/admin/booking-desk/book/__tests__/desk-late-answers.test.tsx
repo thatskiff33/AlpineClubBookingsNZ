@@ -268,18 +268,19 @@ describe("an availability answer for dates since cleared", () => {
   })
 })
 
-const ABOUT_BOOKING = "About the booking you tried to make for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A: "
-const ABOUT_DRAFT = "About the draft you tried to save for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A: "
-const GO_THROUGH_IT_AGAIN = " To answer this, go through that booking again."
+const ABOUT_BOOKING =
+  "The page has changed since you tried to make a booking for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A. To try again, go through that booking again. About that booking: "
+const ABOUT_DRAFT =
+  "The page has changed since you tried to save a draft for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A. To try again, go through that draft again. About that draft: "
 
 describe("a refusal that lands on the next member's booking", () => {
   it.each<[string, Button, () => Response, string]>([
-    ["over capacity", "Confirm Booking", OVER_CAPACITY, `${ABOUT_BOOKING}The target nights are over lodge capacity.${GO_THROUGH_IT_AGAIN}`],
-    ["a reason needed", "Confirm Booking", NEEDS_REASON, `${ABOUT_BOOKING}No adult member is staying.${GO_THROUGH_IT_AGAIN}`],
-    ["a reason needed", "Save as Draft", NEEDS_REASON, `${ABOUT_DRAFT}No adult member is staying.${GO_THROUGH_IT_AGAIN}`],
-    ["a dependant's name", "Confirm Booking", DEPENDANT, `${ABOUT_BOOKING}A guest has the same name as a dependant.${GO_THROUGH_IT_AGAIN}`],
-    ["a dependant's name", "Save as Draft", DEPENDANT, `${ABOUT_DRAFT}A guest has the same name as a dependant.${GO_THROUGH_IT_AGAIN}`],
-    ["a stale answer", "Confirm Booking", BAD_DECLARATION, `${ABOUT_BOOKING}That answer no longer fits.${GO_THROUGH_IT_AGAIN}`],
+    ["over capacity", "Confirm Booking", OVER_CAPACITY, `${ABOUT_BOOKING}The target nights are over lodge capacity.`],
+    ["a reason needed", "Confirm Booking", NEEDS_REASON, `${ABOUT_BOOKING}No adult member is staying.`],
+    ["a reason needed", "Save as Draft", NEEDS_REASON, `${ABOUT_DRAFT}No adult member is staying.`],
+    ["a dependant's name", "Confirm Booking", DEPENDANT, `${ABOUT_BOOKING}A guest has the same name as a dependant.`],
+    ["a dependant's name", "Save as Draft", DEPENDANT, `${ABOUT_DRAFT}A guest has the same name as a dependant.`],
+    ["a stale answer", "Confirm Booking", BAD_DECLARATION, `${ABOUT_BOOKING}That answer no longer fits.`],
     ["a plain refusal", "Confirm Booking", refused("Not this weekend."), `${ABOUT_BOOKING}Not this weekend.`],
     ["a lost reply", "Confirm Booking", lost, `${ABOUT_BOOKING}${CREATE_UNCONFIRMED}`],
     ["a lost reply", "Save as Draft", lost, `${ABOUT_DRAFT}${DRAFT_UNCONFIRMED}`],
@@ -325,6 +326,25 @@ describe("a refusal that lands after the same member's booking changed", () => {
     expect(await datesStep()).toBeInTheDocument()
   })
 
+  it("does not open the guests step once the officer has gone back to the dates", async () => {
+    const release = await pressAndHold(DEPENDANT)
+    await click("Back")
+    await click("Back")
+    await release()
+    await waitFor(() => expect(banner()).toHaveTextContent(ABOUT_BOOKING.trim()))
+    expect(await datesStep()).toBeInTheDocument()
+  })
+
+  it("does not say the panel is there once the officer has gone back to the guests", async () => {
+    const release = await pressAndHold(OVER_CAPACITY)
+    await click("Back")
+    await release()
+    await waitFor(() => expect(banner()).toHaveTextContent(ABOUT_BOOKING.trim()))
+    await click("Continue")
+    await reviewStep()
+    expectNoQuestionOpen()
+  })
+
   it("opens nothing over changed guests", async () => {
     const release = await pressAndHold(NEEDS_REASON)
     await click("Back")
@@ -342,9 +362,7 @@ describe("a refusal that lands after the same member's booking changed", () => {
     await click("Pick Bo")
     await release()
     await waitFor(() =>
-      expect(banner()?.textContent).toBe(
-        "About the booking you tried to make for Alex Member, 10 Aug 2026 to 12 Aug 2026: Not this weekend.",
-      ),
+      expect(banner()?.textContent).toBe(`${ABOUT_BOOKING.replace(" at Lodge A", "")}Not this weekend.`),
     )
   })
 })
@@ -378,7 +396,7 @@ describe("a refusal for the booking on the page", () => {
     await press()
     expect(await screen.findByRole("link", { name: "Open that booking" })).toBeInTheDocument()
     await press()
-    await waitFor(() => expect(banner()).toHaveTextContent("A guest has the same name as a dependant."))
+    await waitFor(() => expect(banner()).toHaveTextContent(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE))
     expect(screen.queryByRole("link", { name: "Open that booking" })).not.toBeInTheDocument()
   })
 

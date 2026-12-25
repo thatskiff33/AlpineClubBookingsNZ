@@ -55,9 +55,7 @@ import { getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import {
-  HOSTING_QUESTION,
   lateRefusal,
-  OVER_CAPACITY_QUESTION,
   quoteRefusal,
   QUOTE_FAILED,
   type RefusedBookingReply,
@@ -343,9 +341,9 @@ export default function AdminBookPage() {
   }
 
   /**
-   * Is the quote now on the page still there later? THE ONE TEST of whether an
-   * answer may still move this page: a change of member, party, stay or lodge,
-   * and going back a step, all replace the quote.
+   * Is the quote now on the page still there later? THE ONE TEST of whether a
+   * quote or a refused press still belongs to this page: a change of member,
+   * party, stay or lodge, and going back a step, all drop the quote.
    */
   function watchQuote() {
     const sequence = quoteSequenceRef.current;
@@ -692,22 +690,22 @@ export default function AdminBookPage() {
     action: "confirm" | "draft",
     ownsQuote: () => boolean,
   ) {
-    const question = apiQuestionCodeFromBody(status, data);
     if (!ownsQuote()) {
       const bookedFor = `${selectedMember!.firstName} ${selectedMember!.lastName}`;
       const stay = `${formatLodgeNight(checkIn, format)} to ${formatLodgeNight(checkOut, format)}${
         lodges.length > 1 ? ` at ${selectedLodge!.name}` : ""
       }`;
-      showRefusal(lateRefusal(message, question, action, bookedFor, stay), data);
+      showRefusal(lateRefusal(message, action, bookedFor, stay), data);
       return;
     }
+    const question = apiQuestionCodeFromBody(status, data);
     // #2721: an own-dependant refusal sends the officer back to the guest step,
     // where the question is drawn, rather than into the error banner with
     // nowhere to answer it.
-    if (question !== null && dependantIdentity.handledRefusal(data, ownsQuote)) return;
+    if (question !== null && dependantIdentity.handledRefusal(data)) return;
     // Over-capacity warn-and-confirm: show the shortfall and let the admin
     // resubmit with confirmOverCapacity, preserving the email choice.
-    if (action === "confirm" && question === OVER_CAPACITY_QUESTION) {
+    if (action === "confirm" && question === "OVER_CAPACITY_CONFIRM_REQUIRED") {
       setOverCapacityNights(
         Array.isArray(data.nightDetails) ? data.nightDetails : [],
       );
@@ -717,7 +715,7 @@ export default function AdminBookPage() {
     // what the admin supplies is a REASON rather than a tick — it is stored
     // against the booking as the record of who accepted the hazard and why. The
     // check runs before the draft/confirmed fork, so a draft trips it too.
-    if (question === HOSTING_QUESTION) {
+    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
       setHostingConfirmMessage(
         typeof data.details === "string" && data.details
           ? data.details

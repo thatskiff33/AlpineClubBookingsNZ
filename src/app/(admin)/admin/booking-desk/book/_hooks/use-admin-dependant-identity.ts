@@ -67,11 +67,9 @@ export interface AdminDependantIdentity
   ) => void;
   /**
    * Did this create response refuse over own-dependant identity? Both submit
-   * doors on the screen ask, so neither can forget to. `stillOnPage` says
-   * whether the refused booking is still there once the family has been re-read;
-   * when it is not, nothing more is said about it.
+   * doors on the screen ask, so neither can forget to.
    */
-  handledRefusal: (data: Record<string, unknown>, stillOnPage: () => boolean) => boolean;
+  handledRefusal: (data: Record<string, unknown>) => boolean;
 }
 
 export function useAdminDependantIdentity(params: {
@@ -167,7 +165,7 @@ export function useAdminDependantIdentity(params: {
    * ask, it is replaced with copy naming something the officer can actually do.
    */
   const handleRefusal = useCallback(
-    (declarationInvalid: boolean, serverMessage: string, stillOnPage: () => boolean) => {
+    (declarationInvalid: boolean, serverMessage: string) => {
       sendBackToGuestStep();
       setError(serverMessage);
       const refusedParty = guests;
@@ -176,7 +174,8 @@ export function useAdminDependantIdentity(params: {
         : answers.heldDeclarations;
       if (declarationInvalid) answers.clearDeclarations();
       void reloadFamily().then((fresh) => {
-        if (!stillOnPage()) return;
+        // Nothing is said about this family once the booking is for somebody else.
+        if (lastBookingForMemberId.current !== bookingForMemberId) return;
         if (!fresh) {
           setError(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE);
           return;
@@ -191,10 +190,10 @@ export function useAdminDependantIdentity(params: {
         }
       });
     },
-    [answers, guests, reloadFamily, sendBackToGuestStep, setError],
+    [answers, bookingForMemberId, guests, reloadFamily, sendBackToGuestStep, setError],
   );
 
-  const handledRefusal: AdminDependantIdentity["handledRefusal"] = (data, stillOnPage) => {
+  const handledRefusal: AdminDependantIdentity["handledRefusal"] = (data) => {
     if (
       data.code !== DEPENDANT_IDENTITY_UNRESOLVED_CODE &&
       data.code !== DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE
@@ -206,7 +205,6 @@ export function useAdminDependantIdentity(params: {
       typeof data.error === "string" && data.error
         ? data.error
         : DEPENDANT_IDENTITY_UNRESOLVED_ON_BEHALF_MESSAGE,
-      stillOnPage,
     );
     return true;
   };

@@ -1,10 +1,6 @@
 import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
-import {
-  DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
-  DEPENDANT_IDENTITY_UNRESOLVED_CODE,
-} from "@/lib/booking-dependant-identity";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -55,31 +51,20 @@ const draftRefusal = (status: number, body: unknown) =>
 export type RefusedBookingReply = { kind: "refused"; status: number; data: Record<string, unknown>; message: string };
 export type BookingReply = { kind: "saved"; id: string } | RefusedBookingReply;
 
-/** The codes of the refusals this page asks the officer about, beside the own-dependant ones. */
-export const OVER_CAPACITY_QUESTION = "OVER_CAPACITY_CONFIRM_REQUIRED";
-export const HOSTING_QUESTION = "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED";
-const QUESTIONS: ReadonlyArray<string | null> = [
-  OVER_CAPACITY_QUESTION,
-  HOSTING_QUESTION,
-  DEPENDANT_IDENTITY_UNRESOLVED_CODE,
-  DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
-];
-
 /**
  * A refusal that lands after the officer has left the booking it is about. It
- * names that booking, because another may be on the page. It never says nothing
- * was saved: `message` may be that the outcome is unknown (`INV-PAY-182`).
+ * names that booking, because another may be on the page, and says so because
+ * `message` may ask for another press and the button would now send this one. It
+ * never says nothing was saved: that may be unknown (`INV-PAY-182`).
  */
 export function lateRefusal(
   message: string,
-  question: string | null,
   action: "confirm" | "draft",
   bookedFor: string,
   stay: string,
 ): string {
-  const tried = action === "draft" ? "the draft you tried to save" : "the booking you tried to make";
-  const next = QUESTIONS.includes(question) ? " To answer this, go through that booking again." : "";
-  return `About ${tried} for ${bookedFor}, ${stay}: ${message}${next}`;
+  const [tried, it] = action === "draft" ? ["save a draft", "draft"] : ["make a booking", "booking"];
+  return `The page has changed since you tried to ${tried} for ${bookedFor}, ${stay}. To try again, go through that ${it} again. About that ${it}: ${message}`;
 }
 
 /** Posts a create (`draft` false) or a draft. */
