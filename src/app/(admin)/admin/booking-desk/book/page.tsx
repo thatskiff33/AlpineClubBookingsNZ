@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useState, useEffect, useRef } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BookingCalendar } from "@/components/booking-calendar";
 import { useLodgeCapacitySettingsHref } from "@/components/admin/lodge-capacity-settings-link";
@@ -52,13 +51,20 @@ import {
   formatStayDateOrNull,
 } from "@/lib/club-time";
 
-import { adminHref, getAdminPage } from "@/lib/admin-hubs";
+import { getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
-import { quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
+import {
+  HOSTING_QUESTION,
+  lateRefusal,
+  OVER_CAPACITY_QUESTION,
+  quoteRefusal,
+  QUOTE_FAILED,
+  type RefusedBookingReply,
+} from "./_lib/booking-create-refusals";
 import { DiscardedChoicesNotice } from "./_components/discarded-choices-notice";
 import { useDeskBookingPress } from "./_hooks/use-desk-booking-press";
-import { earlierBookingFrom, OPEN_EARLIER_BOOKING, type EarlierBooking } from "@/lib/booking-create-attempt";
+import { useDeskRefusal } from "./_hooks/use-desk-refusal";
 import { CreditCard, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -171,10 +177,7 @@ export default function AdminBookPage() {
   // a create or a draft — so it is announced and focused, and a repeat of the
   // same refusal is announced again (#4975).
   const actionFailure = useActionFailure();
-  // The admin-audience `reason` a XERO_LOCK_DATE_CHECK_FAILED 503 carries
-  // (#2105) — drives the "Go to Xero setup" link on a reconnect-required cause.
-  const [errorReason, setErrorReason] = useState<string | null>(null);
-  const [earlierBooking, setEarlierBooking] = useState<EarlierBooking | null>(null);
+  const { showRefusal, refusalLink } = useDeskRefusal(actionFailure);
   const pressCreate = useDeskBookingPress();
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -339,8 +342,19 @@ export default function AdminBookPage() {
     setPriceLoading(false);
   }
 
+  /**
+   * Is the quote now on the page still there later? THE ONE TEST of whether an
+   * answer may still move this page: a change of member, party, stay or lodge,
+   * and going back a step, all replace the quote.
+   */
+  function watchQuote() {
+    const sequence = quoteSequenceRef.current;
+    return () => sequence === quoteSequenceRef.current;
+  }
+
   // One booking's party and stay change only here, because the quote, the codes
-  // and the credit choice were worked out for the ones being replaced.
+  // and the credit choice were worked out for the ones being replaced. So was an
+  // availability check still on its way.
   function changeGuests(next: GuestData[]) {
     invalidatePendingQuote();
     setGuests(next);
@@ -348,6 +362,7 @@ export default function AdminBookPage() {
   }
 
   function changeStay(nextCheckIn: string | null, nextCheckOut: string | null) {
+    invalidatePendingDateSelection();
     invalidatePendingQuote();
     setCheckIn(nextCheckIn);
     setCheckOut(nextCheckOut);
@@ -366,6 +381,8 @@ export default function AdminBookPage() {
     setCheckOut(null);
     setGuests([]);
     setNotes("");
+    setMemberReviewJustification("");
+    setPaymentMethod("stripe");
     resetPrice();
     setExpectedArrivalTime(null);
     actionFailure.clear();
@@ -459,14 +476,13 @@ export default function AdminBookPage() {
 
   async function handleDateSelect(ci: string, co: string) {
     const requestedLodgeId = lodgeId;
-    const sequence = (dateSelectionSequenceRef.current += 1);
-    dateSelectionAbortRef.current?.abort();
+    changeStay(ci, co);
+    const sequence = dateSelectionSequenceRef.current;
     const controller = new AbortController();
     dateSelectionAbortRef.current = controller;
     const ownsCurrentLodge = () =>
       sequence === dateSelectionSequenceRef.current &&
       activeLodgeIdRef.current === requestedLodgeId;
-    changeStay(ci, co);
     actionFailure.clear();
     // A prior 409 confirm panel belongs to the previous dates/party; a stale
     // one must not offer a pre-authorised overbook of the new selection.
@@ -570,13 +586,10 @@ export default function AdminBookPage() {
       return;
     }
     const requestedMemberId = selectedMember.id;
-    const sequence = ++quoteSequenceRef.current;
-    quoteAbortRef.current?.abort();
+    invalidatePendingQuote();
+    const ownsQuote = watchQuote();
     const controller = new AbortController();
     quoteAbortRef.current = controller;
-    const ownsQuote = () =>
-      sequence === quoteSequenceRef.current &&
-      activeLodgeIdRef.current === requestedLodgeId;
     setPriceLoading(true);
     const checkInStr = checkIn!;
     const checkOutStr = checkOut!;
@@ -668,9 +681,56 @@ export default function AdminBookPage() {
     };
   }
 
-  function showRefusal(message: string, data: Record<string, unknown>) {
-    setEarlierBooking(earlierBookingFrom(data, message));
-    actionFailure.fail(message);
+  /**
+   * What a refused Confirm or draft does to the page. A question opens its panel
+   * or its step only while `ownsQuote`, the quote the press was made from, is on
+   * the page. After that the officer may be on another booking, so the refusal is
+   * told by the member, stay and lodge it was for, and changes nothing else.
+   */
+  function takeRefusal(
+    { status, data, message }: RefusedBookingReply,
+    action: "confirm" | "draft",
+    ownsQuote: () => boolean,
+  ) {
+    const question = apiQuestionCodeFromBody(status, data);
+    if (!ownsQuote()) {
+      const bookedFor = `${selectedMember!.firstName} ${selectedMember!.lastName}`;
+      const stay = `${formatLodgeNight(checkIn, format)} to ${formatLodgeNight(checkOut, format)}${
+        lodges.length > 1 ? ` at ${selectedLodge!.name}` : ""
+      }`;
+      showRefusal(lateRefusal(message, question, action, bookedFor, stay), data);
+      return;
+    }
+    // #2721: an own-dependant refusal sends the officer back to the guest step,
+    // where the question is drawn, rather than into the error banner with
+    // nowhere to answer it.
+    if (question !== null && dependantIdentity.handledRefusal(data, ownsQuote)) return;
+    // Over-capacity warn-and-confirm: show the shortfall and let the admin
+    // resubmit with confirmOverCapacity, preserving the email choice.
+    if (action === "confirm" && question === OVER_CAPACITY_QUESTION) {
+      setOverCapacityNights(
+        Array.isArray(data.nightDetails) ? data.nightDetails : [],
+      );
+      return;
+    }
+    // Adult-member hosting (#2364 D-R4): the same warn-and-confirm shape, but
+    // what the admin supplies is a REASON rather than a tick — it is stored
+    // against the booking as the record of who accepted the hazard and why. The
+    // check runs before the draft/confirmed fork, so a draft trips it too.
+    if (question === HOSTING_QUESTION) {
+      setHostingConfirmMessage(
+        typeof data.details === "string" && data.details
+          ? data.details
+          : typeof data.error === "string"
+            ? data.error
+            : "This booking has non-member guests on nights when no adult member is staying.",
+      );
+      setPendingHostingAction(action);
+      return;
+    }
+    // XERO_PERIOD_LOCKED / XERO_LOCK_DATE_CHECK_FAILED and every other error
+    // surface verbatim in the existing banner.
+    showRefusal(message, data);
   }
 
   async function submitBooking(opts: {
@@ -679,9 +739,10 @@ export default function AdminBookPage() {
     hostingReason?: string;
   }) {
     setSubmitting(true);
+    setPendingNotifyMember(opts.notifyMember);
     actionFailure.clear();
-    setErrorReason(null);
 
+    const ownsQuote = watchQuote();
     const reply = await pressCreate({
       ...buildCreatePayload(opts.hostingReason),
       paymentMethod:
@@ -695,51 +756,12 @@ export default function AdminBookPage() {
       ...(opts.confirmOverCapacity ? { confirmOverCapacity: true } : {}),
     }, shownAtPress, false);
 
+    // However late: opening the booking is how the officer learns it was made.
     if (reply.kind === "saved") {
       router.push(`/bookings/${reply.id}`);
       return;
     }
-
-    const { status, data } = reply;
-    const question = apiQuestionCodeFromBody(status, data);
-    // #2721: an own-dependant refusal sends the officer back to the guest step,
-    // where the question is drawn, rather than into the error banner with
-    // nowhere to answer it.
-    if (question !== null && dependantIdentity.handledRefusal(data)) {
-      setSubmitting(false);
-      return;
-    }
-    // Over-capacity warn-and-confirm: show the shortfall and let the admin
-    // resubmit with confirmOverCapacity, preserving the email choice.
-    if (question === "OVER_CAPACITY_CONFIRM_REQUIRED") {
-      setOverCapacityNights(
-        Array.isArray(data.nightDetails) ? data.nightDetails : [],
-      );
-      setPendingNotifyMember(opts.notifyMember);
-      setSubmitting(false);
-      return;
-    }
-    // Adult-member hosting (#2364 D-R4): the same warn-and-confirm shape, but
-    // what the admin supplies is a REASON rather than a tick — it is stored
-    // against the booking as the record of who accepted the hazard and why.
-    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
-      setHostingConfirmMessage(
-        typeof data.details === "string" && data.details
-          ? data.details
-          : typeof data.error === "string"
-            ? data.error
-            : "This booking has non-member guests on nights when no adult member is staying.",
-      );
-      setPendingHostingAction("confirm");
-      setPendingNotifyMember(opts.notifyMember);
-      setSubmitting(false);
-      return;
-    }
-    // XERO_PERIOD_LOCKED / XERO_LOCK_DATE_CHECK_FAILED and every other error
-    // surface verbatim in the existing banner. A reconnect-required lock-date
-    // check failure additionally offers a link to the Xero setup page (#2105).
-    showRefusal(reply.message, data);
-    setErrorReason(typeof data.reason === "string" ? data.reason : null);
+    takeRefusal(reply, "confirm", ownsQuote);
     setSubmitting(false);
   }
 
@@ -747,6 +769,7 @@ export default function AdminBookPage() {
     setSavingDraft(true);
     actionFailure.clear();
 
+    const ownsQuote = watchQuote();
     const reply = await pressCreate(
       { ...buildCreatePayload(opts.hostingReason), draft: true },
       shownAtPress,
@@ -757,29 +780,7 @@ export default function AdminBookPage() {
       router.push(`/bookings/${reply.id}`);
       return;
     }
-
-    const { status, data } = reply;
-    const question = apiQuestionCodeFromBody(status, data);
-    // #2721, as on the confirm door above.
-    if (question !== null && dependantIdentity.handledRefusal(data)) {
-      setSavingDraft(false);
-      return;
-    }
-    // The hosting check runs before the draft/confirmed fork, so a draft trips
-    // it on exactly the same parties a confirm does (#2364).
-    if (question === "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED") {
-      setHostingConfirmMessage(
-        typeof data.details === "string" && data.details
-          ? data.details
-          : typeof data.error === "string"
-            ? data.error
-            : "This booking has non-member guests on nights when no adult member is staying.",
-      );
-      setPendingHostingAction("draft");
-      setSavingDraft(false);
-      return;
-    }
-    showRefusal(reply.message, data);
+    takeRefusal(reply, "draft", ownsQuote);
     setSavingDraft(false);
   }
 
@@ -923,17 +924,7 @@ export default function AdminBookPage() {
         id="admin-book-action-error"
         error={actionFailure.error}
         attentionKey={actionFailure.attentionKey}
-        action={
-          earlierBooking && earlierBooking.message === actionFailure.error ? (
-            <Link href={`/bookings/${earlierBooking.id}`} className="font-medium underline">
-              {OPEN_EARLIER_BOOKING}
-            </Link>
-          ) : errorReason === "reconnect_required" ? (
-            <Link href={adminHref("xero-setup")} className="font-medium underline">
-              Go to Xero setup
-            </Link>
-          ) : null
-        }
+        action={refusalLink}
       />
 
       {/* Step indicator — only show after member selected */}
@@ -1501,7 +1492,7 @@ export default function AdminBookPage() {
             )}
           </div>
 
-          <div className="flex justify-between">
+          <div className="flex flex-wrap justify-between gap-3">
             <Button
               variant="outline"
               onClick={() => {
@@ -1511,7 +1502,7 @@ export default function AdminBookPage() {
             >
               Back
             </Button>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               <ViewOnlyActionButton
                 canEdit={canEditBookings}
                 describeReason={false}

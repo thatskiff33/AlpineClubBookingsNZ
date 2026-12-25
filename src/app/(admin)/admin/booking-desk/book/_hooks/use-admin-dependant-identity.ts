@@ -67,9 +67,11 @@ export interface AdminDependantIdentity
   ) => void;
   /**
    * Did this create response refuse over own-dependant identity? Both submit
-   * doors on the screen ask, so neither can forget to.
+   * doors on the screen ask, so neither can forget to. `stillOnPage` says
+   * whether the refused booking is still there once the family has been re-read;
+   * when it is not, nothing more is said about it.
    */
-  handledRefusal: (data: Record<string, unknown>) => boolean;
+  handledRefusal: (data: Record<string, unknown>, stillOnPage: () => boolean) => boolean;
 }
 
 export function useAdminDependantIdentity(params: {
@@ -165,7 +167,7 @@ export function useAdminDependantIdentity(params: {
    * ask, it is replaced with copy naming something the officer can actually do.
    */
   const handleRefusal = useCallback(
-    (declarationInvalid: boolean, serverMessage: string) => {
+    (declarationInvalid: boolean, serverMessage: string, stillOnPage: () => boolean) => {
       sendBackToGuestStep();
       setError(serverMessage);
       const refusedParty = guests;
@@ -174,6 +176,7 @@ export function useAdminDependantIdentity(params: {
         : answers.heldDeclarations;
       if (declarationInvalid) answers.clearDeclarations();
       void reloadFamily().then((fresh) => {
+        if (!stillOnPage()) return;
         if (!fresh) {
           setError(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE);
           return;
@@ -191,7 +194,7 @@ export function useAdminDependantIdentity(params: {
     [answers, guests, reloadFamily, sendBackToGuestStep, setError],
   );
 
-  const handledRefusal: AdminDependantIdentity["handledRefusal"] = (data) => {
+  const handledRefusal: AdminDependantIdentity["handledRefusal"] = (data, stillOnPage) => {
     if (
       data.code !== DEPENDANT_IDENTITY_UNRESOLVED_CODE &&
       data.code !== DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE
@@ -203,6 +206,7 @@ export function useAdminDependantIdentity(params: {
       typeof data.error === "string" && data.error
         ? data.error
         : DEPENDANT_IDENTITY_UNRESOLVED_ON_BEHALF_MESSAGE,
+      stillOnPage,
     );
     return true;
   };

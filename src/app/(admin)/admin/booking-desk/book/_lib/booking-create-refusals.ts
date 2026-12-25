@@ -1,6 +1,10 @@
 import { writeOutcomeSentence } from "@/hooks/refused-write";
 import { jsonObjectOrNull, readApiErrorBody } from "@/lib/api-error-message";
 import { loadRefusalFromBody } from "@/hooks/use-section-edit-state";
+import {
+  DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
+  DEPENDANT_IDENTITY_UNRESOLVED_CODE,
+} from "@/lib/booking-dependant-identity";
 import { unconfirmedServerWriteMessage, unverifiedWriteMessage } from "@/lib/unverified-write-copy";
 
 /**
@@ -48,9 +52,35 @@ const draftRefusal = (status: number, body: unknown) =>
  * sentence says it could not be confirmed. A 403 is a refusal, never a question,
  * so callers read a confirm code with `apiQuestionCodeFromBody(status, data)`.
  */
-export type BookingReply =
-  | { kind: "saved"; id: string }
-  | { kind: "refused"; status: number; data: Record<string, unknown>; message: string };
+export type RefusedBookingReply = { kind: "refused"; status: number; data: Record<string, unknown>; message: string };
+export type BookingReply = { kind: "saved"; id: string } | RefusedBookingReply;
+
+/** The codes of the refusals this page asks the officer about, beside the own-dependant ones. */
+export const OVER_CAPACITY_QUESTION = "OVER_CAPACITY_CONFIRM_REQUIRED";
+export const HOSTING_QUESTION = "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED";
+const QUESTIONS: ReadonlyArray<string | null> = [
+  OVER_CAPACITY_QUESTION,
+  HOSTING_QUESTION,
+  DEPENDANT_IDENTITY_UNRESOLVED_CODE,
+  DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE,
+];
+
+/**
+ * A refusal that lands after the officer has left the booking it is about. It
+ * names that booking, because another may be on the page. It never says nothing
+ * was saved: `message` may be that the outcome is unknown (`INV-PAY-182`).
+ */
+export function lateRefusal(
+  message: string,
+  question: string | null,
+  action: "confirm" | "draft",
+  bookedFor: string,
+  stay: string,
+): string {
+  const tried = action === "draft" ? "the draft you tried to save" : "the booking you tried to make";
+  const next = QUESTIONS.includes(question) ? " To answer this, go through that booking again." : "";
+  return `About ${tried} for ${bookedFor}, ${stay}: ${message}${next}`;
+}
 
 /** Posts a create (`draft` false) or a draft. */
 export async function postBooking(payload: unknown, draft: boolean): Promise<BookingReply> {
