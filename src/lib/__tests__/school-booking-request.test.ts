@@ -298,6 +298,7 @@ import { generateSchoolGuests } from "@/lib/school-booking-constants";
 import { valuedNightLocksForGuest } from "@/lib/edit-night-valuation";
 import { calculateBookingPrice } from "@/lib/policies/pricing";
 import { generateHutLeaderPin, hashHutLeaderPin } from "@/lib/lodge-pin-session";
+import logger from "@/lib/logger";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
@@ -886,6 +887,15 @@ describe("approveSchoolBookingRequest", () => {
 
     expect(mockedLogAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: "booking_request.school_approved" }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      {
+        err: expect.any(Error),
+        bookingId: "booking-1",
+        bookingRequestId: "req-school",
+        notice: "added",
+      },
+      "Failed to dispatch member-guest notifications after a school booking-request approval",
     );
   });
 
