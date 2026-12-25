@@ -2,12 +2,13 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 
+import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
 import type { UnsentCardRefundSlice } from "@/lib/card-refund-dead-row";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { applyLocalRefundAllocation, RefundAllocationExceedsCapturedError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /**
  * #4516 (owner, 2 Nov 2026: "Ask exactly and officer chooses"; `INV-PAY-122`): WHAT A PART "PAID ANOTHER WAY"
@@ -109,4 +110,22 @@ export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, jour
     attemptKeys: [operation.idempotencyKey, ...recoveryRowSlices(operation).slices.filter(({ slice }) => !slice.madeRefundId).map(({ attemptKey }) => attemptKey)],
     transactionIds: input.unsentTransactionIds, closedAt: input.closedAt, actorMemberId: input.actingMemberId });
   return { restCents, stillOwedOperationId };
+}
+
+/**
+ * #5535: the money of a close, past what the payment's other open card refunds will still send. A payment that owes more
+ * than it holds has no such place for all of it, and the officer has already paid the member: then only a superseded
+ * capture's cash is left alone, as before, and what is short shows on the refund that cannot be sent.
+ */
+export async function writePaidAnotherWay(
+  tx: Prisma.TransactionClient,
+  { heldBack, ...paid }: { paymentId: string; amountCents: number; preferTransactionIds: readonly string[]; heldBack: CardPlanHeldBack },
+): Promise<void> {
+  const write = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
+  try {
+    await write(heldBack.byTransaction);
+  } catch (error) {
+    if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
+    await write(heldBack.superseded.byTransaction);
+  }
 }

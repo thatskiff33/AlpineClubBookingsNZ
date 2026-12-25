@@ -18,9 +18,9 @@ import {
   type PaidAnotherWayXeroPromise,
   type PaidAnotherWayXeroQueued,
 } from "@/lib/card-refund-paid-another-way-xero";
-import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack, type CardPlanHeldBack } from "@/lib/card-plan-held-back";
+import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal } from "@/lib/card-refund-paid-another-way-rest";
+import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -63,7 +63,6 @@ import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-gr
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
 import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import {
-  applyLocalRefundAllocation,
   RefundAllocationExceedsCapturedError,
   RefundAllocationRacedError,
 } from "@/lib/payment-transactions";
@@ -459,24 +458,6 @@ export async function postPaidAnotherWayLine(
     return;
   }
   await writeBookingLedgerRows(tx, rows);
-}
-
-/**
- * #5535: the money of a close, past what the payment's other open card refunds will still send. A payment that owes more
- * than it holds has no such place for all of it, and the officer has already paid the member: then only a superseded
- * capture's cash is left alone, as before, and what is short shows on the refund that cannot be sent.
- */
-async function writePaidAnotherWay(
-  tx: Prisma.TransactionClient,
-  { heldBack, ...paid }: { paymentId: string; amountCents: number; preferTransactionIds: readonly string[]; heldBack: CardPlanHeldBack },
-): Promise<void> {
-  const write = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
-  try {
-    await write(heldBack.byTransaction);
-  } catch (error) {
-    if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
-    await write(heldBack.superseded.byTransaction);
-  }
 }
 
 /** Close one dead card refund as paid another way. See the module comment. */
