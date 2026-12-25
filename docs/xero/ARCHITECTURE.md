@@ -2793,8 +2793,11 @@ before anyone pays or closes it, as they do when only part of the cash could be
 read. If a different amount arrived, the task is dismissed as raised in error and
 the credit note is raised by hand. **When Xero later gives the cash in full**,
 anything above what the task was raised for is owed by a task of its own, for a
-member's credit too (`INV-PAY-025`). The figure the first task was raised for
-counts as dealt with even if it was dismissed.
+member's credit too (`INV-PAY-025`). The figure a task was raised for, the first
+or a later one, counts as dealt with even if the task was dismissed. So once a
+wrong amount in Xero has been corrected and its task dismissed as raised in
+error, real money up to that amount raises nothing: an officer checks the
+invoice by hand when more money arrives on it (ALP-1136 is the fix).
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is
