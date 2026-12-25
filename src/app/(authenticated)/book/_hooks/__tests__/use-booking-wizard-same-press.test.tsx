@@ -66,7 +66,7 @@ interface Press {
 }
 
 /** Answers the presses in turn, and records what each one sent. */
-function stubFetch(answers: Array<() => Response>, options: { groupBookings?: boolean; creditCents?: number } = {}) {
+function stubFetch(answers: Array<() => Response | Promise<Response>>, options: { groupBookings?: boolean; creditCents?: number } = {}) {
   const presses: Press[] = [];
   const groups: unknown[] = [];
   const quote = { totalPriceCents: 24_000 };
@@ -219,6 +219,45 @@ describe("the wizard's key", () => {
     expect(presses).toHaveLength(2);
     expect(presses[1].attempt.key).toBe(presses[0].attempt.key);
     expect(storedKey()).toBeUndefined();
+  });
+
+  it("survives a refusal that lands after the member has left: they never read it", async () => {
+    let answer = (_reply: Response) => {};
+    const late = new Promise<Response>((resolve) => { answer = resolve; });
+    const { presses } = stubFetch([lost, () => late, different]);
+    const first = await wizardAtReview();
+    await press(first);
+    act(() => void first.result.current.handleSubmit());
+    await waitFor(() => expect(presses).toHaveLength(2));
+    first.unmount();
+    await act(async () => answer(different()));
+    expect(storedKey()).toBe(presses[0].attempt.key);
+
+    const returned = renderHook(() => useBookingWizard());
+    await waitFor(() => expect(returned.result.current.step).toBe("review"));
+    await press(returned);
+    expect(presses[2].attempt.key).toBe(presses[0].attempt.key);
+    expect(returned.result.current.earlierBookingId).toBe("booking-1");
+  });
+
+  it("survives the lodge going: the rest of the kept work is dropped, the key is not", async () => {
+    const { presses } = stubFetch([lost, different]);
+    const first = await wizardAtReview();
+    await press(first);
+    first.unmount();
+
+    const both = lodgeOptions.lodges;
+    lodgeOptions.lodges = [{ id: "lodge-b", name: "Lodge B" }, { id: "lodge-c", name: "Lodge C" }];
+    try {
+      const returned = renderHook(() => useBookingWizard());
+      await act(async () => returned.result.current.handleLodgeChange("lodge-b"));
+      await act(async () => returned.result.current.handleDateSelect(CHECK_IN, CHECK_OUT));
+      await reachReview(returned);
+      await press(returned);
+    } finally {
+      lodgeOptions.lodges = both;
+    }
+    expect(presses[1].attempt.key).toBe(presses[0].attempt.key);
   });
 
   it.each<[string, () => Response]>([

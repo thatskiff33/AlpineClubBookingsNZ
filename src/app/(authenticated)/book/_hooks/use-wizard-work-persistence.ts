@@ -87,6 +87,7 @@ export function useWizardWorkPersistence({
   const [restoredWorkNotice, setRestoredWorkNotice] =
     useState<RestoredWorkNotice | null>(null);
   const stoppedRef = useRef(false);
+  const leftRef = useRef(false);
   const pendingSaveRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
   /** The inputs as last rendered, saved or not, for a save that cannot wait. */
   const currentWorkRef = useRef<Omit<SavedWizardWork, "attemptKey"> | null>(null);
@@ -105,6 +106,8 @@ export function useWizardWorkPersistence({
     // the member's work away. A refusal (forbidden) means no lodge is bookable.
     if (!memberId || lodgesLoading || lodgesFailed) return;
     const saved = loadWizardWork(memberId);
+    // Kept even when the rest is thrown away: the press may still have booked.
+    if (saved) attemptKeyRef.current = saved.attemptKey;
     const restored =
       saved && !lodgesForbidden
         ? reconcileRestoredWork(saved, {
@@ -114,7 +117,6 @@ export function useWizardWorkPersistence({
         : null;
     if (saved && !restored) clearWizardWork();
     if (saved && restored) {
-      attemptKeyRef.current = restored.attemptKey;
       applyRestoredWork(restored);
       const datesDropped = saved.checkIn !== null && restored.checkIn === null;
       // A copy holding only the lodge and the member themselves is what a fresh
@@ -176,10 +178,12 @@ export function useWizardWorkPersistence({
   // Leaving by a link unmounts the wizard; leaving by refresh or close fires
   // `pagehide`. Either way the last change is written before it is lost.
   useEffect(() => {
+    leftRef.current = false;
     window.addEventListener("pagehide", flushPendingSave);
     return () => {
       window.removeEventListener("pagehide", flushPendingSave);
       flushPendingSave();
+      leftRef.current = true;
     };
   }, [flushPendingSave]);
 
@@ -188,9 +192,12 @@ export function useWizardWorkPersistence({
   /**
    * Hold the press's key, or null once the server has answered for it. Written
    * straight away, not after the delay: the caller is about to send a request
-   * whose reply a reload can lose.
+   * whose reply a reload can lose. A reply that lands after the member has left
+   * the page changes nothing: they never read it, so the kept key must still find
+   * that booking, and a newer visit may have saved over this one's work.
    */
   const keepAttemptKey = useCallback((attemptKey: string | null) => {
+    if (leftRef.current) return;
     attemptKeyRef.current = attemptKey;
     if (currentWorkRef.current && !stoppedRef.current) {
       saveWizardWork({ ...currentWorkRef.current, attemptKey });
