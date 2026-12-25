@@ -495,6 +495,7 @@ describe("redact-sensitive-json", () => {
       ['[xero] token=["x","hush"]password = hush', "[xero] token=[REDACTED] password=[REDACTED]"],
       ['cut password={"v":"x","w":{"a":"hu', "cut password=[REDACTED]"],
       ['cut password={"v":"x","w":"hu\n    at sync (sync.ts:1)', "cut password=[REDACTED]\n    at sync (sync.ts:1)"],
+      ['password={\n  "v": "x",\n  "w": "hush"\n} was refused', "password=[REDACTED] was refused"],
       ['sent password="{\\"v\\":\\"x, hush\\"}" twice', "sent password=[REDACTED] twice"],
       ['password={"v":"x","w":"jane@example.test"} for Jane', "[REDACTED]"],
       ["[xero] idToken=[object Object] is wrong", "[xero] idToken=[REDACTED] is wrong"],
@@ -595,6 +596,12 @@ describe("redact-sensitive-json", () => {
       for (const name of ["Authorization: Basic", "token: Bearer", 'password: Basic "']) {
         redactSensitiveText(`${name} ${"a".repeat(100_000)}@ {"a":1}`);
       }
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
+    });
+
+    it.each(["password=[\n", "password=[\\\n"])("reads many lines of %j without stalling", (line) => {
+      const started = process.hrtime.bigint();
+      redactSensitiveText(line.repeat(40_000));
       expect(realElapsedMs(started)).toBeLessThan(4_000);
     });
 

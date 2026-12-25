@@ -628,14 +628,11 @@ function hidesWhatFollows(text: string, redacted = redactSecretsInText(text)): b
   return redactSecretsInText(`${text}x`) !== `${redacted}x`;
 }
 
-/**
- * Where the JSON that opens at `start` ends. JSON cut short ends with its line,
- * so that a stack trace after it stays.
- */
-function endOfJsonValue(text: string, start: number): number {
+/** Where the JSON that opens at `start` closes, or -1 when that is not before `limit`. */
+function endOfJsonValue(text: string, start: number, limit: number): number {
   let depth = 0;
   let inString = false;
-  for (let index = start; index < text.length; index += 1) {
+  for (let index = start; index < limit; index += 1) {
     const char = text[index];
     if (char === "\\") index += 1;
     else if (char === '"') inString = !inString;
@@ -643,22 +640,33 @@ function endOfJsonValue(text: string, start: number): number {
     else if (char === "{" || char === "[") depth += 1;
     else if ((char === "}" || char === "]") && --depth === 0) return index + 1;
   }
-  const lineBreak = text.indexOf("\n", start);
-  return lineBreak === -1 ? text.length : lineBreak;
+  return -1;
 }
 
 /**
  * `password={...}` in a line whose JSON does not run cleanly to its end, so that
- * `redactJsonStringCandidate` reads none of it: the JSON is hidden whole.
+ * `redactJsonStringCandidate` reads none of it: the JSON is hidden whole. JSON cut
+ * short ends with its line, so that a stack trace after it stays. After the first
+ * of those the rest are read one line at a time, or many would each read to the end.
  */
 function redactJsonCredentials(text: string): string {
   let redacted = "";
   let end = 0;
+  let lineEnd = -1;
+  let cutShort = false;
   for (const match of text.matchAll(JSON_CREDENTIAL_PATTERN)) {
     if (match.index < end) continue;
     const start = match.index + match[0].length;
     redacted += text.slice(end, start) + REDACTED_SECRET;
-    end = endOfJsonValue(text, start);
+    if (lineEnd < start) {
+      const lineBreak = text.indexOf("\n", start);
+      lineEnd = lineBreak === -1 ? text.length : lineBreak;
+    }
+    end = endOfJsonValue(text, start, cutShort ? lineEnd : text.length);
+    if (end === -1) {
+      cutShort = true;
+      end = lineEnd;
+    }
     // A space keeps what is joined on to the JSON for the other rules to read.
     // Without one in the JSON, `TOKEN_KEY_VALUE_PATTERN` hides both as one value.
     if (/[,\s;&]/.test(text.slice(start, end)) && /[^,\s;&]/.test(text.charAt(end))) {
