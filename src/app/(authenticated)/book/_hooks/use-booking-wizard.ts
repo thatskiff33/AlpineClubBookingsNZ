@@ -24,11 +24,11 @@ import {
   type BookingMessageClubTokens,
   type BookingMessageKey,
 } from "@/lib/booking-message-definitions";
-import { type PromoResult } from "@/components/promo-code-input";
 import {
   appliedPromosFinalPriceCents,
   createRequestPromoFields,
 } from "@/components/promo-code-list-client";
+import { useBookingPrice } from "@/hooks/use-booking-price";
 import { useWorkingBeeDiscount } from "./use-working-bee-discount";
 import { useSelectionCancellationSchedule } from "./use-selection-cancellation-schedule";
 import { useWizardWorkPersistence } from "./use-wizard-work-persistence";
@@ -341,7 +341,17 @@ export function useBookingWizard() {
     useSelectionCancellationSchedule(scopedLodgeId, checkIn);
   const [guests, setGuests] = useState<GuestData[]>([]);
   const [notes, setNotes] = useState("");
-  const [priceQuote, setPriceQuote] = useState<PriceQuote | null>(null);
+  // #3492: `appliedPromos` is every code on the booking, in the booker's order
+  // (D-3813-2); a working-bee discount, while it stands alone, is its one entry.
+  const {
+    priceQuote,
+    setPriceQuote,
+    appliedPromos,
+    setAppliedPromos,
+    useCredit,
+    setUseCredit,
+    discardPrice,
+  } = useBookingPrice<PriceQuote>();
   const [priceLoading, setPriceLoading] = useState(false);
   const [error, setError] = useState("");
   // The booking a refused repeat may open, with the sentence it goes with: a
@@ -462,9 +472,6 @@ export function useBookingWizard() {
   const [perGuestDatesEnabled, setPerGuestDatesEnabled] = useState(false);
   // Issue #713 — per-guest non-contiguous night grid.
   const [multiDateRangesEnabled, setMultiDateRangesEnabled] = useState(false);
-  // #3492: every code on the booking, in the booker's order (D-3813-2); a
-  // working-bee discount, while it stands alone, is the list's one entry.
-  const [appliedPromos, setAppliedPromos] = useState<PromoResult[]>([]);
   // The club's `multiPromoCodes` switch, as the review step's guest-code
   // lookup reports it (null until it answers). On, a working bee and promo codes
   // combine (D-3813-3); off or unknown, they stay exclusive exactly as before.
@@ -488,7 +495,6 @@ export function useBookingWizard() {
   // only against its own lodge's list (#4950).
   const [roomOptionsLodgeId, setRoomOptionsLodgeId] = useState<string | null>(null);
   const [roomRequestEnabled, setRoomRequestEnabled] = useState(false);
-  const [useCredit, setUseCredit] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>("stripe");
   const [internetBankingEnabled, setInternetBankingEnabled] = useState(false);
   // Group trip: capture the intent up front and auto-open the group right
@@ -573,10 +579,8 @@ export function useBookingWizard() {
     clearCancellationSchedule();
     setError("");
     setGuestProfileBlocks([]);
-    setAppliedPromos([]);
-    setPriceQuote(null);
+    discardPrice();
     setPriceLoading(false);
-    setUseCredit(false);
     setRequestedRoomId(null);
     setAvailabilityNightDetails([]);
     // #2930 fix round: the capacity belongs to the lodge it was counted for, so
@@ -641,9 +645,7 @@ export function useBookingWizard() {
 
   function handlePerGuestDatesEnabledChange(enabled: boolean) {
     setPerGuestDatesEnabled(enabled);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
+    discardPrice();
     setMemberNightConflicts([]);
     setGuests((current) =>
       enabled ? withDefaultGuestStayRanges(current) : clearGuestStayRanges(current)
@@ -652,9 +654,7 @@ export function useBookingWizard() {
 
   function handleMultiDateRangesEnabledChange(enabled: boolean) {
     setMultiDateRangesEnabled(enabled);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
+    discardPrice();
     setMemberNightConflicts([]);
     if (enabled) {
       // Multiple date ranges supersedes the simple per-guest date inputs.
@@ -665,11 +665,10 @@ export function useBookingWizard() {
     }
   }
 
+  /** Every way the booker changes who is on the booking: it drops what was worked out for the old party. */
   function handleGuestsChange(nextGuests: GuestData[]) {
     setGuests(nextGuests);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
+    discardPrice();
     setMemberNightConflicts([]);
   }
 
@@ -852,11 +851,9 @@ export function useBookingWizard() {
         memberId: self.id,
       },
     ]);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
+    discardPrice();
     setMemberNightConflicts([]);
-  }, [familyMembers, guests, partySizeCeiling]);
+  }, [familyMembers, guests, partySizeCeiling, discardPrice]);
 
   /* ---- Work kept in this tab (#4950) -----------------------------------
    *
@@ -1164,11 +1161,7 @@ export function useBookingWizard() {
     if (partyAtCeiling(guests)) return;
     if (fm.canBeBooked === false) return;
     const dateStrings = getBookingDateStrings();
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
-    setMemberNightConflicts([]);
-    setGuests([
+    handleGuestsChange([
       ...guests,
       {
         firstName: fm.firstName,
@@ -1209,9 +1202,7 @@ export function useBookingWizard() {
    *
    * The relink itself is `relinkCollidingGuestToMember`, which matches by
    * NORMALISED NAME and never by index; what stays here is the wizard's own
-   * bookability precondition and its invalidation list — the live one from
-   * `addFamilyMemberAsGuest`, because the party just changed in exactly the ways
-   * that reprice it.
+   * bookability precondition.
    */
   function bookCollidingGuestAsDependant(
     normalizedName: string,
@@ -1224,24 +1215,15 @@ export function useBookingWizard() {
       familyMember,
     );
     if (!next) return;
-    setGuests(next);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
-    setMemberNightConflicts([]);
+    handleGuestsChange(next);
   }
 
   /**
    * Add a member the booker found through MG3's finder (#2308).
    *
-   * THE INVALIDATION LIST IS COPIED FROM THE FAMILY PATH ABOVE, LIVE, NOT FROM A
-   * PLAN'S SNAPSHOT OF IT. `addFamilyMemberAsGuest` resets the promo, the price
-   * quote, the credit election and the member-night conflicts, because every one
-   * of them is computed for a party that has just changed; a member guest changes
-   * the party in exactly the same ways — it prices at member rates and counts
-   * toward the group discount — so it must reset exactly the same things. If that
-   * list ever grows, both functions have to grow together, which is why they sit
-   * next to each other.
+   * A member guest changes the party as a family member does — it prices at
+   * member rates and counts toward the group discount — so it goes through
+   * `handleGuestsChange` too.
    *
    * The three guards are the family path's three guards: already added, at
    * capacity, and — the difference — no `canBeBooked` check, because the finder
@@ -1261,11 +1243,7 @@ export function useBookingWizard() {
     if (partyAtCeiling(guests)) return;
     const dateStrings = getBookingDateStrings();
     setMemberGuestAddError(null);
-    setAppliedPromos([]);
-    setPriceQuote(null);
-    setUseCredit(false);
-    setMemberNightConflicts([]);
-    setGuests([
+    handleGuestsChange([
       ...guests,
       {
         firstName: candidate.firstName,
@@ -1569,10 +1547,8 @@ export function useBookingWizard() {
     setError("");
     setGuestProfileBlocks([]);
     setMemberNightConflicts([]);
-    setAppliedPromos([]);
-    setPriceQuote(null);
+    discardPrice({ keepCredit: keepGuestStayRanges });
     if (!keepGuestStayRanges) {
-      setUseCredit(false);
       setPerGuestDatesEnabled(false);
       setGuests((current) => clearGuestStayRanges(current));
     }
