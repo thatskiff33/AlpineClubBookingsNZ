@@ -266,23 +266,47 @@ let sequence = 0;
       expect(await offered()).toEqual([]);
     });
 
-    it("a retry whose invoice went out but whose card payment Xero refused is repaired with the $90.00 first queued, once", async () => {
-      const { anchor } = await failedCombined({ by: "card" });
-      refuse.set("createPayments", () => new Error("Xero refused the payment"));
-      await press("Retry");
-      expect(invoicesCents()).toEqual([9_000]);
-      expect(paid).toEqual([]);
-      const partial = (await attemptsOn(anchor)).at(-1)!;
-      expect(partial.status).toBe("PARTIAL");
-
+    it("a retry already queued when the other change's own invoice goes out sends nothing, and says why", async () => {
+      const { other } = await failedCombined({ by: "bank transfer" });
       const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
-      tick();
-      await enqueueXeroSyncOperationRetry(partial.id, { createdByMemberId: names.officerId });
+      const requeued = await enqueueXeroSyncOperationRetry((await offered())[0]!.id, { createdByMemberId: names.officerId });
+      await prisma.xeroObjectLink.create({
+        data: { localModel: "BookingModification", localId: other, xeroObjectType: "INVOICE", xeroObjectId: `${other}-invoice`, role: "SUPPLEMENTARY_INVOICE", active: true },
+      });
+
       await drainOfficerRetries();
 
-      expect(invoicesCents()).toEqual([9_000]);
-      expect(paid.map((payment) => payment.cents)).toEqual([9_000]);
-      expect((await attemptsOn(anchor)).at(-1)!.status).toBe("SUCCEEDED");
+      expect(sent).toEqual([]);
+      const asked = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: requeued.queueOperationId } });
+      expect(asked).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining("already in Xero") });
     });
+
+    for (const [shape, cents] of [["a combined $90.00", 9_000], ["one change's own $50.00", 5_000]] as const) {
+      it(`${shape} invoice that a retry raised but whose card payment Xero refused is repaired with the payment first queued, once`, async () => {
+        const own = cents === 5_000;
+        const bookingId = await invoicedBooking("card");
+        const anchor = await change(bookingId, "first", 5_000);
+        const bills = own ? undefined : [anchor, await change(bookingId, "second", 4_000)];
+        await failTheSend(await queueInvoice({ bookingId, anchor, cents, by: "card", bills }));
+        refuse.set("createPayments", () => new Error("Xero refused the payment"));
+        await press("Retry");
+        expect(invoicesCents()).toEqual([cents]);
+        expect(paid).toEqual([]);
+        const partial = (await attemptsOn(anchor)).at(-1)!;
+        expect(partial.status).toBe("PARTIAL");
+
+        const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
+        tick();
+        await enqueueXeroSyncOperationRetry(partial.id, { createdByMemberId: names.officerId });
+        await drainOfficerRetries();
+
+        expect(invoicesCents()).toEqual([cents]);
+        expect(paid.map((payment) => payment.cents)).toEqual([cents]);
+        expect((await attemptsOn(anchor)).at(-1)!.status).toBe("SUCCEEDED");
+        // The receipt names the one card payment a change's own request names; a combined one names its captures on its row.
+        const receipts = await prisma.memberMoneyExportManifest.findMany({ where: { bookingId, documentRole: "CAPTURE_RECEIPT", providerInvoiceId: { in: paid.map((payment) => payment.paymentID) } } });
+        expect(receipts).toHaveLength(own ? 1 : 0);
+      });
+    }
   },
 );

@@ -237,6 +237,11 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     combined({ status: "CANCELLED" });
     await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("has been withdrawn");
   });
+
+  it("MUTATION: one change's own invoice is not rebuilt from the change once every queued request for it was withdrawn", async () => {
+    queued("cancelled", FIRST, 5_000, { status: "CANCELLED" });
+    await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain("has been withdrawn");
+  });
 });
 
 describe("a second ask for one review share", () => {
