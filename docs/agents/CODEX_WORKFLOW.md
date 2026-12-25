@@ -245,7 +245,7 @@ the wrong one. Environmental failures:
 
 For concurrency-sensitive work, the orchestrator also reviews the open PRs and
 last 10 merged PRs affecting the subsystem, reconciles their lock/state/provider
-contracts, and records the relevant PR numbers in the PR lock-impact section.
+contracts, and records their numbers in the PR lock-impact section.
 
 ## Sekreton sandbox checks
 
@@ -264,8 +264,8 @@ local checks; PR CI owns the full suite, build, migrations and E2E.
 using setup's PostgreSQL binaries; missing binaries fail, and unit-shard success is not database evidence. `kept-change-realdb` runs
 `bash scripts/ci/kept-change-realdb.sh`: the kept-change, superseded-invoice
 carry, change-receipt, primary-invoice race and unpaid-edit change-fee (#4661)
-suites, serially, then `unexercisedRealdbFiles` on the Vitest report: every
-suite must pass and none may skip. `migrations` runs
+suites, serially, then `unexercisedRealdbFiles` on the Vitest report: all
+must pass, none skip. `migrations` runs
 `bash scripts/ci/sekreton-migration-checks.sh`: the data-migration coverage gate
 always, then, when the change can move CI's migration jobs, drift and the
 data-migration suites with the same no-skip check (its header has the rule).
@@ -275,7 +275,7 @@ skipped under 7 GiB, heap sized to the runner); PR CI keeps the rest.
 and runs `test:related` with two workers. It prints `SKIPPED` below 7 GiB,
 with no surviving changed files or when no tests match. Skipped realdb tests
 do not count as database evidence.
-`related-tests`, `fast-censuses` (`pnpm run ci:fast-censuses`) and `migrations` first run
+`related-tests`, `fast-censuses` and `migrations` first run
 `sekreton-prepare-base.sh`: fetch `origin` (failure fails), or without one use
 local `main`. Off CI, `docs:indexcheck` reads a change's one notes file;
 several need `DOC_INDEX_HEAD_BRANCH`
@@ -292,7 +292,7 @@ gh run list --branch main --event push --limit 6
 
 Without `--event push`, the `main` → `epic/**` sync PRs from
 `epic-branch-sync.yml` (head branch `main`, routinely red by design) are listed
-as `main`'s own runs, which trains a lane to ignore a real `main` breakage.
+as `main`'s own runs, which trains lanes to ignore real breakage.
 
 - `push`: `main`'s own CI; red on the current head is a real `main` red.
 - `schedule`: canary, secret sweep, epic sync; investigate alone, never a `main` verdict.
@@ -326,7 +326,7 @@ pnpm run test:e2e:down                                  # the E2E stack this rep
 Use `down -v` only for a disposable lane project (it removes its volumes).
 
 **Run it on every ending** — a merged and closed issue, a lane abandoned or
-replaced, and a failed experiment nobody is investigating any more. Never remove
+replaced, and a failed experiment nobody is investigating. Never remove
 shared services you did not create, or another open lane's containers.
 
 **See what is already there:**
