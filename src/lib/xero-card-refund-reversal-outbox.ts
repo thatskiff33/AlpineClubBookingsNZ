@@ -67,39 +67,85 @@ export function raisedCardRefundReversalCents(metadata: unknown): number {
  * reverses nothing. A row whose payload cannot be read counts nothing, as the
  * worker would raise nothing from it.
  *
- * #6010: a row an officer resolved by hand is never run again, so no invoice
- * will come from it. A caller asking whether cover is still to fall leaves it
- * out (`leaveOutResolvedByHand`), or it would wait for ever; a close sizing its
- * cover still counts it.
+ * #6010 follow-up (ALP-1102): RESOLVED BY HAND IS NOT AN ANSWER. Such a row is
+ * never run again, but the officer may have made the invoice in Xero. Until they
+ * give its number (which links it) or say none was made
+ * (`saysNoReversalInvoiceWasMade`), it is still counted here, for every caller:
+ * cover may yet fall. One stated as never made leaves the note standing in Xero
+ * for good, so it is pending nowhere and the note goes on counting as cover.
  */
 export async function readPendingCardRefundReversalCents(
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,
   paymentId: string,
-  options?: { leaveOutResolvedByHand: true },
 ): Promise<number> {
+  return (await readPendingReversalRows(db, { localId: paymentId })).reduce((sum, row) => sum + row.payload.amountCents, 0);
+}
+
+/**
+ * The reversal rows an officer resolved by hand that say neither that their
+ * invoice was made nor that none was: on these payments, or on any. Cover rests
+ * on the answer, so the Xero operations list keeps asking (`INV-INT-028`) and a
+ * voided note it could add to is not answered meanwhile (`INV-ADDPAY-069`).
+ */
+export async function readUnstatedReversalRowIds(
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,
+  localId?: string | { in: string[] },
+): Promise<string[]> {
+  const rows = await readPendingReversalRows(db, { ...(localId === undefined ? {} : { localId }), manuallyResolvedAt: { not: null } });
+  return rows.map((row) => row.id);
+}
+
+/** The reversal rows whose invoice may yet stand in Xero with no link here: see `readPendingCardRefundReversalCents`. */
+async function readPendingReversalRows(
+  db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,
+  where: Pick<Prisma.XeroSyncOperationWhereInput, "localId" | "manuallyResolvedAt">,
+) {
   const rows = await db.xeroSyncOperation.findMany({
     where: {
       direction: "OUTBOUND",
       entityType: "INVOICE",
       operationType: "CREATE",
       localModel: "Payment",
-      localId: paymentId,
       queueType: XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
       status: { not: "CANCELLED" },
-      ...(options?.leaveOutResolvedByHand ? { manuallyResolvedAt: null } : {}),
+      ...where,
     },
-    select: { requestPayload: true },
+    select: { id: true, requestPayload: true, responsePayload: true, manuallyResolvedAt: true },
   });
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return [];
+  const linkedCloses = await readReversalLinkedCloses(db, where.localId);
+  return rows.flatMap((row) => {
+    const payload = readCardRefundReversalInvoicePayload(row.requestPayload);
+    if (!payload || linkedCloses.has(payload.closeTaskId) || saysNoReversalInvoiceWasMade(row)) return [];
+    return [{ id: row.id, payload }];
+  });
+}
+
+/** The closes a reversal invoice is on record for, live, voided or deleted. */
+export async function readReversalLinkedCloses(
+  db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
+  localId?: Prisma.XeroObjectLinkWhereInput["localId"],
+): Promise<Set<string>> {
   const links = await db.xeroObjectLink.findMany({
-    where: { localModel: "Payment", localId: paymentId, xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
+    where: { localModel: "Payment", ...(localId === undefined ? {} : { localId }), xeroObjectType: "INVOICE", role: CARD_REFUND_REVERSAL_INVOICE_ROLE },
     select: { metadata: true },
   });
-  const linkedCloses = new Set(links.map((link) => readString(asRecord(link.metadata)?.closeTaskId)).filter(Boolean));
-  return rows.reduce((sum, row) => {
-    const payload = readCardRefundReversalInvoicePayload(row.requestPayload);
-    return payload && !linkedCloses.has(payload.closeTaskId) ? sum + payload.amountCents : sum;
-  }, 0);
+  return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
+}
+
+/** The response-payload key of an officer's statement that no reversal invoice was made in Xero. */
+const NO_REVERSAL_INVOICE_MADE_KEY = "noReversalInvoiceMade";
+
+/** Whether an officer who resolved this row by hand said no reversal invoice was made. A row not resolved says nothing. */
+export function saysNoReversalInvoiceWasMade(row: { manuallyResolvedAt: Date | null; responsePayload: unknown }): boolean {
+  return row.manuallyResolvedAt !== null && asRecord(asRecord(row.responsePayload)?.[NO_REVERSAL_INVOICE_MADE_KEY]) !== null;
+}
+
+/** The row's response payload with that statement added, or with an earlier one taken out once the invoice's number is given. */
+export function responsePayloadStating(responsePayload: unknown, statedNoneAt: Date | null): Prisma.InputJsonObject {
+  const kept = { ...asRecord(responsePayload) };
+  delete kept[NO_REVERSAL_INVOICE_MADE_KEY];
+  return { ...kept, ...(statedNoneAt ? { [NO_REVERSAL_INVOICE_MADE_KEY]: { at: statedNoneAt.toISOString() } } : {}) } as Prisma.InputJsonObject;
 }
 
 /**
