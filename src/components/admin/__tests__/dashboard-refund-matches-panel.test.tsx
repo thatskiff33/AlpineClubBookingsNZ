@@ -121,7 +121,7 @@ describe("the refunds matched automatically", () => {
 
     respond(200, { success: true });
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
-    const said = "The match of Stripe refund re_dash was undone. Jane Example is owed $80.00 again on booking ABCDEF12.";
+    const said = "The match of Stripe refund re_dash was undone. Jane Example is owed $80.00 again on booking ABCDEF12. Check its row before you pay anyone.";
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(said));
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
     expect(mocks.fetch).toHaveBeenCalledWith(
@@ -148,7 +148,7 @@ describe("the refunds matched automatically", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest.");
     respond(200, { success: true });
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/owed \$80\.00 again on booking ABCDEF12\. Refunds owed shows only what this payment still holds\.$/)));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/owed \$80\.00 again on booking ABCDEF12\. Refunds owed shows only what this payment still holds\. Check its row before you pay anyone\.$/)));
   });
 
   it("MUTATION: warns first where the booking has another card refund of the same amount: undone, both could be paid", () => {
@@ -165,14 +165,22 @@ describe("the refunds matched automatically", () => {
     expect(screen.getByRole("dialog")).not.toHaveTextContent("Then use Try the card again");
   });
 
-  it("MUTATION: where another Stripe refund paid the open card refund too, says nobody needs paying and how to close it", async () => {
+  it("MUTATION: where it holds less and the row can't be closed either, says one thing to do: tell whoever looks after the site", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, holdsLess: true, notClosable: true })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    const shown = screen.getByRole("dialog");
+    expect(shown).toHaveTextContent("This payment no longer holds that much, so Refunds owed will show only what it still holds. Tell whoever looks after the site that the member may be owed more than the row shows. Undoing sends nothing");
+    for (const contrary of ["Settle the amount shown", "pay the rest another way"]) expect(shown).not.toHaveTextContent(contrary);
+  });
+
+  it("MUTATION: where another Stripe refund paid the open card refund too, says to check it was for this debt, and how to close it", async () => {
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, alsoPaidBy: "re_own" })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("Stripe refund re_own, for the same amount on the same card payment, looks to have paid this card refund too, so nobody needs paying. Once its row is listed under Card refunds Stripe gave up on, close it there with Nothing left owed.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Stripe refund re_own, for the same amount on the same card payment, looks to have paid this card refund too. Check in Stripe that it was for this debt. If it was, nobody needs paying: once the row is listed under Card refunds Stripe gave up on, close it there with Nothing left owed. If it was for something else, tell whoever looks after the site: the member may still be owed this money.");
     for (const untrue of ["They are then owed", "Then use Try the card again", "If you undo the wrong one"]) expect(screen.getByRole("dialog")).not.toHaveTextContent(untrue);
     respond(200, {});
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/was undone\. Stripe refund re_own looks to have paid that card refund, so nobody needs paying\.$/)));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/was undone\. Stripe refund re_own looks to have paid that card refund, so check that before you pay anyone\.$/)));
   });
 
   it.each([[false, "use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."], [true, "the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt."]])("MUTATION: where that refund had counted on another card refund, says that one is owed instead, not that nobody needs paying (cannot be closed: %s)", async (notClosable, next) => {
@@ -186,7 +194,7 @@ describe("the refunds matched automatically", () => {
     expect(shown).not.toHaveTextContent("nobody needs paying");
     respond(200, {});
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/re_own looks to have paid that card refund, but .* is now owed \$80\.00 on another card refund on booking .*\.$/)));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/re_own looks to have paid that card refund, but .* is now owed \$80\.00 on another card refund on booking .*\. Check its row before you pay anyone\.$/)));
   });
 
   it("keeping the match sends nothing", () => {

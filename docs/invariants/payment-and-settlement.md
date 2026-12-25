@@ -5105,32 +5105,32 @@ Officers are told of automatic answers and can undo them (owner, #5535).
 - Automatic only with one candidate, no other unanswered outside-app
   refund's: an unmarked slice of its amount on this charge, its debt raised
   by the refund's whole second. Never off-charge, nor for an empty plan.
-  Else a question; older than every debt, ignored.
-- A refund marked on any row, closed too, is never matched or named to
-  another debt.
-- A PROCESSING debt, and one re-sending a failed refund, stay a
-  question. The runner holds on a live answer whose mark its plan lacks;
-  INV-PAY-145's hold clears for an adopted refund.
-- An officer names the debt or "pays none"; neither re-queues nor closes the
-  row (INV-PAY-149). An answered slice is never sent (INV-MONEY-048).
+  Else a question; older than all debts, ignored.
+- A refund marked on any row is never matched or named to another debt.
+- A PROCESSING debt, or one re-sending a failed refund, stays a
+  question. The runner holds on a live answer its plan lacks; INV-PAY-145's
+  hold clears once adopted.
+- An officer names the debt or "pays none"; neither re-queues nor closes a row
+  (INV-PAY-149). An answered slice is never sent (INV-MONEY-048).
 - **Owed:** one that "pays none", or whose match was undone, fills a slice
   only by mark (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing, leaves a question. An
-  open row, never refused otherwise, is unmarked, a re-queued one held again. A
-  closed row stays so, its debt on a dead row
+  open row's mark is cleared, or replaced by another refund that paid it.
+  Refused, like "pays none", if an open row then leaves the list
+  (`openDebtLeavesTheList`). A closed row stays so, its debt on a dead row
   (`card_refund_still_owed_answer-<answer>`), dated by
-  `owedSince`; refused unless the payment owes exactly the slice more and
-  INV-PAY-122 could close it.
-- A moved debt is owed once: the old row's late refund marks the new row,
-  even bank-closed; if it failed, see `whereMovedDebtIs`.
+  `owedSince`; refused unless exactly the slice more is owed and INV-PAY-122
+  could close it.
+- A moved debt is owed once: the old row's late refund marks the new row, even
+  bank-closed; if failed, see `whereMovedDebtIs`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
-  owed on its own row (INV-PAY-142), whatever the metadata. A canceled one's
+  owed on its own row (INV-PAY-142), whatever its metadata. A canceled one's
   mark clears unless owed elsewhere.
-- The journal follows: `refund-answer:<id>` pays the
-  debt through its slice's reservation; Undo reverses both once.
-- The automatic writer locks the Payment row; an officer's, `lock(1)` first.
+- `refund-answer:<id>` journals it through the slice's reservation; Undo
+  reverses both once.
+- Both lock the Payment row; an officer's, `lock(1)` first.
 - Pinned by `card-refund-dashboard-answer.test.ts` and siblings.
 
 ## INV-PAY-177

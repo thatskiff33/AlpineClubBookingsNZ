@@ -598,7 +598,11 @@ export async function keepFailedLaterCardRefundsOwed(
 
 /**
  * The officers' alert, once per decision, after the commit that wrote it.
- * Never throws: the debt is already owed.
+ * Never throws: the debt is already owed. Limit: no outcome is stored as an
+ * alert owed, so a process that stops between the commit and this sends none.
+ * For the two a row raised here does not show (`owed-elsewhere`,
+ * `owed-where-counted`, #5535), the audit log and the row that owes the money
+ * are then what says so.
  */
 export async function alertFailedLaterCardRefunds(debts: ReadonlyArray<FailedLaterCardRefundDebt>): Promise<void> {
   if (debts.length === 0) return;

@@ -32,7 +32,7 @@ export function dashboardRefundCorrectionNote({ undoRefusal, equalDebtAmount }: 
 }): string {
   const correction =
     undoRefusal === null
-      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The member is then owed the money again, and nothing is sent by itself. If it can no longer be undone, the list says why and what to do. If it is not there within ${DASHBOARD_REFUND_MATCH_DAYS} days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.${equalDebtAmount === null ? "" : ` ${equalCardRefundWarning(equalDebtAmount)}`}`
+      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The list says what is then owed, and nothing is sent by itself. If it can no longer be undone, the list says why and what to do. If it is not there within ${DASHBOARD_REFUND_MATCH_DAYS} days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.${equalDebtAmount === null ? "" : ` ${equalCardRefundWarning(equalDebtAmount)}`}`
       : `If this refund was for something else, the match can't be undone. ${undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`;
   return `${correction} Do not make another refund in Stripe.`;
 }

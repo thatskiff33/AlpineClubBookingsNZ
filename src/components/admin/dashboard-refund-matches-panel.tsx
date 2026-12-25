@@ -32,13 +32,16 @@ import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatCents } from "@/lib/utils";
 
+/** Ends the notice after an Undo: its figures are the match's as this page last loaded it, and the row's are what the Undo left. */
+const CHECK_ITS_ROW = "Check its row before you pay anyone.";
+
 /** What an officer does about the money once the match is undone: which card refund is owed, if any, and how it is settled. */
 function whatIsOwedNext(target: DashboardRefundMatch): string {
   if (target.alsoPaidBy && target.owedElsewhereCents > 0) {
     return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nothing is owed on it. The app had counted that refund on another card refund on this booking, so that other one is owed instead. Once this one is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt." : "If the other one is listed there too, use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."}`;
   }
   if (target.alsoPaidBy) {
-    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nobody needs paying. Once its row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed.`;
+    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too. Check in Stripe that it was for this debt. If it was, nobody needs paying: once the row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. If it was for something else, tell whoever looks after the site: the member may still be owed this money.`;
   }
   if (!target.closed) {
     return `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`;
@@ -87,7 +90,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
       answerId: target.answerId,
     });
     if (!ok) return;
-    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.alsoPaidBy ? `Stripe refund ${target.alsoPaidBy} looks to have paid that card refund, ${target.owedElsewhereCents > 0 ? `but ${target.memberName} is now owed ${formatCents(target.owedElsewhereCents, format)} on another card refund on booking ${target.bookingReference}.` : "so nobody needs paying."}` : `${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.${target.holdsLess ? " Refunds owed shows only what this payment still holds." : ""}`}`;
+    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.alsoPaidBy ? `Stripe refund ${target.alsoPaidBy} looks to have paid that card refund, ${target.owedElsewhereCents > 0 ? `but ${target.memberName} is now owed ${formatCents(target.owedElsewhereCents, format)} on another card refund on booking ${target.bookingReference}. ${CHECK_ITS_ROW}` : "so check that before you pay anyone."}` : `${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.${target.holdsLess ? " Refunds owed shows only what this payment still holds." : ""} ${CHECK_ITS_ROW}`}`;
     toast.success(done);
     setListNotice(done);
     setTargetId(null);
@@ -100,7 +103,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
         <AdminViewOnlySectionBanner canEdit={canEdit} />
         <p className="text-sm text-muted-foreground">
           The app decided by itself that these refunds, made in the Stripe dashboard, paid back a card refund a member
-          was owed. If one is wrong, undo it: the member is then owed the money again. Undo never sends money. Showing
+          was owed. If one is wrong, undo it: the dialog says what the member is then owed. Undo never sends money. Showing
           the last {DASHBOARD_REFUND_MATCH_DAYS} days, newest first. After that a match drops off, and if its card
           refund has closed it can no longer be undone.
         </p>
@@ -182,7 +185,9 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
             <p className="text-sm text-muted-foreground">
               {target ? whatIsOwedNext(target) : null}{" "}
               {target?.holdsLess
-                ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest. "
+                ? target.notClosable
+                  ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. Tell whoever looks after the site that the member may be owed more than the row shows. "
+                  : "This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest. "
                 : null}
               Undoing sends nothing to the member or the card. You may be asked to confirm it&apos;s you.
             </p>

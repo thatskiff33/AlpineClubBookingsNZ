@@ -877,8 +877,9 @@ async function resolveCardRefundJournalBeforeTransaction(store: PaymentStore, gi
  *   aggregate would otherwise leave a retry that records nothing new, reports
  *   no delta and queues no Xero note. Lock order: the Payment row FIRST
  *   (`lockPaymentForRefundedTotal`), then refund rows, then the transaction
- *   row - the one order every writer of the mirror takes - then, for a refund
- *   seen failing after it counted, its `PaymentRecoveryOperation` (#4104).
+ *   row - the one order every writer of the mirror takes - then a
+ *   `PaymentRecoveryOperation`: for one of ours that succeeded, the row an Undo
+ *   moved its debt to (#5535); for one seen failing after it counted, its own (#4104).
  * - Refunds are inserted in id order, so two writers inserting overlapping sets
  *   take the unique-index locks in one order.
  *

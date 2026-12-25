@@ -1201,7 +1201,7 @@ Beside "Paid another way" each dead card refund offers "Try the card again"
 Below it, "Refunds matched automatically" (`listDashboardRefundMatches` ->
 `DashboardRefundMatchesPanel`, #5535, `INV-PAY-176`) lists the last 90 days of
 Stripe dashboard refunds the app matched to a card refund by itself. It is read
-only under the same finance:view gate. Each has an Undo that posts to the same
+only under the same finance:view gate. Most have an Undo that posts to the same
 `.../dashboard-answer` route: `finance:edit` and a recent sign-in.
 `src/lib/booking-provider-mismatches.ts` answers the same provider-divergence
 questions for a single booking (paid while the club's records hold no Xero invoice;

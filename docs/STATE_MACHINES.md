@@ -6444,9 +6444,13 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        on another row, closed or open, or when the owed
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
-PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
+PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared, or
+                       replaced by another refund that also paid the debt,
                        compare-and-set as above, and the journal's answer is
-                       reversed once; refused while PROCESSING. Works on an
+                       reversed once; refused (409) while PROCESSING, and where
+                       the row would then owe $0.00 with no later refund to
+                       close on, so be on no list. "Paid none of these debts"
+                       is refused for that last reason too. Works on an
                        automatic match and on an officer's own answer;
                        INV-PAY-176)
 SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
@@ -6456,7 +6460,8 @@ SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
                        where the payment would not then owe exactly that slice
                        more: everything it took has gone back, other debts
                        (a late capture's reserved refund too) take what it
-                       still holds, another refund paid the slice too, or a
+                       still holds, another refund paid the slice too (one recorded
+                       after the row it fits had closed counts as free), or a
                        refund Stripe failed later is on the payment, so no
                        officer could close the new row; INV-PAY-176)
 (none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
@@ -6473,8 +6478,8 @@ PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
                        only mean this debt; an officer closes it with Nothing
                        left owed. A row closed "Paid another way" is marked
                        too, which lists it as paid twice, unless the refund
-                       counts on another debt; nor is one that another debt
-                       closed on marked anywhere.
+                       counts on another debt. A refund that another debt
+                       closed on is marked nowhere.
                        If it fails instead, nothing is raised while a row the
                        debt moved to is open or was settled on the card; one
                        closed "Paid another way", or two debts that could each

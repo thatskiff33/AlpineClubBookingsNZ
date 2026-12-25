@@ -9307,7 +9307,14 @@ row under a unique key made from the undone answer
 `undoneAt` null. It also reads, under those locks, the open late-capture
 reservations no recovery row says (`readUnrowedReservedCentsByPayment`): they take
 part of what the payment holds. A late capture's refund is reserved under the
-Payment row, so it is read before the undo or waits for it. A refund recorded
+Payment row, so it is read before the undo or waits for it. Limit: one the journal
+does not reserve (it is inactive, or the booking is outside it or has no receipt;
+`lateCaptureSliceFitsFreeCash`) is seen by nothing while it is in flight, so an undo
+then can raise a debt the payment no longer holds once that refund is recorded, and
+the new row reads $0.00. An open row's undo, and "paid none of these debts", judge
+under the same locks whether a row would leave the officers' list
+(`openMatchUndoRefusal`, `paysNoneRefusal`), by the list's own condition
+(`deadCardRefundToSettle`). A refund recorded
 while another stood on the row, for the debt an earlier undo had moved there, is
 read the same way (`matchedDebtAlsoPaidBy`): it refuses the undo of a closed row
 and takes the undone one's place on an open one.

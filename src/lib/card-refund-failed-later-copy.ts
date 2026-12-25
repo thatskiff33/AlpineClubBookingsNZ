@@ -56,7 +56,7 @@ const NO_SECOND_XERO_NOTE =
   "Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it, and a second note would credit the member twice. If they are no longer owed, the Xero reconciliation report lists that note as refund coverage above the refunded total, for you to correct in Xero.";
 
 /** #5535: how to settle a card refund that owes again and may still be one the app is trying. */
-const PAY_IF_LISTED = `If that one is listed under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States, pay the member another way and close it there: ${SETTLE_NOT_IN_DASHBOARD}. If it is not listed, the app is still trying it: do not pay it as well`;
+const PAY_IF_LISTED = `If that one is listed under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States, open its row before you pay. If it offers Paid another way, pay the member another way and close it with that, never with a new refund in the Stripe dashboard. If it does not, do what the row says first. If it is not listed, the app is still trying it: do not pay it as well`;
 
 /** What the officers' alert says of one decision. */
 export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
