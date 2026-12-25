@@ -11,7 +11,7 @@
  * searched text. A value is never trimmed or repaired here either: the caller
  * is told why, and says so in its own words.
  *
- * Every exact-reference and credit-note-number lookup builds its clause here;
+ * Every exact-reference and document-number lookup builds its clause here;
  * `xero-where-census.test.ts` fails on one written by hand under `src/lib`.
  */
 const UNSAFE = /["\\\u0000-\u001f\u007f]/;
@@ -41,6 +41,7 @@ export function xeroWhereValueProblem(value: string): string | null {
 const FIELD_NAMES = {
   Reference: "reference",
   CreditNoteNumber: "credit note number",
+  InvoiceNumber: "invoice number",
 } as const;
 type XeroWhereField = keyof typeof FIELD_NAMES;
 

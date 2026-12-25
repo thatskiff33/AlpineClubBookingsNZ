@@ -29,7 +29,7 @@ import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { REFUND_REQUEST_CREDIT_NOTE_ROLE } from "@/lib/refund-request-credit-note";
 import { keepRetiredModificationNote } from "@/lib/xero-missing-refund-note";
 import { isClosedByCreditSpentOutsideApp } from "@/lib/xero-operation-resolution";
-import { outcomeWriteGuard, refusedOutcomeWrite, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { outcomeWriteGuard, refusedOutcomeWrite, type KeepResolvedByHand, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { successAfterResolutionAlert } from "@/lib/xero-success-after-resolution-alert";
 
 export interface XeroSyncOperationInput {
@@ -1077,7 +1077,7 @@ export async function failXeroSyncOperation(
   claim: XeroOperationClaim,
   error: unknown,
   responsePayload?: unknown,
-  options?: FailXeroSyncOperationGuard & {
+  options?: FailXeroSyncOperationGuard & KeepResolvedByHand & {
     /**
      * #3462: the operator-facing message to record instead of the error's own
      * (still redacted). The status code is still read from `error`.
@@ -1096,7 +1096,7 @@ export async function failXeroSyncOperation(
   // #4356: always guarded - a failure never lands on a recorded success. The
   // row returned, and offered to the alert, is the one this write wrote.
   const guard = outcomeWriteGuard(claim, "FAILED", {
-    retryClaim: options?.retryClaim,
+    retryClaim: options?.retryClaim, keepResolvedByHand: options?.keepResolvedByHand,
     alsoKeep: options?.keepCancelled ? "CANCELLED" : undefined,
   });
   const [operation] = await prisma.xeroSyncOperation.updateManyAndReturn({ where: { id: operationId, ...guard }, data });

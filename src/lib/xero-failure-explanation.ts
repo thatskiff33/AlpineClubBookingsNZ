@@ -4,7 +4,9 @@ import { redactSensitiveText } from "@/lib/redact-sensitive-json";
 import {
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
   XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
+  XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
 } from "@/lib/xero-operation-error-codes";
+import { readUnrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /**
  * #4278: WHY a Xero sync operation failed, in words an officer who does not read
@@ -49,6 +51,7 @@ export type XeroFailureKind =
   | "REQUEST_KEY_REUSED"
   | "LOST_TRACK"
   | "NOTE_NOT_RECORDED"
+  | "REVERSAL_NOT_RECORDED"
   | "PERIOD_LOCKED"
   | "ACCOUNT_CODE"
   | "CONTACT_ARCHIVED"
@@ -68,6 +71,8 @@ export interface XeroFailureExplanation {
   whatItMeans: string;
   /** What the officer can do, including whether the app tries again itself. */
   nextStep: string;
+  /** ALP-1102: the document the message names, in Xero. */
+  xeroLink?: { label: string; url: string };
   /** The stored code and redacted message, unchanged, for the disclosure and bug reports. */
   technicalDetail: string;
 }
@@ -131,12 +136,7 @@ function statusOf(code: string | null | undefined): number | null {
   return parsed;
 }
 
-interface Template {
-  kind: XeroFailureKind;
-  headline: string;
-  whatItMeans: string;
-  nextStep: string;
-}
+type Template = Omit<XeroFailureExplanation, "technicalDetail">;
 
 const SELF_RETRY =
   "The app tries again by itself where it can; if this row is still listed after the limit has reset, press Retry in background.";
@@ -296,6 +296,25 @@ function matchStatus(status: number | null, noun: string, sentence: string | nul
   return null;
 }
 
+/** ALP-1102 (`INV-INT-054`): the invoice that puts a failed card refund's money back is in Xero and not on record. */
+function explainUnrecordedReversal(message: string): Template {
+  const { link, anotherRefunds } = readUnrecordedReversalInvoiceMessage(message);
+  const template = anotherRefunds
+    ? known(
+        "REVERSAL_NOT_RECORDED",
+        "The invoice Xero gave this job already belongs to another failed refund.",
+        "One invoice puts back one refund, so this failed refund still needs its own. Leave the other refund's invoice as it is.",
+        "Do not retry: Xero would give the same invoice again. Make another invoice in Xero for this refund and record its number on this job, or say that none was made.",
+      )
+    : known(
+        "REVERSAL_NOT_RECORDED",
+        "Xero made the invoice for this failed refund, but the app could not record it.",
+        "The invoice is in Xero, and the app does not count it. Giving its number links it, but the app then never records the payment into the club's Stripe account against it.",
+        "Do not retry: that could make a second invoice. Open the invoice in Xero and record its number on this job, then record that payment in Xero yourself. Or void it in Xero and say that none was made.",
+      );
+  return link ? { ...template, xeroLink: { label: anotherRefunds ? "Open the other refund's invoice in Xero" : "Open the invoice in Xero", url: link } } : template;
+}
+
 export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanation {
   const code = typeof input.code === "string" ? input.code.trim() : "";
   const rawMessage = typeof input.message === "string" ? input.message : "";
@@ -327,6 +346,8 @@ export function explainXeroFailure(input: XeroFailureInput): XeroFailureExplanat
         ),
       );
     }
+    // ALP-1102: likewise, and before the hidden-detail check, whatever became of its message.
+    if (code === XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE) return done(explainUnrecordedReversal(message));
     if (code === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE) {
       return done(
         known(

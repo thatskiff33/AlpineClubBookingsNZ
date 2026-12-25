@@ -115,6 +115,8 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
       resolveAsksCreditNoteNumber: boolean;
       resolveCreditNoteAmountCents: number | null;
       resolveRefusal: string | null;
+      resolveReversalInvoiceAmountCents: number | null;
+      reversalSaidNoneMade: boolean;
     }
   >;
   total: number;
@@ -151,6 +153,8 @@ export const XERO_OPERATIONS_CONNECTION_SHAPE = connectionShapeFor<{
     resolveAsksCreditNoteNumber: true,
     resolveCreditNoteAmountCents: true,
     resolveRefusal: true,
+    resolveReversalInvoiceAmountCents: true,
+    reversalSaidNoneMade: true,
   },
   total: true,
   hiddenFailedCount: true,
