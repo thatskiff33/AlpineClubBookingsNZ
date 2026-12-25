@@ -360,8 +360,8 @@ export async function createXeroSupplementaryInvoice(params: {
    *     `hasReleasedXeroSupplementaryInvoiceOperationsForPaymentIntent` counts;
    *   - the queued amounts and `recordPayment`, which the retry replays first
    *     (#1356) so the Xero idempotency key stays identical to the first
-   *     attempt, falling back to the `BookingModification` row only when they
-   *     are gone;
+   *     attempt - on this row, or (ALP-1119) from the retry's own row, which
+   *     never holds them, back to this one (`planSupplementaryInvoiceRetry`);
    *   - for a SECOND ASK, the only record of the share it bills, so a Xero
    *     rejection left the `ManualRefundTask` replay branch unreachable.
    *

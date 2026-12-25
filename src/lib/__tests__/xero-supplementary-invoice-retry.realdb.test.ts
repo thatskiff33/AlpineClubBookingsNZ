@@ -225,5 +225,64 @@ let sequence = 0;
         expect(paid.map((payment) => payment.cents)).toEqual(by === "card" ? [5_000] : []);
       });
     }
+
+    /** Every attempt to send the invoice, oldest first (an officer's Retry also leaves a row of its own). */
+    const attemptsOn = (anchor: string) => prisma.xeroSyncOperation.findMany({ where: { localId: anchor, operationType: "CREATE" }, orderBy: { createdAt: "asc" } });
+    async function billed(bookingId: string) {
+      const { supplementaryBilledCents } = await import("@/lib/xero-inbound/supplementary-billed");
+      return prisma.$transaction((tx) => supplementaryBilledCents(tx, bookingId, { exceptModificationIds: [], notYetLinked: true }));
+    }
+
+    it("every attempt asks Xero under the one key, so an invoice Xero made without the app hearing back is not made twice", async () => {
+      const { anchor } = await failedCombined({ by: "card" });
+      await pressAndFail("Retry");
+      await pressAndFail("Retry all");
+      await press("Retry");
+      const attempts = await attemptsOn(anchor);
+      expect(attempts.map((row) => row.status)).toEqual(["FAILED", "FAILED", "FAILED", "SUCCEEDED"]);
+      expect(new Set(attempts.map((row) => row.idempotencyKey)).size).toBe(1);
+    });
+
+    it("a $50.00 invoice the fault already sent: Retry all says why it stops, and once that invoice is voided the $90.00 is billed", async () => {
+      const { bookingId, anchor } = await failedCombined({ by: "bank transfer" });
+      await pressAndFail("Retry");
+      const { createXeroSupplementaryInvoice } = await import("@/lib/xero-supplementary-invoices");
+      const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+      tick();
+      await createXeroSupplementaryInvoice({ bookingId, bookingModificationId: anchor, priceDiffCents: 5_000, changeFeeCents: 0, recordPayment: false, repairExistingLink: true, format: CLUB_FORMAT_TEST });
+      expect(invoicesCents()).toEqual([5_000]);
+      expect(await billed(bookingId)).toBe(9_000);
+
+      expect(await press("Retry all")).toEqual([expect.stringContaining("An invoice for this booking change is already in Xero")]);
+      expect(invoicesCents()).toEqual([5_000]);
+
+      // The void, as an inbound read of the invoice stamps it.
+      await prisma.xeroObjectLink.updateMany({ where: { localId: anchor, role: "SUPPLEMENTARY_INVOICE" }, data: { metadata: { status: "VOIDED" } } });
+      expect(await billed(bookingId), "the $90.00 is still to be billed").toBe(9_000);
+
+      expect(await press("Retry all")).toEqual([]);
+      expect(invoicesCents()).toEqual([5_000, 9_000]);
+      expect(await billed(bookingId)).toBe(9_000);
+      expect(await offered()).toEqual([]);
+    });
+
+    it("a retry whose invoice went out but whose card payment Xero refused is repaired with the $90.00 first queued, once", async () => {
+      const { anchor } = await failedCombined({ by: "card" });
+      refuse.set("createPayments", () => new Error("Xero refused the payment"));
+      await press("Retry");
+      expect(invoicesCents()).toEqual([9_000]);
+      expect(paid).toEqual([]);
+      const partial = (await attemptsOn(anchor)).at(-1)!;
+      expect(partial.status).toBe("PARTIAL");
+
+      const { enqueueXeroSyncOperationRetry } = await import("@/lib/xero-operation-queue");
+      tick();
+      await enqueueXeroSyncOperationRetry(partial.id, { createdByMemberId: names.officerId });
+      await drainOfficerRetries();
+
+      expect(invoicesCents()).toEqual([9_000]);
+      expect(paid.map((payment) => payment.cents)).toEqual([9_000]);
+      expect((await attemptsOn(anchor)).at(-1)!.status).toBe("SUCCEEDED");
+    });
   },
 );

@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   findUniqueSubscriptionCharge: vi.fn(),
   // #3994 F1: the requeue looks for a sibling resolved after the row was queued.
   findFirstOperation: vi.fn(),
+  // ALP-1119: the supplementary creates on the retried row's anchor; none unless a case holds some.
+  findManyOperation: vi.fn(),
   findUniquePayment: vi.fn(),
   findUniqueMember: vi.fn(),
   updatePayment: vi.fn(),
@@ -89,6 +91,7 @@ vi.mock("@/lib/prisma", () => ({
       },
       updateMany: mocks.updateManyOperation,
       findFirst: mocks.findFirstOperation,
+      findMany: mocks.findManyOperation,
     },
     payment: {
       findUnique: mocks.findUniquePayment,
@@ -318,6 +321,7 @@ describe("resolved in Xero is never re-run (#3635, INV-INT-025)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findFirstOperation.mockResolvedValue(null);
+    mocks.findManyOperation.mockResolvedValue([]);
     mocks.updateManyOperation.mockResolvedValue({ count: 1 });
   });
 
@@ -2818,7 +2822,7 @@ describe("retryXeroSyncOperation", () => {
     await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({
       message: "Closed without recording a payment.",
     });
-    expect(mocks.skipPartialGapRepairPayment).toHaveBeenCalledWith(operation, expect.objectContaining({ id: "op_123" }));
+    expect(mocks.skipPartialGapRepairPayment).toHaveBeenCalledWith(operation, expect.objectContaining({ id: "op_123" }), undefined);
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_123" }),

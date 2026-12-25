@@ -753,6 +753,32 @@ describe("#4494 fix round: the unpaid payload a gap invoice is sent with", () =>
       expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     });
 
+    // ALP-1119: an officer's Retry raises the invoice on a new row; what it pays for stays on the row that was queued.
+    const retried = { id: "op-retried", localModel: "BookingModification", requestPayload: { invoices: [{}] } };
+    const retriedClaim = { id: "op-retried", startedAt: NOW };
+
+    it("MUTATION ALP-1119: decides on the queued row's request and writes the decision there, never on the retried row", async () => {
+      outbox.gapRows = [{ ...partial, status: "FAILED" }];
+      mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ ...partial, status: "FAILED" });
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, operation)).resolves.toEqual(
+        expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
+      );
+      expect(mocks.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledWith({
+        where: { id: operation.id, status: "FAILED" },
+        data: { requestPayload: expect.objectContaining({ primaryInvoiceGap: true, recordPayment: false }) },
+      });
+    });
+
+    it("MUTATION ALP-1119: records no payment where the queued request, a combined invoice's or not, records none", async () => {
+      const unpaidOwn = { id: "op-queued", requestPayload: { bookingId: "bk-12345678", recordPayment: false } };
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, unpaidOwn)).resolves.toEqual({
+        paymentOutcome: { payment: null, paymentSkipped: true, paymentSkipReason: expect.stringContaining("records no card payment") },
+        message: expect.stringContaining("Closed without recording a payment."),
+      });
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
     it("is null, writing nothing, for a repair that is not a gap invoice's", async () => {
       await expect(skipPartialGapRepairPayment({ ...operation, localModel: "Payment" }, claim)).resolves.toBeNull();
       await expect(skipPartialGapRepairPayment({ ...operation, requestPayload: { recordPayment: true } }, claim)).resolves.toBeNull();
