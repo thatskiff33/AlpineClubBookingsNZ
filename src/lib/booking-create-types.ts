@@ -13,6 +13,7 @@ import type { InternetBankingPaymentSettingsValues } from "@/lib/internet-bankin
 import type { CalendarDate } from "@/lib/club-time";
 import type { BookingJournalContext } from "@/lib/member-money/doors";
 import type { ClubFormat } from "@/lib/club-format";
+import type { BookingCreateAttempt } from "@/lib/booking-create-replay";
 import type { GuestNightInput } from "@/lib/booking-guest-stay-ranges";
 import type { MemberGuestConsentGuestFields } from "@/lib/member-guest-add-policy";
 import type { PrismaTransactionClient } from "@/lib/db-transaction";
@@ -63,6 +64,12 @@ interface BaseInput {
   effectiveMemberId: string;
   isOnBehalf: boolean;
   sessionUserId: string;
+  /**
+   * The keyed press this create is for (ALP-1093, `INV-PAY-181`). Only
+   * `POST /api/bookings` sends one, and never with a caller's own `tx`: a repeat
+   * is found by rolling the create's own transaction back.
+   */
+  attempt?: BookingCreateAttempt;
   checkIn: Date;
   checkOut: Date;
   guests: BookingGuestInput[];

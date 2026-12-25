@@ -1,0 +1,246 @@
+import { BookingStatus, type Prisma } from "@prisma/client";
+import { NextResponse, type NextRequest } from "next/server";
+import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import {
+  BOOKING_ATTEMPT_DIFFERENT_CODE,
+  BOOKING_ATTEMPT_ENDED_CODE,
+  differentAttemptMessage,
+  endedAttemptMessage,
+  type BookingAttemptEnd,
+  type BookingAttemptInput,
+  type BookingReplay,
+} from "@/lib/booking-create-attempt";
+import { isPaymentOwedBookingStatus } from "@/lib/booking-status";
+import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
+import logger from "@/lib/logger";
+import { prisma } from "@/lib/prisma";
+import { stableDigest } from "@/lib/stable-digest";
+
+/**
+ * A repeat of one press of a create button answers with the booking the first
+ * press made (ALP-1093, `INV-PAY-181`). `POST /api/bookings` looks for the first
+ * press three times, always through {@link lookUpAttempt}:
+ *
+ *  1. {@link lookBeforeCreate}, once the caller is known and before any refusal,
+ *     so a repeat is not told its members are already booked or the lodge is full;
+ *  2. {@link stopRepeatPress}, under the lodge capacity lock, where a press that
+ *     waited behind the first one sees its commit;
+ *  3. {@link answerRepeatPresses}, before a refusal or a fault leaves the route.
+ *
+ * No `server-only` import: `booking-create.ts` is reachable from the command line.
+ */
+
+/** One press, scoped to whoever pressed. */
+export interface BookingCreateAttempt {
+  requestedById: string;
+  requestKey: string;
+  /** What was asked for: the same key with another ask is refused, never merged. */
+  fingerprint: string;
+}
+
+type EarlierPress =
+  | { type: "replay"; bookingId: string }
+  | { type: "ended"; how: BookingAttemptEnd; bookingId: string | null }
+  | { type: "different"; bookingId: string; checkIn: Date; checkOut: Date };
+
+/**
+ * What a press asked for: the whole parsed request, with the price and credit
+ * choice the page showed. The requested credit AMOUNT is left out, because the
+ * first press may have spent it and a page that re-quotes then asks for less.
+ */
+export function fingerprintOf(
+  ask: Readonly<Record<string, unknown>> & { attempt?: BookingAttemptInput },
+): string {
+  return stableDigest({
+    ...ask,
+    applyCreditCents: undefined,
+    attempt: { quotedPriceCents: ask.attempt?.quotedPriceCents, useCredit: ask.attempt?.useCredit },
+  });
+}
+
+function howItEnded(booking: {
+  status: BookingStatus;
+  deletedAt: Date | null;
+  modifications: readonly unknown[];
+}): BookingAttemptEnd | null {
+  if (booking.deletedAt) return "removed";
+  if (booking.status === BookingStatus.CANCELLED || booking.status === BookingStatus.BUMPED) return "cancelled";
+  return booking.modifications.length > 0 ? "changed" : null;
+}
+
+/** The booking this key already made, or null when the key is unused. */
+export async function lookUpAttempt(
+  db: Prisma.TransactionClient,
+  attempt: BookingCreateAttempt,
+): Promise<EarlierPress | null> {
+  const { requestedById, requestKey } = attempt;
+  const row = await db.bookingCreateRequest.findUnique({
+    where: { requestedById_requestKey: { requestedById, requestKey } },
+    select: {
+      fingerprint: true,
+      booking: {
+        select: {
+          id: true,
+          status: true,
+          deletedAt: true,
+          checkIn: true,
+          checkOut: true,
+          modifications: { select: { id: true }, take: 1 },
+        },
+      },
+    },
+  });
+  if (!row) return null;
+  const { booking } = row;
+  if (!booking) return { type: "ended", how: "removed", bookingId: null };
+  const how = howItEnded(booking);
+  if (how) return { type: "ended", how, bookingId: how === "removed" ? null : booking.id };
+  return row.fingerprint === attempt.fingerprint
+    ? { type: "replay", bookingId: booking.id }
+    : { type: "different", bookingId: booking.id, checkIn: booking.checkIn, checkOut: booking.checkOut };
+}
+
+/** Thrown out of a create's transaction, so everything it wrote rolls back. */
+export class BookingCreateReplayError extends Error {
+  constructor(readonly earlier: EarlierPress) {
+    super("An earlier press with this key already made a booking");
+    this.name = "BookingCreateReplayError";
+  }
+}
+
+/**
+ * Look 2. Call it straight after `acquireLodgeCapacityLock`: every create of
+ * this press takes that lock first, so the first press has either committed, and
+ * is seen here, or has rolled back.
+ */
+export async function stopRepeatPress(
+  tx: Prisma.TransactionClient,
+  attempt: BookingCreateAttempt | undefined,
+): Promise<void> {
+  const earlier = attempt ? await lookUpAttempt(tx, attempt) : null;
+  if (earlier) throw new BookingCreateReplayError(earlier);
+}
+
+/** Records the press in its booking's own transaction, so both commit or neither does. */
+export async function recordAttempt(
+  tx: Prisma.TransactionClient,
+  attempt: BookingCreateAttempt | undefined,
+  bookingId: string,
+): Promise<void> {
+  if (attempt) await tx.bookingCreateRequest.create({ data: { ...attempt, bookingId } });
+}
+
+/** What one request to the create route knows about its press. */
+export interface BookingCreatePress {
+  /** The 429, held until look 1: a repeat is answered even over the limit. */
+  rateLimited: Response | null;
+  /** Set by look 1 for a key that has made nothing yet. */
+  attempt?: BookingCreateAttempt;
+  format?: ClubDateFormat;
+  /** Look 1 answered, so the handler's response is final. */
+  answered?: boolean;
+}
+
+/**
+ * The first booking as it stands now, in the create's own shape, with what the
+ * page needs to go where the first press would have. Reads only: the first press
+ * did the sending, the credit and the invoice.
+ */
+async function replayResponse(bookingId: string): Promise<Response> {
+  const { payment, groupBookingAsOrganiser, ...booking } = await prisma.booking.findUniqueOrThrow({
+    where: { id: bookingId },
+    include: {
+      guests: true,
+      payment: { select: { changeFeeCents: true } },
+      groupBookingAsOrganiser: { select: { id: true } },
+    },
+  });
+  const replay: BookingReplay = {
+    amountOwedCents: isPaymentOwedBookingStatus(booking.status)
+      ? (await readBookingAmountOwed({ ...booking, payment })).dueCents
+      : 0,
+    hasGroup: groupBookingAsOrganiser !== null,
+  };
+  return NextResponse.json({ ...booking, replay }, { status: 200 });
+}
+
+async function answerForEarlierPress(earlier: EarlierPress, format: ClubDateFormat): Promise<Response> {
+  if (earlier.type === "replay") return replayResponse(earlier.bookingId);
+  if (earlier.type === "ended") {
+    return NextResponse.json(
+      { error: endedAttemptMessage(earlier.how), code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: earlier.bookingId },
+      { status: 409 },
+    );
+  }
+  const stay = [earlier.checkIn, earlier.checkOut].map((day) => formatStayDate(day.toISOString(), format)).join(" to ");
+  return NextResponse.json(
+    { error: differentAttemptMessage(stay), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
+    { status: 409 },
+  );
+}
+
+/**
+ * Look 1. The answer for a press already booked, else the held 429, else null
+ * and the create goes on. A request with no key behaves as it always did.
+ */
+export async function lookBeforeCreate(
+  press: BookingCreatePress,
+  input: {
+    requestedById: string;
+    ask: Parameters<typeof fingerprintOf>[0];
+    format: ClubDateFormat;
+  },
+): Promise<Response | null> {
+  if (!input.ask.attempt) return press.rateLimited;
+  press.format = input.format;
+  press.attempt = {
+    requestedById: input.requestedById,
+    requestKey: input.ask.attempt.key,
+    fingerprint: fingerprintOf(input.ask),
+  };
+  const earlier = await lookUpAttempt(prisma, press.attempt);
+  if (!earlier) return press.rateLimited;
+  const answer = await answerForEarlierPress(earlier, input.format);
+  press.answered = true;
+  return answer;
+}
+
+/** Look 3. Null leaves the route's own answer standing, as does a failed look. */
+async function lookOnceMore(press: BookingCreatePress): Promise<Response | null> {
+  if (!press.attempt || !press.format) return null;
+  try {
+    const earlier = await lookUpAttempt(prisma, press.attempt);
+    return earlier && (await answerForEarlierPress(earlier, press.format));
+  } catch (err) {
+    logger.error({ err }, "Could not check whether an earlier press made this booking");
+    return null;
+  }
+}
+
+/**
+ * The create route's outer layer. It ends a create stopped by look 2, gives the
+ * held 429 to a request that never reached look 1, and before any refusal or
+ * fault leaves the route looks once more for the first press: "the last beds just
+ * went" is wrong when they went to this same press, and a fault can follow the
+ * commit.
+ */
+export function answerRepeatPresses(
+  handler: (request: NextRequest, press: BookingCreatePress) => Promise<Response>,
+): (request: NextRequest) => Promise<Response> {
+  return async (request) => {
+    const press: BookingCreatePress = { rateLimited: null };
+    try {
+      const response = await handler(request, press);
+      if (press.answered) return response;
+      if (press.rateLimited) return press.rateLimited;
+      return response.ok ? response : ((await lookOnceMore(press)) ?? response);
+    } catch (err) {
+      if (err instanceof BookingCreateReplayError && press.format) {
+        return answerForEarlierPress(err.earlier, press.format);
+      }
+      const answer = press.rateLimited ?? (await lookOnceMore(press));
+      if (answer) return answer;
+      throw err;
+    }
+  };
+}
