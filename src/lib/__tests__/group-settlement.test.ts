@@ -3441,6 +3441,23 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       expect(mocks.processWaitlistForDates).toHaveBeenCalledTimes(1);
     });
 
+    it("gives the bed back when the clean-up closed the payment it read before the claim, though its total still matches", async () => {
+      const read = { ...CARD, amountCents: 11000 };
+      const closed = { ...read, status: PaymentStatus.FAILED };
+      groupWithCardPayment(
+        { status: "requires_payment_method", amount: 11000 },
+        { ...LATE_JOINER, requested: read, underLock: [closed] }
+      );
+      mocks.groupBookingFindUnique
+        .mockResolvedValue(organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: closed }))
+        .mockResolvedValueOnce(organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: read }));
+      mocks.createPaymentIntent.mockRejectedValue(new Error("Stripe is unavailable"));
+
+      await expect(settleByCard()).rejects.toThrow("Stripe is unavailable");
+
+      expect(revertsToAwaitingPayment()).toEqual([{ id: "child-3", status: BookingStatus.CONFIRMED }]);
+    });
+
     it("gives no bed back when Stripe cannot start a payment that claimed nobody", async () => {
       const open = { ...CARD, amountCents: 8000 };
       groupWithCardPayment(
