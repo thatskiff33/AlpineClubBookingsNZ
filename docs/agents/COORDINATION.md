@@ -87,6 +87,8 @@ back as a `LANE-SYNC:`, never as a push to its branch. Because task sandboxes ha
 no GitHub write (ALP-83), its orchestrator does the GitHub steps and local
 validation as `thatskiff33-agents` and asks owner questions as `needs-decision`
 issues batched into review windows ([`SEKRETON_ORCHESTRATOR.md`](SEKRETON_ORCHESTRATOR.md)).
+Its cloud and local sessions claim separately; either may finish a
+Sekreton PR it holds.
 
 An assignment names the issue, the branch, the scope and who takes it; the
 taking lane posts its own `CLAIM:`. An agent-written assignment carries no
@@ -213,8 +215,8 @@ lane the owner assigns, resumes it.
 ## Staying bounded
 
 - An issue never grows on its own. A defect the PR introduces, or one that blocks
-  its agreed behaviour, is fixed in the PR; anything else found is filed as a new
-  linked issue and left there.
+  its agreed behaviour, is fixed in the PR; anything else found is filed
+  separately (`AGENTS.md` → "Change discipline").
 - Research ends when it answers the question or stops adding evidence. Report
   what is known, what is not, and the limit.
 - Two identical failures trip the circuit breaker (`AGENTS.md` → "Context, usage

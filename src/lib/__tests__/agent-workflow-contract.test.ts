@@ -395,8 +395,13 @@ describe("repository agent workflow contract", () => {
     // Scope: one line between "fix it here" and "file it".
     // Where it is filed: owner decision, 25 Dec 2026.
     expect(norm(agents)).toContain(
-      "File pre-existing defects and follow-ups as Sekreton To Dos, or as GitHub issues when Sekreton is unavailable; never leave one unfiled",
+      "The lane files pre-existing defects and follow-ups as Sekreton To Dos, or as GitHub issues when it cannot reach Sekreton; never leave one unfiled",
     );
+    const coordination = readRepoFile("docs/agents/COORDINATION.md");
+    expect(norm(coordination)).toContain('anything else found is filed separately (`AGENTS.md` → "Change discipline")');
+    for (const guide of [agents, issueWorkflow, coordination]) {
+      expect(norm(guide)).not.toMatch(/filed? (?:\w+ ){0,3}as (?:a )?new (?:linked )?issues?/);
+    }
     expect(norm(issueWorkflow)).toContain("a pre-existing defect found nearby is filed separately, as that section says");
     // Contradiction stops the work; ambiguity does not.
     expect(norm(issueWorkflow)).toContain("An **ambiguity**");

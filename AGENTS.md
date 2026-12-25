@@ -92,9 +92,9 @@ Add a row for a doc an agent must reach; cite ids, never line numbers
   the issue contradicts the code or docs, stop and report; if it is only
   ambiguous, implement the best-supported reading and state the assumption.
   Fix defects the PR introduces or that block its agreed behaviour; take
-  material scope changes to the owner. File pre-existing defects and follow-ups
-  as Sekreton To Dos, or as GitHub issues when Sekreton is unavailable; never
-  leave one unfiled (owner decision, 25 Dec 2026).
+  material scope changes to the owner. The lane files pre-existing defects and
+  follow-ups as Sekreton To Dos, or as GitHub issues when it cannot reach
+  Sekreton; never leave one unfiled (owner decision, 25 Dec 2026).
 - **Generic product.** Each deployment serves one club and the code never
   encodes which. If a different club would answer a question differently, it
   is a module, setting or seed default, not a constant (`INV-CONFIG-001`).
@@ -257,9 +257,8 @@ implement → review → fix → verify-fix → validate → PR → CI-green →
   ("not run against live Postgres") is not a residual: write it with its
   reasoning. Test: could a change right now remove it?
 - A residual needing an owner decision keeps the PR draft while the question
-  goes to the owner. Filing it separately ("Change discipline") is a fallback
-  only (overnight, or it needs its own plan): file immediately, linked,
-  actionable cold.
+  goes to the owner. Filing it as a `needs-decision` issue is a fallback only
+  (overnight, or it needs its own plan): file immediately, linked, actionable cold.
 
 ## Completion and Merge
 
