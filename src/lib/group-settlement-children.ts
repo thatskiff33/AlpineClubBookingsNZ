@@ -6,6 +6,7 @@
 import { BookingStatus, type Prisma } from "@prisma/client";
 import type { GroupSettlementChildWorth } from "@/lib/group-settlement-invoice-binding";
 import { prisma } from "@/lib/prisma";
+import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
 
 /** Statuses an organiser-settled child can hold before it is settled. */
 export const SETTLEABLE_CHILD_STATUSES = [
@@ -15,13 +16,6 @@ export const SETTLEABLE_CHILD_STATUSES = [
 
 /** #3750: the fee recorded on a child's payment, read with its price. */
 export const CHILD_FEE_SELECT = { select: { changeFeeCents: true } } as const;
-
-/** A child whose bed is held for a payment the organiser has not completed. */
-export const HELD_CHILD_WHERE = {
-  organiserSettled: true,
-  deletedAt: null,
-  status: BookingStatus.CONFIRMED,
-} as const satisfies Prisma.BookingWhereInput;
 
 export interface SettleableChild extends GroupSettlementChildWorth {
   id: string;
@@ -46,7 +40,7 @@ export async function loadSettleableChildren(
 /** The children a payment settles as they stand under `lock(1)`: the apply's, and the card attach's re-total. */
 export async function loadConfirmedChildren(tx: Prisma.TransactionClient, organiserBookingId: string) {
   return tx.booking.findMany({
-    where: { parentBookingId: organiserBookingId, ...HELD_CHILD_WHERE },
+    where: committedGroupChildrenWhere(organiserBookingId),
     select: {
       id: true,
       finalPriceCents: true,

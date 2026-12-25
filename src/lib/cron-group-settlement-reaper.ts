@@ -82,6 +82,7 @@ import {
 import { cancelPaymentIntentIfCancellable } from "@/lib/stripe";
 import { settleGroupBookingOnOrganiserCancel } from "@/lib/group-cancel";
 import { releaseJoinersLeftBehindPaidSettlements } from "@/lib/group-late-joiner";
+import { HELD_CHILD_WHERE } from "@/lib/xero-group-settlement-invoice-children";
 import { abandonGroupSettlementInvoiceInTx } from "@/lib/xero-group-settlement-void-outbox";
 import {
   describeGroupSettlementInvoiceMoney,
@@ -105,7 +106,6 @@ import {
   toReleasedChild,
   type ReleasedChild,
 } from "@/lib/group-settlement-release";
-import { HELD_CHILD_WHERE } from "@/lib/group-settlement-children";
 import {
   sendGroupSettlementExpiredEmail,
   sendGroupJoinReleasedEmail,
@@ -492,7 +492,7 @@ async function releaseClaimsWithNoSettlement(
   }
 }
 
-/** When a bed the organiser owes for was last claimed: the claim is the joiner's last write. */
+/** When a joiner the organiser owes for was last written to: at their bed's claim, or after it. */
 async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: string) {
   const latest = await tx.booking.findFirst({
     where: { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE },

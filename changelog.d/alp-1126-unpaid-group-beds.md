@@ -8,7 +8,7 @@
   can try again. After a refund, joiners who are still unpaid when a second
   deadline passes are cancelled, as they already were for an abandoned payment.
   The clean-up also checks once more that nobody has just started a new payment,
-  and leaves any bed held in the last two hours. An organiser who goes back to
+  and leaves a group alone if any of its beds was claimed in the last two hours. An organiser who goes back to
   an earlier card payment is no longer handed one that has since been replaced,
   declined or refunded, or that is for the wrong total. The email to the
   organiser now shows the total for the places that were released. It says that

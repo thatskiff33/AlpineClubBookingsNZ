@@ -1559,6 +1559,26 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         });
 
         it.each([
+          ["the first press's undo first", true],
+          ["the second press's undo first", false],
+        ])("two presses fail at Stripe on a lapsed settlement with nothing on it to pay, %s: every bed is given back", async (_label, firstPressFirst) => {
+          await twoJoinersToSettle({ earlier: false });
+          await prisma.groupBookingSettlement.create({
+            data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "INTERNET_BANKING", amountCents: 9_000, status: "FAILED", updatedAt: LONG_AGO },
+          });
+          await stripeMakesCardPayments();
+          const failFirst = await pressAboutToFailAtStripe();
+          await lateJoinerArrives();
+          const failSecond = await pressAboutToFailAtStripe();
+          expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED", "CONFIRMED"]);
+
+          const settled = await raceBehindLockOne(firstPressFirst ? [failFirst, failSecond] : [failSecond, failFirst], 2, "Both undos should queue on lock(1).");
+
+          expect(settled).toEqual([stripeFailed, stripeFailed]);
+          expect(await childStatuses()).toEqual(["PAYMENT_PENDING", "PAYMENT_PENDING", "PAYMENT_PENDING"]);
+        });
+
+        it.each([
           ["the hand-back first", true],
           ["the undo first", false],
         ])("another press is handed the live $90.00 payment as a failed one gives its beds back, %s: the beds stay with the payment, and it settles them", async (_label, handBackFirst) => {

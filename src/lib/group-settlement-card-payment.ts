@@ -327,28 +327,21 @@ export function groupPaidBeforeCardAttach(
   return false;
 }
 
-/**
- * ALP-1126: whether the settlement's card payment is still outstanding, and for
- * this total. PENDING only: a refund leaves the row REFUNDED, and the clean-up
- * leaves it FAILED and is about to cancel the payment.
- */
-export function outstandingPaymentIsFor(
-  settlement: Pick<CardSettlement, "status" | "stripePaymentIntentId"> & { amountCents: number },
+/** Whether the settlement is on a card payment for this total. It settles all of its joiners or nobody. */
+export function cardPaymentIsFor(
+  settlement: Pick<CardSettlement, "stripePaymentIntentId"> & { amountCents: number },
   totalCents: number
 ): boolean {
-  return (
-    settlement.status === PaymentStatus.PENDING &&
-    settlement.stripePaymentIntentId !== null &&
-    settlement.amountCents === totalCents
-  );
+  return settlement.stripePaymentIntentId !== null && settlement.amountCents === totalCents;
 }
 
 /**
  * ALP-1126: whether a press may be handed the outstanding payment it read, asked
- * on what its claim saw under `lock(1)`. Only while the settlement is still on
- * that payment, and it is for exactly the joiners who are confirmed: it settles
- * all of them or nobody. Otherwise the press starts a new payment, which the
- * attach judges.
+ * on what its claim saw under `lock(1)`. Only while the settlement is still
+ * PENDING on that payment (a refund leaves it REFUNDED, and the clean-up leaves it
+ * FAILED and is about to cancel the payment), and it is for exactly the joiners
+ * who are confirmed. Otherwise the press starts a new payment, which the attach
+ * judges.
  *
  * The one refusal is a joiner another window has confirmed that this press never
  * listed. A new payment would leave them out too, and would replace this one,
@@ -365,8 +358,9 @@ export function mayHandBackOutstandingPayment(
   const { settlement, confirmedTotalCents } = locked;
   if (
     !settlement ||
+    settlement.status !== PaymentStatus.PENDING ||
     settlement.stripePaymentIntentId !== read?.stripePaymentIntentId ||
-    !outstandingPaymentIsFor(settlement, amountCents)
+    !cardPaymentIsFor(settlement, amountCents)
   ) {
     return false;
   }

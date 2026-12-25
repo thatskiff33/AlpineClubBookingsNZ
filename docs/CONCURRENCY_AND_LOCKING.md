@@ -7656,7 +7656,9 @@ its claim, and the reaper's `releaseClaimWithNoSettlement`. Each is its own tran
 `lock(1)`, then the children's lodge locks in sorted order, then a guarded
 `updateMany` per child. The first re-reads the group and settlement and releases
 only the ids it claimed, unless the group is cancelled, paid, on a payment it
-did not read or on an outstanding one for the confirmed total. After a release it
+did not read or on an outstanding one for the confirmed total (one declined since
+it was read included). A closed settlement with no card payment on it has nothing
+to pay, so it never stops the release. After a release it
 writes a FAILED or REFUNDED row back as it is, which restarts the expiry clock.
 It never throws, and the reaper is its backstop. The second
 re-reads that there is still no settlement and that the latest claim is past the

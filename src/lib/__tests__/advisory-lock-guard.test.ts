@@ -690,7 +690,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     site: "releaseFailedSettleClaim#1",
     tier: "GLOBAL",
     reason:
-      "ALP-1126: a card settle that could not start a payment gives back the beds it claimed. It re-reads the group and settlement under the cohort key, so it never takes a bed from a group another writer has cancelled, paid or put on a new payment, then takes the sorted child-lodge keys.",
+      "ALP-1126: a card or bank-transfer settle that could not start a payment gives back the beds it claimed. It re-reads the group and settlement under the cohort key, so it never takes a bed from a group another writer has cancelled, paid or put on a new payment, or one whose outstanding payment is for the joiners now confirmed, then takes the sorted child-lodge keys.",
     invariant: "INV-LOCK-002",
   },
   {

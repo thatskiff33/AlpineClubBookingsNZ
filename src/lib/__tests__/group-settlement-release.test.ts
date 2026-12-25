@@ -127,6 +127,11 @@ describe("releaseFailedSettleClaim", () => {
   it.each([
     ["the payment it read has only been declined since", { settlement: { ...READ, status: PaymentStatus.FAILED } }, READ],
     ["there is still no settlement at all", { settlement: null }, null],
+    [
+      "another failed press has restarted the clock of a settlement with nothing on it to pay",
+      { settlement: { ...READ, status: PaymentStatus.FAILED, stripePaymentIntentId: null, updatedAt: new Date("2026-06-30T00:05:00.000Z") } },
+      { ...READ, status: PaymentStatus.FAILED, stripePaymentIntentId: null },
+    ],
   ])("gives them back when %s", async (_label, group, read) => {
     mocks.groupFindUnique.mockResolvedValue(groupUnderLock(group));
 
@@ -135,8 +140,11 @@ describe("releaseFailedSettleClaim", () => {
     expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the beds the outstanding payment is for: another press may have been handed it", async () => {
-    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...READ, amountCents: 4000 } }));
+  it.each([
+    ["outstanding", PaymentStatus.PENDING],
+    ["declined since, and still open in another window", PaymentStatus.FAILED],
+  ])("keeps the beds a payment that is %s is for: another press may have been handed it", async (_label, status) => {
+    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...READ, status, amountCents: 4000 } }));
 
     await giveBack();
 
@@ -148,11 +156,11 @@ describe("releaseFailedSettleClaim", () => {
     [PaymentStatus.REFUNDED, 1],
     [PaymentStatus.PENDING, 0],
   ])("restarts the clock a %s settlement's joiners expire by: %i write", async (status, writes) => {
-    // The total matches, but only a PENDING payment is one the organiser can still pay.
-    const amountCents = status === PaymentStatus.PENDING ? 9000 : 4000;
-    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...READ, status, amountCents } }));
+    // The total matches, but a payment already closed when this attempt read it is not one to pay.
+    const settlement = { ...READ, status, amountCents: status === PaymentStatus.PENDING ? 9000 : 4000 };
+    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement }));
 
-    await giveBack();
+    await giveBack(settlement);
 
     expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(2);
     expect(mocks.settlementUpdateMany.mock.calls).toEqual(
@@ -184,6 +192,11 @@ describe("releaseFailedSettleClaim", () => {
       READ,
     ],
     ["another window has started the first payment", groupUnderLock(), null],
+    [
+      "another window has asked for an invoice",
+      groupUnderLock({ settlement: { ...READ, stripePaymentIntentId: null } }),
+      { ...READ, status: PaymentStatus.FAILED, stripePaymentIntentId: null, updatedAt: new Date("2026-06-29T00:00:00.000Z") },
+    ],
   ])("releases nobody when %s", async (_label, group, read) => {
     mocks.groupFindUnique.mockResolvedValue(group);
 

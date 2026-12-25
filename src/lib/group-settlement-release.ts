@@ -17,15 +17,11 @@ import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import {
+  cardPaymentIsFor,
   onThePaymentRead,
-  outstandingPaymentIsFor,
   type CardSettlement,
 } from "@/lib/group-settlement-card-payment";
-import {
-  CHILD_FEE_SELECT,
-  HELD_CHILD_WHERE,
-  loadConfirmedChildren,
-} from "@/lib/group-settlement-children";
+import { CHILD_FEE_SELECT, loadConfirmedChildren } from "@/lib/group-settlement-children";
 import {
   groupSettlementChildWorthCents,
   groupSettlementTotalCents,
@@ -33,6 +29,7 @@ import {
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { processWaitlistForDates } from "@/lib/waitlist";
+import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
 
 export type ReleasedChild = {
   id: string;
@@ -94,8 +91,7 @@ export async function releaseConfirmedChildrenInTx(
 ): Promise<ReleasedChild[]> {
   const where = {
     AND: [only],
-    parentBookingId: organiserBookingId,
-    ...HELD_CHILD_WHERE,
+    ...committedGroupChildrenWhere(organiserBookingId),
   } satisfies Prisma.BookingWhereInput;
   const candidateChildren = await tx.booking.findMany({ where, select: { lodgeId: true } });
   const lockedLodgeIds = new Set(candidateChildren.map((child) => child.lodgeId));
@@ -185,10 +181,11 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * it would settle nobody.
  *
  * In its own `lock(1)` transaction, and only while nobody else has started a
- * payment for them: the settlement must still be the one this attempt read, and
- * not paid. Nor while its outstanding payment is for exactly the joiners now
- * confirmed: another press may have been handed that payment, which writes
- * nothing to the row. A cancelled group is the cancellation's to clean up. Never
+ * payment for them: the settlement must not be paid, and must still be the one
+ * this attempt read, unless it is closed with no card payment on it, when there
+ * is nothing on it to pay. Nor while its outstanding payment is for exactly the
+ * joiners now confirmed: another press may have been handed that payment, which
+ * writes nothing to the row. A cancelled group is the cancellation's to clean up. Never
  * throws: the settle's own failure is the answer the organiser is given, and the
  * clean-up cron releases whatever this could not.
  *
@@ -229,15 +226,23 @@ export async function releaseFailedSettleClaim({
       });
       if (!group || group.status === GroupBookingStatus.CANCELLED) return [];
       const { settlement } = group;
-      if (
-        settlement &&
-        (organiserHasPaidSettlement(settlement) || !onThePaymentRead(settlement, settlementRead))
-      ) {
-        return [];
-      }
-      const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
-      if (settlement && outstandingPaymentIsFor(settlement, groupSettlementTotalCents(confirmed))) {
-        return [];
+      if (settlement) {
+        if (organiserHasPaidSettlement(settlement)) return [];
+        // Another failed press may have restarted its clock, which is not a payment.
+        const nothingToPay =
+          settlement.status !== PaymentStatus.PENDING && !settlement.stripePaymentIntentId;
+        if (!nothingToPay && !onThePaymentRead(settlement, settlementRead)) return [];
+        const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
+        // One declined since this attempt read it is still open in the window that holds it.
+        const declinedSince =
+          settlement.status === PaymentStatus.FAILED &&
+          settlementRead?.status === PaymentStatus.PENDING;
+        if (
+          (settlement.status === PaymentStatus.PENDING || declinedSince) &&
+          cardPaymentIsFor(settlement, groupSettlementTotalCents(confirmed))
+        ) {
+          return [];
+        }
       }
       const children = await releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
         id: { in: claimedIds },
