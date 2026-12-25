@@ -55,9 +55,7 @@ import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { refundPlanOrRetryRefusals, settledDoorCloseWon } from "@/lib/refused-card-refund-retry";
 import { closePrePersistedRefundRow, recordPrePersistedRefundInlineError } from "@/lib/pre-persisted-refund-close";
 import { alertPaymentRecoveryOfficers } from "@/lib/payment-recovery-alert";
-import {
-  findWaitingSupplementaryInvoiceOperationForPaymentIntent,
-} from "@/lib/xero-operation-outbox";
+import { findWaitingSupplementaryInvoiceOperationForPaymentIntent } from "@/lib/xero-operation-outbox";
 import type { XeroSupplementaryInvoiceEnqueueOutcome } from "@/lib/xero-supplementary-invoice-statuses";
 import { attachRecoveredIntentToWaitingSupplementaryInvoice } from "@/lib/xero-supplementary-invoice-late-capture";
 import { followSupersededAskInvoicesSafely } from "@/lib/superseded-ask-invoice-carry";
