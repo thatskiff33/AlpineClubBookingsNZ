@@ -1413,12 +1413,13 @@ the query is URL-encoded, everything after the credential is redacted too. Sentr
 also records a query on its own, without the `?`, and that is read as a query too.
 
 The value of a `Basic` or `Bearer` authorisation is hidden wherever its
-`Authorization` name stands in front, in quotes or not. Outside quotes, a line break
-written as `\n` ends it. Without that name, a word after "Basic" goes only when it
-decodes to a user name and password, so "Basic membership" stays readable. A quoted
-value after "Bearer", or the first word of one, goes only when it holds the characters
-of a token, with a digit or a capital inside it. `Bearer "invalid_token"` stays, and so
-does a token made only of plain words, which cannot be told from it.
+`Authorization` name stands in front, in quotes or not. A line break written as `\n`
+ends it, in quotes or not, and a quoted phrase holding one loses only its first word.
+Without that name, a word after "Basic" goes only when it decodes to a user name and
+password, so "Basic membership" stays readable. A quoted value after "Bearer", or the
+first word of one, goes only when it holds the characters of a token, with a digit or a
+capital inside it. `Bearer "invalid_token"` stays, and so does a token made only of
+plain words, which cannot be told from it.
 
 A name that holds a credential hides the value after it, in a sentence
 (`newPassword=...`, `token: Bearer ...`) as in JSON. Both read the names from
