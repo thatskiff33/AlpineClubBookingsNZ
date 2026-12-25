@@ -69,7 +69,7 @@ function store({ rows = [owingRow()], refundedAmountCents = 0, refunds = [] as u
     $queryRaw: vi.fn(async () => [{ held: lockHeld }]),
     manualRefundTask: { aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })) },
     // The card the refund goes back to (`bookingHasCardToRefund`) is the same charge.
-    payment: { findUnique: vi.fn(async () => ({ status: "SUCCEEDED", amountCents: PAID_CENTS, refundedAmountCents, recoveryOperations: rows, refunds, stripePaymentIntentId: CHARGE.stripePaymentIntentId, transactions: [{ ...CHARGE, refundedAmountCents }] })) },
+    payment: { findUnique: vi.fn(async () => ({ status: "SUCCEEDED", amountCents: PAID_CENTS, refundedAmountCents, dashboardRefundAnswers: [], recoveryOperations: rows, refunds, stripePaymentIntentId: CHARGE.stripePaymentIntentId, transactions: [{ ...CHARGE, refundedAmountCents }] })) },
     paymentTransaction: { findMany: vi.fn(async () => [{ ...CHARGE, refundedAmountCents }]) },
     paymentRecoveryOperation: { findMany: vi.fn(async () => []) },
     memberMoneyRefundReservation: { findMany: vi.fn(async () => []) },

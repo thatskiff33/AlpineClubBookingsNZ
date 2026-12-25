@@ -4,12 +4,13 @@
  * Pure. A refund made outside the app carries no `reason`, so the re-send
  * hold (INV-PAY-145) cannot tell it from a debt by metadata. This rule gives
  * each such refund one answer: the single unmarked slice of the same amount,
- * raised at or before the refund's whole second, and not also the only match
- * for another unanswered refund of that amount. A debt whose slices are on
- * other charges is never a candidate, and a refund already marked on any row paid
- * that row's debt, so it is neither matched nor asked about again (#5535).
- * Anything else is a question an officer answers once. Time and id never
- * choose among several.
+ * raised at or before the refund's whole second (a debt an Undo raised again
+ * counts from when it was first raised, `sliceRaisedByRefund`), and not also
+ * the only match for another unanswered refund of that amount. A debt whose
+ * slices are on other charges is never a candidate, and a refund already marked
+ * on any row paid that row's debt, so it is neither matched nor asked about again
+ * (#5535); an Undo takes its mark off first. Anything else is a question an
+ * officer answers once. Time and id never choose among several.
  *
  * An answer already recorded is kept. This function never says a refund paid
  * nothing: only an officer does that.
@@ -33,6 +34,8 @@ export type DashboardDebtSlice = {
   /** The charge's transaction id. */
   paymentTransactionId: string;
   markedRefundId?: string;
+  /** #5535: an Undo raised this slice's debt again on a newer row; this is when the debt was first raised. */
+  owedSinceMs?: number;
 };
 
 export type DashboardDebtView = {
@@ -67,6 +70,28 @@ export function debtRaisedByRefund(raisedAtMs: number, refundCreatedSeconds: num
   return operationWindowTakes({ createdAt: new Date(raisedAtMs), status: "PENDING", succeededAt: null }, { createdAt: madeAt, stripeCreatedAt: madeAt });
 }
 
+/**
+ * #5535: whether a refund was made after the debt was raised, slice by slice. A row an Undo raised after the old row
+ * closed is newer than the debt it owes, so its slice is read from when that debt was first raised, for a refund of
+ * exactly its amount: the refund whose match was undone, or another made since that really paid it.
+ */
+function sliceRaisedByRefund(
+  debt: Pick<DashboardDebtView, "raisedAtMs">,
+  slice: Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">,
+  refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
+): boolean {
+  if (debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) return true;
+  return slice.owedSinceMs !== undefined && slice.amountCents === refund.amountCents && debtRaisedByRefund(slice.owedSinceMs, refund.createdSeconds);
+}
+
+/** Whether a refund could be a debt's at all: the one test every reader below asks. */
+export function debtCouldBePaidBy(
+  debt: { raisedAtMs: number; slices: readonly Pick<DashboardDebtSlice, "owedSinceMs" | "amountCents">[] },
+  refund: Pick<DashboardRefundView, "createdSeconds" | "amountCents">,
+): boolean {
+  return debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds) || debt.slices.some((slice) => sliceRaisedByRefund(debt, slice, refund));
+}
+
 /** The owed attribution's slice rule (`sliceTakes`): this charge, exactly the refund's amount, unmarked. */
 function sliceCouldBe(slice: DashboardDebtSlice, refund: DashboardRefundView, chargeId: string): boolean {
   return sliceTakes(
@@ -87,7 +112,7 @@ function alreadyAnswered(existing: readonly LiveDashboardAnswer[], candidate: Da
   );
 }
 
-/** Unmarked slices on this charge of the refund's amount, raised in time. */
+/** Unmarked slices on this charge of the refund's amount, raised in time (`sliceRaisedByRefund`). */
 export function dashboardRefundCandidates(
   refund: DashboardRefundView,
   debts: readonly DashboardDebtView[],
@@ -95,11 +120,11 @@ export function dashboardRefundCandidates(
 ): DashboardRefundCandidate[] {
   const found: DashboardRefundCandidate[] = [];
   for (const debt of debts) {
-    if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
     // A plan with no slice on this charge is not guessed: recording it would
     // clear the hold while its slices are still sent.
     for (const slice of debt.slices) {
       if (slice.paymentTransactionId !== chargeId) continue;
+      if (!sliceRaisedByRefund(debt, slice, refund)) continue;
       if (sliceCouldBe(slice, refund, chargeId)) found.push({ operationId: debt.operationId, sliceIndex: slice.index });
     }
   }
@@ -160,7 +185,7 @@ export function decideDashboardRefunds(input: {
       decisions.set(refund.id, { kind: "adopt", operationId: unique.operationId, sliceIndex: unique.sliceIndex });
       continue;
     }
-    const debtInWindow = input.debts.some((debt) => debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds));
+    const debtInWindow = input.debts.some((debt) => debtCouldBePaidBy(debt, refund));
     decisions.set(refund.id, own.length > 0 || debtInWindow ? { kind: "ask" } : { kind: "ignore" });
   }
   return decisions;
@@ -168,8 +193,8 @@ export function decideDashboardRefunds(input: {
 
 /**
  * Refunds still unexplained, by the debt they hold. An adopted, kept or
- * ignored refund holds nobody. A question holds every debt raised at or
- * before that refund's second.
+ * ignored refund holds nobody. A question holds every debt it could have paid
+ * (`debtCouldBePaidBy`).
  */
 export function dashboardRefundsHolding(
   refunds: readonly DashboardRefundView[],
@@ -180,7 +205,7 @@ export function dashboardRefundsHolding(
   for (const refund of refunds) {
     if (decisions.get(refund.id)?.kind !== "ask") continue;
     for (const debt of debts) {
-      if (!debtRaisedByRefund(debt.raisedAtMs, refund.createdSeconds)) continue;
+      if (!debtCouldBePaidBy(debt, refund)) continue;
       const ids = holding.get(debt.operationId) ?? [];
       if (!ids.includes(refund.id)) ids.push(refund.id);
       holding.set(debt.operationId, ids);

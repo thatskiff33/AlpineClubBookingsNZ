@@ -277,6 +277,7 @@ describe("POST /api/bookings/[id]/refund-request", () => {
         status: "PARTIALLY_REFUNDED",
         amountCents: 20000,
         refundedAmountCents: 7500,
+        dashboardRefundAnswers: [],
         recoveryOperations: [
           {
             id: "op-refused",

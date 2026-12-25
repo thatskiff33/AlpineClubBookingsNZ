@@ -111,7 +111,7 @@ import { OrganiserChildRefundRefusedError } from "@/lib/organiser-child-refund";
 import { buildOrganiserChildModificationRefundKey } from "@/lib/payment-recovery-keys";
 
 const SETTLEMENT = { id: "settlement_1", stripePaymentIntentId: "pi_group", amountCents: 20_000 };
-const LOCKED_PAYMENT = { id: "payment_child", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 5_000, recoveryOperations: [], refunds: [] };
+const LOCKED_PAYMENT = { id: "payment_child", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents: 10_000, refundedAmountCents: 5_000, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] };
 
 /** A joiner's booking the organiser paid for by card, cancelled by the organiser at 50%. */
 function joinerAppeal() {
@@ -375,7 +375,7 @@ describe("approving a refund appeal on a booking the group organiser paid for by
       createdAt: new Date("2026-06-20T00:00:00.000Z"),
       succeededAt: null,
     };
-    mocks.paymentFindUnique.mockResolvedValue({ ...LOCKED_PAYMENT, recoveryOperations: [childDebt] });
+    mocks.paymentFindUnique.mockResolvedValue({ ...LOCKED_PAYMENT, dashboardRefundAnswers: [], recoveryOperations: [childDebt] });
     mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) =>
       callback({
         $executeRaw: mocks.executeRaw,

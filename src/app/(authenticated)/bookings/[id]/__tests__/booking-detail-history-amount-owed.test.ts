@@ -38,7 +38,7 @@ vi.mock("@/lib/prisma", async () => ({
     memberCredit: { aggregate: mocks.memberCreditAggregate },
     // #4097, #4125: a cancelled booking's shortfall tasks and card refund rows; #4145, #4516: a row's
     // "Paid another way" close record, a still-owed rest's record, and the payment's refunds.
-    manualRefundTask: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord, findUnique: mocks.record },
+    manualRefundTask: { findMany: mocks.record, count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },
   }),
@@ -96,6 +96,7 @@ function bookingWith(payment: { changeFeeCents: number | null; creditAppliedCent
           changeFeeCents: payment.changeFeeCents,
           // #3924: what the Net Collected cash parts read on the pay projection.
           _count: { transactions: payment.capturedCents ? 1 : 0 },
+          dashboardRefundAnswers: [],
           recoveryOperations: [],
           refunds: [],
         }
@@ -138,7 +139,7 @@ beforeEach(() => {
   mocks.recoveryRows.mockResolvedValue([]);
   mocks.recoveryRow.mockResolvedValue(null);
   mocks.closeRecord.mockResolvedValue(null);
-  mocks.record.mockResolvedValue(null);
+  mocks.record.mockResolvedValue([]);
   mocks.payments.mockResolvedValue([]);
   mocks.cashCover.mockImplementation(fixtureCashCover);
 });

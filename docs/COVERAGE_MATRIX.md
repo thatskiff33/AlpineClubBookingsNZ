@@ -146,7 +146,7 @@ For what an officer sees and does on each screen, use the
 | `site-content` | content | Website | `PUBLIC_PAGE_CONTENT_TOKENS.md` | [guide](guides/site-content.md) | 4 |
 | `site-style` | content | Website | — | [guide](guides/site-style.md) | 4 |
 | `stripe` | finance | Club settings | [`guides/integrations.md`](guides/integrations.md) (Stripe Setup), [`guides/payments.md`](guides/payments.md) | [guide](guides/integrations.md) (`stripe/setup` wizard) | — (guided setup epic #2078; postdates #2050) |
-| `stuck-states` | support | Help & system | `ARCHITECTURE.md` (stuck-state dashboard) | [guide](guides/stuck-states.md) | 4 |
+| `stuck-states` | support | Help & system | `ARCHITECTURE.md` (stuck-state dashboard; the card refund lists, matched dashboard refunds included) | [guide](guides/stuck-states.md) | 4 |
 | `subscription-categories` | membership | Members | `AUTHORITATIVE_FEES.md` (subscription category billing axis) | [guide](guides/subscription-categories.md) | — (subscription-category-decoupling; postdates #2050) |
 | `subscription-lockout` | membership | Members | `ARCHITECTURE.md` (subscription lockout), [`invariants/product-configuration.md`](invariants/product-configuration.md) (`INV-CONFIG-009`: the liability rule, its section and its `liability-impact` preview, #5190) | [guide](guides/subscription-lockout.md) | 2 |
 | `subscriptions` | finance | Finance | `ARCHITECTURE.md` (membership subscription billing) | [guide](guides/subscriptions.md) | 2 |

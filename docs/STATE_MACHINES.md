@@ -547,7 +547,7 @@ operation is recorded as made; a failed refund that names no debt moves none:
 - **A late failure of an operation already reopened** moves it
   `SUCCEEDED -> FAILED`, dead at once with the finance alert
   (`markPaymentRecoveryOperationFailed`, `INV-PAY-056`), and is never reopened
-  again: a card that keeps failing refunds late reaches the Stuck states page,
+  again: a card that keeps failing refunds late reaches Stuck States,
   where an officer uses "Try the card again" or "Paid another way". "Try the
   card again" keeps the mark, so its next late failure is dead at once too.
 - **An operation closed "Paid another way"** stays `SUCCEEDED`
@@ -6503,7 +6503,10 @@ PENDING|FAILED -> same (#5535 automatic dashboard answer: one Stripe refund made
                        that holds the row; never a refund marked on another
                        row, closed or open; the member-money journal's answer
                        posts in the same transaction, as it does for an
-                       officer's answer; INV-PAY-176)
+                       officer's answer; the officers' alert is stored there as
+                       owed and sent after the commit, once the webhook has
+                       queued its Xero note, or by the payments cron's sweep
+                       for a match the runner makes; INV-PAY-176)
 PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        finance:edit, recent sign-in, lock(1), then the Payment
                        row; refused (409) while PROCESSING, once closed, for a
@@ -6511,16 +6514,65 @@ PENDING|FAILED -> same (#5535 officer answer "This refund paid this debt":
                        on another row, closed or open, or when the owed
                        figure moved; marks the slice; no answer closes a row -
                        "Nothing left owed" does; INV-PAY-176)
-PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared,
+PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared, or
+                       replaced by another refund that also paid the debt,
                        compare-and-set as above, and the journal's answer is
-                       reversed once; refused while PROCESSING or once
-                       SUCCEEDED)
+                       reversed once; refused (409) while PROCESSING, and where
+                       the row would then owe $0.00 with no later refund to
+                       close on, so be on no list. "Paid none of these debts"
+                       is refused for that last reason too. So is an undo where
+                       marking that other refund here would leave a third,
+                       already paid debt reading as owed. Works on an
+                       automatic match and on an officer's own answer;
+                       INV-PAY-176)
+SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the
+                       row stays closed, whichever way it closed; its slice
+                       gives up the mark and is marked owedAgain, under the same
+                       locks and compare-and-set on the plan. Refused (409)
+                       where the payment would not then owe exactly that slice
+                       more: everything it took has gone back, other debts
+                       (a late capture's reserved refund too) take what it
+                       still holds, another refund paid the slice too (one recorded
+                       after the row it fits had closed counts as free), or a
+                       refund Stripe failed later is on the payment, so no
+                       officer could close the new row; INV-PAY-176)
+(none) -> DEAD        (#5535, the same undo: the slice's debt is raised again on
+                       card_refund_still_owed_answer-<answer>, born dead
+                       (PENDING, attempts spent), so nothing sends it; an
+                       officer closes it with Paid another way, or, while it is
+                       still for the whole amount, records as paying it this
+                       refund after all, or another made since the debt was
+                       first raised (owedSince); INV-PAY-176)
+PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
+                       first recorded after that undo: the open row the debt
+                       moved to is marked with it, compare-and-set: by its
+                       slice key, or with none by its metadata where that can
+                       only mean this debt; an officer closes it with Nothing
+                       left owed. A row closed "Paid another way" is marked
+                       too, which lists it as paid twice, unless the refund
+                       counts on another debt. A refund that another debt
+                       closed on is marked nowhere.
+                       If it fails instead, nothing is raised while a row the
+                       debt moved to is open or was settled on the card; one
+                       closed "Paid another way", or two debts that could each
+                       have sent it, raises a row held for a person. Where it
+                       had counted on another debt, that one is owed again: by
+                       itself if open, on a row raised for it if closed on it,
+                       and the officers are told either way;
+                       INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
-                       writer re-plans that slice on its next key. A debt
-                       already closed stays closed, and the failure is owed on
+                       writer re-plans that slice on its next key. On a row an
+                       Undo raised, an own refund that had paid the debt before
+                       it moved is marked there instead, and nothing is owed. A
+                       debt already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
+(none)                (#5535 a refund recorded as paying none, or whose match
+                       was undone, failing later: no row changes and none is
+                       raised. The officers are emailed once
+                       (not-resent-answered); a debt it was once matched to
+                       stays on its own row; INV-PAY-176)
 PENDING|FAILED -> same (#5535 Stripe canceling an answered refund: the answer is
                        undone and the mark cleared, guarded on status alone;
                        left when another row already owes that failure, and on
@@ -6542,7 +6594,10 @@ in the same way.
 
 "Nothing left owed" also marks each planned slice with the refund that fills it
 (`madeRefundId`, #5535, `INV-PAY-147`). If that refund fails later, the row
-raised for it records the marked row as its maker. Limit: a slice re-sent for a
+raised for it records the marked row as its maker. A row closed "Paid another
+way" before the app first recorded the refund, and marked since only so officers
+see it paid back twice, is not its maker (`recordedAfterClose`): the failure
+follows the debt instead. Limit: a slice re-sent for a
 refund Stripe failed stays unmarked, because the mark would make that failure's
 Xero note cover this refund (#4312). Should the refund it closed on then fail
 too, one the app made is owed again on a row of its own, but its maker is read
@@ -6577,10 +6632,10 @@ sends nothing. The claim is read again before the plan is handed over, mark or
 no mark, so a run whose row was closed while it stalled sends nothing (#5535).
 Both runners send only the returned plan's unmarked slices,
 including after Stripe forgets the key; a wholly marked row completes. When a
-debt moved to a new key because the refund that answered it failed later, a
-refund the app made under an earlier key, its reply lost, never marks the slice:
-it may have been counted toward another debt since, so it stops the whole row for
-an officer (#5535). So does one under the present key that another row has
+debt moved to a new key because the refund that answered it failed later, or to
+a row of its own by an Undo or a part close, a refund the app made under an
+earlier key, its reply lost, never marks the slice: it may have been counted
+toward another debt since, so it stops the whole row for an officer (#5535). So does one under the present key that another row has
 already used. A counted outside-app refund
 without a matching slice key since the debt's creation second stops the whole
 row for an officer; there is no amount matching, no adoption of such a refund
@@ -6672,7 +6727,8 @@ notice, and may already have been paid by hand. So too (#4210, `INV-PAY-142`)
 when a row that may have made it - any whose runner metadata it carries, or
 whose slice it fills - or a row raised for an earlier failure of that debt
 (#5535) was closed "Paid another way" (a completed close record keyed on that
-row, read under the same lock): the close's bank transfer may
+row, read under the same lock), or a row an Undo or a part close then moved
+that debt to was: the close's bank transfer may
 already have paid it, so an officer checks it. A refund naming no booking of
 the payment (made in the Stripe dashboard, or a legacy group refund) is taken
 out of the refunded total, alerted with its Stripe id and audited, never

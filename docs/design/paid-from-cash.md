@@ -547,7 +547,8 @@ inventory. No production data or live provider was used.
     Every app door sends its refund through such a row, sized by the price
     change that raised it, so that refund is the row's. A dashboard refund
     that pays no open debt is no row's, and nor is one an officer answered
-    "pays none" (`INV-PAY-176`) unless it exactly fits an unsent slice;
+    "pays none", or whose match was undone, unless a slice is marked with it
+    (`INV-PAY-176`);
   - a `COMPLETED` `EDIT_FINANCIAL_REVIEW` task that refunded the member (a
     direction other than `CHARGE_TO_MEMBER`; before #3170 none was stated).
     The edit could not be priced, so the price cannot prove the officer's

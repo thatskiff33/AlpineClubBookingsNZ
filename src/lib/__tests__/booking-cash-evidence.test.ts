@@ -47,6 +47,7 @@ function payment(over: Partial<CashEvidencePayment> = {}): CashEvidencePayment {
     refundedAmountCents: capturedRows.reduce((sum, row) => sum + row.refundedAmountCents, 0),
     changeFeeCents: null,
     _count: { transactions: capturedRows.length },
+    dashboardRefundAnswers: [],
     recoveryOperations: [],
     refunds: [],
     transactions,
@@ -163,7 +164,7 @@ describe("deriveBookingCashCover: what the cash proves", () => {
     // Paid 50,000; an edit lowered the price and started a 25,000 card refund;
     // a later edit raised it back. The refund is still owed, so 25,000 is due.
     for (const status of ["PENDING", "FAILED", "EXHAUSTED"]) {
-      const paid = payment({ transactions: [captured(50_000)], recoveryOperations: [cardRefundOperation(25_000, status)] });
+      const paid = payment({ transactions: [captured(50_000)], dashboardRefundAnswers: [], recoveryOperations: [cardRefundOperation(25_000, status)] });
       expect(deriveBookingCashCover(snapshot({ booking: { status: "PAID" }, payment: paid }))).toEqual({
         kind: "owes",
         cents: 25_000,
@@ -176,6 +177,7 @@ describe("deriveBookingCashCover: what the cash proves", () => {
     // refund row returns it whole, and the live ask is still unpaid.
     const superseded = payment({
       transactions: [captured(50_000, { id: "tx-1" }), captured(50_000, { id: "tx-2", status: "PENDING" })],
+      dashboardRefundAnswers: [],
       recoveryOperations: [cardRefundOperation(50_000, "PENDING", "REFUND_SUPERSEDED_PAYMENT")],
     });
     expect(deriveBookingCashCover(snapshot({ payment: superseded }))).toEqual({ kind: "owes", cents: 50_000 });
@@ -194,14 +196,15 @@ describe("deriveBookingCashCover: what the cash proves", () => {
 describe("deriveBookingCashCover: one refund comes off exactly once", () => {
   // A $250 refund on a $500 payment, for a booking still worth $500: open,
   // then paid. Either way the booking owes the $250 the club is handing back.
-  const open = payment({ transactions: [captured(50_000)], recoveryOperations: [cardRefundOperation(25_000, "PROCESSING")] });
+  const open = payment({ transactions: [captured(50_000)], dashboardRefundAnswers: [], recoveryOperations: [cardRefundOperation(25_000, "PROCESSING")] });
   const recorded = payment({
     status: "PARTIALLY_REFUNDED",
     transactions: [captured(50_000, { status: "PARTIALLY_REFUNDED", refundedAmountCents: 25_000 })],
+    dashboardRefundAnswers: [],
     recoveryOperations: [cardRefundOperation(25_000, "SUCCEEDED")],
     refunds: [{ stripeRefundId: "re_1", paymentTransactionId: "tx-1", amountCents: 25_000, status: "succeeded", createdAt: T0 }],
   });
-  const recordedOperationOpen = { ...recorded, recoveryOperations: [cardRefundOperation(25_000, "PROCESSING")] };
+  const recordedOperationOpen = { ...recorded, dashboardRefundAnswers: [], recoveryOperations: [cardRefundOperation(25_000, "PROCESSING")] };
 
   it.each([
     ["open, nothing recorded", open],
@@ -270,7 +273,7 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
   it("the refund row written beside the cancel row: the same 25,000, once", () => {
     expect(
       paid({
-        payment: payment({ transactions: [ordinary, superseded()], recoveryOperations: [refundRow("PENDING")] }),
+        payment: payment({ transactions: [ordinary, superseded()], dashboardRefundAnswers: [], recoveryOperations: [refundRow("PENDING")] }),
         supersededOwnership: { owning: [cancelRow, owningRefundRow], owedAgainByIntent: new Map() },
       }),
     ).toEqual({ kind: "owes", cents: 25_000 });
@@ -285,7 +288,7 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
     const row = { ...refundRow(status), succeededAt: status === "SUCCEEDED" ? AFTER : null };
     expect(
       paid({
-        payment: payment({ status: "PARTIALLY_REFUNDED", transactions: [ordinary, refundedCapture], recoveryOperations: [row], refunds: [refundRecorded] }),
+        payment: payment({ status: "PARTIALLY_REFUNDED", transactions: [ordinary, refundedCapture], dashboardRefundAnswers: [], recoveryOperations: [row], refunds: [refundRecorded] }),
         supersededOwnership,
       }),
     ).toEqual({ kind: "owes", cents: 25_000 });
@@ -297,6 +300,7 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
       paid({
         payment: payment({
           transactions: [ordinary, superseded()],
+          dashboardRefundAnswers: [],
           recoveryOperations: [refundRow("SUCCEEDED"), owedAgain],
           refunds: [{ ...refundRecorded, status: "failed" }],
         }),
@@ -308,7 +312,7 @@ describe("deriveBookingCashCover: a superseded capture is never cover (blueprint
   it("a separate 10,000 refund owed on the ordinary capture adds to it: owes 35,000", () => {
     expect(
       paid({
-        payment: payment({ transactions: [ordinary, superseded()], recoveryOperations: [cardRefundOperation(10_000, "PENDING")] }),
+        payment: payment({ transactions: [ordinary, superseded()], dashboardRefundAnswers: [], recoveryOperations: [cardRefundOperation(10_000, "PENDING")] }),
         supersededOwnership: { owning: [cancelRow], owedAgainByIntent: new Map() },
       }),
     ).toEqual({ kind: "owes", cents: 35_000 });
@@ -576,6 +580,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     const paid = payment({
       status: "PARTIALLY_REFUNDED",
       transactions: [refundedBy(10_000)],
+      dashboardRefundAnswers: [],
       recoveryOperations: [cardRefundOperation(25_000, "PENDING")],
       refunds: [dashboardRefund()],
     });
@@ -589,6 +594,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     const paid = payment({
       status: "PARTIALLY_REFUNDED",
       transactions: [refundedBy(10_000)],
+      dashboardRefundAnswers: [],
       recoveryOperations: [{ ...cardRefundOperation(10_000, "SUCCEEDED"), createdAt: new Date(T0.getTime() + 60_000), succeededAt: new Date(T0.getTime() + 60_000) }],
       refunds: [dashboardRefund()],
     });
@@ -616,6 +622,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     const paid = payment({
       status: "PARTIALLY_REFUNDED",
       transactions: [refundedBy(25_000)],
+      dashboardRefundAnswers: [],
       recoveryOperations: [cardRefundOperation(25_000, "SUCCEEDED")],
       refunds: [dashboardRefund({ amountCents: 25_000 })],
     });
@@ -628,6 +635,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     const paid = payment({
       status: "PARTIALLY_REFUNDED",
       transactions: [refundedBy(25_000)],
+      dashboardRefundAnswers: [],
       recoveryOperations: [
         { ...cardRefundOperation(15_000, "SUCCEEDED"), allocationPlan: [{ paymentTransactionId: "tx-1", amountCents: 15_000, madeRefundId: "re_dashboard" }] },
       ],
@@ -665,6 +673,7 @@ describe("deriveBookingCashCover: a refund the price does not reflect (ALP-1058)
     const paid = payment({
       status: "PARTIALLY_REFUNDED",
       transactions: [refundedBy(15_000)],
+      dashboardRefundAnswers: [],
       recoveryOperations: [cardRefundOperation(15_000, "SUCCEEDED")],
       refunds: [dashboardRefund({ amountCents: 15_000 })],
     });
