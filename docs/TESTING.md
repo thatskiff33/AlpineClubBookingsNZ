@@ -2331,6 +2331,19 @@ the leg finish after its modification was gone. Its fixture forwards to the
 real enqueue unchanged, captures the returned promises and drains them before
 collecting modification ids for teardown, then restores the forwarding spy.
 
+A Prisma client a suite builds for itself must be wrapped where it is built
+(ALP-1096): `releaseOnDisconnect(new PrismaClient({ … }))`, from
+`src/lib/__tests__/support/release-on-disconnect.ts`, and disconnected in the
+suite's teardown. `$disconnect()` alone does not free a client, and a suite's
+variables live until the whole harness ends, so the unwrapped clients of about
+60 suites once took the process to 3.9 GB, close to Node's default heap limit
+on a CI runner.
+Wrapped, a full run ends with about 0.5 GB. The wrapper lets the client go once
+it has disconnected, and throws if the suite uses it after that.
+`race-harness-client-release.test.ts` names any imported suite that builds a
+client without it. The app's own client, `@/lib/prisma`, is shared and stays as
+it is.
+
 A declared role is not a fix for a path a suite should never reach. #4013's H1
 case reached the remainder-note mint because its credit lots tied on the
 frozen clock; the cure was an explicit fixture chronology and a regression that
@@ -2479,8 +2492,7 @@ copies of `60_000` is open work in #5351 part E; #5349 is closed.
   header of `REALDB_COLD_TIMINGS.md` and update its marker and sizing. Run it
   on unchanged code: it measures under a 1-hour limit, so the policy cannot
   hide a slow file. The original 266-file run took about 34 minutes on 4 vCPU.
-  A file whose test worker runs out of V8 heap (`concurrency-lock-races` does
-  at Node's default) needs a larger heap: set
+  A file whose test worker runs out of V8 heap needs a larger one: set
   `NODE_OPTIONS=--max-old-space-size=<MiB>` on the command. The script passes
   exactly that one option to the measured Vitest run and drops any other
   `NODE_OPTIONS`. This value is a heap ceiling, not a memory reservation.

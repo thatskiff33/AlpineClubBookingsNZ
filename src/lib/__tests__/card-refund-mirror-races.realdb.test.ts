@@ -35,6 +35,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
@@ -306,7 +307,7 @@ let cancelClient: PrismaClient;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = createSeparateClient("race-3640-lock-holder");
       observerClient = createSeparateClient("race-3640-observer");

@@ -12,6 +12,7 @@ import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
@@ -299,7 +300,7 @@ async function resentTwice(debt: Debt) {
     const separate = new URL(url);
     separate.searchParams.set("connection_limit", "1");
     separate.searchParams.set("application_name", "race-1085-holder");
-    holder = new SeparateClient({ adapter: createPrismaPgAdapter(separate.toString()) });
+    holder = releaseOnDisconnect(new SeparateClient({ adapter: createPrismaPgAdapter(separate.toString()) }));
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
     if (rows.length !== 2 || rows.some((row) => row.finished_at === null)) {
