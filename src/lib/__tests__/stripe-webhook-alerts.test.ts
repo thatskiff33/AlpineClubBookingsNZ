@@ -2382,7 +2382,7 @@ describe("Stripe webhook Xero alerting", () => {
           memberName: "Olive Organiser",
           amountCents: 50000,
           paymentIntentId: "pi_group_mismatch",
-          errorMessage: `${ALREADY_REFUNDED}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. Any joiner still confirmed keeps their bed until then.`,
+          errorMessage: `${ALREADY_REFUNDED}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. If nobody pays, any bed still held for a joiner is released at the group's usual payment deadline.`,
         }),
         CLUB_FORMAT_TEST,
       );

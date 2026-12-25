@@ -1131,8 +1131,8 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
   },
   "group-settlement-expired": {
     triggerSummary:
-      "Organiser's started combined group payment expired before completion; held beds released",
-    frequency: "One email to the organiser per expired settlement",
+      "A group's stay was not paid for by its deadline (never paid, or paid and then refunded); held beds released",
+    frequency: "One email to the organiser each time held beds are released",
   },
   "group-join-released": {
     triggerSummary:

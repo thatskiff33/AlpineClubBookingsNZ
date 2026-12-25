@@ -7,12 +7,13 @@
  * released those beds: the children sat CONFIRMED-but-unpaid until check-in,
  * blocking capacity and the waitlist (PR #801 residual).
  *
- * This cron releases them: a settlement still unpaid (PENDING or FAILED) past
- * its deadline reverts its CONFIRMED unpaid children to PAYMENT_PENDING (their
- * pre-commit, non-capacity-holding state), voids any open Stripe intent so a
- * stale tab cannot capture, retires any combined Internet Banking invoice
- * through the outbox VOID (#3642), notifies the organiser and joiners, records
- * booking events, and triggers waitlist processing for the freed nights.
+ * This cron releases them: a settlement still unpaid (PENDING or FAILED, or
+ * REFUNDED once its payment was handed back, ALP-1126) past its deadline
+ * reverts its CONFIRMED unpaid children to PAYMENT_PENDING (their pre-commit,
+ * non-capacity-holding state), voids any open Stripe intent so a stale tab
+ * cannot capture, retires any combined Internet Banking invoice through the
+ * outbox VOID (#3642), notifies the organiser and joiners, records booking
+ * events, and triggers waitlist processing for the freed nights.
  *
  * Deadline: `updatedAt + GROUP_SETTLEMENT_REAP_HOURS` (default 48h), clamped
  * to the organiser booking's check-in so beds free before the stay begins,
@@ -22,14 +23,19 @@
  *
  * Idempotent: children are re-read and reverted under the same advisory lock
  * the settle path takes, so a payment that lands just before the reaper wins
- * (SUCCEEDED settlements are skipped inside the lock), and a rerun finds no
- * CONFIRMED children and does nothing.
+ * (SUCCEEDED settlements are skipped inside the lock), as does one that has just
+ * been started (ALP-1126: the deadline is checked again on the locked row), and
+ * a rerun finds no CONFIRMED children and does nothing.
+ *
+ * A settle that stopped after claiming its beds and before recording any
+ * settlement leaves no row to work from, so those groups are found by their
+ * joiners and released on the same deadline (ALP-1126).
  *
  * Second phase (#1094): reverted children cannot be paid by the joiner (the
  * organiserSettled flag blocks joiner payment by design), so if the organiser
  * never retries, they would linger in PAYMENT_PENDING forever. Once a FAILED
- * settlement sits unretried through a second full reap window (fresh
- * `updatedAt` from the reap itself, same deadline function), its
+ * (or REFUNDED) settlement sits unretried through a second full reap window
+ * (fresh `updatedAt` from the reap itself, same deadline function), its
  * organiser-settled PAYMENT_PENDING children are cancelled, each exactly
  * once, with a joiner notification. A settlement retry flips the status back
  * to PENDING and resets `updatedAt`, so a retry between reap and expiry
@@ -61,10 +67,10 @@ import {
   GroupBookingStatus,
   PaymentSource,
   PaymentStatus,
+  type Prisma,
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
-import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import { prisma } from "@/lib/prisma";
 import {
   // Shared with `group-cancel.ts`, which claims exactly this set (#3209,
@@ -91,10 +97,14 @@ import {
 import { bookingStayHasStarted } from "@/lib/booking-edit-policy";
 import { clubTodayForStartedStay } from "@/lib/club-today-for-started-stay";
 import { UNREADABLE_INVOICE_HOLD_BOUND_MS } from "@/lib/unreadable-invoice-hold-bound";
-import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
-import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import { recordBookingEvent } from "@/lib/booking-events";
-import { processWaitlistForDates } from "@/lib/waitlist";
+import {
+  offerReleasedBeds,
+  RELEASED_CHILD_SELECT,
+  releaseConfirmedChildrenInTx,
+  toReleasedChild,
+  type ReleasedChild,
+} from "@/lib/group-settlement-release";
 import {
   sendGroupSettlementExpiredEmail,
   sendGroupJoinReleasedEmail,
@@ -180,11 +190,54 @@ export function groupSettlementReapDeadline(
   );
 }
 
+/** Unpaid: never paid, or (ALP-1126) paid and handed back in full. */
 const REAPABLE_SETTLEMENT_STATUSES = [
   PaymentStatus.PENDING,
   PaymentStatus.FAILED,
+  PaymentStatus.REFUNDED,
 ] as const;
 
+/** A live group whose stay is not over yet: past it there is no bed to free. */
+function liveGroupWhere(now: Date) {
+  return {
+    status: { not: GroupBookingStatus.CANCELLED },
+    organiserBooking: { checkOut: { gt: now } },
+  } satisfies Prisma.GroupBookingWhereInput;
+}
+
+const HOLDING_CHILD_WHERE = {
+  organiserSettled: true,
+  deletedAt: null,
+  status: BookingStatus.CONFIRMED,
+} satisfies Prisma.BookingWhereInput;
+
+/** A child the organiser owes for. A $0.00 one is confirmed for good without a payment. */
+const OWING_CHILD_WHERE = {
+  OR: [{ finalPriceCents: { gt: 0 } }, { payment: { is: { changeFeeCents: { gt: 0 } } } }],
+} satisfies Prisma.BookingWhereInput;
+
+/**
+ * The settlements the clean-up may release once `groupSettlementReapDeadline`
+ * has passed. One that was refunded counts while a joiner still holds a bed on
+ * it (ALP-1126); its row stays REFUNDED for good, so without that condition every
+ * refunded group would be scanned for ever. Exported for the operator dashboard,
+ * whose stale-settlement count is of exactly these.
+ */
+export function reapableSettlementWhere(now: Date): Prisma.GroupBookingSettlementWhereInput {
+  const live = liveGroupWhere(now);
+  return {
+    OR: [
+      { status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
+      {
+        status: PaymentStatus.REFUNDED,
+        groupBooking: {
+          ...live,
+          organiserBooking: { ...live.organiserBooking, linkedBookings: { some: HOLDING_CHILD_WHERE } },
+        },
+      },
+    ],
+  };
+}
 
 export async function reapStaleGroupSettlements(
   now: Date = new Date()
@@ -210,24 +263,18 @@ export async function reapStaleGroupSettlements(
 
 async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettlementReapResult> {
   const candidates = await prisma.groupBookingSettlement.findMany({
-    where: { status: { in: [...REAPABLE_SETTLEMENT_STATUSES] } },
+    where: reapableSettlementWhere(now),
     select: {
       id: true,
       status: true,
-      amountCents: true,
       updatedAt: true,
-      stripePaymentIntentId: true,
       source: true,
       xeroInvoiceId: true,
       groupBookingId: true,
       groupBooking: {
         select: {
           status: true,
-          organiserBookingId: true,
-          organiserMember: {
-            select: { id: true, email: true, firstName: true, lastName: true },
-          },
-          organiserBooking: { select: { checkIn: true, checkOut: true } },
+          ...ORGANISER_ON_RELEASE_SELECT,
         },
       },
     },
@@ -279,30 +326,21 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
       }
       const released = await releaseSettlementChildren(settlement.id, {
         organiserBookingId: settlement.groupBooking.organiserBookingId,
+        checkIn: settlement.groupBooking.organiserBooking.checkIn,
+        now,
       });
-      if (released === null || released.length === 0) {
+      if (released === null || released.children.length === 0) {
         // Settled (or already reaped) in the meantime — nothing to release,
         // nothing to notify. A rerun lands here, keeping the cron idempotent.
         continue;
       }
 
-      result.reaped += 1;
-      result.releasedChildBookings += released.length;
-
-      // #2576 §8: the revert recorded a bounded hosting re-evaluation per released
-      // child. Drain it now the revert has committed, so a joiner's other booking
-      // that has just lost its cover reaches the officer queue and its owner's inbox
-      // on this pass rather than the next. Unfiltered and limited to the released
-      // set's own size, because the children belong to DIFFERENT joiners and there is
-      // no single owner to scope the claim to. Best-effort; the general cron sweep is
-      // the authority on completion.
-      await settleHostingCoverageAfterCommit({
-        limit: Math.max(released.length, 5),
-      });
-
       await finishReap({
-        settlement,
-        released,
+        group: { id: settlement.groupBookingId, ...settlement.groupBooking },
+        settlementId: settlement.id,
+        stripePaymentIntentId: released.stripePaymentIntentId,
+        released: released.children,
+        result,
         format,
       });
     } catch (err) {
@@ -312,6 +350,8 @@ async function reapAndResume(now: Date, format: ClubFormat): Promise<GroupSettle
       );
     }
   }
+
+  await releaseClaimsWithNoSettlement(now, result, format);
 
   await expireReapedChildren(now, result);
 
@@ -397,9 +437,90 @@ async function resumeInterruptedOrganiserCancels(
   }
 }
 
+const ORGANISER_ON_RELEASE_SELECT = {
+  organiserBookingId: true,
+  organiserMember: { select: { id: true, email: true, firstName: true, lastName: true } },
+  organiserBooking: { select: { checkIn: true, checkOut: true } },
+} as const satisfies Prisma.GroupBookingSelect;
+
+/**
+ * ALP-1126: release the beds of a settle that stopped after claiming them and
+ * before it recorded a settlement (the app was restarted while it waited for
+ * Stripe, say). The phase above works from the settlement, and there is none.
+ * The clock is the latest claim's: the joiner was last written when claimed.
+ */
+async function releaseClaimsWithNoSettlement(
+  now: Date,
+  result: GroupSettlementReapResult,
+  format: ClubFormat
+): Promise<void> {
+  const live = liveGroupWhere(now);
+  const groups = await prisma.groupBooking.findMany({
+    where: {
+      ...live,
+      paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
+      settlement: { is: null },
+      organiserBooking: {
+        ...live.organiserBooking,
+        linkedBookings: { some: { ...HOLDING_CHILD_WHERE, ...OWING_CHILD_WHERE } },
+      },
+    },
+    select: { id: true, ...ORGANISER_ON_RELEASE_SELECT },
+  });
+  result.scanned += groups.length;
+
+  for (const group of groups) {
+    try {
+      const released = await releaseClaimWithNoSettlement(group.id, {
+        checkIn: group.organiserBooking.checkIn,
+        now,
+      });
+      if (released.length === 0) continue;
+      await finishReap({
+        group,
+        settlementId: null,
+        stripePaymentIntentId: null,
+        released,
+        result,
+        format,
+      });
+    } catch (err) {
+      logger.error(
+        { err, groupBookingId: group.id },
+        "Failed to release a group's beds claimed with no settlement"
+      );
+    }
+  }
+}
+
+/** One group of the phase above, everything re-read under `lock(1)`. */
+async function releaseClaimWithNoSettlement(
+  groupBookingId: string,
+  { checkIn, now }: { checkIn: Date; now: Date }
+): Promise<ReleasedChild[]> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+    const group = await tx.groupBooking.findUnique({
+      where: { id: groupBookingId },
+      select: { status: true, organiserBookingId: true, settlement: { select: { id: true } } },
+    });
+    if (!group || group.status === GroupBookingStatus.CANCELLED || group.settlement) return [];
+    const lastClaimed = await tx.booking.findFirst({
+      where: { parentBookingId: group.organiserBookingId, ...HOLDING_CHILD_WHERE, ...OWING_CHILD_WHERE },
+      orderBy: { updatedAt: "desc" },
+      select: { updatedAt: true },
+    });
+    if (!lastClaimed || now < groupSettlementReapDeadline(lastClaimed.updatedAt, checkIn)) return [];
+    return releaseConfirmedChildrenInTx(tx, group.organiserBookingId, OWING_CHILD_WHERE);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
 /**
  * Second phase (#1094): cancel PAYMENT_PENDING organiser-settled children of
  * FAILED settlements that sat unretried through another full reap window.
+ * ALP-1126: a REFUNDED one's too, but only joiners from before its clock last
+ * started. The row stays REFUNDED after its beds are released, so someone who
+ * joins the group later would otherwise be cancelled on the old deadline.
  * Scanned fresh after phase one so a settlement reaped in this run (whose
  * `updatedAt` the reap just refreshed) is never expired in the same run.
  */
@@ -408,21 +529,18 @@ async function expireReapedChildren(
   result: GroupSettlementReapResult
 ): Promise<void> {
   const failedSettlements = await prisma.groupBookingSettlement.findMany({
-    where: { status: PaymentStatus.FAILED },
+    where: {
+      OR: [
+        { status: PaymentStatus.FAILED },
+        { status: PaymentStatus.REFUNDED, groupBooking: liveGroupWhere(now) },
+      ],
+    },
     select: {
       id: true,
       status: true,
       updatedAt: true,
       groupBookingId: true,
-      groupBooking: {
-        select: {
-          organiserBookingId: true,
-          organiserMember: {
-            select: { id: true, email: true, firstName: true, lastName: true },
-          },
-          organiserBooking: { select: { checkIn: true, checkOut: true } },
-        },
-      },
+      groupBooking: { select: ORGANISER_ON_RELEASE_SELECT },
     },
   });
 
@@ -460,24 +578,6 @@ async function expireReapedChildren(
     }
   }
 }
-
-type ReleasedChild = {
-  id: string;
-  checkIn: Date;
-  checkOut: Date;
-  // The child's own lodge: the freed beds are at this lodge, so its waitlist
-  // queue (not the default lodge's) is the one to re-process (multi-lodge).
-  lodgeId: string;
-  /**
-   * The released child's OWNER. A group settlement is a member's, and a joiner
-   * books under their own membership, so this is never null in practice —
-   * `bookingOwner().member.id` is `undefined` only for an organisation, which
-   * cannot join a group booking (#3369).
-   */
-  memberId: string | undefined;
-  memberEmail: string;
-  memberFirstName: string;
-};
 
 /**
  * #3642 (`INV-PAY-105`): an unpaid Internet Banking settlement is released only
@@ -637,12 +737,18 @@ async function invoiceAllowsRelease(
 /**
  * Revert the settlement's CONFIRMED unpaid children to PAYMENT_PENDING under
  * the same advisory lock the settle path takes. Returns null when the
- * settlement succeeded in the meantime (payment race — the payment wins).
+ * settlement was paid, or its clock restarted, since the scan: the payment, or
+ * the attempt at one, wins (ALP-1126). The payment id returned is the locked
+ * row's, so the one voided is the one the released beds were on.
  */
 async function releaseSettlementChildren(
   settlementId: string,
-  { organiserBookingId }: { organiserBookingId: string }
-): Promise<ReleasedChild[] | null> {
+  {
+    organiserBookingId,
+    checkIn,
+    now,
+  }: { organiserBookingId: string; checkIn: Date; now: Date }
+): Promise<{ children: ReleasedChild[]; stripePaymentIntentId: string | null } | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
@@ -651,6 +757,7 @@ async function releaseSettlementChildren(
       select: {
         status: true,
         xeroInvoiceId: true,
+        stripePaymentIntentId: true,
         updatedAt: true,
         groupBooking: { select: { status: true } },
       },
@@ -659,115 +766,33 @@ async function releaseSettlementChildren(
       !current ||
       !(REAPABLE_SETTLEMENT_STATUSES as readonly PaymentStatus[]).includes(
         current.status
-      )
+      ) ||
+      now < groupSettlementReapDeadline(current.updatedAt, checkIn)
     ) {
       return null;
     }
+    // ALP-1126: refund history is immutable (#1883). The row stays REFUNDED, so
+    // the refunded payment can never settle the group.
+    const refunded = current.status === PaymentStatus.REFUNDED;
+    // A cancelled group's joiners are the cancellation's to clean up.
+    if (refunded && current.groupBooking.status === GroupBookingStatus.CANCELLED) return null;
 
-    const candidateChildren = await tx.booking.findMany({
-      where: {
-        parentBookingId: organiserBookingId,
-        organiserSettled: true,
-        deletedAt: null,
-        status: BookingStatus.CONFIRMED,
-      },
-      select: {
-        id: true,
-        checkIn: true,
-        checkOut: true,
-        lodgeId: true,
-        member: { select: { id: true, email: true, firstName: true } },
-        // #3369: the owner may be an Organisation; bookingOwner() reads both.
-        organisation: { select: { name: true, email: true } },
-      },
-    });
-    const lockedLodgeIds = new Set(
-      candidateChildren.map((child) => child.lodgeId),
-    );
-    for (const lodgeId of [...lockedLodgeIds].sort()) {
-      await acquireLodgeCapacityLock(tx, lodgeId);
-    }
-    const children = await tx.booking.findMany({
-      where: {
-        parentBookingId: organiserBookingId,
-        organiserSettled: true,
-        deletedAt: null,
-        status: BookingStatus.CONFIRMED,
-      },
-      select: {
-        id: true,
-        checkIn: true,
-        checkOut: true,
-        lodgeId: true,
-        member: { select: { id: true, email: true, firstName: true } },
-        // #3369: the owner may be an Organisation; bookingOwner() reads both.
-        organisation: { select: { name: true, email: true } },
-      },
-    });
-    if (children.some((child) => !lockedLodgeIds.has(child.lodgeId))) {
-      throw new Error(
-        "Group settlement child lodge changed during reaper lock acquisition; retry",
-      );
-    }
-
-    const claimedChildren: typeof children = [];
-    // #3039: ONE Group Trip fan-out for the whole loop, not one per child. Every
-    // child of this settlement is in the same trip, and each child's fan-out would
-    // otherwise enumerate every other child — a bounded read per child, but O(n^2)
-    // work and n-1 duplicate queue rows per sibling, all inside one transaction
-    // holding the global and per-lodge keys. Shared and mutated by the seam; see
-    // `GroupTripFanOutOptions`. NOT `bestEffort`: this revert TAKES cover away, so a
-    // contended trip must roll the pass back rather than skip the escalation.
-    const settledTripIds = new Set<string>();
-    for (const child of children) {
-      // Status-guarded revert (#1881): CONFIRMED -> PAYMENT_PENDING only. Under
-      // the shared lock(1) a concurrent settle (which now also takes lock(1))
-      // cannot interleave; the guard makes the no-clobber guarantee structural.
-      const reverted = await tx.booking.updateMany({
-        where: { id: child.id, status: BookingStatus.CONFIRMED },
-        data: { status: BookingStatus.PAYMENT_PENDING },
-      });
-      if (reverted.count === 0) continue;
-      claimedChildren.push(child);
-      // PAYMENT_PENDING does not hold capacity: drop the bed allocations.
-      await reconcileBedAllocationsForBookingWithLodgeLockHeld({
-        bookingId: child.id,
-        db: tx,
-        previousRange: { checkIn: child.checkIn, checkOut: child.checkOut },
-      });
-
-      // #2576 §8. THIS REVERT DE-CONFIRMS A COVERAGE SOURCE, and it was the
-      // asymmetric half of the settlement pair: `group-settlement.ts` records the
-      // re-evaluation when a settlement CREATES cover, and nothing recorded it when
-      // an automated failure TAKES cover away. CONFIRMED is a
-      // `HOSTING_COVERAGE_SOURCE_BOOKING_STATUSES` member and PAYMENT_PENDING is
-      // not, so a joiner attending as the qualifying adult on this child stops
-      // counting for every other booking on their account the moment this runs —
-      // silently, with no incident, no owner email and no officer-queue entry, on a
-      // booking whose own review snapshot still read "compliant".
-      //
-      // §8 names both classes this falls under, "payment or booking lifecycle
-      // failure" and "automated status transitions", and requires exactly this:
-      // allow the authoritative change and record the re-evaluation durably in the
-      // same transaction. The cron drains it; nothing here can be refused.
-      await enqueueOwnHostingCoverageReevaluation(
-        child.id,
-        tx,
-        { cause: "SYSTEM_CHANGE" },
-        undefined,
-        { settledTripIds },
-      );
-    }
+    const children = await releaseConfirmedChildrenInTx(tx, organiserBookingId);
 
     // Write FAILED (bumping `updatedAt`) only when this pass did real work —
     // released children, or recorded the PENDING→FAILED abandonment. The
     // update restarts the clock the expiry phase (#1094) measures its second
     // window from, so re-writing it on every no-op pass over an already
     // FAILED settlement would keep reverted children in PAYMENT_PENDING
-    // forever.
+    // forever. A REFUNDED row is written back as it is, for that clock alone.
     const recordsAbandonment =
-      claimedChildren.length > 0 || current.status !== PaymentStatus.FAILED;
-    if (recordsAbandonment) {
+      children.length > 0 || current.status === PaymentStatus.PENDING;
+    if (recordsAbandonment && refunded) {
+      await tx.groupBookingSettlement.updateMany({
+        where: { id: settlementId, status: PaymentStatus.REFUNDED },
+        data: { status: PaymentStatus.REFUNDED },
+      });
+    } else if (recordsAbandonment) {
       // Status-guarded FAILED claim (#1881): never overwrite a settlement a
       // concurrent settle already moved to SUCCEEDED/REFUNDED under lock(1).
       await tx.groupBookingSettlement.updateMany({
@@ -806,15 +831,7 @@ async function releaseSettlementChildren(
       });
     }
 
-    return claimedChildren.map((child) => ({
-      id: child.id,
-      checkIn: child.checkIn,
-      checkOut: child.checkOut,
-      lodgeId: child.lodgeId,
-      memberId: bookingOwner(child).member.id,
-      memberEmail: bookingOwner(child).member.email,
-      memberFirstName: bookingOwner(child).member.firstName,
-    }));
+    return { children, stripePaymentIntentId: current.stripePaymentIntentId };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
@@ -837,9 +854,14 @@ async function cancelReapedChildren(
 
     const current = await tx.groupBookingSettlement.findUnique({
       where: { id: settlementId },
-      select: { status: true, updatedAt: true },
+      select: {
+        status: true,
+        updatedAt: true,
+        groupBooking: { select: { status: true } },
+      },
     });
-    if (!current || current.status !== PaymentStatus.FAILED) {
+    const refunded = current?.status === PaymentStatus.REFUNDED;
+    if (!current || !(refunded || current.status === PaymentStatus.FAILED)) {
       return null;
     }
     // Re-check the expiry deadline on the fresh row: a failed retry between
@@ -847,6 +869,7 @@ async function cancelReapedChildren(
     if (now < groupSettlementReapDeadline(current.updatedAt, checkIn)) {
       return null;
     }
+    if (refunded && current.groupBooking.status === GroupBookingStatus.CANCELLED) return null;
 
     const children = await tx.booking.findMany({
       where: {
@@ -854,16 +877,9 @@ async function cancelReapedChildren(
         organiserSettled: true,
         deletedAt: null,
         status: BookingStatus.PAYMENT_PENDING,
+        ...(refunded ? { createdAt: { lt: current.updatedAt } } : {}),
       },
-      select: {
-        id: true,
-        checkIn: true,
-        checkOut: true,
-        lodgeId: true,
-        member: { select: { id: true, email: true, firstName: true } },
-        // #3369: the owner may be an Organisation; bookingOwner() reads both.
-        organisation: { select: { name: true, email: true } },
-      },
+      select: RELEASED_CHILD_SELECT,
     });
 
     const claimedChildren: typeof children = [];
@@ -885,15 +901,7 @@ async function cancelReapedChildren(
       claimedChildren.push(child);
     }
 
-    return claimedChildren.map((child) => ({
-      id: child.id,
-      checkIn: child.checkIn,
-      checkOut: child.checkOut,
-      lodgeId: child.lodgeId,
-      memberId: bookingOwner(child).member.id,
-      memberEmail: bookingOwner(child).member.email,
-      memberFirstName: bookingOwner(child).member.firstName,
-    }));
+    return claimedChildren.map(toReleasedChild);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
@@ -952,40 +960,53 @@ async function finishExpiry({
   );
 }
 
-/** Post-commit side effects: void the intent, record events, notify, waitlist. */
+/** Post-commit side effects: count, void the intent, record events, notify, waitlist. */
 async function finishReap({
-  settlement,
+  group,
+  settlementId,
+  stripePaymentIntentId,
   released,
+  result,
   format,
 }: {
-  settlement: {
-    id: string;
-    amountCents: number;
-    stripePaymentIntentId: string | null;
-    groupBookingId: string;
-    groupBooking: {
-      // #2258: the organiser's own booking id gates the settlement emails.
-      organiserBookingId: string;
-      organiserMember: { id: string; email: string; firstName: string; lastName: string };
-      organiserBooking: { checkIn: Date; checkOut: Date };
-    };
-  };
+  group: { id: string } & Prisma.GroupBookingGetPayload<{
+    // #2258: the organiser's own booking id gates the settlement emails.
+    select: typeof ORGANISER_ON_RELEASE_SELECT;
+  }>;
+  /** Null when the beds were claimed and no settlement was ever recorded (ALP-1126). */
+  settlementId: string | null;
+  stripePaymentIntentId: string | null;
   released: ReleasedChild[];
+  result: GroupSettlementReapResult;
   /** The club's format (#3565), resolved before any transaction by the caller. */
   format: ClubFormat;
 }) {
+  result.reaped += 1;
+  result.releasedChildBookings += released.length;
+
+  // #2576 §8: the revert recorded a bounded hosting re-evaluation per released
+  // child. Drain it now the revert has committed, so a joiner's other booking
+  // that has just lost its cover reaches the officer queue and its owner's inbox
+  // on this pass rather than the next. Unfiltered and limited to the released
+  // set's own size, because the children belong to DIFFERENT joiners and there is
+  // no single owner to scope the claim to. Best-effort; the general cron sweep is
+  // the authority on completion.
+  await settleHostingCoverageAfterCommit({
+    limit: Math.max(released.length, 5),
+  });
+
   // Void the abandoned intent so a retained client_secret cannot capture. A
   // failed cancel is logged only: if the stale intent later captures, the
   // webhook safety net refunds it and alerts admins (#1021).
-  if (settlement.stripePaymentIntentId) {
+  if (stripePaymentIntentId) {
     try {
-      await cancelPaymentIntentIfCancellable(settlement.stripePaymentIntentId);
+      await cancelPaymentIntentIfCancellable(stripePaymentIntentId);
     } catch (err) {
       logger.error(
         {
           err,
-          settlementId: settlement.id,
-          paymentIntentId: settlement.stripePaymentIntentId,
+          settlementId,
+          paymentIntentId: stripePaymentIntentId,
         },
         "Failed to cancel reaped group settlement intent; the webhook safety net covers a late capture"
       );
@@ -999,27 +1020,17 @@ async function finishReap({
       reason:
         "The group organiser's combined payment was not completed in time; the held spot was released.",
     });
-    processWaitlistForDates({
-      checkIn: child.checkIn,
-      checkOut: child.checkOut,
-      // Re-process the freed lodge's own queue, not the default lodge's.
-      lodgeId: child.lodgeId,
-    }, format).catch((err) =>
-      logger.error(
-        { err, bookingId: child.id },
-        "Failed to process waitlist after group settlement reap"
-      )
-    );
   }
+  offerReleasedBeds(released, format);
 
-  const organiser = settlement.groupBooking.organiserMember;
-  const organiserBooking = settlement.groupBooking.organiserBooking;
+  const organiser = group.organiserMember;
+  const organiserBooking = group.organiserBooking;
   const organiserName = `${organiser.firstName} ${organiser.lastName}`.trim();
 
   try {
     await sendGroupSettlementExpiredEmail({
       bookingContext: {
-        bookingId: settlement.groupBooking.organiserBookingId,
+        bookingId: group.organiserBookingId,
         recipientMemberId: organiser.id,
       },
       email: organiser.email,
@@ -1027,11 +1038,12 @@ async function finishReap({
       checkIn: organiserBooking.checkIn,
       checkOut: organiserBooking.checkOut,
       joinerCount: released.length,
-      totalCents: settlement.amountCents,
+      // The released places' own worth: the settlement's amount can be another party's.
+      totalCents: released.reduce((sum, child) => sum + child.worthCents, 0),
     }, format);
   } catch (err) {
     logger.error(
-      { err, groupBookingId: settlement.groupBookingId },
+      { err, groupBookingId: group.id },
       "Failed to send settlement-expired email to organiser"
     );
   }
@@ -1059,8 +1071,8 @@ async function finishReap({
 
   logger.info(
     {
-      groupBookingId: settlement.groupBookingId,
-      settlementId: settlement.id,
+      groupBookingId: group.id,
+      settlementId,
       releasedCount: released.length,
     },
     "Reaped stale group settlement"

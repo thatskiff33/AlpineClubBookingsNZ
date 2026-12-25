@@ -41,7 +41,7 @@ export async function alertGroupSettlementRefundFoundInStripe(
     (groupStatus) =>
       groupStatus === GroupBookingStatus.CANCELLED
         ? `${refunded}. The group is cancelled, so it was not counted. Check in Stripe that the refund has completed.`
-        : `${refunded}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. Any joiner still confirmed keeps their bed until then.`,
+        : `${refunded}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. If nobody pays, any bed still held for a joiner is released at the group's usual payment deadline.`,
     format
   );
 }

@@ -595,7 +595,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "group-settlement-expired": {
     "defaultSubject": "Your group payment expired — {{CLUB_NAME}}",
-    "defaultBody": "Your Group Settlement Has Expired\n\nHi {{firstName}}, the combined payment you started for your group's stay at {{CLUB_NAME}}'s lodge was not completed in time, so the beds held for your joiners have been released.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nJoiners affected: {{joinerCount}}\nAmount not charged: {{total}}\n\nNo money has been taken. If your group still plans to come, restart the payment from your group booking page — the beds are subject to availability.\n\nIf anything looks wrong, contact the club at {{SUPPORT_EMAIL}}."
+    "defaultBody": "Your Group Settlement Has Expired\n\nHi {{firstName}}, your group's stay at {{CLUB_NAME}}'s lodge was not paid for in time, so the beds held for your joiners have been released.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nJoiners affected: {{joinerCount}}\nTotal for these places: {{total}}\n\nNo completed payment is recorded for these places. If your group still plans to come, pay from your group booking page. The beds are subject to availability. If money has left your account for these places, contact the club before you pay again.\n\nIf anything looks wrong, contact the club at {{SUPPORT_EMAIL}}."
   },
   "group-join-released": {
     "defaultSubject": "Your held spot has been released — {{CLUB_NAME}}",

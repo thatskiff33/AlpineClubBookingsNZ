@@ -22,7 +22,7 @@ import { isStripePermissionError, isStripeResourceAbsentHere } from "@/lib/strip
 type SettlementIntent = Awaited<ReturnType<typeof getPaymentIntent>>;
 
 /** The settlement fields the re-checks under `lock(1)` read. */
-type CardSettlement = {
+export type CardSettlement = {
   status: PaymentStatus;
   stripePaymentIntentId: string | null;
   updatedAt: Date;
@@ -272,7 +272,7 @@ export function settlementAttempt(
  * attempt must be the same: an invoice raised and dropped since leaves no intent
  * either, but may have cancelled the very one this attempt was given.
  */
-function onThePaymentRead(current: CardSettlement, read: CardSettlement | null): boolean {
+export function onThePaymentRead(current: CardSettlement, read: CardSettlement | null): boolean {
   return current.stripePaymentIntentId
     ? current.stripePaymentIntentId === read?.stripePaymentIntentId
     : settlementAttempt(current) === settlementAttempt(read);
@@ -328,13 +328,46 @@ export function groupPaidBeforeCardAttach(
 }
 
 /**
- * ALP-1113: the group's total moved between a card settle's claim and its attach,
- * so its payment, now on the settlement, is for the wrong amount. The organiser is
- * not given it to pay. The next press asks for one at the new total.
+ * ALP-1126: whether a press may be handed the outstanding payment it read, asked
+ * on what its claim saw under `lock(1)`. Only while the settlement is still on
+ * that payment, with nothing refunded, and it is for exactly the joiners who are
+ * confirmed: it settles all of them or nobody. Otherwise the press starts a new
+ * payment, which the attach judges.
+ *
+ * The one refusal is a joiner another window has confirmed that this press never
+ * listed. A new payment would leave them out too, and would replace this one,
+ * which is right again if that window's payment fails and its claim is given back.
  */
-export function refuseCardPaymentForChangedTotal(): never {
+export function mayHandBackOutstandingPayment(
+  locked: {
+    settlement: (CardSettlement & { amountCents: number }) | null;
+    confirmedTotalCents: number;
+  },
+  read: CardSettlement | null,
+  amountCents: number
+): boolean {
+  const { settlement, confirmedTotalCents } = locked;
+  if (
+    !settlement ||
+    settlement.stripePaymentIntentId !== read?.stripePaymentIntentId ||
+    settlementHasRefundHistory(settlement) ||
+    settlement.amountCents !== amountCents
+  ) {
+    return false;
+  }
+  if (confirmedTotalCents !== amountCents) refuseSettleForChangedTotal();
+  return true;
+}
+
+/**
+ * ALP-1113: the group's total moved between a settle's claim and the write that
+ * bills it, so its payment, now on the settlement, or the invoice it was about to
+ * raise (ALP-1126), is for the wrong amount. The organiser is not given it to
+ * pay. The next press asks for one at the new total.
+ */
+export function refuseSettleForChangedTotal(): never {
   throw new GroupBookingError(
-    "This group's bookings changed while the card payment was being started, so it can't be paid. Reload this page, then choose how to pay again.",
+    "This group's bookings changed while the payment was being started, so it can't be paid. Reload this page, then choose how to pay again.",
     409,
     { code: "GROUP_SETTLEMENT_TOTAL_CHANGED" }
   );
