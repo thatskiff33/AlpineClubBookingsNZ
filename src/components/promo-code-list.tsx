@@ -89,6 +89,13 @@ export function PromoCodeList({
   const removeButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
 
   const codes = applied.filter((promo) => promo.code && !promo.workPartyEvent);
   const otherDiscounts = applied.filter((promo) => !promo.code || promo.workPartyEvent);
@@ -122,12 +129,17 @@ export function PromoCodeList({
     return map;
   }
 
+  /**
+   * Null when the booker left this step before the answer came: it prices the
+   * party and stay they left, which may have changed since, so nothing is applied.
+   */
   async function run(entries: PromoCodeListEntry[], extra?: { code: string; appliesTo?: string }) {
     focusReturn.capture();
     setBusy(true);
     setError("");
     try {
-      return await validate(entries, appliesToMap(extra));
+      const outcome = await validate(entries, appliesToMap(extra));
+      return onScreen.current ? outcome : null;
     } finally {
       setBusy(false);
       focusReturn.release();
@@ -148,6 +160,7 @@ export function PromoCodeList({
       [...promoCodeListEntries(codes), { code: next, ...(promoGuestIndexes ? { promoGuestIndexes } : {}) }],
       { code: next, appliesTo },
     );
+    if (!outcome) return;
     if (!outcome.ok) {
       if (outcome.guestSelection) {
         setSelection({
@@ -185,6 +198,7 @@ export function PromoCodeList({
       return;
     }
     const outcome = await run(promoCodeListEntries(remaining));
+    if (!outcome) return;
     if (!outcome.ok) {
       // The codes left would not price as they are: keep the list exactly as it
       // was — every code the booking holds stays held — and say why, as a
@@ -205,6 +219,7 @@ export function PromoCodeList({
     [reordered[index], reordered[swapWith]] = [reordered[swapWith]!, reordered[index]!];
     const moved = codes[index]!.code!;
     const outcome = await run(promoCodeListEntries(reordered));
+    if (!outcome) return;
     if (!outcome.ok) {
       setError(outcome.error);
       setAnnouncement(`${moved} was not moved. ${outcome.error}`);
