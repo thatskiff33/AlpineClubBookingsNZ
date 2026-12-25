@@ -113,6 +113,7 @@ import {
 import {
   adminDailyDigestTemplate,
   adminEmailDeliveryFailedTemplate,
+  adminEmailInterruptedTemplate,
   adminEmailWithheldTemplate,
   adminIssueReportTemplate,
   adminMaintenanceReportTemplate,
@@ -1366,26 +1367,26 @@ const MOVED_SEND_SITE_CASES: EmailRenderCase[] = [
         attemptCount: 3,
       }),
   },
+  ...(["unconfirmed", "never_sent"] as const).map(
+    (stranded): EmailRenderCase => ({
+      id: `adminEmailInterruptedTemplate:${stranded}`,
+      fn: "adminEmailInterruptedTemplate",
+      render: () =>
+        adminEmailInterruptedTemplate({
+          recipient: "member@example.org",
+          templateName: "booking-confirmed",
+          stranded,
+        }),
+    }),
+  ),
   {
-    id: "adminEmailDeliveryFailedTemplate:stranded-unconfirmed",
-    fn: "adminEmailDeliveryFailedTemplate",
+    id: "adminEmailInterruptedTemplate:escaping",
+    fn: "adminEmailInterruptedTemplate",
     render: () =>
-      adminEmailDeliveryFailedTemplate({
-        recipient: "member@example.org",
-        templateName: "booking-confirmed",
-        attemptCount: 3,
+      adminEmailInterruptedTemplate({
+        recipient: `<member&"'@example.org>`,
+        templateName: `booking<&"'confirmed`,
         stranded: "unconfirmed",
-      }),
-  },
-  {
-    id: "adminEmailDeliveryFailedTemplate:stranded-never-sent",
-    fn: "adminEmailDeliveryFailedTemplate",
-    render: () =>
-      adminEmailDeliveryFailedTemplate({
-        recipient: "member@example.org",
-        templateName: "password-reset",
-        attemptCount: 1,
-        stranded: "never_sent",
       }),
   },
   ...(["retry-job", "own-feature", "fresh-link", "not-recorded", "by-hand"] as const).map(

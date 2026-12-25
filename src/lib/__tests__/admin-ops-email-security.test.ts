@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adminEmailDeliveryFailedTemplate,
+  adminEmailInterruptedTemplate,
   adminEmailWithheldTemplate,
   websiteContactTemplate,
 } from "@/lib/email-templates/admin-ops";
@@ -27,6 +28,14 @@ describe("admin operations email rendering", () => {
       }),
     ],
     [
+      "interrupted email",
+      adminEmailInterruptedTemplate({
+        recipient: HTML_SPECIALS,
+        templateName: HTML_SPECIALS,
+        stranded: "unconfirmed",
+      }),
+    ],
+    [
       "fail-closed withhold",
       adminEmailWithheldTemplate({
         emailName: HTML_SPECIALS,
@@ -45,6 +54,17 @@ describe("admin operations email rendering", () => {
       recipient: HTML_SPECIALS,
       templateName: HTML_SPECIALS,
       attemptCount: 3,
+    });
+
+    expect(html).not.toContain(HTML_SPECIALS);
+    expect(html.match(new RegExp(ESCAPED_HTML_SPECIALS, "g"))).toHaveLength(2);
+  });
+
+  it("escapes the recipient and template identifier in an interrupted-email alert", () => {
+    const html = adminEmailInterruptedTemplate({
+      recipient: HTML_SPECIALS,
+      templateName: HTML_SPECIALS,
+      stranded: "unconfirmed",
     });
 
     expect(html).not.toContain(HTML_SPECIALS);

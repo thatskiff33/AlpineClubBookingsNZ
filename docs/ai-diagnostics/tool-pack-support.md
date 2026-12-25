@@ -374,7 +374,8 @@ strictly category-filtered and permission-scoped, and the rows get a category **
 source** instead. The canonical taxonomy, the permission map above and the census contract
 were the first part of that work; the sweep that gave each of the 82 sites its category is
 the second and has landed; the exact-action backfill of the historical null rows is the
-third and has not. Until it does, the disclosure above is the honest answer and stays.
+third and has landed too. A row whose action was on no list is still null, so the
+disclosure above stays.
 
 ## Who an event was recorded against
 

@@ -10,21 +10,25 @@ export const BOOKING_WRITE_OUTCOME = {
   waitlist: "you were added to the waitlist or booked",
   draft: "your draft was saved",
 } as const;
+export type BookingWrite = keyof typeof BOOKING_WRITE_OUTCOME;
 
 /**
  * The sentence for a wizard write the server answered with a fault, or `null`
  * for any other status, whose reply is worded as before (ALP-1082). A 500 can
  * follow the commit, so its "Failed to create booking" must not reach a member,
- * who would press again and book twice. `contended` keeps the busy 503's own
- * "Nothing was saved, so please try again in a moment".
+ * who would press again and book twice. `contended` keeps a worded 503, such as
+ * the busy one's "Nothing was saved, so please try again in a moment", unless
+ * another press with the same key may have been saved (`otherMayBeSaved`): then
+ * the reassurance would be wrong (`INV-PAY-182`).
  */
 export function createServerFault(
-  write: keyof typeof BOOKING_WRITE_OUTCOME,
+  write: BookingWrite,
   status: number,
   body: unknown,
+  otherMayBeSaved: boolean,
 ): string | null {
   if (status < 500) return null;
   const unconfirmed = unconfirmedServerWriteMessage(BOOKING_WRITE_OUTCOME[write], CHECK_MY_BOOKINGS);
   // A fault never reads `failed`; the type asks for it, so it gets the honest sentence too.
-  return writeOutcomeSentence(status, body, { failed: unconfirmed, unconfirmed, contended: true });
+  return writeOutcomeSentence(status, body, { failed: unconfirmed, unconfirmed, contended: !otherMayBeSaved });
 }

@@ -224,7 +224,6 @@ describe("sweepStrandedQueuedEmails", () => {
     expect(mocks.alert).toHaveBeenCalledWith({
       recipient: "bodiless@example.org",
       templateName: "password-reset",
-      attemptCount: 1,
       stranded: "never_sent",
     });
   });

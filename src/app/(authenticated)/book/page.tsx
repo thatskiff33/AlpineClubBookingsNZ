@@ -41,6 +41,7 @@ export default function BookPage() {
     errorAttentionKey,
     reviewReasonMissing,
     errorPaymentTargets,
+    earlierBookingId,
     subscriptionInvoiceUrl,
     subscriptionInvoiceNumber,
     submitting,
@@ -202,6 +203,7 @@ export default function BookPage() {
     memberNightConflicts,
     errorPaymentTargets,
     exceptionOffered,
+    earlierBookingId,
   });
 
   return (
@@ -376,6 +378,7 @@ export default function BookPage() {
               removingConflictGuestId={removingConflictGuestId}
               errorPaymentTargets={errorPaymentTargets}
               exceptionOffered={exceptionOffered}
+              earlierBookingId={earlierBookingId}
             />
           ) : null
         }

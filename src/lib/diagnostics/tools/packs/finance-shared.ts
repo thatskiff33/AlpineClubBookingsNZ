@@ -210,9 +210,10 @@ const PROJECTABLE_PROVIDER_REF = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$/;
  * values come from a provider or from application code, so the shape is checked
  * rather than assumed.
  *
- * Shorter and stricter than a provider reference: a code has no dots, no slashes
- * and no spaces, so a sentence that arrived in a status column is refused instead
- * of being reported as though it were a classification.
+ * Shorter and stricter than a provider reference: a code starts with a letter and
+ * has no colons. Dots, underscores and hyphens are accepted; spaces are not, so a
+ * sentence that arrived in a status column is refused instead of being reported as
+ * though it were a classification.
  */
 const PROJECTABLE_STABLE_CODE = /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/;
 
