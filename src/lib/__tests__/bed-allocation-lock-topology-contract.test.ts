@@ -557,21 +557,18 @@ describe("bed allocation lock topology", () => {
   }, CENSUS_TIMEOUT_MS);
 
   it.each([
-    ["src/lib/group-settlement.ts", "const candidateChildren"],
-    [
-      "src/lib/cron-group-settlement-reaper.ts",
-      "const candidateChildren",
-    ],
-  ])("pre-locks and re-reads the child lodge union in %s", (file, marker) => {
+    ["src/lib/group-settlement.ts", "loadConfirmedChildren(tx, "],
+    ["src/lib/cron-group-settlement-reaper.ts", "tx.booking.findMany("],
+  ])("pre-locks and re-reads the child lodge union in %s", (file, read) => {
     const text = source(file);
-    const start = text.indexOf(marker);
+    const start = text.indexOf("const candidateChildren");
     expect(start).toBeGreaterThanOrEqual(0);
     const block = text.slice(start);
     expectInOrder(block, [
-      "const candidateChildren",
+      `const candidateChildren = await ${read}`,
       "candidateChildren.map((child) => child.lodgeId)",
       "acquireLodgeCapacityLock",
-      "const children = await tx.booking.findMany",
+      `const children = await ${read}`,
       "!lockedLodgeIds.has(child.lodgeId)",
       "reconcileBedAllocationsForBookingWithLodgeLockHeld",
     ]);
