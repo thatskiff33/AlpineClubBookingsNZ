@@ -215,7 +215,8 @@ key first (below): a draft or confirmed create (`createDraftBooking`,
 `createConfirmedBooking`), a cancel, a settlement, a date change and a refund
 queue behind it whichever lodge they touch, so two members booking different
 lodges still queue behind one another. A waitlist create
-(`createWaitlistedBooking`) takes this lodge key alone.
+(`createWaitlistedBooking`) takes this lodge key, then its member-night keys,
+without the global one.
 
 **A repeated press is answered under this key** (ALP-1093, `INV-PAY-181`). Each
 of the three creates calls `stopRepeatPress(tx, …)` as its first statement after

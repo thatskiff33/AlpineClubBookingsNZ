@@ -13,8 +13,8 @@ interface BookingPress {
   key: string;
   /**
    * Hand in a reply that could be read; a lost one is never handed in. True when
-   * the reply says nothing was saved, but another press with this key has no plain
-   * answer yet and may have been: the page must say it could not confirm.
+   * the reply says nothing was saved, but another press with this key may have
+   * been: the page must say it could not confirm.
    */
   answered: (reply: { status: number; data: unknown }) => boolean;
 }
@@ -27,10 +27,9 @@ interface BookingPress {
  */
 export function useBookingAttemptKey(store?: AttemptKeyStore): () => BookingPress {
   const pageKeyRef = useRef<string | null>(null);
-  // The key whose every press has had a plain answer. One brought back from the
-  // store is not: its reply may be what a reload lost.
-  const answeredKeyRef = useRef<string | null>(null);
-  const pressCountRef = useRef(0);
+  // How many presses with `key` have had no reply saying they saved nothing. A key
+  // brought back from the store starts at one: its reply may be what a reload lost.
+  const openRef = useRef({ key: "", presses: 0 });
 
   function read() {
     return store ? store.readAttemptKey() : pageKeyRef.current;
@@ -45,22 +44,20 @@ export function useBookingAttemptKey(store?: AttemptKeyStore): () => BookingPres
     const held = read();
     const key = held ?? crypto.randomUUID();
     if (held === null) keep(key);
-    const replyMissing = held !== null && answeredKeyRef.current !== held;
-    answeredKeyRef.current = null;
-    pressCountRef.current += 1;
-    const press = pressCountRef.current;
+    if (openRef.current.key !== key) openRef.current = { key, presses: held === null ? 0 : 1 };
+    // Presses can overlap, so each keeps its own key's count: a late reply must
+    // not touch a newer key, or that key's count.
+    const open = openRef.current;
+    open.presses += 1;
     return {
       key,
       answered(reply) {
-        // Two presses can overlap, and a late reply must not touch the key or the
-        // missing reply of a press that started after its own.
-        const othersOpen = replyMissing || pressCountRef.current !== press;
         if (replySettlesKey(reply)) {
           if (read() === key) keep(null);
-        } else if (replySavedNothing(reply) && !othersOpen) {
-          answeredKeyRef.current = key;
+        } else if (replySavedNothing(reply)) {
+          open.presses -= 1;
         }
-        return othersOpen && isBusyReply(reply);
+        return open.presses > 0 && isBusyReply(reply);
       },
     };
   };

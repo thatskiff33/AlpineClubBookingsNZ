@@ -40,6 +40,23 @@ describe("useBookingAttemptKey", () => {
     expect(first.answered(BUSY)).toBe(true);
   });
 
+  it("trusts a busy reply again once both overlapping presses were refused, in either order", () => {
+    for (const inOrder of [true, false]) {
+      const startPress = page();
+      const pair = [startPress(), startPress()];
+      for (const press of inOrder ? pair : pair.reverse()) press.answered(REFUSED);
+      expect(startPress().answered(BUSY)).toBe(false);
+    }
+  });
+
+  it("does not trust a busy reply for a key another press has settled", () => {
+    const startPress = page();
+    const [first, second] = [startPress(), startPress()];
+    first.answered(SAVED);
+    startPress();
+    expect(second.answered(BUSY)).toBe(true);
+  });
+
   it("trusts a busy reply while every press has had a plain answer", () => {
     const startPress = page();
     startPress().answered(REFUSED);

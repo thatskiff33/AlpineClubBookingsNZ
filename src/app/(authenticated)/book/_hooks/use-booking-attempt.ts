@@ -38,8 +38,8 @@ export function useBookingAttempt(store: AttemptKeyStore) {
     // A gateway's error page, or a 200 with no booking id. Never `/bookings/undefined`.
     if (!data || (res.ok && typeof data.id !== "string")) return null;
 
-    const earlierMayBeSaved = attempt.answered({ status: res.status, data });
+    const otherMayBeSaved = attempt.answered({ status: res.status, data });
     if (res.ok) return { booking: data as unknown as SavedBookingReply };
-    return { booking: null, data, serverFault: createServerFault(write, res.status, data, earlierMayBeSaved) };
+    return { booking: null, data, serverFault: createServerFault(write, res.status, data, otherMayBeSaved) };
   };
 }

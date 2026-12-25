@@ -31,7 +31,7 @@ export function useDeskBookingPress() {
     }
     // Status 0: the reply was lost or could not be read.
     if (reply.status === 0) return reply;
-    const earlierMayBeSaved = attempt.answered(reply);
-    return earlierMayBeSaved ? { ...reply, message: draft ? DRAFT_SERVER_UNCONFIRMED : CREATE_SERVER_UNCONFIRMED } : reply;
+    const otherMayBeSaved = attempt.answered(reply);
+    return otherMayBeSaved ? { ...reply, message: draft ? DRAFT_SERVER_UNCONFIRMED : CREATE_SERVER_UNCONFIRMED } : reply;
   };
 }

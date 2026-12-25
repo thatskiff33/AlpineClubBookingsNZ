@@ -17,18 +17,18 @@ export type BookingWrite = keyof typeof BOOKING_WRITE_OUTCOME;
  * for any other status, whose reply is worded as before (ALP-1082). A 500 can
  * follow the commit, so its "Failed to create booking" must not reach a member,
  * who would press again and book twice. `contended` keeps a worded 503, such as
- * the busy one's "Nothing was saved, so please try again in a moment", unless an
- * earlier press with the same key may have been saved (`earlierMayBeSaved`):
- * then the reassurance would be wrong (`INV-PAY-181`).
+ * the busy one's "Nothing was saved, so please try again in a moment", unless
+ * another press with the same key may have been saved (`otherMayBeSaved`): then
+ * the reassurance would be wrong (`INV-PAY-181`).
  */
 export function createServerFault(
   write: BookingWrite,
   status: number,
   body: unknown,
-  earlierMayBeSaved = false,
+  otherMayBeSaved = false,
 ): string | null {
   if (status < 500) return null;
   const unconfirmed = unconfirmedServerWriteMessage(BOOKING_WRITE_OUTCOME[write], CHECK_MY_BOOKINGS);
   // A fault never reads `failed`; the type asks for it, so it gets the honest sentence too.
-  return writeOutcomeSentence(status, body, { failed: unconfirmed, unconfirmed, contended: !earlierMayBeSaved });
+  return writeOutcomeSentence(status, body, { failed: unconfirmed, unconfirmed, contended: !otherMayBeSaved });
 }
