@@ -32,7 +32,7 @@ import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import type { RefundNoteWording } from "@/lib/xero-refund-method";
-import { HAND_MADE_DOCUMENT_LIVE_STATUSES, HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import logger from "@/lib/logger";
 
 /**
@@ -188,19 +188,11 @@ export async function verifyHandMadeRefundNote(
     logger.error({ err: error, creditNoteNumber: number }, "Could not read a hand-made refund credit note from Xero (#4162)");
     throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "credit note"), 409);
   }
-  // Exactly as Xero returns it, never trimmed: the typed number is never repaired either (`xero-where.ts`).
-  const matches = creditNotes.filter((note) => note.creditNoteID && note.creditNoteNumber === number);
-  if (matches.length === 0) {
-    throw new ManualBookingPaymentError(`Xero has no credit note numbered ${number}. Check the number and try again.`, 409);
-  }
-  if (matches.length > 1) {
-    throw new ManualBookingPaymentError(`Xero has more than one credit note numbered ${number}, so the app cannot tell which you mean.`, 409);
-  }
-  const note = matches[0]!;
-  const status = String(note.status ?? "").trim().toUpperCase();
-  if (!HAND_MADE_DOCUMENT_LIVE_STATUSES.includes(status)) {
-    throw new ManualBookingPaymentError(`Credit note ${number} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not record this refund.`, 409);
-  }
+  const asked = { number, kind: "credit note", purpose: "record this refund" } as const;
+  const { document: note, status } = theLiveHandMadeDocument(
+    creditNotes.map((found) => ({ document: found, id: found.creditNoteID, number: found.creditNoteNumber, status: found.status })),
+    asked,
+  );
   if (String(note.type ?? "") !== "ACCRECCREDIT") {
     throw new ManualBookingPaymentError(`Credit note ${number} is not a sales credit note in Xero, so it does not record a refund to a member.`, 409);
   }
@@ -225,15 +217,11 @@ export async function verifyHandMadeRefundNote(
     amountCents !== null &&
     (amountRule === "at-most" ? amountCents > 0 && amountCents <= input.expectedAmountCents : amountCents === input.expectedAmountCents);
   if (!amountFits) {
-    const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format);
     const expected =
       amountRule === "at-most"
         ? `at most ${formatCents(input.expectedAmountCents, input.format)}`
         : formatCents(input.expectedAmountCents, input.format);
-    throw new ManualBookingPaymentError(
-      `Credit note ${number} is for ${shown} in Xero, not ${expected}, so it does not record this refund.`,
-      409,
-    );
+    throw new ManualBookingPaymentError(wrongHandMadeAmountMessage(asked, amountCents, expected, input.format), 409);
   }
   return {
     creditNoteId: note.creditNoteID!, creditNoteNumber: number, amountCents, status, total: note.total!,

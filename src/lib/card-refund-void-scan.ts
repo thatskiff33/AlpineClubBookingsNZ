@@ -16,7 +16,9 @@
  * about a refund another note now covers. Until that run, a new refund on such
  * a payment may be asked about rather than raised.
  *
- * HOLDING NOTHING IS NOT BEING COVERED, and the mark is for good. A note can
+ * HOLDING NOTHING IS NOT BEING COVERED, and nothing here takes the mark off
+ * again (only a hand-resolved reversal's number does,
+ * `askAgainForReturnedMoney`). A note can
  * hold nothing because another voided note took the gap, or because a refund
  * failed or a receipt was retired, so there is less for a note to answer. Such
  * a note stays unmarked, and may be asked about later: being asked twice is

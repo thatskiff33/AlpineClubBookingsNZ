@@ -46,7 +46,7 @@ import {
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { notifyXeroSyncError } from "@/lib/xero-error-alert";
-import { HAND_MADE_DOCUMENT_LIVE_STATUSES, HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import { reconcileXeroInvoice } from "@/lib/xero-inbound/invoice";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
@@ -148,22 +148,16 @@ export async function verifyHandMadeReversalInvoice(input: { paymentId: string; 
     throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "invoice"), 409);
   }
   const refuse = (message: string) => new ManualBookingPaymentError(message, 409);
-  // Exactly as Xero returns it: the typed number is never repaired (`xero-where.ts`).
-  const matches = invoices.filter((invoice) => invoice.invoiceID && invoice.invoiceNumber === number);
-  if (matches.length === 0) throw refuse(`Xero has no invoice numbered ${number}. Check the number and try again.`);
-  if (matches.length > 1) throw refuse(`Xero has more than one invoice numbered ${number}, so the app cannot tell which you mean.`);
-  const invoice = matches[0]!;
-  const status = String(invoice.status ?? "").trim().toUpperCase();
-  if (!HAND_MADE_DOCUMENT_LIVE_STATUSES.includes(status)) throw refuse(`Invoice ${number} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not reverse this refund.`);
+  const { document: invoice } = theLiveHandMadeDocument(
+    invoices.map((found) => ({ document: found, id: found.invoiceID, number: found.invoiceNumber, status: found.status })),
+    { number, kind: "invoice", purpose: "reverse this refund" },
+  );
   if (String(invoice.type ?? "") !== "ACCREC") throw refuse(`Invoice ${number} is not a sales invoice in Xero, so it does not reverse this refund.`);
   if (invoice.invoiceID === target.xeroInvoiceId) throw refuse(`Invoice ${number} is the booking's own invoice, so it does not reverse this refund.`);
   if (contactIds.size === 0) throw refuse(`Invoice ${number} cannot be checked: neither this booking's Xero invoice nor its owner has a Xero contact to check it against.`);
   if (!invoice.contact?.contactID || !contactIds.has(invoice.contact.contactID)) throw refuse(`Invoice ${number} is for a different contact in Xero than this booking, so it does not reverse this refund.`);
   const amountCents = providerAmountToCents(invoice.total);
-  if (amountCents !== input.expectedAmountCents) {
-    const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, input.format);
-    throw refuse(`Invoice ${number} is for ${shown} in Xero, not ${formatCents(input.expectedAmountCents, input.format)}, so it does not reverse this refund.`);
-  }
+  if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage({ number, kind: "invoice", purpose: "reverse this refund" }, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));
   return { invoiceId: invoice.invoiceID!, invoiceNumber: number, amountCents, documentDate: xeroCalendarDateText(invoice.date) };
 }
 
@@ -244,8 +238,33 @@ export type ReversalResolveResult = { refused: ResolveRefusal } | { message: str
 
 const refused = (status: number, message: string): ReversalResolveResult => ({ refused: { status, message } });
 
+/** The resolve route's own audit writers. */
+type ResolveAudit = {
+  audit: (entry: { outcome: "success"; summary: string; details: string; metadata: Record<string, unknown> }) => Promise<unknown>;
+  auditFailure: (summary: string, details: string, metadata: Record<string, unknown>) => Promise<unknown>;
+};
+
+/** The resolve route's reversal half: refused or recorded with its own claim ({@link resolveReversalInvoice}), and audited either way. */
+export async function answerReversalResolve(input: Parameters<typeof resolveReversalInvoice>[0], { audit, auditFailure }: ResolveAudit): Promise<ReversalResolveResult | null> {
+  const { operation, offered } = input;
+  const result = await resolveReversalInvoice(input);
+  if (!result) return null;
+  if ("refused" in result) {
+    const { status, message } = result.refused;
+    await auditFailure("Xero operation not marked resolved: its reversal invoice was refused", message, { operationId: operation.id, reversalInvoiceNumber: offered.reversalInvoiceNumber ?? null, noReversalInvoiceMade: offered.noReversalInvoiceMade ?? false, status });
+    return result;
+  }
+  await audit({
+    outcome: "success",
+    summary: "Failed card refund's reversal invoice answered by hand",
+    details: input.reason,
+    metadata: { operationId: operation.id, localModel: operation.localModel, localId: operation.localId, previousStatus: operation.status, ...result.metadata },
+  });
+  return result;
+}
+
 /**
- * The resolve route's reversal half. Null when the row is resolved as any
+ * Null when the row is resolved as any
  * other: it is not a reversal that asks, or its answer was given, and neither
  * answer came with the request. Otherwise refused, or recorded.
  */

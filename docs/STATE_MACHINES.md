@@ -5745,7 +5745,9 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   is running, or the invoice is recorded for something else. Resolved without
   either (an older release) -> still on the active failure list, still counted
   as on its way, until an officer says. None made -> a number, if the invoice
-  turns up; a number is final; the first mark and reason stay
+  turns up; a number is final; the first mark and reason stay. None made ->
+  neither, when the app's own stalled run comes back with an invoice: the row
+  asks again, naming it (`recordCreatedReversalInvoice`)
   the create's own call, stalled past a Mark failed and a resolve recording a
   note, then answers (#4426): its note is recorded only under a
   guarded claim refusing a row whose resolve recorded a note -> lost:

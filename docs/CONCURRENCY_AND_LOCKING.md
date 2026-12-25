@@ -10487,7 +10487,8 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 3. under both, in this order: a pending card refund reversal
    (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
    then an officer's resolve on the payment within the last hour. Either of the
-   first or the last marks nothing, for a spare is never unmarked. The reversal's
+   first or the last marks nothing, for nothing here takes a spare mark off again (only a hand-resolved
+   reversal's number does, below). The reversal's
    run does not take these locks and takes cover away when it lands, so it is
    looked for before the cover it would take. The resolve can still be withdrawn
    (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
@@ -10806,10 +10807,13 @@ recorded, one audit row and one alert.
 `claimResolveSayingReversal` (`src/lib/xero-resolve-reversal-invoice.ts`,
 `INV-INT-054`) is the one writer behind "Resolve by hand" on a failed card
 refund's reversal invoice. Linking the invoice takes the failed refund's credit
-note off the payment's cover, which an officer's answer about a voided note, a
-"Paid another way" close, a refund-note enqueue and the nightly check all size
-from, and the invoice may be recorded once only, on any payment. So it joins the
-global cohort (`INV-LOCK-001`). The Xero check runs before the transaction. Then
+note off the payment's cover. An officer's answer about a voided note, a "Paid
+another way" close and the nightly check's marking of a spare note size from that
+cover under `lock(1)`, and the invoice may be recorded once only, on any payment.
+So it joins the global cohort (`INV-LOCK-001`). A refund-note enqueue sizes from
+it too, without `lock(1)`: it reads the cover before the hold, and the claim
+links the invoice and asks about the voided notes in one commit, so an enqueue
+never sees the money uncovered but not held. The Xero check runs before the transaction. Then
 one transaction, in this order (`INV-LOCK-002`):
 
 1. `lock(1)`, the transaction's first lock;
@@ -10842,6 +10846,23 @@ answers at once, a Retry and another writer each committing at both sides of the
 claim's read, an answer about the voided note waiting behind, a refund landing
 while the claim waits for the Payment row alone, a busy link, and a void between
 the check and the record. Registered site: `claimResolveSayingReversal#1`.
+
+**The app's own run, back late.** "Mark failed" and the stale reset both keep a
+stalled run's `startedAt`, so its invoice can arrive after an officer resolved
+the row. `recordCreatedReversalInvoice` (`src/lib/xero-reversal-invoice-record.ts`)
+records it as soon as Xero answers, before its receipt, in a short transaction
+of its own: the `Payment` row (`lockPaymentForRefundedTotal`), the close's
+reversal links, a guarded `updateMany` on the operation row
+(`manuallyResolvedAt: null`), then the link. It takes no `lock(1)`, as no other
+outbox record does: the claim above takes the same `Payment` row, so one commits
+before the other reads. If the run is first, the claim finds the link and
+refuses. If the officer is first, the run links nothing. Where they had given a
+number, that invoice stands and the run's is reported to officers. Where they had
+said none was made, that answer is taken back in the same write, so the row is
+listed again, counted as pending, and asks for the number. A run's late failure
+does not land on a resolved row either (`keepResolvedByHand`), so it cannot erase
+the officer's answer. Proved in the same suite, "the app's own stalled run comes
+back with an invoice after the officer resolved the row".
 
 ## Refund-note link writes racing a void (#4195, #4223)
 

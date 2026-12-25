@@ -1462,6 +1462,8 @@ was made in Xero, so an officer says so.
   it was read refuses with a 409. "None" may later give way to a number; a
   number is final. A row already resolved keeps its first officer, time and
   reason. Every refusal is audited.
+- **The app's own late invoice is never linked over an answer**
+  (`recordCreatedReversalInvoice`). It is reported; "none" is taken back.
 
 Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
 `xero-operation-routes.test.ts`, `xero-admin-failures.test.ts` and

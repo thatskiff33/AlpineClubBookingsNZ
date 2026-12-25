@@ -40,7 +40,7 @@ import {
 } from "@/lib/xero-credit-notes";
 import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note";
 import { refundNoteKeyAfterVoidParts } from "@/lib/xero-refund-note-status";
-import { RefundNoteNotRecordedError, refundNoteRecordedElsewhere } from "@/lib/xero-refund-note-record";
+import { createdDocumentNotRecorded } from "@/lib/xero-created-document-not-recorded";
 import {
   readModificationNoteWording,
   readRefundNoteWording,
@@ -73,7 +73,6 @@ import { createXeroSupplementaryInvoice } from "@/lib/xero-supplementary-invoice
 import { createXeroKeptLateCaptureInvoice } from "@/lib/xero-kept-late-capture-invoice";
 import { createXeroCardRefundReversalInvoice } from "@/lib/xero-card-refund-reversal-invoice";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
-import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
 import { isStripeXeroPostingPayload } from "@/lib/stripe-xero-posting-payload";
 import { runStripeXeroPostingOperation } from "@/lib/xero-stripe-provider-postings";
 import { recordAdditionalCaptureReceipt } from "@/lib/additional-capture-xero-receipt";
@@ -2446,11 +2445,11 @@ export async function processQueuedXeroOutboxOperations(options?: {
 
       result.succeeded += 1;
     } catch (error) {
-      if (error instanceof RefundNoteNotRecordedError || error instanceof ReversalInvoiceNotRecordedError) {
+      const notRecorded = createdDocumentNotRecorded(error);
+      if (notRecorded) {
         // #4656 (`INV-INT-029`): a note or reversal invoice (ALP-1102) this run did not record, already traced; the row stays as the record left it.
         // Skipped, never succeeded: this run completed nothing, even where the row records this very note.
-        const level = error.outcome === "same-invoice" || (error instanceof RefundNoteNotRecordedError && refundNoteRecordedElsewhere(error.outcome)) ? "info" : "warn";
-        logger[level]({ queueOperationId: queuedOperation.id, outcome: error.outcome }, error.message);
+        logger[notRecorded.level]({ queueOperationId: queuedOperation.id, outcome: notRecorded.outcome }, notRecorded.message);
         result.skipped += 1;
         continue;
       }

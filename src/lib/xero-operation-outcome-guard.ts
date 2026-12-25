@@ -92,6 +92,9 @@ function ownClaimOutcomeRow(claim: XeroOperationClaim, statuses: readonly string
   return { status: { in: [...statuses] }, startedAt: claim.startedAt };
 }
 
+/** ALP-1102 (`INV-INT-054`): a failure never lands on a row an officer resolved by hand, whose response holds what they said. */
+export type KeepResolvedByHand = { keepResolvedByHand?: true };
+
 /**
  * #4356 (`INV-INT-029`): the write guard of an outcome (`status`) on an
  * operation row. Two callers can hold one row - a start that loses the insert
@@ -115,7 +118,7 @@ function ownClaimOutcomeRow(claim: XeroOperationClaim, statuses: readonly string
 export function outcomeWriteGuard(
   claim: XeroOperationClaim,
   status: string,
-  options: { retryClaim?: true; alsoKeep?: string },
+  options: { retryClaim?: true; alsoKeep?: string } & KeepResolvedByHand,
 ): Prisma.XeroSyncOperationWhereInput {
   // An `updateMany` reads an undefined id as no filter at all: never let one through.
   if (!claim.id) throw new Error("A Xero operation outcome needs the operation's id.");
@@ -127,7 +130,7 @@ export function outcomeWriteGuard(
   // #4673, #4686: a failure, cancel or part-success keeps every recorded success it may not
   // replace and CANCELLED by construction (`alsoKeep` adds nothing).
   const ownStatuses = XERO_OWN_CLAIM_OUTCOME_STATUSES.get(status as XeroRerunnableOperationStatus | "CANCELLED");
-  if (ownStatuses) return { AND: [ownClaimOutcomeRow(claim, ownStatuses), NOT_A_XERO_REPAIR_CLAIM] };
+  if (ownStatuses) return { AND: [ownClaimOutcomeRow(claim, ownStatuses), NOT_A_XERO_REPAIR_CLAIM, ...(options.keepResolvedByHand ? [{ manuallyResolvedAt: null }] : [])] };
   const kept = XERO_RECORDED_SUCCESS_STATUSES.filter((held) => held !== status);
   if (options.alsoKeep) kept.push(options.alsoKeep);
   return {

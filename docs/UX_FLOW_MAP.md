@@ -404,7 +404,7 @@ Screen: `/admin/finance/xero`.
 
 Shows: Connection setup, health snapshot (including Xero credit used outside the app), tax category mapping, Stripe fee and payout posting (start date locked), accounting operations and failure details.
 
-Journey: Inspect connection and operations; follow a failed item's recovery, or resolve it by hand (a failed card refund's reversal asks for its invoice's number, or that none was made); choose the Stripe contact and preview posting.
+Journey: Inspect connection and operations; recover or resolve failed items; choose the Stripe contact and preview posting.
 
 [Guide](guides/xero.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 

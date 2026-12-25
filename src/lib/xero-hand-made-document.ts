@@ -5,10 +5,23 @@
  * number is searched for as typed, never trimmed or repaired, so what is
  * recorded is the text Xero was asked for (`xero-where.ts`).
  */
+import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
+import { formatCents } from "@/lib/utils";
 import { XeroDailyLimitError } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
 import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
+
+type HandMadeDocumentKind = "credit note" | "invoice";
+
+/** What an officer typed, and what the document was to do, as a refusal says it. */
+interface HandMadeDocumentAsked {
+  number: string;
+  kind: HandMadeDocumentKind;
+  purpose: "record this refund" | "reverse this refund";
+}
+
+const named = ({ kind, number }: HandMadeDocumentAsked) => `${kind === "invoice" ? "Invoice" : "Credit note"} ${number}`;
 
 /** The refusal when Xero's daily call limit is spent: nothing to retry until it resets (final review, security low 1). */
 const XERO_DAILY_LIMIT_MESSAGE = "Xero's daily limit has been reached; try again tomorrow.";
@@ -17,7 +30,7 @@ const XERO_DAILY_LIMIT_MESSAGE = "Xero's daily limit has been reached; try again
 const XERO_BUSY_MESSAGE = "Xero is busy, try again in a minute.";
 
 /** What the officer is told when Xero could not be read: its daily limit, its per-minute limit, or unreachable. */
-export function xeroReadFailureMessage(error: unknown, document: "credit note" | "invoice"): string {
+export function xeroReadFailureMessage(error: unknown, document: HandMadeDocumentKind): string {
   if (error instanceof XeroDailyLimitError) return XERO_DAILY_LIMIT_MESSAGE;
   if (getXeroErrorStatusCode(error) === 429) return XERO_BUSY_MESSAGE;
   return `The app could not reach Xero to check that ${document}. Check Xero is connected, then try again.`;
@@ -27,7 +40,7 @@ export function xeroReadFailureMessage(error: unknown, document: "credit note" |
 export const HAND_MADE_DOCUMENT_READ = { maxRetries: 1, maxWaitSec: 5, armTransientBreaker: false } as const;
 
 /** The statuses a hand-made document may carry: approved or paid (review, money 3). */
-export const HAND_MADE_DOCUMENT_LIVE_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
+const HAND_MADE_DOCUMENT_LIVE_STATUSES: readonly string[] = ["AUTHORISED", "PAID"];
 
 /**
  * Xero's filter for the typed number, or the 400 the officer reads when the
@@ -46,4 +59,32 @@ export function handMadeDocumentNumberWhere(
     // A pasted number often carries a space the officer cannot see, so that case says what to fix.
     throw new ManualBookingPaymentError(error.code === "edge-space" ? refusals.edgeSpace : refusals.invalid, 400);
   }
+}
+
+/**
+ * The one document Xero holds under the typed number, approved or paid, and its
+ * status as Xero spells it; otherwise the 409 the officer reads. The number is
+ * matched exactly as Xero returns it, never trimmed: the typed one is never
+ * repaired either (`xero-where.ts`).
+ */
+export function theLiveHandMadeDocument<T>(
+  found: ReadonlyArray<{ document: T; id?: string; number?: string; status?: unknown }>,
+  asked: HandMadeDocumentAsked,
+): { document: T; status: string } {
+  const { number, kind, purpose } = asked;
+  const matches = found.filter((candidate) => candidate.id && candidate.number === number);
+  if (matches.length === 0) throw new ManualBookingPaymentError(`Xero has no ${kind} numbered ${number}. Check the number and try again.`, 409);
+  if (matches.length > 1) throw new ManualBookingPaymentError(`Xero has more than one ${kind} numbered ${number}, so the app cannot tell which you mean.`, 409);
+  const { document, status: xeroStatus } = matches[0]!;
+  const status = String(xeroStatus ?? "").trim().toUpperCase();
+  if (!HAND_MADE_DOCUMENT_LIVE_STATUSES.includes(status)) {
+    throw new ManualBookingPaymentError(`${named(asked)} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not ${purpose}.`, 409);
+  }
+  return { document, status };
+}
+
+/** The refusal of a document for the wrong amount. `expected` is already in the club's money format. */
+export function wrongHandMadeAmountMessage(asked: HandMadeDocumentAsked, amountCents: number | null, expected: string, format: ClubFormat): string {
+  const shown = amountCents === null ? "an amount the app cannot read" : formatCents(amountCents, format);
+  return `${named(asked)} is for ${shown} in Xero, not ${expected}, so it does not ${asked.purpose}.`;
 }

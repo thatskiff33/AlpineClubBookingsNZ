@@ -3165,6 +3165,15 @@ on `manuallyResolvedAt`.
   (`card-refund-void-settle.ts`) asks again about the $30 it uncovered, and
   nothing raises it by itself. The invoice is read once more after the commit, so
   a void that landed in between retires its link.
+
+  The app's own run can stall in Xero past the stale reset, or past "Mark
+  failed", and come back with its invoice after the row was resolved.
+  `recordCreatedReversalInvoice` (`xero-reversal-invoice-record.ts`) never links
+  that invoice over an officer's answer: two would reverse one refund twice.
+  After a number, the officer's invoice stands. After "none was made", that
+  answer is taken back and the row asks again, naming the invoice. Either way
+  the officers are alerted and an audit row is written, as for a late credit
+  note (`traceLateXeroObject`), and the queue counts the run as skipped.
 - **A stalled create never overwrites the officer's note (#4426,
   `INV-INT-028`, `INV-INT-029`).** A create can stall in Xero past the stale
   threshold, be marked failed, and be resolved by hand recording the note the
@@ -3737,7 +3746,8 @@ payment is held.
 missing-note list is read, a voided note other notes have replaced is marked
 `bankRefundVoid: { outcome: "spare" }` on its link, so it cannot hold a later
 refund. Until that run a new refund on such a payment may be asked about rather
-than raised. The mark is for good, and holding nothing is not being covered:
+than raised. Only the number of a hand-resolved reversal invoice takes the mark
+off again (`askAgainForReturnedMoney`), and holding nothing is not being covered:
 another voided note may have taken the gap, or a refund may have failed. So a
 card note is a spare only when the card gap is zero and live notes add up to
 every refund the payment made, including those that failed, those of a capture
@@ -3746,8 +3756,8 @@ close's note, only when the close's own live notes answer it. A note left
 unmarked may be asked about later, which is the safer error. That can go on for
 good on a payment with a failed refund (even one retried and noted), a refund of
 a capture Xero never received, account credit, or money handed back for an edit:
-no live note answers those, and none is taken off, because a mark made on a
-wrong figure would be for good. Nothing is marked while a card refund's reversal
+no live note answers those, and none is taken off, because nothing would put
+right a mark made on a wrong figure. Nothing is marked while a card refund's reversal
 is on its way to Xero (`INV-PAY-151`), which takes cover away when it lands, or
 within an hour of an officer's resolve on the payment, which can still be
 withdrawn. Locks:
@@ -3812,7 +3822,8 @@ read, so:
 - when an officer gives the number of a failed refund's reversal invoice, that
   refund's note covers nothing more, and what it covered of a voided note's
   refund is asked about (`askAgainForReturnedMoney`): "none needed" is taken back
-  and asked whole, a new or recorded note for the rest alone, and a capped note
+  and asked whole, even one since trimmed to a spare, a new or recorded note for
+  the rest alone, and a capped note
   may hold that much more. Each note takes no more than its own amount; money
   under no voided note is raised as any missing note is;
 - an older release, during a deploy or after a rollback, does neither: it raises

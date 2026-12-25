@@ -1076,6 +1076,12 @@ an answer**. Press **Say if it was made** and answer the same way. If you said
 none was made and find the invoice later, press **Record its invoice** (choose
 **All failures** to see the job). A number cannot be changed once recorded.
 
+Sometimes the app's own attempt was only stuck, and its invoice arrives after you
+answered. The app alerts the officers and does not use that invoice. If you had
+said none was made, the job asks again: record the invoice the alert names. If
+you had given another invoice's number, Xero now holds two for one refund, so
+void the one the alert names.
+
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which
 stops it being run again (it stays listed), and ask the treasurer what Xero
