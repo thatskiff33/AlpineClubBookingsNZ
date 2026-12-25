@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Fails a `realdb-all` shard when a real-PostgreSQL file it lists did not
-// really run (#4458; shards #5670).
+// Fails a real-PostgreSQL CI job when a file it is responsible for did not
+// really run (#4458): a `realdb-all` shard (#5670), or a job that runs a file
+// of its own instead of a shard (`OWN_JOB_FILES`, ALP-1137).
 //
 // A realdb suite skips itself with `describe.skip` when its gate (an env var, a
 // database URL) is unset, and Vitest reports that as a green file. Vitest also
@@ -10,10 +11,10 @@
 // must be in the report, have at least one passing test, and have no skipped,
 // pending or todo test.
 //
-// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]
+// Usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n> | --job <job id>]
 //   (the file list is `scripts/ci/realdb-files.mjs` with the same arguments,
-//   the one the shard ran; a shard checked against another shard's list, or
-//   against the whole list, fails on the files its run never collected)
+//   the one the job ran; a job checked against another list fails on the files
+//   its run never collected)
 
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -57,7 +58,7 @@ export function unexercisedRealdbFiles(report, files, repoRoot = REPO_ROOT) {
 
 function main(reportPath, listArgs) {
   if (!reportPath || reportPath.startsWith("--")) {
-    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n>]");
+    console.error("usage: node scripts/ci/check-realdb-ran.mjs <vitest-json-report> [--shard <i>/<n> | --job <job id>]");
     return 2;
   }
   let files;
@@ -71,7 +72,7 @@ function main(reportPath, listArgs) {
   const problems = unexercisedRealdbFiles(JSON.parse(readFileSync(reportPath, "utf8")), files);
   if (problems.length > 0) {
     console.error(
-      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the realdb-all job (.github/workflows/ci.yml), or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.`,
+      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the job that ran it (.github/workflows/ci.yml), or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.`,
     );
     for (const problem of problems) console.error(`  ${problem}`);
     return 1;

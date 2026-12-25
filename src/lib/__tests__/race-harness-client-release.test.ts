@@ -13,8 +13,9 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { importedTestFiles } from "./helpers/imported-test-files";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
-import { stripCommentsAndStrings } from "./support/strip-comments";
+import { stripComments, stripCommentsAndStrings } from "./support/strip-comments";
 
 const TESTS = path.join(process.cwd(), "src/lib/__tests__");
 const HARNESS = "concurrency-lock-races.realdb.test.ts";
@@ -93,7 +94,7 @@ function clientsBuilt(source: string): [number, number] {
 
 describe("the race harness's own clients", () => {
   const harness = readFileSync(path.join(TESTS, HARNESS), "utf8");
-  const suites = [HARNESS, ...[...harness.matchAll(/^import "\.\/([\w-]+\.realdb\.test)";/gm)].map(([, name]) => `${name}.ts`)];
+  const suites = [HARNESS, ...importedTestFiles(HARNESS, stripComments(harness))];
   const built = suites.map((file) => ({ file, clients: clientsBuilt(readFileSync(path.join(TESTS, file), "utf8")) }));
 
   it("reads the suites the harness imports, and the clients they build", () => {

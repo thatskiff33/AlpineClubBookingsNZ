@@ -2,18 +2,24 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { parseWorkflowYaml } from "../../../scripts/lib/workflow-yaml.mjs";
+import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
 import {
+  OWN_JOB_FILES,
   QUARANTINE_FILE,
+  RACE_PROTOCOL_JOB_ID,
   readQuarantine,
   realdbFilesForShard,
   realdbFilesToRun,
 } from "../../../scripts/ci/realdb-files.mjs";
-import { jobBlock, stepBlock } from "./helpers/ci-workflow";
+import { jobBlock, stepBlock, verifyPolledJobs } from "./helpers/ci-workflow";
+import { importedTestFiles } from "./helpers/imported-test-files";
+import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
 /**
  * #4458: every real-PostgreSQL suite runs in CI, or is named in the quarantine.
+ * "Runs" means by exactly one `realdb-all` shard, or by a required job of its
+ * own that `OWN_JOB_FILES` names (ALP-1137), and never by both.
  *
  * A `*.realdb.test.ts` file skips itself without `RUN_CONCURRENCY_RACE_TESTS=1`,
  * so a file no CI job runs is green and proves nothing. The `realdb-all` job,
@@ -66,35 +72,130 @@ const SHARD_COUNT = Number(nameMatch?.[2]);
 const shards = () =>
   Array.from({ length: SHARD_COUNT }, (_, i) => realdbFilesForShard({ index: i + 1, total: SHARD_COUNT }));
 
+type Placement = { shards: readonly string[][]; quarantine: readonly string[]; ownJobs: typeof OWN_JOB_FILES };
+
+/** Each realdb file that is not in exactly one place, with the places it is in. */
+function misplacedFiles(onDisk: readonly string[], { shards, quarantine, ownJobs }: Placement): string[] {
+  const places = new Map<string, string[]>(onDisk.map((file) => [file, []]));
+  const put = (file: string, place: string) => places.set(file, [...(places.get(file) ?? ["not on disk"]), place]);
+  shards.forEach((share, i) => share.forEach((file) => put(file, `shard ${i + 1}`)));
+  quarantine.forEach((file) => put(file, "quarantine"));
+  ownJobs.forEach(({ file, job: id }) => put(file, `own job ${id}`));
+  return [...places].filter(([, at]) => at.length !== 1).map(([file, at]) => `${file}: ${at.join(", ") || "nowhere"}`);
+}
+
+/**
+ * Why an own-job entry does not prove its file as a shard would; empty when it
+ * does. The commands are held to their whole text, so a filter
+ * (`-t`), `--passWithNoTests` or `|| true` is a problem too.
+ */
+function ownJobProblems({ file, job: id }: (typeof OWN_JOB_FILES)[number], jobs: Record<string, WorkflowJob>): string[] {
+  const own = jobs[id];
+  if (!own) return [`ci.yml has no job "${id}"`];
+  const problems: string[] = [];
+  const steps = own.steps ?? [];
+  const runs = steps.map((step) => String(step.run ?? ""));
+  const command = `pnpm exec vitest run ${file} --reporter=default --reporter=json --outputFile.json=`;
+  const runAt = runs.findIndex((run) => run.startsWith(command) && /^"[^"]+"$/.test(run.slice(command.length)));
+  if (runAt < 0) problems.push(`"${id}" does not run ${file} with a JSON report`);
+  else {
+    if ({ ...own.env, ...(steps[runAt]?.env as Record<string, string>) }.RUN_CONCURRENCY_RACE_TESTS !== "1") {
+      problems.push(`"${id}" does not set RUN_CONCURRENCY_RACE_TESTS=1`);
+    }
+    const check = `node scripts/ci/check-realdb-ran.mjs ${runs[runAt]!.slice(command.length)} --job ${id}`;
+    if (runs.indexOf(check) <= runAt) problems.push(`"${id}" does not check afterwards that ${file} really ran`);
+  }
+  for (const key of ["if", "needs", "continue-on-error", "strategy"]) {
+    if (own[key] !== undefined) problems.push(`"${id}" has a job-level \`${key}\``);
+  }
+  if (steps.some((step) => step.if !== undefined || step["continue-on-error"] !== undefined)) {
+    problems.push(`"${id}" has a conditional or advisory step`);
+  }
+  if (!verifyPolledJobs(jobs).includes(String(own.name))) problems.push(`"${id}" is not required: verify's poll does not name it`);
+  return problems;
+}
+
 describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   it("finds the realdb files (the walk is not vacuous)", () => {
     expect(realdbFilesOnDisk().length).toBeGreaterThan(50);
   }, CENSUS_TIMEOUT_MS);
 
-  it("runs every realdb file on disk in exactly one shard, or names it in the quarantine", () => {
-    const quarantined = new Set(readQuarantine());
-    const owners = new Map<string, number[]>();
-    shards().forEach((share, i) => {
-      for (const file of share) owners.set(file, [...(owners.get(file) ?? []), i + 1]);
-    });
-    const missing = realdbFilesOnDisk().filter((file) => !quarantined.has(file) && !owners.has(file));
+  it("has every realdb file on disk in exactly one shard, the quarantine or the own-job list", () => {
+    const dealt = shards();
+    // Also names a quarantine or own-job entry whose file is gone ("not on disk").
     expect(
-      missing,
-      `These realdb files are not run by any ${JOB} shard (scripts/ci/realdb-files.mjs --shard) and are not in ${QUARANTINE_FILE}. A realdb file that no job runs is green in CI and proves nothing; fix scripts/ci/realdb-files.mjs, or quarantine the file with its issue.`,
+      misplacedFiles(realdbFilesOnDisk(), { shards: dealt, quarantine: readQuarantine(), ownJobs: OWN_JOB_FILES }),
+      `Each realdb file belongs in exactly one place: a ${JOB} shard (scripts/ci/realdb-files.mjs --shard), ${QUARANTINE_FILE}, or OWN_JOB_FILES in scripts/ci/realdb-files.mjs. A realdb file that no job runs is green in CI and proves nothing; fix scripts/ci/realdb-files.mjs, or quarantine the file with its issue.`,
     ).toEqual([]);
-    const shared = [...owners].filter(([, owning]) => owning.length !== 1).map(([file, owning]) => `${file}: shards ${owning.join(", ")}`);
-    expect(shared, "a realdb file run by more than one shard").toEqual([]);
     // The shards are the whole list, and nothing but it.
-    expect([...owners.keys()].sort()).toEqual(realdbFilesToRun());
+    expect(dealt.flat().sort()).toEqual(realdbFilesToRun());
   }, CENSUS_TIMEOUT_MS);
 
-  it("only quarantines files that exist, and never runs a quarantined file", () => {
-    const onDisk = new Set(realdbFilesOnDisk());
-    const quarantined = readQuarantine();
-    expect(quarantined.filter((file) => !onDisk.has(file)), "stale quarantine entries").toEqual([]);
-    const toRun = new Set(realdbFilesToRun());
-    expect(quarantined.filter((file) => toRun.has(file))).toEqual([]);
+  it("names a file that is nowhere, in two places, or gone", () => {
+    const [a, b, c, gone] = ["a", "b", "c", "gone"];
+    const placed = { shards: [[a], [b]], quarantine: [], ownJobs: [{ file: c, job: "own" }] };
+    expect(misplacedFiles([a, b, c], placed)).toEqual([]);
+    expect(misplacedFiles([a, b, c], { ...placed, ownJobs: [] })).toEqual(["c: nowhere"]);
+    expect(misplacedFiles([a, b, c], { ...placed, shards: [[a], [b, c]] })).toEqual(["c: shard 2, own job own"]);
+    expect(misplacedFiles([a, b, c], { ...placed, shards: [[a], [a, b]] })).toEqual(["a: shard 1, shard 2"]);
+    expect(misplacedFiles([a, b, c], { ...placed, quarantine: [a, c] })).toEqual(["a: shard 1, quarantine", "c: quarantine, own job own"]);
+    expect(misplacedFiles([a, b, c], { ...placed, ownJobs: [...placed.ownJobs, { file: c, job: "other" }] })).toEqual(["c: own job own, own job other"]);
+    expect(misplacedFiles([a, b, c], { ...placed, ownJobs: [...placed.ownJobs, { file: gone, job: "own" }] })).toEqual(["gone: not on disk, own job own"]);
+    expect(misplacedFiles([a, b, c], { ...placed, quarantine: [gone] })).toEqual(["gone: not on disk, quarantine"]);
+  });
+
+  it("proves each own-job file in its own job as a shard would, and that job is required (ALP-1137)", () => {
+    const { jobs } = parseWorkflowYaml(ci);
+    expect(OWN_JOB_FILES.length).toBeGreaterThan(0);
+    expect(OWN_JOB_FILES.flatMap((entry) => ownJobProblems(entry, jobs))).toEqual([]);
+  });
+
+  it("names what an own job is missing", () => {
+    const entry = OWN_JOB_FILES.find(({ job: id }) => id === RACE_PROTOCOL_JOB_ID)!;
+    const file = entry.file;
+    const problemsAfter = (change: (own: WorkflowJob & { steps: Array<Record<string, unknown>> }, jobs: Record<string, WorkflowJob>) => void) => {
+      const { jobs } = parseWorkflowYaml(ci);
+      const own = jobs[RACE_PROTOCOL_JOB_ID] as WorkflowJob & { steps: Array<Record<string, unknown>> };
+      change(own, jobs);
+      return ownJobProblems(entry, jobs);
+    };
+    const runOf = (own: { steps: Array<Record<string, unknown>> }) => own.steps.at(-2)!;
+    const notRun = [`"${RACE_PROTOCOL_JOB_ID}" does not run ${file} with a JSON report`];
+    const notChecked = [`"${RACE_PROTOCOL_JOB_ID}" does not check afterwards that ${file} really ran`];
+    expect(ownJobProblems({ file, job: "no-such-job" }, parseWorkflowYaml(ci).jobs)).toEqual(['ci.yml has no job "no-such-job"']);
+    expect(problemsAfter(() => {})).toEqual([]);
+    expect(problemsAfter((own) => { runOf(own).run = String(runOf(own).run).replace(file, "src/lib/__tests__/other.realdb.test.ts"); })).toEqual(notRun);
+    expect(problemsAfter((own) => { runOf(own).run = `${String(runOf(own).run)} -t "one case"`; })).toEqual(notRun);
+    expect(problemsAfter((own) => { own.steps.pop(); })).toEqual(notChecked);
+    expect(problemsAfter((own) => { own.steps.unshift(own.steps.pop()!); })).toEqual(notChecked);
+    expect(problemsAfter((own) => { own.steps.at(-1)!.run = String(own.steps.at(-1)!.run).replace("race-protocol-report", "other-report"); })).toEqual(notChecked);
+    expect(problemsAfter((own) => { runOf(own).env = {}; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" does not set RUN_CONCURRENCY_RACE_TESTS=1`]);
+    expect(problemsAfter((own) => { own.if = "false"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a job-level \`if\``]);
+    expect(problemsAfter((own) => { own.steps.at(-1)!["continue-on-error"] = "true"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a conditional or advisory step`]);
+    expect(problemsAfter((own, jobs) => {
+      for (const step of jobs.verify!.steps ?? []) step.run = String(step.run ?? "").replace(` --job "${String(own.name)}"`, "");
+    })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" is not required: verify's poll does not name it`]);
+  });
+
+  it("still runs every suite the race protocol imports in a shard, on its own (ALP-1137)", () => {
+    // The protocol runs them all in one process, where one suite's leftovers can
+    // hide another's fault; the shards are where each runs as a file.
+    const imported = OWN_JOB_FILES.flatMap(({ file }) => importedTestFiles(file, stripComments(readFileSync(join(REPO_ROOT, file), "utf8"))));
+    expect(imported.length, "the import scan is not vacuous").toBeGreaterThan(100);
+    const inShard = new Set(shards().flat());
+    expect(imported.filter((file) => !inShard.has(file)), "imported by the race protocol, but in no shard").toEqual([]);
   }, CENSUS_TIMEOUT_MS);
+
+  it("reads every form of import of a test file, and no commented-out one", () => {
+    const source = [
+      'import "./a.realdb.test";',
+      'import { b } from "./b.realdb.test.ts";',
+      'await import("@/lib/c.realdb.test");',
+      '// import "./d.realdb.test";',
+      'import { e } from "./e";',
+    ].join("\n");
+    expect(importedTestFiles("src/x/own.realdb.test.ts", stripComments(source))).toEqual(["src/lib/c.realdb.test.ts", "src/x/a.realdb.test.ts", "src/x/b.realdb.test.ts"]);
+  });
 
   it("has a job that sets RUN_CONCURRENCY_RACE_TESTS=1 and a database", () => {
     expect(job, `ci.yml has no \`${JOB}\` job`).not.toBe("");

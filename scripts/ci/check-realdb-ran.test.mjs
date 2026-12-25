@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { unexercisedRealdbFiles } from "./check-realdb-ran.mjs";
-import { realdbFilesForShard, realdbFilesToRun } from "./realdb-files.mjs";
+import { RACE_PROTOCOL_JOB_ID, realdbFilesForJob, realdbFilesForShard, realdbFilesToRun } from "./realdb-files.mjs";
 import { CENSUS_TIMEOUT_MS } from "../../src/test/census-timeout.ts";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
@@ -16,7 +16,7 @@ const result = (file, ...statuses) => ({
   assertionResults: statuses.map((status) => ({ status })),
 });
 
-describe("the realdb-all shards' did-it-really-run check (#4458)", () => {
+describe("the real-PostgreSQL jobs' did-it-really-run check (#4458)", () => {
   it("accepts files whose tests all ran", () => {
     const report = { testResults: [result(A, "passed", "passed"), result(B, "passed")] };
     expect(unexercisedRealdbFiles(report, [A, B], root)).toEqual([]);
@@ -110,4 +110,27 @@ describe("the realdb-all shards' did-it-really-run check (#4458)", () => {
       expect(run(...args).status, args.join(" ")).toBe(2);
     }
   }, CENSUS_TIMEOUT_MS);
+
+  it("with --job, checks that job's own file: absent, skipped and partly skipped all fail (ALP-1137)", () => {
+    const [file] = realdbFilesForJob(RACE_PROTOCOL_JOB_ID);
+    const dir = mkdtempSync(path.join(tmpdir(), "realdb-ran-job-"));
+    const run = (testResults, ...args) => {
+      const report = path.join(dir, "report.json");
+      writeFileSync(report, JSON.stringify({ testResults }));
+      return spawnSync(process.execPath, [path.join(import.meta.dirname, "check-realdb-ran.mjs"), report, ...args], { encoding: "utf8" });
+    };
+    const job = ["--job", RACE_PROTOCOL_JOB_ID];
+    const ok = run([result(file, "passed", "passed")], ...job);
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toContain(`All 1 real-PostgreSQL files (--job ${RACE_PROTOCOL_JOB_ID}) ran`);
+    // RUN_CONCURRENCY_RACE_TESTS unset: Vitest itself reports this file as green.
+    const skipped = run([result(file, "skipped", "skipped")], ...job);
+    expect(skipped.status).toBe(1);
+    expect(skipped.stderr).toContain(`${file}: no test passed`);
+    expect(run([result(file, "passed", "skipped")], ...job).status).toBe(1);
+    expect(run([result(A, "passed")], ...job).status).toBe(1);
+    // A job with no file of its own is a usage error, never a pass over no files.
+    expect(run([result(file, "passed")], "--job", "realdb-all").status).toBe(2);
+    expect(run([result(file, "passed")], "--job").status).toBe(2);
+  });
 });

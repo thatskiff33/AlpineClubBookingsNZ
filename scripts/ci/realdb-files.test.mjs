@@ -3,9 +3,14 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  OWN_JOB_FILES,
+  RACE_PROTOCOL_JOB_ID,
   dealRealdbShard,
+  findRealdbFiles,
   parseRealdbShard,
+  readQuarantine,
   realdbFilesForArgs,
+  realdbFilesForJob,
   realdbFilesForShard,
   realdbFilesToRun,
 } from "./realdb-files.mjs";
@@ -58,10 +63,21 @@ describe("realdb shards (#5670)", () => {
     expect(() => realdbFilesForShard({ index: total, total })).toThrow(new RegExp(`Realdb shard ${total}/${total} has no files`));
   }, CENSUS_TIMEOUT_MS);
 
-  it("reads its arguments: none for the whole list, --shard for one share, and nothing else", () => {
+  // ALP-1137: a file a required job of its own runs is in no shard, and only there.
+  it("leaves an own-job file, and nothing else but the quarantine, out of the shards", () => {
+    const own = OWN_JOB_FILES.map(({ file }) => file);
+    expect(own).toContain("src/lib/__tests__/concurrency-lock-races.realdb.test.ts");
+    const run = new Set(realdbFilesToRun());
+    expect(findRealdbFiles().filter((file) => !run.has(file))).toEqual([...own, ...readQuarantine()].toSorted());
+    expect(realdbFilesForJob(RACE_PROTOCOL_JOB_ID)).toEqual(own);
+  }, CENSUS_TIMEOUT_MS);
+
+  it("reads its arguments: none for the whole list, --shard for one share, --job for one job's files, and nothing else", () => {
     expect(realdbFilesForArgs([])).toEqual(realdbFilesToRun());
     expect(realdbFilesForArgs(["--shard", "2/4"])).toEqual(realdbFilesForShard({ index: 2, total: 4 }));
-    for (const bad of [["--shard"], ["--shard", "5/4"], ["--shard", "1/4", "extra"], ["2/4"], ["--shards", "2/4"]]) {
+    expect(realdbFilesForArgs(["--job", RACE_PROTOCOL_JOB_ID])).toEqual(realdbFilesForJob(RACE_PROTOCOL_JOB_ID));
+    // A job with no file of its own is refused, never an empty list a check would pass.
+    for (const bad of [["--shard"], ["--shard", "5/4"], ["--shard", "1/4", "extra"], ["2/4"], ["--shards", "2/4"], ["--job"], ["--job", ""], ["--job", "realdb-all"], ["--job", RACE_PROTOCOL_JOB_ID, "extra"]]) {
       expect(() => realdbFilesForArgs(bad), bad.join(" ")).toThrow();
     }
   }, CENSUS_TIMEOUT_MS);
