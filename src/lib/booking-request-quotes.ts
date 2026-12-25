@@ -1401,7 +1401,6 @@ export async function respondToBookingRequestQuote(input: {
         releasedHeldBooking: Boolean(quote.bookingRequest.heldBookingId),
       },
     });
-
     // MG4 (#2309), AFTER the commit: the hold is gone, so anybody the hold told
     // they were on a booking has to be told they are not. Without this the
     // member is left holding "the club has put you on a lodge booking" for a
