@@ -91,7 +91,7 @@ export function refundAppealOutstandingLines(
   const lines: string[] = []
   const owed = outcome.cardRefundOwedCents ?? 0
   if (owed > 0 && outcome.cardRefundState === "retrying") lines.push(`${formatAmount(owed)} of the card refund is queued for retry.`)
-  if (owed > 0 && outcome.cardRefundState === "dead") lines.push(`${formatAmount(owed)} of the card refund is still owed: its retries ran out.`)
+  if (owed > 0 && outcome.cardRefundState === "dead") lines.push(`${formatAmount(owed)} of the card refund is still owed, and is not being retried.`)
   if (owed > 0 && outcome.cardRefundState === "not_queued") {
     lines.push(
       `${cardRefundNotQueuedMessage(

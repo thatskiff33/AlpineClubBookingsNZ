@@ -12,8 +12,9 @@ import { stripeReferenceId } from "@/lib/stripe-references";
  * by intent already, so a refund naming another intent is not this charge's.
  * Read outside every transaction. Its readers: the charge-backed recovery
  * preflight (`checkCardRefundResend`), a superseded intent's first request
- * (`superseded-first-request-answer.ts`) and "Try the card again"
- * (`card-refund-dead-row-actions.ts`).
+ * (`superseded-first-request-answer.ts`), "Try the card again"
+ * (`card-refund-dead-row-actions.ts`) and, authorising nothing, the question an
+ * Undo asks of the charge's other refunds (`card-refund-dashboard-answer-officer.ts`).
  */
 export async function listRefundsOnCardCharge(paymentIntentId: string): Promise<Stripe.Refund[]> {
   const refunds = await listRefundsForPaymentIntent(paymentIntentId, { timeoutMs: 10_000, singlePage: true });

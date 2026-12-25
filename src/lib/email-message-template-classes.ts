@@ -122,6 +122,10 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // blocked. sendToAdmins on the adminIssueReport preference (Support & System
   // edit, who can lift the block); not delivery-locked, as no money moved.
   "admin-email-complaint",
+  // #5535: the app matched a Stripe dashboard refund to a card refund by itself.
+  // sendToAdmins on the adminPaymentFailure preference (finance edit); mutable,
+  // as every match stays on Stuck States with its Undo.
+  "admin-dashboard-refund-matched",
   // #2780: a maintenance report was lodged. Ordinary admin alert plumbing -
   // sendToAdmins, gated by the adminMaintenanceReport preference (Lodge
   // Operations edit) and by the club-wide delivery rules. Deliberately NOT in

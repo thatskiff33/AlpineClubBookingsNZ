@@ -53,6 +53,7 @@ function cancelledMarkedPaid(
       _count: { transactions: 1 },
       recoveryOperations: [],
       refunds: [],
+      dashboardRefundAnswers: [],
       ...payment,
     },
   };

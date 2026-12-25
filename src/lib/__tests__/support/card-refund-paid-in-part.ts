@@ -14,7 +14,7 @@ export interface CardRefundReadFakes {
   row: Fake;
   /** `manualRefundTask.findFirst`: a row's "Paid another way" close record */
   closeRecord: Fake;
-  /** `manualRefundTask.findUnique`: a record by its id */
+  /** `manualRefundTask.findMany`: records by their ids */
   record: Fake;
   /** `payment.findMany` */
   payments: Fake;
@@ -41,7 +41,7 @@ export function givenCardRefundPaidInPart(
     if (closes(cancel.id)) return { amountCents: paidBackCents, raisedAmountCents: paidBackCents };
     return restClosed && closes(rest.id) ? { amountCents: rest.amountCents, raisedAmountCents: rest.amountCents } : null;
   });
-  fakes.record.mockImplementation(async ({ where }: { where: { id?: string } }) =>
-    where.id === "close-1" ? { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(cancel.id, { xeroRefundNote: "now" }) } : null);
+  fakes.record.mockImplementation(async ({ where }: { where: { id?: { in: string[] } } }) =>
+    where.id?.in.includes("close-1") ? [{ id: "close-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey(cancel.id, { xeroRefundNote: "now" }) }] : []);
   fakes.payments.mockResolvedValue([]);
 }

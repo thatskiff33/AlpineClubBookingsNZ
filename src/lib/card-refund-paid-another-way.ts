@@ -18,8 +18,9 @@ import {
   type PaidAnotherWayXeroPromise,
   type PaidAnotherWayXeroQueued,
 } from "@/lib/card-refund-paid-another-way-xero";
+import { chargesForDebtPaidAnotherWay, readCardPlanHeldBack } from "@/lib/card-plan-held-back";
 import { PAID_BACK_CHOICES, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal } from "@/lib/card-refund-paid-another-way-rest";
+import { closePaidAnotherWayRest, paidAnotherWayOutcome, paidBackChoiceRefusal, paidBackRestRefusal, writePaidAnotherWay } from "@/lib/card-refund-paid-another-way-rest";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { getClubFormat } from "@/lib/club-format-settings";
@@ -34,6 +35,7 @@ import {
   DeadCardRefundActionError as CardRefundPaidAnotherWayError,
   deadCardRefundOperationWhere,
   deadCardRefundStillOwed,
+  deadCardRefundToSettle,
   lastErrorSuggestsStripeMayHaveRefunded,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
@@ -56,14 +58,12 @@ import {
 } from "@/lib/card-refund-repair-copy";
 import { groupCardRefundXeroPromise } from "@/lib/card-refund-group-paid-another-way-xero";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { withListedDashboardRefunds, type DashboardRefundChoice } from "@/lib/card-refund-dashboard-answer-store";
+import { withListedDashboardRefunds, type DashboardRefundRowFacts } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
 import { LEGACY_GROUP_CARD_REFUND_TRY_AGAIN_REFUSAL } from "@/lib/card-refund-group-copy";
 import { legacyGroupSettlementRefundUnsentCents } from "@/lib/group-settlement-refund-plan";
 import { groupSettlementIdForRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import {
-  applyLocalRefundAllocation,
   RefundAllocationExceedsCapturedError,
   RefundAllocationRacedError,
 } from "@/lib/payment-transactions";
@@ -183,7 +183,7 @@ export { CardRefundPaidAnotherWayError };
 /** #3924 round 4 (M7): moved to `card-refund-dead-row.ts` (#4368), which "Try the card again" reads too. */
 export { lastErrorSuggestsStripeMayHaveRefunded };
 
-export interface DeadCardRefundRow extends CardRefundLastFailure {
+export interface DeadCardRefundRow extends DashboardRefundRowFacts, CardRefundLastFailure {
   operationId: string;
   bookingId: string;
   bookingReference: string;
@@ -229,7 +229,6 @@ export interface DeadCardRefundRow extends CardRefundLastFailure {
    * group kinds (#4851): their close reads the organiser's PaymentIntent and refuses at click time instead.
    */
   paidAnotherWayRefusal: string | null;
-  dashboardRefunds?: DashboardRefundChoice[];
 }
 
 /**
@@ -306,11 +305,8 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
       }];
     }
     if (rowKind !== "charge-backed") return [];
-    const owed = deadCardRefundStillOwed(operation.payment, operation.id);
-    const later = owed.owedCents === 0 ? laterStripeRefundsCovering(operation.payment, operation.id) : [];
-    // #4368 review C: with nothing owed and no Stripe refund the attribution gives this row, there is nothing to settle here.
-    if (owed.owedCents <= 0 && later.length === 0) return [];
-    return [{ operation, kind: "charge", owedCents: owed.owedCents, later, owed }];
+    const toSettle = deadCardRefundToSettle(operation.payment, operation.id);
+    return toSettle === null ? [] : [{ operation, kind: "charge", owedCents: toSettle.owed.owedCents, ...toSettle }];
   });
   return withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {
@@ -511,7 +507,7 @@ export async function closeCardRefundPaidAnotherWay(
     }
     const charges = await tx.paymentTransaction.findMany({
       where: { paymentId: payment.id },
-      select: { id: true, amountCents: true, refundedAmountCents: true },
+      select: { id: true, amountCents: true, refundedAmountCents: true, source: true, stripePaymentIntentId: true, status: true, createdAt: true, insertionSeq: true },
       orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
     });
     const refusal = paidAnotherWayRefusal(payment, operation, owed, charges);
@@ -564,17 +560,18 @@ export async function closeCardRefundPaidAnotherWay(
 
     // The money moves only after the claim, so a lost claim moves nothing.
     // #4879 (`INV-PAY-150`): any other live superseded capture's charge is left
-    // to its own refund. Read AFTER the claim, under the Payment row already
-    // held: the claim has made this row SUCCEEDED, so closing a superseded
-    // refund itself does not hold its own charge back and still lands there.
-    const heldBack = await readSupersededCaptureHeldBack(tx, payment.id);
+    // to its own refund, and (#5535) every other open card refund's cash to it.
+    // Read AFTER the claim, under the Payment row already held: the claim has
+    // made this row SUCCEEDED, so closing a superseded refund itself does not
+    // hold its own charge back and still lands there.
+    const heldBack = await readCardPlanHeldBack(tx, payment.id);
     try {
-      await applyLocalRefundAllocation({
+      await writePaidAnotherWay(tx, {
         paymentId: payment.id,
         amountCents: input.amountCents,
-        preferTransactionIds: unsentTransactionIds,
-        heldBackByTransaction: heldBack.byTransaction,
-        store: tx,
+        // A stored plan's own charges, then the order its debt was held in; a plan-less row keeps the ledger's.
+        preferTransactionIds: unsentTransactionIds.length > 0 ? [...unsentTransactionIds, ...chargesForDebtPaidAnotherWay(charges).map((charge) => charge.id)] : [],
+        heldBack,
       });
     } catch (error) {
       // C3: only the allocation's two refusals are the operator's to act on;

@@ -13,7 +13,7 @@ import {
 } from "@/lib/card-refund-dead-row";
 import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-constants";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 
 /**
  * #3372, #4368 (`INV-SSOT`; review D): THE ONE LOCK AND CLAIM OF EVERY

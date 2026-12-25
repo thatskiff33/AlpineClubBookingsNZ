@@ -1,12 +1,14 @@
 import "server-only";
 
-import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, type Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 
+import type { CardPlanHeldBack } from "@/lib/card-plan-held-back";
+import type { UnsentCardRefundSlice } from "@/lib/card-refund-dead-row";
 import type { PaidBackChoice, PaidBackRestChoice } from "@/lib/card-refund-paid-back";
+import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { postPaidAnotherWayClose, recoveryRowSlices, resolveCardRefundObligation, type BookingJournalContext } from "@/lib/member-money/doors";
-import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import { buildCardRefundStillOwedRecoveryKey } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { applyLocalRefundAllocation, RefundAllocationExceedsCapturedError, type RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /**
  * #4516 (owner, 2 Nov 2026: "Ask exactly and officer chooses"; `INV-PAY-122`): WHAT A PART "PAID ANOTHER WAY"
@@ -42,9 +44,10 @@ export function paidBackRestRefusal(paidBack: PaidBackChoice, rest: PaidBackRest
 
 /**
  * The slices of what is left after a part close: the unsent slices in the plan's order, less the paid amount from
- * the front, totalling exactly the rest (the owed figure can be capped below the slices, never above).
+ * the front, totalling exactly the rest (the owed figure can be capped below the slices, never above). #5535: what is
+ * left of an undone match's debt still says so.
  */
-export function stillOwedRestSlices(unsent: ReadonlyArray<{ paymentTransactionId: string; amountCents: number }>, paidCents: number, restCents: number): RefundAllocationSlice[] {
+export function stillOwedRestSlices(unsent: ReadonlyArray<UnsentCardRefundSlice>, paidCents: number, restCents: number): RefundAllocationSlice[] {
   const slices: RefundAllocationSlice[] = [];
   let skip = paidCents;
   let left = restCents;
@@ -54,7 +57,7 @@ export function stillOwedRestSlices(unsent: ReadonlyArray<{ paymentTransactionId
     skip -= skipped;
     const cents = Math.min(left, slice.amountCents - skipped);
     if (cents <= 0 || slice.paymentTransactionId === "") continue;
-    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents });
+    slices.push({ paymentTransactionId: slice.paymentTransactionId, amountCents: cents, ...(slice.undoneRefundId ? { undoneRefundId: slice.undoneRefundId } : {}) });
     left -= cents;
   }
   return slices;
@@ -68,27 +71,14 @@ export async function carryStillOwedRest(tx: Prisma.TransactionClient, input: {
   slices: RefundAllocationSlice[];
   closedAt: Date;
 }): Promise<string> {
-  const idempotencyKey = buildCardRefundStillOwedRecoveryKey(input.recordId);
-  const row = await tx.paymentRecoveryOperation.create({
-    data: {
-      type: PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION,
-      // Dead as a failed-later row is raised dead (`INV-PAY-128`): PENDING with its attempts spent, never claimed.
-      status: PaymentRecoveryOperationStatus.PENDING,
-      attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS,
-      nextRetryAt: null,
-      bookingId: input.operation.bookingId,
-      paymentId: input.operation.paymentId,
-      paymentIntentId: input.operation.paymentIntentId,
-      amountCents: input.restCents,
-      idempotencyKey,
-      stripeKeyPrefix: idempotencyKey,
-      ...(input.slices.length > 0 ? { allocationPlan: input.slices as unknown as Prisma.InputJsonValue } : {}),
-      lastError: "Still owed after the treasurer paid part of a card refund another way (#4516). Close it as paid another way when it is paid.",
-      createdAt: input.closedAt,
-    },
-    select: { id: true },
+  return createStillOwedCardRefundRow(tx, {
+    idempotencyKey: buildCardRefundStillOwedRecoveryKey(input.recordId),
+    from: input.operation,
+    amountCents: input.restCents,
+    slices: input.slices,
+    lastError: "Still owed after the treasurer paid part of a card refund another way (#4516). Close it as paid another way when it is paid.",
+    raisedAt: input.closedAt,
   });
-  return row.id;
 }
 
 /** What the close's record and audit say happened, with the treasurer's choice for the rest. */
@@ -107,7 +97,7 @@ export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, jour
   operation: { id: string; type: string; idempotencyKey: string; bookingId: string; paymentId: string; paymentIntentId: string; amountCents: number;
     stripeKeyPrefix: string | null; allocationPlan: Prisma.JsonValue };
   recordId: string; amountCents: number; owedCents: number; paidBack: PaidBackChoice; rest: PaidBackRestChoice | null;
-  unsent: ReadonlyArray<{ paymentTransactionId: string; amountCents: number }>; unsentTransactionIds: readonly string[]; closedAt: Date; actingMemberId: string;
+  unsent: ReadonlyArray<UnsentCardRefundSlice>; unsentTransactionIds: readonly string[]; closedAt: Date; actingMemberId: string;
 }): Promise<{ restCents: number; stillOwedOperationId: string | null }> {
   const { operation } = input;
   const restCents = input.owedCents - input.amountCents;
@@ -120,4 +110,22 @@ export async function closePaidAnotherWayRest(tx: Prisma.TransactionClient, jour
     attemptKeys: [operation.idempotencyKey, ...recoveryRowSlices(operation).slices.filter(({ slice }) => !slice.madeRefundId).map(({ attemptKey }) => attemptKey)],
     transactionIds: input.unsentTransactionIds, closedAt: input.closedAt, actorMemberId: input.actingMemberId });
   return { restCents, stillOwedOperationId };
+}
+
+/**
+ * #5535: the money of a close, past what the payment's other open card refunds will still send. A payment that owes more
+ * than it holds has no such place for all of it, and the officer has already paid the member: then only a superseded
+ * capture's cash is left alone, as before, and what is short shows on the refund that cannot be sent.
+ */
+export async function writePaidAnotherWay(
+  tx: Prisma.TransactionClient,
+  { heldBack, ...paid }: { paymentId: string; amountCents: number; preferTransactionIds: readonly string[]; heldBack: CardPlanHeldBack },
+): Promise<void> {
+  const allocatePaidAnotherWayCents = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
+  try {
+    await allocatePaidAnotherWayCents(heldBack.byTransaction);
+  } catch (error) {
+    if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
+    await allocatePaidAnotherWayCents(heldBack.superseded.byTransaction);
+  }
 }

@@ -48,6 +48,7 @@ const owedPayment = (recoveryOperations: CardRefundOperationRow[], amountCents =
   status: "SUCCEEDED" as const,
   amountCents,
   refundedAmountCents: 0,
+  dashboardRefundAnswers: [],
   recoveryOperations,
   refunds: [],
 });
@@ -162,6 +163,129 @@ describe("cardPlanHeldBackByTransaction (ALP-1024)", () => {
     expect(heldBack.byTransaction.get("txn-s")).toBe(6_000);
     expect(Object.fromEntries(heldFor([owedAgain], charges))).toEqual({ "txn-s": 6_000 });
     expect(Object.fromEntries(cardPlanHeldBackByTransaction({ supersededByTransaction: heldBack.byTransaction, payment: owedPayment([owedAgain]), charges }))).toEqual({ "txn-s": 6_000 });
+  });
+});
+
+// #5535 (`INV-PAY-176`): a match undone after its row closed. The dashboard refund took that cash out of the charge the
+// row's slice names, so what the debt will be paid from is on the payment's other charges.
+describe("cardPlanHeldBackByTransaction: a match undone after its card refund closed", () => {
+  const undone = (transactionId: string, cents: number) =>
+    row({
+      id: "op-undone",
+      idempotencyKey: "card_refund_still_owed_answer-ans1",
+      amountCents: cents,
+      allocationPlan: [{ paymentTransactionId: transactionId, amountCents: cents, undoneRefundId: "re_dash" }],
+    });
+  const older = charge("txn-older", 20_000, 0);
+
+  it("MUTATION: holds the debt on the charges that still have cash, so a cancellation never plans it as free", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    const held = heldFor([undone("txn-emptied", 10_000)], [older, emptied]);
+    // MUTATION: place nothing beyond the slice's own charge and nothing of the older charge is held: $200 is then planned back while $100 is owed.
+    expect(Object.fromEntries(held)).toEqual({ "txn-emptied": 0, "txn-older": 10_000 });
+    expect(planCardRefundFromLedger([older, emptied], 20_000, held).plannedAmountCents).toBe(10_000);
+  });
+
+  it("holds each cent once: its own charge as far as that charge covers it, the rest elsewhere", () => {
+    const partly = charge("txn-partly", 10_000, 5, 7_000);
+    expect(Object.fromEntries(heldFor([undone("txn-partly", 8_000)], [older, partly]))).toEqual({ "txn-partly": 3_000, "txn-older": 5_000 });
+    const covers = charge("txn-covers", 10_000, 5, 2_000);
+    expect(Object.fromEntries(heldFor([undone("txn-covers", 8_000)], [older, covers]))).toEqual({ "txn-covers": 8_000 });
+  });
+
+  // $120.00 came in by bank transfer and $80.00 by card; the dashboard refund took all the card charge. $80.00 is owed.
+  it("MUTATION: what its own charge cannot take is held on the bank transfers, so a 50% cancellation is sized on $40.00", () => {
+    const bank = { ...charge("txn-bank", 12_000, 0), source: "INTERNET_BANKING" as const, stripePaymentIntentId: null };
+    const emptied = charge("txn-emptied", 8_000, 5, 8_000);
+    const superseded = { byTransaction: new Map<string, number>(), totalCents: 0 };
+    const held = cardPlanHeldBack({ superseded, payment: owedPayment([undone("txn-emptied", 8_000)], 20_000), charges: [bank, emptied] });
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-emptied": 0, "txn-bank": 8_000 });
+    // MUTATION: hold nothing on the bank transfer and this reads 0: 50% of $120.00 beside the $80.00 owed is $140.00, not $100.00.
+    expect(20_000 - 8_000 - cardPlanHeldBackCents(held)).toBe(4_000);
+    // In the order its close takes them: a bank transfer first, never past its own cash, then the oldest card charge, and
+    // a late capture's, the newest, last of all. A transfer that was never paid holds nothing.
+    const older = charge("txn-older", 5_000, 1);
+    const late = charge("txn-late", 5_000, 10);
+    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [bank, older, emptied, late]))).toEqual({ "txn-emptied": 0, "txn-bank": 8_000 });
+    const spent = { ...bank, refundedAmountCents: 10_000 };
+    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [spent, older, emptied, late]))).toEqual({ "txn-emptied": 0, "txn-bank": 2_000, "txn-older": 5_000, "txn-late": 1_000 });
+    const unpaid = { ...bank, id: "txn-unpaid", status: "PENDING" as const, insertionSeq: 9 };
+    expect(Object.fromEntries(heldFor([undone("txn-emptied", 8_000)], [{ ...bank, refundedAmountCents: 7_000 }, unpaid, emptied]))).toEqual({ "txn-emptied": 0, "txn-bank": 5_000 });
+  });
+
+  it("a plan-less row is placed past it", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    const newest = charge("txn-newest", 12_000, 10);
+    const planless = row({ id: "op-planless", idempotencyKey: "booking_modification_refund_m9", amountCents: 6_000 });
+    // The $100, paid another way, takes the oldest card charge; the plan-less $60 is sent by card, newest first.
+    expect(Object.fromEntries(heldFor([planless, undone("txn-emptied", 10_000)], [older, emptied, newest]))).toEqual({ "txn-emptied": 0, "txn-older": 10_000, "txn-newest": 6_000 });
+  });
+
+  // T1 and T2 took $100.00 each; a dashboard refund of $100.00 came out of T1, and an officer said it did not pay the
+  // $100.00 still open on T1. A cancellation may send back the $100.00 of T2 only if nobody is owed it.
+  const paysNone = { stripeRefundId: "re_dash", answered: true, source: "officer" as const, paymentRecoveryOperationId: null };
+  const undoneQuestion = { stripeRefundId: "re_dash", answered: false, source: "undo" as const, paymentRecoveryOperationId: null };
+  const setAsideHeld = (over: { answer?: typeof paysNone | typeof undoneQuestion; status?: string; refundCents?: number; onCharge?: string; supersededCents?: number; row?: Partial<CardRefundOperationRow> } = {}) => {
+    const refundCents = over.refundCents ?? 10_000;
+    const charges = [charge("txn-1", 10_000, 0, refundCents), charge("txn-2", 10_000, 5)];
+    const madeAt = new Date(at.getTime() + 20 * 60_000);
+    const payment = {
+      ...owedPayment([{ ...owing("op-1", "txn-1", 10_000), ...over.row }], 20_000),
+      refundedAmountCents: refundCents,
+      dashboardRefundAnswers: [over.answer ?? paysNone],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: over.onCharge ?? "txn-1", amountCents: refundCents, status: over.status ?? "succeeded", createdAt: madeAt, stripeCreatedAt: madeAt }],
+    };
+    return Object.fromEntries(cardPlanHeldBackByTransaction({ supersededByTransaction: new Map(over.supersededCents ? [["txn-1", over.supersededCents]] : []), payment, charges }));
+  };
+
+  it.each([["undone while its row is open", undoneQuestion], ["answered as paying none", paysNone]])("MUTATION: a refund %s holds the debt on the payment's other charge", (_label, answer) => {
+    expect(setAsideHeld({ answer })).toEqual({ "txn-1": 0, "txn-2": 10_000 });
+  });
+
+  it("MUTATION: a $90.00 refund that paid none of the $100.00 leaves $10.00 held on its charge and $90.00 on the other", () => {
+    expect(setAsideHeld({ refundCents: 9_000 })).toEqual({ "txn-1": 1_000, "txn-2": 9_000 });
+  });
+
+  it("MUTATION: $40.00 of it paid another way, the $60.00 left on a row of its own, raised after the refund, is still held", () => {
+    const rest = { idempotencyKey: "card_refund_still_owed_task-1", amountCents: 6_000, createdAt: new Date(at.getTime() + 60 * 60_000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 6_000 }] };
+    expect(setAsideHeld({ row: rest })).toEqual({ "txn-1": 0, "txn-2": 6_000 });
+  });
+
+  it("MUTATION: holds nothing elsewhere for a refund that failed, one off another charge, or a whole-group refund's row", () => {
+    expect(setAsideHeld({ status: "failed" })).toEqual({ "txn-1": 0 });
+    expect(setAsideHeld({ onCharge: "txn-other" })).toEqual({ "txn-1": 0 });
+    expect(setAsideHeld({ supersededCents: 5_000, row: { idempotencyKey: "group_settlement_refund_recovery_set-1" } })).toEqual({ "txn-1": 5_000 });
+  });
+
+  // $200.00 was refunded on the superseded charge, all of it failed later and owed again by two $100.00 rows; then a
+  // $100.00 dashboard refund there was recorded as paying neither. $100.00 is left on it, and $200.00 is owed in all.
+  it("MUTATION: a superseded refund owed again is placed once, though the superseded hold-back holds it too", () => {
+    const charges = [charge("txn-t", 20_000, 0), charge("txn-s", 20_000, 5, 10_000)];
+    const again = (id: string) => row({ id, idempotencyKey: `card_refund_failed_later_${id}`, status: "FAILED", amountCents: 10_000, allocationPlan: [{ paymentTransactionId: "txn-s", amountCents: 10_000 }] });
+    const madeAt = new Date(at.getTime() + 20 * 60_000);
+    const payment = { ...owedPayment([again("re-1"), again("re-2")], 40_000), refundedAmountCents: 10_000, dashboardRefundAnswers: [paysNone],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-s", amountCents: 10_000, status: "succeeded", createdAt: madeAt, stripeCreatedAt: madeAt }] };
+    const superseded = supersededCaptureHeldBack({ owning: [], owedAgainByIntent: new Map([["pi_txn-s", 20_000]]) }, charges);
+    const held = cardPlanHeldBack({ superseded, payment, charges });
+    expect(Object.fromEntries(held.byTransaction)).toEqual({ "txn-s": 10_000, "txn-t": 10_000 });
+  });
+
+  // The same charge with one $100.00 superseded refund still to send: that takes all $100.00 left, so the hold-back holds
+  // none of the $100.00 owed again beside it, and that debt goes to the other charge.
+  it("MUTATION: a superseded refund owed again that the superseded hold-back had no room for is still placed", () => {
+    const charges = [charge("txn-t", 20_000, 0), charge("txn-s", 20_000, 5, 10_000)];
+    const madeAt = new Date(at.getTime() + 20 * 60_000);
+    const payment = { ...owedPayment([row({ id: "re-1", idempotencyKey: "card_refund_failed_later_re-1", status: "FAILED", amountCents: 10_000, allocationPlan: [{ paymentTransactionId: "txn-s", amountCents: 10_000 }] })], 40_000),
+      refundedAmountCents: 10_000, dashboardRefundAnswers: [paysNone],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-s", amountCents: 10_000, status: "succeeded", createdAt: madeAt, stripeCreatedAt: madeAt }] };
+    const toSend = row({ id: "op-r", type: "REFUND_SUPERSEDED_PAYMENT", idempotencyKey: "refund_superseded_payment_pi_txn-s", amountCents: 10_000, paymentTransactionId: "txn-s" });
+    const superseded = supersededCaptureHeldBack({ owning: [{ ...toSend, paymentId: "pay-1", type: "REFUND_SUPERSEDED_PAYMENT" }], owedAgainByIntent: new Map([["pi_txn-s", 10_000]]) }, charges);
+    expect(Object.fromEntries(cardPlanHeldBack({ superseded, payment, charges }).byTransaction)).toEqual({ "txn-s": 10_000, "txn-t": 10_000 });
+  });
+
+  it("any other row's plan stays on the charge it names", () => {
+    const emptied = charge("txn-emptied", 10_000, 5, 10_000);
+    expect(Object.fromEntries(heldFor([owing("op-1", "txn-emptied", 10_000)], [older, emptied]))).toEqual({ "txn-emptied": 0 });
   });
 });
 

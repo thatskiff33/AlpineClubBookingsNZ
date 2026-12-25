@@ -121,6 +121,7 @@ function cancelledBooking(
           creditAppliedCents: 0,
           changeFeeCents: null,
           _count: { transactions: payment.capturedRows ?? 0 },
+          dashboardRefundAnswers: [],
           recoveryOperations: [],
           refunds: [],
         }
