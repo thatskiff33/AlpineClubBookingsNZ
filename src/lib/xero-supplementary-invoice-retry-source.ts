@@ -15,7 +15,7 @@ import {
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor } from "@/lib/xero-supplementary-invoice-key";
 
 /**
- * ALP-1119 (`INV-PAY-136`, `INV-PAY-139`): WHAT AN OFFICER'S RETRY OF A
+ * ALP-1119 (`INV-PAY-183`): WHAT AN OFFICER'S RETRY OF A
  * SUPPLEMENTARY INVOICE BILLS, however many times it has failed.
  *
  * A Retry replays the invoice on a NEW row, which holds only the Xero body: the

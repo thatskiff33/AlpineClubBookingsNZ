@@ -5906,6 +5906,12 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   none (#3971)
   the organiser adjustment, the applied-credit allocation and deallocation and
   a late capture's released change invoice also go back on the SAME row
+  (a retried change invoice: the row it was first queued on)
+a change's supplementary invoice, or a second ask (INV-PAY-183) -> the queued
+  row stays FAILED and each Retry sends on a NEW row (SUCCEEDED, PARTIAL or
+  FAILED) under the queued row's correlation key and amounts; the newest FAILED
+  row of the key is the one offered. Refused (409, no write) where that could
+  bill part of the money or bill it twice
   stalled RUNNING -> Reset stale running -> FAILED -> Retry -> PENDING, then
   the stalled run fails late (#4673, INV-INT-029): refused, the row stays
   PENDING with no error, the stalled run counts it skipped, and the queued run

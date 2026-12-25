@@ -122,7 +122,7 @@ export async function enqueueXeroSyncOperationRetry(
   // #6010 (`INV-ADDPAY-069`): nor while a voided note holds the row's whole refund back.
   const heldRefusal = await heldCardNoteRetryRefusal(operation);
   if (heldRefusal) throw new XeroOperationRetryError(heldRefusal, 409);
-  // ALP-1119 (`INV-PAY-136`): nor a supplementary invoice that could bill part of its money, or bill it twice.
+  // ALP-1119 (`INV-PAY-183`): nor a supplementary invoice that could bill part of its money, or bill it twice.
   const supplementaryRefusal = await supplementaryInvoiceRetryRefusal(operation);
   if (supplementaryRefusal) throw new XeroOperationRetryError(supplementaryRefusal, 409);
 

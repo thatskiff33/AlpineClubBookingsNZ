@@ -1451,7 +1451,7 @@ export async function retryXeroSyncOperation(
             await recordRepairCaptureReceipt(receiptRow, repair, recorded.paymentId);
             return result;
           }
-          const gapSkip = await (await import("@/lib/credit-release-xero-payment")).skipPartialGapRepairPayment(operation, claim, queued?.row);
+          const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued?.row);
           if (gapSkip) return close(gapSkip.paymentOutcome, gapSkip.message); // #4494: overlaps the credit-release sweep's share.
           const paymentId = await xero.createXeroPaymentForInvoice({
             localModel: operation.localModel!,

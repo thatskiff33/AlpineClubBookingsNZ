@@ -1756,7 +1756,8 @@ refunded total it corrects).
 
 ## INV-PAY-136
 
-**Related: `INV-PAY-119`** (worth, and what the primary invoice bills).
+**Related: `INV-PAY-119`** (worth, and what the primary invoice bills),
+**`INV-PAY-183`** (its retry).
 
 - **An edit racing the primary invoice create is refused, or measured and
   billed or handed on** (#3980; owner, 21 Oct 2026).
@@ -1825,6 +1826,35 @@ release).
 - Pinned by the `additional-capture-xero-receipt`,
   `additional-capture-recorder` and `xero-booking-repair` unit tests and the
   `additional-capture-receipt*` realdb suites.
+
+## INV-PAY-183
+
+**Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
+
+- **Every retry of a supplementary invoice bills what it was queued to bill**,
+  however many times it has failed (ALP-1119).
+- **One reader.** An officer's Retry runs on a new row holding only the Xero
+  body, so amounts, captures and `recordPayment` are read from the queued row
+  sharing its anchor and correlation key (`planSupplementaryInvoiceRetry`): for a
+  change's invoice, a second ask, a kept late capture's and the PARTIAL repair.
+  No row sharing the key may have been set unpaid, or none records a payment.
+- **Refused, with the reason**, when the retry is pressed and again when it runs:
+  - another create for the change, or for any change a gap invoice bills, is
+    waiting or running;
+  - one was marked resolved by hand since this one was queued;
+  - a live invoice is linked to any of those changes (a voided one is not live);
+  - the same key already reached Xero (SUCCEEDED or PARTIAL);
+  - the queued request was withdrawn;
+  - its amounts are lost, and the key is not the change's own figures.
+- **Rebuilt from the change** only where no queued row survives and the key is the
+  change's own figures.
+- **A lost reply** is retried under the first attempt's Xero key, so Xero returns
+  the invoice it made, for as long as Xero remembers the key.
+- **Limits.** A gap invoice queued before it named its changes
+  (`billedChangeIds`) is checked on its anchor only. An invoice raised by hand and
+  not marked resolved is not seen.
+- Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
+  `xero-supplementary-invoice-retry.realdb.test.ts`.
 
 ## INV-PAY-140
 

@@ -1,5 +1,5 @@
 /**
- * ALP-1119 (`INV-PAY-136`, `INV-PAY-139`): what a retry of a supplementary
+ * ALP-1119 (`INV-PAY-183`): what a retry of a supplementary
  * invoice replays, and when it is refused. The rows are the ones the enqueue
  * and an officer's Retry write, and every `where` is applied to them. The same
  * retries driven through the real queue, worker and sender are in

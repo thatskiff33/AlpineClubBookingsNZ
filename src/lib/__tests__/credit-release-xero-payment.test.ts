@@ -44,9 +44,9 @@ import {
   gapPaymentOverlapsCreditRelease,
   gapUnsentAlertDetail,
   recordCreditReleasePayments,
-  skipPartialGapRepairPayment,
   unpaidGapPayloadIfOverlapping,
 } from "@/lib/credit-release-xero-payment";
+import { skipPartialGapRepairPayment } from "@/lib/xero-partial-gap-repair-payment";
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";

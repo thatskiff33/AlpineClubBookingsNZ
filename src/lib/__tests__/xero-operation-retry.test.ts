@@ -62,7 +62,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );
-vi.mock("@/lib/credit-release-xero-payment", () => ({
+vi.mock("@/lib/xero-partial-gap-repair-payment", () => ({
   skipPartialGapRepairPayment: async (...args: unknown[]) => (await mocks.skipPartialGapRepairPayment(...args)) ?? null,
 }));
 

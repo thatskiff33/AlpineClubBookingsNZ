@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of ALP-1119 (`INV-PAY-136`, `INV-PAY-139`): every retry
+ * Real-PostgreSQL proof of ALP-1119 (`INV-PAY-183`): every retry
  * of a failed supplementary invoice bills what it was QUEUED to bill, however
  * many times it has failed.
  *
