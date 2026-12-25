@@ -9,6 +9,4 @@
   payment's refunds. On the Xero operations list, a credit note held back this way is marked **Waiting for an officer**, and
   retrying it is refused with the reason.
 
-  This release shows the list only. The buttons to answer it (make a new credit note, I've already made one, or none is
-  needed) come in the next one. Please wait for them before making a credit note in Xero; if one has already been made by
-  hand, keep its number. There is nothing to configure: `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only.
+  There is nothing to configure: `XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only.

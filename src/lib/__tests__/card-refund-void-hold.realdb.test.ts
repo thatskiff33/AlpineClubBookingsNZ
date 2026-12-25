@@ -147,7 +147,7 @@ let f: CardRefundVoidRaceFixture;
       await f.cardPayment();
       await f.closeWithVoidedNote(5_000);
 
-      expect(await f.enqueue(5_000, { paidAnotherWayTaskId: f.taskId })).toMatchObject({ queueOperationId: null, heldByVoidedNote: true });
+      expect(await f.enqueue(5_000, { paidAnotherWayTaskId: f.taskId })).toMatchObject({ queueOperationId: null, heldBy: "officer" });
       const queued = await f.prisma.xeroSyncOperation.create({ data: { ...f.closeNoteRow(5_000), status: "PENDING", correlationKey: `${P}-again`, idempotencyKey: `${P}-again` } });
       await f.runQueuedNotes();
       expect(f.made()).toEqual([]);
@@ -171,10 +171,9 @@ let f: CardRefundVoidRaceFixture;
       expect(await outcomeOf(`${P}-old`)).toBeNull();
       expect(await f.asked()).toHaveLength(1);
 
-      // Any answer PR 2 records settles it: "make a new note" frees exactly the $30.
-      const { writeBankRefundVoidMarker } = await import("@/lib/bank-refund-void-follow-up");
-      const link = await f.linkOf(`${P}-old`);
-      expect(await f.prisma.$transaction((tx) => writeBankRefundVoidMarker(tx, link.id, { outcome: "fresh-note", at: NOW.toISOString() }))).toBe(true);
+      // The officer's answer settles it: "make a new note" queues exactly the $30.
+      await f.answer(`${P}-old`, { answer: "fresh-note" });
+      expect((await f.noteRows()).map((row) => row.requestPayload)).toEqual([expect.objectContaining({ refundAmountCents: 3_000 })]);
       expect(await f.gap()).toMatchObject({ uncoveredCents: 3_000, awaitingOfficerCents: 0, cardNoteRaisableCents: 3_000 });
       expect(await f.asked()).toEqual([]);
     });
@@ -207,13 +206,6 @@ let f: CardRefundVoidRaceFixture;
       expect(await outcomeOf(`${P}-none`)).toBe("spare");
     });
 
-    /** An officer's answer on a voided note, as PR 2 writes it. */
-    const answer = async (noteId: string, outcome: "fresh-note" | "none-needed") => {
-      const { writeBankRefundVoidMarker } = await import("@/lib/bank-refund-void-follow-up");
-      const link = await f.linkOf(noteId);
-      expect(await f.prisma.$transaction((tx) => writeBankRefundVoidMarker(tx, link.id, { outcome, at: NOW.toISOString() }))).toBe(true);
-    };
-
     it("MUTATION: a $50 refund failed and a $30 one stands, both notes voided: neither is marked spare, and answering the $50 note asks about the $30 one", async () => {
       await f.cardPayment();
       await f.cardRefund(5_000);
@@ -227,7 +219,7 @@ let f: CardRefundVoidRaceFixture;
       expect(await markSpares()).toBe(0);
       expect(await outcomeOf(`${P}-b30`)).toBeNull();
 
-      await answer(`${P}-a50`, "none-needed");
+      await f.answer(`${P}-a50`, { answer: "none-needed", reason: "Corrected in the accounts" });
       expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-b30`, heldCents: 3_000 })]);
       expect(await markSpares()).toBe(0);
       expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 3_000, cardNoteRaisableCents: 0 });
@@ -504,6 +496,239 @@ let f: CardRefundVoidRaceFixture;
       expect(await marking).toBe(0);
       expect(await outcomeOf(`${P}-old`)).toBeNull();
       expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 3_000 })]);
+    });
+
+    describe("a \"none needed\" answer an older release did not trim", () => {
+      const REASON = "The treasurer corrected it in the accounts";
+      const CREDIT: Array<[string, number]> = [["no account credit", 0], ["$20 of account credit", 2_000]];
+      /** $40 refunded, its note voided, and answered none needed, on a payment whose booking has `creditCents` of account credit. */
+      const fortyAnswered = async (creditCents: number) => {
+        await f.cardPayment();
+        if (creditCents > 0) await f.accountCredit(creditCents, { onTotal: true });
+        await f.cardRefund(4_000);
+        await f.note({ id: `${P}-n40`, cents: 4_000, state: "voided" });
+        await f.answer(`${P}-n40`, { answer: "none-needed", reason: REASON });
+      };
+      /** An older release records the failure: the refund is owed again, and no answer is settled. */
+      const olderReleaseRecordsFailure = async (nth: number, options?: { byTheApp?: boolean }) => {
+        const settle = await import("@/lib/card-refund-void-settle");
+        const spy = vi.spyOn(settle, "settleNoneNeededAfterFailure").mockResolvedValue(undefined);
+        try {
+          expect(await f.stripeFailsRefund(nth, options)).toBe("recorded");
+          expect(spy).toHaveBeenCalled();
+        } finally {
+          spy.mockRestore();
+        }
+      };
+      const sentAgain = async (cents: number) => {
+        await f.prisma.paymentRecoveryOperation.updateMany({ where: { paymentId: f.paymentId }, data: { status: "SUCCEEDED" } });
+        await f.cardRefund(cents);
+      };
+
+      it.each(CREDIT)("with %s, an older release raises the note all the same: the nightly run settles the answer, and the next refund gets its own", async (_, creditCents) => {
+        await fortyAnswered(creditCents);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+        expect(await markSpares()).toBe(0);
+
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, awaitingOfficerCents: 0, noneNeededCents: 0, cardNoteRaisableCents: 2_500 });
+        await f.enqueue(2_500);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents)).toEqual([2_500]);
+      });
+
+      it.each(CREDIT)("MUTATION: with %s, an older release records that refund's failure: the nightly run takes the answer back, and once it is sent again an officer is asked, told why", async (_, creditCents) => {
+        await fortyAnswered(creditCents);
+        await olderReleaseRecordsFailure(1, { byTheApp: true });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBeNull();
+        expect(await markSpares()).toBe(0);
+        expect(await f.asked()).toEqual([]);
+
+        await sentAgain(4_000);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 4_000, awaitingOfficerCents: 4_000, noneNeededCents: 0, cardNoteRaisableCents: 0 });
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+        // Nothing holds back the refund after that.
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 2_500 });
+      });
+
+      it("MUTATION: an older release records the failure of another refund, whose own note is live: the $40 is asked about again, never trimmed to what is left and then raised", async () => {
+        await fortyAnswered(0);
+        await f.cardRefund(3_000);
+        await f.note({ id: `${P}-live`, cents: 3_000, metadata: { perDelta: true } });
+        await olderReleaseRecordsFailure(2);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 1_000, noneNeededCents: 1_000 });
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+        await f.cardRefund(3_000);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 0 });
+      });
+
+      it("MUTATION: a $25 refund lands before the nightly run: the old answer holds it back only until then, and an officer is asked about it, told why", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 2_500, noneNeededCents: 2_500, awaitingOfficerCents: 0, cardNoteRaisableCents: 0 });
+        expect(await f.asked()).toEqual([]);
+
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        // It holds that $25 at most: the refund after it is raised.
+        await f.cardRefund(3_000);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 3_000 });
+        await f.answer(`${P}-n40`, { answer: "fresh-note" });
+        await f.enqueue(3_000);
+        await f.runQueuedNotes();
+        expect(f.made().reduce((sum, { cents }) => sum + cents, 0)).toBe(5_500);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+      });
+
+      it("STATED LIMIT: a refund as large as the old answer lands before the nightly run: it reads as the refund the answer was about, so nobody is asked, and the older release's note stands for it", async () => {
+        await fortyAnswered(0);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        await f.cardRefund(4_000);
+        expect(await markSpares()).toBe(0);
+        expect(await f.asked()).toEqual([]);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 4_000, noneNeededCents: 4_000, cardNoteRaisableCents: 0 });
+      });
+
+      it("MUTATION: only part of the $40 raised by an older release: the officer is asked about the $25 left, and the next refund is raised whole", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 1_500 });
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        await f.cardRefund(2_500);
+        expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 2_500 });
+      });
+
+      it("MUTATION: the refunded total $10 short of the refund rows: the answer is taken back, for the money comes back when that is put right", async () => {
+        await fortyAnswered(0);
+        await f.cardRefund(1_000);
+        await f.setRefundedTotal(4_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
+        expect(await markSpares()).toBe(1);
+        await f.setRefundedTotal(5_000);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+      });
+
+      describe("an answer about another note, before the nightly run", () => {
+        it.each([["with a new note", { answer: "fresh-note" as const }], ["with none needed", { answer: "none-needed" as const, reason: "Also corrected" }]])("MUTATION: about another card refund, %s: refused until that run, which asks about the overtaken one", async (_, picked) => {
+          await fortyAnswered(0);
+          await f.cardRefund(3_000);
+          await f.note({ id: `${P}-n30`, cents: 3_000, state: "voided" });
+          // The dashboard refund of $40 fails: the total falls, and no refund is owed again.
+          await olderReleaseRecordsFailure(1);
+          const before = await f.linkOf(`${P}-n40`);
+          await expect(f.answer(`${P}-n30`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("tonight's credit check must settle that first") });
+          expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+          expect(await f.noteRows()).toEqual([]);
+
+          expect(await markSpares()).toBe(1);
+          // The $40 goes back again: an officer is asked about each, and nothing is raised for either by itself.
+          await f.cardRefund(4_000);
+          expect(await f.gap()).toMatchObject({ uncoveredCents: 7_000, awaitingOfficerCents: 7_000, cardNoteRaisableCents: 0 });
+          expect(await f.asked()).toEqual(expect.arrayContaining([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } }), expect.objectContaining({ heldCents: 3_000, noneNeededBefore: null })]));
+          await f.answer(`${P}-n30`, picked);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000 })]);
+        });
+
+        it("MUTATION: refused within an hour of a resolve that covers the overtaken one, for that resolve can still be withdrawn; taken after", async () => {
+          await fortyAnswered(0);
+          await f.cardRefund(3_000);
+          await f.note({ id: `${P}-n30`, cents: 3_000, state: "voided" });
+          await f.note({ id: `${P}-byhand`, cents: 4_000 });
+          const row = await f.prisma.xeroSyncOperation.create({
+            data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-byhand`, manuallyResolvedAt: new Date(NOW.getTime() - 5 * 60_000) },
+          });
+          await expect(f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("resolved by hand within the last hour") });
+          expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+
+          await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+          await f.answer(`${P}-n30`, { answer: "none-needed", reason: "Also corrected" });
+          expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+        });
+
+        it("MUTATION: about a \"Paid another way\" close: taken, and the card refund's answer is left for that run", async () => {
+          await fortyAnswered(0);
+          await f.closeWithVoidedNote(5_000);
+          await olderReleaseRecordsFailure(1);
+          await f.answer(`${P}-close`, { answer: "fresh-note" });
+          expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+          expect(await markSpares()).toBe(1);
+          await f.cardRefund(4_000);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+        });
+      });
+
+      it("MUTATION: an answer nothing has outlived is left as it is", async () => {
+        await fortyAnswered(2_000);
+        const before = await f.linkOf(`${P}-n40`);
+        expect(await markSpares()).toBe(0);
+        expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+      });
+
+      it("MUTATION: nor is one settled on a resolve made within the hour, or while a card refund's reversal is on its way to Xero", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        const row = await f.prisma.xeroSyncOperation.create({
+          data: { direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", xeroObjectId: `${P}-older`, manuallyResolvedAt: new Date(NOW.getTime() - 5 * 60_000) },
+        });
+        expect(await markSpares()).toBe(0);
+        await f.prisma.xeroSyncOperation.update({ where: { id: row.id }, data: { manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+
+        const reversal = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(4_000, "PENDING") });
+        expect(await markSpares()).toBe(0);
+        expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
+        // Resolved by hand, that reversal never comes, and must not hold the nightly run off for ever.
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED", manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+        expect(await markSpares()).toBe(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+      });
+
+      it("MUTATION: a resolve withdrawn just after the marking counted its note as cover: the answer reads as done with, then as still holding $25, so neither is written until a run that reads one of them twice", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 1_500 });
+        // Another $25 an older release raised: made in Xero, and failed before its link was written.
+        const row = await f.prisma.xeroSyncOperation.create({
+          data: {
+            direction: "OUTBOUND", entityType: "CREDIT_NOTE", operationType: "CREATE", localModel: "Payment", localId: f.paymentId, status: "FAILED", queueType: "REFUND_CREDIT_NOTE", xeroObjectId: `${P}-made`,
+            requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: 2_500, watermarkCents: 4_000 },
+          },
+        });
+        const { claimResolvedInXeroMark, withdrawResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        expect(await claimResolvedInXeroMark({ id: row.id, resolvedAt: NOW, reason: "In Xero", resolvedById: `${P}-member` })).toBe(true);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 0, noneNeededCents: 0 });
+        const before = await f.linkOf(`${P}-n40`);
+        const gaps = await import("@/lib/xero-refund-credit-note-gap");
+        const realRead = gaps.readRefundCreditNoteGap;
+        const spy = vi.spyOn(gaps, "readRefundCreditNoteGap").mockImplementationOnce(async (...args) => {
+          const counted = await realRead(...args);
+          await withdrawResolvedInXeroMark(row.id, NOW);
+          return counted;
+        });
+        try {
+          expect(await markSpares()).toBe(0);
+          expect(spy).toHaveBeenCalledTimes(2);
+        } finally {
+          spy.mockRestore();
+        }
+        expect(await f.linkOf(`${P}-n40`)).toEqual(before);
+
+        expect(await markSpares()).toBe(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+      });
+
+      it("the nightly job itself reaches the payment, though its other notes cover it and no list names it", async () => {
+        await fortyAnswered(2_000);
+        await f.note({ id: `${P}-older`, cents: 4_000 });
+        const { markSpareCardRefundVoids } = await import("@/lib/card-refund-void-scan");
+        expect(await markSpareCardRefundVoids(NOW)).toBeGreaterThanOrEqual(1);
+        expect(await outcomeOf(`${P}-n40`)).toBe("spare");
+      });
     });
 
     it("a late capture kept on a booking Xero was never invoiced for: its voided note is held, listed, and not marked spare", async () => {

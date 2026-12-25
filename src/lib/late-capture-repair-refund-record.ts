@@ -28,6 +28,8 @@ export interface RepairedLateCaptureXeroOutcome {
   alreadyNoted: string[];
   /** #6010 (`INV-ADDPAY-069`): a note on the payment was voided or retired, so an officer answers before another is raised. */
   awaitingOfficer: string[];
+  /** #6010: the same, but an officer has answered that no other note is needed: nothing queued, and nobody is asked. */
+  noneNeeded: string[];
   /** A receipt exists, but the note could not be queued (logged): raise it by hand. */
   noteFailed: string[];
   /** An officer recorded the receipt by hand: its refund is recorded by hand too. */
@@ -81,6 +83,7 @@ export async function recordAndNoteRepairedLateCaptureRefunds(params: {
     noted: [],
     alreadyNoted: [],
     awaitingOfficer: [],
+    noneNeeded: [],
     noteFailed: [],
     byHand: [],
     notInXero: [],
@@ -130,6 +133,7 @@ export async function recordAndNoteRepairedLateCaptureRefunds(params: {
       if (note === "queued") outcome.noted.push(paymentIntentId);
       else if (note === "nothing-owed") outcome.alreadyNoted.push(paymentIntentId);
       else if (note === "awaiting-officer") outcome.awaitingOfficer.push(paymentIntentId);
+      else if (note === "none-needed") outcome.noneNeeded.push(paymentIntentId);
       else outcome.noteFailed.push(paymentIntentId);
     } else if (receipt.kind === "resolved-by-hand") {
       outcome.byHand.push(paymentIntentId);

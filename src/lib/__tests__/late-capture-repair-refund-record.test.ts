@@ -99,6 +99,19 @@ describe("recordAndNoteRepairedLateCaptureRefunds (#3635 N4)", () => {
     expect(said).not.toContain("already raised");
   });
 
+  it("MUTATION: a note an officer said is not needed is worded apart, and never sends anyone to Stuck States (#6010)", async () => {
+    mocks.note.mockResolvedValueOnce("none-needed");
+
+    const outcome = await run(["pi_closed"]);
+
+    expect(outcome.noneNeeded).toEqual(["pi_closed"]);
+    expect([outcome.awaitingOfficer, outcome.noted, outcome.alreadyNoted, outcome.noteFailed]).toEqual([[], [], [], []]);
+    const said = describeRepairedLateCaptureRefund([{ paymentIntentId: "pi_closed", refundId: "re_1" }], outcome);
+    expect(said).toContain("No Xero refund credit note was queued for pi_closed: a refund credit note on the payment was voided or retired, and an officer said no credit note is needed.");
+    expect(said).not.toContain("Stuck States");
+    expect(said).not.toContain("already raised");
+  });
+
   it("escalates a suspected double payment through the webhook's own announcement, and only then", async () => {
     const conflict = { bookingDeleted: false, recorded: true, handCompletedAfterRefund: true };
     mocks.record
