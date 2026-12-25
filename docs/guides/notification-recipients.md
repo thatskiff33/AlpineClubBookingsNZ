@@ -142,8 +142,8 @@ the built-in roles means the Full Admins and the Treasurer.
 
 If a club has nobody who can edit Finance, the alerts sent to Finance editors are not
 dropped: they fall back to Support & System editors, and then to the club's own support
-address — the one set in [Email Messages](email-messages.md), or the address in the
-club's configuration if none is set — so they can never be sent to nobody. The first
+address (the one set in [Email Messages](email-messages.md), or the address in the
+club's configuration if none is set), so they can never be sent to nobody. The first
 three have no such fallback: if nobody can edit Support & System, they go to nobody.
 
 Two things worth knowing about that fallback. It only happens when **no** role can
