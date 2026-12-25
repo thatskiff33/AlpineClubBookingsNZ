@@ -307,7 +307,8 @@ export function adminEmailDeliveryFailedTemplate(data: {
 
 /**
  * `admin-email-interrupted`: the app stopped while it was sending an email, and
- * the stranded-email sweep will not send it again (#5298, INV-INT-043).
+ * the stranded-email sweep will not send it again (#5298, INV-INT-043); or an
+ * officer tried such an email again and that failed (ALP-1121).
  */
 export function adminEmailInterruptedTemplate(data: {
   recipient: string;

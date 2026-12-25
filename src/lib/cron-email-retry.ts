@@ -155,14 +155,21 @@ const SUPPRESSION_UNREADABLE: unique symbol = Symbol("suppression-unreadable");
  * been flagged `UNCONFIRMED` at the ceiling by the stranded-email sweep, which
  * has told officers already, and an unguarded write would set its attempts
  * back below the ceiling and have it sent again.
+ *
+ * An email that was `UNCONFIRMED` when an officer pressed Try again (ALP-1121)
+ * goes back to it, and officers get that alert rather than the retries-ran-out
+ * one: this copy did not go, but the first may have arrived, and the claim's
+ * `STARTED` would otherwise lose that.
  */
 async function recordReplayFailure({ emailLog, claim, err }: {
-  emailLog: Pick<EmailLog, "id" | "to" | "templateName">;
+  /** As this run read it, before the claim wrote over its `handoverState`. */
+  emailLog: Pick<EmailLog, "id" | "to" | "templateName" | "handoverState">;
   claim: ReplayClaim;
   err: unknown;
 }): Promise<void> {
   const errorMessage = err instanceof Error ? err.message : String(err);
   const newAttempts = claim.attempts;
+  const firstCopyMayHaveArrived = emailLog.handoverState === "UNCONFIRMED";
   logger.error({ err, emailLogId: emailLog.id, attempt: newAttempts }, "Email retry failed");
   const restored = await prisma.emailLog
     .updateMany({
@@ -174,6 +181,7 @@ async function recordReplayFailure({ emailLog, claim, err }: {
         attempts: newAttempts,
         lastAttemptAt: new Date(),
         errorMessage,
+        ...(firstCopyMayHaveArrived ? { handoverState: "UNCONFIRMED" as const } : {}),
         /*
           AND CLEAR THE ENVIRONMENT BLOCK REASON (#3035 review). This row may
           have been failed by the environment gate earlier — undeclared role,
@@ -207,12 +215,13 @@ async function recordReplayFailure({ emailLog, claim, err }: {
     return;
   }
 
-  // Alert officers when email exhausts retries
+  // Alert officers when email exhausts retries. Try again hands an unconfirmed
+  // email back one below the ceiling, so its failure always lands here.
   if (newAttempts >= EMAIL_RETRY_MAX_ATTEMPTS) {
     await alertOfficersOfUndeliveredEmail({
       recipient: emailLog.to,
       templateName: emailLog.templateName,
-      attemptCount: newAttempts,
+      ...(firstCopyMayHaveArrived ? { stranded: "unconfirmed" as const } : { attemptCount: newAttempts }),
     });
   }
 }
@@ -599,10 +608,12 @@ export async function retryFailedEmails(): Promise<{
     // mail server (`HANDED_OVER`), so a crash from here leaves a row the
     // stranded-email sweep only flags. Every later write is guarded on
     // `replayClaim`, the same state.
+    // ALP-1121: `handoverState` is part of the guard because the claim writes
+    // over it and `recordReplayFailure` reads it from this run's copy of the row.
     const claimState = replayClaimState(emailLog.attempts + 1, new Date());
     const replayClaim: ReplayClaim = { id: emailLog.id, ...claimState };
     const claim = await prisma.emailLog.updateMany({
-      where: emailRetryClaimWhere(emailLog),
+      where: { ...emailRetryClaimWhere(emailLog), handoverState: emailLog.handoverState },
       data: {
         ...claimState,
         ...(retryHtml !== retainedHtml

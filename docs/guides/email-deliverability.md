@@ -349,14 +349,17 @@ with the default mail settings (longer if the mail server timeouts have been
 raised, up to about two and a half hours). If it had not reached the mail
 server, the retry job sends it, and you see nothing. An officer alert that its
 own feature sends again (a payment, refund, Stripe or unsent-notice alert) is
-left to that feature instead. Otherwise the row lands here, and every officer gets an email about
-it:
+left to that feature instead. Otherwise the row lands here, and every admin
+whose role can **edit** Support & System gets an email about it:
 
 - **May already have been delivered** on the row means the app stopped while
   the email was being handed over, so the recipient may have it. It is not
   sent again by itself. Ask the recipient, or check the booking, before you
   choose **Try again**: the confirmation warns that they may receive it twice.
-  If they have it, choose **Archive**.
+  If they have it, choose **Archive**. If you try again and that copy fails, the
+  row comes back with the same note and the same email goes out, because the
+  first copy may still have arrived. The failure reason is then the new
+  attempt's own (ALP-1121).
 - A failure reason starting **Never sent** means it never reached the mail
   server and no copy was kept. Some features send their email again by
   themselves, so check the recipient has not had a newer copy, then send a
@@ -455,7 +458,7 @@ shows:
 | A booking confirmation, pre-arrival reminder or guest payment link failed and was not retried | It carries a door code or payment link, so no copy is kept to retry | Follow **Send a fresh copy from the booking** and send a fresh copy; the failure archives itself once the copy has gone. If the booking has been deleted there is no link: contact the member directly, then archive the failure |
 | An email failed after a provider outage and the row has **Try again** | The retry job used all its attempts during the outage | Once the provider is working, choose **Try again**; the next retry run sends it |
 | A row says **May already have been delivered** | The app stopped while it was handing that email to the mail server, so it cannot tell whether it arrived | Check with the recipient. Choose **Try again** only if they did not get it; otherwise archive the row |
-| A failure says **Never sent** | The app stopped before handing the email over, and the message kept no copy | Send the recipient a fresh one from the booking or member, then archive the row |
+| A failure says **Never sent** | The app stopped before handing the email over, and the message kept no copy | First check that the recipient has not had a newer copy, as some features send their email again by themselves. If they have not, send a fresh one from the booking or member. Then archive the row |
 | A failure says it was not retried because recipient authorization context predates #2362 | The legacy booking email was retired fail-closed; this is a security retirement, not three provider send attempts | Follow the displayed instruction: regenerate a fresh email through the current booking workflow, manually re-send it only if it is still needed, then archive the failure |
 | The action buttons are greyed out | Your role has support view, not edit | Ask a full admin for Support & System edit access |
 | Lots of exhausted failures at once | A provider outage or misconfiguration | Check email delivery config in [`../../CONFIGURATION.md`](../../CONFIGURATION.md#email-delivery); once resolved, try again the rows that offer it and archive the rest |

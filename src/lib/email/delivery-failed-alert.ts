@@ -17,7 +17,7 @@ const FAILURE_ALERT_TEMPLATES: ReadonlySet<string> = new Set([
 
 type UndeliveredEmail = { recipient: string; templateName: string } & (
   | { /** Its retries ran out after this many attempts. */ attemptCount: number; stranded?: undefined }
-  | { /** The stranded-email sweep stopped it (#5298, INV-INT-043). */ stranded: InterruptedEmailOutcome }
+  | { /** The stranded-email sweep stopped it (#5298, INV-INT-043), or a Try again on one it flagged unconfirmed failed (ALP-1121). */ stranded: InterruptedEmailOutcome }
 );
 
 /**
@@ -60,7 +60,7 @@ async function composeAlert(email: UndeliveredEmail): Promise<{
 /**
  * Tell every officer that an email will not reach its recipient without them:
  * its retries ran out, or (#5298, INV-INT-043) a send interrupted by a crash
- * was found stranded. One writer for both, so the audience, the locked
+ * was found stranded, or was tried again and failed. One writer for all, so the audience, the locked
  * templates and the never-throw rule cannot drift apart.
  *
  * Never throws: it is called from a cron loop that must carry on. Skipped for

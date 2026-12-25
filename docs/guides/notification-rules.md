@@ -89,12 +89,12 @@ send that email again by itself (ALP-1115):
 
 | The alert's title | What to do |
 | --- | --- |
-| *Email delivery not confirmed* | The recipient may already have the email. Check with them before you press **Try again** in [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure), or they could get it twice |
+| *Email delivery not confirmed* | The recipient may already have the email. Check with them before you press **Try again** in [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure), or they could get it twice. If you press it and that copy fails, you get this alert again, because the first copy may still have arrived (ALP-1121) |
 | *Email delivery permanently failed*, saying the email was never sent | No copy was kept. Check the recipient has not had a newer copy, then send a fresh one |
 
 **Admin Email Failure**, also locked, has the title *Email delivery permanently
 failed* too. It says the email failed after several attempts and will not be
-retried.
+retried. It is not used for an email that may already have arrived.
 
 **Confirm pending guests now** asks whether to email the member (#5470). When
 the booking's saved card is charged, **Confirm and email member** sends the

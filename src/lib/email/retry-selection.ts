@@ -61,7 +61,9 @@ export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * #5298 (INV-INT-043): a `FAILED` row the stranded-email sweep flagged as
  * possibly delivered, still waiting for an officer. An officer's Try again
- * hands it back below the ceiling, and from then on it is an ordinary retry.
+ * hands it back below the ceiling, where it is an ordinary retry; if that
+ * retry fails, it is flagged again (ALP-1121), since the first copy may still
+ * have arrived.
  */
 export function isUnconfirmedDeliveryAwaitingOfficer(row: {
   attempts: number;
