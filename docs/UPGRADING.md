@@ -4161,7 +4161,8 @@ collected. Bookings settled before this change are not rewritten: after
 upgrading, whoever runs the club's booking system should run the settled-cash
 audit, `pnpm run payments:audit-ib-settled-cash`, as
 [`MAINTENANCE.md`](MAINTENANCE.md#audit-bank-transfer-receipts-settled-at-a-stale-figure-3979)
-describes.
+describes. Its last section lists organisations' late transfers an earlier
+version reported as account credit and never gave back (ALP-1111).
 
 ### List refunded totals left short (#3640, #4280)
 

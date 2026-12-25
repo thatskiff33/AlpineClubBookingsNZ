@@ -694,6 +694,20 @@ const MONEY_BRANCH_CASES: EmailRenderCase[] = [
       ),
   },
   {
+    // ALP-1111: a bank transfer whose amount nobody has settled: no figure, no promise.
+    id: "bookingCancelledTemplate:refund-club-to-check",
+    fn: "bookingCancelledTemplate",
+    render: () =>
+      bookingCancelledTemplate(
+        "Ada",
+        FIXED_DATE("2026-07-04T00:00:00.000Z"),
+        FIXED_DATE("2026-07-06T00:00:00.000Z"),
+        12000,
+        CLUB_FORMAT_TEST,
+        "club_to_check",
+      ),
+  },
+  {
     // #4084: a refund to the member's own card Stripe did not make is on its
     // way, in an info box. Its own pin, so the made case (`:minimal`) stays byte-identical.
     id: "bookingCancelledTemplate:refund-own-card-pending",

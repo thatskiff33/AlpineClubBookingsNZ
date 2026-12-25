@@ -24,10 +24,10 @@
  * this file so CI reaches it; it cleans its own `race-1068-` fixtures.
  */
 import type { PrismaClient } from "@prisma/client";
-import type { Invoice } from "xero-node";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
+import { organisationLateCash } from "./support/organisation-late-cash";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
@@ -47,11 +47,12 @@ const {
 
 const ASK_INTENT = "pi_race_1068_ask";
 const REFUND_NOTE_ID = "race-1068-refund-note";
-const ORGANISATION_ID = "race-1068-organisation";
 
 let prisma: PrismaClient;
 let payments: typeof import("@/lib/payment-transactions");
 let bookingCancel: typeof import("@/lib/booking-cancel");
+
+const { ORGANISATION_ID, organisationUnpaid, deliverCash, lateCash, withNoBedsLeft, closeHandBackTask } = organisationLateCash("race-1068", fixture, () => prisma);
 
 /** An edit's price as the booking holds it once saved. */
 const priceNow = (cents: number) => prisma.booking.update({ where: { id: BOOKING_ID }, data: { finalPriceCents: cents, totalPriceCents: cents } });
@@ -152,34 +153,8 @@ async function paymentAs(payment: Parameters<PrismaClient["payment"]["update"]>[
 
 const cancelNow = () => bookingCancel.cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
 
-/** An organisation's unpaid booking with its $100 correction in Xero. */
-async function organisationUnpaid(booking: { status: "CANCELLED" | "PAYMENT_PENDING" }): Promise<void> {
-  await bookInvoicedAndCutTo(20_000);
-  await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
-  await syncNote(CORRECTION, 10_000);
-  await prisma.organisation.upsert({ where: { id: ORGANISATION_ID }, create: { id: ORGANISATION_ID, name: "Race 1068 School" }, update: {} });
-  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID, ...booking } });
-}
-
 /** That booking cancelled: no cancel is left to fold what a late settle counts. */
 const organisationCancelledUnpaid = () => organisationUnpaid({ status: "CANCELLED" });
-
-/** `cashCents` arrives for it and is settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
-async function lateCash(cashCents: number | null, stored: Parameters<PrismaClient["payment"]["update"]>[0]["data"] = { refundedAmountCents: 2_500 }): Promise<void> {
-  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: stored });
-  await deliverCash(cashCents);
-}
-
-/** Xero's report of that cash, first or again. `null` is a payment Xero lists whose amount cannot be read. */
-async function deliverCash(cashCents: number | null): Promise<void> {
-  const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
-  const invoice = {
-    invoiceID: INVOICE_ID, invoiceNumber: "INV-4449", status: "PAID", total: 300,
-    ...(cashCents === null ? {} : { amountPaid: cashCents / 100 }),
-    payments: [{ paymentID: "race-1068-late-cash", amount: cashCents === null ? "unreadable" : cashCents / 100, status: "AUTHORISED" }], creditNotes: [],
-  } as unknown as Invoice;
-  await syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID], CLUB_FORMAT_TEST);
-}
 
 const rowsNow = async () =>
   prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: { id: "asc" }, select: { id: true, amountCents: true, refundedAmountCents: true, status: true } });
@@ -200,17 +175,6 @@ async function cardChargeOwedBack() {
 }
 
 const chargeRefundedCents = async (id: string) => (await prisma.paymentTransaction.findUniqueOrThrow({ where: { id }, select: { refundedAmountCents: true } })).refundedAmountCents;
-
-/** The one hand-back task the late cash raised, closed as paid by the REAL closer. */
-async function closeHandBackTask(cents: number): Promise<void> {
-  const task = await prisma.manualRefundTask.findFirstOrThrow({ where: { bookingId: BOOKING_ID, status: "OPEN" } });
-  expect(task).toMatchObject({ kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: cents });
-  const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
-  await resolveManualRefundTask(
-    { taskId: task.id, resolution: "completed", note: null, actingMemberId: MEMBER_ID, confirmedAmountCents: null, direction: null, recordedNightPrices: null },
-    CLUB_FORMAT_TEST,
-  );
-}
 
 (RUN ? describe : describe.skip)("a recount keeps a paid bank transfer's counted invoice corrections, against PostgreSQL (ALP-1068)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
@@ -663,42 +627,27 @@ async function closeHandBackTask(cents: number): Promise<void> {
 
     it("MUTATION NO BEDS LEFT: the settle cancels the organisation's booking and folds the correction, so $200 handed back leaves nothing to appeal for", async () => {
       await organisationUnpaid({ status: "PAYMENT_PENDING" });
-      const capacity = await import("@/lib/capacity");
-      const full = vi.spyOn(capacity, "checkCapacityForGuestRanges").mockResolvedValue({ available: false, minAvailable: 0, nightDetails: [] });
-      try {
-        await lateCash(20_000, { refundedAmountCents: 2_500, internetBankingHoldSlots: false });
-      } finally {
-        full.mockRestore();
-      }
+      await withNoBedsLeft(() => lateCash(20_000, { refundedAmountCents: 2_500, internetBankingHoldSlots: false }));
       expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
       expect(await rowsRefundedCents()).toBe(10_000);
       expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
-      // No task is raised here, so the officer's record of the hand-back is written as its writers write it.
-      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(0);
       const settled = await rowsNow();
       await deliverCash(20_000);
       expect(await rowsNow()).toEqual(settled);
-      await handBack(20_000);
+      await closeHandBackTask(20_000);
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
       await recount();
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
       expect(await appealCeilingCents()).toBe(0);
     });
 
-    it("MUTATION NO BEDS LEFT, CASH UNREADABLE: no task needs the room, so the correction is folded and $200 handed back leaves nothing to appeal for", async () => {
+    it("MUTATION NO BEDS LEFT, CASH UNREADABLE: the task leaves the counted correction out, so it is folded beside $200 and handing that back leaves nothing to appeal for", async () => {
       await organisationUnpaid({ status: "PAYMENT_PENDING" });
-      const capacity = await import("@/lib/capacity");
-      const full = vi.spyOn(capacity, "checkCapacityForGuestRanges").mockResolvedValue({ available: false, minAvailable: 0, nightDetails: [] });
-      try {
-        await lateCash(null, { refundedAmountCents: 2_500, internetBankingHoldSlots: false });
-      } finally {
-        full.mockRestore();
-      }
+      await withNoBedsLeft(() => lateCash(null, { refundedAmountCents: 2_500, internetBankingHoldSlots: false }));
       expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
-      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(0);
       expect(await rowsRefundedCents()).toBe(10_000);
       expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
-      await handBack(20_000);
+      await closeHandBackTask(20_000);
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
       await recount();
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);

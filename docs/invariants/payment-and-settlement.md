@@ -2352,9 +2352,9 @@ total at apply).
   `INV-PAY-062`, `INV-PAY-070`, `INV-PAY-063`, `INV-PAY-071`, `INV-PAY-064` and
   `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the retired
   fence and constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
-- **Late cash on a cancelled ORGANISATION-owned booking raises a hand-back task,
-  never account credit** (#3369): an organisation has no ledger, so the money
-  sits on the payments board and an admin is told.
+- **Late cash on an ORGANISATION-owned booking, already cancelled or cancelled by
+  that settle for want of beds, raises one hand-back task and an admin alert,
+  never account credit** (#3369, ALP-1111, `handBackOrganisationLateCash`).
 
 ## INV-PAY-067
 
@@ -4160,7 +4160,8 @@ _Split from `INV-PAY-057` (#3220)._
   measured against its total less the member's own applied credit and any
   applied correction or no-cash note, which moved no cash (#4095).
 - `pnpm run payments:audit-ib-settled-cash` lists receipts differing from the
-  recorded cash, and refunded totals beyond the rows.
+  recorded cash, refunded totals beyond the rows, and organisations' late cash
+  once reported as credited (ALP-1111).
 - Pinned by `settle-from-cash.test.ts`, `xero-inbound-reconciliation.test.ts`,
   `ib-settled-cash-audit.test.ts`, `caller-retried-alert-replay.test.ts` and
   `ib-settle-from-cash.realdb.test.ts`.
