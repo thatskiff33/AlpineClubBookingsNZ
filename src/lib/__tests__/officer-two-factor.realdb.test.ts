@@ -22,6 +22,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { frozenTestNow } from "@/lib/__tests__/helpers/clock";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -115,10 +116,10 @@ let twoFactor: typeof import("@/lib/two-factor");
           return client;
         });
       }) as typeof writerPool.connect;
-      appPrisma = new SeparatePrismaClient({
+      appPrisma = releaseOnDisconnect(new SeparatePrismaClient({
         adapter: new PrismaPg(writerPool),
         omit: PRISMA_CLIENT_GLOBAL_OMIT,
-      }) as unknown as PrismaClient;
+      })) as unknown as PrismaClient;
       await appPrisma.$connect();
       vi.doMock("@/lib/prisma", () => ({ prisma: appPrisma }));
       vi.resetModules();
@@ -126,7 +127,7 @@ let twoFactor: typeof import("@/lib/two-factor");
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", "race-4618");
-      prisma = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      prisma = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       await prisma.$connect();
       officer = await import("@/lib/officer-two-factor");
       officerGrace = await import("@/lib/officer-two-factor-grace");

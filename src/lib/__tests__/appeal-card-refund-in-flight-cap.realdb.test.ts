@@ -45,6 +45,7 @@ import { waitUntilReal } from "@/lib/__tests__/helpers/clock";
 import { raceSession } from "@/lib/__tests__/support/race-session-double";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { memberMoneyTestContext } from "@/lib/__tests__/support/member-money-fixtures";
+import { releaseOnDisconnect } from "@/lib/__tests__/support/release-on-disconnect";
 import { postHandBackObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { editRefundHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
@@ -443,7 +444,7 @@ async function promised(bookingId: string): Promise<number> {
   async function cardDebtWriter(bookingId: string, paymentId: string): Promise<{ held: Promise<number>; commit: () => Promise<void> }> {
     const { PrismaClient: Client } = await import("@prisma/client");
     const { createPrismaPgAdapter } = await import("@/lib/prisma-adapter");
-    const writerClient = new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) });
+    const writerClient = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     let release!: () => void;
     const committing = new Promise<void>((resolve) => { release = resolve; });
     let holding!: (pid: number) => void;

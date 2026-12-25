@@ -74,6 +74,7 @@ import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 // The harness's one shared Stripe double: pass-through unless a case hooks it.
@@ -597,7 +598,7 @@ function deferred() {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       holderClient = createSeparateClient("race-3403-holder");
       observerClient = createSeparateClient("race-3403-observer");

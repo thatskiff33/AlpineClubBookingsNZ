@@ -32,6 +32,7 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { stripeRaceHooks as stripeHooks } from "./support/stripe-race-double";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -238,7 +239,7 @@ let observerClient: PrismaClient;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = createSeparateClient("race-3402-lock-holder");
       observerClient = createSeparateClient("race-3402-observer");

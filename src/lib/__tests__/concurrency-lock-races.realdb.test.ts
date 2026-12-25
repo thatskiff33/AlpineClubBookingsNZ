@@ -32,6 +32,7 @@ import "./support/race-harness-env-guard";
 // #4234: after suite teardown, no queued Xero work may remain. Consumers also
 // check ownership before processing, so an earlier leak cannot be consumed away.
 import "./support/race-harness-outbox-guard";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 // #2363 reuses this suite's already-guarded, disposable hosted PostgreSQL but
 // creates/drops its own unique schema. Importing registers the trigger proofs in
 // the explicit CI race command without changing the workflow or making ordinary
@@ -275,6 +276,8 @@ import "./ib-settle-from-cash.realdb.test";
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-4449-` fixtures.
 import "./kept-settle-queued-cancel.realdb.test";
+// ALP-1068: a recount of a paid bank transfer keeps the invoice corrections counted on it, through the ask, the cancel and the void.
+import "./recounted-refunded-total.realdb.test";
 // #4449 review: a kept settle takes a card refund Stripe failed later off the total it decides (#4370).
 import "./kept-settle-failed-card-refund.realdb.test";
 // #4449 verify: one bank-transfer floor alert per payment per inbound credit-note sync.
@@ -1587,9 +1590,9 @@ describe("concurrency race DB safety guard (#1881)", () => {
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       baselineClientA = createSeparateClient("race-2361-baseline-a");
       baselineClientB = createSeparateClient("race-2361-baseline-b");

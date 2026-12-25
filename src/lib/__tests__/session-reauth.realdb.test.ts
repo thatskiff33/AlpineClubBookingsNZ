@@ -15,6 +15,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -48,7 +49,7 @@ let reauth: typeof import("@/lib/session-reauth");
       const client = (name: string) => {
         const own = new URL(url.toString());
         own.searchParams.set("application_name", name);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(own.toString()) }));
       };
       prisma = client("race-4616");
       await prisma.$connect();

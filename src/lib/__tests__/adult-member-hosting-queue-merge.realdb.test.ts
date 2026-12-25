@@ -22,6 +22,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import type { MemberContactCreateReservationPlan } from "@/lib/xero-contacts";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 
 /**
@@ -768,9 +769,9 @@ let deletionApprovalWasReleased: (typeof import("@/lib/deletion-request-decision
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       primary = createClient("race-2597-primary");
       ordinary = createClient("race-2597-ordinary");

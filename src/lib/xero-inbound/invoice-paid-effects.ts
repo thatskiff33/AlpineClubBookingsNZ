@@ -61,6 +61,7 @@ import {
   paidInvoiceFacts,
 } from "@/lib/xero-inbound/settle-from-cash";
 import { IB_RECEIPT_KEPT_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { foldCorrectionBesideHandBack } from "@/lib/xero-inbound/organisation-hand-back-fold";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
 import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
 import {
@@ -791,6 +792,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             if (journal) {
               await postHandBackObligation(tx, journal, { bookingId: settlementPayment.bookingId, taskId: task.id, amountCents: handBackCents, origin: "XERO", debtorRead: "plain" });
             }
+            await foldCorrectionBesideHandBack(tx, { paymentId: settlementPayment.id, handBackCents });
           }
           logger.warn(
             {
@@ -1202,6 +1204,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               },
               "Internet Banking payment on an organisation-owned booking that failed capacity: no member account to credit, so no credit was minted. Refund the organisation directly (#3369)."
             );
+            // Unreadable cash is minted as the whole receipt, which would leave the correction no room; no hand-back task is raised here to need it.
+            await foldCorrectionBesideHandBack(tx, { paymentId: fresh.id, handBackCents: cashUnverified ? 0 : mintableCents });
           }
           const existingCredit = lateCapacityCreditMemberId ? await tx.memberCredit.findFirst({
             where: {
