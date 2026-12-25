@@ -643,7 +643,7 @@ describe("#5535: a re-planned row an Undo raised keeps what it is owed for and s
 // #5535: C sent its own 40.00 and closed on a dashboard refund; an Undo then owed that 40.00 on E. C's refund fails later.
 describe("#5535: a refund whose debt an Undo has moved", () => {
   const CLOSED_AT = new Date("2026-06-20T00:00:10.000Z");
-  const sent = cardRefundOperationRefundMetadata({ bookingId: "booking-1", idempotencyKey: "payment_recovery_modification_refund_mod-1", stripeKeyPrefix: null });
+  const sent = cardRefundOperationRefundMetadata(row());
   const slice = (over: object = {}) => ({ paymentTransactionId: "txn-1", amountCents: 4_000, ...over });
   const c = row({ id: "op-c", status: "SUCCEEDED", nextRetryAt: null, succeededAt: CLOSED_AT, allocationPlan: [slice({ owedAgain: true })] });
   const e = (over: Partial<Row> = {}) =>
