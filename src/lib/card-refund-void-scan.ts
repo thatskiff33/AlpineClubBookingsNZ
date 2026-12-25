@@ -16,11 +16,12 @@
  * about a refund another note now covers. Until that run, a new refund on such
  * a payment may be asked about rather than raised.
  *
- * HOLDING NOTHING IS NOT BEING COVERED, and the mark is for good. A note can
- * hold nothing because another voided note took the gap, or because a refund
- * failed or a receipt was retired, so there is less for a note to answer. Such
- * a note stays unmarked, and may be asked about later: being asked twice is
- * the safer error (`readTidyWork`).
+ * HOLDING NOTHING IS NOT BEING COVERED, and nothing takes this mark off again:
+ * a hand-resolved reversal's number asks again only about notes an officer
+ * answered (`readSettledVoidedNotes`). A note can hold nothing because another
+ * voided note took the gap, or because a refund failed or a receipt was retired,
+ * so there is less for a note to answer. Such a note stays unmarked, and may be
+ * asked about later: being asked twice is the safer error (`readTidyWork`).
  *
  * "NONE NEEDED" OUTLIVED. A "none needed" note keeps the amount it was about
  * until something on this release trims it. An older release, back after a
@@ -36,6 +37,7 @@ import type { Prisma } from "@prisma/client";
 
 import { writeBankRefundVoidMarker } from "@/lib/bank-refund-void-follow-up";
 import { readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack } from "@/lib/bank-refund-void-marker";
+import { CARD_REFUND_VOID_ANSWERS, type CardRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
 import { readVoidedBankRefundNoteLinkIds } from "@/lib/bank-refund-void-scan";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
@@ -71,8 +73,8 @@ export interface CardRefundVoidToAnswer {
   paidByBank: boolean;
   /** An officer said it was handed back in cash (`CardRefundVoidedNote.noteWording`). */
   paidInCash: boolean;
-  /** Why an officer said none was needed, before that answer was taken back (`cardRefundVoidAskedAgainMessage` says when); null when none was. */
-  noneNeededBefore: { reason: string | null } | null;
+  /** What an officer answered, and why, before that answer was taken back (`cardRefundVoidAskedAgainMessage` says when); null when none was. */
+  answeredBefore: { answer: CardRefundVoidAnswer; reason: string | null } | null;
 }
 
 /** The card payments with a voided note not marked done with, oldest first. */
@@ -108,6 +110,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
     for (const note of voids?.notes ?? []) {
       if (!voids || note.awaitingOfficerCents <= 0) continue;
       const takenBack = readCardRefundVoidAnswerTakenBack(note.link.metadata);
+      const answeredBefore = CARD_REFUND_VOID_ANSWERS.find((answer) => answer === takenBack?.outcome);
       items.push({
         linkId: note.link.id,
         paymentId,
@@ -120,7 +123,7 @@ export async function readCardRefundVoidsToAnswer(): Promise<{ items: CardRefund
         retiredNotFoundInXero: retiredNotFoundInXero(note.link),
         paidByBank: note.paidByBank,
         paidInCash: note.noteWording === "cash",
-        noneNeededBefore: takenBack && { reason: takenBack.note ?? null },
+        answeredBefore: answeredBefore ? { answer: answeredBefore, reason: takenBack?.note ?? null } : null,
       });
     }
   }
@@ -157,11 +160,12 @@ const NO_TIDY_WORK: TidyWork = { spares: [], outlived: [] };
 /**
  * What the nightly run does to one payment's voided notes, among those turned
  * off by #4161's heal, whose record is final. Nothing at all while a card refund's
- * reversal is on its way to Xero (`INV-PAY-151`): it takes cover away when it lands,
- * so it is looked for before the cover is measured.
+ * reversal is on its way to Xero, or was resolved by hand and nobody has said yet whether
+ * its invoice was made (`INV-PAY-151`): it takes cover away once it is on record, so it is
+ * looked for before the cover is measured.
  */
 async function readTidyWork(db: Reader, paymentId: string): Promise<TidyWork> {
-  if ((await readPendingCardRefundReversalCents(db, paymentId, { leaveOutResolvedByHand: true })) > 0) return NO_TIDY_WORK;
+  if ((await readPendingCardRefundReversalCents(db, paymentId)) > 0) return NO_TIDY_WORK;
   const voids = await readPaymentVoids(db, paymentId);
   if (!voids) return NO_TIDY_WORK;
   const covered = new Map<string | null, boolean>();

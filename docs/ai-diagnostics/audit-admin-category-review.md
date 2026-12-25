@@ -915,6 +915,12 @@ running, then a Retry, a withdrawal or another attempt) and came back having mad
 object the app did not record over the queued or closed row, so the object has a durable
 trace. Filed `xero` beside the other Xero rows; nobody's readership changes.
 
+ALP-1102 then added one (`xero`; no totals since #5211, as above):
+`xero.refund_reversal_invoice.late_invoice_not_recorded`, the row a failed card refund's
+reversal writes when Xero answers with an invoice the app could not record, most often
+because its job was resolved by hand meanwhile. Filed `xero` beside the other late Xero
+rows; nobody's readership changes.
+
 The one-step central-server connection (triyder/AlpineClubBookingsNZ#97) then added
 one (`admin` 111 -> 112, 533 -> 534, MEASURED with `pnpm run audit:census`):
 `LODGE_CENTRAL_LINK_UPDATED` from the setup page's Link your lodges dialog

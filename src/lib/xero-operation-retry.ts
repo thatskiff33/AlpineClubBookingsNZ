@@ -98,6 +98,7 @@ import { queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import type { XERO_UNRECORDED_DOCUMENT_ERROR_CODES } from "@/lib/xero-operation-error-codes";
 
 export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
   "The payment was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
@@ -118,6 +119,7 @@ import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note
 import { findResolvedSiblingSince } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { holdsUnrecordedRefundNote, UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
+import { holdsUnrecordedReversalInvoice, NOT_AN_UNRECORDED_REVERSAL_INVOICE, UNRECORDED_REVERSAL_INVOICE_RETRY_REASON } from "@/lib/xero-unrecorded-reversal-invoice";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import {
   isStrayInvoiceAfterCloseOutcome,
@@ -203,8 +205,10 @@ async function refuseSubscriptionInvoiceRetryWithNothingToDo(chargeId: string): 
  * active-correlation-key index refusing a second live row (the caller's own
  * flow already queued this attempt again), is a 409. The claim also loses to a
  * resolve (#3635, INV-INT-025) or a mark non-replayable (ALP-1119) landing
- * after the read, and says so through `throwLostRetryClaim`. Applied-credit rows are retry-only and stay outside
- * this helper, with no resolved guard on their claim.
+ * after the read, and says so through `throwLostRetryClaim`; and to an
+ * unrecorded reversal invoice named on the row after the read, whose code this
+ * write would clear (ALP-1102, `INV-INT-055`). Applied-credit rows are retry-only
+ * and stay outside this helper, with no resolved guard on their claim.
  *
  * #3994 review F1: a sibling for the same document (same correlation key) an
  * officer resolved after this row was queued makes the outbox cancel it unsent
@@ -231,7 +235,7 @@ async function requeueOutboxRowForRetry(
   // with a request the outbox cannot claim (`returnOutboxRowToPending`).
   const queued = await returnOutboxRowToPending({
     operationId,
-    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null, replayable: true },
+    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
     data: UNCLAIMED,
     request: requestPayload ? { replace: requestPayload as Prisma.InputJsonObject } : { keep: true },
   }).catch((error: unknown) => {
@@ -381,6 +385,34 @@ export class XeroOperationNotReplayableError extends XeroOperationRetryError {
 }
 
 /**
+ * ALP-1102 (`INV-INT-055`): the row names a reversal invoice Xero made that the
+ * app could not record. Nothing ran and a requeue would be refused too, so the
+ * queued-retry drain closes its row as skipped.
+ */
+export class XeroOperationUnrecordedReversalError extends XeroOperationRetryError {
+  constructor() {
+    super(UNRECORDED_REVERSAL_INVOICE_RETRY_REASON, 409);
+    this.name = "XeroOperationUnrecordedReversalError";
+  }
+}
+
+/** Why each document Xero made and the app could not record is not retried, and which rows hold one. Keyed on every such code, so another does not compile without its answer. */
+const UNRECORDED_DOCUMENT_RETRY = {
+  REFUND_NOTE_UNRECORDED: { heldBy: holdsUnrecordedRefundNote, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON },
+  REVERSAL_INVOICE_UNRECORDED: { heldBy: holdsUnrecordedReversalInvoice, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON },
+} satisfies Record<(typeof XERO_UNRECORDED_DOCUMENT_ERROR_CODES)[number], { heldBy: (row: RetryableOperation) => boolean; reason: string }>;
+
+function unrecordedDocumentRetryReason(operation: RetryableOperation): string | null {
+  return Object.values(UNRECORDED_DOCUMENT_RETRY).find(({ heldBy }) => heldBy(operation))?.reason ?? null;
+}
+
+/** Only the reversal's queued retry closes as skipped. A refund note's goes on closing FAILED, as it did before ALP-1102 (#4688). */
+function unsupportedRetryError(operation: RetryableOperation, reason: string | null | undefined): XeroOperationRetryError {
+  if (holdsUnrecordedReversalInvoice(operation)) return new XeroOperationUnrecordedReversalError();
+  return new XeroOperationRetryError(reason ?? "This Xero operation cannot be retried.");
+}
+
+/**
  * A retry claim matched nothing. If an officer resolved the row in between,
  * say so with the resolved error, so the queued-retry drain closes its row as
  * skipped rather than failed and nobody is told a second retry exists.
@@ -388,10 +420,11 @@ export class XeroOperationNotReplayableError extends XeroOperationRetryError {
 async function throwLostRetryClaim(operationId: string, message: string): Promise<never> {
   const current = await prisma.xeroSyncOperation.findUnique({
     where: { id: operationId },
-    select: { manuallyResolvedAt: true, queueType: true, requestPayload: true, replayable: true },
+    select: { manuallyResolvedAt: true, queueType: true, requestPayload: true, replayable: true, lastErrorCode: true },
   });
   if (current) refuseRetryIfResolvedInXero(current);
   if (current?.replayable === false) throw new XeroOperationNotReplayableError();
+  if (current && holdsUnrecordedReversalInvoice(current)) throw new XeroOperationUnrecordedReversalError();
   throw new XeroOperationRetryError(message, 409);
 }
 
@@ -863,8 +896,8 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
   if (isResolvedInXeroForRetry(operation)) {
     return { supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON };
   }
-  // #4688 (`INV-INT-035`): Xero made this row's note and the app could not record it.
-  if (holdsUnrecordedRefundNote(operation)) return { supported: false, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON };
+  const unrecorded = unrecordedDocumentRetryReason(operation);
+  if (unrecorded) return { supported: false, reason: unrecorded };
 
   if (!operation.replayable) {
     return {
@@ -1280,7 +1313,7 @@ export async function retryXeroSyncOperation(
   if (!operation.replayable) throw new XeroOperationNotReplayableError(400);
   const retryMeta = getXeroOperationRetryMeta(operation);
   if (!retryMeta.supported) {
-    throw new XeroOperationRetryError(retryMeta.reason ?? "This Xero operation cannot be retried.");
+    throw unsupportedRetryError(operation, retryMeta.reason);
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
 

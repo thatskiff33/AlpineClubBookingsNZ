@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app";
 import { explainXeroFailure, type XeroFailureKind } from "@/lib/xero-failure-explanation";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-stale-operations";
-import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
+import { unrecordedReversalInvoiceMessage } from "@/lib/xero-unrecorded-reversal-invoice";
 
 function xeroBody(message: string): string {
   return JSON.stringify({
@@ -178,6 +181,39 @@ describe("explainXeroFailure: codes the app names itself", () => {
       expect(result.nextStep).toContain("Do not retry");
       expect(result.nextStep).toContain("Resolve by hand");
     }
+  });
+});
+
+describe("explainXeroFailure: a reversal invoice Xero made and the app could not record (ALP-1102, INV-INT-054)", () => {
+  const invoiceId = "3f1c2d4e-1111-4222-8333-444455556666";
+  const explain = (message: string | null) => explainXeroFailure({ code: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE, message, entityType: "INVOICE" });
+
+  it("MUTATION: says not to retry and links to the invoice, whether or not Mark failed wrote over the start of the message", () => {
+    const named = redactSensitiveText(unrecordedReversalInvoiceMessage(invoiceId, false));
+    for (const message of [named, `Operation was stuck RUNNING past the staleness threshold and was marked FAILED by an operator. The last error recorded before it stuck: ${named}`]) {
+      const result = explain(message);
+      expect(result.kind).toBe("REVERSAL_NOT_RECORDED");
+      expect(result.nextStep).toContain("Do not retry");
+      expect(`${result.whatItMeans} ${result.nextStep}`).toContain("Stripe");
+      expect(result.xeroLink?.url).toBe(buildXeroInvoiceUrl(invoiceId));
+    }
+  });
+
+  it("still says so, with no link, when the message was blanked or is gone", () => {
+    for (const message of [null, "[REDACTED]"]) {
+      const result = explain(message);
+      expect(result.kind).toBe("REVERSAL_NOT_RECORDED");
+      expect(result.nextStep).toContain("Do not retry");
+      expect(result.xeroLink ?? null).toBeNull();
+    }
+  });
+
+  it("MUTATION: another refund's invoice gets its own words: this refund needs one of its own, and none is voided", () => {
+    const result = explain(unrecordedReversalInvoiceMessage(invoiceId, true));
+    expect(result.nextStep).not.toBe(explain(unrecordedReversalInvoiceMessage(invoiceId, false)).nextStep);
+    expect(result.nextStep).toContain("Do not retry");
+    expect(JSON.stringify(result)).toContain("belongs to another failed refund");
+    expect(result.nextStep).not.toMatch(/void/i);
   });
 });
 

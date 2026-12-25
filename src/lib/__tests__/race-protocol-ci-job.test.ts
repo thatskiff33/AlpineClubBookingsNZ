@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseWorkflowYaml, type WorkflowJob } from "../../../scripts/lib/workflow-yaml.mjs";
-import { RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME } from "./helpers/ci-workflow";
+import { OWN_JOB_FILES } from "../../../scripts/ci/realdb-files.mjs";
+import { RACE_PROTOCOL_JOB_ID, RACE_PROTOCOL_STEP_NAME, VERIFY_GATE, verifyPolledJobs } from "./helpers/ci-workflow";
 
 /**
  * #5672: the advisory-lock race protocol runs in a job of its own, and that job
@@ -30,17 +31,11 @@ const job = jobs[RACE_PROTOCOL_JOB_ID] as WorkflowJob;
 // pin it too, each for its own reason.
 const NAME = "Advisory-lock race protocol";
 const PROTOCOL_FILE = "src/lib/__tests__/concurrency-lock-races.realdb.test.ts";
-const GATE = "node scripts/ci/require-test-shards.mjs";
+const NO_SKIP_STEP_NAME = "Require the race protocol to have really run";
+const REPORT = '"$RUNNER_TEMP/race-protocol-report.json"';
 
 const steps = () => (job.steps ?? []) as Array<Record<string, unknown>>;
 const step = (name: string) => steps().find((candidate) => candidate.name === name);
-
-/** The `--job` names of every gate poll in `verify`: quoted or bare, as the workflow writes them. */
-function verifyPolledJobs(): string[] {
-  const polls = ((jobs.verify?.steps ?? []) as Array<{ run?: string }>).filter((candidate) => candidate.run?.startsWith(`${GATE} `));
-  expect(polls, "verify has exactly one gate poll").toHaveLength(1);
-  return [...String(polls[0]?.run).matchAll(/--job (?:"([^"]+)"|(\S+))/g)].map((match) => match[1] ?? match[2] ?? "");
-}
 
 describe("the advisory-lock race protocol's own CI job (#5672)", () => {
   it("is one job with one name, and runs the protocol file in exactly one step of ci.yml", () => {
@@ -65,12 +60,13 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
   it("is required through verify's same-attempt poll, by the exact display name", () => {
     // MUTATION (#5672): dropping `--job "Advisory-lock race protocol"` from the poll fails with
     // "expected [ 'Typecheck', 'Lint', … ] to include 'Advisory-lock race protocol'".
-    expect(verifyPolledJobs()).toContain(String(job.name));
+    const polls = (jobs.verify?.steps ?? []).filter((candidate) => String(candidate.run ?? "").startsWith(`${VERIFY_GATE} `));
+    expect(polls, "verify has exactly one gate poll").toHaveLength(1);
+    expect(verifyPolledJobs(jobs)).toContain(String(job.name));
     // Not a second required context: branch protection is untouched, and a
     // required name for this job would be a settings change (CONTRIBUTING.md).
-    const poll = ((jobs.verify?.steps ?? []) as Array<Record<string, unknown>>).find((candidate) => String(candidate.run ?? "").startsWith(`${GATE} `));
-    expect(poll?.if).toBeUndefined();
-    expect(poll?.["continue-on-error"]).toBeUndefined();
+    expect(polls[0]?.if).toBeUndefined();
+    expect(polls[0]?.["continue-on-error"]).toBeUndefined();
   });
 
   it("can never be skipped, cancelled out of the gate or made advisory", () => {
@@ -144,9 +140,22 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     expect(run.env?.RUN_CONCURRENCY_RACE_TESTS).toBe("1");
     // The URL comes from the validated step through `GITHUB_ENV`, never restated here.
     expect(run.env?.CONCURRENCY_RACE_DATABASE_URL).toBeUndefined();
-    expect(run.run).toBe(`pnpm exec vitest run ${PROTOCOL_FILE}`);
+    // The one file, no filter, and a JSON report for the last step to measure.
+    expect(run.run).toBe(`pnpm exec vitest run ${PROTOCOL_FILE} --reporter=default --reporter=json --outputFile.json=${REPORT}`);
     expect((step("Migrate dedicated advisory-lock race database") as { env?: Record<string, string> }).env?.DATABASE_URL).toBe(
       "${{ env.CONCURRENCY_RACE_DATABASE_URL }}",
     );
+  });
+
+  it("fails when the protocol file did not run or skipped a test, being the only job that runs it (ALP-1137)", () => {
+    // No shard runs the file any more, so a skip here has nothing behind it. A
+    // literal entry: an emptied list would hand the file back to a shard.
+    expect(OWN_JOB_FILES).toContainEqual({ file: PROTOCOL_FILE, job: RACE_PROTOCOL_JOB_ID });
+    const names = steps().map((candidate) => String(candidate.name));
+    // Last, right after the run, on the run's own report.
+    // MUTATION (ALP-1137): dropping the list entry fails with "expected [] to deep equally contain";
+    // removing the step with "expected [ …(2) ] to deeply equal [ …(2) ]".
+    expect(names.slice(-2)).toEqual([RACE_PROTOCOL_STEP_NAME, NO_SKIP_STEP_NAME]);
+    expect(step(NO_SKIP_STEP_NAME)?.run).toBe(`node scripts/ci/check-realdb-ran.mjs ${REPORT} --job ${RACE_PROTOCOL_JOB_ID}`);
   });
 });

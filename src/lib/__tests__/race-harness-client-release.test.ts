@@ -13,11 +13,13 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { importedTestFiles } from "./helpers/imported-test-files";
 import { releaseOnDisconnect } from "./support/release-on-disconnect";
-import { stripCommentsAndStrings } from "./support/strip-comments";
+import { stripComments, stripCommentsAndStrings } from "./support/strip-comments";
 
-const TESTS = path.join(process.cwd(), "src/lib/__tests__");
-const HARNESS = "concurrency-lock-races.realdb.test.ts";
+const TESTS = "src/lib/__tests__";
+const HARNESS = `${TESTS}/concurrency-lock-races.realdb.test.ts`;
+const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 
 class FakeClient {
   disconnects = 0;
@@ -92,13 +94,13 @@ function clientsBuilt(source: string): [number, number] {
 }
 
 describe("the race harness's own clients", () => {
-  const harness = readFileSync(path.join(TESTS, HARNESS), "utf8");
-  const suites = [HARNESS, ...[...harness.matchAll(/^import "\.\/([\w-]+\.realdb\.test)";/gm)].map(([, name]) => `${name}.ts`)];
-  const built = suites.map((file) => ({ file, clients: clientsBuilt(readFileSync(path.join(TESTS, file), "utf8")) }));
+  const harness = read(HARNESS);
+  const suites = [HARNESS, ...importedTestFiles(HARNESS, stripComments(harness))];
+  const built = suites.map((file) => ({ file, clients: clientsBuilt(read(file)) }));
 
   it("reads the suites the harness imports, and the clients they build", () => {
-    expect(suites).toContain("lodge-admission-races.realdb.test.ts");
-    expect(built.find(({ file }) => file === "lodge-admission-races.realdb.test.ts")?.clients).toEqual([2, 2]);
+    expect(suites).toContain(`${TESTS}/lodge-admission-races.realdb.test.ts`);
+    expect(built.find(({ file }) => file === `${TESTS}/lodge-admission-races.realdb.test.ts`)?.clients).toEqual([2, 2]);
     expect(clientsBuilt("const a = new PrismaClient({}); // releaseOnDisconnect(new PrismaClient({}))")).toEqual([1, 0]);
     expect(clientsBuilt("db = new Client({ adapter: a }); pg = new Client({ connectionString: b });")).toEqual([1, 0]);
   });

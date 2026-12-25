@@ -1398,7 +1398,7 @@ _Legacy: settles tasks raised before #4317._
   own run, the nightly check and its list (before its limit), the repair tool,
   and an officer's Retry (409). A run held in full closes `CANCELLED` with `skippedAwaitingOfficer`.
 - **Somebody is told.** Stuck States lists each note and the nightly check
-  alerts (counts and payment ids only). A note retired as missing in Xero
+  alerts (counts and payment ids only). A note missing in Xero
   is held too, never replaced.
 - **One answer, once** (`answerVoidedCardRefundNote`): a new note, one already
   made, or none needed. It moves no money and covers only the amount shown,
@@ -1406,8 +1406,9 @@ _Legacy: settles tasks raised before #4317._
   "none needed" back: the officer is asked again. The nightly run settles one
   an older release missed.
 - **Holding nothing is not being covered.** Each night a voided note is marked
-  spare, for good, only when live notes cover every refund, failed ones too (a
-  close's note: when the close's own do), and no reversal is pending.
+  spare only when live notes cover every refund, failed ones too (a close's
+  note: when the close's own do), and no reversal is pending. Nothing undoes
+  that mark.
 - **A "Paid another way" close's voided note** is listed, sized by its own
   record (`INV-PAY-122`), holds back that close alone, and never comes off the
   card ask.
