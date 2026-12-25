@@ -76,6 +76,13 @@ export function contendedWriteRefusalSentence(status: number, body: unknown, fal
   );
 }
 
+/** {@link contendedWriteRefusalSentence} as the error a write throws, for a reply not yet read. */
+export async function contendedWriteRefusal(response: Response, fallback: string): Promise<ApiRefusalError> {
+  return new ApiRefusalError(
+    contendedWriteRefusalSentence(response.status, await readApiErrorBody(response), fallback),
+  );
+}
+
 /**
  * How a refused write is worded (#5347). A 4xx is the route's sentence, or
  * `failed` where it sent none (a bare 403 is the shared save reason); a server

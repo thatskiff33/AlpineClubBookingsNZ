@@ -24,11 +24,8 @@ import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope"
 import { getAdminPage } from "@/lib/admin-hubs"
 import { FocusedActionError } from "@/components/focused-action-error"
 import { refusalMessageOr } from "@/lib/api-error-message"
-import {
-  loadRefusalFromResponse,
-  saveErrorMessage,
-  saveRefusalFromResponse,
-} from "@/hooks/use-section-edit-state"
+import { contendedWriteRefusal } from "@/hooks/refused-write"
+import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 
 const VIEW_FORBIDDEN_REASON =
@@ -300,13 +297,13 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       resetForm()
       setSavesLanded((count) => count + 1)
       fetchChores()
     } catch (err) {
-      failAction(saveErrorMessage(err, fallback), requestedScope)
+      failAction(refusalMessageOr(err, fallback), requestedScope)
     } finally {
       setSaving(false)
     }
@@ -320,11 +317,11 @@ export default function ChoresPage() {
     const fallback = "Failed to delete"
     try {
       const res = await fetch(`/api/admin/chores/${id}`, { method: "DELETE" })
-      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
-      failAction(saveErrorMessage(err, fallback), requestedScope)
+      failAction(refusalMessageOr(err, fallback), requestedScope)
     }
   }
 
@@ -339,11 +336,11 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !chore.active }),
       })
-      if (!res.ok) throw await saveRefusalFromResponse(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
-      failAction(saveErrorMessage(err, fallback), requestedScope)
+      failAction(refusalMessageOr(err, fallback), requestedScope)
     }
   }
 
