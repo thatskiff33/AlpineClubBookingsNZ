@@ -238,7 +238,7 @@ describe("a chore write that fails says what happened (ALP-1100)", () => {
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
       error:
-        "This chore is on a past or current roster, so it cannot be deleted. Deactivate it instead to keep it off new rosters.",
+        "This chore is on at least one roster, so it cannot be deleted. Deactivate it instead to keep it off new rosters.",
     });
     expect(mockCreateAuditLog).not.toHaveBeenCalled();
   });

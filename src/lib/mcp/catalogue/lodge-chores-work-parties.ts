@@ -77,7 +77,7 @@ export const LODGE_CHORE_WORK_PARTY_MCP_ACTIONS: readonly McpAction[] = [
     id: "delete_chore_template",
     title: "Delete a chore",
     summary:
-      "Officer: deletes a chore (`id` from `list_chore_templates`). Refused while any past or current roster has it: set `active` false with `update_chore_template` instead, which keeps it off rosters suggested from then on. It cannot be undone. Answers `success`.",
+      "Officer: deletes a chore (`id` from `list_chore_templates`). Refused while any roster, past or future, has it: set `active` false with `update_chore_template` instead, which keeps it off rosters suggested from then on. It cannot be undone. Answers `success`.",
     method: "DELETE",
     path: "/api/admin/chores/[id]",
     params: routeIdParamsSchema,

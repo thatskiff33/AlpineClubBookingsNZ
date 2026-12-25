@@ -20,7 +20,7 @@ import { transactionContendedResponse } from "@/lib/transaction-contended-respon
 // AI app action `update_chore_template` offers the same fields (ALP-722).
 
 const CHORE_ON_ROSTER_MESSAGE =
-  "This chore is on a past or current roster, so it cannot be deleted. Deactivate it instead to keep it off new rosters."
+  "This chore is on at least one roster, so it cannot be deleted. Deactivate it instead to keep it off new rosters."
 
 function choreNotFoundResponse() {
   return NextResponse.json({ error: "Chore not found" }, { status: 404 })
