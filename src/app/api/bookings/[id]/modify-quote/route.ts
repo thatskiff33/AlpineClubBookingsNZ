@@ -47,7 +47,6 @@ import {
 } from "@/lib/booking-policy-exceptions";
 import {
   editedBookingTotalCents,
-  NegativeEditedHeadlineError,
   NegativeStoredGuestTotalError,
   refuseNegativeStoredGuestTotals,
   withUnattachedStrandMoney,
@@ -172,7 +171,7 @@ import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-requ
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import logger from "@/lib/logger";
-import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
+import { editQuotePricingRefusalResponse } from "@/lib/booking-edit-quote-pricing-refusal";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -1552,13 +1551,8 @@ export async function POST(
         })
         : null;
   } catch (error) {
-    // Review round 2: the save refuses an edit that would carry a frozen
-    // headline below zero in these words; the preview says the same.
-    if (error instanceof NegativeEditedHeadlineError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    const missingRate = missingNightlyRateResponse(error, "Booking edit quote refused: no nightly rate", { forOfficer: isAdmin });
-    if (missingRate) return missingRate;
+    const refused = editQuotePricingRefusalResponse(error, { forOfficer: isAdmin });
+    if (refused) return refused;
     logger.error({ err: error, bookingId }, "Failed to price booking modification quote");
     return NextResponse.json(
       { error: "Unable to price the requested future-night changes" },
@@ -1716,11 +1710,8 @@ export async function POST(
       newTotalPriceCents = editedBookingTotalCents(booking, priceBreakdown.totalPriceCents);
     }
   } catch (error) {
-    if (error instanceof NegativeEditedHeadlineError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    }
-    const missingRate = missingNightlyRateResponse(error, "Booking edit quote refused: no nightly rate", { forOfficer: isAdmin });
-    if (missingRate) return missingRate;
+    const refused = editQuotePricingRefusalResponse(error, { forOfficer: isAdmin });
+    if (refused) return refused;
     if (error instanceof MembershipTypeBookingPolicyError) {
       // Finding 2 (privacy re-review of MG3 #2308). The membership-type refusal
       // is D-8's FOURTH collapsing refusal, so when it collapsed it owes the

@@ -79,14 +79,13 @@ import {
 import {
   resolveGuestRateMembershipTypes,
   assertMembershipTypeBookingAllowed,
-  MembershipTypeBookingPolicyError,
   priceBookingGuestsWithMembershipTypePolicy,
 } from "@/lib/membership-type-policy";
 import {
   toEditTimeGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
-import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
+import { isPricingRefusal } from "@/lib/booking-edit-pricing-refusal";
 import {
   deletePromoRedemptionAndAdjustCount,
   lockAndRefreshPromoCodeUsage,
@@ -1734,7 +1733,7 @@ export async function calculateModifiedPricing(
       // (the plan's own guards do not raise one today, but re-throwing keeps this
       // from ever swallowing one that is added later). A night with no rate is
       // the caller's to answer, in its reader's words.
-      if (error instanceof ApiError || error instanceof MissingNightlyRateError) {
+      if (error instanceof ApiError || isPricingRefusal(error)) {
         throw error;
       }
       logger.error(
@@ -1879,9 +1878,7 @@ export async function calculateModifiedPricing(
       };
     }
   } catch (error) {
-    if (error instanceof MembershipTypeBookingPolicyError || error instanceof MissingNightlyRateError) {
-      throw error;
-    }
+    if (isPricingRefusal(error)) throw error;
     throw new ApiError(NO_SEASON_RATE_MESSAGE, 400);
   }
   // #4317 review H1: the headline moves only by what the edit changed on its

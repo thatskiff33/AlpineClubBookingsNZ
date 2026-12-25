@@ -75,8 +75,8 @@ import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modific
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
 import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 import logger from "@/lib/logger";
+import { isPricingRefusal } from "@/lib/booking-edit-pricing-refusal";
 import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
-import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { parseJsonRequestBody } from "@/lib/api-json";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
@@ -633,9 +633,7 @@ export async function POST(
           skipAuthorization: isAdmin,
         });
       } catch (error) {
-        if (error instanceof MembershipTypeBookingPolicyError || error instanceof MissingNightlyRateError) {
-          throw error;
-        }
+        if (isPricingRefusal(error)) throw error;
         throw new ApiError(
           "No season rate found for the booking dates",
           400
@@ -1314,11 +1312,8 @@ export async function POST(
       { message: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, context: { bookingId } },
     );
     if (contended) return contended;
-    const hostingRetry = hostingCoverageParticipantRetryResponse(err);
-    if (hostingRetry) return hostingRetry;
-    // Thrown while pricing, before the add writes anything.
-    const missingRate = missingNightlyRateResponse(err, "Guest add refused: no nightly rate; nothing was saved", { forOfficer: isAdmin });
-    if (missingRate) return missingRate;
+    const refused = hostingCoverageParticipantRetryResponse(err) ?? missingNightlyRateResponse(err, "Guest add refused: no nightly rate; nothing was saved", { forOfficer: isAdmin });
+    if (refused) return refused;
     // #3451: the create route's code, with a sentence pointing at Edit Booking.
     if (err instanceof OwnDependantIdentityRefusedError) {
       return NextResponse.json(

@@ -4,9 +4,7 @@ import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-host
 import { isDateOnlyOverrideViolation } from "@/lib/booking-modify-quote-request";
 import { batchModifySchema } from "@/lib/booking-modify-request";
 import { editQuotedFiguresRefusal, requireEditQuotedFigures } from "@/lib/edit-quoted-figures";
-import {
-  guestRequestSchemaError,
-} from "@/lib/booking-guest-stay-range-input";
+import { guestRequestSchemaError } from "@/lib/booking-guest-stay-range-input";
 
 import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import {
@@ -230,11 +228,8 @@ export async function PUT(
       { message: TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE, context: { bookingId } },
     );
     if (contended) return contended;
-    const hostingRetry = hostingCoverageParticipantRetryResponse(err);
-    if (hostingRetry) return hostingRetry;
-    // Thrown while pricing, inside the edit's transaction, which rolled back.
-    const missingRate = missingNightlyRateResponse(err, "Booking edit refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });
-    if (missingRate) return missingRate;
+    const refused = hostingCoverageParticipantRetryResponse(err) ?? missingNightlyRateResponse(err, "Booking edit refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });
+    if (refused) return refused;
     // #3451 (`INV-GUEST-019`): an added guest is named as one of the owner's
     // recorded dependants with no live answer. The create route's body and code;
     // `onBehalf` is ownership, not role — an officer's OWN booking reads as theirs.

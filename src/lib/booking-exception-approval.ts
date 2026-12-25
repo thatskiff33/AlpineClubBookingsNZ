@@ -2,7 +2,6 @@ import type { AgeTier, BookingStatus } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 
-import { ApiError } from "@/lib/api-error";
 import { parseDateOnly } from "@/lib/date-only";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
@@ -42,7 +41,7 @@ import { sendBookingPolicyExceptionApprovedEmail } from "@/lib/email";
 import { BOOKABLE_AGE_TIER_VALUES } from "@/lib/age-tier-schema";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
-import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
+import { missingRateForOfficer } from "@/lib/booking-edit-pricing-refusal";
 import {
   DEFAULT_BOOKING_PAYMENT_METHOD,
   type BookingPaymentMethod,
@@ -762,16 +761,6 @@ export function buildPolicyExceptionApprovalHooks(
 // ---------------------------------------------------------------------------
 // Executors
 // ---------------------------------------------------------------------------
-
-/**
- * What an executor throws for `error`: a guest-night with no rate as the officer's
- * refusal, since they can set it, and anything else unchanged. Either rolls back.
- */
-function missingRateForOfficer(error: unknown): unknown {
-  return error instanceof MissingNightlyRateError
-    ? new ApiError(missingNightlyRateOfficerMessage(), 400)
-    : error;
-}
 
 async function executeApprovedModification(args: {
   tx: PrismaTransactionClient;
