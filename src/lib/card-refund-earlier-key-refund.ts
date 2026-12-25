@@ -20,6 +20,7 @@ import type { PaymentRecoveryOperation } from "@prisma/client";
 import type Stripe from "stripe";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { cardRefundOperationStripeKeyPrefix } from "@/lib/card-refund-stripe-key-prefix";
 import {
   attributeRecordedRefunds,
@@ -36,17 +37,23 @@ import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-sli
 export type CardRefundSenderRow = Pick<PaymentRecoveryOperation, "id" | "type" | "idempotencyKey" | "stripeKeyPrefix" | "bookingId" | "allocationPlan">;
 
 /**
- * The rows a slice's debt has been sent by, and the failed refunds that moved it
- * without proof of which row's debt they paid.
+ * The rows a slice's debt has been sent by, each with the slice it was sent as,
+ * and the failed refunds that moved it without proof of which row's debt they paid.
  */
-type DebtSenders = { rows: ReadonlySet<CardRefundSenderRow>; unproved: string[] };
+type SentSlice = { row: CardRefundSenderRow; slice: RefundAllocationSlice };
+type DebtSenders = { sent: readonly SentSlice[]; unproved: string[] };
 
 const sliceKeyOf = (refund: Stripe.Refund | undefined) => refund?.metadata?.[REFUND_SLICE_KEY_METADATA];
 
 /** Not the app's: no app door's metadata (`cardRefundDoorOf`), and no slice key, which only the app stamps. */
 export const madeOutsideApp = (refund: Stripe.Refund) => sliceKeyOf(refund) === undefined && cardRefundDoorOf(refund.metadata) === "outside-app";
 
+const buildsKey = ({ row, slice }: SentSlice, key: string) => isRefundSliceKeyOfAnyGeneration(key, cardRefundOperationStripeKeyPrefix(row), slice);
+
 const rowMarks = (row: CardRefundSenderRow) => madeRefundIdsOfPlan(parseRefundAllocationPlan(row.allocationPlan));
+
+const unpaidOnCharge = (row: CardRefundSenderRow, paymentTransactionId: string) =>
+  (parseRefundAllocationPlan(row.allocationPlan) ?? []).filter((each) => each.paymentTransactionId === paymentTransactionId && !each.madeRefundId);
 
 /**
  * The rows this slice's debt has been sent by: its own, the row whose refund's
@@ -57,48 +64,59 @@ const rowMarks = (row: CardRefundSenderRow) => madeRefundIdsOfPlan(parseRefundAl
  * whose slice key it carries. Failing both, a refund the app did not make can
  * only have answered the debt it moved (INV-PAY-176); one it did make, or one
  * Stripe does not list, proves nothing.
+ *
+ * A row that owes a debt AGAIN (`cardRefundStillOwedSource`) was raised by an
+ * officer's Undo or a part "Paid another way" close, not by a failure, so its
+ * debt was also sent by the row it came off (`carriedFrom`). An Undo moves the
+ * slice whole. A part close leaves a rest of other cents, so there the row's own
+ * unpaid slices on the charge are what it sent.
  */
 function rowsThatSentSlice(
   operationId: string,
   slice: RefundAllocationSlice,
   rows: ReadonlyMap<string, CardRefundSenderRow>,
+  carriedFrom: ReadonlyMap<string, string>,
   listed: ReadonlyMap<string, Stripe.Refund>,
 ): DebtSenders {
-  const makersOf = (refundId: string) =>
+  const makersOf = (refundId: string, slice: RefundAllocationSlice) =>
     [...rows.values()].filter((row) => {
       const key = sliceKeyOf(listed.get(refundId));
-      return rowMarks(row).includes(refundId) || (key !== undefined && isRefundSliceKeyOfAnyGeneration(key, cardRefundOperationStripeKeyPrefix(row), slice));
+      return rowMarks(row).includes(refundId) || (key !== undefined && buildsKey({ row, slice }, key));
     });
   const provedOutsideApp = (refundId: string) => {
     const refund = listed.get(refundId);
     return refund !== undefined && madeOutsideApp(refund);
   };
-  const senders = new Set<CardRefundSenderRow>();
-  const replannedFor: string[] = [];
+  const senders: SentSlice[] = [];
+  const replannedFor: { refundId: string; slice: RefundAllocationSlice }[] = [];
   const unproved: string[] = [];
-  const next = [rows.get(operationId)];
+  const next = [{ row: rows.get(operationId), slice }];
   while (next.length > 0) {
-    const row = next.pop();
-    if (!row || senders.has(row)) continue;
-    senders.add(row);
-    const sent = parseRefundAllocationPlan(row.allocationPlan)?.find(
-      (each) => each.paymentTransactionId === slice.paymentTransactionId && each.amountCents === slice.amountCents,
-    );
-    replannedFor.push(...(sent?.failedRefundIds ?? []));
+    const { row, slice } = next.pop() ?? {};
+    if (!row || !slice || senders.some((sender) => sender.row === row && sender.slice.amountCents === slice.amountCents)) continue;
+    senders.push({ row, slice });
+    const onCharge = (parseRefundAllocationPlan(row.allocationPlan) ?? []).filter((each) => each.paymentTransactionId === slice.paymentTransactionId);
+    const sent = onCharge.find((each) => each.amountCents === slice.amountCents);
+    replannedFor.push(...(sent?.failedRefundIds ?? []).map((refundId) => ({ refundId, slice })));
+    const cameOff = rows.get(carriedFrom.get(row.idempotencyKey) ?? "");
+    if (cameOff) {
+      const undone = cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer";
+      next.push(...(undone ? [slice] : unpaidOnCharge(cameOff, slice.paymentTransactionId)).map((each) => ({ row: cameOff, slice: each })));
+    }
     const raisedFor = cardRefundFailedLaterRefundId(row.idempotencyKey);
     if (!raisedFor) continue;
-    const makers = makersOf(raisedFor);
+    const makers = makersOf(raisedFor, slice);
     if (makers.length === 0) {
       if (!provedOutsideApp(raisedFor)) unproved.push(raisedFor);
       if (sent?.madeByOperationId) makers.push(...[rows.get(sent.madeByOperationId)].filter((maker) => maker !== undefined));
     }
-    next.push(...makers);
+    next.push(...makers.map((maker) => ({ row: maker, slice })));
   }
-  for (const refundId of replannedFor) {
-    const makers = makersOf(refundId);
-    if (!(makers.length === 0 ? provedOutsideApp(refundId) : makers.some((maker) => senders.has(maker)))) unproved.push(refundId);
+  for (const { refundId, slice } of replannedFor) {
+    const makers = makersOf(refundId, slice);
+    if (!(makers.length === 0 ? provedOutsideApp(refundId) : makers.some((maker) => senders.some(({ row }) => row === maker)))) unproved.push(refundId);
   }
-  return { rows: senders, unproved };
+  return { sent: senders, unproved };
 }
 
 /**
@@ -108,7 +126,7 @@ function rowsThatSentSlice(
  *
  * - one made under any key, of any generation, of the row or a row before it
  *   (`rowsThatSentSlice`), one or several, marked on a slice or not;
- * - one of the slice's cents that carries no slice key and exactly the metadata
+ * - one of the cents it was sent as that carries no slice key and exactly the metadata
  *   a row before it sends (`isOwnUnstampedCardRefund`), marked on no slice;
  * - and, where a move of the debt is not proved, one of the slice's cents marked
  *   on no slice whose key no known row explains. A row explains a key it builds
@@ -120,6 +138,7 @@ export function earlierKeyRefundsToHold({
   plan,
   paymentTransactionId,
   rows,
+  carriedFrom,
   listed,
   counted,
 }: {
@@ -129,6 +148,8 @@ export function earlierKeyRefundsToHold({
   paymentTransactionId: string;
   /** Every card refund row of the payment. */
   rows: readonly CardRefundSenderRow[];
+  /** For each of them that owes a debt again, by its key, the row the debt came off (`readCardRefundCarriedFrom`). */
+  carriedFrom: ReadonlyMap<string, string>;
   /** Every refund Stripe lists on this charge, failed ones too. */
   listed: readonly Stripe.Refund[];
   /** Those of them that count as made, by Stripe's list and the app's ledger. */
@@ -144,10 +165,9 @@ export function earlierKeyRefundsToHold({
   const listedById = new Map(listed.map((refund) => [refund.id, refund]));
   const hold = new Set<string>();
   for (const slice of unmade) {
-    const senders = rowsThatSentSlice(operationId, slice, byId, listedById);
+    const senders = rowsThatSentSlice(operationId, slice, byId, carriedFrom, listedById);
     // The row itself sent the slice before only once a failure moved it on.
-    const earlier = [...senders.rows].filter((row) => row.id !== operationId || (slice.failedRefundIds?.length ?? 0) > 0);
-    const buildsKey = (row: CardRefundSenderRow, key: string) => isRefundSliceKeyOfAnyGeneration(key, cardRefundOperationStripeKeyPrefix(row), slice);
+    const earlier = senders.sent.filter(({ row }) => row.id !== operationId || (slice.failedRefundIds?.length ?? 0) > 0);
     const mayHaveMoved = (row: CardRefundSenderRow) =>
       senders.unproved.some((refundId) => {
         const failed = listedById.get(refundId);
@@ -155,15 +175,15 @@ export function earlierKeyRefundsToHold({
       });
     for (const refund of candidates) {
       const key = sliceKeyOf(refund);
-      if (key !== undefined && [...senders.rows].some((row) => buildsKey(row, key))) {
+      if (key !== undefined && senders.sent.some((sender) => buildsKey(sender, key))) {
         hold.add(refund.id);
         continue;
       }
-      if (refund.amount !== slice.amountCents || marked.has(refund.id)) continue;
+      if (marked.has(refund.id)) continue;
       if (key === undefined) {
-        if (earlier.some((row) => isOwnUnstampedCardRefund(row, refund.metadata))) hold.add(refund.id);
-      } else if (senders.unproved.length > 0) {
-        const builders = rows.filter((row) => buildsKey(row, key));
+        if (earlier.some(({ row, slice: sent }) => refund.amount === sent.amountCents && isOwnUnstampedCardRefund(row, refund.metadata))) hold.add(refund.id);
+      } else if (refund.amount === slice.amountCents && senders.unproved.length > 0) {
+        const builders = rows.filter((row) => buildsKey({ row, slice }, key));
         if (builders.length === 0 || builders.some(mayHaveMoved)) hold.add(refund.id);
       }
     }

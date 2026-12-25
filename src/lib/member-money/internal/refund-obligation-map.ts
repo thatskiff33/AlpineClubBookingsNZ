@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import type { CardRefundStillOwedSource } from "../../card-refund-still-owed-keys";
 import { cardRefundStillOwedOrigin } from "../../card-refund-still-owed-origin";
 import {
   BOOKING_CANCELLATION_REFUND_RECOVERY_PREFIX,
@@ -7,7 +8,7 @@ import {
   EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX,
   REFUND_REQUEST_REFUND_RECOVERY_PREFIX,
   cardRefundFailedLaterRefundId,
-  cardRefundStillOwedCloseRecordId,
+  cardRefundStillOwedSource,
   duplicateCaptureIntentIdForRecoveryKey,
   isGroupSettlementRefundRecoveryKey,
   isOrganiserChildRefundKey,
@@ -34,11 +35,11 @@ export interface CardRefundRecoveryRow {
   amountCents: number;
 }
 
-/** What the key alone says: a door's scope, a failed refund's, a part close's, or nothing. Pure. */
+/** What the key alone says: a door's scope, a failed refund's, a still-owed row's, or nothing. Pure. */
 export type CardRefundKeyObligation =
   | { kind: "door"; ref: CardRefundObligationRef }
   | { kind: "failed-later"; stripeRefundId: string }
-  | { kind: "still-owed"; closeRecordId: string }
+  | { kind: "still-owed"; source: CardRefundStillOwedSource }
   | null;
 
 const door = (scope: RefundObligationScope, id: string, ensureFaceCents?: number): CardRefundKeyObligation =>
@@ -63,8 +64,8 @@ export function cardRefundObligationOfRecoveryKey(row: CardRefundRecoveryRow): C
   if (key.startsWith(EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX)) return door("review", key.slice(EDIT_FINANCIAL_REVIEW_REFUND_RECOVERY_PREFIX.length));
   const failed = cardRefundFailedLaterRefundId(key);
   if (failed) return { kind: "failed-later", stripeRefundId: failed };
-  const close = cardRefundStillOwedCloseRecordId(key);
-  if (close) return { kind: "still-owed", closeRecordId: close };
+  const source = cardRefundStillOwedSource(key);
+  if (source) return { kind: "still-owed", source };
   return null;
 }
 
@@ -77,7 +78,7 @@ export function refundDoorOfObligationKey(key: string): CardRefundObligationRef 
   return memberMoneyEventKeys.refundObligation(ref.scope, ref.id) === root.split("|after|")[0] ? ref : null;
 }
 
-type Db = Pick<Prisma.TransactionClient, "memberMoneyEvent" | "manualRefundTask" | "paymentRecoveryOperation">;
+type Db = Pick<Prisma.TransactionClient, "memberMoneyEvent" | "manualRefundTask" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
 
 /**
  * The debts an applied card refund paid, distinct and in application order: its R12's, or (review L4) those of

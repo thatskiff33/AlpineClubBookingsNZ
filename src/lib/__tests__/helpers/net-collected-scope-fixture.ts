@@ -309,6 +309,7 @@ export function netCollectedFixtureEvidence(row: FixtureRow) {
   return {
     source: row.source,
     _count: { transactions: row.capturedLedgerRows },
+    dashboardRefundAnswers: [],
     recoveryOperations: [],
     refunds: [],
   };
@@ -547,6 +548,7 @@ export function owedReconciliationPaymentRow(row: ReconciliationRow) {
     refundedAmountCents: row.refundedAmountCents,
     source: row.source,
     _count: { transactions: row.capturedLedgerRows },
+    dashboardRefundAnswers: [],
     recoveryOperations: row.recoveryOperations,
     refunds: row.refunds,
     booking: {

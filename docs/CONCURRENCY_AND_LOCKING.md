@@ -9146,8 +9146,9 @@ Stripe call:
   officer review screens; its module stays only for the realdb tests' money
   cross-checks until wave C3 removes the completion machinery. It holds no
   `lock(1)`, takes neither and reads in its rolled-back snapshot. A
-  "Paid another way" close reads it under the Payment row it already holds,
-  after its claim. No new advisory key and no new lock order.
+  "Paid another way" close reads it, and since ALP-1077 what every other open
+  card refund owes (`readCardPlanHeldBack`), under the `lock(1)` and Payment row
+  it already holds, after its claim. No new advisory key and no new lock order.
   After commit the edit sends that plan, closes the row on that plan once
   every slice is made, and otherwise leaves it owed: refusals moved, made
   slices marked, unanswered slices on their original key. The
@@ -9371,6 +9372,83 @@ debts. The answer that names a debt makes the same read of the marks there, and
 is refused (409) for a refund another row is marked with; "paid none of these
 debts" stays open to the officer.
 
+The undo also works once the debt's row is closed (#5535, owner decision of
+24 Dec 2026). Under the same `lock(1)` and Payment row it reads the payment
+again (`closedMatchUndo`), clears the closed row's mark with a compare-and-set on
+status, attempts and plan (`writeAnsweredPlan`), and raises the debt on a new
+row under a unique key made from the undone answer
+(`createStillOwedCardRefundRow`), then stamps the answer undone, guarded on
+`undoneAt` null. It also reads, under those locks, the open late-capture
+reservations no recovery row says (`readUnrowedReservedCentsByPayment`): they take
+part of what the payment holds. A late capture's refund is reserved under the
+Payment row, so it is read before the undo or waits for it. Limit: one the journal
+does not reserve (it is inactive, or the booking is outside it or has no receipt;
+`lateCaptureSliceFitsFreeCash`) is seen by nothing while it is in flight, so an undo
+then can raise a debt the payment no longer holds once that refund is recorded, and
+the new row reads $0.00. An open row's undo, and "paid none of these debts", judge
+under the same locks whether a row would leave the officers' list
+(`openMatchUndoRefusal`, `paysNoneRefusal`), by the list's own condition
+(`deadCardRefundToSettle`). A refund recorded
+while another stood on the row, for the debt an earlier undo had moved there, is
+read the same way (`matchedDebtAlsoPaidBy`): it refuses the undo of a closed row
+and takes the undone one's place on an open one.
+A lost guard rolls all of it back. No new key, tier or order
+(`INV-LOCK-001`, `INV-LOCK-002`); the site is the undo's, already registered
+(`INV-LOCK-003`). Its counterparts:
+
+- **Two officers:** the second waits on `lock(1)`, finds no live answer, and gets
+  a 409. The unique key is the backstop. An undo names the answer its screen
+  showed, so a later answer about the same refund is refused, never undone from
+  an old screen.
+- **The runner** holds no Payment row while it sends. A row it has claimed
+  (`PROCESSING`) refuses the undo. A runner that closes the row between the
+  undo's read and its write makes the compare-and-set lose, so the officer gets a
+  409 and tries again on the closed row. The new row has its attempts spent, so
+  no runner ever claims it.
+- **The automatic match and a failed-later write** queue on the Payment row.
+  Stripe failing the refund first undoes the answer itself, so the undo finds
+  nothing; the undo first leaves a refund that marks no debt, so its failure
+  raises none. One debt either way. The match reads its listing before it holds
+  the Payment row, so it also reads the refund's stored status under that row: a
+  listing older than the failure matches nothing.
+- **The refund recorder** takes the Payment row alone. A refund the closed row
+  sent, its reply lost, may be recorded after the undo: `markOwnRefundsOnMovedDebts`
+  then marks the row the debt moved to, open or paid another way, by the same
+  compare-and-set. A lost one
+  marks nothing and the next delivery tries again. A row being sent is left alone.
+  So is a refund another debt was settled on by its amount (`settledElsewhere`): a
+  row closed on it, or, once a bank transfer closed the row the debt moved to, any
+  row that counts it. If it fails, the debt closed on it is owed again on a row of
+  its own; an open row that had counted it owes that again by itself, and the
+  officers are told (`openRowsOwingMore`).
+- **Paid another way, Nothing left owed and Try the card again** queue on
+  `lock(1)`, so each reads the debt before the undo or after it.
+- **A member merge** takes neither lock. It moves the answer's
+  `answeredByMemberId`, so the two meet only on that row and the members' own;
+  the journal finds the debtor along the committed merge.
+
+In `card-refund-dashboard-answer-journal.realdb.test.ts` the two officers, the
+runner, a refund failing later, and a re-match of the new row beside Paid another
+way are overlapped; the merge is run first and the undo after it.
+
+After an undo of a closed row commits, and with no lock held, the undo reads the
+charge's refunds from Stripe once and gives them to the automatic writer above,
+in that writer's own transaction (`askWhichOtherRefundPaid`). A dashboard refund
+made after the old row closed is then asked about on the new row. Only refunds
+the app has recorded and Stripe lists as made are handed over, and beside one that
+is left out no other of its amount is matched by itself (`askOnlyCents`). A refund Stripe
+has failed is left to the failed-later writer, which reads its answer to find the
+debt it paid. If the automatic writer fails, such as by losing its compare-and-set
+to the runner, it runs once more; a second failure is logged and changes nothing.
+
+The automatic writer stores the officers' alert as owed
+(`oweDashboardRefundMatchedAlerts`, `INV-INT-042`) in its own transaction, by
+one insert on a key made from the answer it has just written, so no other writer
+can hold that key. The email is sent after the commit, with no lock held: by the
+refund webhook once its Xero note is queued, by the undo for a match its one read
+makes on another debt, and for a match the runner makes just before it sends, by
+the payments cron's sweep, so neither waits on a mail provider.
+
 All three, an answer of "pays none" included, then have the member-money
 journal follow the answer (`followDashboardAnswersInJournal`, #5535) in the same
 transaction, through the one card-refund cash writer. It locks the same Payment
@@ -9418,6 +9496,8 @@ and its slice can be refunded again.
 That transaction also decides whether the row is HELD (#5535,
 `card-refund-earlier-key-refund.ts`). A refund the app made under an EARLIER key
 of the debt, before the debt moved to its present key (`earlierKeyRefundsToHold`),
+or of the row an Undo or a part close took the debt off
+(`readCardRefundCarriedFrom`, a plain read under the same Payment row),
 is never taken to pay the slice. It counted as money sent back from the moment it
 was recorded, and many writers size or close money on that total: a cancellation,
 a price change, a refund request, a credit, a bank hand-back, another row's
@@ -9491,7 +9571,15 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   refunded total too - rolls back, and the webhook answers 500 or the cron
   reads it back again next run. A failure a door or worker meets replaying its
   own key is handed back to it as refused, and it moves its own row
-  (`INV-PAY-128`'s refusal path).
+  (`INV-PAY-128`'s refusal path). Where an Undo raised the row, the same write
+  marks it with the app's own refund that had paid the debt before it moved
+  (`planOnceMarkReleased`, which the Undo of an open match shares), read under
+  the Payment row (#5535). Only a refund the recorder noted on that row as ours
+  (`ownRefundIds`) counts here. A noted refund comes before a match by amount: an
+  open debt of the same amount that had counted it is owed instead, and the
+  officers are alerted; with none, nothing is owed and nobody is. One that a row
+  had counted when it closed is spent there. The notes go with the mark they
+  stood beside, except that another still standing stays beside the new mark.
 - **A door that marks a slice made after the failure was handed to a row of
   its own** (the event between the door's record and its plan write) leaves a
   marked slice whose refund is refused: the owed figure reads it filled by the
@@ -9510,7 +9598,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   close that commits first is still seen, and the new row is raised held. A
   read only - no new key, no new order. The read also covers the rows raised for
   an earlier failure of the same debts (`rowsRaisedFor`, by `madeByOperationId`,
-  #5535), from the rows already read under the lock. The app's own refund and the
+  #5535), from the rows already read under the lock. Where an Undo or a part
+  close moved the debt since is read there too (`cardRefundCarriedTo`), and a
+  close on that row counts as well. The app's own refund and the
   dashboard refund that answered it can both fail, and an officer may have paid
   the first failure's row by bank. Limit: if the second failure is recorded while
   that row is still open, it is raised to send, and one debt then has two rows
@@ -9519,6 +9609,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
   and `NOWAIT`. A busy one rolls the recording back, as above
   ([An officer's answer](#an-officers-answer-about-a-voided-card-refund-note-6010)).
+  One transaction that takes all three takes the Payment row, then
+  `PaymentRecoveryOperation` rows, then these link rows in id order. The officer's
+  answer about a note takes the Payment row, then the links, and only reads
+  recovery rows; an Undo or a match (#5535) takes no link row.
 
 **The cancel card refund shortfall's completion** (`cardShortfallSettlement`,
 #4097) reads these rows under the same Payment row lock beside the cancel's

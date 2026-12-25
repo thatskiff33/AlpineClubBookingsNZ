@@ -16,7 +16,7 @@ import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-cons
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 
 /**
@@ -113,7 +113,7 @@ export function unmarkedResendSlicesFor(
 ): Array<{ operation: ResendRow; sliceIndex: number }> {
   return operations.flatMap((operation) => {
     if (operation.status === "SUCCEEDED" || !carriesCardRefundOperationMetadata(operation, refund.metadata)) return [];
-    // Raised dead (`raised-dead`, `raised-backlog`, `raised-after-paid-another-way`): never claimed, so it never sent anything Stripe could answer.
+    // Raised dead (`raised-dead`, `raised-backlog`, `raised-after-paid-another-way`, `raised-debt-may-have-moved`): never claimed, so it never sent anything Stripe could answer.
     if (operation.status === "PENDING" && isPaymentRecoveryOperationExhausted(operation)) return [];
     if (!operationWindowTakes(operation, refund)) return [];
     return (parseRefundAllocationPlan(operation.allocationPlan) ?? []).flatMap((slice, sliceIndex) =>

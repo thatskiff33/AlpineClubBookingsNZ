@@ -26,7 +26,7 @@ import {
 
 type ReceiptStore = Pick<
   Prisma.TransactionClient,
-  "manualRefundTask" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation" | "paymentRecoveryOperation"
+  "manualRefundTask" | "paymentTransaction" | "xeroObjectLink" | "xeroSyncOperation" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer"
 >;
 
 /** #4381: the paid-another-way verdict also reads which other document records a change capture. */

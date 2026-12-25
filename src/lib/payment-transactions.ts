@@ -20,6 +20,7 @@ import {
   type FailedLaterCardRefundDebt,
   type FailedLaterKind,
 } from "@/lib/card-refund-failed-later";
+import { markOwnRefundsOnMovedDebts } from "@/lib/card-refund-moved-debt";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
 import { alertCardRefundCapOverflow, readCardRefundCapOverflow, type CardRefundCapOverflow } from "@/lib/card-refund-cap-overflow";
 import logger from "@/lib/logger";
@@ -31,6 +32,7 @@ import { DisputedCaptureRefundRefusedError, disputedCaptureCents } from "@/lib/s
 import { MemberMoneyReservationRefused, postBookingReceipts, postCardRefundCash, reserveCardRefundSlice, resolveBookingMoneyPostingContext,
   type BookingJournalContext, type CardRefundObligationRef, type CardRefundReservationOutcome, type CardRefundSliceReservation } from "@/lib/member-money/doors";
 import { createAuditLog } from "@/lib/audit";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { bookingHasCardToRefund } from "@/lib/refundable-card-intent";
@@ -886,8 +888,9 @@ async function resolveCardRefundJournalBeforeTransaction(store: PaymentStore, gi
  *   aggregate would otherwise leave a retry that records nothing new, reports
  *   no delta and queues no Xero note. Lock order: the Payment row FIRST
  *   (`lockPaymentForRefundedTotal`), then refund rows, then the transaction
- *   row - the one order every writer of the mirror takes - then, for a refund
- *   seen failing after it counted, its `PaymentRecoveryOperation` (#4104).
+ *   row - the one order every writer of the mirror takes - then a
+ *   `PaymentRecoveryOperation`: for one of ours that succeeded, the row an Undo
+ *   moved its debt to (#5535); for one seen failing after it counted, its own (#4104).
  * - Refunds are inserted in id order, so two writers inserting overlapping sets
  *   take the unique-index locks in one order.
  *
@@ -1008,6 +1011,8 @@ export async function recordStripeRefundsAgainstTransaction({
     // #4516 (M4c): R12 for each refund that counts, applied only through the reservation its own key names, and
     // R13 for one that counted and failed, under the Payment row taken first, before its debt is kept owed below.
     if (journal) await postCardRefundCash(db, journal, { paymentId, attemptKeys: refundKeys, firstRecorded });
+    // #5535 (`INV-PAY-176`): a refund of ours, its reply lost, whose debt an Undo has moved to a row of its own paid that row.
+    await markOwnRefundsOnMovedDebts(db, { paymentId, paymentTransactionId, sent: refunds.map(({ id, metadata }) => ({ id, metadata, sliceKey: refundKeys.get(id) })) });
 
     // #4104 (`INV-PAY-128`): a refund seen failing after it counted is owed again, in this transaction.
     const { debts: failedLaterDebts, readAsRefused } = await keepFailedLaterCardRefundsOwed(db, { paymentId, paymentTransactionId, seen: failedLater, fallbackPaymentIntentId });
@@ -1512,18 +1517,7 @@ export function planCardRefundFromLedger(
   };
 }
 
-export interface RefundAllocationSlice {
-  paymentTransactionId: string;
-  amountCents: number;
-  /** #4083: the slice's key generation after Stripe refused it (`refundSliceStripeIdempotencyKey`). */
-  stripeKeySuffix?: string;
-  /** #4083: Stripe made it (this refund) on an attempt that met a refusal: never sent again, still this plan's. */
-  madeRefundId?: string;
-  /** #4104: the refunds that made this slice and that Stripe failed later, each moving it to its next key; it is still owed. */
-  failedRefundIds?: string[];
-  /** #4166: a failed-later row's maker of the failed refund, by its metadata (`card-refund-failed-later.ts`); null for none, absent before #4166. */
-  madeByOperationId?: string | null;
-}
+export type { RefundAllocationSlice };
 
 /**
  * Thrown when a multi-slice refund fails partway (#1097): carries how much of

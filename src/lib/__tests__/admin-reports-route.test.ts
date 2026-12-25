@@ -198,6 +198,7 @@ function netCollectedPaymentRows(
     .map((booking) => ({
       bookingId: booking.id,
       // #3372 (7 Oct 2026): no card refund outstanding unless a case says so.
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
       ...booking.payment,
@@ -355,6 +356,7 @@ describe("admin reports route", () => {
         select: { kind: true, status: true, amountCents: true },
       },
       // #3372 (7 Oct 2026): card refunds not yet paid, and the refunds that net them.
+      dashboardRefundAnswers: netCollectedCardRefundSelect.dashboardRefundAnswers,
       recoveryOperations: netCollectedCardRefundSelect.recoveryOperations,
       refunds: netCollectedCardRefundSelect.refunds,
       // The one shared booking select (#3372, owner decision 3 Oct 2026).
