@@ -16,7 +16,6 @@ vi.mock("@/lib/edit-refund-hand-back", () => ({ openNonCancellationHandBackCents
 
 import type { Prisma } from "@prisma/client";
 import { primaryInvoiceGapPayload, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
-import { PRIMARY_INVOICE_SETTLEMENT_KEY } from "@/lib/booking-primary-invoice-claim";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { readCashSettlementNotice } from "@/lib/xero-inbound/settle-from-cash-notice";
 import { supplementaryBilledCents } from "@/lib/xero-inbound/supplementary-billed";
@@ -77,7 +76,7 @@ const edit = (id: string, priceDiffCents: number, changeFeeCents = 0): WhereRow 
   priceDiffCents,
   changeFeeCents,
   // Settled against the primary invoice, as a racing edit is marked.
-  newData: { [PRIMARY_INVOICE_SETTLEMENT_KEY]: {} },
+  newData: { primaryInvoiceSettlement: { settledAgainstPrimaryInvoice: true } },
   createdAt: new Date("2026-06-20T00:00:00.000Z"),
 });
 /** The supplementary invoice queued on `anchorId`, as the enqueue writes it. */
@@ -291,8 +290,11 @@ describe("a gap invoice raised before its row listed the edits it bills (ALP-107
       requestPayload: {
         [PRIMARY_INVOICE_FEE_AT_LINK_KEY]: {
           xeroInvoiceId: "inv-primary",
-          changeFeeCentsAtLink: 0,
-          primaryInvoiceBilledFeeCents: 0,
+          billedChangeFeeCents: 0,
+          billedTotalCents: 21_000,
+          recordedChangeFeeCentsAtLink: 0,
+          primaryInvoiceCashCents: 21_000,
+          worth: { atBuildCents: 21_000, builtTotalCents: 21_000, atLinkCents: 30_000, markedModificationIdsAtBuild: [] },
         },
       },
     });
@@ -346,7 +348,7 @@ describe("what each reader does with the figure (ALP-1070)", () => {
     return createMarker.mock.calls.map(([call]) => call.data.amountCents);
   };
 
-  it.each([["live", null], ["queued", "PENDING"]])("MUTATION: a voided correction reports the $90 a %s gap invoice bills", async (_state, status) => {
+  it.each([["live", null], ["queued", "PENDING"]])("MUTATION: a voided correction reports all that a %s gap invoice bills", async (_state, status) => {
     liveGap();
     if (status) {
       rows.operations = [gapQueued(9_000, { status })];

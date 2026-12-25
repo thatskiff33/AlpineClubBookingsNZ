@@ -532,6 +532,35 @@ async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAb
     await expectCancelCredits(30_000);
   }, 60_000);
 
+  it.each([
+    { state: "live", link: "AUTHORISED", operation: "SUCCEEDED", excess: [9_000] },
+    { state: "queued", link: null, operation: "PENDING", excess: [9_000] },
+    { state: "voided", link: "VOIDED", operation: "SUCCEEDED", excess: [] },
+  ])("MUTATION (ALP-1070) EXCESS ALERT, TWO RISES ON ONE INVOICE ($state): $50 and $40 billed together on the first edit's supplementary invoice are $90 off the receipt, and nothing once it is voided", async ({ link, operation, excess }) => {
+    await keptWithCorrection(30_000);
+    const secondId = `${RISE_MODIFICATION_ID}-second`;
+    for (const [id, priceDiffCents] of [[RISE_MODIFICATION_ID, 5_000], [secondId, 4_000]] as const) {
+      await prisma.bookingModification.create({
+        data: { id, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents, changeFeeCents: 0 },
+      });
+    }
+    // The REAL enqueue, as the primary invoice's gap check calls it for two edits that landed mid-create.
+    const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+    const { queueOperationId } = await enqueueXeroSupplementaryInvoiceOperation(
+      { bookingId: BOOKING_ID, priceDiffCents: 9_000, changeFeeCents: 0, bookingModificationId: RISE_MODIFICATION_ID },
+      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [RISE_MODIFICATION_ID, secondId] } },
+    );
+    const xeroObjectId = link ? `${RISE_MODIFICATION_ID}-gap-invoice` : null;
+    await prisma.xeroSyncOperation.update({ where: { id: queueOperationId! }, data: { status: operation as "PENDING" | "SUCCEEDED", xeroObjectId } });
+    if (xeroObjectId) {
+      await prisma.xeroObjectLink.create({
+        data: { localModel: "BookingModification", localId: RISE_MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId, role: "SUPPLEMENTARY_INVOICE", active: true, metadata: { status: link } },
+      });
+    }
+    await voidNote(CORRECTION, 10_000);
+    expect((await excessMarkers()).map((marker) => marker.amountCents)).toEqual(excess);
+  }, 60_000);
+
   it("MUTATION (#5561) EXCESS ALERT, RECORDED BEFORE THE CANCEL: the $100 an officer gave back, added to the payment's refunded amount as the alert asks, is not given back again by the cancel, nor alerted again", async () => {
     await keptWithCorrection(30_000);
     await prisma.bookingModification.create({
