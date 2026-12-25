@@ -7,6 +7,10 @@
 -- hard-delete in progress is simply waited for. Until this commits, neither reaches
 -- the new table: only deleting a booking does (its key sets null), and the draining
 -- release's two draft deletes write no Member row after it.
+--
+-- New writes to Member queue behind this while it waits for that lock, for up to the
+-- lock timeout. It then keeps the Member lock while it waits, for up to the timeout
+-- again, for a draft delete already under way to let go of the new table.
 BEGIN;
 
 LOCK TABLE "Member" IN SHARE ROW EXCLUSIVE MODE;

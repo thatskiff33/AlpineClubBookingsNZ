@@ -18,8 +18,10 @@ CREATE INDEX "BookingCreateRequest_bookingId_idx" ON "BookingCreateRequest"("boo
 
 CREATE UNIQUE INDEX "BookingCreateRequest_requestedById_requestKey_key" ON "BookingCreateRequest"("requestedById", "requestKey");
 
--- Booking is the only shared table locked here, and nobody else can see the new
--- table until this commits, so nothing can wait on this migration while it waits.
+-- Booking is the only shared table locked here. Nobody else can see the new table
+-- until this commits, so while this waits for Booking no other transaction can be
+-- waiting on a lock it already holds. New writes to Booking do queue behind it
+-- while it waits, for up to the migration's lock timeout: a short stall.
 -- The key to Member is the next migration's: one migration holding write locks on
 -- both Booking and Member could deadlock with a member merge, whichever came first.
 ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "Booking"("id") ON DELETE SET NULL ON UPDATE CASCADE;
