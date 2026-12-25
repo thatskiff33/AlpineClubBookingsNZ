@@ -1193,10 +1193,10 @@ export async function priceBookingRequest(input: {
   }
   // #2263: the officer-price op belongs to the quote lifecycle, which a member
   // whole-lodge request never enters. Its price is set at approval instead (the
-  // priced-headcount field, or the price-override when no season covers the
-  // dates), so pricing one here would only strand it in PRICED with a number the
-  // approval path does not read. Refused at the service layer for the same
-  // reason as the quote ops (booking-request-quotes.ts).
+  // priced-headcount field, or the price-override when no season has a rate for
+  // every guest and night), so pricing one here would only strand it in PRICED
+  // with a number the approval path does not read. Refused at the service layer
+  // for the same reason as the quote ops (booking-request-quotes.ts).
   if (isMemberWholeLodgeRequest(existing)) {
     throw new BookingRequestError(
       "Pricing is not available for a member's whole-lodge request. Set the priced headcount when you approve it.",
