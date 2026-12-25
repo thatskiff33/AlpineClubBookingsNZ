@@ -18,9 +18,9 @@
  *
  * REPORT ONLY - IT NEVER WRITES, NEVER REPAIRS AND CALLS NO PROVIDER.
  */
-import { BookingEventType, BookingStatus, CreditType, ManualRefundTaskKind, PaymentSource } from "@prisma/client";
+import { BookingEventType, BookingStatus, CreditType, PaymentSource } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
-import { NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -71,7 +71,7 @@ export async function auditOrganisationLateCash(
           events: { where: { type: BookingEventType.CREDITED }, select: { amountCents: true }, orderBy: [{ occurredAt: "asc" }, { id: "asc" }], take: 1 },
         },
       },
-      manualRefundTasks: { where: { kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK, ...NOT_NON_CANCELLATION_HAND_BACK_WHERE }, select: { id: true }, take: 1 },
+      manualRefundTasks: { where: CANCELLATION_HAND_BACK_WHERE, select: { id: true }, take: 1 },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });

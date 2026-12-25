@@ -91,6 +91,9 @@ async function refundDebts(taskId: string) {
   });
 }
 
+/** Every hand-back debt on the journal, whichever task it names. */
+const handBackDebtCount = () => prisma.memberMoneyObligation.count({ where: { kind: "REFUND", organisationId: ORGANISATION_ID } });
+
 /** The booking's charge on the journal, as a mark-paid since reversed leaves it: only then does a refund debt post. */
 async function chargedOnTheJournal(): Promise<void> {
   const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
@@ -242,7 +245,7 @@ async function chargedOnTheJournal(): Promise<void> {
         },
       },
     });
-    await arrives(arm, () => expect(deliverCash(30_000, [OTHER_PAYMENT_ID])).rejects.toMatchObject({ code: "P2002" }));
+    await arrives(arm, () => expect(deliverCash(30_000, { alsoFor: [OTHER_PAYMENT_ID] })).rejects.toMatchObject({ code: "P2002" }));
     expect(await tasksNow()).toMatchObject([{ bookingId: BOOKING_ID, amountCents: 30_000, status: "OPEN" }]);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { status: true } })).toEqual({ status: "PENDING" });
   });
@@ -285,11 +288,50 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
     });
 
-    it.each(ARMS)("MUTATION TWO DELIVERIES AT ONCE, %s: one task is raised, and the 100 dollars is written to the rows once", async (arm) => {
+    /** Xero may list the correction on the invoice before the note's own sync has stored it here, and after. */
+    it.each(
+      ARMS.flatMap((arm) => [
+        { arm, stored: false, title: "listed on the invoice but not stored here yet" },
+        { arm, stored: true, title: "listed on the invoice and stored here" },
+      ]),
+    )("MUTATION CORRECTION LISTED, CASH UNREADABLE, $arm: the 100 dollars $title comes off the task once", async ({ arm, stored }) => {
+      await organisationUnpaid({ status: arm === "NO BEDS LEFT" ? "PAYMENT_PENDING" : "CANCELLED", synced: stored });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldSlots: false } });
+      expect(await fixture.correctionCounts()).toBe(stored);
+      await arrives(arm, () => deliverCash(null, { listedNotes: [{ id: fixture.CORRECTION.noteId, cents: 10_000 }] }));
+      const tasks = await tasksNow();
+      expect(tasks).toMatchObject([{ amountCents: 20_000, raisedAmountCents: 20_000 }]);
+      expect(tasks[0].reason).toContain("less corrections the app knows of");
+      expect(alertsNow()).toMatchObject([{ amountCents: 20_000 }]);
+      await closeHandBackTask(20_000);
+      expect(await queuedNotes()).toEqual([{ queueType: "REFUND_CREDIT_NOTE", cents: 20_000 }]);
+    });
+
+    it.each(ARMS)("MUTATION TWO DELIVERIES AT ONCE, %s: the second waits for the first, then raises no task, owes no debt and writes the 100 dollars to the rows no second time", async (arm) => {
       await organisationUnpaid({ status: arm === "NO BEDS LEFT" ? "PAYMENT_PENDING" : "CANCELLED" });
       await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 2_500, internetBankingHoldSlots: false } });
-      await arrives(arm, () => Promise.all([deliverCash(20_000), deliverCash(20_000)]));
-      expect(await tasksNow()).toMatchObject([{ amountCents: 20_000, status: "OPEN" }]);
+      await chargedOnTheJournal();
+      await arrives(arm, async () => {
+        const receipt = await fixture.holdReceiptRow();
+        const deliveries: Promise<unknown>[] = [];
+        try {
+          // The first is stopped at its receipt write, its locks held; the second has then started, and waits on it.
+          deliveries.push(deliverCash(20_000));
+          const [firstPid] = await fixture.untilQueuedBehind(receipt.pid);
+          deliveries.push(deliverCash(20_000));
+          await fixture.untilQueuedBehind(firstPid);
+          expect(await tasksNow()).toEqual([]);
+        } finally {
+          receipt.release();
+          await receipt.done;
+          await Promise.allSettled(deliveries);
+        }
+        await Promise.all(deliveries);
+      });
+      const tasks = await tasksNow();
+      expect(tasks).toMatchObject([{ amountCents: 20_000, status: "OPEN" }]);
+      expect(await refundDebts(tasks[0].id)).toEqual([{ faceCents: 20_000, debtorKind: "ORGANISATION", organisationId: ORGANISATION_ID }]);
+      expect(await handBackDebtCount()).toBe(1);
       expect(await prisma.paymentTransaction.aggregate({ where: { paymentId: PAYMENT_ID }, _sum: { refundedAmountCents: true } })).toEqual({ _sum: { refundedAmountCents: 10_000 } });
       expect(alertsNow()).toHaveLength(1);
       expect(cancelledEmail).toHaveBeenCalledTimes(arm === "NO BEDS LEFT" ? 1 : 0);

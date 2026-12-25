@@ -736,6 +736,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             // The conditions the member arm mints under: cash really arrived, and the payment never settled.
             owed: invoiceHasCashPayment && paymentNeverSettled,
             mint,
+            listedCorrections: receiptFigure.appliedCorrectionNotes,
             review: reviewRouting,
           });
           return {
@@ -1129,6 +1130,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               // The settle above found the booking live, so this delivery's cash is the cash to return.
               owed: true,
               mint,
+              listedCorrections: receiptFigure.appliedCorrectionNotes,
               review: await routeLateCashToPartPaymentReview(tx, { paymentId: fresh.id, eventInvoiceId: invoiceId, cashCents: invoiceCash.knownCents }),
             });
             return {

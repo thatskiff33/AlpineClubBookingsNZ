@@ -14,9 +14,11 @@
  *
  * WHAT THE TASK IS FOR. The cents that arrived, as the member arms credit them.
  * When Xero says a payment arrived but no amount can be read, the settle assumes
- * the whole receipt; a counted invoice correction is inside that figure and in
- * Xero already, so it is taken off, and closing the task cannot send it back
- * twice. The task then says nobody has read the figure and what to check first,
+ * the whole receipt; an invoice correction is inside that figure and in Xero
+ * already, so it is taken off, and closing the task cannot send it back twice.
+ * The app may know of a correction from the invoice, which lists it, or from its
+ * own stored total, which counts it once the note's sync has run. Those are two
+ * readings of the same notes, so the larger is taken off, never both. The task then says nobody has read the figure and what to check first,
  * as it does when only part of the cash could be read.
  */
 import { ManualRefundTaskKind, type Prisma } from "@prisma/client";
@@ -26,12 +28,13 @@ import type { ClubFormat } from "@/lib/club-format";
 import { hasInvoiceClearingNote, retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
 import logger from "@/lib/logger";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
-import { NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import type { PartPaymentReviewRouting } from "@/lib/part-payment-review-cover";
 import { formatCents } from "@/lib/utils";
 import { foldCorrectionBesideHandBack, refundedCentsNoRowShows } from "@/lib/xero-inbound/organisation-hand-back-fold";
+import type { AppliedCreditNote } from "@/lib/xero-inbound/settle-from-cash";
 
 /** Which settle owes the money back: cash after the cancel, or cash that finds no beds left and cancels. */
 export type OrganisationHandBackArm = "alreadyCancelled" | "noBedsLeft";
@@ -56,19 +59,13 @@ export type OrganisationHandBack =
       clearingNoteAlreadyIssued: boolean;
     };
 
-/** A cancellation's hand-back, never an edit's or a refund request's on the same payment (#3827, `INV-PAY-117`). */
-const CANCELLATION_HAND_BACK_WHERE = {
-  kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-  ...NOT_NON_CANCELLATION_HAND_BACK_WHERE,
-} satisfies Prisma.ManualRefundTaskWhereInput;
-
 /** What an officer checks before trusting a figure Xero did not give in full: the task and the alert say it alike. */
 const CHECK_THE_FIGURE = ` Check the bank statement before paying or closing the task. If a different amount arrived, dismiss the task as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}", pay back what did arrive and raise its credit note in Xero by hand.`;
 
 const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
   read: "",
   partlyRead: ` Xero did not say in full how much arrived, so nobody has confirmed the amount.${CHECK_THE_FIGURE}`,
-  assumed: ` Xero did not say how much arrived: the amount is the payment's, less corrections recorded in Xero.${CHECK_THE_FIGURE}`,
+  assumed: ` Xero did not say how much arrived: the amount is the payment's, less corrections the app knows of.${CHECK_THE_FIGURE}`,
 };
 
 function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
@@ -77,6 +74,11 @@ function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: Fig
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
+}
+
+/** The invoice corrections inside a receipt nobody has read: the larger of the two readings of them, never both. */
+async function knownCorrectionCents(tx: Prisma.TransactionClient, paymentId: string, listed: readonly AppliedCreditNote[]): Promise<number> {
+  return Math.max(await refundedCentsNoRowShows(tx, paymentId), listed.reduce((sum, note) => sum + note.appliedCents, 0));
 }
 
 /**
@@ -94,13 +96,15 @@ export async function handBackOrganisationLateCash(
     /** This delivery brought the cash: a replay, or a payment settled before its cancel, owes nothing. */
     owed: boolean;
     mint: { mintableCents: number; cashUnverified: boolean; cashUnread: boolean; aggregateCapped: boolean };
+    /** The invoice corrections the invoice itself lists; none when it carries several payments, whose shares nobody knows. */
+    listedCorrections: readonly AppliedCreditNote[];
     review: PartPaymentReviewRouting;
   },
 ): Promise<OrganisationHandBack> {
   const { arm, payment, owed, mint, review } = input;
   if (!owed) return { outcome: "notOwed" };
 
-  const cents = mint.cashUnread ? Math.max(0, mint.mintableCents - (await refundedCentsNoRowShows(tx, payment.id))) : mint.mintableCents;
+  const cents = mint.cashUnread ? Math.max(0, mint.mintableCents - (await knownCorrectionCents(tx, payment.id, input.listedCorrections))) : mint.mintableCents;
   const figure: FigureRead = mint.cashUnread ? "assumed" : mint.cashUnverified ? "partlyRead" : "read";
   const owesTask = !review.routed && cents > 0;
   // Idempotent on the (booking, payment, kind) triple rather than on status, so a delivery after an officer has
@@ -193,7 +197,7 @@ export function organisationHandBackAlert(
     const why = handBack.aggregateCapped
       ? "this invoice's cash is already credited for other booking(s) on the same invoice"
       : handBack.figure === "assumed"
-        ? "Xero did not say how much arrived, and corrections recorded in Xero cover the whole payment"
+        ? "Xero did not say how much arrived, and corrections the app knows of cover the whole payment"
         : "Xero's own figures for the invoice's cash come to zero";
     return {
       amountCents: paymentCents,

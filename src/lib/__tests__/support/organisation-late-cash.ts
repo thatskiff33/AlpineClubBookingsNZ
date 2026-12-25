@@ -33,16 +33,22 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     await db().booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID, status } });
   }
 
-  /** An organisation's unpaid booking, invoiced at $300 and cut to $200, with its $100 correction in Xero. */
-  async function organisationUnpaid({ status }: { status: "CANCELLED" | "PAYMENT_PENDING" }): Promise<void> {
+  /**
+   * An organisation's unpaid booking, invoiced at $300 and cut to $200, with its $100 correction in Xero.
+   * `synced: false` leaves the note's own sync still to come, so nothing the app stores counts it yet.
+   */
+  async function organisationUnpaid({ status, synced = true }: { status: "CANCELLED" | "PAYMENT_PENDING"; synced?: boolean }): Promise<void> {
     await fixture.bookInvoicedAndCutTo(20_000);
     await fixture.queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
-    await fixture.syncNote(CORRECTION, 10_000);
+    if (synced) await fixture.syncNote(CORRECTION, 10_000);
     await ownedByOrganisation(status);
   }
 
-  /** Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the same delivery. */
-  async function deliverCash(cash: ReportedCash, alsoFor: string[] = []) {
+  /**
+   * Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the
+   * same delivery; `listedNotes` the credit notes the invoice itself says are applied to it.
+   */
+  async function deliverCash(cash: ReportedCash, { alsoFor = [], listedNotes = [] }: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }> } = {}) {
     const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
     const cents = typeof cash === "object" ? (cash?.cents ?? null) : cash;
     const listed = (paymentID: string, amount: number | string) => ({ paymentID, amount, status: "AUTHORISED" });
@@ -56,7 +62,7 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
         ...(cents === null ? [] : [listed(`${prefix}-late-cash`, cents / 100)]),
         ...(typeof cash === "number" ? [] : [listed(`${prefix}-unread-cash`, "unreadable")]),
       ],
-      creditNotes: [],
+      creditNotes: listedNotes.map((note) => ({ creditNoteID: note.id, appliedAmount: note.cents / 100 })),
     } as unknown as Invoice;
     return syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);
   }
