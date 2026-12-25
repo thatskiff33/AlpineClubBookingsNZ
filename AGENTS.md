@@ -91,8 +91,10 @@ Add a row for a doc an agent must reach; cite ids, never line numbers
 - **Scope.** One issue is one branch and one PR unless it says otherwise. If
   the issue contradicts the code or docs, stop and report; if it is only
   ambiguous, implement the best-supported reading and state the assumption.
-  Fix defects the PR introduces or that block its agreed behaviour; file
-  pre-existing ones as new issues; take material scope changes to the owner.
+  Fix defects the PR introduces or that block its agreed behaviour; take
+  material scope changes to the owner. The lane files pre-existing defects and
+  follow-ups as Sekreton To Dos, or as GitHub issues when it cannot reach
+  Sekreton; never leave one unfiled (owner decision, 25 Dec 2026).
 - **Generic product.** Each deployment serves one club and the code never
   encodes which. If a different club would answer a question differently, it
   is a module, setting or seed default, not a constant (`INV-CONFIG-001`).
@@ -118,15 +120,11 @@ Add a row for a doc an agent must reach; cite ids, never line numbers
 
 ## Context, usage and failure control
 
-- **Keep a private 25% weekly reserve** for finishing active lanes (bar Sekreton's
-  orchestrator, #4429): check the
-  remaining allowance before a sizeable lane, in any agent. If it can't be
-  read, finish the active lane but start no new sizeable one without the
-  owner. Never publish usage figures.
+- **Never publish usage figures.**
 - **Scoped context, not a dump:** `pnpm run agent:context --base <ref> --entry <path>`,
   never committed or pasted wholesale. Clear issue context before switching lanes.
 - **Claude Code:** `/context` must list `CLAUDE.md` and this file; if not,
-  stop and say so. `/usage` before a sizeable lane, `/clear` at a checkpoint.
+  stop and say so. `/clear` at a checkpoint.
 - **Plan by risk; never hand the owner a document to read** (owner rule,
   24 Oct 2026): settle engineering detail yourself; High/Critical plans live in
   the issue. Ask the owner only business or authorisation questions and
@@ -259,8 +257,8 @@ implement → review → fix → verify-fix → validate → PR → CI-green →
   ("not run against live Postgres") is not a residual: write it with its
   reasoning. Test: could a change right now remove it?
 - A residual needing an owner decision keeps the PR draft while the question
-  goes to the owner. Filing it as a new issue is a fallback only (overnight,
-  or it needs its own plan): file immediately, linked, actionable cold.
+  goes to the owner. Filing it as a `needs-decision` issue is a fallback only
+  (overnight, or it needs its own plan): file immediately, linked, actionable cold.
 
 ## Completion and Merge
 
@@ -317,7 +315,6 @@ implement → review → fix → verify-fix → validate → PR → CI-green →
 - **The approval comment is self-authenticating by author, and only by author**
   (#2713): agents are `thatskiff33-agents` or `sekreton[bot]`, the owner is
   `thatskiff33`. Check the author, not the words. Never write approval wording.
-- **The code-owner rule was retired 7 Oct 2026 (#3959):** `.github/CODEOWNERS`
-  may route review but gates nothing. A narrower prerequisite an issue or
-  policy sets for one operation (such as a required direct `thatskiff33`
-  comment) still binds that operation.
+- **`.github/CODEOWNERS` may route review but gates nothing (#3959).** A narrower
+  prerequisite an issue or policy sets for one operation (such as a required
+  direct `thatskiff33` comment) still binds that operation.

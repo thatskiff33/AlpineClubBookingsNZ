@@ -26,6 +26,3 @@ loaded; follow it, and [`docs/agents/SUBAGENT_GUIDE.md`](../../docs/agents/SUBAG
 - Keep a checkpoint file outside the worktree, updated after each material step.
 - Report: commits, changed files, validation run and its results, what did not
   run and why, assumptions, and findings outside scope.
-
-Default model and effort suit gated work. The orchestrator may override the
-model per call (for example Sonnet for well-specified Low/Medium work).

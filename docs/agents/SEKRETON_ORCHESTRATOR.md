@@ -2,7 +2,7 @@
 
 **Audience: agent.**
 
-Last reviewed **12 Nov 2026**. Owner decisions: #4429, #4452 and #4898; the parallel level comes from #4404.
+Last reviewed **25 Dec 2026**. Owner decisions: #4429, #4452, #4480 and #4898.
 
 This page is for any agent (Claude Code, Codex, or a fresh session) acting as the
 orchestrator for the Sekreton lane on `thatskiff33/AlpineClubBookingsNZ`.
@@ -17,9 +17,9 @@ CI-green on its exact head and merged with a merge commit under AGENTS.md "Compl
 and Merge". The orchestrator's job is to **fill Sekreton's gaps and keep Sekreton
 moving**, with no owner input outside the owner's two daily review windows.
 
-The scope is **every open issue**, not a focus list. A focus or priority list only
-orders the queue. An issue is skipped only for a reason named in "Skip only for"
-below, and the log says which reason applies.
+The scope is **every open issue and Sekreton To Do**; a focus or priority list only
+orders the queue. One is skipped only for a reason named in "Skip only for"
+below, and the log says which.
 
 ## Why an orchestrator is needed: Sekreton's gaps
 
@@ -36,47 +36,57 @@ below, and the log says which reason applies.
 
 - Use `gh` as **`thatskiff33-agents` only**. Never act as `thatskiff33` (the owner),
   even if that login is present. Never write approval wording.
-- Sign every GitHub comment `Sekreton lane (orchestrator)`, and open claims and
-  checkpoints with the usual `CLAIM:` / `LANE-SYNC:` prefix
-  ([`ISSUE_WORKFLOW.md`](ISSUE_WORKFLOW.md)). Other lanes tell this lane apart by that
-  signature, not by the GitHub author.
+- Sign every GitHub comment `Sekreton lane (orchestrator), cloud session` or
+  `…, local session`, and open claims and checkpoints with the usual `CLAIM:` /
+  `LANE-SYNC:` prefix ([`ISSUE_WORKFLOW.md`](ISSUE_WORKFLOW.md)). That signature, not
+  the GitHub author, tells lanes and these two sessions apart.
 
 ## Owner decisions in force
 
-Read each one at source. #4429 replaces the owner-decisions part of #4404's 26 Oct
-record. Only #4404's parallel level still applies.
+Read each one at source; the 25 Dec 2026 answers are on
+[#4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8060522141).
 
-- Up to **3** Sekreton implementation tasks at once, on units that don't overlap.
-  One writer per shared financial invariant. One heavy local job (typecheck, full
-  suite, E2E, build) at a time on the host.
+- Sekreton's own settings limit how many tasks run, not this page (owner, 25 Dec
+  2026, replacing #4429's 3). Units running together don't overlap. One writer per
+  shared financial invariant. One heavy local job (typecheck, full suite, E2E,
+  build) at a time on the host.
 - Owner decisions are batched into two review windows a day (06:00 and 21:00 NZ).
   Everything else proceeds without the owner.
-- AGENTS.md's 25% weekly usage reserve does not apply to this orchestrator (its
-  "bar Sekreton's orchestrator" carve-out, #4429). An unreadable allowance is
-  never a reason to stop starting units. Only a limit actually hit stops a pass
-  ("Hard limits").
 - A claim with no `LANE-SYNC:` or push for 72 hours is released automatically
   (owner decision, 28 Oct 2026, #4452). Run `pnpm run lanes:stale` on every pass
   and post the `RELEASE:` comments it lists.
 - No bug is parked: "every formerly parked Xero and payment bug is released"
   (owner, 11 Nov 2026, #4898).
-- "One orchestrator drives the Sekreton project, the cloud session. The local lane
-  stops starting or merging Sekreton tasks" (owner, 11 Nov 2026, #4898, #4480).
+- The cloud session and a session on the owner's computer (the local session) may
+  both start and merge Sekreton tasks (owner, 25 Dec 2026, replacing the 11 and
+  18 Nov records), under "One unit, one session" below.
 
 ## Where it runs
 
-**The claude.ai cloud session is the one orchestrator** (#4898, above). Routines fire
+**The claude.ai cloud session runs the scheduled passes** (#4898). Routines fire
 into it at :07 and :37, plus the digest. Each Routine's prompt names this page and says
 to run "One pass" exactly as written; it never lists its own focus issues, since
 priorities belong on this page and in the issues. Its handoff and log are signed
 `LANE-SYNC:` comments on #4450.
 
-Another host runs this loop only if the owner moves the orchestrator there. The
-original runner: systemd user timers on the owner's WSL host, outside
-the repository so no tracked file holds credentials, each running `claude -p` under
-`flock` (passes at :07 and :37, the digest at 05:45 and 20:45). Its `state/` folder
+Another host runs this scheduled loop only if the owner moves it there. The
+original runner used systemd timers on the owner's WSL host. Its `state/` folder
 (`HANDOFF.md`, `log.md`, the `task_changes` cursor) lives in
 `~/src/sekreton-orchestrator/`; an empty `state/PAUSE` file skips every run.
+
+## One unit, one session
+
+Before acting on a unit (steps 3 to 5 below, including a merge or a message to its
+task), a session checks that the other doesn't hold it:
+
+- **With an issue:** COORDINATION.md "Checking a claim held" applies as between any
+  two lanes. No live claim: post one first. The other session's: leave it alone.
+- **A To Do with no issue:** start only a task still in To Do, and post a signed
+  `LANE-SYNC:` on #4480 naming it (`ALP-<n>`). That session holds it, failed or
+  stopped included, until it posts a release or is silent for 72 hours. Once its PR
+  is open, the PR carries the `CLAIM:`.
+- **A live claim that names no session** is the other session's, unless your own
+  handoff lists it.
 
 ## One pass (runs every 30 minutes; a lock prevents overlap)
 
@@ -88,10 +98,11 @@ events.
    - Read `get_queue` and `list_tasks` for each status: diff review, failed, stopped,
      queued, running and backlog.
    - Read the open PRs and their checks on the exact head, and the open issues.
-   - Read new `thatskiff33` comments since the last pass.
+   - Read new `thatskiff33` comments since the last pass, and `LANE-SYNC:` comments
+     on #4480.
    - Run `pnpm run lanes:stale`.
 
-   `task_changes` only adds what moved since the cursor. It is never the whole picture.
+   `task_changes` only adds what moved since the cursor.
 2. **Release stale claims.** Post a `RELEASE:` for each claim `lanes:stale` lists,
    after the push check COORDINATION.md describes (#4452).
 3. **Unstick.** For each task that is failed, stopped, gates-failed, push-failed,
@@ -108,17 +119,15 @@ events.
    and "Completion and Merge" steps 1–6, exactly as written there. The local checks
    in the gap table above are the ones Sekreton's sandbox can't run. After the merge,
    close the Sekreton task.
-5. **Fill slots.** Keep 3 units running whenever eligible work exists.
+5. **Fill slots.** While Sekreton has a free slot (`get_queue`), start eligible work.
    - **Order:**
      1. MERGE-READY, FINISH-PR, BLOCKED-now-unblocked;
      2. then fresh builds in this priority: #4451 group 1, the #4450 waves in order,
-        then every other open issue, oldest first.
+        then every other open issue and To Do, oldest first.
    - **Pairing:** two money units may run together only if they write different
      invariants; a docs, ops, test or UX unit pairs with anything.
-   - **Before starting:**
-     - read the whole thread;
-     - post the `CLAIM:` (signed as above);
-     - check it held, as COORDINATION.md "Checking a claim held" describes.
+   - **Before starting:** read the whole thread, then claim it as "One unit, one
+     session" says.
    - Prefer a Sekreton task: approve its plan, or create it with a complete brief
      that says the eligibility is settled and why. Finish a released PR locally when
      only its existing branch can carry the work.
@@ -138,23 +147,22 @@ events.
    Act on a direct `thatskiff33` comment as the decision, record it in the issue body
    in the same sitting, and remove `needs-decision`.
 7. **Idle check, then log.** Before ending, count the units in flight.
-   - **Fewer than 3:** the log names every open issue that wasn't started, with its
+   - **A slot is free:** the log names every open issue and To Do not started, with its
      "Skip only for" reason. "Nothing changed" is not a reason.
    - **Log entry:** one line per action in `state/log.md`, or a signed `LANE-SYNC:`
-     on #4450 in a cloud session. Keep it short; don't pad it.
+     on #4450 in a cloud session. Keep it short.
 
 ### Skip only for
 
-An open issue is not started this pass only when one of these is true:
+An open issue or To Do is not started this pass only when one of these is true:
 - the owner has reserved it by name;
 - an owner decision on it is pending;
 - another lane holds a live claim (under 72 hours);
 - a recorded predecessor hasn't merged;
 - it would make a second writer on a money invariant already in flight;
-- 3 units are already running.
+- Sekreton has no free slot.
 
-"Not on the focus list", "waiting for go-ahead" and "usage unreadable" are not
-reasons.
+"Not on the focus list" and "waiting for go-ahead" are not reasons.
 
 ## Owner queue digest (05:45 and 20:45 NZ)
 
@@ -193,7 +201,7 @@ All state lives on GitHub, in Sekreton, and in the handoff "Where it runs" names
 depends on a chat session. Each pass rewrites the handoff, which holds:
 
 - each unit in flight: issue, PR, branch, worktree, Sekreton task, stage, and next step;
-- local work that hasn't been pushed (there should be none);
+- local work that hasn't been pushed;
 - background jobs that were running;
 - the `task_changes` cursor.
 
