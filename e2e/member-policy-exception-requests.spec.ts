@@ -18,6 +18,7 @@ import {
   bookingCreateIsolation,
   withBookingCreateClientIp,
 } from "./helpers/booking-create-client-ip";
+import { type Persona, personaForAttempt } from "./helpers/personas";
 import {
   cancelMemberBookingsOnDate,
   cancelOpenExceptionRequests,
@@ -113,7 +114,7 @@ const COMPLIANT_WINDOW_INDEX = 10;
 const SHORT_STAY_WINDOW_INDEX = 15;
 
 /** This attempt's member; see THE REQUEST BUDGET above. */
-let requester: (typeof EXCEPTION_REQUESTERS)[number];
+let requester: Persona;
 let requesterName: string;
 let adminContext: BrowserContext;
 let memberContext: BrowserContext;
@@ -306,11 +307,7 @@ async function openOfficerDecisionForm(page: Page, requestId: string) {
 }
 
 test.beforeAll(async ({ browser }, testInfo) => {
-  requester = must(
-    EXCEPTION_REQUESTERS[testInfo.retry],
-    `no EXCEPTION_REQUESTERS member for retry ${testInfo.retry}; ` +
-      "seed one per Playwright attempt",
-  );
+  requester = personaForAttempt(EXCEPTION_REQUESTERS, testInfo.retry);
   requesterName = `${requester.firstName} ${requester.lastName}`;
   adminContext = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
