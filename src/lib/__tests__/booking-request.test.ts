@@ -207,6 +207,7 @@ import {
   assertNoBookingMemberNightConflicts,
   BookingMemberNightConflictError,
 } from "@/lib/booking-member-night-conflicts";
+import { requireClubTimeZone } from "@/lib/club-time";
 import { hashActionToken } from "@/lib/action-tokens";
 import {
   approveBookingRequest,
@@ -2396,7 +2397,7 @@ describe("approveBookingRequest", () => {
       wideningEnabled: true,
       approvalRequired: true,
       pendingHoldExpiryDays: 7,
-      timeZone: CLUB_FORMAT_TEST.timeZone,
+      timeZone: requireClubTimeZone("Pacific/Auckland"),
     });
     mockedFindUnique.mockResolvedValue(
       baseRequest({
