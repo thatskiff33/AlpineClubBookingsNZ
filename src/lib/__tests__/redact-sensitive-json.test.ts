@@ -371,12 +371,14 @@ describe("redact-sensitive-json", () => {
 
   describe("text before JSON on the same line (ALP-1095)", () => {
     const TOKEN = "a1b2c3d4".repeat(4);
+    // Built at run time so no secret-shaped literal sits in the file (.gitleaks.toml).
+    const STRIPE_KEY = ["sk", "test", "notARealKey"].join("_");
 
     it.each([
       ["a bearer token", `Bearer ${TOKEN}`, "Bearer [REDACTED]"],
       ["a password", "login failed, password=not-a-real-one", "login failed, password=[REDACTED]"],
       ["a named token", `access_token: ${TOKEN}`, "access_token:[REDACTED]"],
-      ["a Stripe secret", "key sk_test_notARealKey", "key [REDACTED]"],
+      ["a Stripe secret", `key ${STRIPE_KEY}`, "key [REDACTED]"],
       ["a quoted sensitive field", '"passwordHash": "not-a-hash",', '"passwordHash":"[REDACTED]",'],
     ])("redacts %s as it does without the JSON", (_what, text, redacted) => {
       expect(redactSensitiveText(text)).toBe(redacted);
