@@ -221,22 +221,24 @@ describe("the wizard's key", () => {
     expect(storedKey()).toBeUndefined();
   });
 
-  it("survives a refusal that lands after the member has left: they never read it", async () => {
-    let answer!: (reply: Response) => void;
-    const late = new Promise<Response>((resolve) => (answer = resolve));
-    const { presses } = stubFetch([lost, () => late, different]);
+  it.each<[string, () => Response]>([
+    ["refusal", different],
+    ["booking waiting for its card", reply({ id: "booking-1", status: "PAYMENT_PENDING" }, 201)],
+  ])("survives a %s that lands after the member has left: they never saw it", async (_name, answer) => {
+    let land!: (reply: Response) => void;
+    const late = new Promise<Response>((resolve) => (land = resolve));
+    const { presses } = stubFetch([() => late, different]);
     const first = await wizardAtReview();
-    await press(first);
     act(() => void first.result.current.handleSubmit());
-    await waitFor(() => expect(presses).toHaveLength(2));
+    await waitFor(() => expect(presses).toHaveLength(1));
     first.unmount();
-    await act(async () => answer(different()));
+    await act(async () => land(answer()));
     expect(storedKey()).toBe(presses[0].attempt.key);
 
     const returned = renderHook(() => useBookingWizard());
     await waitFor(() => expect(returned.result.current.step).toBe("review"));
     await press(returned);
-    expect(presses[2].attempt.key).toBe(presses[0].attempt.key);
+    expect(presses[1].attempt.key).toBe(presses[0].attempt.key);
     expect(returned.result.current.earlierBookingId).toBe("booking-1");
   });
 
@@ -249,6 +251,8 @@ describe("the wizard's key", () => {
     const both = lodgeOptions.lodges;
     lodgeOptions.lodges = [{ id: "lodge-b", name: "Lodge B" }, { id: "lodge-c", name: "Lodge C" }];
     try {
+      // A second reload, before anything new is saved.
+      renderHook(() => useBookingWizard()).unmount();
       const returned = renderHook(() => useBookingWizard());
       await act(async () => returned.result.current.handleLodgeChange("lodge-b"));
       await act(async () => returned.result.current.handleDateSelect(CHECK_IN, CHECK_OUT));

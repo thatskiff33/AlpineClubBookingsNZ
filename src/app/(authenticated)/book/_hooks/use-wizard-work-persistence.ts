@@ -115,7 +115,8 @@ export function useWizardWorkPersistence({
             today,
           })
         : null;
-    if (saved && !restored) clearWizardWork();
+    // A copy still holding a key stays until the next save writes over it.
+    if (saved && !restored && saved.attemptKey === null) clearWizardWork();
     if (saved && restored) {
       applyRestoredWork(restored);
       const datesDropped = saved.checkIn !== null && restored.checkIn === null;
@@ -207,11 +208,13 @@ export function useWizardWorkPersistence({
   /**
    * The booking has left the wizard (submitted, waitlisted, saved as a draft,
    * or sent as an exception request): forget the work and keep nothing more
-   * for the rest of this visit.
+   * for the rest of this visit. Not once the member has left with a press
+   * unanswered: the card step they never saw is reached by pressing again.
    */
   const stopKeepingWork = useCallback(() => {
     stoppedRef.current = true;
     pendingSaveRef.current = null;
+    if (leftRef.current && attemptKeyRef.current !== null) return;
     clearWizardWork();
     setRestoredWorkNotice(null);
   }, []);
