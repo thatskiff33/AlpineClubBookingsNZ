@@ -61,6 +61,7 @@ function row(id: string, localId: string, cents: number, over: Partial<Row> = {}
     correlationKey: buildXeroSupplementaryInvoiceKey({ localModel: localModel as "BookingModification", localId, priceDiffCents: cents, changeFeeCents: 0 }),
     requestPayload: null,
     xeroObjectId: null,
+    replayable: true,
     manuallyResolvedAt: null,
     createdAt: new Date(QUEUED_AT.getTime() + ++minute * 60_000),
     ...over,
@@ -218,7 +219,7 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
 
   it.each(["CANCELLED", "SKIPPED", "SUCCEEDED"])("MUTATION: once its queued request was withdrawn (%s)", async (status) => {
     combined({ status: status as never });
-    await expect(refusal(attempt("retried", FIRST, 9_000))).resolves.toContain("has been withdrawn");
+    await expect(refusal(attempt("retried", FIRST, 9_000))).resolves.toContain("was withdrawn");
   });
 
   it("MUTATION: the $50.00 attempt the fault left behind names the attempt that bills $90.00, the one the list still offers", async () => {
@@ -243,14 +244,34 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     await expect(replayedCents(fifty)).resolves.toBe(5_000);
   });
 
+  it("MUTATION: never sends the officer to a row marked non-replayable", async () => {
+    const thirty = queued("thirty", FIRST, 3_000);
+    const fifty = queued("fifty", FIRST, 5_000);
+    const retriedFifty = attempt("retried-fifty", FIRST, 5_000, { replayable: false });
+    await expect(refusal(thirty)).resolves.toContain("Retry operation fifty instead");
+    Object.assign(fifty, { replayable: false });
+    Object.assign(retriedFifty, { replayable: true });
+    const reason = await refusal(thirty);
+    expect(reason).toContain("operation fifty, which does, was marked non-replayable");
+    expect(reason).toContain("raise the invoice by hand in Xero");
+  });
+
+  it("MUTATION: a later attempt is refused once the $90.00 request it leads back to was marked non-replayable", async () => {
+    const queuedRow = combined();
+    const retried = attempt("retried", FIRST, 9_000);
+    await expect(replayedCents(retried)).resolves.toBe(9_000);
+    Object.assign(queuedRow, { replayable: false });
+    await expect(refusal(retried)).resolves.toContain("marked non-replayable, so there is nothing to retry");
+  });
+
   it("MUTATION: that $50.00 attempt is refused, too, once the $90.00 request was withdrawn", async () => {
     combined({ status: "CANCELLED" });
-    await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("has been withdrawn");
+    await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("was withdrawn");
   });
 
   it("MUTATION: one change's own invoice is not rebuilt from the change once every queued request for it was withdrawn", async () => {
     queued("cancelled", FIRST, 5_000, { status: "CANCELLED" });
-    await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain("has been withdrawn");
+    await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain("was withdrawn");
   });
 });
 

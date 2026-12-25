@@ -1832,26 +1832,28 @@ release).
 **Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
 
 - **Every retry of a supplementary invoice bills what it was queued to bill**,
-  however many times it has failed (ALP-1119).
+  however often it failed (ALP-1119).
 - **One reader.** An officer's Retry runs on a new row holding only the Xero
-  body, so amounts, captures and `recordPayment` are read from the queued row
-  sharing its anchor and correlation key (`planSupplementaryInvoiceRetry`): for a
+  body, so amounts, captures and `recordPayment` come from the queued row sharing
+  its anchor and correlation key (`planSupplementaryInvoiceRetry`): for a
   change's invoice, a second ask, a late capture's released change invoice and
   the PARTIAL repair.
-  No row sharing the key may have been set unpaid, or none records a payment.
+  If any row sharing the key was set unpaid, no payment is recorded.
 - **Refused, with the reason**, when the retry is pressed and again when it runs:
   - another create for the change, or for any change a gap invoice bills, is
     waiting or running;
   - one was marked resolved by hand since this one was queued;
-  - a live invoice is linked to any of those changes (a voided one is not live);
+  - a live invoice is linked to any of those changes (voided is not live, except
+    for a late capture's);
   - the same key already reached Xero (SUCCEEDED or PARTIAL);
-  - the queued request was withdrawn, or a newer failed one bills another amount
-    (the reason names it);
+  - the queued request was withdrawn or marked non-replayable;
+  - another failed request, newer than this one's own if that survives, bills a
+    different amount;
   - its amounts are lost, and the key is not the change's own figures.
 - **Rebuilt from the change** only where no queued row survives and the key is the
   change's own figures.
 - **A lost reply** is retried under the first attempt's Xero key, so Xero makes no
-  second invoice for as long as it remembers the key.
+  second invoice while it remembers the key.
 - **Limits.** A gap invoice queued before it named its changes
   (`billedChangeIds`) is checked on its anchor only. An invoice raised by hand and
   not marked resolved is not seen. A retry holds no lock from its check to its own

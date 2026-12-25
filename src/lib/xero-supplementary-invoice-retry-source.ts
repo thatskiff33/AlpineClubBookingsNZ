@@ -56,9 +56,11 @@ const ALREADY_IN_XERO_REASON =
 const SENT_BEFORE_REASON = (operationId: string) =>
   `This same invoice already reached Xero on an earlier attempt (operation ${operationId}), so it is not sent again. If that invoice has since been voided and the member still owes the money, raise it by hand in Xero and then mark this operation resolved.`;
 const WITHDRAWN_REASON =
-  "The request this invoice was first queued with has been withdrawn, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
+  "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
 const RETRY_THE_OTHER_REASON = (operationId: string) =>
   `This attempt does not bill what this booking change's invoice was last queued to bill, so retrying it could leave part of the money unbilled. Retry operation ${operationId} instead, which bills the full amount. Do not mark this one resolved first: that means the invoice was made by hand, and it would stop the other operation.`;
+const OTHER_NOT_REPLAYABLE_REASON = (operationId: string) =>
+  `This attempt does not bill what this booking change's invoice was last queued to bill, and operation ${operationId}, which does, was marked non-replayable, so nothing here can be retried. Check what the member owes, raise the invoice by hand in Xero, and then mark both operations resolved.`;
 const AMOUNT_LOST_REASON =
   "This invoice was first queued for a different amount from the booking change it is recorded against, and that amount is no longer stored, so retrying it could bill the wrong amount. Check what the member owes, raise the invoice by hand in Xero, and then mark this operation resolved.";
 export const SECOND_ASK_AMOUNTS_LOST_REASON =
@@ -151,10 +153,11 @@ async function keyBillsTheChangeItself(operation: RetriedRow): Promise<boolean> 
   return !change || operation.correlationKey === buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: operation.localId!, ...change });
 }
 
-/** The retry of the queued row's money an officer is offered: the failures list shows the newest attempt of one key only. */
-function offeredAttempt(queued: XeroSyncOperation, rows: XeroSyncOperation[]): string {
-  const attempt = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && queued.correlationKey && row.correlationKey === queued.correlationKey);
-  return (attempt ?? queued).id;
+/** Sends the officer to the retry of the queued row's money they are offered (the failures list shows the newest attempt of one key only), unless it can no longer be retried. */
+function retryTheOtherReason(queued: XeroSyncOperation, rows: XeroSyncOperation[]): string {
+  if (queued.replayable === false) return OTHER_NOT_REPLAYABLE_REASON(queued.id);
+  const attempt = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && row.replayable !== false && queued.correlationKey && row.correlationKey === queued.correlationKey);
+  return RETRY_THE_OTHER_REASON((attempt ?? queued).id);
 }
 
 /**
@@ -199,15 +202,15 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow): Prom
   const stillOwed = queuedOtherwise.find((row) => row.status === "FAILED" && (!source || row.createdAt > source.row.createdAt));
 
   if (source) {
-    if (source.row.id !== operation.id && source.row.status !== "FAILED") return refused(WITHDRAWN_REASON);
-    if (stillOwed) return refused(RETRY_THE_OTHER_REASON(offeredAttempt(stillOwed, rows)));
+    if (source.row.id !== operation.id && (source.row.status !== "FAILED" || source.row.replayable === false)) return refused(WITHDRAWN_REASON);
+    if (stillOwed) return refused(retryTheOtherReason(stillOwed, rows));
     if (operation.localModel === "ManualRefundTask" && !isSecondAskPayload(source.payload)) return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
     return { kind: "replay", source };
   }
   if (withdrawn) return refused(WITHDRAWN_REASON);
   if (operation.localModel === "ManualRefundTask") return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
 
-  if (stillOwed) return refused(RETRY_THE_OTHER_REASON(offeredAttempt(stillOwed, rows)));
+  if (stillOwed) return refused(retryTheOtherReason(stillOwed, rows));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(WITHDRAWN_REASON);
   return (await keyBillsTheChangeItself(operation)) ? { kind: "rebuild" } : refused(AMOUNT_LOST_REASON);
 }

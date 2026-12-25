@@ -1885,6 +1885,16 @@ describe("retryXeroSyncOperation", () => {
       expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: nor where an invoice for the change is linked after its own check found none", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      mocks.findManyXeroObjectLink.mockResolvedValue([{ metadata: null }]);
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already in Xero") });
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+
     it("MUTATION: a late card charge's change invoice sends the queued row back to the outbox, not this one", async () => {
       retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
       mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
