@@ -1483,8 +1483,8 @@ record is named on its row, and no run of the app makes another.
   invoice reverses one refund.
 - **How it is named.** Code `REVERSAL_INVOICE_UNRECORDED`, a message, and
   `unrecordedReversalInvoiceId` in the response payload; never `xeroObjectId`,
-  which says recorded. Texts give the Xero id and link, never the number, over
-  which the redactor blanks a text.
+  which says recorded. Texts give the Xero id and link, never the number: the
+  redactor blanks a text with eight digits.
 - **Written at once.** An unresolved row becomes FAILED in the same
   guarded write, and loses any other run's claim, so nothing later lands on it
   unless that run records first.

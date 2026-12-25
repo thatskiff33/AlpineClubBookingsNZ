@@ -10934,7 +10934,8 @@ told to void any other they made in its place. One that cannot be read goes on:
 Xero refuses a receipt on a voided invoice, and Retry reads it again. A link
 already retired with no receipt, by Xero's notice or a run that stopped, is
 reported by the Retry that finds it. A resolved row takes no Retry, so resolving
-one whose invoice has no receipt makes the same check first.
+one whose invoice has no receipt makes the same check first, and tells the
+officers of an invoice it could not read (`rereadTellingOfficers`).
 
 **A run that finds another reversal on record** for its close links nothing and
 then ends its own row as FAILED, saying that Retry finishes it. That write, and
