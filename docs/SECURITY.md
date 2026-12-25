@@ -1415,8 +1415,8 @@ also records a query on its own, without the `?`, and that is read as a query to
 The value of a `Basic` or `Bearer` authorisation is hidden wherever its
 `Authorization` name stands in front, in quotes or not. Without that name, a word
 after "Basic" goes only when it decodes to a user name and password, so "Basic
-membership" stays readable. A quoted value after "Bearer" goes only when it holds
-the characters of a token, with a digit or a capital inside it.
+membership" stays readable. A quoted value after "Bearer", or the first word of one,
+goes only when it holds the characters of a token, with a digit or a capital inside it.
 `Bearer "invalid_token"` stays, and so does a token made only of plain words, which
 cannot be told from it.
 
@@ -1451,8 +1451,9 @@ Sentry gets `[REDACTED]` for the whole line when either half still holds an emai
 address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
 JSON that is itself the value of a credential, as in `password={...}`, is hidden
-whole, and so is a bracket that is part of one and closes on the same line, as in
-`password=abc[1]`. After a colon, JSON standing alone is a provider's reply about that name, and it stays.
+whole, and so is a bracket that is part of one, as in `password=abc[1]`, when it closes
+on the same line within 1,000 characters. The words inside it go too. After a colon,
+JSON standing alone is a provider's reply about that name, and it stays.
 
 ### Operator checklist
 

@@ -641,6 +641,8 @@ describe("redact-sensitive-json", () => {
       ["quotes, holding a comma", "Authorization: Bearer 'p,hush' was sent", "Authorization: Bearer '[REDACTED]' was sent"],
       ["a character no token has", "Authorization: Bearer p@hush, got 401", "Authorization: Bearer [REDACTED], got 401"],
       ["a word with a quote in it", "Authorization: Bearer p'hush was sent", "Authorization: Bearer [REDACTED] was sent"],
+      ["a word before a written line break", "Authorization: Bearer p@hush\\r\\nHost: api.xero.com", "Authorization: Bearer [REDACTED]\\r\\nHost: api.xero.com"],
+      ["quotes, before a comma", `Bearer "${VALUE}, expired"`, 'Bearer "[REDACTED], expired"'],
       ["quotes, before other words", `Bearer "${VALUE} has expired"`, 'Bearer "[REDACTED] has expired"'],
     ])("hides a Bearer value in %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
@@ -726,6 +728,7 @@ describe("redact-sensitive-json", () => {
       [`token: x(Basic "${BASIC}")`, 'token:[REDACTED]Basic "[REDACTED]")'],
       ["token: Bearer p'hush was refused", "token:[REDACTED] [REDACTED] was refused"],
       ['token: Bearer p"hush was refused', "token:[REDACTED] [REDACTED] was refused"],
+      ["token: Bearer p@hush\\nHost: api.xero.com", "token:[REDACTED] [REDACTED]\\nHost: api.xero.com"],
       ["token: Bearer p\\hush was refused", "token:[REDACTED] [REDACTED] was refused"],
     ])("hides a value holding what no real token has: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
@@ -744,6 +747,8 @@ describe("redact-sensitive-json", () => {
 
     it.each([
       "secret: password: hush",
+      "Authorization: Basic abc'Authorization: Basic hush:x",
+      "Authorization: Basic abc'Proxy-Authorization: Basic hush:x",
       "newPassword=x]token: [hush",
       "secret: 'x]token: \"hush",
       "secret: x]token: \"y\"hush",

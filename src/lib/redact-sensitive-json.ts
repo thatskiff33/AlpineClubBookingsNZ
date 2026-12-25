@@ -293,10 +293,15 @@ const SENTENCE_NAME_PATTERN = new RegExp(
 const HIDDEN_ADDRESS = "<hidden@address.invalid>";
 /** A character of an unquoted value. */
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
-/** An unquoted value after a scheme. A quote or backslash ends it unless a letter or digit follows. */
-const SCHEME_VALUE = `(?:${VALUE_CHAR}|["'\\\\]+(?=\\w))+`;
 /** Where another credential starts, which a rule of its own reads. */
 const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES}|authorization["'\\\\]*)\\s*[:=]|(?:Basic|Bearer)\\s)`;
+/**
+ * Quotes and backslashes inside a value, with a letter or digit after them. Before
+ * another credential's name, or in a line break written as `\n`, they end it instead.
+ */
+const INNER_QUOTES = `["'\\\\]+(?<!\\\\(?=[nrt]))(?=\\w)(?!(?:[\\w-]*-)?${NEXT_CREDENTIAL})`;
+/** An unquoted value after a scheme. */
+const SCHEME_VALUE = `(?:${VALUE_CHAR}|${INNER_QUOTES})+`;
 /** The same after a mark that no token holds, where a longer name may start too. */
 const NEXT_NAME = `(?<![\\w.~+/-])${TEXT_CREDENTIAL_NAMES}\\s*[:=]`;
 /** JSON after a scheme is a provider's reply (`401 token: Bearer {"Message":...}`). */
@@ -310,12 +315,12 @@ const QUOTED_PHRASE = ['"', "'"]
  * the word `Bearer` alone and leave the value standing. The name says that a
  * credential follows, so the value may be a quoted phrase, or hold any character but
  * the ones that end a value in `TOKEN_KEY_VALUE_PATTERN`; a quote or backslash ends
- * it too unless a letter or digit follows. It stops where another credential starts.
+ * it too as `INNER_QUOTES` says. It stops where another credential starts.
  * A word may be joined on in front, as in `token: (Bearer <value>)`. The last group
  * is the whole word: it may hold an address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!["'\\\\]*\\w|${VALUE_CHAR})))`,
+  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!${VALUE_CHAR}|${INNER_QUOTES})))`,
   "gi"
 );
 /**
@@ -696,7 +701,7 @@ function redactSchemeValues(
   return text.replace(pattern, (match, name: string, scheme: string, value: string) => {
     if (name || isCredential(value)) return `${name}${scheme}${markFor(value)}`;
     // `Bearer "<value> has expired"`: the first word of a quoted phrase.
-    const word = value.split(/[\s"'\\]/, 1)[0];
+    const word = value.split(/[\s,;:"'\\]/, 1)[0];
     return isCredential(word) ? `${scheme}${markFor(word)}${value.slice(word.length)}` : match;
   });
 }
