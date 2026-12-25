@@ -145,6 +145,10 @@ const confirmationLedger = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 
+// ALP-1068: the fold beside an organisation's hand-back runs on PostgreSQL (`recounted-refunded-total.realdb.test.ts`); this store has no payment rows to fold.
+const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}) }));
+vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => handBackFold);
+
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
 const receiptDoors = vi.hoisted(() => ({ postBookingReceipts: vi.fn(async () => 0), postHandBackObligation: vi.fn(async () => null) }));
 vi.mock("@/lib/member-money/doors", async (importOriginal) => ({
@@ -2499,6 +2503,8 @@ describe("processStoredXeroInboundEvents", () => {
 
     expect(mocks.memberCreditCreateMany).not.toHaveBeenCalled();
     expect(cancellationLedger.postCancellationLedgerLines).toHaveBeenCalledTimes(1);
+    // ALP-1068: this settle cancelled the booking, so it folds, keeping the cash to be returned free.
+    expect(handBackFold.foldCorrectionBesideHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { paymentId: "pay_ib_cap", handBackCents: 12345 });
   });
 
   it("restores nothing on a cash-only booking: the late capacity cancel mints the cash and writes no restore row (#3792)", async () => {
@@ -2893,6 +2899,7 @@ describe("processStoredXeroInboundEvents", () => {
     expect(receiptDoors.postHandBackObligation).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
       bookingId: "booking_ib_pl", taskId: "hand-back-school", amountCents: 12345, origin: "XERO", debtorRead: "plain", // review C: no booking row after the Payment row
     });
+    expect(handBackFold.foldCorrectionBesideHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { paymentId: "pay_ib_pl", handBackCents: 12345 }); // ALP-1068
     const reason = mocks.manualRefundTaskCreate.mock.calls[0]?.[0]?.data?.reason;
     expect(reason).toContain("organisation");
     expect(reason).toContain("#3369");
@@ -2931,6 +2938,8 @@ describe("processStoredXeroInboundEvents", () => {
     });
 
     expect(mocks.manualRefundTaskCreate).not.toHaveBeenCalled();
+    // ALP-1068: no second task, so no second fold.
+    expect(handBackFold.foldCorrectionBesideHandBack).not.toHaveBeenCalled();
     expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
   });
 

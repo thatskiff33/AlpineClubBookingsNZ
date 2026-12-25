@@ -7,12 +7,13 @@ import { PaymentStatus } from "@prisma/client";
  * a transaction row - attributed to the captured rows OLDEST FIRST, each up to
  * what it will take.
  *
- * ONE walk for the paid cancel's claim, which writes each step
- * (`foldIntoTransactionRefundedAmount`, capped at the row's headroom), and the
+ * ONE walk for the claims that write each step
+ * (`foldIntoTransactionRefundedAmount`, capped at the row's headroom; all but
+ * the group cancel's through `writeMirrorRefundIntoLedger`), and the
  * cancel preview (#4119, `INV-PAY-131`), which applies the same steps to its
  * read in memory (`refundHeadroomIncrementCents`), so both plan the card refund
  * from the same ledger. `readCapturedRowsOldestFirst` is asked only for a
- * partly refunded payment, and reads in `LEDGER_ROWS_OLDEST_FIRST`
+ * payment the fold is for, and reads in `LEDGER_ROWS_OLDEST_FIRST`
  * (`payment-ledger-order.ts`, #4132), so a tie between captured rows always
  * folds onto the row inserted first; `apply` returns what the row actually
  * took, and the rest moves on to the next row.
@@ -28,8 +29,16 @@ export async function foldMirrorRefundIntoLedger<R extends { id: string; amountC
    * folds exactly as none.
    */
   heldBackByTransaction?: ReadonlyMap<string, number>,
+  /**
+   * ALP-1068 (`INV-PAY-126`): also fold a fully REFUNDED payment. Off by
+   * default, and the group cancel relies on that: its REFUNDED child has
+   * nothing left to give back and keeps its rows. Only the cancel of a bank
+   * transfer already refunded in full passes it.
+   */
+  { acceptFullyRefunded = false }: { acceptFullyRefunded?: boolean } = {},
 ): Promise<void> {
-  if (payment.status !== PaymentStatus.PARTIALLY_REFUNDED) return;
+  const folds = payment.status === PaymentStatus.PARTIALLY_REFUNDED || (acceptFullyRefunded && payment.status === PaymentStatus.REFUNDED);
+  if (!folds) return;
   const rows = await readCapturedRowsOldestFirst();
   let foldedCents = payment.refundedAmountCents - rows.reduce((sum, row) => sum + row.refundedAmountCents, 0);
   for (const row of rows) {

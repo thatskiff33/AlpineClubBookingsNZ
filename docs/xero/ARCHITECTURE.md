@@ -2300,7 +2300,9 @@ both places):
 `SELECT e.id, e."resourceId", e.status, e."createdAt" FROM "XeroInboundEvent" e WHERE e."eventCategory" = 'CREDITNOTE' AND e."resourceId" IN (SELECT p."xeroRefundCreditNoteId" FROM "Payment" p WHERE p.id = '<payment id>' UNION SELECT l."xeroObjectId" FROM "XeroObjectLink" l WHERE l."localModel" = 'Payment' AND l."localId" = '<payment id>' AND l."xeroObjectType" = 'CREDIT_NOTE' AND l.role IN ('REFUND_CREDIT_NOTE', 'ACCOUNT_CREDIT_NOTE')) ORDER BY e."createdAt" DESC`.
 The booking repair tool does not run the recount, so it cannot heal one. Any
 later refund the app records on the payment also resets the refunded total from
-the rows (`reconcilePaymentAggregates`), which heals it - but which equally
+the rows (`reconcilePaymentAggregates`, plus any
+[correction counted on a paid bank transfer](#a-recount-of-the-rows-keeps-a-counted-correction)),
+which heals it - but which equally
 puts back cash a voided canonical note had taken out of the total before
 #4162 (#4091), so it is no remedy for a payment listed for that reason. A payment with no
 stored event for any of its notes and no later refund has no on-demand
@@ -2719,6 +2721,68 @@ Pinned by `xero-credit-note-repairs.test.ts`,
 `bank-transfer-payment-of-invoice.test.ts`,
 `xero-refunded-columns.test.ts` and
 `kept-settle-queued-cancel.realdb.test.ts`.
+
+### A recount of the rows keeps a counted correction
+
+`INV-PAY-126`, ALP-1068. A correction counted on a bank transfer kept at the
+stored figure is on no `PaymentTransaction` row. So `reconcilePaymentAggregates`,
+which every writer of those rows ends in, decides a paid bank transfer's total
+from the rows and the links together (`readRecountedRefundedTotal`), through the
+same two steps the inbound recount takes (`decideLinkedRefundedTotalCents`,
+`decideXeroRefundedColumns`). $300 kept with a $100 correction still reads $100
+refunded after an edit asks for $50 more on a card. The total no longer depends
+on whether a row writer or a note's sync ran last.
+
+| The note | What the recount counts |
+| --- | --- |
+| Voided, or taken off the invoice | Nothing. |
+| Its amount on the invoice cut | The new amount. |
+| The payment's own refund note | Nothing more: the rows already carry it. |
+| Split over two bookings' invoices | All of it on its edit's payment. The other payment holds only a leftover, which moves at its own next recount or note sync. |
+
+A card payment, and a transfer not yet paid, keep the sum of the rows and read no
+link. A payment with no live note link makes one read and stops. The recount
+sends no floor alert, logs no floor warning and writes no officer marker: the
+note's own sync does all three.
+
+**Once the booking is cancelled** no correction is added beside the rows, because
+it is on them by then. The total is the rows, or what the links count in all
+where that is higher: $300 of notes on $250 of rows is $300. Five writers put it
+on the rows, each in the transaction that leaves, or finds, the booking
+cancelled:
+
+- the paid cancel;
+- the group cancel's refund of a child booking;
+- the cancel of a transfer already refunded in full, which gives nothing back
+  but would otherwise let the total fall and offer the correction for refund;
+- cash settled for an organisation's booking already cancelled, beside the
+  hand-back task it raises;
+- cash settled for an organisation's booking whose beds are gone, which that
+  settle cancels.
+
+The last two put on the rows only what fits beside the cash to be handed back, so
+recording the hand-back is never refused because of it. If the last cannot read how
+much cash arrived it keeps no room for it, since it raises no hand-back task.
+
+**Limits.** Four corrections are never put on the rows: one first counted after
+the cancel; one counted when cash is settled for a member's booking that is
+cancelled, before or by that settle (the cash becomes account credit and writes
+no row); one counted when cash is settled for a cancelled organisation's booking
+whose payment has a part-payment review, open or closed (the cash goes to that
+review, so no hand-back task is raised); and one on a transfer refunded in full
+that an earlier release cancelled. A refund on a row, written before or after
+the correction was counted, then leaves the total low by at most the correction
+until that refund's own note is in Xero. A cancel that rightly credited $200 of
+$300 before a $100 correction was read shows $200 refunded, with $100 still
+offered, from the moment it commits. Approve no refund appeal on the booking
+until the note is there. A correction voided in Xero after it went onto the rows
+stays there.
+
+Payments an earlier release left short are put right by their next recount or
+note sync, unless the booking was cancelled first:
+[the refunded-total audit](../MAINTENANCE.md#audit-refunded-totals-left-short-by-the-old-refund-arithmetic-3640)
+lists them. Pinned by `recounted-refunded-total.realdb.test.ts`,
+`recounted-refunded-total.test.ts` and `payment-transactions-refunds.test.ts`.
 
 ### A void with no proof of capture
 
@@ -3997,7 +4061,8 @@ floor lowered it, and it stays low: the floor never raises a total, the recount
 never adds folded cash, a replay of a stored event recounts the same way, and
 the booking repair tool does not run the recount. Nothing here corrects it; the
 next refund the app records on the payment resets the total from its rows
-(`reconcilePaymentAggregates`). Until then the officer reads the rows' figure as
+(`reconcilePaymentAggregates`, plus any
+[correction counted on a paid bank transfer](#a-recount-of-the-rows-keeps-a-counted-correction)). Until then the officer reads the rows' figure as
 the cash handed back. Otherwise the refunded total is held at the rows by the
 floor.
 
