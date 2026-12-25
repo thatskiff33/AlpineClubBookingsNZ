@@ -33,7 +33,11 @@ next tagged release ships once no open issue is classed 'harms members now' or
 'blocks a release', and the upgrade from v0.13.2 has been rehearsed on the
 staging copy. Everything else stays open and is ordered after the release.
 Zero open issues remains the finish line for Goal 1, but no longer holds up
-Goals 2 and 3." #4898 is the ordered plan to that release.
+Goals 2 and 3." #4898 is the ordered plan to that release. Defects may now be
+filed as Sekreton To Dos instead of issues (`AGENTS.md` → "Change discipline"), so
+"open issue" on this page includes an open To Do, for the release gate and for
+Goal 1 (owner decision, 25 Dec 2026,
+[recorded on #4480](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/4480#issuecomment-8060522141)).
 
 ## Goal 1: Robustness
 

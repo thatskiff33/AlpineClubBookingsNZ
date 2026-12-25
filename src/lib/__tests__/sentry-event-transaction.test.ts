@@ -70,6 +70,17 @@ describe.each(SENTRY_INIT_FILES)("%s (INV-AUTH-017)", (file) => {
     expect(beforeBreadcrumb({ category: "navigation", data: { from: url } }).data.from).toBe(redacted);
   });
 
+  // Sentry records both without the `?`, where `code` is an ordinary word.
+  it.each(["code", "state"])("keeps an OAuth %s that opens a query out of an event and a breadcrumb", async (key) => {
+    const { beforeSend, beforeBreadcrumb } = await runInit(file);
+    const query = `${key}=${TOKEN}&page=2`;
+    const redacted = `${key}=[REDACTED]&page=2`;
+    const prose = `${key}=CONFIRMED`;
+    const sent = beforeSend({ message: prose, request: { query_string: query } });
+    expect(sent).toEqual({ message: prose, request: { query_string: redacted } });
+    expect(beforeBreadcrumb({ category: "fetch", data: { "url.query": query } }).data["url.query"]).toBe(redacted);
+  });
+
   // `sentry-sent-segment-name.test.ts` shows why, with the real SDK on the server.
   it("redacts the root span's name in what the SDK sends", async () => {
     await runInit(file);

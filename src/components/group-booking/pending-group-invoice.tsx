@@ -114,7 +114,10 @@ export function PaidGroupSummary({
   paysOwn,
 }: {
   amountCents: number | null;
-  /** Paid in this session: the server's joiner list predates it. */
+  /**
+   * Paid in this session: the server's joiner list predates it, so "everyone in
+   * your group" is not claimed. Someone may have joined too late to be paid for.
+   */
   settleComplete: boolean;
   /** Organiser-settled joiners the payment did not cover. */
   notPaidFor: string[];
@@ -130,7 +133,7 @@ export function PaidGroupSummary({
         <p className="text-sm font-medium">
           Paid{amountCents != null ? ` — ${formatCents(amountCents, format)}` : ""}.
           {allPaidFor
-            ? paysOwn.length > 0
+            ? settleComplete || paysOwn.length > 0
               ? " Everyone you paid for is confirmed."
               : " Everyone in your group is confirmed."
             : ""}

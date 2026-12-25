@@ -16,7 +16,9 @@ import {
   FINISHED_STAY_SAVE_LOCKED_MESSAGE,
   FinishedStayPromoCorrectionCard,
 } from "@/components/edit-booking/finished-stay-promo-correction-card";
+import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
 import { adminHref } from "@/lib/admin-hubs";
+import { MEMBER_REQUEST_FORBIDDEN } from "@/lib/member-refusal-copy";
 
 const routerPush = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -29,7 +31,7 @@ function jsonResponse(data: unknown, status = 200) {
 
 const requestBodies: Array<Record<string, unknown>> = [];
 /** What the change-request route answers; a test may replace it. */
-let changeRequestReply: () => Response;
+let changeRequestReply: () => Response | Promise<Response>;
 
 function installFetch() {
   requestBodies.length = 0;
@@ -195,5 +197,52 @@ describe("FinishedStayPromoCorrectionCard's announcements (#4533 review)", () =>
     );
     expect(screen.getByRole("status")).toBe(status);
     expect(status).toHaveTextContent("A promo code can't be removed from a finished stay.");
+  });
+});
+
+describe("FinishedStayPromoCorrectionCard's refusals (#5347)", () => {
+  const SEND = { name: "Send as a promo correction request" };
+
+  async function send(answer: () => Response | Promise<Response>) {
+    changeRequestReply = answer;
+    render(
+      <FinishedStayPromoCorrectionCard
+        bookingId="bk-4533"
+        promoChange={{ promoCode: "FREENIGHT" }}
+        otherChanges={false}
+        promoRemoved={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", SEND));
+  }
+
+  itWordsASharedWrite({
+    submit: (_audience, answer) => send(answer),
+    outcome: "the promo correction request was sent",
+    // Offered to an officer only, so no member reads it.
+    audiences: ["admin"],
+    memberForbidden: MEMBER_REQUEST_FORBIDDEN,
+    expectUnsaved: () => {
+      expect(requestBodies).toEqual([{ promoChange: { promoCode: "FREENIGHT" } }]);
+      expect(routerPush).not.toHaveBeenCalled();
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", SEND)).toBeEnabled();
+    },
+  });
+
+  it("says where to look before sending a lost request again", async () => {
+    await send(() => Promise.reject(new TypeError("Failed to fetch")));
+
+    expect(await screen.findByText(/Look for it on the Changes tab of Booking Requests/)).toBeInTheDocument();
+  });
+
+  it("links to the request already waiting when that is why it was refused", async () => {
+    await send(() => jsonResponse({ error: "Another request is waiting.", requestId: "request-1" }, 409));
+
+    expect(await screen.findByText("Another request is waiting.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the pending request" })).toHaveAttribute(
+      "href",
+      `${adminHref("booking-requests")}?tab=changes&requestId=request-1`,
+    );
   });
 });

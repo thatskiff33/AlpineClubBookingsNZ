@@ -1,0 +1,3 @@
+- **Two more booking messages say what a refusal or a lost reply really means (#5347).**
+  When an officer sends a promo code as a correction on a finished stay, and the server faults, the connection drops or the reply cannot be read, the card no longer says the request could not be sent. It says that could not be confirmed, and to look on the Changes tab of Booking Requests before sending it again. The link to a request already waiting is unchanged.
+  When someone asks an admin to add guests and the estimated price is refused with no reason, the card no longer shows just "Forbidden": an officer is told what their role lacks, and a member is told in their own words, never about "your admin role". Nothing to do after upgrading.
