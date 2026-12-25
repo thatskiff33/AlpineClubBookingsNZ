@@ -139,7 +139,7 @@ async function chargedOnTheJournal(): Promise<void> {
   it("MUTATION NO BEDS LEFT: $300 raises one $300 task and its refund debt, and nothing says or queues a credit", async () => {
     await organisationBooked("NO BEDS LEFT");
     await chargedOnTheJournal();
-    await arrives("NO BEDS LEFT", () => deliverCash(30_000));
+    await arrives("NO BEDS LEFT", async () => expect(await deliverCash(30_000)).toMatchObject({ creditedInternetBankingBookings: 0 }));
 
     expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
     const tasks = await tasksNow();
@@ -190,6 +190,18 @@ async function chargedOnTheJournal(): Promise<void> {
     expect([await tasksNow(), await paymentFigures(), await eventTypes(), await queuedNotes()]).toEqual(closed);
     expect(alertsNow()).toHaveLength(1);
     expect(cancelledEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(ARMS)("MUTATION TASK ALREADY CLOSED, %s: a closed hand-back for the payment is not raised again, though the payment never settled", async (arm) => {
+    await organisationBooked(arm);
+    await prisma.manualRefundTask.create({
+      data: {
+        id: `${PREFIX}-closed`, bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 30_000, raisedAmountCents: 30_000, reason: "race-1111 closed",
+        status: "COMPLETED", completedAt: new Date("2026-06-20T00:00:00.000Z"), completedByMemberId: MEMBER_ID,
+      },
+    });
+    await arrives(arm, () => deliverCash(30_000));
+    expect(await tasksNow()).toMatchObject([{ id: `${PREFIX}-closed`, status: "COMPLETED" }]);
   });
 
   it("PART PAYMENT: $120 of the $300 in cash raises a $120 task, and the email names $120", async () => {
@@ -268,6 +280,17 @@ async function chargedOnTheJournal(): Promise<void> {
   });
 
   describe("a part-payment review that names the payment", () => {
+    it("MUTATION REVIEW, CORRECTED: the settle that cancels still writes the $100 correction to the rows, once", async () => {
+      const rowsRefunded = async () => (await prisma.paymentTransaction.aggregate({ where: { paymentId: PAYMENT_ID }, _sum: { refundedAmountCents: true } }))._sum.refundedAmountCents;
+      await organisationUnpaid({ status: "PAYMENT_PENDING" });
+      await prisma.manualRefundTask.create({ data: { id: `${PREFIX}-review`, bookingId: BOOKING_ID, kind: "CANCELLED_BOOKING_HAND_BACK", partPaymentReviewPaymentId: PAYMENT_ID, reason: "race-1111 review" } });
+      await arrives("NO BEDS LEFT", () => lateCash(20_000, { refundedAmountCents: 2_500, internetBankingHoldSlots: false }));
+      expect(await tasksNow()).toMatchObject([{ id: `${PREFIX}-review`, status: "OPEN" }]);
+      expect(await rowsRefunded()).toBe(10_000);
+      await arrives("NO BEDS LEFT", () => deliverCash(20_000));
+      expect(await rowsRefunded()).toBe(10_000);
+    });
+
     it.each([
       { arm: "NO BEDS LEFT" as Arm, review: "OPEN" as const },
       { arm: "NO BEDS LEFT" as Arm, review: "DISMISSED" as const },

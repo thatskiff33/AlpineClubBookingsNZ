@@ -1,0 +1,17 @@
+<!-- #5308: this pull request's notes file, named from its head ref
+     `task/tokoroa-alpine-club-incorporated/alp-1111`. `verify` reads it only
+     for a section the description lacks. pr-notes/README.md is the format. -->
+
+## Plan Deviation
+
+None
+
+## Concurrency And Lock Impact
+
+- [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
+      cron, or concurrency-sensitive writer changed.
+- Writer class(es), canonical lock key(s), and acquisition order: One settlement-money writer changes, the inbound Internet Banking settle (`syncInternetBankingPaymentsForPaidInvoice`), in its two arms for an organisation's booking. Both now call `handBackOrganisationLateCash`, which writes the hand-back task, its refund debt and the counted correction. `INV-LOCK-001`: no tier changes; it is a global-cohort transition and runs under the settle's own `lock(1)`. `INV-LOCK-002`: order unchanged, `lock(1)`, the lodge key, then the `Payment` row; an organisation has no member credit-ledger key, and the refund debt reads the owner plainly, so there is no `Payment` to booking edge. `INV-LOCK-003`: no key, lock or row lock is added, and `advisory-lock-guard.test.ts` is unchanged.
+- Immutable pre-lock key source and mutable under-lock re-read: The settle still takes the lodge key from the booking's immutable lodge and re-reads the payment and booking under the locks. The shared function runs after that and after the receipt is written, so what no row shows refunded, whether a hand-back task exists, and whether a part-payment review names the payment are all read under `lock(1)`, which the task's closer and the review's writers also hold.
+- Status-guarded claim and proof that a lost claim runs no side effect: No claim is added or changed. The no-beds arm runs only after the settle's own guarded move of the booking, in the same transaction, so a settle that loses it writes no task, debt or fold. A repeated delivery finds the payment settled and owes nothing; and a task already raised for the payment, open or closed, is never raised again. Real-database cases drive the repeat before and after the task is closed. The note this arm used to queue for an organisation is no longer queued, so closing the task queues the only one.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Open on 25 Dec 2026, all drafts: #6064 (card check before a group invoice), #6063 (card refund race suite reruns), #6062 (withheld-email alert), #6061 (a repeated Confirm) and #6049 (dashboard refund matches). None edits a source file this changes; #6064, #6062, #6061 and #6049 edit the locking guide, the lifecycle guide or `payment-and-settlement.md` too, and #6049 two of the same census tests, so expect small merges there. Last ten merged on `invoice-paid-effects.ts`: #6053, #5855, #5788, #5609, #5532, #5460, #5175, #5231, #4998, #5049. On the locking guide: #6053, #6047, #6045, #6050, #6031, #6042, #6039, #6033, #6027, #6025. #6053 added the fold this keeps, and its comment that this arm raises no task is what this replaces. Counterpart writers: the hand-back closer (`resolveManualRefundTask`), the booking cancel, and the account-credit and refund note senders. `organisation-late-capacity-hand-back.realdb.test.ts` drives the real settle and the real closer for both arms, and `recounted-refunded-total.realdb.test.ts` the correction beside them.
+- Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None

@@ -39,7 +39,7 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
   }
 
   /** Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the same delivery. */
-  async function deliverCash(cash: ReportedCash, alsoFor: string[] = []): Promise<void> {
+  async function deliverCash(cash: ReportedCash, alsoFor: string[] = []) {
     const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
     const invoice = {
       invoiceID: INVOICE_ID,
@@ -50,7 +50,7 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
       payments: [{ paymentID: `${prefix}-late-cash`, amount: cash === null ? "unreadable" : cash / 100, status: "AUTHORISED" }],
       creditNotes: [],
     } as unknown as Invoice;
-    await syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);
+    return syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);
   }
 
   /** The cash settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
