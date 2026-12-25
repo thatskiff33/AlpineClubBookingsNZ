@@ -284,9 +284,10 @@ rules first written here. #2765 extended it with the measured-audience half.
   ceiling of its own, such as a provider delivery timeout, may run tighter and
   says why in an `INV-LOCK-006 exception:` comment inside the options argument.
   `lock1-transaction-budget-census.test.ts` enforces this: it follows every
-  lock(1) site out through named helpers to the transaction that opens it, and
-  accepts only the constant, a `const` that is exactly it, or a reasoned
-  exception (`docs/audits/lock1-transaction-budgets.md`). No spread: advisory-lock
+  lock(1) site that waits (a try does not) out through named helpers to the
+  transaction that opens it, and accepts only the constant, a `const` that is
+  exactly it, or a reasoned exception
+  (`docs/audits/lock1-transaction-budgets.md`). No spread: advisory-lock
   transactions stay on READ COMMITTED (`INV-LOCK-005`).
 
 ## INV-OPS-014

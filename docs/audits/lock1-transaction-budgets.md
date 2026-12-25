@@ -15,7 +15,9 @@ starts from the INV-LOCK-003 site list (`advisory-lock-scan.ts`) and follows eac
 wait out to the call that opens the transaction: `$transaction`,
 `withOptionalTransaction` or `withStoreTransaction`. It follows named helpers and
 named callbacks into every module that calls them, so a writer that waits for the
-key inside a caller's transaction is charged to that caller's opener. It also
+key inside a caller's transaction is charged to that caller's opener. A try
+(`pg_try_advisory_xact_lock(1)`, #5535) never waits, so it uses up no budget and
+is left out. It also
 keeps walking past `withOptionalTransaction`, which opens a transaction only when
 its caller supplies none, so a caller that hands in its own `tx` is checked too.
 

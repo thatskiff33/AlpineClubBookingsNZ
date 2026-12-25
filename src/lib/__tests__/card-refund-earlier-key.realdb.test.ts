@@ -594,9 +594,26 @@ async function resentTwice(debt: Debt) {
       expect([await stillOwed(debt, first.id), await stillOwed(debt, other.id)]).toEqual([0, OWED]);
     });
 
-    it("FORCED ORDER: a refund that fails after the ledger read is not marked, and nothing is sent that run", async () => {
+    it("FORCED ORDER: a refund that fails after the ledger read is refused while the row runs, and owed once when Stripe reports it again", async () => {
       const { debt, first, provider, own } = await countedTowardTheOther();
-      await atSliceEvidence(() => fails(debt, provider, own.id));
+      let refused: unknown;
+      await atSliceEvidence(async () => { refused = await fails(debt, provider, own.id).catch((error: unknown) => error); });
+      expect(await run(first.id)).toBe("succeeded");
+      expect(refused).toMatchObject({ name: "FailedLaterRefundHeldError" });
+      await fails(debt, provider, own.id);
+      expect(provider.asked).toEqual([first.key]);
+      expect(await refundedCents(debt)).toBe(0);
+      expect([await stillOwed(debt, (await raisedFor(own.id)).id), await stillOwed(debt, `${debt.id}-other`)]).toEqual([OWED, OWED]);
+    });
+
+    it("FORCED ORDER: a refund an older release records as failed after the ledger read is not marked, and nothing is sent that run", async () => {
+      const { debt, first, provider, own } = await countedTowardTheOther();
+      // That release decided nothing over the running row, and refused nothing: only the refund and the totals change.
+      await atSliceEvidence(async () => {
+        await db.paymentRefund.update({ where: { stripeRefundId: own.id }, data: { status: "failed" } });
+        await db.paymentTransaction.update({ where: { id: debt.chargeId }, data: { refundedAmountCents: 0, status: "SUCCEEDED" } });
+        await db.payment.update({ where: { id: debt.paymentId }, data: { refundedAmountCents: 0, status: "SUCCEEDED" } });
+      });
       expect(await run(first.id)).toBe("failed");
       expect(provider.asked).toEqual([first.key]);
       const row = await rowOf(first.id);
@@ -1168,6 +1185,84 @@ async function resentTwice(debt: Debt) {
       await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: provider.elsewhere });
       const [owed] = await openRows(debt);
       await expectHeld(provider, owed!.id, [refunds[1]!]);
+    });
+  });
+
+  /**
+   * Two debts of 40.00 on one charge, 80.00 in all. The first one's refund is made, its reply lost, and it fails. By its
+   * amount it counts on the second, so its failure alone raises nothing: the first row is open, and must not close on it.
+   * For 24 hours Stripe answers a repeated key with its first answer, `pending`, whatever has happened to the refund since.
+   */
+  describe.each([["with", true], ["without", false]] as const)("two equal debts, and the first one's refund fails, sent %s its slice's key", (_with, keyed) => {
+    describe.each([["the same metadata", "modify_dates_refund_"], ["other metadata", "guest_remove_refund_"]] as const)("the second one's refunds carrying %s", (_what, prefix) => {
+      type Moment = "between two runs" | "before the app has recorded it" | "while the app waits for Stripe's answer" | "once its answer is recorded, and before its row closes";
+
+      // Sent with its slice's key, the app never asks again, so there is no answer to record.
+      const moments: Moment[] = ["between two runs", "before the app has recorded it", "while the app waits for Stripe's answer", ...(keyed ? [] : ["once its answer is recorded, and before its row closes" as const])];
+      it.each(moments)(
+        "gives 80.00 of 80.00 back when it fails %s", async (moment) => {
+          const debt = await paidByCard(false);
+          const first = await owedEdit(debt, "first");
+          const second = await owedEdit(debt, "second", 60);
+          await db.paymentRecoveryOperation.update({ where: { id: second.id }, data: { stripeKeyPrefix: `${prefix}${second.id}` } });
+          const made: Stripe.Refund[] = [];
+          const answers = new Map<string, Stripe.Refund>();
+          let duringAnswer: (() => Promise<void>) | null = null;
+          stripeRaceHooks.refund = async (args) => {
+            const key = args.idempotencyKey ?? "";
+            const answered = answers.get(key);
+            if (answered) {
+              const during = duringAnswer;
+              duringAnswer = null;
+              await during?.();
+              return answered;
+            }
+            const metadata = { ...(args.metadata as Stripe.Metadata) };
+            if (!keyed) delete metadata[REFUND_SLICE_KEY_METADATA];
+            const refund = listed(debt, `app${made.length + 1}`, { status: "pending", amount: args.amountCents, metadata, created: refundCreatedSeconds + 10 * made.length });
+            made.push(refund);
+            answers.set(key, refund);
+            if (made.length === 1) throw new Error("socket hang up");
+            return refund;
+          };
+          stripeRaceHooks.listRefunds = vi.fn(async () => [...made]);
+          const deliver = () => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...made] });
+          const firstFails = () => { made[0] = { ...made[0]!, status: "failed" }; return deliver(); };
+
+          expect(await run(first.id)).toBe("failed");
+          if (moment === "between two runs") {
+            await webhook(debt, made);
+            await dead(second.id); // tried before, so no worker or door is on it
+            await firstFails();
+          } else if (moment === "before the app has recorded it") {
+            await firstFails();
+          } else if (moment === "while the app waits for Stripe's answer") {
+            const during = async () => {
+              await webhook(debt, made);
+              await expect(firstFails()).rejects.toMatchObject({ name: "FailedLaterRefundHeldError" });
+            };
+            // The app finds a keyed refund in Stripe's list.
+            if (keyed) await atSliceEvidence(during);
+            else duringAnswer = during;
+          } else {
+            // Its close waits for the row, so the failure is reported in between.
+            duringAnswer = async () => {
+              const row = await holdRow(first.id);
+              void untilBlockedBy(db, [row.pid]).then(async () => {
+                await expect(firstFails()).rejects.toMatchObject({ name: "FailedLaterRefundHeldError" });
+              }).finally(() => row.release());
+            };
+          }
+          await db.paymentRecoveryOperation.update({ where: { id: second.id }, data: { status: "PENDING", attempts: 1 } });
+          await run(first.id);
+          // Stripe delivers a refused report again, and every open row runs until none has more to send.
+          for (let round = 0; round < 4; round += 1) {
+            await deliver();
+            for (const { id } of await openRows(debt)) await run(id);
+          }
+          expect(made.map(({ status }) => status)).toEqual(["failed", "pending", "pending"]);
+          expect([await refundedCents(debt), await openRows(debt)]).toEqual([2 * OWED, []]);
+        });
     });
   });
 

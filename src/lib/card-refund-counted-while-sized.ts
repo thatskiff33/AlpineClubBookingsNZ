@@ -20,10 +20,10 @@ import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
  * (`card-refund-failed-later.ts`).
  *
  * Whatever sizes a refund by what the payment has given back must be seen here, or wait and then read this refund as
- * failed. A cancellation, an approved refund request and an edit's review take the Payment row, which the caller holds,
- * before they read that. An edit reads it under `lock(1)` alone and takes the Payment row later or never
- * (`refundableCashForModification`), so this takes that key as well, without waiting: held elsewhere, an edit of this
- * booking may be part way through, and the answer is yes.
+ * failed. A single booking's cancellation, an approved refund request and an edit's review take the Payment row, which the
+ * caller holds, before they read that. An edit (`refundableCashForModification`) and a bank-settled group's cancellation
+ * (`group-cancel.ts`) read it under `lock(1)` alone and take the Payment row later or never, so this takes that key as
+ * well, without waiting: held elsewhere, one of them may be part way through on this booking, and the answer is yes.
  *
  * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
  */
@@ -36,8 +36,14 @@ export async function moneySizedSince(
   const cancellations = await tx.bookingEvent.findMany({ where: { bookingId, type: BookingEventType.CANCELLED, ...NOT_A_SETTLEMENT_MARKER_WHERE }, select: { occurredAt: true } });
   if (cancellations.some(({ occurredAt }) => occurredAt >= since)) return true;
   // The event is best effort on some doors, so a cancelled booking with none is read as cancelled since.
-  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  const booking = await tx.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true, organiserSettled: true, parentBooking: { select: { groupBookingAsOrganiser: { select: { settlement: { select: { refundPlan: true } } } } } } },
+  });
   if (booking?.status === BookingStatus.CANCELLED && cancellations.length === 0) return true;
+  // A group's cancellation stores what each child gets back, then cancels them one by one: this one is sized, and still to go.
+  const groupPlan = booking?.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement?.refundPlan ?? null) : null;
+  if (groupPlan !== null && booking?.status !== BookingStatus.CANCELLED) return true;
   if ((await tx.bookingModification.count({ where: { bookingId, createdAt: made } })) > 0) return true;
   // One raised before can be settled since for less, on what the payment then had left.
   if ((await tx.manualRefundTask.count({ where: { bookingId, OR: [{ createdAt: made }, { completedAt: made }] } })) > 0) return true;

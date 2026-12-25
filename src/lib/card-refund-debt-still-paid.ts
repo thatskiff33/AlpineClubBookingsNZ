@@ -13,6 +13,7 @@ import {
   SUPERSEDED_REFUND_OPERATION_TYPE,
   type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
+import { isRowBeingWorked } from "@/lib/payment-recovery-constants";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
@@ -44,6 +45,45 @@ function refundBySlice(payment: Payment): Map<string, string> {
   return filled;
 }
 
+/** A slice a refund could have been made for; none on a superseded intent's row, which keeps no plan. */
+type FitSlice = { row: Row; slice: RefundAllocationSlice | null; sliceIndex: number };
+
+/**
+ * Every slice a refund could have been made for, on the rows whose runner metadata it carries: the one its slice key names,
+ * else each of its charge and amount. Two edits' refunds can carry the same metadata, so without that key it can be several.
+ */
+function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): FitSlice[] {
+  const made = payment.refunds.find((each) => each.stripeRefundId === refund.id);
+  const fits = payment.recoveryOperations
+    // A row raised after Stripe made it did not send it.
+    .filter((row) => senderIds.includes(row.id) && (made === undefined || madeSinceRaised(row, made)))
+    .flatMap((row): Array<FitSlice & { keyed: boolean }> => {
+      const plan = parseRefundAllocationPlan(row.allocationPlan);
+      // A superseded intent's row keeps no plan: whatever its charge gave back paid it.
+      if (plan === null) return row.type === SUPERSEDED_REFUND_OPERATION_TYPE && row.paymentTransactionId === refund.paymentTransactionId ? [{ row, slice: null, sliceIndex: 0, keyed: false }] : [];
+      const { senderKeyPrefix } = recoveryRowSlices(row);
+      return plan.flatMap((slice, sliceIndex) =>
+        sameCardDebt(slice, refund) ? [{ row, slice, sliceIndex, keyed: refund.sliceKey !== undefined && isRefundSliceKeyOfAnyGeneration(refund.sliceKey, senderKeyPrefix, slice) }] : [],
+      );
+    });
+  const keyed = fits.filter((fit) => fit.keyed);
+  return keyed.length > 0 ? keyed : fits;
+}
+
+/**
+ * The row that may be sending this refund now, or about to close on it: one a worker holds, or one its door may still be
+ * working, with a slice the refund could have been made for, no other refund marked on it, and this failure not recorded
+ * there already. Whatever slice the amounts counted the refund on, nothing is decided over that row: closed on a refund that
+ * has failed, it would leave its debt unpaid and nobody told.
+ */
+export function rowSendingRefund(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): Row | null {
+  return (
+    slicesMadeFor(payment, senderIds, refund).find(
+      ({ row, slice }) => isRowBeingWorked(row) && (slice?.madeRefundId ?? refund.id) === refund.id && !(slice?.failedRefundIds ?? []).includes(refund.id),
+    )?.row ?? null
+  );
+}
+
 /** A slice's debt: `paid` by another refund that counts, or owed already on a row of its own; `owed` by nothing here; or the marks do not say. */
 type Standing = "paid" | "owed" | "unclear";
 
@@ -72,22 +112,8 @@ export function failedRefundDebtStillPaid({
   alsoFailing: ReadonlySet<string>;
 }): "paid" | "unclear" | null {
   const rows = payment.recoveryOperations;
-  const made = payment.refunds.find((each) => each.stripeRefundId === refund.id);
-  // Two edits' refunds can carry the same metadata: a row raised after Stripe made this one did not send it.
-  const raisedBefore = (row: Row) => made === undefined || madeSinceRaised(row, made);
-  const fits = rows
-    .filter((row) => senderIds.includes(row.id) && raisedBefore(row))
-    .flatMap((row): Array<{ row: Row; slice: RefundAllocationSlice | null; sliceIndex: number; keyed: boolean }> => {
-      const plan = parseRefundAllocationPlan(row.allocationPlan);
-      // A superseded intent's row keeps no plan: whatever its charge gave back paid it.
-      if (plan === null) return row.type === SUPERSEDED_REFUND_OPERATION_TYPE && row.paymentTransactionId === refund.paymentTransactionId ? [{ row, slice: null, sliceIndex: 0, keyed: false }] : [];
-      const { senderKeyPrefix } = recoveryRowSlices(row);
-      return plan.flatMap((slice, sliceIndex) =>
-        sameCardDebt(slice, refund) ? [{ row, slice, sliceIndex, keyed: refund.sliceKey !== undefined && isRefundSliceKeyOfAnyGeneration(refund.sliceKey, senderKeyPrefix, slice) }] : [],
-      );
-    });
+  const fits = slicesMadeFor(payment, senderIds, refund);
   if (fits.length === 0) return null;
-  const keyed = fits.filter((fit) => fit.keyed);
 
   const now = refundBySlice(payment);
   /** What refunds pay on the closed rows, and what this one pays on each. A superseded charge's row can take several. */
@@ -122,7 +148,7 @@ export function failedRefundDebtStillPaid({
     if (isOpen(row)) return "paid";
     return now.has(at(row.id, sliceIndex)) ? "unclear" : "owed";
   };
-  const standings = new Set((keyed.length > 0 ? keyed : fits).map(({ row, slice, sliceIndex }) => standing(row, slice, sliceIndex, [])));
+  const standings = new Set(fits.map(({ row, slice, sliceIndex }) => standing(row, slice, sliceIndex, [])));
   if (standings.size > 1 || standings.has("unclear")) return "unclear";
   return standings.has("paid") ? "paid" : null;
 }
@@ -152,10 +178,12 @@ export function refundTakingFreedSlice(
  * The mirror of a debt closed on a dashboard refund: it closed on the app's own, whose reply was lost, and an officer had
  * refunded the same amount in the dashboard, which is marked on no row. Whether a refund of this charge and amount that still
  * counts, made since one of these rows was raised, pays nothing the app knows of. It may have paid this debt, or have been
- * for something else, so an officer checks. One an officer said paid none of the debts here is not one of them.
+ * for something else, so an officer checks. One an officer said paid none of the debts here is not one of them. Asked only of
+ * a row a worker has run (`attempts`): one its door closed in the request that raised it lost no reply, so nobody had a debt
+ * to pay twice, and an equal refund is another door's.
  */
 export function equalRefundPaysNothingKnown(payment: Payment, { rowIds, debt, alsoFailing }: { rowIds: readonly string[]; debt: Debt; alsoFailing: ReadonlySet<string> }): boolean {
-  const raised = payment.recoveryOperations.filter((row) => rowIds.includes(row.id));
+  const raised = payment.recoveryOperations.filter((row) => rowIds.includes(row.id) && row.attempts > 0);
   const placed = new Set([...refundBySlice(payment).values(), ...refundsPlacedByMarkOnly(payment.dashboardRefundAnswers ?? []), ...alsoFailing]);
   return payment.refunds.some(
     (refund) =>
