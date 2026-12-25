@@ -200,8 +200,8 @@ async function refuseSubscriptionInvoiceRetryWithNothingToDo(chargeId: string): 
  * the outbox claim stays the one execution authority. A lost guard, or the
  * active-correlation-key index refusing a second live row (the caller's own
  * flow already queued this attempt again), is a 409. The claim also loses to a
- * resolve landing after the read (#3635, INV-INT-025), and says so through
- * `throwLostRetryClaim`. Applied-credit rows are retry-only and stay outside
+ * resolve (#3635, INV-INT-025) or a mark non-replayable (ALP-1119) landing
+ * after the read, and says so through `throwLostRetryClaim`. Applied-credit rows are retry-only and stay outside
  * this helper, with no resolved guard on their claim.
  *
  * #3994 review F1: a sibling for the same document (same correlation key) an
@@ -229,7 +229,7 @@ async function requeueOutboxRowForRetry(
   // with a request the outbox cannot claim (`returnOutboxRowToPending`).
   const queued = await returnOutboxRowToPending({
     operationId,
-    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null },
+    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null, replayable: true },
     data: UNCLAIMED,
     request: requestPayload ? { replace: requestPayload as Prisma.InputJsonObject } : { keep: true },
   }).catch((error: unknown) => {

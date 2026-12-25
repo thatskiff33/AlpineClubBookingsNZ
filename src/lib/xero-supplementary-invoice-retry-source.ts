@@ -153,11 +153,11 @@ async function keyBillsTheChangeItself(operation: RetriedRow): Promise<boolean> 
   return !change || operation.correlationKey === buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: operation.localId!, ...change });
 }
 
-/** Sends the officer to the retry of the queued row's money they are offered (the failures list shows the newest attempt of one key only), unless it can no longer be retried. */
+/** Sends the officer to the retry of the queued row's money they are offered: the failures list shows the newest attempt of one key only, so where that one or the queued row is marked non-replayable, none is. */
 function retryTheOtherReason(queued: XeroSyncOperation, rows: XeroSyncOperation[]): string {
-  if (queued.replayable === false) return OTHER_NOT_REPLAYABLE_REASON(queued.id);
-  const attempt = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && row.replayable !== false && queued.correlationKey && row.correlationKey === queued.correlationKey);
-  return RETRY_THE_OTHER_REASON((attempt ?? queued).id);
+  const offered = rows.find((row) => row.status === "FAILED" && !row.manuallyResolvedAt && queued.correlationKey && row.correlationKey === queued.correlationKey) ?? queued;
+  const setAside = [offered, queued].find((row) => row.replayable === false);
+  return setAside ? OTHER_NOT_REPLAYABLE_REASON(setAside.id) : RETRY_THE_OTHER_REASON(offered.id);
 }
 
 /**

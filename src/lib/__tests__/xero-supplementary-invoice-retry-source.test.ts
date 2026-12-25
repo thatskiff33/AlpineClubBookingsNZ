@@ -247,13 +247,16 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
   it("MUTATION: never sends the officer to a row marked non-replayable", async () => {
     const thirty = queued("thirty", FIRST, 3_000);
     const fifty = queued("fifty", FIRST, 5_000);
-    const retriedFifty = attempt("retried-fifty", FIRST, 5_000, { replayable: false });
-    await expect(refusal(thirty)).resolves.toContain("Retry operation fifty instead");
-    Object.assign(fifty, { replayable: false });
-    Object.assign(retriedFifty, { replayable: true });
-    const reason = await refusal(thirty);
-    expect(reason).toContain("operation fifty, which does, was marked non-replayable");
-    expect(reason).toContain("raise the invoice by hand in Xero");
+    const retriedFifty = attempt("retried-fifty", FIRST, 5_000);
+    await expect(refusal(thirty)).resolves.toContain("Retry operation retried-fifty instead");
+    // The list offers only the newest attempt, so an older one is never named in its place.
+    for (const marked of [retriedFifty, fifty]) {
+      Object.assign(marked, { replayable: false });
+      const reason = await refusal(thirty);
+      expect(reason).toContain(`operation ${marked.id}, which does, was marked non-replayable`);
+      expect(reason).toContain("raise the invoice by hand in Xero");
+      Object.assign(marked, { replayable: true });
+    }
   });
 
   it("MUTATION: a later attempt is refused once the $90.00 request it leads back to was marked non-replayable", async () => {
