@@ -37,6 +37,9 @@ const mocks = vi.hoisted(() => ({
   reconcileBedAllocationsForBooking: vi.fn(),
   queueXeroBookingEditSettlement: vi.fn(),
   logAudit: vi.fn(),
+  loggerError: vi.fn(),
+  withdrawnNotifierLoads: vi.fn(),
+  sendWithdrawn: vi.fn(),
   sendBookingModifiedEmail: vi.fn(),
   sendAdminMinorsOnlyReviewAlert: vi.fn(),
   // #3502: the minter stays REAL (#3341, below); only the provider calls it
@@ -150,7 +153,15 @@ vi.mock("@/lib/email", () => ({
   sendAdminMinorsOnlyReviewAlert: mocks.sendAdminMinorsOnlyReviewAlert,
 }));
 vi.mock("@/lib/logger", () => ({
-  default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  default: { error: mocks.loggerError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+}));
+// ALP-1099: loaded lazily once the removal is saved. A getter, so a case can make
+// the load itself fail.
+vi.mock("@/lib/member-guest-consent-notifications", () => ({
+  get sendMemberGuestWithdrawnNotifications() {
+    mocks.withdrawnNotifierLoads();
+    return mocks.sendWithdrawn;
+  },
 }));
 
 import {
@@ -814,5 +825,48 @@ describe("DELETE guest removal — admin notify choice (#1705)", () => {
 
     expect(res.status).toBe(400);
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE guest removal answers for the saved removal, not for its notice (ALP-1099)", () => {
+  const MEMBER_GUEST: Guest = {
+    id: "g-member",
+    firstName: "Mia",
+    lastName: "Member",
+    ageTier: "ADULT",
+    isMember: true,
+    memberId: "m2",
+  };
+
+  // Mutation: put the notifier's load back in the route, ahead of a `try`, and this goes red.
+  it("answers 200, refunds, audits and emails when the notifier cannot be loaded", async () => {
+    mocks.withdrawnNotifierLoads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+    const booking = preEditBooking([ADULT, MEMBER_GUEST]);
+    const tx = buildTx([ADULT, MEMBER_GUEST], {
+      // Asked and not yet answered, so taking them off owes them a notice.
+      guests: booking.guests.map((guest) =>
+        guest.id === "g-member" ? { ...guest, consentStatus: "PENDING" } : guest,
+      ),
+    });
+    mocks.transaction.mockImplementation((cb: (tx: unknown) => unknown) => cb(tx));
+
+    const res = await DELETE(makeRequest(), {
+      params: Promise.resolve({ id: "b1", guestId: "g-member" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(tx.bookingGuest.delete).toHaveBeenCalledWith({ where: { id: "g-member" } });
+    // The steps the failed load used to skip as well as misreport.
+    expect(mocks.executeBookingModificationRefund).toHaveBeenCalledTimes(1);
+    expect(mocks.logAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking.modify.guests.remove", outcome: "success" }),
+    );
+    expect(mocks.sendBookingModifiedEmail).toHaveBeenCalledTimes(1);
+    expect(mocks.loggerError).toHaveBeenCalledWith(
+      { err: expect.any(Error), bookingId: "b1", guestId: "g-member" },
+      "Failed to dispatch a member-guest withdrawal notification",
+    );
   });
 });

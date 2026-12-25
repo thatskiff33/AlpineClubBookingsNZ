@@ -84,7 +84,7 @@ vi.mock("@/lib/booking-guests", () => ({
 const planMemberGuestConsentWrites = vi.fn(
   (params: { guests: Array<Record<string, unknown>> }) => ({
     guests: params.guests,
-    entriesByMemberId: new Map(),
+    entriesByMemberId: new Map<string, { targetMemberId: string }>(),
   }),
 );
 const loadMemberGuestAddPolicy = vi.fn(async () => MEMBER_GUEST_POLICY);
@@ -151,6 +151,8 @@ import {
   PolicyExceptionExecutionCapacityError,
   PolicyExceptionUnverifiedExecutionError,
 } from "@/lib/booking-exception-approval";
+import logger from "@/lib/logger";
+import { matchMemberGuestNotificationRows } from "@/lib/member-guest-add-policy";
 import { formatPolicyExceptionRequestAge } from "@/lib/booking-exception-request-shared";
 import {
   computeProposalHash,
@@ -1093,6 +1095,47 @@ describe("executeApprovedProposal — new booking", () => {
 
     vi.doUnmock("@/lib/member-guest-consent-notifications");
     vi.doUnmock("@/lib/family-booking-add-notifications");
+  });
+
+  /*
+    ALP-1099: the booking is saved before either notice, so none may fail the
+    approval. Mutation: match the rows outside the notice's `try` and this goes red.
+  */
+  it("completes the approval when no notice can be prepared, and logs each", async () => {
+    const loggerError = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(matchMemberGuestNotificationRows).mockImplementationOnce(() => {
+      throw new Error("a planned guest has no saved row");
+    });
+    planMemberGuestConsentWrites.mockImplementationOnce((params) => ({
+      guests: params.guests,
+      entriesByMemberId: new Map([["m-1", { targetMemberId: "m-1" }]]),
+    }));
+    vi.doMock("@/lib/family-booking-add-notifications", () => ({
+      get sendFamilyMemberBookingAddNotifications() {
+        throw new Error("module could not be loaded");
+      },
+    }));
+
+    try {
+      const { hooks } = hooksFor();
+      const executed = await hooks.executeApprovedProposal({
+        tx: makeTx(),
+        request: loadedRequest({ bookingId: null, kind: null }),
+        snapshot: NEW_BOOKING_SNAPSHOT,
+        override: MIN_STAY_OVERRIDE,
+      });
+
+      await expect(executed.deferredPostCommit()).resolves.toBeUndefined();
+
+      const line = { err: expect.any(Error), bookingId: "bk-new" };
+      expect(loggerError.mock.calls).toEqual([
+        [line, "Failed to dispatch member-guest add notifications for an approved policy exception"],
+        [line, "Failed to dispatch family booking-add notifications for an approved policy exception"],
+      ]);
+    } finally {
+      vi.doUnmock("@/lib/family-booking-add-notifications");
+      loggerError.mockRestore();
+    }
   });
 
   it("THROWS on capacityExceeded so the whole approval rolls back", async () => {

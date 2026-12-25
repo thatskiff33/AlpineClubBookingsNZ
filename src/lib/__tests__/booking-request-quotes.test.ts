@@ -94,6 +94,8 @@ const mocks = vi.hoisted(() => ({
   // are told, in the right direction — without dragging the email graph in.
   sendMemberGuestAddNotifications: vi.fn(),
   sendMemberGuestWithdrawnNotifications: vi.fn(),
+  // ALP-1099: runs as the notifier is loaded, so a case can make the load fail.
+  notifierLoads: vi.fn(),
   lockActiveBookingRequestLinkedMembers: vi.fn(),
   // #3167: an override for `splitPriceAcrossGuests`, so one test can hand the
   // hold a split SHORTER than the guest list and prove the writer refuses
@@ -117,9 +119,14 @@ vi.mock("@/lib/adult-member-hosting-queue-participants", async () => {
 });
 
 vi.mock("@/lib/member-guest-consent-notifications", () => ({
-  sendMemberGuestAddNotifications: mocks.sendMemberGuestAddNotifications,
-  sendMemberGuestWithdrawnNotifications:
-    mocks.sendMemberGuestWithdrawnNotifications,
+  get sendMemberGuestAddNotifications() {
+    mocks.notifierLoads();
+    return mocks.sendMemberGuestAddNotifications;
+  },
+  get sendMemberGuestWithdrawnNotifications() {
+    mocks.notifierLoads();
+    return mocks.sendMemberGuestWithdrawnNotifications;
+  },
 }));
 
 vi.mock("@/lib/booking-request", () => {
@@ -283,6 +290,7 @@ vi.mock("@/lib/member-guest-settings", () => ({
   }),
 }));
 
+import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import {
   fenceMemberFindMany,
@@ -3263,6 +3271,37 @@ describe("holdBookingRequestSlots — who gets told (MG4-D-b)", () => {
     ]);
   });
 
+  // ALP-1099. Mutation: move the notice above `logAudit`, or load the notifier
+  // outside the notice's `try`, and one of these goes red.
+  it("answers for the saved hold, audited, when the notifier cannot be loaded", async () => {
+    mocks.notifierLoads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+
+    await expect(
+      holdBookingRequestSlots({ requestId: "req-1", adminMemberId: "admin-1" }),
+    ).resolves.toMatchObject({ bookingId: "held-1" });
+
+    expect(mocks.mockLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.capacity_held" }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      { err: expect.any(Error), bookingId: "held-1", bookingRequestId: "req-1" },
+      "Failed to dispatch member-guest add notifications for a held booking",
+    );
+  });
+
+  it("audits the hold before it tells anybody", async () => {
+    await holdBookingRequestSlots({ requestId: "req-1", adminMemberId: "admin-1" });
+
+    const audited = mocks.mockLogAudit.mock.calls.findIndex(
+      ([entry]) => entry.action === "booking_request.capacity_held",
+    );
+    expect(mocks.mockLogAudit.mock.invocationCallOrder[audited]).toBeLessThan(
+      mocks.sendMemberGuestAddNotifications.mock.invocationCallOrder[0],
+    );
+  });
+
   it("does NOT tell them a second time when a stale hold is replaced", async () => {
     // A dead hold over the same request is detached and a fresh one created —
     // same nights, same lodge, same guest list, because all three come from the
@@ -3413,6 +3452,34 @@ describe("respondToBookingRequestQuote CANCEL — retracting the hold's notice (
       // never dealt with, so naming them would introduce a stranger.
       context: "BOOKING_REQUEST_REPLACED",
     });
+  });
+
+  // ALP-1099. Mutation: load the notifier outside the notice's `try` and this goes red.
+  it("answers for the saved cancellation, audited, when the notifier cannot be loaded", async () => {
+    sentQuoteWithHold();
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([
+      { memberId: "m-sam" },
+    ] as never);
+    mocks.notifierLoads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+
+    await expect(
+      respondToBookingRequestQuote({ token: "c".repeat(64), action: "CANCEL" }),
+    ).resolves.toMatchObject({ outcome: "cancelled" });
+
+    expect(mocks.mockLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.quote_cancelled" }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      {
+        err: expect.any(Error),
+        bookingId: "held-1",
+        bookingRequestId: "req-1",
+        quoteId: "quote-1",
+      },
+      "Failed to dispatch member-guest withdrawal notifications for a released hold",
+    );
   });
 
   it("reads the population BEFORE the hold is cancelled", async () => {

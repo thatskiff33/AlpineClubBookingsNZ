@@ -1000,6 +1000,48 @@ describe("declineBookingRequest", () => {
     );
   });
 
+  // ALP-1099: the decline is saved and the hold released before the notice.
+  it("answers for the saved decline, audited, when that notice fails", async () => {
+    mockedFindUnique
+      .mockResolvedValueOnce(
+        baseRequest({
+          status: BookingRequestStatus.QUOTE_SENT,
+          heldBookingId: "held-1",
+        }) as never,
+      )
+      .mockResolvedValueOnce(
+        baseRequest({
+          status: BookingRequestStatus.DECLINED,
+          heldBookingId: null,
+        }) as never,
+      );
+    mockedUpdateMany.mockResolvedValue({ count: 1 } as never);
+    mockedBookingFindUnique.mockResolvedValue({
+      id: "held-1",
+      status: BookingStatus.AWAITING_REVIEW,
+    } as never);
+    mockedCancelBooking.mockResolvedValue({
+      status: 200,
+      data: { success: true },
+    } as never);
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([
+      { memberId: "m-sam" },
+    ] as never);
+    mockedWithdrawnNotifications.mockRejectedValueOnce(new Error("read failed"));
+
+    await expect(
+      declineBookingRequest({
+        requestId: "req-1",
+        adminMemberId: "admin-1",
+        ipAddress: "203.0.113.11",
+      }),
+    ).resolves.toMatchObject({ status: BookingRequestStatus.DECLINED });
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.declined" }),
+    );
+  });
+
   it("tells nobody when the released hold had no member guests on it", async () => {
     // The ordinary booking request: every guest a free-text name, no consent
     // record anywhere, so the decline owes no member-facing mail at all.

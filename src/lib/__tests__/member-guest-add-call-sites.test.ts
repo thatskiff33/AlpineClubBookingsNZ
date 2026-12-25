@@ -67,6 +67,8 @@ import type { MemberGuestConsentStatus } from "@prisma/client";
 
 import { copyBookingToDraft } from "@/lib/admin-booking-copy";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
+import { productionSourceFiles } from "./support/static-import-graph";
+import { stripComments } from "./support/strip-comments";
 
 const SOURCE_OWNER = "m-owner";
 const OUTSIDER = "m-outsider";
@@ -387,9 +389,31 @@ describe("no policy read inside a booking transaction", () => {
     expect(inTransaction).not.toContain("loadMemberGuestAddPolicy");
     // The sender is loaded lazily and only after the transaction callback has
     // returned, so the import itself cannot happen under the capacity lock.
-    const send = source.indexOf("sendMemberGuestAddNotifications({");
+    const send = source.indexOf("noticeMemberGuestRowsAdded({");
     const transactionEnd = source.indexOf("    });", source.indexOf("bookingModificationId: bookingModification.id"));
     expect(send).toBeGreaterThan(transactionEnd);
+  });
+});
+
+describe("one module loads the notifiers (ALP-1099)", () => {
+  /*
+    Every notice goes out after the booking change it reports is saved. The doors
+    used to load a notifier themselves, most with the load outside their `try`, so
+    one that would not load answered "failed" for a change that was saved. Naming
+    a notifier module anywhere else, even in a type, is a second home for that.
+    Mutation: load either one in a door and this goes red.
+  */
+  const HOME = "src/lib/booking-guest-notices.ts";
+  const NOTIFIERS = [
+    "member-guest-consent-notifications",
+    "family-booking-add-notifications",
+  ];
+
+  it.each(NOTIFIERS)("%s is reached only through booking-guest-notices", (notifier) => {
+    const importers = productionSourceFiles().filter((file) =>
+      new RegExp(`["'\`][^"'\`]*/${notifier}["'\`]`).test(stripComments(readRepoFile(file))),
+    );
+    expect(importers).toEqual([HOME]);
   });
 });
 
@@ -428,7 +452,7 @@ describe("the quote paths resolve but never write", () => {
       // Writes nothing: no consent plan, no consent columns, no notification.
       expect(source).not.toContain("planMemberGuestConsentWrites");
       expect(source).not.toContain("memberGuestConsent:");
-      expect(source).not.toContain("sendMemberGuestAddNotifications");
+      expect(source).not.toContain("@/lib/booking-guest-notices");
       expect(source).not.toContain("bookingGuest.create");
       // And it still refuses cross-family targets neutrally (D-8).
       expect(source).toContain("crossFamilyMemberIds:");

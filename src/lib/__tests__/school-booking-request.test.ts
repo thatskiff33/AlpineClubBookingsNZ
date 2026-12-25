@@ -196,12 +196,17 @@ vi.mock("@/lib/member-credit", async (importOriginal) => ({
   deriveBookingAppliedCreditCents: vi.fn().mockResolvedValue(0),
 }));
 
+// ALP-1099: `loads` runs as the notifier is loaded, so a case can make that fail.
+const guestNotices = vi.hoisted(() => ({ loads: vi.fn(), sendAdded: vi.fn() }));
 // MG4 (#2309): the two post-commit dispatchers, imported lazily by the school
 // pipeline. Stubbed so the test below asserts the WIRING — that a teacher an
 // officer linked to a real member account is actually told — without pulling
 // the email/template graph into this suite.
 vi.mock("@/lib/member-guest-consent-notifications", () => ({
-  sendMemberGuestAddNotifications: vi.fn(),
+  get sendMemberGuestAddNotifications() {
+    guestNotices.loads();
+    return guestNotices.sendAdded;
+  },
   sendMemberGuestWithdrawnNotifications: vi.fn(),
 }));
 vi.mock("@/lib/member-guest-settings", () => ({
@@ -294,16 +299,13 @@ import { valuedNightLocksForGuest } from "@/lib/edit-night-valuation";
 import { calculateBookingPrice } from "@/lib/policies/pricing";
 import { generateHutLeaderPin, hashHutLeaderPin } from "@/lib/lodge-pin-session";
 
-import { sendMemberGuestAddNotifications } from "@/lib/member-guest-consent-notifications";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   fenceMemberFindMany,
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 
-const mockedMemberGuestAddNotifications = vi.mocked(
-  sendMemberGuestAddNotifications,
-);
+const mockedMemberGuestAddNotifications = guestNotices.sendAdded;
 const mockedFindUnique = vi.mocked(prisma.bookingRequest.findUnique);
 const mockedCreate = vi.mocked(prisma.bookingRequest.create);
 const mockedUpdateMany = vi.mocked(prisma.bookingRequest.updateMany);
@@ -800,13 +802,8 @@ describe("approveSchoolBookingRequest", () => {
     expect(prisma.payment.create).not.toHaveBeenCalled();
   });
 
-  it("tells a teacher linked to a real member account that they are on the booking (MG4-D-b)", async () => {
-    // THE NO-HOLD CREATE, which is the school pipeline's own third write point
-    // and the one the issue body never listed. A school request routinely
-    // carries teacher rows an officer linked to real member accounts at pricing
-    // time; before MG4 they landed on the converted booking with no consent
-    // record and no word to the member, who then held a person-night on a
-    // stranger's booking without knowing it.
+  /** A request whose teacher an officer linked to a member, and the booking it becomes. */
+  function armLinkedTeacher() {
     mockedFindUnique.mockResolvedValue(
       schoolRequest({
         // The officer linked the FIRST guest row — the teacher — to a member.
@@ -834,6 +831,16 @@ describe("approveSchoolBookingRequest", () => {
         { id: "bg-3", memberId: null },
       ],
     } as never);
+  }
+
+  it("tells a teacher linked to a real member account that they are on the booking (MG4-D-b)", async () => {
+    // THE NO-HOLD CREATE, which is the school pipeline's own third write point
+    // and the one the issue body never listed. A school request routinely
+    // carries teacher rows an officer linked to real member accounts at pricing
+    // time; before MG4 they landed on the converted booking with no consent
+    // record and no word to the member, who then held a person-night on a
+    // stranger's booking without knowing it.
+    armLinkedTeacher();
 
     await approveSchoolBookingRequest({
       requestId: "req-school",
@@ -864,6 +871,22 @@ describe("approveSchoolBookingRequest", () => {
         notification: "ADDED_NOTICE",
       }),
     ]);
+  });
+
+  // ALP-1099. Mutation: load the notifier outside the notice's `try` and this goes red.
+  it("answers for the saved booking, audited, when the notifier cannot be loaded", async () => {
+    armLinkedTeacher();
+    guestNotices.loads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+
+    await expect(
+      approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" }),
+    ).resolves.toMatchObject({ bookingId: "booking-1" });
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.school_approved" }),
+    );
   });
 
   it("gives every school guest their canonical night set (#2739)", async () => {
