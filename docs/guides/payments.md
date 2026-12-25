@@ -1049,6 +1049,33 @@ as already repaired), Resolve says so and refuses: that note stands for the
 refund. Don't make another by hand; if you already did, don't record it, and
 ask the treasurer whether to void it.
 
+### Resolve a failed refund's reversal invoice
+
+When a card refund fails after its credit note reached Xero and you close it as
+**Paid another way**, the app makes an invoice in Xero that puts the money back.
+If Xero refuses that invoice, the job shows as **Failed** under **Xero →
+Operations**. Fix what the error names and retry it if you can. Otherwise choose
+**Resolve (fixed in Xero)** and pick one:
+
+- **I made the invoice in Xero.** Type its number as Xero shows it (for example
+  `INV-0123`). It must be an approved or paid sales invoice, for the booking's
+  Xero contact and exactly the amount the box shows, and not recorded here for
+  anything else. Also record it as paid into the club's Stripe account in Xero;
+  the app does not check that part.
+- **No invoice was made.** Look in Xero first, on the member's contact: the app
+  may have made it before the job failed. The failed refund's credit note then
+  stays counted.
+
+The answer decides how much other refunds on the payment still need in Xero. If
+one of them had its credit note voided, giving the number can put it back on
+[Stuck States](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)
+for a larger amount. The app never makes that credit note by itself.
+
+A job resolved before the app asked this stays on the failed list, marked **Needs
+an answer**. Press **Say if it was made** and answer the same way. If you said
+none was made and find the invoice later, press **Record its invoice** (choose
+**All failures** to see the job). A number cannot be changed once recorded.
+
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which
 stops it being run again (it stays listed), and ask the treasurer what Xero

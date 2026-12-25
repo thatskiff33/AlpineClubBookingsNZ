@@ -1,5 +1,5 @@
 /**
- * ALP-1102 (`INV-INT-028`, `INV-PAY-151`): "RESOLVE BY HAND" ON A FAILED CARD
+ * ALP-1102 (`INV-INT-054`, `INV-PAY-151`): "RESOLVE BY HAND" ON A FAILED CARD
  * REFUND'S REVERSAL INVOICE ASKS WHETHER THE INVOICE WAS MADE.
  *
  * The failed refund's credit note stops covering the payment's other refunds

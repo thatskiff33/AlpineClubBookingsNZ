@@ -1038,6 +1038,7 @@ File: [`invariants/integrations.md`](invariants/integrations.md). Prefix
 | `INV-INT-051` | Both axes plan from one read; no mapping changes nothing written |
 | `INV-INT-052` | A Google or Microsoft bounce mailbox signs in through the club's app |
 | `INV-INT-053` | Stripe fees and payouts post once; locked fees re-date, payouts hold |
+| `INV-INT-054` | A reversal resolved by hand says whether its invoice was made |
 
 ## Operations
 

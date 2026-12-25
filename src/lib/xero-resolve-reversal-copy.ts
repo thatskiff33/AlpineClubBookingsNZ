@@ -1,5 +1,5 @@
 /**
- * ALP-1102 (`INV-INT-028`, `INV-PAY-151`): what "Resolve by hand" says about a
+ * ALP-1102 (`INV-INT-054`, `INV-PAY-151`): what "Resolve by hand" says about a
  * failed card refund's reversal invoice. Client-safe: the resolve module and
  * the Xero operations panel's dialog both read it.
  */

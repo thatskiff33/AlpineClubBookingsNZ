@@ -34,7 +34,7 @@ export interface ResolveWithReversalRequest {
 }
 
 /**
- * ALP-1102 (`INV-INT-028`): "Resolve by hand" on a failed card refund's
+ * ALP-1102 (`INV-INT-054`): "Resolve by hand" on a failed card refund's
  * reversal asks whether its invoice was made in Xero, and for its number if it
  * was. It stays open while the route checks, and shows a refusal in place, as
  * the refund note's dialog does.

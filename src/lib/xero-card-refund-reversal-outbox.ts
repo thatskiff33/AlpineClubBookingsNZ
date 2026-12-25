@@ -84,7 +84,7 @@ export async function readPendingCardRefundReversalCents(
 /**
  * The reversal rows an officer resolved by hand that say neither that their
  * invoice was made nor that none was: on these payments, or on any. Cover rests
- * on the answer, so the Xero operations list keeps asking (`INV-INT-028`) and a
+ * on the answer, so the Xero operations list keeps asking (`INV-INT-054`) and a
  * voided note it could add to is not answered meanwhile (`INV-ADDPAY-069`).
  */
 export async function readUnstatedReversalRowIds(

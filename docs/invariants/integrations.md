@@ -1432,3 +1432,37 @@ Pinned by `stripe-xero-posting-plan.test.ts`,
 `stripe-xero-posting-settings.test.ts`,
 `xero-stripe-provider-postings.test.ts`, `xero-period-lock-guard.test.ts` and
 `xero-stripe-provider-postings.realdb.test.ts`.
+
+## A failed card refund's reversal resolved by hand (ALP-1102)
+
+### INV-INT-054
+
+**Related: `INV-PAY-151`** (the reversal), **`INV-INT-025`**,
+**`INV-INT-028`** and **`INV-ADDPAY-069`** (the voided notes it uncovers).
+
+"Resolved by hand" does not say whether a failed card refund's reversal invoice
+was made in Xero, so an officer says so.
+
+- **One of two answers.** The invoice's number, or that none was made. A number
+  links the invoice as the worker does, so the failed refund's credit note stops
+  covering other refunds. None made: that note still stands, and goes on
+  covering.
+- **Unsaid is pending.** A row resolved without saying, as older releases did,
+  counts as a reversal still on its way. It stays on the active failure list and
+  in its counts, and no voided note on that payment is answered.
+- **Checked first.** `verifyHandMadeReversalInvoice`, before any transaction:
+  approved or paid, a sales invoice, the booking's contact, exactly the reversed
+  cents, not the booking's own, and recorded here for nothing else.
+- **Uncovered money is asked about, never raised.** In the same transaction the
+  payment's voided notes take the money the number uncovered, each up to its
+  own amount (`askAgainForReturnedMoney`), whatever was answered. "None needed"
+  is asked again whole; a new or recorded note, for the rest only. Money no
+  voided note answers for is raised as any missing note.
+- **Once.** Under `lock(1)`, then the Payment row; any change to the row since
+  it was read refuses with a 409. "None" may later give way to a number; a
+  number is final. A row already resolved keeps its first officer, time and
+  reason. Every refusal is audited.
+
+Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
+`xero-operation-routes.test.ts`, `xero-admin-failures.test.ts` and
+`advisory-lock-guard.test.ts`.

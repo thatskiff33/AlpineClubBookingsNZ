@@ -12,7 +12,7 @@ import { ToneChip } from "./shared"
 import type { XeroOperation } from "./types"
 
 /**
- * ALP-1102 (`INV-INT-028`): under a failed card refund's reversal already
+ * ALP-1102 (`INV-INT-054`): under a failed card refund's reversal already
  * resolved by hand, while no invoice is on record for it. One that does not say
  * whether it was made asks; one said not to have been made can still take the
  * number of an invoice found since. Nothing under any other row.

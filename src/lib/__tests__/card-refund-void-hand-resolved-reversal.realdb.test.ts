@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of ALP-1102 (`INV-INT-028`, `INV-PAY-151`,
+ * Real-PostgreSQL proof of ALP-1102 (`INV-INT-054`, `INV-PAY-151`,
  * `INV-ADDPAY-069`): what a failed card refund's reversal invoice, resolved by
  * hand, means for the payment's other refunds. In dollars, through the real
  * failure recorder, "Paid another way" close, resolve route, officer's answer

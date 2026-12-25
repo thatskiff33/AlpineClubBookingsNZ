@@ -92,7 +92,7 @@ describe("OperationItem summary + raw toggle", () => {
     expect(screen.getByText(/Not sent: the app asks an officer\./)).toBeDefined();
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
   });
-  // ALP-1102 (`INV-INT-028`): "resolved" alone does not say whether a reversal's invoice was made in Xero.
+  // ALP-1102 (`INV-INT-054`): "resolved" alone does not say whether a reversal's invoice was made in Xero.
   it("MUTATION: a reversal resolved by hand without saying asks, one said not to have been made takes a number found since, and any other resolved row asks nothing", () => {
     const resolved = { status: "FAILED", manuallyResolvedAt: "2026-06-30T00:00:00.000Z", manuallyResolvedReason: "Done in Xero" } as const;
     const onResolve = vi.fn();

@@ -4278,7 +4278,7 @@ the `organiser-extra-*` suites and `xero-booking-repair-organiser-billing.test.t
 
 ## INV-PAY-151
 
-**Related: `INV-PAY-122`** and **`INV-PAY-128`**.
+**Related: `INV-PAY-122`**, **`INV-PAY-128`**, **`INV-INT-054`**.
 
 - **A Paid another way close of a failed-later card refund whose card note
   covers some of it queues two Xero documents** (#4369, 10 Nov 2026). An

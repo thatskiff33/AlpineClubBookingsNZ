@@ -10556,7 +10556,9 @@ may be recorded once only, on any payment. One transaction, in this order
    officer was shown. An answer about a card refund is refused too while an
    earlier "none needed" on the payment has been overtaken and must be
    asked about again (`readOutlivedNoneNeeded`): the nightly run settles that.
-   So is one that rests on a fresh resolve (below);
+   So is one that rests on a fresh resolve (below), and one on a payment whose
+   failed refund's reversal was resolved without saying whether its invoice was
+   made (`readUnstatedReversalRowIds`, `INV-INT-054`);
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
 5. the trim of any "none needed" note that shares the answered note's money (the
@@ -10606,6 +10608,11 @@ Payment row:
 
 A busy link rolls that recording back; Stripe's resend or the next cron run
 records it.
+
+**So does an officer who names a reversal invoice.** `askAgainForReturnedMoney`,
+in the same module, runs inside `claimResolveSayingReversal#1`
+([below](#resolve-by-hand-says-whether-a-reversal-invoice-was-made-alp-1102)),
+under `lock(1)` and the Payment row, link rows last and `NOWAIT`.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
 same press twice, a new refund and a failure each committing while the answer
@@ -10792,6 +10799,49 @@ one per-refund note, the first held at its link write, the second shown queued
 on the `Payment` row and refused; a record behind a Payment row held 7s
 recording; and one behind a row held past 30s leaving its row RUNNING, nothing
 recorded, one audit row and one alert.
+
+
+## Resolve by hand says whether a reversal invoice was made (ALP-1102)
+
+`claimResolveSayingReversal` (`src/lib/xero-resolve-reversal-invoice.ts`,
+`INV-INT-054`) is the one writer behind "Resolve by hand" on a failed card
+refund's reversal invoice. Linking the invoice takes the failed refund's credit
+note off the payment's cover, which an officer's answer about a voided note, a
+"Paid another way" close, a refund-note enqueue and the nightly check all size
+from, and the invoice may be recorded once only, on any payment. So it joins the
+global cohort (`INV-LOCK-001`). The Xero check runs before the transaction. Then
+one transaction, in this order (`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`);
+3. under both, the operation row again. Any change to it since the route read it
+   (`updatedAt`) refuses with a 409: a reversal's Retry runs on this same row and
+   may have made the invoice, and another officer's answer writes it. A queued
+   retry running or run since the read refuses too (`findRetryRunningOrSince`),
+   as does a reversal already linked for the close, live or voided;
+4. for a number, every record the invoice could already be under: a link, another
+   outbound operation, a payment, a payment transaction or a subscription;
+5. the claim (`updateMany` guarded on the status, `updatedAt` and mark just
+   read). The worker claims the row without `lock(1)`, so this guard, not the
+   lock, decides between them. A lost claim writes nothing;
+6. for a number, what the app could raise by itself, read before the link, then
+   the invoice's link through the link funnel, then the money it uncovered asked
+   about on the payment's voided notes, their link rows in id order, last and
+   `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`).
+
+A busy link (55P03) rolls the whole answer back and the officer is asked to try
+again in a minute. An answer about a voided note that commits first is asked
+about again by step 6; one that waits behind finds another amount held than the
+officer was shown, and is refused. After the commit the invoice is read once
+more, outside any lock, so a void that landed since the check retires its link.
+"None was made" stops at step 5: it changes no cover. No provider call in the
+transaction, no lodge or member key, no new key.
+
+Proved by `card-refund-void-hand-resolved-reversal.realdb.test.ts`: the two
+answers at once, a Retry and another writer each committing at both sides of the
+claim's read, an answer about the voided note waiting behind, a refund landing
+while the claim waits for the Payment row alone, a busy link, and a void between
+the check and the record. Registered site: `claimResolveSayingReversal#1`.
 
 ## Refund-note link writes racing a void (#4195, #4223)
 

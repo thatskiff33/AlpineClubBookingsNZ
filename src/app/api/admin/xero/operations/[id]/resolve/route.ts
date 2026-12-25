@@ -112,7 +112,7 @@ export async function POST(
       return NextResponse.json({ error: "Xero operation not found." }, { status: 404 });
     }
 
-    // ALP-1102 (`INV-INT-028`): a failed card refund's reversal asks whether its
+    // ALP-1102 (`INV-INT-054`): a failed card refund's reversal asks whether its
     // invoice was made. Refused or recorded there, with its own claim.
     const reversal = await resolveReversalInvoice({ operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id });
     if (reversal && "refused" in reversal) {
