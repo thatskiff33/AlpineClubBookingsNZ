@@ -6,31 +6,38 @@ import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FocusedActionError } from "@/components/focused-action-error";
 import { useConfirm } from "@/components/confirm-dialog";
+import { bookingWrite } from "@/components/booking-control-refusals";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
+import { jsonObjectOrNull } from "@/lib/api-error-message";
 
 type DeleteBookingMode = "draft" | "cancelled";
 
-type DeleteBookingResponse = {
-  error?: string;
-  blockers?: Array<{ code: string; label: string; count: number }>;
-};
+type DeleteBlocker = { code: string; label: string; count: number };
+
+/** What a refused delete lists as in the way, or nothing. */
+function deleteBlockers(body: unknown): DeleteBlocker[] {
+  const blockers = jsonObjectOrNull(body)?.blockers;
+  return Array.isArray(blockers) ? blockers : [];
+}
 
 export function DeleteBookingButton({
   bookingId,
   mode,
   returnHref,
+  audience,
 }: {
   bookingId: string;
   mode: DeleteBookingMode;
   returnHref: string;
+  /** Who reads a refusal (#5347): the member, or a Full Admin acting for them. */
+  audience: RefusalAudience;
 }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   // A repeat of the same refusal must still take focus, so it is read again.
   const [attempt, setAttempt] = useState(0);
-  const [blockers, setBlockers] = useState<
-    Array<{ code: string; label: string; count: number }>
-  >([]);
+  const [blockers, setBlockers] = useState<DeleteBlocker[]>([]);
   const [deleting, setDeleting] = useState(false);
   const { confirm, confirmDialog } = useConfirm();
   const requiresReason = mode === "cancelled";
@@ -57,27 +64,23 @@ export function DeleteBookingButton({
     }
 
     setDeleting(true);
-    try {
-      const response = await fetch(`/api/bookings/${bookingId}`, {
-        method: "DELETE",
-        headers: requiresReason ? { "Content-Type": "application/json" } : undefined,
-        body: requiresReason ? JSON.stringify({ reason }) : undefined,
-      });
-      const body = (await response.json().catch(() => ({}))) as DeleteBookingResponse;
-
-      if (!response.ok) {
-        setError(body.error ?? "Failed to delete booking");
-        setBlockers(body.blockers ?? []);
-        return;
-      }
-
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/bookings/${bookingId}`, {
+          method: "DELETE",
+          headers: requiresReason ? { "Content-Type": "application/json" } : undefined,
+          body: requiresReason ? JSON.stringify({ reason }) : undefined,
+        }),
+      bookingWrite(audience, mode === "draft" ? "deleteDraft" : "deleteCancelled"),
+    );
+    if (reply.ok) {
       router.push(returnHref);
       router.refresh();
-    } catch {
-      setError("Failed to delete booking");
-    } finally {
-      setDeleting(false);
+    } else {
+      setError(reply.message);
+      setBlockers(deleteBlockers(reply.body));
     }
+    setDeleting(false);
   }
 
   return (
