@@ -30,6 +30,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { adminMenuPath } from "@/lib/admin-menu-path";
 import { AUDIT_CORRELATION_DOMAIN_AREAS } from "@/lib/audit-categories";
 import * as paymentRecoveryKeys from "@/lib/payment-recovery-keys";
 
@@ -840,6 +841,19 @@ describe("AID-6C finance pack: read-only (#2377)", () => {
         /\d[\d,_]*\s+(production\s+)?write\s+(paths|sites)/i,
       );
     }
+  });
+
+  it("tells the model that an empty audit history is not evidence of absence", () => {
+    // A row whose action was on no backfill list still has no category, so this
+    // tool cannot see it. Without the caveat a money event the platform did record
+    // is reported as never having happened.
+    const scope =
+      financeTools.find(
+        (tool) => tool.id === DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID,
+      )?.evidenceScope ?? "";
+    expect(scope).toContain("matched by no diagnostics tool at all");
+    expect(scope).toContain("Never report that something did not happen");
+    expect(scope).toContain(adminMenuPath("audit-log"));
   });
 });
 

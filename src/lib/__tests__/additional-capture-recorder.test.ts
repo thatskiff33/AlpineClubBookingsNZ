@@ -28,7 +28,7 @@ import {
   readSupplementaryRecordedIntents,
 } from "@/lib/additional-capture-recorder";
 import { intentsRecordedByPrimaryCash } from "@/lib/xero-primary-invoice-fee-at-link";
-import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { primaryInvoiceGapPayload, readGapBilledChangeIds, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 
 describe("intentsRecordedByPrimaryCash (F)", () => {
   const captures = [
@@ -177,6 +177,14 @@ describe("attributeGapCash (A)", () => {
       coveredCaptureCents: { pi_change: 8_000 },
     });
     expect(primaryInvoiceGapPayload(undefined)).toEqual({});
+  });
+
+  it("MUTATION (ALP-1070): stores every edit the gap bills, and keeps them when its payment is dropped at the send", () => {
+    const stored = primaryInvoiceGapPayload({ coveredCaptures: [{ paymentIntentId: "pi_change", cents: 8_000 }], billedChangeIds: ["mod_first", "mod_second"] });
+    expect(readGapBilledChangeIds(stored)).toEqual(["mod_first", "mod_second"]);
+    expect(readGapBilledChangeIds(unpaidPrimaryInvoiceGapPayload(stored, { keepCoverage: false }))).toEqual(["mod_first", "mod_second"]);
+    // Queued before the list was stored: unknown, never "none".
+    expect(readGapBilledChangeIds(primaryInvoiceGapPayload({ coveredCaptures: [] }))).toBeNull();
   });
 });
 

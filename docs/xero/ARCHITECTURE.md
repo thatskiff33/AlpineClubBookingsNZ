@@ -4809,6 +4809,18 @@ recorded fee), not its fee alone:
   (`unpaid-ask-billing-evidence.ts`): its offset is credited by note and never
   invoiced again, since the gap invoice stays open and is not the parked
   invoice the retire cancels.
+- **What a gap invoice counts as (ALP-1070).** It hangs on one edit but can
+  bill several, so its queued row keeps their list (`billedChangeIds`) beside
+  its own amount, and both survive its send. The bank-transfer settle and the
+  voided-note alert (`supplementaryBilledCents`) size it the same way: its own
+  amount, less any of its edits already counted, and nothing once Xero voided
+  it. They differ in when they count one. The settle counts it only once it is
+  linked in Xero. The alert also counts one that is queued, failed or made by
+  hand (`notYetLinked`), as it does any supplementary invoice. A row queued
+  before the list was stored still gives its amount, and its edits are read
+  again from the figures stored with the primary's link, else taken to be the
+  anchor alone. One queued before #3953 carries no gap mark, so it still counts
+  as its anchor's own change.
 - **An overcharge is a Xero Operations task** (owner, 21 Oct 2026). An invoice
   billing more than the booking was worth at its link, or a shortfall no
   qualifying marked edit anchors, is not corrected automatically: no credit

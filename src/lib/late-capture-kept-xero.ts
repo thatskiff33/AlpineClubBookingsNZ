@@ -22,7 +22,7 @@ import { keptCaptureAnchorId } from "@/lib/kept-late-capture-change-receipt";
 import { creditBackLateCaptureRefunds } from "@/lib/late-capture-refund-credit-note";
 import { enqueueAdditionalCaptureReceiptOperation } from "@/lib/additional-capture-receipt-enqueue";
 import { additionalCaptureReceiptKey } from "@/lib/additional-capture-xero-receipt";
-import { RECORDED_BY_ANOTHER_WRITER_PREFIX, additionalCaptureReceiptStoodDown } from "@/lib/additional-capture-receipt-payload";
+import { RECORDED_BY_ANOTHER_WRITER_PREFIX, additionalCaptureReceiptStoodDown, isPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { captureChangeId } from "@/lib/additional-capture-receipt-link";
 import { isCreditReleaseAskReason } from "@/lib/additional-ask-cause";
 import { lateCaptureInvoiceClearedAtCancel } from "@/lib/late-capture-cleared-invoice";
@@ -167,7 +167,7 @@ export async function readKeptChangeCaptureEvidence(
     }),
   ]);
   // The change's own invoices: never the #3980 gap invoice a marked edit anchors, which is read on its own.
-  const own = rows.filter((row) => asRecord(row.requestPayload)?.primaryInvoiceGap !== true);
+  const own = rows.filter((row) => !isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)));
   // Review F3: live for THIS capture only where the latest live one bills it, as the recorder reads it;
   // one moved onto a carrier, or waiting on another intent, records other money. A link is that row's.
   const latestLive = own.find((row) => row.status !== "CANCELLED");

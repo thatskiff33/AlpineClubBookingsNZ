@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { XeroAppliedCreditOperationBusyError } from "@/lib/xero-applied-credit-operation-serialization";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { liveRunningXeroOperationFilter } from "@/lib/xero-stale-operations";
-import { XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
+import { isPrimaryInvoiceGapPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { asRecord, responseNamesXeroInvoice } from "@/lib/xero-json";
 import { sanitizeForJson } from "@/lib/xero-sync";
 import { scanSpacesWaitCode } from "@/lib/xero-operation-wait-spacing";
@@ -138,7 +138,7 @@ export async function switchUnsentRecorderUnpaid(
       const payload = asRecord(current.requestPayload) ?? {};
       const own = localModel === "BookingModification" && localId === capture.bookingModificationId;
       const naming = payload.paymentIntentId === capture.paymentIntentId;
-      if (payload.primaryInvoiceGap === true || (!own && !naming)) return false;
+      if (isPrimaryInvoiceGapPayload(payload) || (!own && !naming)) return false;
       const unsent =
         current.status === "PENDING" ||
         current.status === "WAITING_PAYMENT" ||
@@ -190,7 +190,7 @@ export async function supplementaryReplayMayRecordPayment(input: {
     });
     const payload = asRecord(row?.requestPayload);
     if (!row || payload?.recordPayment === false) return { recordPayment: false, raisedUnpaid: false };
-    if (payload?.primaryInvoiceGap === true) return { recordPayment: true, raisedUnpaid: false, gapPayload: payload };
+    if (isPrimaryInvoiceGapPayload(payload)) return { recordPayment: true, raisedUnpaid: false, gapPayload: payload };
     // Round 12: a payment linked or a decision stored - never a bare running
     // receipt, which reads this row again before it decides.
     const recorded = await anchorCaptureHasReceipt(

@@ -2221,6 +2221,8 @@ async function holdLock(lock: (tx: Prisma.TransactionClient) => Promise<unknown>
       const gaps = await gapRows();
       expect(gaps).toHaveLength(1);
       expect(gaps[0]!.requestPayload).toMatchObject({ primaryInvoiceGap: true, priceDiffCents: 16_000, changeFeeCents: 0, bookingModificationId: FIRST_ANCHOR_ID });
+      // ALP-1070: the row lists every edit it bills, the anchor first, so a later reader sizes it whole.
+      expect(gaps[0]!.requestPayload).toMatchObject({ billedChangeIds: [FIRST_ANCHOR_ID, MODIFICATION_ID] });
       expect(await supplementaryRows()).toEqual([]);
 
       const plan = await dismiss();

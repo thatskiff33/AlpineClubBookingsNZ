@@ -891,10 +891,11 @@ model reads as "there is no problem" — is the failure mode the whole
   **no** current production audit write site that records no category. That is
   new and it is narrower than it sounds. When #2581 opened, 82 sites recorded
   none, and the merge with `main` that brought #2676 in classified all 82 at the
-  source, so **no new audit row is born uncategorised**, but **every row written before that runtime deployed still
-  carries no category** and is still invisible to every entry in this pack. Back-
-  filling those rows is a separate, independently reviewable data change that has
-  not run, so the caveat stands for historical events and only for those. This
+  source, so **no new audit row is born uncategorised**. The migration
+  `20260923010000_backfill_historical_audit_categories` then gave the older rows a
+  category from a reviewed list of exact actions, but **an older row whose action
+  was on no list still carries no category** and is still invisible to every entry
+  in this pack, so the caveat stands for those rows and only for those. This
   page publishes no site count (#5211): a count goes stale with every new writer,
   and a stale one here is a claim about what a diagnostic can see. On top of that, `booking_record_audit_history` reads the entity type
   `Booking` only — an event on the booking's payment, its bed allocation or its
@@ -1710,7 +1711,7 @@ audit row — which now also records whether consent was granted or refused.
 | `member_eligibility_state` alone is unavailable | The persisted financial-year settings read failed, or a connected Xero tenant's year-end month is not stored locally | Retry the database read or inspect Membership Lockout settings; Diagnostics will not substitute the March default for a failed read or call Xero |
 | The party looks smaller than the operator expects | The result was refused as `result_too_large`, or the rendered block listed only some rows | The header says how many of how many were listed; Admin → Bookings → Bookings (the booking's own page) shows the whole party |
 | A guest's stay range looks wrong | The envelope is not the stay — a guest may occupy non-contiguous nights | Read `nightsAreContiguous`: true means no gap, false means there is one, and null means the guest has no per-night rows at all |
-| An audit history is empty for something an operator watched happen | A historical pre-categorisation event lacks category, or the event is filed under another entity type or another domain. No current production writer omits a category; the census checks every site on every build. | Admin → Help & system → Audit Log lists historical uncategorised rows and every category and entity type together |
+| An audit history is empty for something an operator watched happen | An older event whose action was on no backfill list has no category, or the event is filed under another entity type or another domain. No current production writer omits a category; the census checks every site on every build. | Admin → Help & system → Audit Log lists historical uncategorised rows and every category and entity type together |
 | `booking_block_state` reports no blockers on a booking the member cannot see | The booking is soft-deleted or terminal, so every other check is suppressed by design | Read `bookingLifecycleState` on the same row; its money may still need finance attention |
 
 Incident response is unchanged from AID-6A: the audit trail for tool use is
