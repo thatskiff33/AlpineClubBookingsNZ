@@ -401,9 +401,7 @@ export function OrganiserGroupBookingCard({
   // #3642: the pending invoice this session just asked for, or the one the
   // server says is still outstanding — never forgotten on a reload.
   const pendingReference = settleReference ?? group.settlement?.internetBankingReference ?? null;
-  const pendingInvoiceCents =
-    settleAmountCents ??
-    (group.settlement?.internetBankingReference ? group.settlement.amountCents : null);
+  const settlementCents = settleAmountCents ?? group.settlement?.amountCents ?? null;
   // Just asked for this session: being prepared. Otherwise the server says.
   const invoiceDisplay: GroupSettlementInvoiceDisplay = settleReference
     ? "preparing"
@@ -425,8 +423,8 @@ export function OrganiserGroupBookingCard({
   const sumCents = (rows: JoinerRow[]) => rows.reduce((sum, j) => sum + (j.priceCents ?? 0), 0);
   const invoiceTotalChanged =
     !settleReference &&
-    pendingInvoiceCents != null &&
-    sumCents(organiserPaidJoiners.filter((j) => j.status === "CONFIRMED")) !== pendingInvoiceCents;
+    settlementCents != null &&
+    sumCents(organiserPaidJoiners.filter((j) => j.status === "CONFIRMED")) !== settlementCents;
   const outstandingCents = sumCents(unsettledJoiners);
 
   return (
@@ -568,7 +566,7 @@ export function OrganiserGroupBookingCard({
             <p className="text-sm font-medium text-foreground">Settle the group</p>
             {settledAlready ? (
               <PaidGroupSummary
-                amountCents={settleAmountCents ?? group.settlement?.amountCents ?? null}
+                amountCents={settlementCents}
                 settleComplete={settleComplete}
                 notPaidFor={unsettledJoiners.map((j) => j.name)}
                 paysOwn={paysOwnJoiners.map((j) => j.name)}
@@ -576,7 +574,7 @@ export function OrganiserGroupBookingCard({
             ) : pendingReference ? (
               <PendingGroupInvoice
                 reference={pendingReference}
-                amountCents={pendingInvoiceCents}
+                amountCents={settlementCents}
                 display={invoiceDisplay}
                 notOnInvoice={notOnInvoice.map((j) => j.name)}
                 totalChanged={invoiceTotalChanged}
