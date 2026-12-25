@@ -71,6 +71,8 @@ let statusSync: typeof import("@/lib/card-refund-status-sync");
 let netCollected: typeof import("@/lib/payment-net-collected");
 let matchAlert: typeof import("@/lib/dashboard-refund-match-alert");
 let heldBackReads: typeof import("@/lib/card-plan-held-back");
+let voidScan: typeof import("@/lib/card-refund-void-scan");
+let voidAnswer: typeof import("@/lib/card-refund-void-answer");
 let onceEverOwedKey: typeof import("@/lib/admin-alert-once-replayable").onceEverOwedKey;
 let sequence = 0;
 
@@ -294,6 +296,8 @@ const unanswered = async (debt: Debt) => {
     netCollected = await import("@/lib/payment-net-collected");
     matchAlert = await import("@/lib/dashboard-refund-match-alert");
     heldBackReads = await import("@/lib/card-plan-held-back");
+    voidScan = await import("@/lib/card-refund-void-scan");
+    voidAnswer = await import("@/lib/card-refund-void-answer");
     ({ onceEverOwedKey } = await import("@/lib/admin-alert-once-replayable"));
     const rows = await db.$queryRaw<Array<{ finished_at: Date | null }>>`
       SELECT "finished_at" FROM "_prisma_migrations" WHERE "migration_name" IN (${LEDGER_MIGRATION}, ${CUTOFF_MIGRATION})`;
@@ -1001,6 +1005,49 @@ const unanswered = async (debt: Debt) => {
       await expect(closeAnotherWay(owing)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.") });
       expect(await appOwes(debt)).toBe(OWED + 1_000);
       expect(await db.manualRefundTask.count({ where: { paymentId: debt.paymentId } })).toBe(0);
+    });
+
+    // #6010 (INV-ADDPAY-069): the row an Undo raises owes a debt, but the dashboard refund it came off still stands, so nothing failed at Stripe.
+    describe("beside a card refund's voided Xero credit note", () => {
+      const noteId = (debt: Debt, name: string) => `${debt.id}-${name}`;
+      const heldOn = async (debt: Debt) => (await voidScan.listCardRefundVoidsToAnswer()).filter((each) => each.paymentId === debt.paymentId).map(({ linkId, heldCents }) => ({ linkId, heldCents }));
+      const noneNeeded = (debt: Debt) => voidAnswer.answerVoidedCardRefundNote({ linkId: noteId(debt, "voided"), expectedHeldCents: OWED, actingMemberId: names.officerId, answer: "none-needed", reason: "The treasurer corrected it in the accounts" });
+      /** The $80.00 dashboard refund's note voided, and a live one for the $10.00 beside it: a failed card refund would refuse "None is needed". */
+      const voidedNote = async () => {
+        const { debt } = await closedMatch({ paidCents: 40_000 });
+        await paidBeside(debt, 1_000);
+        for (const [name, amountCents, active] of [["voided", OWED, false], ["live", 1_000, true]] as const) {
+          await db.xeroObjectLink.create({ data: { id: noteId(debt, name), localModel: "Payment", localId: debt.paymentId, xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId(debt, name), xeroObjectNumber: `CN-${name}`, role: "REFUND_CREDIT_NOTE",
+            active, metadata: { amountCents, status: active ? "AUTHORISED" : "VOIDED" } } });
+        }
+        expect(await heldOn(debt)).toEqual([{ linkId: noteId(debt, "voided"), heldCents: OWED }]);
+        await undo(debt);
+        return { debt, owing: await again(debt) };
+      };
+
+      it("MUTATION: the Undo leaves the amount waiting on the note alone, and \"None is needed\" is taken: the new row is no failed refund", async () => {
+        const { debt, owing } = await voidedNote();
+        expect(await heldOn(debt)).toEqual([{ linkId: noteId(debt, "voided"), heldCents: OWED }]);
+        await expect(noneNeeded(debt)).resolves.toMatchObject({ answer: "none-needed", amountCents: OWED });
+        expect(await heldOn(debt)).toEqual([]);
+        // The answer moves no money: the $80.00 is still owed, once, and closes as before.
+        expect([await appOwes(debt), await owed(owing)]).toEqual([OWED, OWED]);
+        await closeAnotherWay(owing);
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 2 * OWED + 1_000]); // the undone refund was for something else
+      });
+
+      it("a refund recorded on the new row that Stripe then fails is one: the amount stands, and \"None is needed\" waits until the row is settled", async () => {
+        const { debt, owing } = await voidedNote();
+        const second = { ...owing, refundId: `re_${debt.id}_second` };
+        await record(second);
+        await settle(second); // the payment's one open debt, of its exact amount: matched
+        expect(await appOwes(debt)).toBe(0);
+        await record(second, "failed");
+        expect(await appOwes(debt)).toBe(OWED);
+        expect(await heldOn(debt)).toEqual([{ linkId: noteId(debt, "voided"), heldCents: OWED }]);
+        await expect(noneNeeded(debt)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("A card refund on this payment failed") });
+        expect(await heldOn(debt)).toEqual([{ linkId: noteId(debt, "voided"), heldCents: OWED }]);
+      });
     });
 
     // F4: two $80.00 debts and one $80.00 refund. Undoing the match would have $240.00 paid where $160.00 is owed.

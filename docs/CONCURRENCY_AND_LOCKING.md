@@ -9519,6 +9519,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
   and `NOWAIT`. A busy one rolls the recording back, as above
   ([An officer's answer](#an-officers-answer-about-a-voided-card-refund-note-6010)).
+  One transaction that takes all three takes the Payment row, then
+  `PaymentRecoveryOperation` rows, then these link rows in id order. The officer's
+  answer about a note takes the Payment row, then the links, and only reads
+  recovery rows; an Undo or a match (#5535) takes no link row.
 
 **The cancel card refund shortfall's completion** (`cardShortfallSettlement`,
 #4097) reads these rows under the same Payment row lock beside the cancel's
