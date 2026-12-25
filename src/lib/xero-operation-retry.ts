@@ -6,15 +6,16 @@ import type { XeroContactUpdateData } from "@/lib/xero-contacts";
 import { supplementaryReplayMayRecordPayment } from "@/lib/additional-capture-receipt-gate";
 import {
   isLateCaptureApprovalChangeInvoice,
-  linkedChangeInvoiceRetryRefusal,
 } from "@/lib/late-capture-change-invoice-retry";
 import {
   findSupplementaryRetrySource,
   isSecondAskPayload,
+  isMarkedNonReplayable,
   planSupplementaryInvoiceRetry,
+  releasedChangeInvoiceRetryRefusal,
+  replayedSupplementaryInvoiceMessage,
   SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
-  sourceLeavesCardPaymentOut,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 import {
   readQueuedOutboxPayload,
@@ -1352,16 +1353,12 @@ export async function retryXeroSyncOperation(
   const releasedChangeInvoicePayload = releasedLateCaptureChangeInvoiceRequeuePayload(releasedRow);
   if (releasedChangeInvoicePayload && (await isLateCaptureApprovalChangeInvoice(releasedChangeInvoicePayload))) {
     // Round 10: one already in Xero is marked resolved, never sent again.
-    const linkedRefusal = await linkedChangeInvoiceRetryRefusal(releasedRow, releasedChangeInvoicePayload, format);
-    // ALP-1119 (`INV-PAY-183`): then every refusal the inline replay makes, such as another invoice for the change on its way.
-    const plan = linkedRefusal ? null : await planSupplementaryInvoiceRetry(operation);
-    const refusal = linkedRefusal ?? (plan?.kind === "refused" ? plan.reason : null);
+    const refusal = await releasedChangeInvoiceRetryRefusal(operation, releasedRow, releasedChangeInvoicePayload, format);
     if (refusal) throw new XeroOperationRetryError(refusal, 409);
     // #3953 round 11: decided again under the change's anchor lock (a receipt recording its capture sets it unpaid there), and the stored payload kept - never written back from this earlier read.
     if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: releasedRow.localId! });
     // The clicked row is not the row requeued, so marking it non-replayable meanwhile is read here, last (ALP-1125 holds the instant before the write).
-    const clicked = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { replayable: true } });
-    if (clicked?.replayable === false) throw new XeroOperationNotReplayableError();
+    if (await isMarkedNonReplayable(operation.id)) throw new XeroOperationNotReplayableError();
     await requeueOutboxRowForRetry(releasedRow, null, ["FAILED"], "late card charge's change invoice");
     return { message: "Queued the late card charge's change invoice for retry." };
   }
@@ -1702,15 +1699,14 @@ export async function retryXeroSyncOperation(
         format,
       });
       if (replay?.raisedUnpaid) return { message: "Retried Xero supplementary invoice creation, raised unpaid: the card payment it would record is recorded by its own receipt, or overlaps a credit-release payment." };
-      if (source && sourceLeavesCardPaymentOut(source)) return { message: "Retried Xero supplementary invoice creation. The invoice was raised unpaid, because a request queued for it records no card payment." };
-      return { message: "Retried Xero supplementary invoice creation." };
+      return { message: replayedSupplementaryInvoiceMessage(source) };
     }
 
     if (operation.localModel === "ManualRefundTask") {
-      // #3193 fix round: replay a SECOND ASK exactly as it was queued. The
-      // payload is the only record of the share it bills, so it is read from
-      // this row or (ALP-1119) the queued row its key leads back to, and never
-      // rebuilt: `planSupplementaryInvoiceRetry` refuses where neither holds one.
+      // #3193 fix round: replay a SECOND ASK exactly as it was queued, from this
+      // row or (ALP-1119) the queued row its key leads back to. That payload is the
+      // only record of the share it bills, so `planSupplementaryInvoiceRetry`
+      // refuses where none survives, and nothing is ever rebuilt.
       const plan = await planSupplementaryInvoiceRetry(operation);
       const secondAsk = plan?.kind === "replay" ? plan.source.payload : null;
       if (!secondAsk || !isSecondAskPayload(secondAsk)) {

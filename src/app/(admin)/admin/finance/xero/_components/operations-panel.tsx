@@ -293,7 +293,6 @@ export function OperationsPanel({
     clearActionError()
     onMessage("")
     try {
-      // The list is absent where nothing had failed.
       const data = await postJson<{ message?: string; skippedOperations?: SkippedOperation[] }>("/api/admin/xero/operations/retry-all", undefined, "Failed to queue failed Xero operations")
       onMessage(data.message || "Queued failed Xero operations for retry.", data.skippedOperations)
       await fetchOperations()

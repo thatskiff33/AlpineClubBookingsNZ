@@ -1,7 +1,8 @@
 import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
 import { GAP_COVERED_INTENTS_KEY, isPrimaryInvoiceGapPayload, readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
-import { isLateCaptureApprovalChangeInvoice } from "@/lib/late-capture-change-invoice-retry";
+import type { ClubFormat } from "@/lib/club-format";
+import { isLateCaptureApprovalChangeInvoice, linkedChangeInvoiceRetryRefusal } from "@/lib/late-capture-change-invoice-retry";
 import { prisma } from "@/lib/prisma";
 import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-statuses";
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
@@ -319,6 +320,30 @@ export async function supplementaryInvoiceIsSending(db: Prisma.TransactionClient
 export function sourceLeavesCardPaymentOut(source: SupplementaryRetrySource): boolean {
   const covered = asRecord(source.row.requestPayload)?.[GAP_COVERED_INTENTS_KEY];
   return !source.recordPayment && (Boolean(source.payload.paymentIntentId) || (Array.isArray(covered) && covered.length > 0));
+}
+
+/** What the history row of a replayed invoice says: a card payment its request names and the invoice does not record is said to be left out. */
+export function replayedSupplementaryInvoiceMessage(source: SupplementaryRetrySource | null): string {
+  const unpaid = source && sourceLeavesCardPaymentOut(source) ? " The invoice was raised unpaid, because a request queued for it records no card payment." : "";
+  return `Retried Xero supplementary invoice creation.${unpaid}`;
+}
+
+/**
+ * Why a late capture's released change invoice (`releasedRow`, the row `operation`
+ * leads back to) is not sent again: its invoice is already in Xero, which says
+ * what to record by hand, or any refusal the inline replay makes.
+ */
+export async function releasedChangeInvoiceRetryRefusal(operation: RetriedRow, releasedRow: XeroSyncOperation, payload: Record<string, unknown>, format: ClubFormat): Promise<string | null> {
+  const linked = await linkedChangeInvoiceRetryRefusal(releasedRow, payload, format);
+  if (linked) return linked;
+  const plan = await planSupplementaryInvoiceRetry(operation);
+  return plan?.kind === "refused" ? plan.reason : null;
+}
+
+/** Whether an officer has marked the row non-replayable by now, read afresh. */
+export async function isMarkedNonReplayable(operationId: string): Promise<boolean> {
+  const row = await prisma.xeroSyncOperation.findUnique({ where: { id: operationId }, select: { replayable: true } });
+  return row?.replayable === false;
 }
 
 /**
