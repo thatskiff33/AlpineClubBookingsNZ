@@ -224,7 +224,9 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await noteFigure()).toBe(5_000);
     // Withdrawn at the same amount as that invoice, so under the same key: still not its own.
     rows.operations[0] = gapQueued(5_000, { status: "CANCELLED" });
-    expect(await noteFigure([SECOND])).toBe(5_000);
+    expect(await noteFigure()).toBe(5_000);
+    rows.links = [link(FIRST, "inv-own", "VOIDED")];
+    expect(await noteFigure()).toBe(0);
   });
 
   it("MUTATION: one that failed is not live because the first edit has a live invoice of its own", async () => {
