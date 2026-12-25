@@ -4,11 +4,14 @@ import Link from "next/link";
 import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { bookingWrite } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { promoActionPayload, type PromoAction } from "@/components/edit-booking/hooks/use-promo-selection";
 import type { Guest } from "@/components/edit-booking/types";
+import { sendWrite } from "@/hooks/refused-write";
 import { buildBookingRequestsHref } from "@/lib/admin-booking-requests-path";
+import { jsonObjectOrNull } from "@/lib/api-error-message";
 import {
   changeRequestPromoChangeSchema,
   type ChangeRequestPromoChange,
@@ -80,24 +83,26 @@ export function FinishedStayPromoCorrectionCard({
     setSubmitting(true);
     setError("");
     setPendingRequestId(null);
-    try {
-      const response = await fetch(`/api/bookings/${bookingId}/change-requests`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ promoChange }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setError(typeof data?.error === "string" && data.error ? data.error : "The request could not be sent. Try again.");
-        if (typeof data?.requestId === "string") setPendingRequestId(data.requestId);
-        return;
-      }
-      router.push(buildBookingRequestsHref("changes", { requestId: String(data.id) }));
-    } catch {
-      setError("The request could not be sent. Try again.");
-    } finally {
-      setSubmitting(false);
+    // The request is recorded before its alert goes out, so a lost reply may
+    // follow one already in the queue (#5347).
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/bookings/${bookingId}/change-requests`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ promoChange }),
+        }),
+      bookingWrite("admin", "promoCorrection"),
+    );
+    setSubmitting(false);
+    if (reply.ok) {
+      router.push(buildBookingRequestsHref("changes", { requestId: String(reply.body.id) }));
+      return;
     }
+    setError(reply.message);
+    // A refusal because another request is waiting names that request.
+    const waitingId = jsonObjectOrNull(reply.body)?.requestId;
+    if (typeof waitingId === "string") setPendingRequestId(waitingId);
   }
 
   return (

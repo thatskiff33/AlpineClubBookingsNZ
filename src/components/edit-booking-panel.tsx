@@ -1830,7 +1830,7 @@ export function EditBookingPanel({
           success={changeRequest.success}
           hasEditorChanges={hasChanges}
           editorChanges={buildModificationPayload()}
-          guestContext={{ booking, ageTierOptions, familyMembers }}
+          guestContext={{ booking, audience: changeRequest.audience, ageTierOptions, familyMembers }}
           onReasonChange={changeRequest.setReason}
           onSubmit={(cardAddGuests) =>
             changeRequest.submit(() => mergeChangeRequestGuests(buildModificationPayload(), cardAddGuests))
