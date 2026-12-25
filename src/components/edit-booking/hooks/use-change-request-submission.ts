@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { bookingWrite } from "@/components/booking-control-refusals";
+import { sendWrite, type RefusalAudience } from "@/hooks/refused-write";
 import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
 
 /**
@@ -9,8 +11,11 @@ import { useActionFocusReturn } from "@/hooks/use-scroll-to-feedback";
  *
  * The button is disabled while the request runs, which drops its focus to the
  * page; a refusal leaves it in place, so focus is handed back (#5442).
+ *
+ * An officer can send one for the member, so a refusal is worded for `audience`
+ * (#5347).
  */
-export function useChangeRequestSubmission(bookingId: string) {
+export function useChangeRequestSubmission(bookingId: string, audience: RefusalAudience) {
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -24,31 +29,27 @@ export function useChangeRequestSubmission(bookingId: string) {
     focusReturn.capture();
     setSubmitting(true);
 
-    try {
-      const res = await fetch(`/api/bookings/${bookingId}/change-requests`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...buildBody(),
-          reason: reason.trim() || undefined,
+    const reply = await sendWrite(
+      () =>
+        fetch(`/api/bookings/${bookingId}/change-requests`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...buildBody(),
+            reason: reason.trim() || undefined,
+          }),
         }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to submit request");
-        return false;
-      }
-
+      bookingWrite(audience, "changeRequest"),
+    );
+    if (reply.ok) {
       setReason("");
       setSuccess("Request sent to admins");
-      return true;
-    } catch {
-      setError("Failed to submit request");
-      return false;
-    } finally {
-      setSubmitting(false);
-      focusReturn.release();
+    } else {
+      setError(reply.message);
     }
+    setSubmitting(false);
+    focusReturn.release();
+    return reply.ok;
   }
 
   return { reason, setReason, submitting, error, success, submit };
