@@ -238,7 +238,7 @@ describe("the nightly spare marking (#6010)", () => {
     links[0]!.active = false;
     mocks.pendingReversal.mockResolvedValue(1);
     expect(await markSpareCardRefundVoids(NOW)).toBe(0);
-    expect(mocks.pendingReversal).toHaveBeenLastCalledWith(expect.anything(), "pay-1", { leaveOutResolvedByHand: true });
+    expect(mocks.pendingReversal).toHaveBeenLastCalledWith(expect.anything(), "pay-1");
     mocks.pendingReversal.mockResolvedValue(0);
     expect(await markSpareCardRefundVoids(NOW)).toBe(1);
   });

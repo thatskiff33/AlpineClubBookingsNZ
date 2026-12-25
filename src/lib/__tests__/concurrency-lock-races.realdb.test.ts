@@ -773,6 +773,12 @@ import "./xero-refund-note-link-repair-void-race.realdb.test";
 import "./card-refund-void-hold.realdb.test";
 import "./card-refund-void-answer.realdb.test";
 import "./card-refund-void-queued-note.realdb.test";
+// ALP-1102 reuses it to prove a failed card refund's reversal resolved by hand
+// is asked about: its number makes the officer answer for the whole voided
+// refund again, "none was made" leaves the old note counted, and two writers at
+// once record one answer. Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns
+// and cleans its own `race-1102-` fixtures.
+import "./card-refund-void-hand-resolved-reversal.realdb.test";
 // #4259 reuses it to prove the PARTIAL modification credit-note repair claims
 // its row the same way and closes it: a resolve or a mark committed while it
 // waits wins, two retries make one allocation and close the row once SUCCEEDED,

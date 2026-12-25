@@ -36,6 +36,7 @@ const ALREADY_ANSWERED = "This credit note has already been answered";
 const NOTHING_TO_ANSWER = "No refund is waiting on this credit note any more";
 const AMOUNT_MOVED = "The refund waiting on this credit note changed";
 const JUST_RESOLVED = "resolved by hand within the last hour";
+const REVERSAL_NOT_STATED = "resolved by hand without saying whether it was made in Xero";
 const REFUND_FAILED = "A card refund on this payment failed, so the amount waiting on this credit note can still change";
 
 const NEW_NOTE: FixtureAnswer = { answer: "fresh-note" };
@@ -82,6 +83,11 @@ let f: CardRefundVoidRaceFixture;
       await f.cardPayment();
       await f.cardRefund(5_000);
       await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
+    };
+    /** The officer's statement on a reversal row resolved by hand, as the resolve route records it. */
+    const saidNoneMade = async (id: string) => {
+      const { responsePayloadStating } = await import("@/lib/xero-card-refund-reversal-outbox");
+      await f.prisma.xeroSyncOperation.update({ where: { id }, data: { responsePayload: responsePayloadStating(null, new Date()) } });
     };
     /** Wait until exactly `count` sessions are waiting on another's lock. */
     const blockedBackends = (count: number) =>
@@ -615,7 +621,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.answer(`${P}-n50`, NEW_NOTE)).toMatchObject({ amountCents: 2_000 });
       });
 
-      it("MUTATION: that reversal invoice resolved by hand never comes, so it does not refuse the answer for good", async () => {
+      it("MUTATION: that reversal invoice resolved by hand and said not to have been made never comes, so it does not refuse the answer for good; until that is said, every answer is refused (ALP-1102)", async () => {
         await f.cardPayment();
         await f.cardRefund(3_000);
         await f.note({ id: `${P}-live`, cents: 3_000 });
@@ -625,10 +631,13 @@ let f: CardRefundVoidRaceFixture;
         const { id } = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(3_000, "FAILED") });
         const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
         expect(await claimResolvedInXeroMark({ id, resolvedAt: new Date("2026-06-30T00:00:00.000Z"), reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
+        for (const picked of [NONE_NEEDED, NEW_NOTE]) await expect(f.answer(`${P}-n50`, picked)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REVERSAL_NOT_STATED) });
+        expect(await audits()).toEqual([]);
+        await saidNoneMade(id);
         expect(await f.answer(`${P}-n50`, NONE_NEEDED)).toMatchObject({ amountCents: 2_000 });
       });
 
-      it("MUTATION: resolved by hand within the hour, that can still be taken back: none needed on the $20 shown of $50 is refused, a new note for it is taken, and none needed on a note holding all it can is too", async () => {
+      it("MUTATION: said within the hour not to have been made: none needed on the $20 shown of $50 is refused, a new note for it is taken, and none needed on a note holding all it can is too", async () => {
         await f.cardPayment();
         await f.cardRefund(3_000);
         await f.note({ id: `${P}-live`, cents: 3_000 });
@@ -636,19 +645,14 @@ let f: CardRefundVoidRaceFixture;
         await f.note({ id: `${P}-n50`, cents: 5_000, state: "voided" });
         await f.failRefund(1);
         const { id } = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(3_000, "FAILED") });
-        const { claimResolvedInXeroMark, withdrawResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
-        const resolvedAt = new Date();
-        expect(await claimResolvedInXeroMark({ id, resolvedAt, reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
+        const { claimResolvedInXeroMark } = await import("@/lib/xero-operation-resolve-guards");
+        expect(await claimResolvedInXeroMark({ id, resolvedAt: new Date(), reason: "Never invoiced", resolvedById: f.memberId })).toBe(true);
+        await saidNoneMade(id);
         await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(JUST_RESOLVED) });
         expect(await markerOf(`${P}-n50`)).toBeNull();
         expect(await audits()).toEqual([]);
 
-        // Taken back, the reversal is on its way again, and that refuses the answer.
-        await withdrawResolvedInXeroMark(id, resolvedAt);
-        await expect(f.answer(`${P}-n50`, NONE_NEEDED)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(REFUND_FAILED) });
-
         // Neither of these leaves money out, so neither rests on the resolve.
-        expect(await claimResolvedInXeroMark({ id, resolvedAt, reason: "Invoiced by hand", resolvedById: f.memberId })).toBe(true);
         expect(await f.answer(`${P}-n50`, NEW_NOTE)).toMatchObject({ amountCents: 2_000 });
         await f.runQueuedNotes();
         await f.cardRefund(4_000);

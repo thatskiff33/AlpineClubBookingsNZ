@@ -3,7 +3,8 @@
  * refund notes, for the real-PostgreSQL proofs of what a voided note holds
  * back (`card-refund-void-hold.realdb.test.ts`,
  * `card-refund-void-queued-note.realdb.test.ts`) and what an officer's answer
- * settles (`card-refund-void-answer.realdb.test.ts`). One home, so the suites
+ * settles (`card-refund-void-answer.realdb.test.ts`,
+ * `card-refund-void-hand-resolved-reversal.realdb.test.ts`). One home, so the suites
  * void a note the way the inbound sync does and run a queued note through the
  * real outbox against the same fake Xero. Fixtures are prefixed by the suite.
  */

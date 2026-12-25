@@ -683,8 +683,12 @@ let f: CardRefundVoidRaceFixture;
         const reversal = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(4_000, "PENDING") });
         expect(await markSpares()).toBe(0);
         expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
-        // Resolved by hand, that reversal never comes, and must not hold the nightly run off for ever.
+        // Resolved by hand, that reversal may still have been made in Xero (ALP-1102). Once an officer
+        // says it was not, it never comes, and must not hold the nightly run off for ever.
         await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED", manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+        expect(await markSpares()).toBe(0);
+        const { responsePayloadStating } = await import("@/lib/xero-card-refund-reversal-outbox");
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { responsePayload: responsePayloadStating(null, NOW) } });
         expect(await markSpares()).toBe(1);
         expect(await outcomeOf(`${P}-n40`)).toBe("spare");
       });

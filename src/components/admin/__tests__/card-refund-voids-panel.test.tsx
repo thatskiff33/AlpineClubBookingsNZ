@@ -193,8 +193,14 @@ describe("the officer's answer (#6010)", () => {
 
   it("a note asked about again says what was answered before and why it is back", () => {
     render(<CardRefundVoidsPanel rows={[row({ answeredBefore: { answer: "none-needed", reason: "Invoice voided too" } }), row({ linkId: "link-2", answeredBefore: { answer: "none-needed", reason: null } })]} />);
-    expect(listed()[0]).toHaveTextContent(`An officer said before that no credit note was needed ("Invoice voided too"). Since then a card refund on this payment failed, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`);
+    expect(listed()[0]).toHaveTextContent(`An officer said before that no credit note was needed ("Invoice voided too"). Since then a card refund on this payment failed or had its reversal invoice recorded, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`);
     expect(listed()[1]).toHaveTextContent("no credit note was needed. Since then a card refund");
+  });
+
+  it("a note answered any other way says part of its refund is dealt with, and that a recorded reversal uncovered the rest (ALP-1102)", () => {
+    render(<CardRefundVoidsPanel rows={[row({ answeredBefore: { answer: FRESH, reason: "Made one" } }), row({ linkId: "link-2", answeredBefore: { answer: "recorded-in-xero", reason: null } })]} />);
+    expect(listed()[0]).toHaveTextContent(`An officer already answered for part of this refund ("Made one"), and that part is dealt with. Since then the reversal invoice of a failed refund on this payment was recorded, so that refund's credit note no longer covers the rest. Answer for this amount only.`);
+    expect(listed()[1]).toHaveTextContent("An officer already answered for part of this refund, and that part");
   });
 
   it("a note no longer on record reloads the list", async () => {

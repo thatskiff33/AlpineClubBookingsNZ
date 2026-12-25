@@ -125,7 +125,8 @@ vi.mock("@/lib/xero-stale-operations", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("@/lib/xero-admin-failures", () => ({
+vi.mock("@/lib/xero-admin-failures", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-admin-failures")),
   resolveFailedXeroOperationStates: mocks.resolveFailedXeroOperationStates,
 }));
 
@@ -482,7 +483,7 @@ describe("Xero operation admin retry routes", () => {
     expect(body.hiddenFailedCount).toBe(2 + 4);
     // The resolved rows are counted under the same filters as the list itself.
     expect(mocks.xeroOperationCount).toHaveBeenCalledWith({
-      where: { entityType: "CONTACT", status: "FAILED", manuallyResolvedAt: { not: null } },
+      where: { entityType: "CONTACT", status: "FAILED", manuallyResolvedAt: { not: null }, id: { notIn: [] } },
     });
   });
 
