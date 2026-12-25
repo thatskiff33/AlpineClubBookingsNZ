@@ -29,7 +29,7 @@ None
   PostgreSQL through the real `POST` by `booking-create-same-press.realdb.test.ts`, which holds `lock(1)` or the lodge
   key while both presses queue, then counts bookings, payment steps, credit, redemptions, key rows and sender calls.
   Taking the look out of any one of the three creates turns its own case red.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the branch's base: #6057 and #6056, which touch none of them.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the base: #6060, #6059, #6058, #6057 and #6056, which touch none of them.
   #5140 gave the creates their contended 503, and #6043 the sentence for a fault that can follow a commit; both keep
   their meaning here, and a 503 on a key whose earlier reply was lost no longer says "nothing was saved". #5167 (the
   import) and #5424 (the waitlist position, a read with no lock) keep their own transactions and carry no press.
