@@ -244,6 +244,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/card-refund-dashboard-answer-officer.ts",
   // #5535: where a debt an Undo moved now stands; it reads each row's slices and their attempt keys through the doors, and posts nothing.
   "src/lib/card-refund-moved-debt.ts",
+  // #5535 (`INV-PAY-184`): whether another refund still pays a debt whose own refund failed; it reads row slices through the doors, and posts nothing.
+  "src/lib/card-refund-debt-still-paid.ts",
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts",
   "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/guests/[guestId]/route.ts",
