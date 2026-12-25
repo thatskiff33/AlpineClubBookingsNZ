@@ -27,8 +27,9 @@ export const HANDED_OVER = { status: "QUEUED", handoverState: "STARTED" } as con
 
 /**
  * A `FAILED` row exactly as a caller read it: its attempts and both bodies.
- * The guard on the email retry job's pre-send claim (F33, #1885), on every
- * write that job makes before its claim (#5569), and on a retirement
+ * The guard on the email retry job's pre-send claim (F33, #1885), which adds
+ * `handoverState` (ALP-1121), on every write that job makes before its claim
+ * (#5569), and on a retirement
  * (`retireReplayableEmailRow`). A row another run claimed, or whose body
  * `releaseUnreceivedAlertCopies` dropped (#4669), matches nothing, so of two
  * writers that read the same row only the first one's write lands.
@@ -61,7 +62,9 @@ export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * #5298 (INV-INT-043): a `FAILED` row the stranded-email sweep flagged as
  * possibly delivered, still waiting for an officer. An officer's Try again
- * hands it back below the ceiling, and from then on it is an ordinary retry.
+ * hands it back below the ceiling, where it is an ordinary retry; if that
+ * retry fails, it is flagged again (ALP-1121), since the first copy may still
+ * have arrived.
  */
 export function isUnconfirmedDeliveryAwaitingOfficer(row: {
   attempts: number;
