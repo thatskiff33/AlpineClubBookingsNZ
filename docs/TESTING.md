@@ -2335,8 +2335,9 @@ A Prisma client a suite builds for itself must be wrapped where it is built
 (ALP-1096): `releaseOnDisconnect(new PrismaClient({ … }))`, from
 `src/lib/__tests__/support/release-on-disconnect.ts`, and disconnected in the
 suite's teardown. `$disconnect()` alone does not free a client, and a suite's
-variables live until the whole harness ends, so about 60 unwrapped clients once
-kept 3.9 GB in the process, close to Node's default heap limit on a CI runner.
+variables live until the whole harness ends, so the unwrapped clients of about
+60 suites once took the process to 3.9 GB, close to Node's default heap limit
+on a CI runner.
 Wrapped, a full run ends with about 0.5 GB. The wrapper lets the client go once
 it has disconnected, and throws if the suite uses it after that.
 `race-harness-client-release.test.ts` names any imported suite that builds a
