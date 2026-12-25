@@ -86,7 +86,7 @@ const PAID_TWICE = {
 
 const MATCH = {
   answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000, bookingId: "b-1", bookingReference: "BK-0001", memberName: "Jane Example",
-  refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, notClosable: false, equalDebt: false,
+  refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: false,
 };
 
 beforeEach(() => {

@@ -9,8 +9,11 @@ export const DASHBOARD_REFUND_MATCH_DAYS = 90;
 /** The list's heading, which the email names. */
 export const DASHBOARD_REFUND_MATCHES_TITLE = "Refunds matched automatically";
 
-/** The heading of the list of refunds paid both by bank and by card, which a refused Undo names. */
+/** The heading of the list of refunds paid both by bank and by card. */
 export const CARD_REFUNDS_PAID_TWICE_TITLE = "Card refunds paid back twice";
+
+/** Said where a refund that also paid the match's debt may be on that list, which asks an officer to recover the same money. */
+export const ALSO_PAID_TWICE_NOTE = `That refund may also be listed under "${CARD_REFUNDS_PAID_TWICE_TITLE}" for another card refund. If it paid this one, do not ask the member for that money. If they have already paid it back, it no longer counts as a payment of this debt.`;
 
 /** Why a match waits while the runner holds its card refund: the list says it, and the Undo refuses with it. */
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";

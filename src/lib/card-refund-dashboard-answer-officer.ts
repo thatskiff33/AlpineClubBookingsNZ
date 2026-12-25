@@ -290,7 +290,7 @@ export async function undoDashboardRefundAnswer(input: {
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
       const released = refundPlanWithoutMark(plan, prior.stripeRefundId);
       const undone = await planOnceMarkReleased(tx, { paymentId: prior.paymentId, operation, stripeRefundId: prior.stripeRefundId, sliceIndex: markedAt, released, by: "undo" });
-      const refusal = openMatchUndoRefusal(await paymentUnderLock(tx, prior.paymentId), { operationId: operation.id, stripeRefundId: prior.stripeRefundId }, undone.plan);
+      const refusal = openMatchUndoRefusal(await paymentUnderLock(tx, prior.paymentId), { operationId: operation.id, stripeRefundId: prior.stripeRefundId }, undone.plan, undone.paidBy);
       if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`, 409);
       if (!(await writeAnsweredPlan(tx, operation, undone.plan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       if (restoreHold) {

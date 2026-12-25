@@ -6462,7 +6462,9 @@ PENDING|FAILED -> same (#5535 officer undo of an answer: the mark is cleared, or
                        reversed once; refused (409) while PROCESSING, and where
                        the row would then owe $0.00 with no later refund to
                        close on, so be on no list. "Paid none of these debts"
-                       is refused for that last reason too. Works on an
+                       is refused for that last reason too. So is an undo where
+                       marking that other refund here would leave a third,
+                       already paid debt reading as owed. Works on an
                        automatic match and on an officer's own answer;
                        INV-PAY-176)
 SUCCEEDED -> same     (#5535 officer undo of an answer after its row closed: the

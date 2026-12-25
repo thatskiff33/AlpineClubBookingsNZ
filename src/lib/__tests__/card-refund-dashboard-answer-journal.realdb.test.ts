@@ -1308,6 +1308,26 @@ const unanswered = async (debt: Debt) => {
         expect([await appOwes(debt), await memberGot(debt), await twice()]).toEqual([0, 3 * OWED, []]);
       });
 
+      it("MUTATION: is refused where marking that refund would make a third equal debt, paid by its own late refund, read as owed", async () => {
+        const debt = await owedCardRefund({ status: "FAILED", attempts: 5, paidCents: 50_000 });
+        await record(debt);
+        await settle(debt);
+        const [third, other] = [await alsoOwed(debt, "third"), await alsoOwed(debt, "other")];
+        for (const [each, seconds] of [[third, -60], [other, 60]] as const) await db.paymentRecoveryOperation.update({ where: { id: each.operationId }, data: { createdAt: new Date(RAISED_AT.getTime() + seconds * 1000) } });
+        vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
+        await closeAnotherWay(other);
+        vi.setSystemTime(new Date((refundCreatedSeconds + 10_800) * 1000));
+        await recordOwn(debt);
+        await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id,
+          refunds: [{ ...listed(debt), id: `re_${debt.id}_third`, created: refundCreatedSeconds + 60, metadata: cardRefundOperationRefundMetadata(await row(third.operationId)) }] });
+        expect(await appOwes(debt)).toBe(0);
+        const before = [await row(debt.operationId), await row(third.operationId), await row(other.operationId), await events(debt)];
+        await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`re_${debt.id}_own`) });
+        expect([await row(debt.operationId), await row(third.operationId), await row(other.operationId), await events(debt)]).toEqual(before);
+        // $240.00 for the three debts and $80.00 for something else: nothing more is owed.
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 4 * OWED]);
+      });
+
       // Lane round 2, M3: the row an Undo raises names the row it came off, for the version before. Here that is no re-send of it.
       it.each(["still open", "paid by bank"])("MUTATION: another part of the same card refund, its own refund failing after the Undo, is still sent again by itself, the row the Undo raised %s", async (state) => {
         const debt = await owedCardRefund({ status: "FAILED", attempts: 5, paidCents: 40_000 });

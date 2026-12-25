@@ -490,7 +490,11 @@ again, once, and counts in **Refunds owed**. The dialog says when it is not:
     names it. Check in Stripe that it was for this debt. If it was, nobody needs
     paying: once the row is listed under **Card refunds Stripe gave up on**, close
     it there with **Nothing left owed**. If it was for something else, tell whoever
-    looks after the site: the member may still be owed this money.
+    looks after the site: the member may still be owed this money. The dialog also
+    says when that refund may be listed under **Card refunds paid back twice**. It
+    leaves that list once the match is undone, so don't ask the member for that
+    money. If they have already paid it back, pay it to them another way, not in
+    Stripe, and record it in your accounts: the app will not record it.
   - Where the app had counted that other Stripe refund on another card refund on
     the booking, the dialog says that one is owed instead. Close this row with
     **Nothing left owed**, and settle the other from its own row. If the other is
@@ -548,9 +552,12 @@ undone. One whose card refund has closed can't be undone when:
   match** moved the debt, for the same amount on the same card payment, so undoing the match would
   leave nothing owed. If the member was paid another card refund of the same amount
   by bank, this refund may also be listed under **Card refunds paid back twice**, and
-  the row says so. Where the match is wrong, that refund paid this debt and not that
-  one: don't ask the member for that money, and mark the listed row **Resolved**
-  with that note. If they have already paid it back, they are owed it.
+  the row says so. If it paid this one, don't ask the member for that money, and
+  mark the listed row **Resolved** with that note. If they have already paid it
+  back, it no longer counts as a payment of this debt. One refund pays one debt: if
+  two matches name it, count it for one of them, and the member is still owed the
+  other. The same goes where the card refund is open: it can't be undone when the
+  app would then show a card refund as owed that had been paid.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.

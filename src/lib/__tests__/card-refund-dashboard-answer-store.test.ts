@@ -80,7 +80,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
       updateMany: vi.fn(async () => ({ count: 1 })),
       count: vi.fn(async () => 0),
     },
-    payment: { findUnique: paymentFindUnique },
+    payment: { findUnique: paymentFindUnique, findUniqueOrThrow: paymentFindUnique },
     // A booking with no journal: what the journal records is card-refund-dashboard-answer-journal.realdb.test.ts.
     memberMoneyEvent: { findUnique: vi.fn(async () => null) },
     paymentRefund: { findUnique: refundFindUnique, findMany: refundFindMany },

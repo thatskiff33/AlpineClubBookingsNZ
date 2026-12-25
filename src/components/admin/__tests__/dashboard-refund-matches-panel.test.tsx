@@ -46,7 +46,7 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
     sending: false,
     undoRefusal: null,
     holdsLess: false,
-    alsoPaidBy: null, owedElsewhereCents: 0,
+    alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false,
     notClosable: false,
     equalDebt: false,
     ...over,
@@ -181,6 +181,12 @@ describe("the refunds matched automatically", () => {
     respond(200, {});
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/was undone\. Stripe refund re_own looks to have paid that card refund, so check that before you pay anyone\.$/)));
+  });
+
+  it("MUTATION: where that refund may be listed as paid back twice, says not to recover it, and what to do if it was", () => {
+    render(<DashboardRefundMatchesPanel rows={[match({ closed: false, alsoPaidBy: "re_own", alsoPaidLate: true })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    expect(screen.getByRole("dialog")).toHaveTextContent('That refund may also be listed under "Card refunds paid back twice" for another card refund. If it paid this one, do not ask the member for that money. If they have already paid it back, it no longer counts as a payment of this debt. In that case, pay it to them another way, not in Stripe, and record it in your accounts, because the app will not record it.');
   });
 
   it.each([[false, "use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."], [true, "the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt."]])("MUTATION: where that refund had counted on another card refund, says that one is owed instead, not that nobody needs paying (cannot be closed: %s)", async (notClosable, next) => {

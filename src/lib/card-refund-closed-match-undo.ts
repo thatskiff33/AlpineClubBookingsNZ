@@ -13,7 +13,7 @@ import { buildCardRefundOwedAfterUndoRecoveryKey } from "@/lib/card-refund-still
 import { getRemainingRefundableCents } from "@/lib/booking-payment-state";
 import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperationStatus, isOwedCardRefundOperation, openRowsOwingMore, operationWindowTakes, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
-import { CARD_REFUNDS_PAID_TWICE_TITLE } from "@/lib/dashboard-refund-match-note";
+import { ALSO_PAID_TWICE_NOTE } from "@/lib/dashboard-refund-match-note";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 export const CLOSED_MATCH_NOT_UNDOABLE =
@@ -26,12 +26,8 @@ export const MATCH_TOO_LITTLE_LEFT =
 export const CLOSED_MATCH_NOT_CLOSABLE_AGAIN =
   "A refund that Stripe failed later is on this payment, so the app could not let you close the debt again.";
 
-/** `countedLate`: `MatchedDebtPaidBy`'s. That list then asks an officer to recover this very money from the member. */
 export function closedMatchPaidByAnother({ stripeRefundId, countedLate }: Pick<MatchedDebtPaidBy, "stripeRefundId" | "countedLate">): string {
-  const paidTwice = countedLate
-    ? ` That refund may also be listed under "${CARD_REFUNDS_PAID_TWICE_TITLE}" for another card refund. If this match is wrong, it paid this debt and not that one: do not ask the member for that money, and if they have already paid it back, they are owed it.`
-    : "";
-  return `Stripe refund ${stripeRefundId}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again.${paidTwice}`;
+  return `Stripe refund ${stripeRefundId}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. It can have paid only one: if another match names it too, count it for one of them.${countedLate ? ` ${ALSO_PAID_TWICE_NOTE}` : ""}`;
 }
 
 /** Why no officer could close this row on the payment as paid another way, or null: the rule the close itself runs. */
@@ -119,20 +115,22 @@ export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { o
     counted.add(refund.stripeRefundId);
     if (closed) spent.add(refund.stripeRefundId);
   });
+  const paidBy = (stripeRefundId: string, mark: MatchedDebtPaidBy["mark"]): MatchedDebtPaidBy => {
+    const rows = withPlan(payment, matched.id, plannedSlices(matched).map((slice) => (slice.madeRefundId === match.stripeRefundId ? { ...slice, ...mark } : slice)));
+    return { stripeRefundId, mark, owedElsewhere: openRowsOwingMore(payment, onceUndone(payment, match.stripeRefundId, rows), matched.id), countedLate: late.has(stripeRefundId) };
+  };
   const notes = debt.ownRefundIds ?? [];
   const own = payment.refunds.filter((refund) => notes.includes(refund.stripeRefundId) && free(refund) && !marked.has(refund.stripeRefundId) && !spent.has(refund.stripeRefundId));
   const noted = own.find((refund) => !counted.has(refund.stripeRefundId)) ?? own[0];
   if (noted) {
     const stillNoted = own.flatMap((refund) => (refund === noted ? [] : refund.stripeRefundId));
     const mark = { madeRefundId: noted.stripeRefundId, ...(stillNoted.length > 0 ? { ownRefundIds: stillNoted } : {}) };
-    const rows = withPlan(payment, matched.id, plannedSlices(matched).map((slice) => (slice.madeRefundId === match.stripeRefundId ? { ...slice, ...mark } : slice)));
-    const owedElsewhere = openRowsOwingMore(payment, onceUndone(payment, match.stripeRefundId, rows), matched.id);
-    return { stripeRefundId: noted.stripeRefundId, mark, owedElsewhere, countedLate: late.has(noted.stripeRefundId) };
+    return paidBy(noted.stripeRefundId, mark);
   }
   if (match.ownOnly) return null;
   const heldIt = payment.recoveryOperations.filter((row) => row === matched || (cameOff.includes(row.id) && plannedSlices(row).some((slice) => slice.owedAgain && sameDebt(slice))));
   const other = payment.refunds.find((refund) => free(refund) && !marked.has(refund.stripeRefundId) && !counted.has(refund.stripeRefundId) && heldIt.some((row) => operationWindowTakes(row, refund)));
-  return other ? { stripeRefundId: other.stripeRefundId, mark: { madeRefundId: other.stripeRefundId }, owedElsewhere: [], countedLate: late.has(other.stripeRefundId) } : null;
+  return other ? paidBy(other.stripeRefundId, { madeRefundId: other.stripeRefundId }) : null;
 }
 
 /**
@@ -170,8 +168,16 @@ function openDebtLeavesTheList(before: DeadCardRefundPayment, after: DeadCardRef
     deadCardRefundToSettle(after, row.id) === null && (row.id === undoneId || deadCardRefundToSettle(before, row.id) !== null));
 }
 
-/** Why a match on an open card refund can't be undone, `plan` being what its row would then hold, or null. */
-export function openMatchUndoRefusal(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string }, plan: readonly RefundAllocationSlice[]): string | null {
+/**
+ * Whether the refund that also paid the match's debt can only be named, not marked here. Taken off a row closed without it,
+ * it leaves that row to the next refund of the amount, which had counted on an open debt: that debt would read as owed though
+ * it was paid.
+ */
+const marksAnotherDebtOwed = (paidBy: MatchedDebtPaidBy) => paidBy.countedLate && paidBy.owedElsewhere.length > 0;
+
+/** Why a match on an open card refund can't be undone, `plan` being what its row would then hold, marked by `paidBy` if any; or null. */
+export function openMatchUndoRefusal(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string }, plan: readonly RefundAllocationSlice[], paidBy: MatchedDebtPaidBy | null): string | null {
+  if (paidBy !== null && marksAnotherDebtOwed(paidBy)) return closedMatchPaidByAnother(paidBy);
   const undone = onceUndone(payment, match.stripeRefundId, withPlan(payment, match.operationId, plan));
   return openDebtLeavesTheList(payment, undone, match.operationId) ? tooLittleHeld(payment) : null;
 }
@@ -226,7 +232,7 @@ export function closedMatchUndo(
   const unmarked = refundPlanWithoutMark(plan, match.stripeRefundId);
   const sliceIndex = plan.indexOf(slice);
   const paidBy = matchedDebtAlsoPaidBy(payment, match, cameOff);
-  if (paidBy !== null && paidBy.owedElsewhere.length === 0) return { refusal: closedMatchPaidByAnother(paidBy) };
+  if (paidBy !== null && (paidBy.owedElsewhere.length === 0 || marksAnotherDebtOwed(paidBy))) return { refusal: closedMatchPaidByAnother(paidBy) };
   const closedPlan = unmarked.map((each, index) => (index === sliceIndex ? { ...each, owedAgain: true as const } : each));
   const owedSlice: RefundAllocationSlice = {
     paymentTransactionId: slice.paymentTransactionId,
@@ -269,6 +275,8 @@ export interface DashboardMatchUndoStanding {
   alsoPaidBy: string | null;
   /** With `alsoPaidBy`: what the payment's other card refunds are then owed instead, that refund having counted on them. */
   owedElsewhereCents: number;
+  /** With `alsoPaidBy`: that refund may be listed as paying another card refund twice (`MatchedDebtPaidBy.countedLate`). */
+  alsoPaidLate: boolean;
   /** Its card refund is still open, and a refund Stripe failed later would stop an officer closing it as paid another way. */
   notClosable: boolean;
   /** The payment has another card refund of the same amount, open or closed: the Stripe refund may have been meant for it. */
@@ -301,7 +309,7 @@ export function dashboardMatchUndoStanding(
   reading: UndoReading,
 ): DashboardMatchUndoStanding {
   const operation = payment.recoveryOperations.find((row) => row.id === match.operationId);
-  const said = { refusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, notClosable: false, equalDebt: hasEqualDebt(payment, match, reading.cameOff) };
+  const said = { refusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, alsoPaidLate: false, notClosable: false, equalDebt: hasEqualDebt(payment, match, reading.cameOff) };
   if (!operation || !isOpenCardRefundOperationStatus(operation.status)) {
     const undo = closedMatchUndo(payment, match, reading);
     return { ...said, refusal: undo.refusal, ...(undo.refusal === null && undo.paidBy ? { alsoPaidBy: undo.paidBy.stripeRefundId, owedElsewhereCents: owedElsewhereCents(undo.paidBy) } : {}) };
@@ -315,19 +323,20 @@ export function dashboardMatchUndoStanding(
   if (paidBy !== null) {
     const elsewhere = owedElsewhereCents(paidBy);
     const markedPlan = plan.map((each) => (each === slice ? { ...each, ownRefundIds: undefined, ...paidBy.mark } : each));
-    const refusal = openMatchUndoRefusal(payment, match, markedPlan);
+    const refusal = openMatchUndoRefusal(payment, match, markedPlan, paidBy);
     if (refusal !== null) return { ...said, refusal };
     const marked = withPlan(payment, operation.id, markedPlan);
     return {
       ...said,
       alsoPaidBy: paidBy.stripeRefundId,
       owedElsewhereCents: elsewhere,
+      alsoPaidLate: paidBy.countedLate,
       holdsLess: elsewhere > 0 && shortfallOnceUndone(payment, match.stripeRefundId, elsewhere, marked, reading.reservedCents) !== null,
       notClosable: notClosableElsewhere(onceUndone(payment, match.stripeRefundId, marked), paidBy) !== null,
     };
   }
   const unmarked = refundPlanWithoutMark(plan, match.stripeRefundId);
-  const refusal = openMatchUndoRefusal(payment, match, unmarked);
+  const refusal = openMatchUndoRefusal(payment, match, unmarked, null);
   if (refusal !== null) return { ...said, refusal };
   const rows = withPlan(payment, operation.id, unmarked);
   const undone = onceUndone(payment, match.stripeRefundId, rows);

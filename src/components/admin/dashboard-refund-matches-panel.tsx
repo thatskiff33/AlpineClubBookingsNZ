@@ -27,6 +27,7 @@ import {
   DASHBOARD_REFUND_MATCHES_TITLE,
   DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE,
   equalCardRefundWarning,
+  ALSO_PAID_TWICE_NOTE,
 } from "@/lib/dashboard-refund-match-note";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -41,7 +42,7 @@ function whatIsOwedNext(target: DashboardRefundMatch): string {
     return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nothing is owed on it. The app had counted that refund on another card refund on this booking, so that other one is owed instead. Once this one is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt." : "If the other one is listed there too, use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."}`;
   }
   if (target.alsoPaidBy) {
-    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too. Check in Stripe that it was for this debt. If it was, nobody needs paying: once the row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. If it was for something else, tell whoever looks after the site: the member may still be owed this money.`;
+    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too. Check in Stripe that it was for this debt. If it was, nobody needs paying: once the row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. If it was for something else, tell whoever looks after the site: the member may still be owed this money.${target.alsoPaidLate ? ` ${ALSO_PAID_TWICE_NOTE} In that case, pay it to them another way, not in Stripe, and record it in your accounts, because the app will not record it.` : ""}`;
   }
   if (!target.closed) {
     return `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`;

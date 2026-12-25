@@ -76,6 +76,8 @@ export interface DashboardRefundMatch {
   alsoPaidBy: string | null;
   /** With `alsoPaidBy`: what another card refund of the booking is then owed instead. */
   owedElsewhereCents: number;
+  /** With `alsoPaidBy`: that refund may also be on the list of card refunds paid back twice, for another card refund. */
+  alsoPaidLate: boolean;
   /** Its card refund is open, and a refund Stripe failed later would stop an officer closing it after an Undo. */
   notClosable: boolean;
   /** The payment has another card refund of this amount, open or closed, that the Stripe refund may have been meant for. */
@@ -120,6 +122,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
       holdsLess: undo.holdsLess,
       alsoPaidBy: undo.alsoPaidBy,
       owedElsewhereCents: undo.owedElsewhereCents,
+      alsoPaidLate: undo.alsoPaidLate,
       notClosable: undo.notClosable,
       equalDebt: undo.equalDebt,
     }];
