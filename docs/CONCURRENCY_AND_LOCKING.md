@@ -7613,7 +7613,8 @@ payment this attempt did not read refuses a bank-transfer settle in either
 transaction, and a card settle at the attach, which also refuses when an invoice
 has come and gone since. An attach that writes nothing cancels its fresh intent
 after the commit; the intent another press of the same attempt attached (one
-idempotency key, one intent) is let through instead. The counterpart writers are
+idempotency key, one intent) is let through instead, unless it has been refunded
+since. The counterpart writers are
 the card apply, the card attach, the bank-transfer settle and the reaper, all on
 `lock(1)`. A capture not yet applied is invisible to the row, so it stays with
 the webhook's superseded-capture refund. The apply asks Stripe whether its

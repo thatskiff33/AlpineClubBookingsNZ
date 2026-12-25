@@ -229,7 +229,8 @@ export function settlementAttempt(
  *   cancelled the very intent this attempt was given.
  *
  * The new intent already attached passes: another press of the same attempt got
- * there first, with the same key and so the same intent. What
+ * there first, with the same key and so the same intent. Unless that payment has
+ * been taken and refunded since: it cannot be paid again, so it is refused. What
  * `cardPaymentSettledBeforeInvoice` cannot see cannot be seen here either.
  */
 export function groupPaidBeforeCardAttach(
@@ -239,8 +240,11 @@ export function groupPaidBeforeCardAttach(
 ): boolean {
   if (!current) return false;
   if (organiserHasPaidSettlement(current)) return true;
+  const newIntentRefunded =
+    current.stripePaymentIntentId === newIntentId && settlementHasRefundHistory(current);
   const onAPaymentKnownHere = current.stripePaymentIntentId
-    ? [read?.stripePaymentIntentId, newIntentId].includes(current.stripePaymentIntentId)
+    ? !newIntentRefunded &&
+      [read?.stripePaymentIntentId, newIntentId].includes(current.stripePaymentIntentId)
     : settlementAttempt(current) === settlementAttempt(read);
   if (!onAPaymentKnownHere) {
     refusePaymentStartedElsewhere(

@@ -3292,6 +3292,25 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
     });
 
+    it("refuses the second of two presses once the one payment was taken and refunded: it stays refunded", async () => {
+      const refunded = {
+        ...CARD,
+        stripePaymentIntentId: "pi_settle_1",
+        status: PaymentStatus.REFUNDED,
+      };
+      groupWithCardPayment(
+        { status: "requires_payment_method" },
+        { requested: null, underLock: [null, refunded] }
+      );
+
+      await expect(settleByCard()).rejects.toMatchObject({
+        status: 409,
+        code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+      });
+
+      expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+    });
+
     it("replaces a payment this Stripe account does not hold: a new $90.00 asked for", async () => {
       groupWithCardPayment(
         Object.assign(new Error("No such payment_intent: 'pi_card'"), { code: "resource_missing" })

@@ -2250,8 +2250,8 @@ same rule for one booking).
 - **Each write re-checks under `lock(1)`**: the child commit before it claims a
   bed, the invoice settle and the card attach before they write. A payment
   applied since: "already settled", nothing written. One this attempt did not
-  read: a 409, except from the card's child commit. A card payment not attached
-  is cancelled.
+  read, or its own since refunded: a 409, except from the card's child commit. A
+  card payment not attached is cancelled.
 - **Every new attempt has its own idempotency key** (`settlementAttempt`: the
   row's intent and `updatedAt`), so Stripe never replays a dropped payment. Two
   presses of one attempt share it.
