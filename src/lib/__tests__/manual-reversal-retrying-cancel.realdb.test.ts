@@ -49,6 +49,7 @@ import { PaymentRecoveryOperationStatus, PaymentRecoveryOperationType, Role, typ
 import type Stripe from "stripe";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
@@ -415,7 +416,7 @@ async function money() {
       const url = new URL(RACE_DB_URL);
       url.searchParams.set("connection_limit", "1");
       url.searchParams.set("application_name", applicationName);
-      return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+      return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
     };
     holderClient = separateClient("race-4320-holder");
     observerClient = separateClient("race-4320-observer");

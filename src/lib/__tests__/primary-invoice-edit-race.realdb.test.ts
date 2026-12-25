@@ -37,6 +37,7 @@
 import { Role, type PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
@@ -362,7 +363,7 @@ async function reviewTasks() {
     const observerUrl = new URL(RACE_DB_URL);
     observerUrl.searchParams.set("connection_limit", "1");
     observerUrl.searchParams.set("application_name", "race-3980-observer");
-    observerClient = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(observerUrl.toString()) });
+    observerClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(observerUrl.toString()) }));
     await observerClient.$connect();
 
     await clean();

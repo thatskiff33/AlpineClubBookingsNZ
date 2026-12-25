@@ -25,6 +25,7 @@ import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 // suite proves the connection race on any API version the lane is built for.
 import { SERVERNZ_EXPECTED_SERVER_VERSION } from "@/lib/servernz-api-version";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { releaseOnDisconnect } from "@/lib/__tests__/support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -117,7 +118,7 @@ function latch() {
     const [{ PrismaClient: Client }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    observer = new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) });
+    observer = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     await observer.$connect();
   });
 
