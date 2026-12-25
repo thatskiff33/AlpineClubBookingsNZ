@@ -573,11 +573,11 @@ durable it completes without creating an invoice; if cancellation commits while
 voids it under a stable idempotency key, suppresses invoice email, and leaves a
 failed compensation retryable through the same outbox row.
 
-Before that, it asks Stripe about any card payment the settlement holds
-(`INV-PAY-181`): one still processing refuses the request; one that succeeded
-settles the group by card, or is left to the webhook's refund when it no longer
-matches the bill; and only an unpaid, cancelled or refunded one is replaced by
-the invoice.
+Before writing either, initiation asks Stripe about any card payment the
+settlement holds (`INV-PAY-181`): one still processing refuses the request; one
+that succeeded settles the group by card, or is left to the webhook's refund
+when it no longer matches the bill; and only an unpaid, cancelled or refunded
+one is replaced by the invoice.
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted

@@ -945,9 +945,7 @@ describe("createGroupSettlementIntent", () => {
       code: PAYMENT_PROCESSING_CODE,
       message: PAYMENT_PROCESSING_MESSAGE,
     });
-    expect(mocks.getPaymentIntent).toHaveBeenCalledWith("pi_old_total", {
-      expand: ["latest_charge"],
-    });
+    expect(mocks.getPaymentIntent).toHaveBeenCalledWith("pi_old_total");
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
     expect(mocks.findOrCreateCustomer).not.toHaveBeenCalled();
@@ -3037,10 +3035,25 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
       amountCents: 9000,
     });
 
+    expect(mocks.getPaymentIntent).toHaveBeenLastCalledWith("pi_card", {
+      expand: ["latest_charge"],
+    });
     // Nobody's booking is paid out of money that went back.
     expect(mocks.paymentUpsert).not.toHaveBeenCalled();
     expect(mocks.enqueueSettlementInvoice).toHaveBeenCalledTimes(1);
   });
+
+  // A restricted key may not read charges; only a taken payment needs its charge.
+  it.each(["internet_banking", "stripe"] as const)(
+    "settles over an unpaid $90.00 card payment by %s without asking Stripe for its charge",
+    async (method) => {
+      groupWithCardPayment({ status: "requires_payment_method" });
+
+      await createGroupSettlementIntent("ABCD2345", ORGANISER, method);
+
+      expect(mocks.getPaymentIntent.mock.calls).toEqual([["pi_card"]]);
+    }
+  );
 
   it("starts a fresh card payment over one handed back in Stripe: $90.00 refunded, a new $90.00 asked for", async () => {
     groupWithCardPayment({ status: "succeeded", latest_charge: { refunded: true } });

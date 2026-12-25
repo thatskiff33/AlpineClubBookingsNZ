@@ -17,9 +17,6 @@ import { isStripeResourceAbsentHere } from "@/lib/stripe-errors";
 
 type SettlementIntent = Awaited<ReturnType<typeof getPaymentIntent>>;
 
-/** The charge says whether the capture went back (`captureFullyRefunded`). */
-const SETTLEMENT_INTENT_READ = { expand: ["latest_charge"] };
-
 /**
  * #1883: a refunded Stripe intent reports `succeeded` forever, so the intent of
  * a settlement with refund history is never read, reused or reconciled.
@@ -57,27 +54,26 @@ function refuseProcessingSettlementIntent(intent: { status: string }): void {
  */
 function captureFullyRefunded(intent: SettlementIntent): boolean {
   const charge = intent.latest_charge;
-  return (
-    intent.status === "succeeded" &&
-    charge !== null &&
-    typeof charge === "object" &&
-    charge.refunded
-  );
+  return charge !== null && typeof charge === "object" && charge.refunded;
 }
 
 /**
  * The settlement's existing card intent as Stripe has it now, read outside any
  * transaction, refusing one still processing. `null` when there is none to ask
  * about: no intent, or refund history, recorded here (`settlementHasRefundHistory`)
- * or only in Stripe (`captureFullyRefunded`).
+ * or only in Stripe (`captureFullyRefunded`). The charge is asked for only once
+ * a payment succeeded, so a restricted key that cannot read charges still
+ * settles every group whose payment has not.
  */
 export async function readSettlementCardIntent(
   settlement: { status: PaymentStatus; stripePaymentIntentId: string | null } | null | undefined
 ): Promise<SettlementIntent | null> {
   if (!settlement?.stripePaymentIntentId || settlementHasRefundHistory(settlement)) return null;
-  const intent = await getPaymentIntent(settlement.stripePaymentIntentId, SETTLEMENT_INTENT_READ);
+  const intent = await getPaymentIntent(settlement.stripePaymentIntentId);
   refuseProcessingSettlementIntent(intent);
-  return captureFullyRefunded(intent) ? null : intent;
+  if (intent.status !== "succeeded") return intent;
+  const captured = await getPaymentIntent(intent.id, { expand: ["latest_charge"] });
+  return captureFullyRefunded(captured) ? null : captured;
 }
 
 /**
