@@ -200,7 +200,7 @@ export async function oweLaterCashAfterCancel(
 }
 
 /** What an alert about a capped or partial credit says of cash still to come. */
-export const LATER_CASH_OWED_SENTENCE = "If more cash arrives for this invoice later it will NOT credit automatically — a manual refund task is raised for it.";
+export const LATER_CASH_OWED_SENTENCE = "If more cash arrives for this invoice later it will NOT credit automatically: a manual refund task is raised for it.";
 
 /** What the officers are told when a later transfer raised a task, and the figure beside it. */
 export function laterCashAlert(laterCash: LaterCash, format: ClubFormat): { amountCents: number; errorMessage: string } {
