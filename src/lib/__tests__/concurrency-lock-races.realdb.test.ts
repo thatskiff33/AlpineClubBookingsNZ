@@ -280,6 +280,8 @@ import "./kept-settle-queued-cancel.realdb.test";
 import "./recounted-refunded-total.realdb.test";
 // ALP-1111: an organisation's transfer that finds no beds left is owed back by one hand-back task, as cash after a cancel is.
 import "./organisation-late-capacity-hand-back.realdb.test";
+// ALP-1117: a second transfer after a cancel is owed back once, and cash that meets a review's dismissal is never lost.
+import "./later-cash-after-cancel.realdb.test";
 // #4449 review: a kept settle takes a card refund Stripe failed later off the total it decides (#4370).
 import "./kept-settle-failed-card-refund.realdb.test";
 // #4449 verify: one bank-transfer floor alert per payment per inbound credit-note sync.

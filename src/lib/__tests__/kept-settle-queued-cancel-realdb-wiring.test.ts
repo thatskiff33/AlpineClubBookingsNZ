@@ -78,6 +78,17 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(support).toContain("resolveManualRefundTask(");
   });
 
+  it("imports the proof of transfers that arrive after a cancel too (ALP-1117)", () => {
+    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
+    expect(harness).toContain('import "./later-cash-after-cancel.realdb.test";');
+    const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/later-cash-after-cancel.realdb.test.ts"), "utf8");
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain('from "./support/organisation-late-cash"');
+    for (const name of ["SECOND TRANSFER", "DELIVERED AGAIN", "TWO AT ONCE", "FIRST TASK CLOSED", "KEPT RECEIPT", "PAID BEFORE THE CANCEL", "DISMISSED FIRST", "CASH FIRST", "OLDER SERVER", "MORE CASH", "UNREAD, already cancelled", "UNREAD, no beds left"]) {
+      expect(suite).toContain(`MUTATION ${name}`);
+    }
+  });
+
   it.each([
     ["voided-modification-note-recount", "reconcileXeroCreditNote"],
     ["bank-transfer-floor-corrections", "syncInternetBankingPaymentsForPaidInvoice"],
