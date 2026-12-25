@@ -3061,9 +3061,9 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
   });
 
   it.each([
-    ["before the beds are claimed", [ANOTHER_CARD]],
-    ["between the claim and the invoice", [CARD, ANOTHER_CARD]],
-  ])("refuses a card payment started in another tab %s, which nobody has asked Stripe about: $0.00 invoiced", async (_label, underLock) => {
+    ["before the beds are claimed", 1, [ANOTHER_CARD]],
+    ["between the claim and the invoice", 2, [CARD, ANOTHER_CARD]],
+  ])("refuses a card payment started in another tab %s, which nobody has asked Stripe about: $0.00 invoiced", async (_label, refusingTransaction, underLock) => {
     groupWithCardPayment({ status: "requires_payment_method" }, { underLock });
 
     await expect(settleByBankTransfer()).rejects.toMatchObject({
@@ -3071,6 +3071,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
       code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
     });
 
+    expect(mocks.transaction).toHaveBeenCalledTimes(refusingTransaction);
     expectNothingInvoicedOrClaimed();
   });
 

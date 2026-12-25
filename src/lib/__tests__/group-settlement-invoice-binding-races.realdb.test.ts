@@ -915,15 +915,25 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         });
       });
 
-      it("another tab starts a new card payment before the claim: refused with $0.00 invoiced, and the new payment is kept", async () => {
-        const cancelled = await cardPaymentStillOpen({ lateJoiner: true });
+      it.each([
+        ["before the claim", true],
+        ["between the claim and the invoice", false],
+      ])("another tab starts a new card payment %s: refused with $0.00 invoiced, and the new payment is kept", async (_label, beforeClaim) => {
+        const cancelled = await cardPaymentStillOpen({ lateJoiner: beforeClaim });
+        const startOtherTab = (tx: Pick<PrismaClient, "groupBookingSettlement">) =>
+          tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { stripePaymentIntentId: "pi_race_3642_other_tab" } });
+        const otherTabQueued = () =>
+          prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+            await startOtherTab(tx);
+          });
 
         const settled = await raceBehindLockOne(
-          [settleByBankTransfer],
-          1,
-          "The settle's claim transaction never queued on lock(1).",
+          beforeClaim ? [settleByBankTransfer] : [settleByBankTransfer, otherTabQueued],
+          beforeClaim ? 1 : 2,
+          "The settle's claim, and the other tab's attach after it, should queue on lock(1).",
           async (tx) => {
-            await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { stripePaymentIntentId: "pi_race_3642_other_tab" } });
+            if (beforeClaim) await startOtherTab(tx);
           },
         );
 
@@ -931,7 +941,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         expect(await groupMoney()).toEqual({
           settlement: { source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: "pi_race_3642_other_tab" },
           invoicesQueued: 0,
-          children: ["CONFIRMED", "CONFIRMED", "PAYMENT_PENDING"],
+          children: beforeClaim ? ["CONFIRMED", "CONFIRMED", "PAYMENT_PENDING"] : ["CONFIRMED", "CONFIRMED"],
         });
         expect(cancelled).not.toHaveBeenCalled();
       });
