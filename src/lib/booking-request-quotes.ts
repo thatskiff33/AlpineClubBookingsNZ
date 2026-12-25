@@ -1385,17 +1385,6 @@ export async function respondToBookingRequestQuote(input: {
         409
       );
     }
-    // MG4 (#2309), AFTER the commit: the hold is gone, so anybody the hold told
-    // they were on a booking has to be told they are not. Without this the
-    // member is left holding "the club has put you on a lodge booking" for a
-    // booking that no longer exists, and only finds out if they ask.
-    if (cancelled.releasedHeldBookingId) {
-      await notifyMemberGuestsHoldReleased({
-        bookingId: cancelled.releasedHeldBookingId,
-        targetMemberIds: cancelled.withdrawnMemberGuestIds,
-        logContext: { bookingRequestId: quote.bookingRequestId, quoteId: quote.id },
-      });
-    }
 
     logAudit({
       action: "booking_request.quote_cancelled",
@@ -1412,6 +1401,18 @@ export async function respondToBookingRequestQuote(input: {
         releasedHeldBooking: Boolean(quote.bookingRequest.heldBookingId),
       },
     });
+
+    // MG4 (#2309), AFTER the commit: the hold is gone, so anybody the hold told
+    // they were on a booking has to be told they are not. Without this the
+    // member is left holding "the club has put you on a lodge booking" for a
+    // booking that no longer exists, and only finds out if they ask.
+    if (cancelled.releasedHeldBookingId) {
+      await notifyMemberGuestsHoldReleased({
+        bookingId: cancelled.releasedHeldBookingId,
+        targetMemberIds: cancelled.withdrawnMemberGuestIds,
+        logContext: { bookingRequestId: quote.bookingRequestId, quoteId: quote.id },
+      });
+    }
     return { outcome: "cancelled" as const };
   }
 

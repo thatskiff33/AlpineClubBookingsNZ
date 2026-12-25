@@ -48,9 +48,8 @@ import { getAppBaseUrl } from "@/lib/app-url";
  *     the member has already paid for.
  *  3. EACH SEND IS ISOLATED. One recipient's failure must not stop the next
  *     recipient, the next row, or the booking — so every send is individually
- *     try/caught and logged. Same discipline as `cron-pre-arrival-reminders.ts`.
- *     A read the dispatch starts with can still reject, so callers send through
- *     `booking-guest-notices.ts`, which logs that too.
+ *     try/caught and logged, as in `cron-pre-arrival-reminders.ts`. A read before
+ *     them can still reject; `booking-guest-notices.ts`, the caller, logs that.
  *
  * SEND-ONCE HONESTY. MG2 adds NO column recording "a request email was sent", so
  * this is best-effort at-most-once: exactly like today's booking-confirmation

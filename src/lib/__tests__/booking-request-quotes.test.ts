@@ -3454,7 +3454,8 @@ describe("respondToBookingRequestQuote CANCEL — retracting the hold's notice (
     });
   });
 
-  // ALP-1099. Mutation: load the notifier outside the notice's `try` and this goes red.
+  // ALP-1099. Mutation: move the notice above `logAudit`, or load the notifier
+  // outside the notice's `try`, and one of these goes red.
   it("answers for the saved cancellation, audited, when the notifier cannot be loaded", async () => {
     sentQuoteWithHold();
     vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([
@@ -3479,6 +3480,22 @@ describe("respondToBookingRequestQuote CANCEL — retracting the hold's notice (
         quoteId: "quote-1",
       },
       "Failed to dispatch member-guest withdrawal notifications for a released hold",
+    );
+  });
+
+  it("audits the cancellation before it tells anybody", async () => {
+    sentQuoteWithHold();
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([
+      { memberId: "m-sam" },
+    ] as never);
+
+    await respondToBookingRequestQuote({ token: "c".repeat(64), action: "CANCEL" });
+
+    const audited = mocks.mockLogAudit.mock.calls.findIndex(
+      ([entry]) => entry.action === "booking_request.quote_cancelled",
+    );
+    expect(mocks.mockLogAudit.mock.invocationCallOrder[audited]).toBeLessThan(
+      mocks.sendMemberGuestWithdrawnNotifications.mock.invocationCallOrder[0],
     );
   });
 
