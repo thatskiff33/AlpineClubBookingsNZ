@@ -202,7 +202,7 @@ vi.mock("@/lib/prisma", () => {
       findUnique: async (...args: unknown[]) => {
         const row = (await mockPaymentFindUnique(...args)) as Record<string, unknown> | null | undefined;
         const select = (args[0] as { select?: { refunds?: unknown } } | undefined)?.select;
-        return row && select?.refunds ? { recoveryOperations: [], refunds: [], ...row } : row;
+        return row && select?.refunds ? { dashboardRefundAnswers: [], recoveryOperations: [], refunds: [], ...row } : row;
       },
       update: (...args: unknown[]) => mock4316.paymentUpdate(...args),
     },
@@ -1499,7 +1499,7 @@ describe("payment recovery worker", () => {
       mockPaymentRecoveryFindUnique.mockResolvedValue(supersededRow());
       const payment = mockPaymentFindUnique.getMockImplementation();
       mockPaymentFindUnique.mockImplementation(async (args?: { select?: { refunds?: unknown } }) =>
-        args?.select?.refunds ? { recoveryOperations: [{ ...supersededRow(), succeededAt: null }], refunds: ledgerRows } : payment?.(args),
+        args?.select?.refunds ? { dashboardRefundAnswers: [], recoveryOperations: [{ ...supersededRow(), succeededAt: null }], refunds: ledgerRows } : payment?.(args),
       );
       mockPaymentTransactionFindUnique.mockImplementation(async () => ({
         id: "txn-1",
@@ -2869,6 +2869,7 @@ describe("payment recovery worker", () => {
     queuePlanlessModification(planless);
     mockPaymentFindUnique.mockResolvedValue({
       ...bookingAndSupersededCharges(), status: PaymentStatus.SUCCEEDED, amountCents: 19_500, refundedAmountCents: 0,
+      dashboardRefundAnswers: [],
       recoveryOperations: [inFlightDoorRow(), cardRefundRow(planless)],
     });
 
@@ -2891,6 +2892,7 @@ describe("payment recovery worker", () => {
       transactions: [
         { id: "txn-primary", source: "STRIPE", stripePaymentIntentId: "pi_primary", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-05-01T00:00:00.000Z") },
       ],
+      dashboardRefundAnswers: [],
       recoveryOperations: [later, cardRefundRow(planless)],
     });
 
@@ -2917,6 +2919,7 @@ describe("payment recovery worker", () => {
         { id: "txn-primary", source: "STRIPE", stripePaymentIntentId: "pi_primary", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-05-01T00:00:00.000Z") },
         { id: "txn-newest", source: "STRIPE", stripePaymentIntentId: "pi_newest", amountCents: 4_000, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
       ],
+      dashboardRefundAnswers: [],
       recoveryOperations: [cardRefundRow(planless, { allocationPlan: stored })],
     });
 
@@ -2940,6 +2943,7 @@ describe("payment recovery worker", () => {
       transactions: [
         { id: "txn-superseded", source: "STRIPE", stripePaymentIntentId: "pi_superseded", amountCents: 6_500, refundedAmountCents: 0, status: PaymentStatus.SUCCEEDED, createdAt: new Date("2026-06-01T00:00:00.000Z") },
       ],
+      dashboardRefundAnswers: [],
       recoveryOperations: [inFlightDoorRow(), cardRefundRow(planless)],
     });
 
@@ -3660,6 +3664,7 @@ describe("payment recovery worker", () => {
       status: "PARTIALLY_REFUNDED",
       amountCents: 10000,
       refundedAmountCents: 2500,
+      dashboardRefundAnswers: [],
       recoveryOperations: [{ ...exhausted(), status: "FAILED", allocationPlan: plan, succeededAt: null }],
       refunds: [
         { stripeRefundId: "re_final_made", paymentTransactionId: "txn-made", amountCents: 2500, status: "succeeded", createdAt: new Date("2026-05-23T00:05:00.000Z"), stripeCreatedAt: new Date("2026-05-23T00:05:00.000Z") },

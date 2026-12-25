@@ -128,6 +128,7 @@ type PaymentCandidate = {
   additionalPaymentStatus: string | null;
   updatedAt: Date;
   transactions: Array<{ updatedAt: Date; kind: PaymentTransactionKind; status: PaymentStatus; amountCents: number }>;
+  dashboardRefundAnswers: NetCollectedPaymentRow["dashboardRefundAnswers"];
   refunds: Array<{ updatedAt: Date } & NetCollectedPaymentRow["refunds"][number]>; // activity; card-refund net-out
   recoveryOperations: NetCollectedPaymentRow["recoveryOperations"];
   _count: NetCollectedPaymentRow["_count"]; // #3372: Net Collected's capture evidence
@@ -488,6 +489,7 @@ export async function listAdminPayments(query: AdminPaymentsQuery): Promise<Json
         },
         // #3372 (7 Oct 2026): card refunds not yet paid, and the refunds that net them.
         recoveryOperations: netCollectedCardRefundSelect.recoveryOperations,
+        dashboardRefundAnswers: netCollectedCardRefundSelect.dashboardRefundAnswers,
         refunds: { orderBy: netCollectedCardRefundSelect.refunds.orderBy, select: { updatedAt: true, ...netCollectedCardRefundSelect.refunds.select } },
         booking: {
           select: {

@@ -1220,6 +1220,7 @@ describe("the settling capture skips one the superseded-intent machinery holds, 
         status: "PAID",
         amountCents: 0,
         refundedAmountCents: 0,
+        dashboardRefundAnswers: [],
         recoveryOperations: operations
           .filter((operation) =>
             [PaymentRecoveryOperationType.REFUND_BOOKING_MODIFICATION, PaymentRecoveryOperationType.REFUND_SUPERSEDED_PAYMENT].includes(

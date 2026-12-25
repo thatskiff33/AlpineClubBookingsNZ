@@ -13,6 +13,7 @@ import { kickQueuedXeroOutboxOperationsIfConnected } from "@/lib/xero-operation-
 import { releaseXeroSupplementaryInvoiceForCapturedPaymentIntent } from "@/lib/xero-supplementary-invoice-late-capture";
 import { queueRecordedCardRefundNotes, RecordedCardRefundNoteEnqueueError } from "@/lib/recorded-card-refund-notes";
 import { settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
+import { sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import { isLateCaptureRefundedBookingStatus } from "@/lib/additional-payment-chase";
 import { reportWebhookError } from "@/lib/observability-bridge";
 import {
@@ -1003,7 +1004,10 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
   }
 
   // Before the note is sized, so an exact answer is not credited again. A failure still queues the note (INV-PAY-176).
-  await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds }).catch((error) => logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs (INV-PAY-176)"));
+  const settled = await settleListedDashboardRefunds({ paymentId: refundSync.paymentId, paymentTransactionId: refundSync.transactionId, refunds }).catch((error) => {
+    logger.error({ err: error, paymentId: refundSync.paymentId }, "Dashboard refund answer could not be recorded; the refund note still runs (INV-PAY-176)");
+    return null;
+  });
 
   logger.info(
     {
@@ -1066,6 +1070,9 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
       "Stripe refund webhook did not increase the local refunded total; skipping Xero refund credit note queue"
     );
   }
+
+  // #5535: last, so a slow mail provider never holds up the note. Anything that stops short of here leaves it to the payments cron's sweep.
+  if (settled) await sendDashboardRefundMatchedAlerts(settled.matchedAnswerIds);
 }
 
 async function alertPaymentAmountMismatch(

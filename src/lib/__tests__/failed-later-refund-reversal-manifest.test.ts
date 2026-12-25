@@ -12,6 +12,7 @@ import { LineAmountTypes } from "xero-node";
 const mocks = vi.hoisted(() => ({
   writeExportManifest: vi.fn(),
   manualRefundTaskFindUnique: vi.fn(),
+  manualRefundTaskFindMany: vi.fn(),
   operationFindUnique: vi.fn(),
   eventFindUnique: vi.fn(),
   manifestFindFirst: vi.fn(),
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/prisma", () => {
   const prisma = {
     $transaction: (run: (tx: unknown) => unknown) => run(prisma),
-    manualRefundTask: { findUnique: mocks.manualRefundTaskFindUnique },
+    manualRefundTask: { findUnique: mocks.manualRefundTaskFindUnique, findMany: mocks.manualRefundTaskFindMany },
     paymentRecoveryOperation: { findUnique: mocks.operationFindUnique },
     memberMoneyEvent: { findUnique: mocks.eventFindUnique },
     memberMoneyExportManifest: { findFirst: mocks.manifestFindFirst },
@@ -188,8 +189,9 @@ describe("recordFailedLaterRefundReversalManifest", () => {
   it("a still-owed rest's close reads the failed refund from the row it was first owed on", async () => {
     const rest = "recovery_rest";
     const firstClose = "close_0";
-    mocks.manualRefundTaskFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
-      where.id === CLOSE_ID ? closeOf(rest) : where.id === firstClose ? closeOf(OPERATION_ID) : null);
+    mocks.manualRefundTaskFindUnique.mockResolvedValue(closeOf(rest));
+    mocks.manualRefundTaskFindMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) =>
+      where.id.in.includes(firstClose) ? [{ id: firstClose, ...closeOf(OPERATION_ID) }] : []);
     mocks.operationFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
       where.id === rest ? recoveryRow(rest, buildCardRefundStillOwedRecoveryKey(firstClose))
         : recoveryRow(OPERATION_ID, buildCardRefundFailedLaterRecoveryKey(REFUND_ID)));

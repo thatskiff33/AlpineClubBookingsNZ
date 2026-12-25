@@ -1,4 +1,5 @@
 import { isBookingShownIn } from "@/lib/booking-delete-visibility";
+import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import {
   formatPaidRefundedBreakdown,
   getRemainingRefundableCents,
@@ -205,6 +206,7 @@ export interface NetCollectedPaymentRow {
   /** Card refunds not yet paid, and the refunds to net them against (`netCollectedCardRefundSelect`). */
   recoveryOperations: ReadonlyArray<CardRefundOperationRow>;
   refunds: ReadonlyArray<RecordedCardRefundRow>;
+  dashboardRefundAnswers: ReadonlyArray<CardRefundLiveAnswerRow>;
   booking: NetCollectedBookingFields;
 }
 

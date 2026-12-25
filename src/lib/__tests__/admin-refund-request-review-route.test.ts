@@ -203,6 +203,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
     mocks.refundRequestUpdateMany.mockResolvedValue({ count: 1 });
     // #3827: the approval re-reads the payment under lock(1) for its cap.
     mocks.paymentFindUnique.mockResolvedValue({
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
       id: "payment_1",
@@ -395,6 +396,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       // The route's pre-lock read (approvedRefundRequest) still says nothing
       // was refunded: the cap must come from the re-read under the lock.
       mocks.paymentFindUnique.mockResolvedValue({
+        dashboardRefundAnswers: [],
         recoveryOperations: [],
         refunds: [],
         id: "payment_1",
@@ -483,6 +485,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       const locked = await mocks.paymentFindUnique();
       mocks.paymentFindUnique.mockResolvedValue({
         ...locked,
+        dashboardRefundAnswers: [],
         recoveryOperations: [
           {
             id: "op_refused",
@@ -588,6 +591,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
     }
     function paidBy(source: "INTERNET_BANKING" | "STRIPE") {
       mocks.paymentFindUnique.mockResolvedValue({
+        dashboardRefundAnswers: [],
         recoveryOperations: [],
         refunds: [],
         id: "payment_1",
@@ -705,6 +709,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       // $200 by internet banking; the cancel credited back $100; the first
       // appeal's $100 task is still OPEN. Nothing is left to approve.
       mocks.paymentFindUnique.mockResolvedValue({
+        dashboardRefundAnswers: [],
         recoveryOperations: [],
         refunds: [],
         id: "payment_1",
@@ -841,6 +846,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
       // $100 arrived by bank transfer after the cancel and became $100 of
       // account credit; the payment still reads $100 refundable.
       mocks.paymentFindUnique.mockResolvedValue({
+        dashboardRefundAnswers: [],
         recoveryOperations: [],
         refunds: [],
         id: "payment_1",
@@ -873,6 +879,7 @@ describe("PUT /api/admin/refund-requests/[id]", () => {
 
     it("late cash on an organisation booking: its open cancellation hand-back is netted", async () => {
       mocks.paymentFindUnique.mockResolvedValue({
+        dashboardRefundAnswers: [],
         recoveryOperations: [],
         refunds: [],
         id: "payment_1",

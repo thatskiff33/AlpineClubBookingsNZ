@@ -455,7 +455,7 @@ const tx = {
     findUnique: async (...a: unknown[]) => {
       const row = await mocks.txPaymentFindUnique(...a);
       const wantsRecovery = (a[0] as { select?: { recoveryOperations?: unknown } } | undefined)?.select?.recoveryOperations;
-      return row && wantsRecovery && !("recoveryOperations" in row) ? { ...row, recoveryOperations: [] } : row;
+      return row && wantsRecovery && !("recoveryOperations" in row) ? { ...row, dashboardRefundAnswers: [], recoveryOperations: [] } : row;
     },
     // #3949: the group child's mirror, re-read under its row lock before the write.
     findUniqueOrThrow: (...a: unknown[]) => mocks.txPaymentFindUnique(...a),
@@ -5090,6 +5090,7 @@ describe("#3194 - a review raised before the member paid still refunds to their 
   describe("a by-hand review over a card refund still owed (ALP-1004)", () => {
     const owedPayment = {
       id: "payment-9", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 0, refunds: [],
+      dashboardRefundAnswers: [],
       recoveryOperations: [{
         id: "op-appeal", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "refund_request_rr-1", amountCents: 25000,
         allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 25000 }], paymentTransactionId: null,

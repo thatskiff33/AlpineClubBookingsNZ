@@ -42,7 +42,9 @@ import {
 } from "@/lib/stuck-state-dashboard";
 import { cn } from "@/lib/utils";
 import { listDeadCardRefunds } from "@/lib/card-refund-paid-another-way";
+import { listDashboardRefundMatches } from "@/lib/dashboard-refund-matches";
 import { listCardRefundsPaidTwice } from "@/lib/card-refund-paid-twice";
+import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund-matches-panel";
 import { DeadCardRefundsPanel } from "@/components/admin/dead-card-refunds-panel";
 import { CardRefundsPaidTwiceList } from "@/components/admin/card-refunds-paid-twice-list";
 import { BankRefundVoidsToAnswerPanel } from "@/components/admin/bank-refund-voids-to-answer-panel";
@@ -222,7 +224,8 @@ export default async function AdminStuckStatesPage() {
   const [bankRefundVoidsToAnswer, deadCardRefunds, cardRefundVoidsToAnswer] = viewerCanViewFinance
     ? await Promise.all([listBankRefundVoidsToAnswerRows(), listDeadCardRefunds(), listCardRefundVoidsToAnswer()])
     : [[], [], []];
-  const [dashboard, cardRefundsPaidTwice] = await Promise.all([
+  // #5535 (`INV-PAY-176`): and the dashboard refunds the app matched by itself, which name members and amounts.
+  const [dashboard, cardRefundsPaidTwice, dashboardRefundMatches] = await Promise.all([
     getStuckStateDashboard({
       viewerCanViewMembership,
       viewerCanViewFinance,
@@ -238,6 +241,7 @@ export default async function AdminStuckStatesPage() {
         : {}),
     }),
     viewerCanViewFinance ? listCardRefundsPaidTwice() : Promise.resolve([]),
+    viewerCanViewFinance ? listDashboardRefundMatches() : Promise.resolve([]),
   ]);
   const clubTime = await resolveClubTime();
 
@@ -315,6 +319,8 @@ export default async function AdminStuckStatesPage() {
           bankNoteWording={describeRefundMethod("internet-banking")}
         />
       ) : null}
+
+      {viewerCanViewFinance ? <DashboardRefundMatchesPanel rows={dashboardRefundMatches} /> : null}
 
       {viewerCanViewFinance ? <CardRefundsPaidTwiceList rows={cardRefundsPaidTwice} /> : null}
 

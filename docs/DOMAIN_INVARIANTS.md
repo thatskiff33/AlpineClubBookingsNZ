@@ -409,7 +409,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-173` | An overpayment becomes credit by two-person approval, capped, noteless |
 | `INV-PAY-174` | Member's own money credit is one app-created Xero overpayment |
 | `INV-PAY-175` | A bank or cash hand-back's Dismiss asks why and records it |
-| `INV-PAY-176` | One live answer per Stripe dashboard refund; no time-and-amount tie-break |
+| `INV-PAY-176` | One live answer per Stripe dashboard refund; automatic ones told, undoable |
 | `INV-PAY-177` | The booking narrative says paid only where the cash cover does |
 | `INV-PAY-178` | Capacity-race decision scope and late-capture refunds over owed cash |
 | `INV-PAY-179` | A late capture's retried card note counts once; a voided one none |

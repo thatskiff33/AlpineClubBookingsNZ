@@ -371,7 +371,7 @@ export const CENSUS_PAGE_SIZE = 500;
 type CensusReadStore = Pick<
   Prisma.TransactionClient,
   "booking" | "memberCredit" | "paymentRecoveryOperation" | "payment" | "auditLog" | "manualRefundTask"
-  | "memberMoneyEvent" | "memberMoneyLine" | "memberMoneySourceLink" | "paymentTransaction"
+  | "memberMoneyEvent" | "memberMoneyLine" | "memberMoneySourceLink" | "paymentTransaction" | "cardRefundDashboardAnswer"
 >;
 
 /**

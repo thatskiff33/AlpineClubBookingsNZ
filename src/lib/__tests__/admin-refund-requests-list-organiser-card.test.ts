@@ -43,7 +43,7 @@ function request(id: string, status = "PENDING") {
   return {
     id,
     status,
-    booking: { id: `b-${id}`, payment: { id: `p-${id}`, source: "STRIPE", recoveryOperations: [], refunds: [] } },
+    booking: { id: `b-${id}`, payment: { id: `p-${id}`, source: "STRIPE", dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] } },
   };
 }
 
@@ -96,6 +96,7 @@ describe("GET /api/admin/refund-requests, an approved appeal's card refund still
         status: "PARTIALLY_REFUNDED",
         amountCents: 10_000,
         refundedAmountCents: 1_500,
+        dashboardRefundAnswers: [],
         recoveryOperations: [
           {
             id: "op-1",
@@ -156,6 +157,7 @@ describe("GET /api/admin/refund-requests, a pending appeal's ceiling (#4124)", (
           amountCents: 10_000,
           refundedAmountCents: 0,
           manualRefundTasks: [{ amountCents: 500 }],
+          dashboardRefundAnswers: [],
           recoveryOperations: [
             {
               id: "op-refused",
@@ -197,7 +199,7 @@ describe("GET /api/admin/refund-requests, a pending appeal's ceiling (#4124)", (
       booking: {
         id: "b-rq-held",
         creditsFromCancellation: [],
-        payment: { id: "p-rq-held", source: "STRIPE", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0, manualRefundTasks: [], recoveryOperations: [], refunds: [] },
+        payment: { id: "p-rq-held", source: "STRIPE", status: "SUCCEEDED", amountCents: 20_000, refundedAmountCents: 0, manualRefundTasks: [], dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] },
       },
     }]);
     mocks.readSupersededCaptureHeldBack.mockResolvedValueOnce({ byTransaction: new Map([["txn-superseded", 6_500]]), totalCents: 6_500 });

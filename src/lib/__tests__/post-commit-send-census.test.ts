@@ -180,6 +180,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "To convert under #5433, tracked on its body (traced in its third pull request): sent only when queueing the refund's credit note fails after the refund sync committed (deduped to one an hour by notifyXeroSyncError), and not awaited. A replay after a stop finds no refund newly recorded, so it neither queues the credit note nor alerts; the credit note's own recovery is the larger question and is outside the email paths.",
   },
+  "src/lib/stripe-webhook-service.ts#handleChargeRefunded#sendDashboardRefundMatchedAlerts": {
+    calls: 1,
+    after: ["settleListedDashboardRefunds"],
+    reason:
+      "Already recovered: the match's own transaction stores the alert as owed (oweDashboardRefundMatchedAlerts, #5535, INV-INT-042), and it stays owed until an officer has it, or the match no longer stands. A stop after the commit, or a send that fails, leaves it to the payments cron's sweep.",
+  },
   "src/lib/stripe-webhook-service.ts#processStripeWebhookEvent#handlePaymentIntentFailed": {
     calls: 1,
     after: ["handlePaymentIntentSucceeded"],

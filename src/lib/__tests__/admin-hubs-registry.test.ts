@@ -2953,6 +2953,8 @@ describe("who may import the registry", () => {
       "C10: its address is adminHref",
     "src/components/admin/card-refunds-paid-twice-list.tsx": "C10: the booking record links are adminHref",
     "src/components/admin/dead-card-refunds-panel.tsx": "C10: the booking record links are adminHref",
+    "src/components/admin/dashboard-refund-matches-panel.tsx": "#5535: the booking record links are adminHref",
+    "src/lib/email/admin-alerts-dashboard-refund-matched.ts": "#5535: the alert email's link is Stuck States' adminHref",
     "src/lib/admin-booking-requests-path.ts":
       "C10: Booking Requests links start from adminHref; C18 (#4815): its tabs are the registry's",
     "src/lib/contextual-help/admin/bookings-and-beds.ts":

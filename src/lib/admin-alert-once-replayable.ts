@@ -105,7 +105,7 @@ export const ALERT_WITHDRAWN = "withdrawn" as const;
 const WITHDRAWN_CLAIM_KEPT: AdminAlertSendResult = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 };
 
 /**
- * What a raised-once caller sends: one of the two admin alerts these callers
+ * What a raised-once caller sends: one of the admin alerts these callers
  * use, as plain JSON so the sweep can rebuild it. The Xero alert's timestamp is
  * an ISO string. The club's format is not stored: the caller passes its own,
  * and a re-send reads it afresh (`replayableAlertSend`).
@@ -132,18 +132,22 @@ export type EmailComplaintReplayAlert = {
   /** The block's `liftCount` when it was raised: a lift since withdraws the alert (#5568). Absent on a row stored before #5568. */
   liftCount?: number;
 };
-export type ReplayableAdminAlert = PaymentRecoveryReplayAlert | XeroSyncErrorReplayAlert | EmailComplaintReplayAlert;
+/** #5535: a dashboard refund the app matched by itself, by its answer's id only (names and amounts are read at send time). */
+export type DashboardRefundMatchedReplayAlert = { kind: "dashboard-refund-matched"; answerId: string };
+export type ReplayableAdminAlert = PaymentRecoveryReplayAlert | XeroSyncErrorReplayAlert | EmailComplaintReplayAlert | DashboardRefundMatchedReplayAlert;
 
 /** An alert ready to send: a payment alert always with the club's format. */
 type ReplayableAlertSend =
   | { alert: PaymentRecoveryReplayAlert; format: ClubFormat }
   | { alert: XeroSyncErrorReplayAlert }
-  | { alert: EmailComplaintReplayAlert };
+  | { alert: EmailComplaintReplayAlert }
+  | { alert: DashboardRefundMatchedReplayAlert };
 
 /** A stored alert ready for the sweep to re-send, with the club's format read now for a payment alert. */
 export async function replayableAlertSend(alert: ReplayableAdminAlert): Promise<ReplayableAlertSend> {
   if (alert.kind === "xero-sync-error") return { alert };
   if (alert.kind === "email-complaint") return { alert };
+  if (alert.kind === "dashboard-refund-matched") return { alert };
   const { clubFormatValues } = await import("@/lib/club-format-server");
   return { alert, format: await clubFormatValues() };
 }
@@ -173,6 +177,8 @@ export function parseStoredReplayableAlert(value: Prisma.JsonValue | null): Stor
     if (!strings("suppressionId", "complaintType")) return null;
     if (fields.complainedEmailLogId !== null && typeof fields.complainedEmailLogId !== "string") return null;
     if (fields.liftCount !== undefined && !Number.isInteger(fields.liftCount)) return null;
+  } else if (fields.kind === "dashboard-refund-matched") {
+    if (!strings("answerId")) return null;
   } else {
     return null;
   }
@@ -218,6 +224,10 @@ async function sendReplayableAlert(send: ReplayableAlertSend): Promise<AdminAler
   if (send.alert.kind === "email-complaint") {
     const { sendAdminEmailComplaintAlert } = await import("@/lib/email/admin-alerts-email-complaint");
     return sendAdminEmailComplaintAlert(send.alert);
+  }
+  if (send.alert.kind === "dashboard-refund-matched") {
+    const { sendAdminDashboardRefundMatchedAlert } = await import("@/lib/email/admin-alerts-dashboard-refund-matched");
+    return sendAdminDashboardRefundMatchedAlert(send.alert);
   }
   if (!("format" in send)) {
     const { sendAdminXeroSyncErrorAlert } = await import("@/lib/email");

@@ -162,7 +162,7 @@ function update(row: WhereRow | null, { where, data }: { where: WhereInput; data
 const CAPTURED = ["SUCCEEDED", "PARTIALLY_REFUNDED", "REFUNDED"];
 /** A payment as a select returns it: its rows, and the count of captured ones. */
 function paymentAsRead(payment: PaymentRow | null) {
-  return payment && { ...structuredClone(payment), recoveryOperations: [], refunds: [],
+  return payment && { ...structuredClone(payment), dashboardRefundAnswers: [], recoveryOperations: [], refunds: [],
     _count: { transactions: payment.transactions.filter((row) => CAPTURED.includes(String(row.status))).length } };
 }
 /** One database client over `rows()`: the live rows, or a snapshot's frozen copy. */

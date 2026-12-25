@@ -7,16 +7,16 @@ import {
   getRemainingRefundableCents,
   type BookingPaymentState,
 } from "@/lib/booking-payment-state";
+import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
   cardRefundOperationRefundMetadata,
   isGroupSettlementRefundRecoveryKey,
-  isRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { parseRefundAllocationPlan, type RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #3372 (owner, 7 Oct 2026: "count in both"): CARD REFUNDS STARTED BUT NOT YET
@@ -199,48 +199,7 @@ export function cardRefundFailuresAnsweredBy(
   return answered;
 }
 
-/**
- * Parse a persisted allocation plan (#1097); null when absent or malformed. A
- * slice's key generation after a refusal (#4083) is kept, so a replay sends it,
- * and so is the mark of a slice Stripe made beside one it refused, which the
- * runner never sends again and which still fills here, as this row's.
- */
-export function parseRefundAllocationPlan(
-  value: unknown,
-): RefundAllocationSlice[] | null {
-  if (!Array.isArray(value) || value.length === 0) return null;
-  const slices: RefundAllocationSlice[] = [];
-  for (const entry of value) {
-    if (!entry || typeof entry !== "object") return null;
-    const { paymentTransactionId, amountCents, stripeKeySuffix, madeRefundId, failedRefundIds, madeByOperationId } = entry as Record<
-      string,
-      unknown
-    >;
-    if (
-      typeof paymentTransactionId !== "string" ||
-      !paymentTransactionId ||
-      typeof amountCents !== "number" ||
-      !Number.isInteger(amountCents) ||
-      amountCents <= 0 ||
-      (stripeKeySuffix !== undefined && !isRefusedRefundKeySuffix(stripeKeySuffix)) ||
-      (madeRefundId !== undefined && (typeof madeRefundId !== "string" || !madeRefundId)) ||
-      (failedRefundIds !== undefined &&
-        (!Array.isArray(failedRefundIds) || !failedRefundIds.every((id) => typeof id === "string" && id.length > 0))) ||
-      (madeByOperationId !== undefined && madeByOperationId !== null && (typeof madeByOperationId !== "string" || !madeByOperationId))
-    ) {
-      return null;
-    }
-    slices.push({
-      paymentTransactionId,
-      amountCents,
-      ...(stripeKeySuffix === undefined ? {} : { stripeKeySuffix }),
-      ...(madeRefundId === undefined ? {} : { madeRefundId }),
-      ...(failedRefundIds === undefined ? {} : { failedRefundIds: [...(failedRefundIds as string[])] }),
-      ...(madeByOperationId === undefined ? {} : { madeByOperationId: madeByOperationId as string | null }),
-    });
-  }
-  return slices;
-}
+export { parseRefundAllocationPlan };
 
 /**
  * #4117: what a card refund operation still has to send, by its own record:
@@ -294,6 +253,8 @@ export interface RecordedCardRefundRow {
 export interface CardRefundAttributionRow {
   recoveryOperations: ReadonlyArray<CardRefundOperationRow>;
   refunds: ReadonlyArray<RecordedCardRefundRow>;
+  /** #5535: what an officer has said a dashboard refund paid (`refundsPlacedByMarkOnly`). */
+  dashboardRefundAnswers: ReadonlyArray<CardRefundLiveAnswerRow>;
 }
 
 /** A payment as `openCardRefundOwedCents` reads it. */
@@ -344,6 +305,10 @@ export interface CardRefundSlice {
   stripeKeySuffix?: string;
   /** #4104: the refunds that made it and that Stripe failed later, carried from the plan (`cardRefundSliceOwesFailedLaterRefund`). */
   failedRefundIds?: string[];
+  /** #5535: its match was undone after the row closed, and a row of its own owes it: nothing fills it here. */
+  owedAgain?: true;
+  /** #5535: on that row of its own, the refund whose match was undone (`owedBesideSetAsideRefundsByTransaction`). */
+  undoneRefundId?: string;
 }
 
 /**
@@ -379,13 +344,13 @@ function operationSlices(operation: CardRefundOperationRow): CardRefundSlice[] {
   return [{ paymentTransactionId: "", amountCents: operation.amountCents, exact: true, filledCents: 0 }];
 }
 
-/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own. The dashboard-answer match reads it too (INV-PAY-176). */
+/** Whether a slice takes this refund, of which `leftCents` is not yet placed. A marked slice takes only its own; one whose debt moved to another row takes none (#5535). The dashboard-answer match reads it too (INV-PAY-176). */
 export function sliceTakes(
-  slice: Pick<CardRefundSlice, "madeRefundId" | "paymentTransactionId" | "filledCents" | "amountCents" | "exact">,
+  slice: Pick<CardRefundSlice, "madeRefundId" | "paymentTransactionId" | "filledCents" | "amountCents" | "exact" | "owedAgain">,
   refund: Pick<RecordedCardRefundRow, "paymentTransactionId" | "amountCents">,
   leftCents: number,
 ): boolean {
-  if (slice.madeRefundId || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
+  if (slice.madeRefundId || slice.owedAgain || slice.paymentTransactionId !== refund.paymentTransactionId) return false;
   if (slice.filledCents >= slice.amountCents) return false;
   return slice.exact
     ? leftCents === refund.amountCents && refund.amountCents === slice.amountCents
@@ -487,7 +452,9 @@ export function operationWindowTakes(
  * exactly a still-unsent slice's amount, on its transaction, made with no
  * operation behind it (a refund in the Stripe dashboard, an inline refund that
  * succeeded first time) is taken as that slice: for a refund the treasurer made
- * in the dashboard to settle a dead operation, that is the truth.
+ * in the dashboard to settle a dead operation, that is the truth. Unless an
+ * officer has said otherwise (#5535, `refundsPlacedByMarkOnly`): a refund whose
+ * match was undone, or that paid none of the debts, fills no exact slice here.
  */
 export function cardRefundSlicesByOperation(
   payment: CardRefundOwedPaymentRow,
@@ -503,6 +470,10 @@ export function cardRefundSlicesByOperation(
 
 /** A refund the attribution reads: recorded as made, on a transaction. */
 export const isCountedCardRefund = (refund: RecordedCardRefundRow) => refund.paymentTransactionId !== null && isRecordedRefundStatus(refund.status);
+
+/** A refund this app first recorded after a row closed paid nothing that close counted, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`). */
+export const recordedAfterClose = (row: { succeededAt: Date | null }, recordedAt: Date | null) =>
+  row.succeededAt !== null && recordedAt !== null && recordedAt.getTime() > row.succeededAt.getTime();
 
 /**
  * The attribution `cardRefundSlicesByOperation` describes, run whether or not
@@ -545,11 +516,12 @@ export function attributeRecordedRefunds(
       claimed.add(refund);
       slice.filledCents = Math.min(slice.amountCents, Math.max(0, refund.amountCents));
       onFill?.(refund, operation, sliceIndex, slice.filledCents);
-      if (operation.succeededAt !== null && refund.createdAt.getTime() > operation.succeededAt.getTime()) {
+      if (recordedAfterClose(operation, refund.createdAt)) {
         lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + slice.filledCents);
       }
     }
   }
+  const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
   const refunds = recorded
     .filter((refund) => !claimed.has(refund))
     .sort(compareRecordedCardRefunds);
@@ -558,14 +530,13 @@ export function attributeRecordedRefunds(
     for (let index = operations.length - 1; index >= 0 && leftCents > 0; index -= 1) {
       const candidate = operations[index];
       if (!candidate || !operationWindowTakes(candidate.operation, refund)) continue;
-      const slice = candidate.slices.find((each) => sliceTakes(each, refund, leftCents));
+      const slice = candidate.slices.find((each) => sliceTakes(each, refund, leftCents) && !(each.exact && byMarkOnly.has(refund.stripeRefundId)));
       if (!slice) continue;
       const takenCents = Math.min(leftCents, slice.amountCents - slice.filledCents);
       onFill?.(refund, candidate.operation, candidate.slices.indexOf(slice), takenCents);
       slice.filledCents += takenCents;
       leftCents -= takenCents;
-      const { succeededAt } = candidate.operation;
-      if (succeededAt !== null && refund.createdAt.getTime() > succeededAt.getTime()) {
+      if (recordedAfterClose(candidate.operation, refund.createdAt)) {
         lateCentsByOperation.set(candidate.operation.id, (lateCentsByOperation.get(candidate.operation.id) ?? 0) + takenCents);
       }
     }
@@ -668,6 +639,16 @@ export function cardRefundSentAfterPaidAnotherWay(
 /** What a slice has still to send, in cents. */
 export function unsentSliceCents(slice: CardRefundSlice): number {
   return Math.max(0, slice.amountCents - slice.filledCents);
+}
+
+/** #5535: the open rows that have more still to send in one reading of a payment than in the one before it, and by how much. */
+export function openRowsOwingMore(before: CardRefundAttributionRow, after: CardRefundAttributionRow): Array<{ operationId: string; cents: number }> {
+  const unsent = (payment: CardRefundAttributionRow) =>
+    attributeRecordedRefunds(payment).operations
+      .filter(({ operation }) => isOpenCardRefundOperationStatus(operation.status))
+      .map(({ operation, slices }) => ({ operationId: operation.id, cents: slices.reduce((sum, slice) => sum + unsentSliceCents(slice), 0) }));
+  const was = new Map(unsent(before).map(({ operationId, cents }) => [operationId, cents]));
+  return unsent(after).map(({ operationId, cents }) => ({ operationId, cents: cents - (was.get(operationId) ?? 0) })).filter(({ cents }) => cents > 0);
 }
 
 /**

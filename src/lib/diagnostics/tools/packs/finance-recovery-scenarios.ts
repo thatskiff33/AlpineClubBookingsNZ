@@ -134,7 +134,7 @@ export const RECOVERY_SCENARIO_CATALOGUE = [
   {
     prefix: CARD_REFUND_STILL_OWED_RECOVERY_PREFIX,
     code: "card_refund_still_owed",
-    label: "the rest of a card refund the treasurer paid back in part another way and said is still owed to the member",
+    label: "a card refund an officer's own decision left owed to the member again: the rest of one paid back in part another way, or one whose match with a dashboard refund was undone",
   },
   {
     prefix: GROUP_SETTLEMENT_REFUND_RECOVERY_PREFIX,
