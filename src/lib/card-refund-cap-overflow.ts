@@ -5,7 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import logger from "@/lib/logger";
 import { SETTLEMENT_REFUNDED_MEMBER_WHERE } from "@/lib/manual-refund-hand-back-route";
-import { NON_CANCELLATION_HAND_BACK_WHERE, NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { EXCLUDED_LEDGER_REFUND_STATUSES } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 import { accountCreditDispositionCents } from "@/lib/stripe-cash-refund-evidence";
@@ -125,7 +125,7 @@ export async function countPaidAnotherWayHandBacks(
     where: {
       status: "COMPLETED",
       OR: [
-        { paymentId, OR: [{ kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE }, NON_CANCELLATION_HAND_BACK_WHERE] },
+        { paymentId, OR: [CANCELLATION_HAND_BACK_WHERE, NON_CANCELLATION_HAND_BACK_WHERE] },
         // Owed to the member, a pre-#3170 review with no direction included (`settlementRefundedMember`).
         { bookingId, kind: "EDIT_FINANCIAL_REVIEW", ...SETTLEMENT_REFUNDED_MEMBER_WHERE, booking: { payment: { source: { not: "STRIPE" } } } },
       ],

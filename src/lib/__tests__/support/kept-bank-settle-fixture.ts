@@ -101,39 +101,39 @@ export function keptBankSettleFixture(prefix: string) {
 
   async function clean(): Promise<void> {
     const modificationIds = [CORRECTION.modificationId, REFUND.modificationId, OLD_CORRECTION.modificationId, RISE_MODIFICATION_ID];
-    await releaseBookingJournalForTeardown(prisma, [BOOKING_ID]);
-    await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.bookingEvent.deleteMany({ where: { bookingId: BOOKING_ID } });
+    const bookingIds = [BOOKING_ID, OTHER_BOOKING_ID];
+    const paymentIds = [PAYMENT_ID, OTHER_PAYMENT_ID];
+    await releaseBookingJournalForTeardown(prisma, bookingIds);
+    await prisma.bookingLedgerLine.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bookingEvent.deleteMany({ where: { bookingId: { in: bookingIds } } });
     await prisma.xeroObjectLink.deleteMany({
       where: {
         OR: [
-          { localId: { in: [PAYMENT_ID, BOOKING_ID, ...modificationIds] } },
+          { localId: { in: [...paymentIds, ...bookingIds, ...modificationIds] } },
           { xeroObjectId: { in: [INVOICE_ID, OLD_INVOICE_ID, CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID] } },
         ],
       },
     });
-    await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [PAYMENT_ID, BOOKING_ID, ...modificationIds] } } });
+    await prisma.xeroSyncOperation.deleteMany({ where: { localId: { in: [...paymentIds, ...bookingIds, ...modificationIds] } } });
     await prisma.auditLog.deleteMany({
       where: {
         OR: [
-          { entityId: { in: [BOOKING_ID, PAYMENT_ID] } },
-          { targetId: BOOKING_ID },
+          { entityId: { in: [...bookingIds, ...paymentIds] } },
+          { targetId: { in: bookingIds } },
           ...[CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID].map((noteId) => ({ metadata: { path: ["creditNoteId"], equals: noteId } })),
         ],
       },
     });
     await prisma.memberCredit.deleteMany({ where: { memberId: MEMBER_ID } });
-    await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.bedAllocation.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.bookingModification.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.paymentRefund.deleteMany({ where: { paymentId: PAYMENT_ID } });
-    await prisma.paymentTransaction.deleteMany({ where: { paymentId: PAYMENT_ID } });
-    await prisma.payment.deleteMany({ where: { id: PAYMENT_ID } });
-    await prisma.bookingGuest.deleteMany({ where: { bookingId: BOOKING_ID } });
-    await prisma.bookingEvent.deleteMany({ where: { bookingId: OTHER_BOOKING_ID } });
-    await prisma.payment.deleteMany({ where: { id: OTHER_PAYMENT_ID } });
-    await prisma.booking.deleteMany({ where: { id: { in: [BOOKING_ID, OTHER_BOOKING_ID] } } });
+    await prisma.manualRefundTask.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bedAllocation.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bookingModification.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.paymentRefund.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.paymentTransaction.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
+    await prisma.bookingGuest.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
   }
 
   /**
