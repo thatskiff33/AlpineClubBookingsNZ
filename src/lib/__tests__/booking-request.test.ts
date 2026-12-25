@@ -153,10 +153,30 @@ vi.mock("@/lib/booking-cancel", () => ({
 // MG4 (#2309): the two post-commit dispatchers, imported lazily by the pipeline.
 // Stubbed so these tests assert the WIRING — who is told, and in which
 // direction — without pulling the whole email/template graph into the suite.
-vi.mock("@/lib/member-guest-consent-notifications", () => ({
-  sendMemberGuestAddNotifications: vi.fn(),
-  sendMemberGuestWithdrawnNotifications: vi.fn(),
+// ALP-1099: `loads` runs as either is loaded, so a case can make that fail.
+const guestNotices = vi.hoisted(() => ({
+  loads: vi.fn(),
+  sendAdded: vi.fn(),
+  sendWithdrawn: vi.fn(),
 }));
+vi.mock("@/lib/member-guest-consent-notifications", () => ({
+  get sendMemberGuestAddNotifications() {
+    guestNotices.loads();
+    return guestNotices.sendAdded;
+  },
+  get sendMemberGuestWithdrawnNotifications() {
+    guestNotices.loads();
+    return guestNotices.sendWithdrawn;
+  },
+}));
+vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
+  const actual =
+    (await importOriginal()) as typeof import("@/lib/member-guest-add-policy");
+  return {
+    ...actual,
+    loadMemberGuestAddPolicy: vi.fn(actual.loadMemberGuestAddPolicy),
+  };
+});
 
 // Keep the real BookingMemberNightConflictError so `instanceof` checks and the
 // error constructor stay usable; only the assertion is a controllable spy.
@@ -187,6 +207,7 @@ import {
   assertNoBookingMemberNightConflicts,
   BookingMemberNightConflictError,
 } from "@/lib/booking-member-night-conflicts";
+import { requireClubTimeZone } from "@/lib/club-time";
 import { hashActionToken } from "@/lib/action-tokens";
 import {
   approveBookingRequest,
@@ -206,7 +227,8 @@ import {
   verifyBookingRequest,
 } from "@/lib/booking-request";
 import { resolveRequestBookingHoldUntil } from "@/lib/booking-request-hold";
-import { sendMemberGuestWithdrawnNotifications } from "@/lib/member-guest-consent-notifications";
+import logger from "@/lib/logger";
+import { loadMemberGuestAddPolicy } from "@/lib/member-guest-add-policy";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import {
   fenceMemberFindMany,
@@ -236,9 +258,7 @@ const mockedBookingFindUnique = vi.mocked(prisma.booking.findUnique);
 const mockedMemberFindMany = vi.mocked(prisma.member.findMany);
 const mockedCancelBooking = vi.mocked(cancelBooking);
 const mockedQuoteUpdateMany = vi.mocked(prisma.bookingRequestQuote.updateMany);
-const mockedWithdrawnNotifications = vi.mocked(
-  sendMemberGuestWithdrawnNotifications,
-);
+const mockedWithdrawnNotifications = guestNotices.sendWithdrawn;
 
 /*
   #2619: approveBookingRequest reconciles the adult-member hosting review inside
@@ -997,6 +1017,54 @@ describe("declineBookingRequest", () => {
       expect.objectContaining({
         where: expect.objectContaining({ bookingId: "held-1" }),
       }),
+    );
+  });
+
+  // ALP-1099. Mutation: load the notifier outside the notice's `try` and this goes red.
+  it("answers for the saved decline, audited, when the notifier cannot be loaded", async () => {
+    mockedFindUnique
+      .mockResolvedValueOnce(
+        baseRequest({
+          status: BookingRequestStatus.QUOTE_SENT,
+          heldBookingId: "held-1",
+        }) as never,
+      )
+      .mockResolvedValueOnce(
+        baseRequest({
+          status: BookingRequestStatus.DECLINED,
+          heldBookingId: null,
+        }) as never,
+      );
+    mockedUpdateMany.mockResolvedValue({ count: 1 } as never);
+    mockedBookingFindUnique.mockResolvedValue({
+      id: "held-1",
+      status: BookingStatus.AWAITING_REVIEW,
+    } as never);
+    mockedCancelBooking.mockResolvedValue({
+      status: 200,
+      data: { success: true },
+    } as never);
+    vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([
+      { memberId: "m-sam" },
+    ] as never);
+    guestNotices.loads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+
+    await expect(
+      declineBookingRequest({
+        requestId: "req-1",
+        adminMemberId: "admin-1",
+        ipAddress: "203.0.113.11",
+      }),
+    ).resolves.toMatchObject({ status: BookingRequestStatus.DECLINED });
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.declined" }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error), bookingId: "held-1" }),
+      "Failed to dispatch member-guest withdrawal notifications for a released hold",
     );
   });
 
@@ -2321,6 +2389,61 @@ describe("approveBookingRequest", () => {
       stayStart: new Date("2026-08-01T00:00:00.000Z"),
       stayEnd: new Date("2026-08-03T00:00:00.000Z"),
     });
+  });
+
+  // ALP-1099. Mutation: load the notifier outside the notice's `try` and this goes red.
+  it("answers for the saved approval, emailed and audited, when the notifier cannot be loaded", async () => {
+    vi.mocked(loadMemberGuestAddPolicy).mockResolvedValueOnce({
+      wideningEnabled: true,
+      approvalRequired: true,
+      pendingHoldExpiryDays: 7,
+      timeZone: requireClubTimeZone("Pacific/Auckland"),
+    });
+    mockedFindUnique.mockResolvedValue(
+      baseRequest({
+        status: BookingRequestStatus.PRICED,
+        priceCents: 12000,
+        linkedGuestMembers: [{ guestIndex: 0, memberId: "member-42" }],
+      }) as never
+    );
+    mockedUpdateMany.mockResolvedValue({ count: 1 } as never);
+    mockedCheckCapacity.mockResolvedValue({
+      available: true,
+      minAvailable: 5,
+      nightDetails: [],
+    } as never);
+    mockedMemberFindMany.mockResolvedValue([
+      { id: "member-42", ageTier: "ADULT", active: true, canLogin: true, archivedAt: null },
+    ] as never);
+    vi.mocked(prisma.member.create).mockResolvedValue({ id: "member-1" } as never);
+    vi.mocked(prisma.booking.create).mockResolvedValue({
+      id: "booking-1",
+      guests: [{ id: "bg-1", memberId: "member-42" }],
+    } as never);
+    vi.mocked(prisma.payment.create).mockResolvedValue({} as never);
+    vi.mocked(prisma.paymentLink.create).mockResolvedValue({} as never);
+    vi.mocked(prisma.bookingRequest.update).mockResolvedValue({} as never);
+    guestNotices.loads.mockImplementationOnce(() => {
+      throw new Error("module could not be loaded");
+    });
+
+    await expect(
+      approveBookingRequest({ requestId: "req-1", adminMemberId: "admin-1" }),
+    ).resolves.toMatchObject({ bookingId: "booking-1" });
+
+    expect(sendBookingRequestApprovedEmail).toHaveBeenCalledTimes(1);
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking_request.approved" }),
+    );
+    expect(logger.error).toHaveBeenCalledWith(
+      {
+        err: expect.any(Error),
+        bookingId: "booking-1",
+        bookingRequestId: "req-1",
+        notice: "added",
+      },
+      "Failed to dispatch member-guest notifications after a booking-request approval",
+    );
   });
 
   it("persists the linked custom-type member's rate snapshot at conversion (#1930, E4)", async () => {

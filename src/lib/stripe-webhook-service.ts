@@ -63,6 +63,7 @@ import {
   markGroupSettlementIntentRefunded,
 } from "@/lib/group-settlement";
 import { adoptSavedCardChargeAttemptForIntent } from "@/lib/saved-card-charge-settle";
+import { alertSupersededGroupSettlementIntent, alertGroupSettlementRefundFoundInStripe } from "@/lib/group-settlement-refund-alert";
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute } from "@/lib/stripe-dispute";
@@ -342,6 +343,8 @@ async function handlePaymentIntentSucceeded(
       applied.outcome === "cancelled"
     ) {
       await refundSupersededGroupSettlementIntent(paymentIntent, applied.outcome, format);
+    } else if (applied.outcome === "refunded" && applied.refundRecorded) {
+      await alertGroupSettlementRefundFoundInStripe(paymentIntent, format);
     }
     return;
   }
@@ -1212,42 +1215,6 @@ async function refundSupersededGroupSettlementIntent(
     `Group settlement payment ${failureDescription}. TAC Bookings auto-refunded the charge; no bookings were settled and the organiser can retry.`,
     format
   );
-}
-
-/** Best-effort admin alert for a superseded group-settlement capture; never throws. */
-async function alertSupersededGroupSettlementIntent(
-  paymentIntent: Stripe.PaymentIntent,
-  groupBookingId: string | null,
-  errorMessage: string,
-  format: ClubFormat,
-) {
-  try {
-    const group = groupBookingId
-      ? await prisma.groupBooking.findUnique({
-          where: { id: groupBookingId },
-          select: {
-            organiserMember: { select: { firstName: true, lastName: true } },
-            organiserBooking: { select: { checkIn: true, checkOut: true } },
-          },
-        })
-      : null;
-
-    await sendAdminPaymentFailureAlert({
-      memberName: group
-        ? `${group.organiserMember.firstName} ${group.organiserMember.lastName}`
-        : "Unknown group organiser",
-      checkIn: group?.organiserBooking.checkIn ?? null,
-      checkOut: group?.organiserBooking.checkOut ?? null,
-      amountCents: paymentIntent.amount,
-      errorMessage,
-      paymentIntentId: paymentIntent.id,
-    }, format);
-  } catch (err) {
-    logger.error(
-      { err, paymentIntentId: paymentIntent.id, groupBookingId },
-      "Failed to send admin alert for superseded group settlement PaymentIntent"
-    );
-  }
 }
 
 /**

@@ -2239,34 +2239,37 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
 
 ## INV-PAY-181
 
-**Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (the
-same rule for one booking).
+**Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (one
+booking).
 
-- **A group's combined invoice is never raised on a card payment nobody has
-  asked Stripe about** (ALP-1108). The Internet Banking settle reads the
-  settlement's intent first, outside any transaction, through the helpers the
-  card path uses (`group-settlement-card-payment.ts`):
-  - `processing`: the card path's `PAYMENT_PROCESSING` 409;
-  - `succeeded`: reconciled through the card path's apply, whatever the total
-    now is, and never invoiced: it settles the bill it paid, or is refunded;
-  - unreadable: a 503 saying nothing was invoiced. One Stripe says this account
-    does not hold is not unreadable, and is replaced; its message is the only
-    signal, so an unnamed wrong-account key reads the same;
-  - anything else is unpaid or cancelled: the invoice replaces it, and the
-    intent is cancelled after commit;
-  - refund history: never read (#1883), and a capture Stripe shows refunded in
-    full counts as that on both settle paths, marked here or not. One refunded
-    in part is still a capture. The webhook's own apply does not ask.
-- **Both writes re-check under `lock(1)`** (`cardPaymentSettledBeforeInvoice`):
-  the child commit before it claims a bed, and the settle before it writes the
-  settlement or queues the invoice. A payment applied since: "already settled",
-  nothing written. An intent other than the one read: a 409.
-- **What is left to the webhook's refund:** the intent that was read starting
-  to process, or being captured and not yet applied, after the read. The
-  database cannot show either. Once the invoice has taken the settlement over,
-  the capture settles nothing; the webhook refunds it and alerts the admins. A
-  capture applied after the commit claimed a late joiner no longer matches the
-  total and is refunded too.
+- **A group's card payment is never replaced, by invoice or by card, until
+  Stripe has been asked about it** (ALP-1108, ALP-1113). Both settle paths read
+  its intent first, outside any transaction
+  (`group-settlement-card-payment.ts`):
+  - `processing`: a `PAYMENT_PROCESSING` 409;
+  - `succeeded`: reconciled through the card apply, which settles the bill it
+    paid or leaves it to the webhook's refund;
+  - unreadable: nothing is charged or invoiced. One Stripe says this account
+    does not hold is replaced; an unnamed wrong-account key reads the same;
+  - refunded in full, here or in Stripe: replaced, never re-read (#1883);
+  - anything else: replaced, then cancelled after commit.
+- **The webhook's apply asks too**: a capture refunded in full marks the
+  settlement REFUNDED, and the delivery that marks it alerts the admins. A
+  failed read throws, so Stripe redelivers; a permission refusal also alerts,
+  once per payment.
+- **Each write re-checks under `lock(1)`.** A payment applied since: "already
+  settled", nothing written. One this attempt did not read, or its own since
+  refunded: a 409. The card's child commit refuses only once it has claimed a
+  joiner; that claim rolls back. A card payment not attached is cancelled.
+- **The card attach re-totals the group.** A changed total is a 409 with no
+  client secret, but the row is still written: the reaper releases claimed beds
+  only through a PENDING or FAILED row, and the next key must differ. It
+  replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
+  PARTIALLY_REFUNDED.
+- **Every new attempt has its own idempotency key** (`settlementAttempt`: the
+  row's intent and `updatedAt`). Two presses of one attempt share it.
+- **Left to the webhook's refund:** a payment processing or captured after the
+  read, once the settlement has left it or its total has changed.
 - Pinned by `group-settlement.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 

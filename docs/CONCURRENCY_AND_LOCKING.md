@@ -7607,15 +7607,41 @@ check, the reaper's pre-release check, the VOID worker's pre-read) runs outside
 any transaction. No lock key, order or site is added; the realdb proof is
 `group-settlement-invoice-binding-races.realdb.test.ts`.
 
-A bank-transfer settle over an existing card payment (`INV-PAY-181`, ALP-1108)
-reads the intent in Stripe before either transaction, then has both re-check the
-settlement row under `lock(1)`: the child-commit transaction before it takes a
-lodge lock or claims a bed, and the settle transaction before it retires,
-writes or queues anything. A payment applied since the read ends the request as
-already settled with nothing written; a different intent refuses it. The
-counterpart writers are the card apply and the card attach, both already on
-`lock(1)`. A capture not yet applied is invisible to the row, so it stays with
-the webhook's superseded-capture refund. No lock key, order or site is added.
+A settle over an existing card payment (`INV-PAY-181`, ALP-1108, ALP-1113)
+reads the intent in Stripe before either of its transactions, then has both
+re-check the settlement row under `lock(1)`: the child-commit transaction before
+it takes a lodge lock or claims a bed, and the bank-transfer settle or card
+attach transaction before it retires, writes or queues anything. A payment
+applied since ends the request as already settled with nothing written. A
+payment this attempt did not read refuses the settle in either transaction; a
+card settle also refuses when an invoice has come and gone since. The card's
+child commit asks that after its claim loop, and only when it claimed a joiner, so the throw rolls the claim back and the other
+window's payment still matches its group; a press that claims nobody is left to
+the attach. An attach that writes nothing cancels its fresh intent after the
+commit; the intent another press of the same attempt attached (one idempotency
+key, one intent) is let through instead, unless it has been refunded since.
+
+The attach replaces a PENDING, FAILED or REFUNDED row, never a SUCCEEDED or
+PARTIALLY_REFUNDED one. In the same transaction it re-totals the CONFIRMED
+organiser-settled children, with the apply's own query. A total that moved since
+the claim (another window's claim, a joiner who left, the reaper's release)
+still commits the row, then refuses with no client secret. Beds claimed by a
+refused attempt are released only when a settlement row exists and is PENDING or
+FAILED, and an unchanged row would give the next press the same key.
+
+The counterpart writers are the card apply, the card attach, the bank-transfer
+settle, the refunded and failed marks and the reaper, all on `lock(1)`. Two
+settlement writes take no `lock(1)`: the refund flips in
+`settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
+(`group-cancel.ts`). They are safe because they act only on a SUCCEEDED
+settlement with a frozen refund plan on a CANCELLED group, which no settle here
+writes to. During a blue/green deploy the old version keeps its own behaviour:
+until it has stopped, it can still overwrite a paid row.
+
+A capture not yet applied is invisible to the row, so it stays with the
+webhook's superseded-capture refund. The apply asks Stripe whether its capture
+was refunded before it opens its transaction. No lock key, order or site is
+added.
 
 A joiner's payer is decided under the same `lock(1)` (`INV-PAY-109`, #3672):
 the booking create re-reads the group's settlement before writing an

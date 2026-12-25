@@ -29,9 +29,10 @@ import { prisma } from "@/lib/prisma";
  * DISCIPLINE, mirrored from `member-guest-consent-notifications.ts`:
  *  - Call AFTER the transaction commits — never inside it. An SES call under the
  *    per-lodge capacity lock would hold it across a network round trip.
- *  - Never rejects. The booking is already committed and paid for, so a
- *    notification problem is logged and reported in the result, never surfaced
- *    as a booking failure.
+ *  - The booking is already committed and paid for, so a notification problem is
+ *    never surfaced as a booking failure: a failed send is logged and reported in
+ *    the result, and a failed read can reject to `booking-guest-notices.ts`,
+ *    which logs it and is the only caller.
  *  - Each send is isolated: one recipient's failure stops nothing else.
  *  - Best-effort at-most-once, exactly like the booking-confirmation mail: no
  *    column records "told", so a failed send is logged and not retried.
