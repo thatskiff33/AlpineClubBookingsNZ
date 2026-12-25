@@ -21,7 +21,7 @@ vi.mock("@/lib/club-format-server", async () => {
 });
 
 import { ALERT_WITHDRAWN } from "@/lib/admin-alert-once-replayable";
-import { CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_TOO_LITTLE_LEFT } from "@/lib/card-refund-closed-match-undo";
+import { MATCH_NOTHING_LEFT, MATCH_TOO_LITTLE_LEFT } from "@/lib/card-refund-closed-match-undo";
 import { listDashboardRefundMatches, readDashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { sendAdminDashboardRefundMatchedAlert } from "@/lib/email/admin-alerts-dashboard-refund-matched";
 
@@ -93,7 +93,7 @@ describe("the refunds matched automatically", () => {
 
   it("MUTATION: says why a match cannot be undone", async () => {
     db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
-    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ undoRefusal: CLOSED_MATCH_NOTHING_LEFT });
+    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ undoRefusal: MATCH_NOTHING_LEFT });
   });
 
   it("MUTATION: counts a late charge's refund on its way back, and the closed row its debt came off as no other debt", async () => {
@@ -105,7 +105,7 @@ describe("the refunds matched automatically", () => {
     expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: false, undoRefusal: null });
     db.cameOff.mockResolvedValue([]);
     db.reserved.mockResolvedValue(new Map([["pay-1", 5_000]]));
-    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: true, undoRefusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    expect(await readDashboardRefundMatch("ans-1", NOW)).toMatchObject({ equalDebt: true, undoRefusal: MATCH_TOO_LITTLE_LEFT });
   });
 
   it("reads nothing more when there is no match", async () => {
@@ -142,7 +142,7 @@ describe("the officers' email of a match", () => {
     db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
     await send();
     const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
-    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${CLOSED_MATCH_NOTHING_LEFT} Check Stripe and the bank for another payment of this debt, not counting this refund. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay. Do not make another refund in Stripe.`);
+    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${MATCH_NOTHING_LEFT} Check Stripe and the bank for another payment of this debt, not counting this refund. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay. Do not make another refund in Stripe.`);
   });
 
   it("MUTATION: warns when the booking has another card refund of the same amount", async () => {

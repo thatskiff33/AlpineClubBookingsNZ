@@ -121,11 +121,11 @@ export async function writePaidAnotherWay(
   tx: Prisma.TransactionClient,
   { heldBack, ...paid }: { paymentId: string; amountCents: number; preferTransactionIds: readonly string[]; heldBack: CardPlanHeldBack },
 ): Promise<void> {
-  const write = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
+  const allocatePaidAnotherWayCents = (heldBackByTransaction: ReadonlyMap<string, number>) => applyLocalRefundAllocation({ ...paid, heldBackByTransaction, store: tx });
   try {
-    await write(heldBack.byTransaction);
+    await allocatePaidAnotherWayCents(heldBack.byTransaction);
   } catch (error) {
     if (!(error instanceof RefundAllocationExceedsCapturedError)) throw error; // it is thrown before anything is written
-    await write(heldBack.superseded.byTransaction);
+    await allocatePaidAnotherWayCents(heldBack.superseded.byTransaction);
   }
 }

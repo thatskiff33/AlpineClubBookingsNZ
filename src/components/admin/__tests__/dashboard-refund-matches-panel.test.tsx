@@ -22,7 +22,7 @@ import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund
 import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import { servedAdminPathname } from "@/lib/admin-hubs";
 import { DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
-import { CLOSED_MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
+import { MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 
 /**
@@ -93,9 +93,9 @@ describe("the refunds matched automatically", () => {
   });
 
   it("MUTATION: says why instead of offering an Undo the app would refuse", () => {
-    render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: CLOSED_MATCH_NOTHING_LEFT })]} />);
+    render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
-    expect(screen.getByText(`Can't be undone: ${CLOSED_MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`)).toBeInTheDocument();
+    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`)).toBeInTheDocument();
     cleanup();
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, sending: true })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();

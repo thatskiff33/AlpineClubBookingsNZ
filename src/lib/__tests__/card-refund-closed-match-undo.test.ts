@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { CLOSED_MATCH_NOT_CLOSABLE_AGAIN, CLOSED_MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, CLOSED_MATCH_TOO_LITTLE_LEFT, closedMatchPaidByAnother, closedMatchUndo, dashboardMatchUndoStanding } from "@/lib/card-refund-closed-match-undo";
-import type { DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
+import { CLOSED_MATCH_NOT_CLOSABLE_AGAIN, MATCH_NOTHING_LEFT, CLOSED_MATCH_NOT_UNDOABLE, MATCH_TOO_LITTLE_LEFT, closedMatchPaidByAnother, closedMatchUndo, dashboardMatchUndoStanding, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
+import { deadCardRefundToSettle, type DeadCardRefundPayment } from "@/lib/card-refund-dead-row";
 import { parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
@@ -45,7 +45,7 @@ describe("undoing a match after its card refund closed", () => {
       refusal: null,
       amountCents: 8_000,
       closedPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, owedAgain: true }],
-      owedSlice: { paymentTransactionId: "txn-1", amountCents: 8_000, undoneRefundId: "re_dash", owedSince: RAISED.toISOString() },
+      owedSlice: { paymentTransactionId: "txn-1", amountCents: 8_000, undoneRefundId: "re_dash", owedSince: RAISED.toISOString(), madeByOperationId: "op-1" },
       idempotencyKey: "card_refund_still_owed_answer-ans1",
       paidBy: null,
     });
@@ -97,15 +97,15 @@ describe("undoing a match after its card refund closed", () => {
   });
 
   it("MUTATION: refuses, and says why, when the payment has given everything back", () => {
-    expect(undo(payment({ amountCents: 8_000 }))).toEqual({ refusal: CLOSED_MATCH_NOTHING_LEFT });
+    expect(undo(payment({ amountCents: 8_000 }))).toEqual({ refusal: MATCH_NOTHING_LEFT });
   });
 
   it("MUTATION: refuses when what the payment holds would owe less than the amount beside its other debts", () => {
-    expect(undo(payment({ amountCents: 15_000 }))).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    expect(undo(payment({ amountCents: 15_000 }))).toEqual({ refusal: MATCH_TOO_LITTLE_LEFT });
     // Another open debt already takes most of what is left.
     const other = row({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", status: "PENDING", succeededAt: null, amountCents: 9_000,
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000 }] });
-    expect(undo(payment({ recoveryOperations: [row(), other] }))).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    expect(undo(payment({ recoveryOperations: [row(), other] }))).toEqual({ refusal: MATCH_TOO_LITTLE_LEFT });
   });
 
   it("MUTATION: an equal later refund cannot settle the row it left, nor pay the new debt by itself", () => {
@@ -116,7 +116,7 @@ describe("undoing a match after its card refund closed", () => {
   // A late charge the app is refunding by a task has only a reservation until Stripe answers (#5535 review, K4).
   it("MUTATION: counts a late charge's refund on its way back, which no row here says", () => {
     expect(undo(payment(), {}, 4_000)).toMatchObject({ refusal: null });
-    expect(undo(payment(), {}, 4_001)).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    expect(undo(payment(), {}, 4_001)).toEqual({ refusal: MATCH_TOO_LITTLE_LEFT });
   });
 
   it("MUTATION: refuses while a refund Stripe failed later is on the payment, open or sent: the row raised could never be closed", () => {
@@ -132,6 +132,44 @@ describe("undoing a match after its card refund closed", () => {
   });
 });
 
+// #5535 review, M2: D and E owe $80.00 each. D closed on a dashboard refund meant for something else, E was paid by bank.
+describe("the app's own refund, recorded after an equal debt had closed without it", () => {
+  const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: LATER, stripeCreatedAt: REFUNDED };
+  const paidByBank = (over: Partial<Row> = {}) => row({ id: "op-0", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: new Date(RAISED.getTime() - 60_000), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], ...over });
+  const three = (beside: Row, over: Partial<typeof own> = {}) => payment({ amountCents: 40_000, refundedAmountCents: 16_000, recoveryOperations: [beside, row()], refunds: [{ ...own, ...over }, ...payment().refunds] as DeadCardRefundPayment["refunds"] });
+
+  it("MUTATION: paid this debt, so its Undo is refused and names it: $160.00 is owed and not a third $80.00", () => {
+    expect(undo(three(paidByBank()))).toEqual({ refusal: closedMatchPaidByAnother("re_own") });
+  });
+
+  it("goes ahead where the equal debt closed on it, or is still open and counts it", () => {
+    expect(undo(three(paidByBank(), { createdAt: REFUNDED }))).toMatchObject({ refusal: null, amountCents: 8_000 });
+    expect(undo(three(paidByBank({ status: "FAILED", succeededAt: null })))).toMatchObject({ refusal: null, amountCents: 8_000 });
+  });
+});
+
+// #5535 review, M1: said to pay none of the debts, the refund stops counting on the one it paid by its amount.
+describe("a refund an officer says paid none of the debts", () => {
+  const debt = (over: Partial<Row> = {}) => row({ status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], ...over });
+  const asked = (over: Partial<DeadCardRefundPayment> = {}) => payment({ recoveryOperations: [debt()],
+    dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: false, source: "automatic", paymentRecoveryOperationId: null }], ...over } as Partial<DeadCardRefundPayment>);
+
+  it("MUTATION: is refused where the debt it counts on would leave the list, and only there", () => {
+    expect(deadCardRefundToSettle(asked({ amountCents: 8_000 }), "op-1")).toMatchObject({ owed: { owedCents: 0 }, later: [{ stripeRefundId: "re_dash" }] }); // listed, so it can be closed on that refund
+    expect(paysNoneRefusal(asked({ amountCents: 8_000 }), "re_dash")).toBe(MATCH_NOTHING_LEFT);
+    expect(paysNoneRefusal(asked({ amountCents: 11_000 }), "re_dash")).toBeNull();
+    expect(paysNoneRefusal(asked(), "re_dash")).toBeNull();
+  });
+
+  it("MUTATION: is allowed where no debt loses anything by it: one no screen shows already, or one the refund never counted on", () => {
+    const question = [{ stripeRefundId: "re_dash", answered: false, source: "undo", paymentRecoveryOperationId: null }] as DeadCardRefundPayment["dashboardRefundAnswers"];
+    expect(deadCardRefundToSettle(asked({ amountCents: 8_000, dashboardRefundAnswers: question }), "op-1")).toBeNull();
+    expect(paysNoneRefusal(asked({ amountCents: 8_000, dashboardRefundAnswers: question }), "re_dash")).toBeNull();
+    expect(paysNoneRefusal(asked({ amountCents: 8_000, recoveryOperations: [debt({ amountCents: 7_000, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] })] }), "re_dash")).toBeNull();
+    expect(paysNoneRefusal(asked({ amountCents: 8_000, recoveryOperations: [debt({ status: "SUCCEEDED", succeededAt: CLOSED })] }), "re_dash")).toBeNull();
+  });
+});
+
 describe("what the list and the email say of a match", () => {
   const standing = (from: DeadCardRefundPayment, cameOff: readonly string[] = [], reservedCents = 0) =>
     dashboardMatchUndoStanding(from, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, { now: NOW, reservedCents, cameOff });
@@ -141,15 +179,46 @@ describe("what the list and the email say of a match", () => {
 
   it("reads a closed card refund by the Undo's own rule", () => {
     expect(standing(payment())).toEqual(undoable(false));
-    expect(standing(payment({ amountCents: 8_000 }))).toEqual(refused(CLOSED_MATCH_NOTHING_LEFT));
+    expect(standing(payment({ amountCents: 8_000 }))).toEqual(refused(MATCH_NOTHING_LEFT));
     expect(standing(payment({ recoveryOperations: [] }))).toEqual(refused(CLOSED_MATCH_NOT_UNDOABLE));
   });
 
-  it("MUTATION: never refuses a match on an open card refund, and says where the payment holds less than the amount", () => {
+  it("MUTATION: refuses a match on an open card refund only where its row would leave the list, and says where the payment holds less than the amount", () => {
     expect(standing(open())).toEqual(undoable(false));
-    expect(standing(open({ amountCents: 8_000 }))).toEqual(undoable(true));
+    // Nothing left: the row would read $0.00 with no refund to close it on, so no officer could find the debt again.
+    expect(standing(open({ amountCents: 8_000 }))).toEqual(refused(MATCH_NOTHING_LEFT));
+    expect(standing(open({ amountCents: 11_000 }))).toEqual(undoable(true)); // listed at $30.00
     expect(standing(open({ amountCents: 15_000 }))).toEqual(undoable(true));
     expect(standing(open(), [], 4_001)).toEqual(undoable(true));
+  });
+
+  // The row is what is read, not the payment's total: that one stays $80.00 here, yet the second debt is then found and closed.
+  it("MUTATION: allows the Undo where the payment holds one of two equal debts: both rows stay on the list", () => {
+    const second = row({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }] });
+    const two = open({ amountCents: 16_000, recoveryOperations: [row({ status: "FAILED", succeededAt: null }), second] });
+    expect(standing(two)).toEqual({ ...undoable(true), equalDebt: true });
+    expect(openMatchUndoRefusal(two, { operationId: "op-1", stripeRefundId: "re_dash" }, [{ paymentTransactionId: "txn-1", amountCents: 8_000 }])).toBeNull();
+  });
+
+  it("MUTATION: with nothing left, allows the Undo where another refund marked there closes the row, and refuses for the last mark of two", () => {
+    const nothingLeft = (plan: unknown) => openMatchUndoRefusal(open({ amountCents: 16_000, refundedAmountCents: 16_000,
+      refunds: [...payment().refunds, { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }] }),
+    { operationId: "op-1", stripeRefundId: "re_dash" }, plan as never);
+    expect(nothingLeft([{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_own" }])).toBeNull();
+    const parts = [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash" }, { paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_part" }];
+    const twoParts = open({ amountCents: 11_000, refundedAmountCents: 11_000, recoveryOperations: [row({ status: "FAILED", succeededAt: null, amountCents: 11_000, allocationPlan: parts })],
+      refunds: [...payment().refunds, { stripeRefundId: "re_part", paymentTransactionId: "txn-1", amountCents: 3_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED }] });
+    expect(standing(twoParts)).toEqual(refused(MATCH_NOTHING_LEFT));
+  });
+
+  // Marked on this row instead, the app's own refund leaves the other debt it had counted on: that debt would go from the list.
+  it("MUTATION: refuses where another open debt would leave the list, the refund noted here having counted on it", () => {
+    const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };
+    const noted = row({ status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_dash", ownRefundIds: ["re_own"] }] });
+    const equal = row({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }] });
+    const both = (amountCents: number) => open({ amountCents, refundedAmountCents: 16_000, recoveryOperations: [noted, equal], refunds: [own, ...payment().refunds] });
+    expect(standing(both(16_000))).toEqual({ ...refused(MATCH_NOTHING_LEFT), equalDebt: true });
+    expect(standing(both(17_000))).toMatchObject({ refusal: null, alsoPaidBy: "re_own", owedElsewhereCents: 8_000, holdsLess: true });
   });
 
   it("MUTATION: says, and does not refuse, that an open card refund could not then be closed as paid another way", () => {
@@ -207,7 +276,7 @@ describe("what the list and the email say of a match", () => {
     expect(undo(both(closed))).toMatchObject({ refusal: null, owedSlice: { madeRefundId: "re_own", undoneRefundId: "re_dash" }, paidBy: { stripeRefundId: "re_own", owedElsewhere: [{ operationId: "op-2", cents: 8_000 }] } });
     expect(standing(both(closed))).toMatchObject({ refusal: null, alsoPaidBy: "re_own", owedElsewhereCents: 8_000 });
     expect(undo({ ...both(closed), recoveryOperations: [closed] })).toEqual({ refusal: closedMatchPaidByAnother("re_own") }); // no other debt: nobody is owed
-    expect(undo(both(closed, { amountCents: 20_000 }))).toEqual({ refusal: CLOSED_MATCH_TOO_LITTLE_LEFT });
+    expect(undo(both(closed, { amountCents: 20_000 }))).toEqual({ refusal: MATCH_TOO_LITTLE_LEFT });
     expect(undo(both(closed, {}, failedLaterRow()))).toEqual({ refusal: CLOSED_MATCH_NOT_CLOSABLE_AGAIN });
     const stillOpen = row({ ...noted, status: "FAILED", succeededAt: null });
     expect(standing(both(stillOpen))).toMatchObject({ refusal: null, alsoPaidBy: "re_own", owedElsewhereCents: 8_000, holdsLess: false, notClosable: false });

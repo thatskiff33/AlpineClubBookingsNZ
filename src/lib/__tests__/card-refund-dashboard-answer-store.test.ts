@@ -9,7 +9,7 @@ vi.mock("@/lib/dashboard-refund-match-alert", async (original) => ({
   sendDashboardRefundMatchedAlerts: sendMatched,
 }));
 
-import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { dashboardAnswerDelegate } from "@/lib/card-refund-dashboard-answer-release";
 import {
@@ -22,6 +22,7 @@ import {
   withListedDashboardRefunds,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { markSlice } from "@/lib/card-refund-plan-write";
+import { DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
 import { cardRefundFailuresAnsweredBy } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 
@@ -60,7 +61,7 @@ function txFor(rows: ReturnType<typeof operation>[], answers: unknown[] = []) {
   );
   const refundFindUnique = vi.fn(async () => ({ paymentId: "pay-1", stripeCreatedAt: new Date(CREATED * 1000) as Date | null }));
   const refundFindMany = vi.fn(async (): Promise<Array<{ stripeRefundId: string; status: string }>> => []);
-  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string | null; recoveryOperations: unknown[] } | null> => ({ bookingId: "booking-1", recoveryOperations: rows }));
+  const paymentFindUnique = vi.fn(async (): Promise<{ bookingId: string | null; recoveryOperations: unknown[]; dashboardRefundAnswers: unknown[] } | null> => ({ bookingId: "booking-1", recoveryOperations: rows, dashboardRefundAnswers: [] }));
   const tx = {
     paymentRecoveryOperation: {
       findMany,
@@ -527,6 +528,29 @@ describe("an officer's answer", () => {
     spy.mockRestore();
   });
 
+  // $40.00 owed and one $40.00 refund counting on it by its amount: said to pay nothing, an emptied payment would list no debt.
+  it("MUTATION: refuses that the refund paid none where no list would then show the debt it counts on, and names the way on (INV-PAY-176)", async () => {
+    const op = { ...operation(), paymentId: "pay-1" };
+    const paid = (amountCents: number) => ({
+      bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents, refundedAmountCents: 4_000, additionalAmountCents: 0,
+      additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
+      booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
+      recoveryOperations: [{ ...op, succeededAt: null }], dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: false, source: "automatic", paymentRecoveryOperationId: null }],
+      refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 4_000, status: "succeeded", createdAt: new Date(CREATED * 1000), stripeCreatedAt: new Date(CREATED * 1000) }],
+    });
+    const paysNone = async (amountCents: number) => {
+      const { tx, findUnique, updates, audits } = txFor([op], [question()]);
+      findUnique.mockResolvedValue(op);
+      tx.payment.findUnique.mockResolvedValue(paid(amountCents));
+      const spy = withTransaction(tx);
+      const refused = await answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 0, paysNone: true }).then(() => null, (error: Error) => error.message);
+      spy.mockRestore();
+      return { refused, wrote: updates.length + audits.length + tx.cardRefundDashboardAnswer.updateMany.mock.calls.length };
+    };
+    expect(await paysNone(4_000)).toEqual({ refused: `${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE} Then close the card refund it counts on with Nothing left owed.`, wrote: 0 });
+    expect((await paysNone(5_500)).refused).toBeNull(); // $15.00 left: listed at that
+  });
+
   it("refuses to pick one slice when two of the same amount are unmarked", async () => {
     const op = {
       ...operation({
@@ -746,8 +770,8 @@ describe("an officer's answer", () => {
     spy.mockRestore();
   });
 
-  // #5535 review: the list offers no Undo here, so neither does the server.
-  it("undoes an open row's match whatever the payment still holds: its debt stands on that row (INV-PAY-176)", async () => {
+  // #5535 review: the list offers no Undo where it is refused here (`openMatchUndoRefusal`).
+  it("MUTATION: refuses to undo an open row's match where no list would then show its debt, and undoes it for anything less (INV-PAY-176)", async () => {
     const op = {
       ...operation({ status: "FAILED" }),
       paymentId: "pay-1",
@@ -770,7 +794,8 @@ describe("an officer's answer", () => {
       spy.mockRestore();
       return { done, wrote: harness.updates.length + harness.created.length };
     };
-    expect(await undo(4_000)).toEqual({ done: null, wrote: 2 });
+    expect(await undo(4_000)).toEqual({ done: `${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`, wrote: 0 });
+    expect(await undo(5_500)).toEqual({ done: null, wrote: 2 }); // $15.00 left: listed at that
     expect(await undo(9_000)).toEqual({ done: null, wrote: 2 });
   });
 
@@ -783,7 +808,7 @@ describe("an officer's answer", () => {
     const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
     const { tx, created, audits, findUnique } = txFor([op], [prior]);
     findUnique.mockResolvedValue(op);
-    tx.payment.findUnique.mockResolvedValueOnce({ bookingId: "booking-1", recoveryOperations: [op] }).mockResolvedValue(null);
+    tx.payment.findUnique.mockResolvedValueOnce({ bookingId: "booking-1", recoveryOperations: [op], dashboardRefundAnswers: [] }).mockResolvedValue(null);
     const spy = withTransaction(tx);
     await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", answerId: "ans-1", actingMemberId: "member-1" });
     expect(created[0]).toMatchObject({ answered: false, source: "undo" });

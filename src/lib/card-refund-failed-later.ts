@@ -106,6 +106,7 @@ import {
 import {
   buildCardRefundFailedLaterRecoveryKey,
   CARD_REFUND_FAILED_LATER_REASON,
+  cardRefundStillOwedSource,
   nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
@@ -272,7 +273,9 @@ type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: 
  * dashboard refund that answered it. When the second fails, its debt moves to a
  * row of its own, and an officer may pay THAT row by bank before the first fails
  * too. The close is then on the raised row, not on the row that made the refund.
- * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice.
+ * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice:
+ * a row an Undo raised names its maker too, but only for the version before this
+ * one, and following it would hold another part of that maker's refund that fails.
  * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
  */
 function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: ReadonlyArray<string | null>): string[] {
@@ -281,6 +284,7 @@ function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: 
   for (let before = -1; before !== raised.size; ) {
     before = raised.size;
     for (const row of rows) {
+      if (cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") continue;
       const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
       if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
     }

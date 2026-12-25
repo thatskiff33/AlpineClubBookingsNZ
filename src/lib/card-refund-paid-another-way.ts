@@ -35,6 +35,7 @@ import {
   DeadCardRefundActionError as CardRefundPaidAnotherWayError,
   deadCardRefundOperationWhere,
   deadCardRefundStillOwed,
+  deadCardRefundToSettle,
   lastErrorSuggestsStripeMayHaveRefunded,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
@@ -304,11 +305,8 @@ export async function listDeadCardRefunds(): Promise<DeadCardRefundRow[]> {
       }];
     }
     if (rowKind !== "charge-backed") return [];
-    const owed = deadCardRefundStillOwed(operation.payment, operation.id);
-    const later = owed.owedCents === 0 ? laterStripeRefundsCovering(operation.payment, operation.id) : [];
-    // #4368 review C: with nothing owed and no Stripe refund the attribution gives this row, there is nothing to settle here.
-    if (owed.owedCents <= 0 && later.length === 0) return [];
-    return [{ operation, kind: "charge", owedCents: owed.owedCents, later, owed }];
+    const toSettle = deadCardRefundToSettle(operation.payment, operation.id);
+    return toSettle === null ? [] : [{ operation, kind: "charge", owedCents: toSettle.owed.owedCents, ...toSettle }];
   });
   return withListedDashboardRefunds(operations, await Promise.all(
     listed.map(async (entry) => {

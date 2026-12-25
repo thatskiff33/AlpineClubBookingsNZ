@@ -227,6 +227,20 @@ export function laterStripeRefundsCovering(payment: DeadCardRefundPayment, opera
     .sort((left, right) => left.madeAt.localeCompare(right.madeAt) || compareOrdinal(left.stripeRefundId, right.stripeRefundId));
 }
 
+/**
+ * What there is to settle on a dead card refund owed on its own payment, or null
+ * where "Card refunds Stripe gave up on" leaves it out (#4368 review C): with
+ * nothing owed and no Stripe refund the attribution gives this row, no button
+ * there could settle it. The list reads this, and so does the guard that keeps
+ * an officer's answer from taking an open debt off it (#5535,
+ * `openDebtLeavesTheList`).
+ */
+export function deadCardRefundToSettle(payment: DeadCardRefundPayment, operationId: string): { owed: DeadCardRefundStillOwed; later: LaterStripeRefund[] } | null {
+  const owed = deadCardRefundStillOwed(payment, operationId);
+  const later = owed.owedCents === 0 ? laterStripeRefundsCovering(payment, operationId) : [];
+  return owed.owedCents <= 0 && later.length === 0 ? null : { owed, later };
+}
+
 /** A failed-later row or a still-owed one (a part close's rest, or a closed match undone, #5535): raised dead for a person (`tryCardAgainRefusal`). */
 function raisedForAPerson(idempotencyKey: string): boolean {
   return cardRefundFailedLaterRefundId(idempotencyKey) !== null || cardRefundStillOwedSource(idempotencyKey) !== null;
