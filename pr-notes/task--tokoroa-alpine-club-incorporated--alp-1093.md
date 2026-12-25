@@ -37,7 +37,8 @@ None
   Counterpart writers that cancel, edit, bump or delete a booking are unchanged: a repeat reads what they
   committed and is refused. A member merge now also moves the source's key rows inside its own transaction, under the
   locks it already takes, and drops one only where both members hold the same key. The two foreign keys to `Member` and
-  `Booking` are in two migrations, because one that locks both tables deadlocks with a running merge in either order. The old release never reads or writes the new table, and `ON DELETE SET NULL` and
+  `Booking` are in two migrations, because one that locks both tables deadlocks with a running merge in either order; the second locks `Booking` first,
+  while it holds nothing. The old release never reads or writes the new table, and `ON DELETE SET NULL` and
   `CASCADE` keep its deletes working. Guide: `docs/CONCURRENCY_AND_LOCKING.md`, "A repeated press is answered under
   this key".
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
