@@ -44,7 +44,7 @@ describe.each(SENTRY_INIT_FILES)("%s (INV-AUTH-017)", (file) => {
     expect(beforeSend({ transaction: "GET /bookings/[id]" }).transaction).toBe("GET /bookings/[id]");
   });
 
-  // The log redactor alone redacts only addresses before a bracket (`redactTokensInText`).
+  // Brackets can read as JSON, which the redactor takes apart from the text before it.
   it("does so wherever the event holds an address that ends in brackets", async () => {
     const { beforeSend, beforeBreadcrumb } = await runInit(file);
     const url = `https://club.test/verify-email?token=${TOKEN}&x=[1]`;

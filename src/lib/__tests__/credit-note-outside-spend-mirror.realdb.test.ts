@@ -21,6 +21,7 @@ import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import type { CreditNoteMirrorEvidence } from "@/lib/xero-credit-note-mirror";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -221,7 +222,7 @@ let observerClient: import("@prisma/client").PrismaClient;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-4270-lock-holder");
       observerClient = separate("race-4270-observer");

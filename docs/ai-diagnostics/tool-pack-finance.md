@@ -650,7 +650,9 @@ regardless of how server-owned it looks, and the pack defends in two layers:
    re-validated against a known shape on the way out and replaced by
    `(unparseable)` when it does not conform — provider references, stable codes,
    record identifiers, ISO instants, the display label and the blocker-code list all
-   have their own validator. The sentinel deliberately contains characters every
+   have their own validator. An audit action code uses the correlation entries'
+   validator, which returns up to 128 characters whole, because real ones run past
+   the 48 a stable code is allowed. The sentinel deliberately contains characters every
    validator refuses, so no stored value can collide with it and no model can turn
    round and search on it. The one genuinely free-text value is stripped and
    bounded instead.

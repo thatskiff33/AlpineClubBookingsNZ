@@ -122,6 +122,14 @@ export function isPrismaRecordNotFoundError(error: unknown) {
 }
 
 /**
+ * `P2003`: a foreign key refused the write. A `Restrict` relation refusing a
+ * delete reads the same: Prisma maps both SQLSTATE 23503 and 23001 to it.
+ */
+export function isPrismaForeignKeyConstraintError(error: unknown) {
+  return hasPrismaErrorCode(error, "P2003");
+}
+
+/**
  * Lowercase, drop the backticks and double quotes the shapes below carry, and
  * put a composite list on one separator. Shape 2 hands over a field ARRAY
  * (joined with a space) while shape 3 captures Prisma's rendered list verbatim

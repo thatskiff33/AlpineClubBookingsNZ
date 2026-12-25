@@ -31,6 +31,7 @@ import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import type { SuiteEnvironmentRoleDeclaration } from "./helpers/environment-role";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { currentXeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
@@ -383,7 +384,7 @@ let harnessRole: SuiteEnvironmentRoleDeclaration | undefined;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-3836-lock-holder");
       observerClient = separate("race-3836-observer");

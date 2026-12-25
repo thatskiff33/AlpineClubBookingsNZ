@@ -7,6 +7,7 @@ import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures
 import { memberMoneyTestContext, MEMBER_MONEY_TEST_TAX_ANCHOR } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
@@ -167,7 +168,7 @@ const unanswered = async (debt: Debt) => {
     process.env.DATABASE_URL = url;
     ({ prisma: db } = await import("@/lib/prisma"));
     const [{ PrismaClient: SeparatePrismaClient }, { createPrismaPgAdapter }] = await Promise.all([import("@prisma/client"), import("@/lib/prisma-adapter")]);
-    holderClient = new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url) });
+    holderClient = releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url) }));
     doors = await import("@/lib/member-money/doors");
     officer = await import("@/lib/card-refund-dashboard-answer-officer");
     store = await import("@/lib/card-refund-dashboard-answer-store");
