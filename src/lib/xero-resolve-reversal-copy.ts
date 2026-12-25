@@ -34,10 +34,10 @@ export function resolveReversalQuestionContext(amount: string): string {
 
 /** Under a row that was resolved by hand and still does not say. */
 export const RESOLVE_REVERSAL_NOT_STATED_NOTICE = "Resolved by hand, but nobody has said whether its invoice was made in Xero. Refund credit notes on this payment wait on that.";
-export const RESOLVE_REVERSAL_SAY_LABEL = "Say if it was made";
 /** Under a row whose answer was "none": an invoice found since can still be recorded. */
 export const RESOLVE_REVERSAL_SAID_NONE_NOTICE = "An officer said no invoice was made in Xero.";
-export const RESOLVE_REVERSAL_RECORD_LABEL = "Record its invoice";
+/** The button under either row. */
+export const resolvedReversalActionLabel = (saidNoneMade: boolean) => (saidNoneMade ? "Record its invoice" : "Say if it was made");
 
 export const RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE = `This job puts a failed card refund's money back with an invoice in Xero. Type that invoice's number (for example ${EXAMPLE_INVOICE_NUMBER}) if one was made, or say that none was made.`;
 export const RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE = "Give the invoice's number, or say that none was made, not both.";
