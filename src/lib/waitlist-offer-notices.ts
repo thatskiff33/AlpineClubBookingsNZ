@@ -70,6 +70,7 @@ import type { ClubTimeZone } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
 import { sendAdminWaitlistOfferAlert, sendWaitlistOfferEmail } from "@/lib/email";
 import { sendAdminWaitlistNoticeUnsentAlert } from "@/lib/email/admin-alerts-waitlist-notice-unsent";
+import { KEYED_EMAIL_STATUS_SELECT } from "@/lib/email/keyed-email-state";
 import { emailReachability } from "@/lib/email-reachability";
 import { clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import logger from "@/lib/logger";
@@ -580,7 +581,8 @@ export async function deliverWaitlistOfferNotices(notice: WaitlistOfferNotice, o
  * - an offer email row that is not told (`isOfferEmailRowTold`): never told,
  *   whatever else remains. The keyed row exists only for an offer this
  *   release made, so this needs no further evidence; a bounce that arrived
- *   after `SENT` counts here too;
+ *   after `SENT` counts here too, and one whose email may already have arrived
+ *   (`UNCONFIRMED`) does not (ALP-1124);
  * - no row: never told when its owed notice still stands or passed its
  *   cut-off unsent (the once-ever alert's claim records that). An offer made
  *   before #5433, which wrote neither, counts as told, as every offer did.
@@ -601,7 +603,7 @@ export async function findNeverToldWaitlistOffers(
   const markers = await db.owedNotice.findMany({ where: { id: { in: made.map((offer) => offer.markerId) } }, select: { id: true } });
   const emails = await db.emailLog.findMany({
     where: { id: { in: made.map((offer) => offer.emailLogId) } },
-    select: { id: true, status: true, attempts: true, lastAttemptAt: true },
+    select: { id: true, ...KEYED_EMAIL_STATUS_SELECT },
   });
   const pastCutoff = await db.alertCooldown.findMany({
     where: { key: { in: made.map((offer) => offer.pastCutoffKey) } },

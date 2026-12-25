@@ -1,6 +1,8 @@
 import { EmailLogStatus, BookingStatus } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
+import { KEYED_EMAIL_ROW_SELECT, type KeyedEmailRowStatus } from "@/lib/email/keyed-email-state";
+import { isUnconfirmedDeliveryAwaitingOfficer } from "@/lib/email/retry-selection";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import { offerEmailLookupStart, offerEmailRowState } from "@/lib/waitlist-offer-email-state";
 
@@ -27,6 +29,10 @@ type WaitlistOfferEmailRetryState =
   // #5433: held back because this installation is not the club's live site
   // (`SKIPPED_NON_PRODUCTION`): by design, not an operator problem.
   | "withheld_non_production"
+  // ALP-1124: the app stopped while sending it, so it may already have arrived
+  // (`INV-INT-043`). Neither queued nor failed: an officer checks with the
+  // member before pressing Try again, or they could get it twice.
+  | "unconfirmed"
   | "missing";
 
 export interface WaitlistOfferEmailDelivery {
@@ -58,13 +64,10 @@ type WaitlistOfferBooking = {
   organisation: { name: string; email: string | null } | null;
 };
 
-type WaitlistOfferEmailLog = {
+type WaitlistOfferEmailLog = KeyedEmailRowStatus & {
   id: string;
   to: string;
   bookingId: string | null;
-  status: EmailLogStatus;
-  attempts: number;
-  lastAttemptAt: Date;
   errorMessage: string | null;
   createdAt: Date;
   htmlBody: string | null;
@@ -149,7 +152,9 @@ function deliveryOf(
  * and a `QUEUED` row past its first attempt, which the retry cron holds while
  * it replays it, is now `retrying`. A live offer whose email the booking's "No
  * emails" withheld is still flagged for an operator: that member was not told,
- * whatever the owed notices count as told.
+ * whatever the owed notices count as told. So is an email that may already have
+ * arrived (`unconfirmed`, ALP-1124), which they count as told too: only the
+ * member can say.
  */
 function toDelivery(
   emailLog: WaitlistOfferEmailLog | null,
@@ -168,6 +173,9 @@ function toDelivery(
   }
   switch (state) {
     case "sent":
+      if (isUnconfirmedDeliveryAwaitingOfficer(emailLog)) {
+        return deliveryOf(emailLog, "unconfirmed", true);
+      }
       return emailLog.status === EmailLogStatus.SENT
         ? deliveryOf(emailLog, "delivered", false)
         : deliveryOf(emailLog, "queued", false);
@@ -235,16 +243,12 @@ export async function getWaitlistOfferEmailDeliveries(
     },
     take: 500,
     select: {
+      ...KEYED_EMAIL_ROW_SELECT,
       id: true,
       to: true,
       bookingId: true,
-      status: true,
-      attempts: true,
-      lastAttemptAt: true,
       errorMessage: true,
       createdAt: true,
-      htmlBody: true,
-      bookingRetryHtmlBody: true,
     },
   });
 
