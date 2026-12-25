@@ -1,8 +1,9 @@
 /**
  * What a group settlement's existing card payment says about settling it again
- * (`INV-PAY-181`, #3635, ALP-1108). Split from `group-settlement.ts`, whose
- * card and bank-transfer paths both ask it: the Stripe read before any lock,
- * and the re-check each bank-transfer write makes under `lock(1)`.
+ * (`INV-PAY-181`, #3635, ALP-1108, ALP-1113). Split from `group-settlement.ts`,
+ * whose card and bank-transfer paths both ask it: the Stripe read before any
+ * lock, and the re-check each write makes under `lock(1)`. The webhook's apply
+ * asks it whether the capture was handed back.
  */
 import { PaymentStatus } from "@prisma/client";
 import { GroupBookingError } from "@/lib/group-booking";
@@ -16,6 +17,16 @@ import { getPaymentIntent } from "@/lib/stripe";
 import { isStripeResourceAbsentHere } from "@/lib/stripe-errors";
 
 type SettlementIntent = Awaited<ReturnType<typeof getPaymentIntent>>;
+
+/** The settlement fields the re-checks under `lock(1)` read. */
+type CardSettlement = {
+  status: PaymentStatus;
+  stripePaymentIntentId: string | null;
+  updatedAt: Date;
+};
+
+/** A bounded read: a Stripe brown-out must not hold the webhook's delivery open. */
+const WEBHOOK_CHARGE_READ_TIMEOUT_MS = 10_000;
 
 /**
  * #1883: a refunded Stripe intent reports `succeeded` forever, so the intent of
@@ -52,9 +63,31 @@ function refuseProcessingSettlementIntent(intent: { status: string }): void {
  * One refunded in part still counts as a capture: the club holds the rest, and
  * the full bill is never invoiced on top of it.
  */
-function captureFullyRefunded(intent: SettlementIntent): boolean {
+function captureFullyRefunded(intent: Pick<SettlementIntent, "latest_charge">): boolean {
   const charge = intent.latest_charge;
   return charge !== null && typeof charge === "object" && charge.refunded;
+}
+
+/**
+ * ALP-1113: `captureFullyRefunded` for the apply, asked before a capture
+ * settles anyone. The webhook's event names the charge without its state, so
+ * Stripe is asked; the settle paths hand over an intent whose charge
+ * `readSettlementCardIntent` has just read. A read that fails throws: the event
+ * is sent again, and nobody is marked paid on money that may have gone back.
+ */
+export async function settlementCaptureHandedBack(
+  intent: Pick<SettlementIntent, "id"> & Partial<Pick<SettlementIntent, "latest_charge">>
+): Promise<boolean> {
+  const { id, latest_charge: charge } = intent;
+  if (charge !== null && typeof charge === "object") {
+    return captureFullyRefunded({ latest_charge: charge });
+  }
+  return captureFullyRefunded(
+    await getPaymentIntent(id, {
+      expand: ["latest_charge"],
+      timeoutMs: WEBHOOK_CHARGE_READ_TIMEOUT_MS,
+    })
+  );
 }
 
 /**
@@ -62,14 +95,30 @@ function captureFullyRefunded(intent: SettlementIntent): boolean {
  * transaction, refusing one still processing. `null` when there is none to ask
  * about: no intent, or refund history, recorded here (`settlementHasRefundHistory`)
  * or only in Stripe (`captureFullyRefunded`). The charge is asked for only once
- * a payment succeeded, so a restricted key that cannot read charges still
- * settles every group whose payment has not.
+ * a payment succeeded, so a restricted key that cannot read charges can still
+ * start another settle for every group whose payment has not.
+ *
+ * `null` too for a payment this Stripe account says it does not hold
+ * (`isStripeResourceAbsentHere`: the club changed accounts, say). That is an
+ * answer, not a failed read: it can take no money here, and refusing on it would
+ * refuse every later attempt too. Stripe's message is the only signal: a key for
+ * the wrong account it does not name as such reads as absent.
  */
 export async function readSettlementCardIntent(
   settlement: { status: PaymentStatus; stripePaymentIntentId: string | null } | null | undefined
 ): Promise<SettlementIntent | null> {
   if (!settlement?.stripePaymentIntentId || settlementHasRefundHistory(settlement)) return null;
-  const intent = await getPaymentIntent(settlement.stripePaymentIntentId);
+  let intent: SettlementIntent;
+  try {
+    intent = await getPaymentIntent(settlement.stripePaymentIntentId);
+  } catch (err) {
+    if (!isStripeResourceAbsentHere(err)) throw err;
+    logger.warn(
+      { paymentIntentId: settlement.stripePaymentIntentId },
+      "Stripe does not hold the group settlement's card payment; the new settle replaces it"
+    );
+    return null;
+  }
   refuseProcessingSettlementIntent(intent);
   if (intent.status !== "succeeded") return intent;
   const captured = await getPaymentIntent(intent.id, { expand: ["latest_charge"] });
@@ -80,12 +129,7 @@ export async function readSettlementCardIntent(
  * {@link readSettlementCardIntent} for a bank-transfer settle: an invoice is
  * never raised on a card payment nobody could read, so Stripe out of reach
  * refuses with a sentence of its own. It names the club because a revoked key
- * or a missing permission reads the same and never clears by waiting. A payment
- * this Stripe account says it does not hold (`isStripeResourceAbsentHere`: the
- * club changed accounts, say) is an answer, not a failed read: it can take no
- * money here, and refusing on it would refuse every later attempt too. Stripe's
- * message is the only signal: a key for the wrong account it does not name as
- * such reads as absent.
+ * or a missing permission reads the same and never clears by waiting.
  */
 export async function readSettlementCardIntentBeforeInvoice(
   settlement: Parameters<typeof readSettlementCardIntent>[0]
@@ -94,13 +138,6 @@ export async function readSettlementCardIntentBeforeInvoice(
     return await readSettlementCardIntent(settlement);
   } catch (err) {
     if (err instanceof GroupBookingError) throw err;
-    if (isStripeResourceAbsentHere(err)) {
-      logger.warn(
-        { paymentIntentId: settlement?.stripePaymentIntentId },
-        "Stripe does not hold the group settlement's card payment; its invoice replaces it"
-      );
-      return null;
-    }
     logger.error(
       { err, paymentIntentId: settlement?.stripePaymentIntentId },
       "Could not read the group settlement's card payment before raising its invoice"
@@ -111,6 +148,13 @@ export async function readSettlementCardIntentBeforeInvoice(
       { code: "GROUP_SETTLEMENT_CARD_PAYMENT_UNVERIFIED" }
     );
   }
+}
+
+/** A settle refused because another window has moved the group's payment on. */
+function refusePaymentStartedElsewhere(message: string): never {
+  throw new GroupBookingError(`${message} Reload this page, then choose how to pay again.`, 409, {
+    code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+  });
 }
 
 /**
@@ -130,16 +174,65 @@ export async function readSettlementCardIntentBeforeInvoice(
  * seen here; the webhook refunds it once the settlement has left it.
  */
 export function cardPaymentSettledBeforeInvoice(
-  current: { status: PaymentStatus; stripePaymentIntentId: string | null } | null,
+  current: CardSettlement | null,
   readIntentId: string | null
 ): boolean {
   if (!current) return false;
   if (organiserHasPaidSettlement(current)) return true;
   if (current.stripePaymentIntentId && current.stripePaymentIntentId !== readIntentId) {
-    throw new GroupBookingError(
-      "A card payment was started for this group in another window, so no invoice was raised. Reload this page, then choose how to pay again.",
-      409,
-      { code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED" }
+    refusePaymentStartedElsewhere(
+      "A card payment was started for this group in another window, so no invoice was raised."
+    );
+  }
+  return false;
+}
+
+/**
+ * ALP-1113: which attempt at paying for the group a settlement row stands for,
+ * and so which one a new card payment follows: `initial` before there is a row,
+ * otherwise the payment on it and when the row last changed.
+ *
+ * It is the last part of the idempotency key a new card payment is asked for
+ * under. Stripe answers a key it has seen in the last 24 hours with the payment
+ * it made then, cancelled or not, so a new attempt needs a new key, while two
+ * presses of one attempt read the same row and share one. The intent id alone
+ * was not enough: an invoice clears it, and a refund leaves it in place.
+ */
+export function settlementAttempt(
+  settlement: Pick<CardSettlement, "stripePaymentIntentId" | "updatedAt"> | null
+): string {
+  if (!settlement) return "initial";
+  return `${settlement.stripePaymentIntentId ?? "none"}_${settlement.updatedAt.getTime()}`;
+}
+
+/**
+ * ALP-1113: what the card attach re-checks on the settlement row it re-read
+ * under `lock(1)`, before it points the settlement at the new intent.
+ *
+ * - The organiser's payment was applied since the row was read: returns `true`,
+ *   and the caller writes nothing.
+ * - The settlement has moved to a payment this attempt did not read: refused.
+ *   That is another tab's card payment nobody has asked Stripe about, or, with
+ *   no intent on the row, an invoice raised and dropped since, which may have
+ *   cancelled the very intent this attempt was given.
+ *
+ * The new intent already attached passes: another press of the same attempt got
+ * there first, with the same key and so the same intent. What
+ * `cardPaymentSettledBeforeInvoice` cannot see cannot be seen here either.
+ */
+export function groupPaidBeforeCardAttach(
+  current: CardSettlement | null,
+  read: CardSettlement | null,
+  newIntentId: string
+): boolean {
+  if (!current) return false;
+  if (organiserHasPaidSettlement(current)) return true;
+  const onAPaymentKnownHere = current.stripePaymentIntentId
+    ? [read?.stripePaymentIntentId, newIntentId].includes(current.stripePaymentIntentId)
+    : settlementAttempt(current) === settlementAttempt(read);
+  if (!onAPaymentKnownHere) {
+    refusePaymentStartedElsewhere(
+      "The payment for this group was changed in another window, so no card payment was started."
     );
   }
   return false;

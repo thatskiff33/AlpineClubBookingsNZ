@@ -221,7 +221,10 @@ function cardLockRow(paymentIntentId: string) {
   };
 }
 
-function organiserPaysGroup(overrides: Record<string, unknown> = {}) {
+/** ALP-1113: when the settlement row last changed, which tells one card attempt from the next. */
+const SETTLEMENT_WRITTEN = new Date("2026-06-30T00:00:00.000Z");
+
+function organiserPaysGroup({ settlement = null, ...overrides }: Record<string, unknown> = {}) {
   return {
     id: GROUP_ID,
     organiserMemberId: ORGANISER,
@@ -234,7 +237,7 @@ function organiserPaysGroup(overrides: Record<string, unknown> = {}) {
       lastName: "Organiser",
     },
     organiserBooking: { checkIn: new Date("2026-07-01") },
-    settlement: null,
+    settlement: settlement && { updatedAt: SETTLEMENT_WRITTEN, ...settlement },
     ...overrides,
   };
 }
@@ -1103,7 +1106,7 @@ describe("createGroupSettlementIntent", () => {
     );
   });
 
-  it("keys the intent with the superseded intent id when a prior settlement exists", async () => {
+  it("keys the intent with the settlement it replaces when a prior settlement exists", async () => {
     // Mismatched recorded amount (8000 != 9000 total) skips the reuse branch so a
     // fresh intent is minted and keyed by the prior intent id.
     mocks.groupBookingFindUnique.mockResolvedValue(
@@ -1121,7 +1124,7 @@ describe("createGroupSettlementIntent", () => {
 
     expect(mocks.createPaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({
-        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_old`,
+        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_old_${SETTLEMENT_WRITTEN.getTime()}`,
       })
     );
   });
@@ -1155,8 +1158,8 @@ describe("createGroupSettlementIntent", () => {
       (call) => (call[0] as { idempotencyKey: string }).idempotencyKey
     );
     expect(keys).toEqual([
-      `groupsettle_${GROUP_ID}_9000_pi_A`,
-      `groupsettle_${GROUP_ID}_9000_pi_B`,
+      `groupsettle_${GROUP_ID}_9000_pi_A_${SETTLEMENT_WRITTEN.getTime()}`,
+      `groupsettle_${GROUP_ID}_9000_pi_B_${SETTLEMENT_WRITTEN.getTime()}`,
     ]);
     expect(keys[0]).not.toBe(keys[1]);
   });
@@ -1187,7 +1190,7 @@ describe("createGroupSettlementIntent", () => {
     // 24h idempotency window cannot replay the refunded intent either.
     expect(mocks.createPaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({
-        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_refunded`,
+        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_refunded_${SETTLEMENT_WRITTEN.getTime()}`,
       })
     );
     // No child was flipped to PAID and no per-child Payment was recorded.
@@ -2286,6 +2289,7 @@ describe("a settlement bound to its Internet Banking invoice (#3642)", () => {
     amountCents: 9000,
     xeroInvoiceId: "xinv_1",
     stripePaymentIntentId: null,
+    updatedAt: SETTLEMENT_WRITTEN,
   };
 
   /** Two children already CONFIRMED by the first click, plus `extra`. */
@@ -2807,10 +2811,11 @@ describe("a captured card intent the settlement no longer uses (#3642)", () => {
   });
 });
 
-// ALP-1108 (INV-PAY-181): a settlement may still have a card payment on it when
-// the organiser asks to pay by bank transfer. That payment is read in Stripe
-// first, and what it says is re-checked under the lock by each write.
-describe("a bank-transfer settle over an existing card payment (ALP-1108)", () => {
+// INV-PAY-181: a settlement may still have a card payment on it when the
+// organiser settles again. That payment is read in Stripe first, and what it
+// says is re-checked under the lock by each write: ALP-1108 for a settle by bank
+// transfer, ALP-1113 for one by card and for the webhook's own apply.
+describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
   /** A $90.00 card attempt on `pi_card`, not yet paid as far as this app knows. */
   const CARD = {
     id: "settle-1",
@@ -2820,6 +2825,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
     xeroInvoiceId: null,
     stripePaymentIntentId: "pi_card",
     stripeCustomerId: "cus_123",
+    updatedAt: SETTLEMENT_WRITTEN,
     groupBookingId: GROUP_ID,
     groupBooking: {
       organiserBookingId: ORG_BOOKING,
@@ -2842,12 +2848,13 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
   /**
    * Two joiners at $45.00 the card attempt already committed, plus any who
    * joined since. The settlement row is `rows` in the order it is read: by the
-   * request, then under the lock (the last one repeats).
+   * request (`requested`), then under the lock (the last one repeats).
    */
   function groupWithCardPayment(
     intent: { status: string; amount?: number; latest_charge?: { refunded: boolean } } | Error,
-    { joined = [], underLock = [CARD] }: {
+    { joined = [], requested = CARD, underLock = [CARD] }: {
       joined?: Array<{ id: string; cents: number }>;
+      requested?: SettlementRow | null;
       underLock?: Array<SettlementRow | null>;
     } = {},
   ) {
@@ -2867,7 +2874,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
       guests: [],
     }));
     mocks.groupBookingFindUnique.mockResolvedValue(
-      organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: CARD })
+      organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: requested })
     );
     // The apply path asks for CONFIRMED children only; every other read is by
     // id or by the settleable statuses.
@@ -2888,6 +2895,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
         amount: 9000,
         client_secret: "cs_card",
         currency: "nzd",
+        latest_charge: { refunded: false },
         ...intent,
       });
     }
@@ -3012,10 +3020,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
 
   it("invoices a group whose card payment was refunded, without asking Stripe about it: $90.00 charged and refunded, $90.00 invoiced", async () => {
     const refunded = { ...CARD, status: PaymentStatus.REFUNDED };
-    groupWithCardPayment({ status: "succeeded" }, { underLock: [refunded] });
-    mocks.groupBookingFindUnique.mockResolvedValue(
-      organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: refunded })
-    );
+    groupWithCardPayment({ status: "succeeded" }, { requested: refunded, underLock: [refunded] });
 
     await expect(settleByBankTransfer()).resolves.toMatchObject({
       outcome: "invoice_sent",
@@ -3066,7 +3071,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
     expect(mocks.createPaymentIntent).toHaveBeenCalledWith(
       expect.objectContaining({
         amountCents: 9000,
-        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_card`,
+        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_card_${SETTLEMENT_WRITTEN.getTime()}`,
       })
     );
   });
@@ -3162,6 +3167,269 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
     expect(mocks.enqueueSettlementInvoice).toHaveBeenCalledExactlyOnceWith("settle-1", {
       newAttempt: false,
       store: txClient,
+    });
+  });
+
+  // ALP-1113: the same rules when the organiser settles by card again.
+  describe("by card", () => {
+    const settleByCard = () => createGroupSettlementIntent("ABCD2345", ORGANISER, "stripe");
+    const LATE_JOINER = { joined: [{ id: "child-3", cents: 2000 }] };
+
+    function expectNothingChargedOrClaimed() {
+      expect(mocks.createPaymentIntent).not.toHaveBeenCalled();
+      expectNothingInvoicedOrClaimed();
+    }
+
+    it("settles a payment already taken even when someone has joined since: $90.00 charged once, the $20.00 joiner's bed not claimed", async () => {
+      groupWithCardPayment({ status: "succeeded" }, LATE_JOINER);
+
+      await expect(settleByCard()).resolves.toEqual({
+        outcome: "already_settled",
+        amountCents: 9000,
+        childCount: 3,
+      });
+
+      expectNothingChargedOrClaimed();
+      // The two joiners the $90.00 paid for, at $45.00 each.
+      expect(mocks.paymentUpsert).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports a taken payment the bill cannot use, and charges nothing beside it: $90.00 left to the webhook's refund", async () => {
+      groupWithCardPayment({ status: "succeeded" });
+      // A joiner's booking went from $45.00 to $50.00 while the payment was open.
+      const repriced = [
+        { id: "child-1", lodgeId: "lodge-1", finalPriceCents: 4500, status: BookingStatus.CONFIRMED },
+        { id: "child-2", lodgeId: "lodge-1", finalPriceCents: 5000, status: BookingStatus.CONFIRMED },
+      ];
+      mocks.bookingFindMany.mockResolvedValue(repriced);
+      mocks.bookingFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+        repriced.find((row) => row.id === where.id)
+      );
+
+      await expect(settleByCard()).resolves.toMatchObject({ outcome: "amount_mismatch" });
+
+      expectNothingChargedOrClaimed();
+      expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+    });
+
+    it("claims and charges nothing when the payment was applied before the beds were claimed: $90.00 charged once", async () => {
+      // The payment settled two joiners and released the third to pay their own
+      // $20.00, but the third is still in the list this request read.
+      groupWithCardPayment({ status: "requires_action" }, { ...LATE_JOINER, underLock: [PAID] });
+
+      await expect(settleByCard()).resolves.toEqual({
+        outcome: "already_settled",
+        amountCents: 9000,
+        childCount: 0,
+      });
+
+      expectNothingChargedOrClaimed();
+      expect(mocks.checkCapacity).not.toHaveBeenCalled();
+      expect(mocks.findOrCreateCustomer).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["paid", PaymentStatus.SUCCEEDED],
+      ["paid, with a joiner's reduction refunded out of it", PaymentStatus.PARTIALLY_REFUNDED],
+    ])("never overwrites a settlement %s while the new payment was being made: the new payment is cancelled unpaid", async (_label, status) => {
+      groupWithCardPayment(
+        { status: "requires_action" },
+        { ...LATE_JOINER, underLock: [CARD, { ...CARD, status }] }
+      );
+
+      await expect(settleByCard()).resolves.toEqual({
+        outcome: "already_settled",
+        amountCents: 9000,
+        childCount: 0,
+      });
+
+      expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+      expect(mocks.cancelPaymentIntent.mock.calls).toEqual([["pi_settle_1"]]);
+    });
+
+    it.each([
+      ["another tab's card payment", CARD, ANOTHER_CARD],
+      ["another tab's card payment, the first for the group", null, ANOTHER_CARD],
+      [
+        "an invoice since dropped",
+        { ...CARD, status: PaymentStatus.FAILED, stripePaymentIntentId: null },
+        {
+          ...CARD,
+          status: PaymentStatus.FAILED,
+          stripePaymentIntentId: null,
+          updatedAt: new Date(SETTLEMENT_WRITTEN.getTime() + 1000),
+        },
+      ],
+    ])("refuses to replace %s, which this attempt never read: the new payment is cancelled unpaid", async (_label, requested, attached) => {
+      groupWithCardPayment(
+        { status: "requires_payment_method" },
+        { ...LATE_JOINER, requested, underLock: [requested, attached] }
+      );
+
+      await expect(settleByCard()).rejects.toMatchObject({
+        status: 409,
+        code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+        message: expect.stringContaining("choose how to pay again"),
+      });
+
+      expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+      expect(mocks.cancelPaymentIntent.mock.calls).toEqual([["pi_settle_1"]]);
+    });
+
+    it("lets the second of two presses attach the one payment both were given: one $90.00 payment", async () => {
+      const attached = { ...CARD, stripePaymentIntentId: "pi_settle_1" };
+      groupWithCardPayment(
+        { status: "requires_payment_method" },
+        { requested: null, underLock: [attached] }
+      );
+
+      await expect(settleByCard()).resolves.toMatchObject({
+        outcome: "ready",
+        amountCents: 9000,
+        paymentIntentId: "pi_settle_1",
+      });
+
+      expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it("replaces a payment this Stripe account does not hold: a new $90.00 asked for", async () => {
+      groupWithCardPayment(
+        Object.assign(new Error("No such payment_intent: 'pi_card'"), { code: "resource_missing" })
+      );
+
+      await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", amountCents: 9000 });
+
+      expect(mocks.settlementUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({ stripePaymentIntentId: "pi_settle_1" }),
+        })
+      );
+    });
+
+    it.each([
+      "No such payment_intent: 'pi_card'; a similar object exists in live mode, but a test mode key was used to make this request.",
+      "connect ETIMEDOUT",
+    ])("charges nothing beside a payment it could not read: %s", async (message) => {
+      const unreadable = Object.assign(new Error(message), {
+        code: message.startsWith("No such") ? "resource_missing" : undefined,
+      });
+      groupWithCardPayment(unreadable);
+
+      await expect(settleByCard()).rejects.toBe(unreadable);
+
+      expectNothingChargedOrClaimed();
+    });
+  });
+
+  // ALP-1113: Stripe answers a key it has seen in the last 24 hours with the
+  // payment it made then, cancelled or not.
+  describe("the key each new card payment is asked for under", () => {
+    async function keyFor(settlement: SettlementRow | null) {
+      mocks.createPaymentIntent.mockClear();
+      groupWithCardPayment(
+        { status: "requires_payment_method" },
+        { joined: [{ id: "child-3", cents: 2000 }], requested: settlement, underLock: [settlement] }
+      );
+      await createGroupSettlementIntent("ABCD2345", ORGANISER, "stripe");
+      expect(mocks.createPaymentIntent).toHaveBeenCalledTimes(1);
+      return mocks.createPaymentIntent.mock.calls[0][0].idempotencyKey as string;
+    }
+    const at = (seconds: number) => new Date(SETTLEMENT_WRITTEN.getTime() + seconds * 1000);
+    const dropped = { ...CARD, status: PaymentStatus.FAILED, stripePaymentIntentId: null };
+
+    it("differs for a card payment, a bank-transfer invoice the app dropped, then a card payment again, and once more round", async () => {
+      const keys = [
+        await keyFor(null),
+        await keyFor({ ...dropped, updatedAt: at(1) }),
+        await keyFor({ ...dropped, updatedAt: at(2) }),
+      ];
+
+      expect(new Set(keys).size).toBe(3);
+    });
+
+    it("differs once a payment it replaces has been refunded since", async () => {
+      const before = await keyFor({ ...CARD, updatedAt: at(1) });
+      const after = await keyFor({ ...CARD, status: PaymentStatus.REFUNDED, updatedAt: at(2) });
+
+      expect(after).not.toBe(before);
+    });
+
+    it.each([
+      ["the first for the group", null],
+      ["over an earlier card payment", CARD],
+      ["after a dropped invoice", dropped],
+    ])("is shared by two presses of one attempt, %s", async (_label, settlement) => {
+      expect(await keyFor(settlement)).toBe(await keyFor(settlement));
+    });
+  });
+
+  // ALP-1113: the webhook's refund failed, staff refunded in Stripe, the total
+  // came back to the one recorded, and Stripe sent the event again.
+  describe("the webhook's own apply", () => {
+    const captured = (latest_charge: string | null = "ch_card") =>
+      applyGroupSettlementSucceeded(
+        { id: "pi_card", amount: 9000, latest_charge },
+        CLUB_FORMAT_TEST
+      );
+
+    beforeEach(() => mocks.settlementFindUnique.mockReset());
+
+    it("pays nobody's booking out of a payment handed back in full, and records the refund: $90.00 charged and refunded", async () => {
+      groupWithCardPayment({ status: "succeeded", latest_charge: { refunded: true } });
+
+      await expect(captured()).resolves.toEqual({ outcome: "refunded", settledBookingIds: [] });
+
+      expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+      expect(mocks.settlementUpdateMany.mock.calls).toEqual([
+        [
+          {
+            where: {
+              stripePaymentIntentId: "pi_card",
+              status: {
+                notIn: [
+                  PaymentStatus.SUCCEEDED,
+                  PaymentStatus.REFUNDED,
+                  PaymentStatus.PARTIALLY_REFUNDED,
+                ],
+              },
+            },
+            data: { status: PaymentStatus.REFUNDED },
+          },
+        ],
+      ]);
+    });
+
+    it.each(["ch_card", null])("asks Stripe for the charge (event carried %s) before any transaction, and settles one it still holds: $90.00 charged", async (latestCharge) => {
+      groupWithCardPayment({ status: "succeeded" });
+
+      await expect(captured(latestCharge)).resolves.toMatchObject({ outcome: "settled" });
+
+      expect(mocks.getPaymentIntent).toHaveBeenCalledExactlyOnceWith("pi_card", {
+        expand: ["latest_charge"],
+        timeoutMs: expect.any(Number),
+      });
+      expect(mocks.getPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.transaction.mock.invocationCallOrder[0]
+      );
+      expect(mocks.paymentUpsert).toHaveBeenCalledTimes(2);
+    });
+
+    it("settles nothing when Stripe cannot say, so the event is sent again", async () => {
+      groupWithCardPayment(new Error("connect ETIMEDOUT"));
+
+      await expect(captured()).rejects.toThrow("connect ETIMEDOUT");
+
+      expect(mocks.transaction).not.toHaveBeenCalled();
+      expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+    });
+
+    it("does not ask when there is nothing to settle: already paid, or another total", async () => {
+      groupWithCardPayment({ status: "succeeded" }, { underLock: [PAID] });
+      await expect(captured()).resolves.toMatchObject({ outcome: "already_settled" });
+      groupWithCardPayment({ status: "succeeded" }, { underLock: [{ ...CARD, amountCents: 8000 }] });
+      await expect(captured()).resolves.toMatchObject({ outcome: "amount_mismatch" });
+
+      expect(mocks.getPaymentIntent).not.toHaveBeenCalled();
     });
   });
 });
