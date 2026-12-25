@@ -87,6 +87,8 @@ back as a `LANE-SYNC:`, never as a push to its branch. Because task sandboxes ha
 no GitHub write (ALP-83), its orchestrator does the GitHub steps and local
 validation as `thatskiff33-agents` and asks owner questions as `needs-decision`
 issues batched into review windows ([`SEKRETON_ORCHESTRATOR.md`](SEKRETON_ORCHESTRATOR.md)).
+Its cloud and local sessions claim separately; either may finish a
+Sekreton PR it holds.
 
 An assignment names the issue, the branch, the scope and who takes it; the
 taking lane posts its own `CLAIM:`. An agent-written assignment carries no
@@ -126,7 +128,8 @@ permanent limit (#3905). The owner may set a higher or lower level for a period,
 an issue or a host, weighing independence, machine capacity, test load and review
 capacity; record that decision on the issue it covers.
 
-- **Two** substantial managed implementation tasks at once.
+- **Two** substantial managed implementation tasks at once. Sekreton tasks
+  follow Sekreton's own settings instead.
 - **One more UX task** only when its behaviour, schema and components are
   independent of both, and review capacity remains.
 - **One writer per shared financial invariant**, at any level.
@@ -212,8 +215,8 @@ lane the owner assigns, resumes it.
 ## Staying bounded
 
 - An issue never grows on its own. A defect the PR introduces, or one that blocks
-  its agreed behaviour, is fixed in the PR; anything else found is filed as a new
-  linked issue and left there.
+  its agreed behaviour, is fixed in the PR; anything else found is filed
+  separately (`AGENTS.md` → "Change discipline").
 - Research ends when it answers the question or stops adding evidence. Report
   what is known, what is not, and the limit.
 - Two identical failures trip the circuit breaker (`AGENTS.md` → "Context, usage
@@ -277,6 +280,6 @@ one, and say so in your comment.
 
 ## Session hygiene (Claude Code)
 
-`/context` must list `CLAUDE.md` and `AGENTS.md`. Use `/usage` before a sizeable
-lane, `/clear` at a checkpoint, `/mcp` to drop connectors the task does not need
-and `/hooks` when a session misbehaves.
+`/context` must list `CLAUDE.md` and `AGENTS.md`. Use `/clear` at a checkpoint,
+`/mcp` to drop connectors the task does not need and `/hooks` when a session
+misbehaves.

@@ -93,9 +93,9 @@ export interface BookingData {
    */
   viewerIsBookingOwner?: boolean;
   /**
-   * #5347: who a refused change request is worded for, as the page decided it.
-   * Optional so existing fixtures stay valid; absent reads as the member, who is
-   * never told about an admin role.
+   * #5347: who a refused change request or price estimate is worded for, as the
+   * page decided it. Optional so existing fixtures stay valid; absent reads as
+   * the member, who is never told about an admin role.
    */
   refusalAudience?: RefusalAudience;
   finalPriceCents: number;
