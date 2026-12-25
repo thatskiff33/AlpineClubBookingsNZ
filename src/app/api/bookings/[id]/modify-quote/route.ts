@@ -172,6 +172,7 @@ import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-requ
 import { findBookingMemberNightConflicts, getBookingMemberNightConflictResponse } from "@/lib/booking-member-night-conflicts";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import logger from "@/lib/logger";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { bookingFinalPriceCents } from "@/lib/booking-final-price";
 import { classifyModificationRequest } from "@/lib/booking-edit-price-class";
 import { clubFormatValues } from "@/lib/club-format-server";
@@ -1556,6 +1557,8 @@ export async function POST(
     if (error instanceof NegativeEditedHeadlineError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    const missingRate = missingNightlyRateResponse(error, "Booking edit quote refused: no nightly rate", { forOfficer: isAdmin });
+    if (missingRate) return missingRate;
     logger.error({ err: error, bookingId }, "Failed to price booking modification quote");
     return NextResponse.json(
       { error: "Unable to price the requested future-night changes" },
@@ -1716,6 +1719,8 @@ export async function POST(
     if (error instanceof NegativeEditedHeadlineError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    const missingRate = missingNightlyRateResponse(error, "Booking edit quote refused: no nightly rate", { forOfficer: isAdmin });
+    if (missingRate) return missingRate;
     if (error instanceof MembershipTypeBookingPolicyError) {
       // Finding 2 (privacy re-review of MG3 #2308). The membership-type refusal
       // is D-8's FOURTH collapsing refusal, so when it collapsed it owes the

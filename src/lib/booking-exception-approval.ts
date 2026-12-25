@@ -763,6 +763,16 @@ export function buildPolicyExceptionApprovalHooks(
 // Executors
 // ---------------------------------------------------------------------------
 
+/**
+ * What an executor throws for `error`: a guest-night with no rate as the officer's
+ * refusal, since they can set it, and anything else unchanged. Either rolls back.
+ */
+function missingRateForOfficer(error: unknown): unknown {
+  return error instanceof MissingNightlyRateError
+    ? new ApiError(missingNightlyRateOfficerMessage(), 400)
+    : error;
+}
+
 async function executeApprovedModification(args: {
   tx: PrismaTransactionClient;
   request: LoadedPolicyExceptionRequest;
@@ -860,7 +870,7 @@ async function executeApprovedModification(args: {
     if (error instanceof OwnDependantIdentityRefusedError) {
       throw approvalDependantIdentityRefusal(error.refusal);
     }
-    throw error;
+    throw missingRateForOfficer(error);
   });
 
   // The service reconciles the hosting hazard from the rows it just wrote and
@@ -1098,9 +1108,7 @@ async function executeApprovedNewBooking(args: {
     guestDietarySeeding: execution.guestDietarySeeding,
     tx,
   }).catch((error: unknown) => {
-    // Rolled back like any refusal here, and the officer reading it can set the rate.
-    if (error instanceof MissingNightlyRateError) throw new ApiError(missingNightlyRateOfficerMessage(), 400);
-    throw error;
+    throw missingRateForOfficer(error);
   });
 
   if (created.type === "capacityExceeded") {

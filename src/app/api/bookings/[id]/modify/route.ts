@@ -16,6 +16,7 @@ import {
   buildSameOwnerCoverageRefusalBody,
 } from "@/lib/adult-member-hosting-same-owner";
 import { ApiError } from "@/lib/api-error";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { auth } from "@/lib/auth";
 import { getClientIp } from "@/lib/rate-limit-http";
 import {
@@ -231,6 +232,9 @@ export async function PUT(
     if (contended) return contended;
     const hostingRetry = hostingCoverageParticipantRetryResponse(err);
     if (hostingRetry) return hostingRetry;
+    // Thrown while pricing, inside the edit's transaction, which rolled back.
+    const missingRate = missingNightlyRateResponse(err, "Booking edit refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });
+    if (missingRate) return missingRate;
     // #3451 (`INV-GUEST-019`): an added guest is named as one of the owner's
     // recorded dependants with no live answer. The create route's body and code;
     // `onBehalf` is ownership, not role — an officer's OWN booking reads as theirs.

@@ -39,6 +39,7 @@ import {
 } from "@/lib/booking-member-night-conflicts";
 import { isBookingEnvelopeInvariantViolation } from "@/lib/booking-envelope-invariants";
 import logger from "@/lib/logger";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
@@ -242,6 +243,9 @@ export async function PUT(
   } catch (err) {
     const retry = dateModificationContended(err, bookingId) ?? hostingCoverageParticipantRetryResponse(err);
     if (retry) return retry;
+    // Thrown while pricing, inside the move's transaction, which rolled back.
+    const missingRate = missingNightlyRateResponse(err, "Booking date change refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });
+    if (missingRate) return missingRate;
     if (err instanceof OverCapacityConfirmationRequiredError) {
       return NextResponse.json(
         {

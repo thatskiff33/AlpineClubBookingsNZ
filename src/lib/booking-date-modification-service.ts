@@ -129,6 +129,7 @@ import {
   toEditTimeGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
+import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import {
   lockRosterDateRangesAndDates,
   rosterOperationalDayRange,
@@ -575,7 +576,7 @@ export async function modifyBookingDates({
         skipAuthorization: actor.role === "ADMIN",
       });
     } catch (error) {
-      if (error instanceof MembershipTypeBookingPolicyError) {
+      if (error instanceof MembershipTypeBookingPolicyError || error instanceof MissingNightlyRateError) {
         throw error;
       }
       throw new ApiError(
