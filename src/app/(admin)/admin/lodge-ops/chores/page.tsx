@@ -23,23 +23,13 @@ import {
 import { deriveSettledLodgeOptionScope } from "@/lib/lodge-option-scope"
 import { getAdminPage } from "@/lib/admin-hubs"
 import { FocusedActionError } from "@/components/focused-action-error"
-import { ApiRefusalError, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message"
-import { contendedWriteRefusalSentence } from "@/hooks/refused-write"
+import { refusalMessageOr } from "@/lib/api-error-message"
+import { contendedWriteRefusal } from "@/hooks/refused-write"
 import { loadRefusalFromResponse } from "@/hooks/use-section-edit-state"
 import { useActionAttention } from "@/hooks/use-scroll-to-feedback"
 
 const VIEW_FORBIDDEN_REASON =
   "Your admin role cannot view lodge chores. Lodge view access is required. Refresh the page to see the latest permissions."
-
-/**
- * A refused chore write as the error its handler throws. The busy lodge lock's
- * 503 keeps the route's words ("Nothing was saved, so please try again").
- */
-async function choreWriteRefusal(res: Response, fallback: string): Promise<ApiRefusalError> {
-  return new ApiRefusalError(
-    contendedWriteRefusalSentence(res.status, await readApiErrorBody(res), fallback),
-  )
-}
 
 interface ChoreTemplate {
   id: string
@@ -307,7 +297,7 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      if (!res.ok) throw await choreWriteRefusal(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       resetForm()
       setSavesLanded((count) => count + 1)
@@ -327,7 +317,7 @@ export default function ChoresPage() {
     const fallback = "Failed to delete"
     try {
       const res = await fetch(`/api/admin/chores/${id}`, { method: "DELETE" })
-      if (!res.ok) throw await choreWriteRefusal(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
@@ -346,7 +336,7 @@ export default function ChoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active: !chore.active }),
       })
-      if (!res.ok) throw await choreWriteRefusal(res, fallback)
+      if (!res.ok) throw await contendedWriteRefusal(res, fallback)
       if (activeScopeRef.current !== requestedScope) return
       fetchChores()
     } catch (err) {
