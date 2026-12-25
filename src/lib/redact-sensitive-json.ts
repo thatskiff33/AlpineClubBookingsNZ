@@ -248,19 +248,21 @@ const MAX_NAME_LENGTH = 120;
 const NAME_AT_END = /[?&]?[^?&=#\s]+\s*=+$/;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
+/** Parts of a name that make it a credential's. */
+const FRAGMENTS = nameAlternatives(CREDENTIAL_KEY_FRAGMENTS);
+/** Names that are a credential's as they stand. */
+const WHOLE_CREDENTIAL_NAMES = `${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS)}|${FRAGMENTS}`;
 /**
  * The names whose value is a credential in a sentence: every credential the key
- * lists know. A name holding a fragment is read once, from its first letter, so a
- * long run of them stays quick, and a club's secretary is not a secret. The other
- * keys are left out: `email=[...]` is also how a reply lists what is wrong with a
- * field, and `authorization` and `cookie` are followed by a scheme or by several
- * pairs, not by one value.
+ * lists know. A longer name holding a fragment (`newPassword`) is read once, from its
+ * first letter, so a long run of them stays quick; a club's secretary is not a secret.
+ * The other keys are left out: `email=[...]` is also how a reply lists what is wrong
+ * with a field, and `authorization` and `cookie` are followed by a scheme or by
+ * several pairs, not by one value.
  */
-const FRAGMENTS = nameAlternatives(CREDENTIAL_KEY_FRAGMENTS);
-const WHOLE_CREDENTIAL_NAMES = `${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS)}|${FRAGMENTS}`;
 const TEXT_CREDENTIAL_NAMES = `(?:${WHOLE_CREDENTIAL_NAMES}|(?<!\\w-+)(?!-)(?=[\\w-]*(?:${FRAGMENTS})(?!ar[iy]))[\\w-]+)`;
 /** A quoted value, which may be JSON with its quotes escaped. */
-const QUOTED_VALUE = `"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*'`;
+const QUOTED_VALUE = `(?:"[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*')`;
 /**
  * `name=value` or `name: value` in a sentence. Where the value runs on into another
  * credential's name (`secret: password: x`), that one's value goes too, and a scheme

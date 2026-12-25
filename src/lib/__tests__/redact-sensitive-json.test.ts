@@ -626,6 +626,135 @@ describe("redact-sensitive-json", () => {
     );
   });
 
+  describe("more spellings of a credential in a sentence (ALP-1116)", () => {
+    // Built at run time so no secret-shaped literal sits in the file (.gitleaks.toml).
+    const VALUE = ["Hu9sh", "Zq1x", "notReal"].join("");
+    const BASIC = Buffer.from(["club-user", "not-a-real-one"].join(":")).toString("base64");
+
+    it.each([
+      ["double quotes", `Authorization: Bearer "${VALUE}"`, 'Authorization: Bearer "[REDACTED]"'],
+      ["single quotes", `Authorization: Bearer '${VALUE}'`, "Authorization: Bearer '[REDACTED]'"],
+      ["escaped quotes", `sent \\"authorization\\": Bearer \\"${VALUE}\\"`, 'sent \\"authorization\\": Bearer \\"[REDACTED]\\"'],
+      ["quotes and no header name", `sent Bearer "${VALUE}", got 401`, 'sent Bearer "[REDACTED]", got 401'],
+      ["quotes after the header, though it is a word", 'Authorization: Bearer "membership"', 'Authorization: Bearer "[REDACTED]"'],
+      ["a character no token has", "Authorization: Bearer p@hush, got 401", "Authorization: Bearer [REDACTED], got 401"],
+    ])("hides a Bearer value in %s", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(redacted)).toBe(redacted);
+    });
+
+    it.each([
+      'Bearer "reason" is missing',
+      'Bearer "invalid_token"',
+      'the "Bearer" scheme is required',
+      "Bearer 'expired' was the answer",
+    ])("keeps a word that a sentence quotes after Bearer: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    // The JSON key list hides each of these as a key.
+    it.each([
+      "secret", "clientSecret", "totp_secret", "newPassword", "passwordHash", "x-new-password", "reset_token",
+      "resetToken", "verification-token", "nominationToken", "sessionToken", "authToken", "idToken", "refresh_token",
+      "apiKey", "stripeToken", "x-mcp-principal",
+    ])("hides what follows the name %s, as text and as JSON", (name) => {
+      expect(redactSensitiveJson({ [name]: "hush" })).toEqual({ [name]: "[REDACTED]" });
+      expect(redactSensitiveText(`${name}=hush was refused`)).toBe(`${name}=[REDACTED] was refused`);
+      expect(redactSensitiveText(`${name}: hush`)).toBe(`${name}:[REDACTED]`);
+      expect(redactSensitiveText(`${name}={"v":"hush"}`)).toBe(`${name}="[REDACTED]"`);
+      expect(redactSensitiveText(`[xero] ${name}={"v":"x","w":"hush"} was refused`)).toBe(`[xero] ${name}=[REDACTED] was refused`);
+      expect(redactSensitiveText(`${name}: Bearer ${VALUE}`)).toBe(`${name}:[REDACTED] [REDACTED]`);
+    });
+
+    it.each([
+      "Club Secretary: approved",
+      "the secretariat=open until noon",
+      'secretary={"status":"away"}',
+      "tokenCount=12, tokensUsed: 40",
+      'email=["is not valid"]',
+      '401 newPassword: {"message":"is too short"}',
+      'Invalid secret: {"message":"has expired"}',
+      "the new password was not saved",
+    ])("keeps words that only look like a credential's name: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it.each([
+      ["password=abc[1234]", "password=[REDACTED]"],
+      ["password: abc[1234]", "password:[REDACTED]"],
+      ['login failed, secret=abc{"a":1}', "login failed, secret=[REDACTED]"],
+      ["Authorization: Basic abc[1234]", "Authorization: Basic [REDACTED]"],
+    ])("hides a bracket that is part of the value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(line, { blankTextBeforeJson: true })).toBe(redacted);
+    });
+
+    it.each([
+      ["password=abc [1234]", "password=[REDACTED] [1234]"],
+      ["password=abc,[1234]", "password=[REDACTED],[1234]"],
+      ['password="abc" {"status":400}', 'password=[REDACTED] {"status":400}'],
+      ["booking abc[1234]", "booking abc[1234]"],
+    ])("keeps JSON that stands apart from the value: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      ["token: Bearer p@hush done", "token:[REDACTED] [REDACTED] done"],
+      ["token: Bearer p$hush!9, then", "token:[REDACTED] [REDACTED], then"],
+      ["password: Basic hush:hush", "password:[REDACTED] [REDACTED]"],
+      ["token: Bearer (hush)", "token:[REDACTED] [REDACTED]"],
+      ["token: Bearer [hush]", "token:[REDACTED] [REDACTED]"],
+      ['token: Bearer "p@ hush" done', "token:[REDACTED] [REDACTED] done"],
+      ["token: Bearer 'p@ hush' done", "token:[REDACTED] [REDACTED] done"],
+      [`token: (Bearer ${VALUE})`, "token:[REDACTED]Bearer [REDACTED]"],
+      [`token: x(Basic "${BASIC}")`, "token:[REDACTED]Basic [REDACTED])"],
+    ])("hides a value holding what no real token has: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("keeps a reply after a credential's name and a scheme", () => {
+      expect(redactSensitiveText('401 token: Bearer {"Message":"Due date is required"}')).toBe(
+        '401 token:[REDACTED] {"Message":"Due date is required"}'
+      );
+      expect(redactSensitiveText('401 Bearer {"Message":"Due date"} was refused')).toBe('401 Bearer {"Message":"Due date"} was refused');
+    });
+
+    it.each([
+      "secret: password: hush",
+      "newPassword=x]token: [hush",
+      "secret: 'x]token: \"hush",
+      "secret: x]token: \"y\"hush",
+      "token: Bearer (x)newPassword=Basic 'hush'",
+      "token: Bearer x.secret= hush",
+      "secret: xtoken:Bearer hush",
+    ])("hides the second of two credentials that run together: %s", (line) => {
+      expect(redactSensitiveText(line)).not.toContain("hush");
+    });
+
+    it("still judges the line by an address or a number it hides", () => {
+      for (const value of ["jane@example.test", "0211234567"]) {
+        for (const name of ["newPassword=", "secret: ", "Authorization: Basic ", 'Authorization: Bearer "', "token: Bearer ("]) {
+          expect(redactSensitiveText(`${name}${value} used by Jane`)).toBe("[REDACTED]");
+          const beforeJson = redactSensitiveText(`${name}${value} was refused {"status":400}`);
+          expect(beforeJson).toMatch(/\[REDACTED\]"? was refused \{"status":400\}$/);
+          expect(beforeJson).not.toContain("hidden@");
+          expect(redactSensitiveText(`${name}${value} was refused {"status":400}`, { blankTextBeforeJson: true })).toBe("[REDACTED]");
+        }
+      }
+    });
+
+    it.each([
+      "a-", "a-a", "newPassword", "password-", "secretary-", "x-newPassword: ", "secret: ", "secret={", "password=a[", "password: password:,",
+      'Bearer "a.', "token: Bearer p@ss", 'token: Bearer "', "token: Bearer (", "token=a.", '"', "'", "\\",
+    ])("reads a long line of %j without stalling", (part) => {
+      const started = process.hrtime.bigint();
+      for (const start of ["", "token: Bearer ", 'Authorization: Bearer "', "newPassword="]) {
+        redactSensitiveText(`${start}${part.repeat(Math.ceil(40_000 / part.length))} [1]`);
+      }
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
+    });
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw
