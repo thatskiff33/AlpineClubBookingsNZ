@@ -1374,7 +1374,7 @@ const MOVED_SEND_SITE_CASES: EmailRenderCase[] = [
         stranded: "never_sent",
       }),
   },
-  ...(["retry-job", "own-feature", "not-recorded", "by-hand"] as const).map(
+  ...(["retry-job", "own-feature", "fresh-link", "not-recorded", "by-hand"] as const).map(
     (nextStep): EmailRenderCase => ({
       id: `adminEmailWithheldTemplate:${nextStep}`,
       fn: "adminEmailWithheldTemplate",

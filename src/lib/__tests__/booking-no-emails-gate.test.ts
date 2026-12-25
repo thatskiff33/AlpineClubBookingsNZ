@@ -518,6 +518,7 @@ describe("fail-closed withholds are surfaced to an operator (#2258)", () => {
 describe("the fail-closed alert says what will happen to the email", () => {
   const RETRY_JOB = "do not send it again yourself";
   const OWN_FEATURE = "do not send one yourself yet";
+  const FRESH_LINK = "send a fresh one from the booking page";
   const NOT_RECORDED = "do not send it again straight away";
   const BY_HAND = "will NOT be retried automatically";
 
@@ -540,7 +541,7 @@ describe("the fail-closed alert says what will happen to the email", () => {
 
   /** The alert carries this step's instruction and none of the others. */
   function expectOnly(html: string, expected: string) {
-    for (const wording of [RETRY_JOB, OWN_FEATURE, NOT_RECORDED, BY_HAND]) {
+    for (const wording of [RETRY_JOB, OWN_FEATURE, FRESH_LINK, NOT_RECORDED, BY_HAND]) {
       if (wording === expected) expect(html).toContain(wording);
       else expect(html).not.toContain(wording);
     }
@@ -560,7 +561,7 @@ describe("the fail-closed alert says what will happen to the email", () => {
     expect(html).toContain("send a fresh one");
   });
 
-  it.each(["hosting-coverage-lost", "pre-arrival-reminder", "split-guest-payment-link"])(
+  it.each(["hosting-coverage-lost", "pre-arrival-reminder"])(
     "tells officers to leave %s to the feature that sends it, although no body was kept",
     async (templateName) => {
       mocks.keepsBody.mockReturnValue(false);
@@ -568,6 +569,27 @@ describe("the fail-closed alert says what will happen to the email", () => {
       expectOnly(html!, OWN_FEATURE);
     },
   );
+
+  // Its job may not send another for two days, or at all if check-in is sooner,
+  // and sends none while an officer's link is active.
+  it("tells officers to send a fresh split-guest payment link, not to wait for the job", async () => {
+    mocks.keepsBody.mockReturnValue(false);
+    const [html] = await withholdAndReadAlerts("split-guest-payment-link");
+    expectOnly(html!, FRESH_LINK);
+  });
+
+  it("does not promise a retry when the address was kept out of the log, so no body was stored", async () => {
+    await sendEmail({
+      to: "member@example.com",
+      logRecipient: "[redacted]",
+      subject: "Something about your booking",
+      html: "<p>body</p>",
+      templateName: "booking-modified",
+      bookingContext: { bookingId: "bk_redacted", recipient: { kind: "non-login-public-contact" } },
+    });
+    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    expectOnly(mocks.sendMail.mock.calls[0]![0].html, BY_HAND);
+  });
 
   it("does not promise a retry, or ask for a re-send, when the row could not be recorded", async () => {
     mocks.emailLogCreate.mockRejectedValueOnce(new Error("db down"));

@@ -334,7 +334,8 @@ export function adminEmailDeliveryFailedTemplate(data: {
 /**
  * What officers are told for each next step. Every sentence has to hold however
  * late it is read, so an email another job sends is never called unsent for
- * good, and only `by-hand` says to send a fresh one straight away.
+ * good. Only `by-hand` and `fresh-link` say to send a fresh one straight away;
+ * the app sends nothing itself for the first, or once a new link is active.
  */
 const WITHHELD_EMAIL_WORDING: Record<WithheldEmailNextStep, { outcome: string; whatToDo: string }> = {
   "retry-job": {
@@ -347,7 +348,13 @@ const WITHHELD_EMAIL_WORDING: Record<WithheldEmailNextStep, { outcome: string; w
     outcome:
       "An email about a booking was held back. The part of the app that sends it normally sends a new one by itself, so do not send one yourself yet: the recipient could get it twice.",
     whatToDo:
-      'The new one usually goes within a day, once the setting can be read and is off. If the recipient still has not had it after that, check the booking and, if "No emails" is off, send a fresh one. If they need the information sooner, contact them directly.',
+      'The new one usually goes within a few hours, once the setting can be read and is off. If the recipient still has not had it by the next day, check the booking and, if "No emails" is off, contact them or send a fresh one. If they need the information sooner, for example because they arrive today, contact them directly.',
+  },
+  "fresh-link": {
+    outcome:
+      "A payment link for the guests on a booking was held back. The app may send a new one by itself, but that can take about two days, and it may not happen at all.",
+    whatToDo:
+      'Check the booking. If "No emails" is on, leave it: the email was meant to be withheld. If it is off, check the recipient has not had a newer link, then send a fresh one from the booking page. It replaces any earlier link, and once it has gone the app does not send another by itself.',
   },
   "not-recorded": {
     outcome:

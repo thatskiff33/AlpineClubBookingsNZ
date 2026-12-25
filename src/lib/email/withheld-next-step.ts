@@ -1,4 +1,5 @@
 import type { SenderRowWrite } from "./handover";
+import { SPLIT_GUEST_PAYMENT_LINK_TEMPLATE } from "./owed-notice-templates";
 
 /**
  * What happens next to a booking email held back because the booking's "No
@@ -9,23 +10,26 @@ import type { SenderRowWrite } from "./handover";
  *                 already has. An officer who re-sent it could make it two.
  *   own-feature   no body is kept, but the feature that sends it tries again
  *                 with a new one (`FEATURE_RESENT_TEMPLATES`).
+ *   fresh-link    a split guest's payment link. The confirm-pending job mints
+ *                 another only when the hold next runs out, two days on, or
+ *                 never: check-in may come first, and a link asked for on the
+ *                 payment page stays active undelivered, which stops the job.
+ *                 One an officer sends replaces it, and the job then sends none.
  *   not-recorded  its row could not be created. Nothing should send it, but a
  *                 create whose answer was lost leaves a row the stranded-email
  *                 sweep does send, so nobody can say which.
- *   by-hand       no body is kept and no feature is known to try again.
+ *   by-hand       no body is kept, and no feature sends it again for this fault.
  */
-export type WithheldEmailNextStep = "retry-job" | "own-feature" | "not-recorded" | "by-hand";
+export type WithheldEmailNextStep = "retry-job" | "own-feature" | "fresh-link" | "not-recorded" | "by-hand";
 
 /**
  * Emails that keep no body and whose own feature sends a new one after this
- * fault: the hosting outbox, the daily pre-arrival job (it hands its claim
- * back), and the split-guest settlement job (the unsent link is revoked, so the
- * next run mints another).
+ * fault, on the next run of the three-hourly general cron: the hosting outbox,
+ * and the pre-arrival job, which hands its claim back.
  */
 const FEATURE_RESENT_TEMPLATES: ReadonlySet<string> = new Set([
   "hosting-coverage-lost",
   "pre-arrival-reminder",
-  "split-guest-payment-link",
 ]);
 
 /**
@@ -43,6 +47,7 @@ export function withheldEmailNextStep(params: {
 }): WithheldEmailNextStep | null {
   if (params.rowWrite === "taken") return null;
   if (FEATURE_RESENT_TEMPLATES.has(params.templateName)) return "own-feature";
+  if (params.templateName === SPLIT_GUEST_PAYMENT_LINK_TEMPLATE) return "fresh-link";
   if (!params.keepsCopy) return "by-hand";
   return params.rowWrite === undefined ? "not-recorded" : "retry-job";
 }

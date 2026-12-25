@@ -16,7 +16,7 @@ function nextStep(templateName: string, rowWrite: RowWrite) {
   });
 }
 
-const OWN_FEATURE = ["hosting-coverage-lost", "pre-arrival-reminder", "split-guest-payment-link"];
+const OWN_FEATURE = ["hosting-coverage-lost", "pre-arrival-reminder"];
 
 describe("withheldEmailNextStep", () => {
   it("leaves an email whose row kept its body to the retry job, even when the row could not be updated", () => {
@@ -35,7 +35,7 @@ describe("withheldEmailNextStep", () => {
     }
   });
 
-  it.each([...OWN_FEATURE, "booking-confirmed", "booking-modified"])(
+  it.each([...OWN_FEATURE, "split-guest-payment-link", "booking-confirmed", "booking-modified"])(
     "says nothing once another job has taken the row: %s",
     (templateName) => {
       expect(nextStep(templateName, "taken")).toBeNull();
@@ -51,7 +51,7 @@ describe("withheldEmailNextStep", () => {
 
   // A new booking email that keeps no copy lands here: decide whether its own
   // feature sends it again (`FEATURE_RESENT_TEMPLATES`) or an officer must.
-  it("sorts every booking email that keeps no copy into one of the two", () => {
+  it("sorts every booking email that keeps no copy by who sends it again", () => {
     const steps = Object.fromEntries(
       [...NON_RETRYABLE_EMAIL_LOG_TEMPLATES]
         .filter((name) => ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(name) || OWN_FEATURE.includes(name))
@@ -64,7 +64,7 @@ describe("withheldEmailNextStep", () => {
       "school-attendee-confirmation": "by-hand",
       "hosting-coverage-lost": "own-feature",
       "pre-arrival-reminder": "own-feature",
-      "split-guest-payment-link": "own-feature",
+      "split-guest-payment-link": "fresh-link",
     });
   });
 

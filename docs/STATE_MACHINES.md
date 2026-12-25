@@ -4790,17 +4790,22 @@ run, with no second alert. Without one, nothing replays the row. Officers get an
 - body kept: the app tries it again, so do not re-send it. This holds when the
   database refused the row's write too: the row stays `QUEUED` with its body, and
   the sweep above hands it to the retry job;
-- no body, but the email's own feature sends a new one (`hosting-coverage-lost`,
-  `pre-arrival-reminder`, `split-guest-payment-link`): do not send one yet;
+- no body, but the email's own feature sends a new one on its next run
+  (`hosting-coverage-lost`, `pre-arrival-reminder`): do not send one yet;
+- a split guest's payment link (`split-guest-payment-link`): the confirm-pending
+  job may mint another, but not for two days, and never while an undelivered link
+  is active or once check-in day has ended. So send a fresh one from the booking
+  page; it replaces any earlier link, and the job then sends none;
 - no body otherwise: it will not be retried, so check the booking and send a
   fresh one;
 - the row could not be created: the app cannot say, so wait and ask the recipient.
 
 No alert is sent when the row was no longer the sender's (its guarded write matched
 nothing): the retry job or the sweep has it, and the sweep alerts officers itself
-when no body was kept. A refused write is not that case, so a database fault never
-silences the alert. The alert is throttled in memory per booking, template and
-answer (15 minutes, and 10 alerts overall in that time). Pinned by
+when no body was kept. A refused write is not that case, and still alerts. The alert
+is throttled in memory per booking, template and answer, and capped overall
+(`FAIL_CLOSED_ALERT_GLOBAL_MAX`). While the database cannot list the officers
+either, or past that cap, only the log records the withhold. Pinned by
 `booking-no-emails-gate.test.ts` and `withheld-next-step.test.ts`.
 
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
