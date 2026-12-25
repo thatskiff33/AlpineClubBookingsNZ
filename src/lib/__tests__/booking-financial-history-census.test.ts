@@ -44,6 +44,7 @@ const OPERATIONAL_BOOKING_RELATIONS: Readonly<Record<string, { onDelete: string;
   "Booking.parentBookingId": { onDelete: "SetNull", reason: "group parent pointer; the child booking stays" },
   "BookingEvent.bookingId": { onDelete: "Restrict", reason: "lifecycle events; a draft's cleanup removes its own first" },
   "BookingModification.bookingId": { onDelete: "Restrict", reason: "change history; a draft's cleanup removes its own first" },
+  "BookingCreateRequest.bookingId": { onDelete: "SetNull", reason: "which booking a press made; the row outlives a deleted draft so a repeat is refused" },
   "BookingChangeRequest.bookingId": { onDelete: "Restrict", reason: "change requests; a draft's cleanup removes its own first" },
   "BookingGuest.bookingId": { onDelete: "Cascade", reason: "the party; personal data anonymised under #4457, lines keep guestNames" },
   "BookingGuestNightAdjustment.bookingId": { onDelete: "Cascade", reason: "promotion build-up; the ledger's PROMOTION lines post the money" },

@@ -1,5 +1,5 @@
 import { outstandingAdditionalAskCents } from "@/lib/additional-payment-ask";
-import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { readBookingOwnDueCents } from "@/lib/booking-amount-owed";
 import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 
 interface DashboardPaymentAsk {
@@ -20,10 +20,10 @@ export interface DashboardPaymentSnapshot {
   id: string;
   status: string;
   /**
-   * What the booking itself still asks the member to pay: `readBookingAmountOwed`'s
-   * floored `dueCents` (price plus recorded change fee, less ledger credit), so
-   * the card quotes the booking page's Amount due. Zero when the booking is not
-   * payment-owed or its payment has succeeded.
+   * What the booking itself still asks the member to pay: `readBookingOwnDueCents`,
+   * the one read's floored `dueCents` (price plus recorded change fee, less
+   * ledger credit), so the card quotes the booking page's Amount due. Zero when
+   * the booking is not payment-owed or its payment has succeeded.
    */
   amountDueCents: number;
   payment: DashboardPaymentAsk | null;
@@ -37,8 +37,8 @@ export interface DashboardPaymentSummary {
 
 /**
  * #4944 (`INV-PAY-119`): reads what each payment-owed booking still owes
- * through `readBookingAmountOwed`, the one read the booking page and the card
- * intent share, so the dashboard's Payment Owed card cannot quote a different
+ * through `readBookingOwnDueCents`, over the one read the booking page and the
+ * card intent share, so the dashboard's Payment Owed card cannot quote a different
  * figure. The floored `dueCents`, never `owedCents`: credit beyond one
  * booking's worth must not lower the total for the member's others.
  */
@@ -50,9 +50,7 @@ export async function loadDashboardPaymentSnapshots(
       id: row.id,
       status: row.status,
       // A bank-transfer booking counts: its member still owes the transfer.
-      amountDueCents: isBookingOwnAmountOwed(row)
-        ? (await readBookingAmountOwed(row)).dueCents
-        : 0,
+      amountDueCents: await readBookingOwnDueCents(row),
       payment: row.payment,
     })),
   );

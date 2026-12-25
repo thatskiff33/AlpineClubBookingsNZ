@@ -32,6 +32,7 @@ import {
 import { useWorkingBeeDiscount } from "./use-working-bee-discount";
 import { useSelectionCancellationSchedule } from "./use-selection-cancellation-schedule";
 import { useWizardWorkPersistence } from "./use-wizard-work-persistence";
+import { useBookingAttempt } from "./use-booking-attempt";
 import type { SavedWizardWork } from "@/lib/booking-wizard-work";
 import { readWorkPartyJoinId, useWorkPartyPrefill } from "./use-work-party-prefill";
 import { fetchStayWorkParties, reconcileWorkPartySelection } from "./stay-work-parties";
@@ -43,6 +44,7 @@ import { countClubNights, parseCalendarDate } from "@/lib/club-time";
 import { buildBookingMemberNightConflictSummary } from "@/lib/booking-member-night-conflict-messages";
 import { shouldShowInviteFamilyGroupMembersLink } from "@/lib/family-booking";
 import { hasAccessRole, hasAdminAccess } from "@/lib/access-roles";
+import { earlierBookingFrom, type EarlierBooking } from "@/lib/booking-create-attempt";
 import { isPaymentOwedBookingStatus } from "@/lib/booking-status";
 import { MEMBER_ONBOARDING_CONFIRMED_EVENT } from "@/lib/member-onboarding-events";
 import {
@@ -79,7 +81,8 @@ import {
   getCapacityShortNights,
   type AdvisoryNight,
 } from "../_lib/capacity-advisory";
-import { BOOKING_WRITE_OUTCOME, CHECK_MY_BOOKINGS, createServerFault } from "../_lib/create-server-fault";
+import { BOOKING_WRITE_OUTCOME, CHECK_MY_BOOKINGS } from "../_lib/create-server-fault";
+import { openGroupTrip } from "../_lib/open-group-trip";
 import { readJsonOrNull } from "../_lib/read-json-or-null";
 import {
   isReviewReasonMissingMessage,
@@ -341,6 +344,9 @@ export function useBookingWizard() {
   const [priceQuote, setPriceQuote] = useState<PriceQuote | null>(null);
   const [priceLoading, setPriceLoading] = useState(false);
   const [error, setError] = useState("");
+  // The booking a refused repeat may open, with the sentence it goes with: a
+  // later message retires the link without every `setError` having to.
+  const [earlierBooking, setEarlierBooking] = useState<EarlierBooking | null>(null);
   /**
    * #4945: one count per failure a member's own press raised — Continue to
    * Payment / Confirm, Join Waitlist, Save as Draft, the guests step's Continue.
@@ -953,6 +959,7 @@ export function useBookingWizard() {
         : null,
     onRestore: applyRestoredWork,
   });
+  const pressCreate = useBookingAttempt(workPersistence);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -1473,7 +1480,9 @@ export function useBookingWizard() {
 
     setGuestProfileBlocks([]);
     setMemberNightConflicts([]);
-    setError(typeof data.error === "string" ? data.error : fallback);
+    const message = typeof data.error === "string" ? data.error : fallback;
+    setEarlierBooking(earlierBookingFrom(data, message));
+    setError(message);
     setErrorPaymentTargets(getBookingErrorPaymentTargets(data));
   }
 
@@ -1952,65 +1961,41 @@ export function useBookingWizard() {
 
     let navigating = false;
     try {
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const reply = await pressCreate(
+        "create",
+        {
           ...buildCreateBookingBody(guestPayload),
           paymentMethod:
             paymentMethod === "internet_banking" ? paymentMethod : undefined,
-        }),
-      });
+        },
+        shownAtPress,
+      );
 
-      const data = await readJsonOrNull(res);
-      if (!data || (res.ok && typeof data.id !== "string")) {
-        // The server answered but the receipt is unreadable — a gateway error
-        // page, or a 200 with no booking id. Never `/bookings/undefined`.
+      if (!reply) {
         setError(CREATE_UNVERIFIED_MESSAGE);
         takeErrorAttention();
-      } else if (res.ok) {
+      } else if (reply.booking) {
+        const { id, status, replay } = reply.booking;
         workPersistence.stopKeepingWork();
-        // The group call has its own catch, so its failure is a toast and never
-        // reaches the "could not verify" catch below: this booking exists.
-        if (groupTrip && groupBookingsEnabled) {
-          // Best-effort: open the group so the share link is waiting on the
-          // booking page. Bookings that aren't committed yet (e.g. non-member
-          // holds in PENDING, or admin review) can't anchor a group, so tell
-          // the member instead of silently dropping their choice; never block
-          // the redirect.
-          let groupOpened = false;
-          try {
-            const groupRes = await fetch("/api/group-bookings", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                organiserBookingId: data.id,
-                paymentMode: groupPaymentMode,
-              }),
-            });
-            groupOpened = groupRes.ok;
-          } catch {
-            // fall through to the toast
-          }
-          if (!groupOpened) {
-            toast.info(
-              "Your group trip couldn't be opened yet. You can open it from your booking page once the booking is confirmed.",
-            );
-          }
+        // A repeated press opens the group only if the first one did not get to.
+        if (groupTrip && groupBookingsEnabled && !replay?.hasGroup && !(await openGroupTrip(id, groupPaymentMode))) {
+          toast.info(
+            "Your group trip couldn't be opened yet. You can open it from your booking page once the booking is confirmed.",
+          );
         }
+        // A repeated press goes by what the booking owes now, not by this
+        // page's price: the first press may have used the credit, or been paid.
+        const amountCents = replay ? replay.amountOwedCents : remainingToPay;
+        const paymentIsNext = replay ? amountCents > 0 : showPaymentMethodChoice;
         // Card path: stay in the wizard and take payment as step 4 (#1084).
         // Everything else keeps the existing redirects: internet banking gets
         // its invoice instructions, holds/review/zero-due have nothing to pay.
         if (
-          showPaymentMethodChoice &&
+          paymentIsNext &&
           paymentMethod === "stripe" &&
-          isPaymentOwedBookingStatus(data.status)
+          isPaymentOwedBookingStatus(status)
         ) {
-          setCreatedBooking({
-            id: data.id,
-            status: data.status,
-            amountCents: remainingToPay,
-          });
+          setCreatedBooking({ id, status, amountCents });
           setStep("pay");
           setSubmitting(false);
           // A window scroll, recorded in `DIRECT_SCROLL_EXCLUSIONS` (#4945): the
@@ -2021,23 +2006,19 @@ export function useBookingWizard() {
         // Land on the payment card when payment is the next step; the hash is a
         // harmless no-op when the card isn't rendered (holds, review, zero due).
         navigating = true;
-        router.push(
-          showPaymentMethodChoice
-            ? `/bookings/${data.id}#payment`
-            : `/bookings/${data.id}`,
-        );
-      } else if (data.code === "CAPACITY_EXCEEDED" && data.canWaitlist) {
+        router.push(paymentIsNext ? `/bookings/${id}#payment` : `/bookings/${id}`);
+      } else if (reply.data.code === "CAPACITY_EXCEEDED" && reply.data.canWaitlist) {
         setShowWaitlistPrompt(true);
-        setWaitlistFullNights(data.fullNights || []);
+        setWaitlistFullNights((reply.data.fullNights as string[] | undefined) ?? []);
         setWaitlistAlternateLodgeIds([]);
         // No bump: the box is empty; the card takes focus in `page.tsx`.
         setError("");
       } else {
-        handleBookingApiError(data, "Failed to create booking", createServerFault("create", res.status, data));
+        handleBookingApiError(reply.data, "Failed to create booking", reply.serverFault);
         // #2562: the ONE shared rule decides whether this refusal may offer to ask
         // a Booking Officer. It reads the server's own classification and answers
         // null for everything else, so no hard failure can open the door.
-        setExceptionOffer(readExceptionOffer(data));
+        setExceptionOffer(readExceptionOffer(reply.data));
         takeErrorAttention();
       }
     } catch {
@@ -2082,29 +2063,28 @@ export function useBookingWizard() {
 
     let navigating = false;
     try {
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const reply = await pressCreate(
+        "waitlist",
+        {
           ...buildCreateBookingBody(guestPayload),
           waitlist: true,
           alternateLodgeIds:
             waitlistAlternateLodgeIds.length > 0
               ? waitlistAlternateLodgeIds
               : undefined,
-        }),
-      });
+        },
+        shownAtPress,
+      );
 
-      const data = await readJsonOrNull(res);
-      if (!data || (res.ok && typeof data.id !== "string")) {
+      if (!reply) {
         setError(WAITLIST_UNVERIFIED_MESSAGE);
         takeErrorAttention();
-      } else if (res.ok) {
+      } else if (reply.booking) {
         workPersistence.stopKeepingWork();
         navigating = true;
-        router.push(`/bookings/${data.id}`);
+        router.push(`/bookings/${reply.booking.id}`);
       } else {
-        handleBookingApiError(data, "Failed to join waitlist", createServerFault("waitlist", res.status, data));
+        handleBookingApiError(reply.data, "Failed to join waitlist", reply.serverFault);
         takeErrorAttention();
       }
     } catch {
@@ -2139,32 +2119,28 @@ export function useBookingWizard() {
 
     let navigating = false;
     try {
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...buildCreateBookingBody(guestPayload),
-          draft: true,
-        }),
-      });
+      const reply = await pressCreate(
+        "draft",
+        { ...buildCreateBookingBody(guestPayload), draft: true },
+        shownAtPress,
+      );
 
-      const data = await readJsonOrNull(res);
-      if (!data || (res.ok && typeof data.id !== "string")) {
+      if (!reply) {
         setError(DRAFT_UNVERIFIED_MESSAGE);
         takeErrorAttention();
-      } else if (res.ok) {
+      } else if (reply.booking) {
         workPersistence.stopKeepingWork();
         if (groupTrip && groupBookingsEnabled) {
           // Drafts can't anchor a group; tell the member where the option went.
           toast.info("You can open the group trip after confirming your booking.");
         }
         navigating = true;
-        router.push(`/bookings/${data.id}`);
+        router.push(`/bookings/${reply.booking.id}`);
       } else {
-        handleBookingApiError(data, "Failed to save draft", createServerFault("draft", res.status, data));
+        handleBookingApiError(reply.data, "Failed to save draft", reply.serverFault);
         // Same reviewable-refusal door as the confirm path: a draft is refused by
         // the same policy gates, and the member's remedy is the same request.
-        setExceptionOffer(readExceptionOffer(data));
+        setExceptionOffer(readExceptionOffer(reply.data));
         takeErrorAttention();
       }
     } catch {
@@ -2309,6 +2285,7 @@ export function useBookingWizard() {
     ? Math.min(availableCreditCents, finalPriceBeforeCredit)
     : 0;
   const remainingToPay = finalPriceBeforeCredit - appliedCreditCents;
+  const shownAtPress = { quotedPriceCents: finalPriceBeforeCredit, useCredit };
   const bookingDateStrings = getBookingDateStrings();
   const reviewGuestPayload = priceQuote ? buildGuestPayload() : guests;
   /**
@@ -2495,6 +2472,7 @@ export function useBookingWizard() {
     errorAttentionKey,
     reviewReasonMissing,
     errorPaymentTargets,
+    earlierBookingId: earlierBooking?.message === error ? earlierBooking.id : null,
     subscriptionInvoiceUrl,
     subscriptionInvoiceNumber,
     submitting,

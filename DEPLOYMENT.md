@@ -2582,8 +2582,9 @@ Production operator steps are the owner's.
    It refuses unless its own key has that fingerprint. Run it again until it
    reports `remaining on old keys: 0` for both tables.
 6. When Admin → Club settings → Setup → "Data Encryption Key" is **green**, nothing stored
-   depends on `AUTH_SECRET`; rotating it now only signs everyone out and
-   invalidates links signed with it. To stop the app reading anything under it
+   depends on `AUTH_SECRET`, except that a repeat of an older booking press is
+   then refused and books nothing; rotating it now otherwise only signs everyone
+   out and invalidates links signed with it. To stop the app reading anything under it
    at all, set `DATA_ENCRYPTION_LEGACY_KEY=retired`
    ([Retiring the legacy key](#retiring-the-legacy-key-4456)).
 
@@ -2744,8 +2745,9 @@ every write, and turns the setup step red; no write ever falls back to
 
 **If `DATA_ENCRYPTION_KEYS` is set and Admin → Club settings → Setup → "Data Encryption Key"
 is green**, rotating `AUTH_SECRET`/`NEXTAUTH_SECRET` drops only the sessions
-and the links and tokens signed with it; stored credentials and 2FA enrolments
-are unaffected. Do that first if you can
+and the links and tokens signed with it, and a repeat of an older booking press
+is then refused and books nothing; stored credentials and 2FA enrolments are
+unaffected. Do that first if you can
 ([Adding a data-encryption key](#adding-a-data-encryption-key-4456)). The rest
 of this runbook is for a deployment where the step is not green.
 
