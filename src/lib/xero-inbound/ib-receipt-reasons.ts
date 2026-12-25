@@ -22,8 +22,8 @@ export const IB_RECEIPT_KEPT_REASON = "xero_invoice_paid_reconciliation";
 
 /**
  * The CANCELLED event's `reason` when a bank transfer arrived with no beds left
- * and the settle cancelled the booking. The settled-cash report finds the
- * organisations' bookings such a settle left with no hand-back by it (ALP-1111).
+ * and the settle cancelled the booking. `organisation-late-cash-audit.ts` finds
+ * by it the organisations' bookings such a settle once reported as credited.
  */
 export const IB_LATE_CAPACITY_CANCEL_REASON = "Internet Banking payment reconciled after capacity was no longer available.";
 

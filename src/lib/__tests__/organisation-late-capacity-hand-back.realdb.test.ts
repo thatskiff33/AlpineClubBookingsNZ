@@ -291,6 +291,34 @@ async function chargedOnTheJournal(): Promise<void> {
     });
   });
 
+  it("MUTATION REPORT: lists a transfer once reported as credited, and neither one handed back since nor a member's", async () => {
+    const { auditOrganisationLateCash } = await import("@/lib/organisation-late-cash-audit");
+    const listed = async () => (await auditOrganisationLateCash(prisma)).filter((row) => row.bookingId === BOOKING_ID);
+    await organisationBooked("NO BEDS LEFT");
+    await arrives("NO BEDS LEFT", () => deliverCash(30_000));
+    expect(await listed()).toEqual([]);
+
+    // What the settle before ALP-1111 left: a credit it never made, its note, and no task.
+    await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
+    const credited = await prisma.bookingEvent.create({ data: { bookingId: BOOKING_ID, type: "CREDITED", amountCents: 30_000, reason: "Paid Internet Banking amount held as account credit." } });
+    const row = { paymentId: PAYMENT_ID, bookingId: BOOKING_ID, xeroInvoiceNumber: "INV-4449", paymentAmountCents: 30_000, refundedAmountCents: 0, reportedCreditCents: 30_000, creditNote: { state: "none" }, handBackTask: false };
+    expect(await listed()).toEqual([row]);
+
+    // Its events are best effort after the commit; the queued note was written with the cancel.
+    await prisma.bookingEvent.delete({ where: { id: credited.id } });
+    await prisma.$transaction(async (tx) => {
+      const { enqueueXeroAccountCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
+      await enqueueXeroAccountCreditNoteOperation(PAYMENT_ID, 30_000, { store: tx });
+    });
+    expect(await listed()).toEqual([{ ...row, reportedCreditCents: null, creditNote: { state: "queued", status: "PENDING" } }]);
+
+    await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${PREFIX}-credit-note`, role: "ACCOUNT_CREDIT_NOTE" } });
+    expect(await listed()).toMatchObject([{ creditNote: { state: "inXero", xeroCreditNoteId: `${PREFIX}-credit-note` } }]);
+
+    await prisma.booking.update({ where: { id: BOOKING_ID }, data: { memberId: MEMBER_ID, organisationId: null } });
+    expect(await listed()).toEqual([]);
+  });
+
   it("A MEMBER'S BOOKING is unchanged: the $300 is credited, its note queued, and the email says so", async () => {
     await bookInvoicedAndCutTo(30_000);
     await prisma.booking.update({ where: { id: BOOKING_ID }, data: { status: "PAYMENT_PENDING" } });

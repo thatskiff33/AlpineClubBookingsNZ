@@ -73,6 +73,17 @@ settle** on the admin payments page. Once you have settled the payment in Xero
 and cleared what the invoice still owes, close the item with a note saying what
 you did; the Xero repair tool then stops listing the booking for review.
 
+**An organisation's payment that arrives too late.** When a transfer arrives for a
+booking that is already cancelled, or that has to be cancelled because the lodge
+has no beds left, a member gets the money as account credit. An organisation has
+no account, so the app puts one hand-back task in **Money to settle** on the
+admin payments page and emails admins. Pay the organisation back by bank
+transfer, then mark the task paid back. If Xero did not say how much arrived, the
+task and the email say so: check the bank statement first, and if a different
+amount arrived, dismiss the task with a note and settle it in Xero. When it was
+the lodge that had no beds left, the organisation is emailed that its booking is
+cancelled and that the club will be in touch about the refund.
+
 **The booking records what the invoice collected** (#3979). When Xero shows a
 booking's invoice paid, the app records the money the invoice actually took, so
 a booking whose price changed before its invoice was raised is settled at the
@@ -161,7 +172,8 @@ run the settled-cash audit (`pnpm run payments:audit-ib-settled-cash`, see
 [MAINTENANCE.md](../MAINTENANCE.md#audit-bank-transfer-receipts-settled-at-a-stale-figure-3979)).
 It lists bookings settled at an old figure. There is no screen to correct one:
 the owner or a developer corrects the recorded amount and the refunded total
-together, in the database.
+together, in the database. It also lists organisations' late payments that an
+earlier version reported as account credit and never gave back.
 
 If Xero shows the invoice **paid in full** but the app has not caught up, the
 email says so; the next Xero sync marks the booking paid. If the invoice

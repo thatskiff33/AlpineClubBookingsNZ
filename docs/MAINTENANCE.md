@@ -4083,7 +4083,10 @@ a deploy, they can count an invoice correction differently (`INV-PAY-126`).
 - each captured bank-transfer receipt whose figure differs from the payments Xero
   recorded against its invoice, as the inbound invoice sync stored them;
 - each payment whose refunded total exceeds what its rows record (a credit note
-  folded in), which catches both directions of the deploy window.
+  folded in), which catches both directions of the deploy window;
+- each organisation's cancelled booking whose late bank transfer was once
+  reported as account credit (ALP-1111). See
+  [below](#organisations-transfers-once-reported-as-credited-alp-1111).
 
 It is READ-ONLY and repairs nothing. **Run it after every cutover that carries
 #3979**, on a non-production copy:
@@ -4103,6 +4106,30 @@ difference, or a missing payment, may hide one (#4095). Officer-settled payments
 owner or a developer makes it under the raw-SQL rules (`INV-OPS`), and corrects
 the receipt and the payment's refunded total TOGETHER - either alone moves the
 payment's net. The rules are in `src/lib/ib-settled-cash-audit.ts`.
+
+#### Organisations' transfers once reported as credited (ALP-1111)
+
+Before ALP-1111, an organisation's transfer that arrived when the lodge had no
+beds left cancelled the booking with no hand-back task. The app said the money
+was held as account credit, which an organisation does not have, and queued an
+account-credit note. Once that note is in Xero the payment reads as refunded, so
+no screen offers the money back. The report's last section lists these bookings
+(`organisationLateCash` in the JSON), with what was reported, the note, and
+whether a hand-back task names the payment. It stays listed after you put it
+right, because the list is of what the app wrote, not of what is owed.
+
+For each booking:
+
+1. In Xero and on the bank statement, find how much arrived for it, and whether
+   the club has already paid any of it back.
+2. If money is still owed, pay it to the organisation by bank transfer. The app
+   has no record to close for it.
+3. Record that bank payment in Xero as a refund of the account-credit note the
+   report names, so Xero holds one note for the cash. If the note is still
+   queued, wait until it is in Xero. If none was queued, raise one by hand.
+
+Nobody owes the club anything because a booking is listed. The rules are in
+`src/lib/organisation-late-cash-audit.ts`.
 
 ### Record a refund made outside the app on a bank transfer (#5561)
 

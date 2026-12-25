@@ -6685,7 +6685,8 @@ the pre-#4217 code). Now:
   child refund, the cancel of a bank transfer already refunded in full, and cash
   settled for an organisation's booking, either already cancelled or cancelled by
   that settle because its beds are gone (`foldCorrectionBesideHandBack` for
-  both). The third folds after its status claim is
+  both, called by the one writer of their hand-back task,
+  `handBackOrganisationLateCash`, which takes no lock of its own: ALP-1111). The third folds after its status claim is
   won, because a lost claim returns without rolling back, and before it retires
   the card ask, whose recount already reads the booking as cancelled.
 - `upsertPaymentIntentTransaction`, `writeRaisedAdditionalRequestAmount`,
