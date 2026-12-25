@@ -255,6 +255,8 @@ const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 const MAX_EMAIL_WORD_LENGTH = 320;
 /** How far back the name before an `=` is looked for: reading a long line twice is slow. */
 const MAX_NAME_LENGTH = 120;
+/** The name and `=` a line ends with. Read alone: base64 can end in `=` without naming anything. */
+const NAME_AT_END = /[?&]?[^?&=#\s]+\s*=+$/;
 const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
 /** The names whose value is a credential in a sentence. */
@@ -565,9 +567,9 @@ function redactJsonStringCandidate(
     // A sensitive JSON key (`"email": [...]`) hides nothing here, because that is
     // also how a reply lists what is wrong with a field: the walk above judges
     // what such a list holds.
-    const words = before.trimEnd();
+    const name = NAME_AT_END.exec(before.trimEnd().slice(-MAX_NAME_LENGTH))?.[0];
     if (
-      (words.endsWith("=") && hidesWhatFollows(words.slice(-MAX_NAME_LENGTH))) ||
+      (name && hidesWhatFollows(name)) ||
       (ctx.readAsText && hidesWhatFollows(before, text))
     ) {
       json = JSON.stringify(REDACTED_SECRET);

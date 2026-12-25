@@ -545,6 +545,17 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(`${line} {"status":401}`)).toBe(`${redacted} {"status":401}`);
     });
 
+    // Base64 often ends in `=`, which is not the `=` between a name and its value.
+    it.each(["pw", "pw2"])("keeps the reply after a value that ends in an equals sign: %s", (password) => {
+      const padded = base64(["user", password].join(":"));
+      expect(padded).toMatch(/=$/);
+      for (const start of ["Authorization: Basic ", "sent Basic ", "sent Bearer ", "token="]) {
+        const redacted = redactSensitiveText(`${start}${padded} {"Message":"Due date is required"}`);
+        expect(redacted).not.toContain(padded);
+        expect(redacted).toMatch(/ \{"Message":"Due date is required"\}$/);
+      }
+    });
+
     it("hides a value that a quote or bracket touches after a credential's name", () => {
       for (const scheme of ["Basic", "Bearer"]) {
         for (const line of [`"token: ${scheme} ${VALUE}"`, `(password: ${scheme} ${VALUE})`, `token: ${scheme} "${VALUE}"`]) {
