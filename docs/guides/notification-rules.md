@@ -94,7 +94,7 @@ send that email again by itself (ALP-1115):
 
 **Admin Email Failure**, also locked, has the title *Email delivery permanently
 failed* too. It says the email failed after several attempts and will not be
-retried. It is not used for an email that may already have arrived.
+retried. It is not used for an email marked **May already have been delivered**.
 
 **Confirm pending guests now** asks whether to email the member (#5470). When
 the booking's saved card is charged, **Confirm and email member** sends the

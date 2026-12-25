@@ -77,8 +77,8 @@ async function retireBookingEmail(
 
 /**
  * A write this run makes BEFORE its claim, to a row it has decided not to send
- * (#5569, `INV-INT-043`): guarded on the row as this run read it, the claim's
- * own guard, so a row another run has claimed or settled since is left to it.
+ * (#5569, `INV-INT-043`): guarded on the row as this run read it, as the claim
+ * is, so a row another run has claimed or settled since is left to it.
  * `true` only when this run's write landed; a failed or missed write is logged.
  */
 async function settleUnclaimedRow(
@@ -105,6 +105,10 @@ async function settleUnclaimedRow(
  * stranded-email sweep, and an officer may have pressed Try again since, so an
  * unguarded write could overwrite a row another replay now owns. The attempts
  * and the stamp are what tell this claim from that later one.
+ *
+ * The claim's own `where` adds `handoverState` to `emailRetryClaimWhere`
+ * (ALP-1121): the claim writes over it, and `recordReplayFailure` puts
+ * `UNCONFIRMED` back from this run's copy of the row, which must be current.
  */
 function replayClaimState(newAttempts: number, claimedAt: Date) {
   return { ...HANDED_OVER, attempts: newAttempts, lastAttemptAt: claimedAt };
@@ -608,8 +612,6 @@ export async function retryFailedEmails(): Promise<{
     // mail server (`HANDED_OVER`), so a crash from here leaves a row the
     // stranded-email sweep only flags. Every later write is guarded on
     // `replayClaim`, the same state.
-    // ALP-1121: `handoverState` is part of the guard because the claim writes
-    // over it and `recordReplayFailure` reads it from this run's copy of the row.
     const claimState = replayClaimState(emailLog.attempts + 1, new Date());
     const replayClaim: ReplayClaim = { id: emailLog.id, ...claimState };
     const claim = await prisma.emailLog.updateMany({

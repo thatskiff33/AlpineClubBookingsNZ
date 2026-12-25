@@ -357,8 +357,8 @@ whose role can **edit** Support & System gets an email about it:
   sent again by itself. Ask the recipient, or check the booking, before you
   choose **Try again**: the confirmation warns that they may receive it twice.
   If they have it, choose **Archive**. If you try again and that copy fails, the
-  row comes back with the same note and the same email goes out, because the
-  first copy may still have arrived. The failure reason is then the new
+  row comes back with the same note and the same admins are told again, because
+  the first copy may still have arrived. The failure reason is then the new
   attempt's own (ALP-1121).
 - A failure reason starting **Never sent** means it never reached the mail
   server and no copy was kept. Some features send their email again by
