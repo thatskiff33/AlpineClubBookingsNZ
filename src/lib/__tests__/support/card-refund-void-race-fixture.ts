@@ -33,6 +33,15 @@ export interface SeededNote {
 /** What an officer picks, as the answer route passes it on. */
 export type FixtureAnswer = { answer: "fresh-note" } | { answer: "recorded-in-xero"; creditNoteNumber: string } | { answer: "none-needed"; reason: string };
 
+/** A sales invoice an officer made in Xero themself, for the member's contact unless told otherwise. */
+export interface HandMadeInvoice {
+  id: string;
+  cents: number;
+  status?: string;
+  type?: string;
+  contactId?: string;
+}
+
 export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   assertSafeRaceDbUrl(RACE_DB_URL, label);
   process.env.DATABASE_URL = RACE_DB_URL;
@@ -47,6 +56,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   let refunds = 0;
   let made: Array<{ id: string; cents: number }> = [];
   let handMade: Array<{ id: string; cents: number; status: string }> = [];
+  let handMadeInvoices: HandMadeInvoice[] = [];
 
   async function clear() {
     await prisma.xeroSyncOperation.deleteMany({ where: { localId: { startsWith: prefix } } });
@@ -63,6 +73,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     refunds = 0;
     made = [];
     handMade = [];
+    handMadeInvoices = [];
   }
 
   async function remove() {
@@ -264,6 +275,28 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     correlationKey: `${prefix}-reversal`, idempotencyKey: `${prefix}-reversal`,
   });
 
+  /**
+   * The payment's `nth` refund, made by the app, fails at Stripe and is given up on, and the treasurer closes it
+   * "Paid another way" for its whole amount, through the real doors. Returns the rows the close queued.
+   */
+  async function failAndCloseRefund(nth: number) {
+    await stripeFailsRefund(nth, { byTheApp: true });
+    const owed = await prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { paymentId, idempotencyKey: { contains: `re_${prefix}_${nth}` } } });
+    await prisma.paymentRecoveryOperation.update({ where: { id: owed.id }, data: { status: "FAILED", attempts: 5, nextRetryAt: null } });
+    const { closeCardRefundPaidAnotherWay } = await import("@/lib/card-refund-paid-another-way");
+    const closed = await closeCardRefundPaidAnotherWay({
+      operationId: owed.id, amountCents: owed.amountCents, paidBack: "full", expectedOwedCents: owed.amountCents, note: `${prefix} bank transfer`, actingMemberId: memberId,
+    });
+    const queued = (queueType: string) => prisma.xeroSyncOperation.findFirst({ where: { localId: paymentId, queueType, status: "PENDING" }, orderBy: { createdAt: "desc" } });
+    return { closed, reversal: await queued("CARD_REFUND_REVERSAL_INVOICE"), bankNote: await queued("REFUND_CREDIT_NOTE") };
+  }
+
+  /** An invoice the officer has made in Xero themself. Returns its number. */
+  const invoiceMadeInXero = (invoice: HandMadeInvoice) => {
+    handMadeInvoices = [...handMadeInvoices.filter(({ id }) => id !== invoice.id), invoice];
+    return `INV-${invoice.id}`;
+  };
+
   /** The REAL outbox over the fake Xero (`withFakeXero`). */
   const runQueuedNotes = (whileCreating?: () => Promise<void>) =>
     withFakeXero(async () => {
@@ -274,6 +307,10 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   const asXeroNote = ({ id, cents, status }: (typeof handMade)[number]) => ({
     creditNoteID: id, creditNoteNumber: `CN-${id}`, status, type: "ACCRECCREDIT", total: cents / 100, remainingCredit: cents / 100, payments: [], allocations: [],
     updatedDateUTC: new Date("2026-06-30T00:00:00.000Z"), contact: { contactID: `contact-${prefix}` },
+  });
+
+  const asXeroInvoice = ({ id, cents, status = "AUTHORISED", type = "ACCREC", contactId = `contact-${prefix}` }: HandMadeInvoice) => ({
+    invoiceID: id, invoiceNumber: `INV-${id}`, status, type, total: cents / 100, date: "2026-06-30", contact: { contactID: contactId }, payments: [],
   });
 
   let xeroIsFake = false;
@@ -294,7 +331,11 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
       // The notes an officer made themself, found by number and read again by id.
       getCreditNotes: async (_tenant: string, _since: unknown, where: string) => ({ body: { creditNotes: handMade.filter(({ id }) => where.includes(`"CN-${id}"`)).map(asXeroNote) } }),
       getCreditNote: async (_tenant: string, id: string) => ({ body: { creditNotes: handMade.filter((note) => note.id === id).map(asXeroNote) } }),
-      getInvoice: async () => ({ body: { invoices: [{ contact: { contactID: `contact-${prefix}` } }] } }),
+      getInvoices: async (_tenant: string, _since: unknown, where: string) => ({ body: { invoices: handMadeInvoices.filter(({ id }) => where.includes(`"INV-${id}"`)).map(asXeroInvoice) } }),
+      getInvoice: async (_tenant: string, id: string) => {
+        const own = handMadeInvoices.filter((invoice) => invoice.id === id).map(asXeroInvoice);
+        return { body: { invoices: own.length > 0 ? own : [{ contact: { contactID: `contact-${prefix}` } }] } };
+      },
     };
     const apiClient = await import("@/lib/xero-api-client");
     const contacts = await import("@/lib/xero-contacts");
@@ -319,7 +360,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
 
   return {
     prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, stripeFailsRefund, appReplaysRefund, accountCredit, setRefundedTotal, note, linkOf, inboundVoid,
-    gap, asked, answer, noteMadeInXero, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, reversalRow, runQueuedNotes, withFakeXero,
+    gap, asked, answer, noteMadeInXero, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, reversalRow, failAndCloseRefund, invoiceMadeInXero, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,
   };

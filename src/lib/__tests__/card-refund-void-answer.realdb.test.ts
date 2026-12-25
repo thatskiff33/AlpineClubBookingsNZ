@@ -531,7 +531,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await markerOf(`${P}-n50`)).toBeNull();
         expect((await f.linkOf(`${P}-n50`)).updatedAt).toEqual(updatedAt);
         expect(await f.gap()).toMatchObject({ uncoveredCents: 5_000, awaitingOfficerCents: 5_000, noneNeededCents: 0 });
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
 
         await f.runQueuedNotes();
         expect(madeCents()).toEqual([]);
@@ -562,7 +562,7 @@ let f: CardRefundVoidRaceFixture;
         await f.cardRefund(5_000);
         await f.note({ id: `${P}-other`, cents: 5_000, state: "voided" });
         await f.stripeFailsRefund(2, { byTheApp: true });
-        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n50`, heldCents: 5_000, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ creditNoteNumber: `CN-${P}-n50`, heldCents: 5_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
 
         await f.answer(`${P}-n50`, picked);
         await f.runQueuedNotes();

@@ -424,6 +424,10 @@ export interface XeroOperation {
   resolveCreditNoteAmountCents: number | null
   /** #4421: why Resolve will be refused, said before the officer types anything. */
   resolveRefusal: string | null
+  /** ALP-1102: a failed card refund's reversal with no invoice on record: Resolve asks whether one was made for this much. Resolved rows ask too. */
+  resolveReversalInvoiceAmountCents: number | null
+  /** ALP-1102: an officer said none was made; its number can still be recorded. */
+  reversalSaidNoneMade: boolean
 }
 
 export interface XeroInboundEvent {

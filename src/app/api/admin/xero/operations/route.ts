@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
-import { resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
+import { failuresToActOnWhere, resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
 import logger from "@/lib/logger";
 import { applyXeroOrgShortCode, buildXeroObjectUrl } from "@/lib/xero-links";
 import { getXeroOrgShortCode } from "@/lib/xero-link-short-code";
@@ -11,6 +11,8 @@ import { heldCardNoteFields, readHeldCardNoteRows } from "@/lib/card-refund-void
 import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
+import { readResolveReversalPrompts } from "@/lib/xero-resolve-reversal-invoice";
+import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { findSupersededRefundNoteRowIds } from "@/lib/xero-operation-resolve-guards";
 import {
   endOfClubDayInclusive,
@@ -111,13 +113,16 @@ export async function GET(request: NextRequest) {
     let hiddenFailedCount = 0;
 
     if (failureState !== "all") {
+      // ALP-1102: a reversal resolved by hand that does not say whether its
+      // invoice was made still needs an officer, so it stays on this list.
+      const unstatedIds = await readUnstatedReversalRowIds(prisma);
       const failureCandidates = await prisma.xeroSyncOperation.findMany({
         where: {
           ...where,
           status: "FAILED",
-          // Manually-resolved operations are no longer active/repaired/superseded
+          // Other manually-resolved operations are no longer active/repaired/superseded
           // failures, so keep them out of the failure-state filters entirely.
-          manuallyResolvedAt: null,
+          ...failuresToActOnWhere(unstatedIds),
         },
         orderBy: { createdAt: "desc" },
       });
@@ -130,7 +135,7 @@ export async function GET(request: NextRequest) {
       // The candidate query above already drops manually-resolved rows, so
       // they are counted separately: both kinds are the rows the filter hides.
       const resolvedHidden = await prisma.xeroSyncOperation.count({
-        where: { ...where, status: "FAILED", manuallyResolvedAt: { not: null } },
+        where: { ...where, status: "FAILED", manuallyResolvedAt: { not: null }, id: { notIn: unstatedIds } },
       });
       hiddenFailedCount = failureCandidates.length - filteredFailures.length + resolvedHidden;
     } else {
@@ -160,6 +165,8 @@ export async function GET(request: NextRequest) {
     const superseded = await findSupersededRefundNoteRowIds(
       operations.filter((operation) => refundNoteResolveShape(operation).kind === "asks-number"),
     );
+
+    const reversalPrompt = await readResolveReversalPrompts(operations);
 
     // #6010 (`INV-ADDPAY-069`): a card note a voided note holds back waits for
     // an officer: neither finished nor broken, and not worth a Retry.
@@ -191,6 +198,7 @@ export async function GET(request: NextRequest) {
         // note's number (and for what amount) or will be refused, so the
         // panel and the resolve route agree.
         ...resolveCreditNotePrompt(operation, superseded.has(operation.id)),
+        ...reversalPrompt(operation.id),
       })),
       total,
       hiddenFailedCount,

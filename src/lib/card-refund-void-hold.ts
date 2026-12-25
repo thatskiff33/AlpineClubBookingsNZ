@@ -44,7 +44,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type VoidedLink } from "@/lib/bank-refund-void-marker";
+import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type BankRefundVoidMarkerOutcome, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
 import { readRefundNoteWording, type RefundMethod, type RefundNoteWording } from "@/lib/xero-refund-method";
 import {
@@ -172,6 +172,48 @@ export function cardRefundGapCents(uncoveredCents: number, closesUncoveredCents:
   return Math.max(0, uncoveredCents - closesUncoveredCents);
 }
 
+type VoidedNoteRecord = Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId" | "paidByBank" | "noteWording"> & { closeId: string | null };
+
+/** What one voided note was for, as its create row or its hand-made link records it. */
+async function readVoidedNoteRecord(db: HoldStore, paymentId: string, link: VoidedLink): Promise<VoidedNoteRecord> {
+  const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
+  const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
+  const onLink = asRecord(link.metadata);
+  const named = (key: string) => readString(raisedBy?.[key]) ?? readString(onLink?.[key]);
+  const closeId = named("paidAnotherWayTaskId");
+  const refundMethod = named("refundMethod");
+  const paidByBank = closeId !== null || refundMethod === ("internet-banking" satisfies RefundMethod);
+  const noteWording = readRefundNoteWording({ refundMethod, noteWording: named("noteWording") }) ?? null;
+  return { closeId, amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank, noteWording };
+}
+
+/** A voided card refund note whose answer left its refund to another note: it holds nothing back, so `notes` leaves it out. */
+export interface ReplacedVoidedNote {
+  link: VoidedLink;
+  amountCents: number | null;
+  /** What the answer was about, or null when that cannot be read. */
+  answeredCents: number | null;
+}
+
+/**
+ * The payment's voided card refund notes answered "make a new note" or "already
+ * made", a close's left out. Read only where cover was taken off since
+ * (`askAgainForReturnedMoney`): the answer may have been about part of the note.
+ */
+export async function readReplacedVoidedNotes(db: HoldStore, paymentId: string): Promise<ReplacedVoidedNote[]> {
+  const links = (await db.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId }, select: VOIDED_LINK_SELECT })) ?? [];
+  const replaced: ReplacedVoidedNote[] = [];
+  for (const link of links) {
+    const marker = readBankRefundVoidMarker(link.metadata);
+    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || !marker || !REPLACED_OUTCOMES.has(marker.outcome)) continue;
+    const { closeId, amountCents } = await readVoidedNoteRecord(db, paymentId, link);
+    if (closeId === null) replaced.push({ link, amountCents, answeredCents: heldCentsOrNull(marker.amountCents) });
+  }
+  return replaced;
+}
+
+const REPLACED_OUTCOMES: ReadonlySet<BankRefundVoidMarkerOutcome> = new Set(["fresh-note", "recorded-in-xero"]);
+
 /**
  * What the voided refund notes on one card payment hold back. `cardGapCents`
  * is the card refund money no note covers: the payment's gap less its closes'
@@ -198,18 +240,12 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
   if (payment?.source !== "STRIPE") return hold;
 
   const pools = new Map<string | null, NoteToShare[]>();
-  const read = new Map<string, Pick<CardRefundVoidedNote, "amountCents" | "paymentIntentId" | "creditsInvoiceId" | "paidByBank" | "noteWording">>();
+  const read = new Map<string, Omit<VoidedNoteRecord, "closeId">>();
   for (const link of voided) {
     const marker = readBankRefundVoidMarker(link.metadata);
-    const amountCents = readableCents(await recordedRefundNoteAmountCents(paymentId, link, db));
-    const raisedBy = asRecord((await readRefundNoteRaisingRow(paymentId, link.xeroObjectId, db))?.requestPayload);
-    const onLink = asRecord(link.metadata);
-    const named = (key: string) => readString(raisedBy?.[key]) ?? readString(onLink?.[key]);
-    const closeId = named("paidAnotherWayTaskId");
-    const refundMethod = named("refundMethod");
-    const paidByBank = closeId !== null || refundMethod === ("internet-banking" satisfies RefundMethod);
-    const noteWording = readRefundNoteWording({ refundMethod, noteWording: named("noteWording") }) ?? null;
-    read.set(link.id, { amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank, noteWording });
+    const { closeId, ...note } = await readVoidedNoteRecord(db, paymentId, link);
+    const { amountCents } = note;
+    read.set(link.id, note);
     const pool = pools.get(closeId) ?? [];
     const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? amountCents;
     pool.push({ link, capCents, noneNeeded: marker !== null });

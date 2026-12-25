@@ -1,0 +1,65 @@
+/**
+ * ALP-1102 (`INV-INT-028`, `INV-PAY-151`): what "Resolve by hand" says about a
+ * failed card refund's reversal invoice. Client-safe: the resolve module and
+ * the Xero operations panel's dialog both read it.
+ */
+import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+
+export const EXAMPLE_INVOICE_NUMBER = "INV-0123";
+
+/** Xero's own limit on an invoice number. */
+export const HAND_MADE_INVOICE_NUMBER_MAX = 255;
+
+export const RESOLVE_REVERSAL_MADE_LABEL = "I made the invoice in Xero";
+export const RESOLVE_REVERSAL_NONE_LABEL = "No invoice was made";
+
+/** The dialog's two answers. `amount` is formatted. */
+export function resolveReversalAnswerCopy(amount: string): Record<"made" | "none", { label: string; help: string }> {
+  return {
+    made: {
+      label: RESOLVE_REVERSAL_MADE_LABEL,
+      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its number, contact and amount.`,
+    },
+    none: {
+      label: RESOLVE_REVERSAL_NONE_LABEL,
+      help: "Look in Xero first, on the member's contact: the app may have made it before this job failed. The refund's credit note then stays counted, unless it has been voided in Xero.",
+    },
+  };
+}
+
+/** Why the dialog asks. */
+export function resolveReversalQuestionContext(amount: string): string {
+  return `A card refund failed after its credit note reached Xero. This job puts that ${amount} back with an invoice. The app must know whether that invoice was made, or other refunds on the payment can end up with too little credit in Xero.`;
+}
+
+/** Under a row that was resolved by hand and still does not say. */
+export const RESOLVE_REVERSAL_NOT_STATED_NOTICE = "Resolved by hand, but nobody has said whether its invoice was made in Xero. Refund credit notes on this payment wait on that.";
+export const RESOLVE_REVERSAL_SAY_LABEL = "Say if it was made";
+/** Under a row whose answer was "none": an invoice found since can still be recorded. */
+export const RESOLVE_REVERSAL_SAID_NONE_NOTICE = "An officer said no invoice was made in Xero.";
+export const RESOLVE_REVERSAL_RECORD_LABEL = "Record its invoice";
+
+export const RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE = `This job puts a failed card refund's money back with an invoice in Xero. Type that invoice's number (for example ${EXAMPLE_INVOICE_NUMBER}) if one was made, or say that none was made.`;
+export const RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE = "Give the invoice's number, or say that none was made, not both.";
+export const RESOLVE_REVERSAL_NOT_ASKED_MESSAGE = "This job does not ask for a reversal invoice. Reload it and check before resolving.";
+export const RESOLVE_REVERSAL_CHANGED_MESSAGE = "This Xero operation changed while it was being resolved, and it may have made its invoice in Xero. Nothing was recorded. Reload it and check Xero before resolving.";
+export const RESOLVE_REVERSAL_BUSY_MESSAGE = "This payment is being updated right now, so nothing was recorded. Try again in a minute.";
+export const RESOLVE_REVERSAL_NUMBER_INVALID_MESSAGE = `Type the invoice's number as Xero shows it, for example ${EXAMPLE_INVOICE_NUMBER}.`;
+export const RESOLVE_REVERSAL_NUMBER_EDGE_SPACE_MESSAGE = "The invoice number starts or ends with a space. Remove it and try again.";
+export const RESOLVE_REVERSAL_SAID_NONE_MESSAGE = "Recorded: no reversal invoice was made in Xero, so the failed refund's credit note still counts.";
+export const RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE = "An officer already said no reversal invoice was made for this job.";
+
+/** What a second officer is told once the close's reversal invoice is on record. */
+export function reversalInvoiceOnRecordMessage(recordedNumber: string | null): string {
+  return `This failed refund's reversal invoice is already on record${recordedNumber ? ` as ${recordedNumber}` : ""}. Check Xero: if that is not the right invoice, ask the treasurer.`;
+}
+
+export function reversalInvoiceUsedElsewhereMessage(invoiceNumber: string): string {
+  return `Invoice ${invoiceNumber} is already recorded here for something else, so it cannot also be this reversal. Check the number.`;
+}
+
+/** What the officer is told once the invoice is recorded, and whether a voided refund note is now to be asked about. */
+export function reversalInvoiceRecordedMessage(parts: { invoiceNumber: string; askAgain: boolean }): string {
+  const recorded = `Invoice ${parts.invoiceNumber} is recorded as this reversal, so the failed refund's credit note no longer counts.`;
+  return parts.askAgain ? `${recorded} Another refund on this payment had its credit note voided, and more of it now needs an answer: it is on Stuck States under "${CARD_REFUND_VOIDS_TITLE}".` : recorded;
+}

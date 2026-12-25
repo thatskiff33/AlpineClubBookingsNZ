@@ -307,9 +307,11 @@ export function cardRefundVoidQuestionContext(parts: { bookingReference: string;
   return `Booking ${parts.bookingReference}. ${refunded} ${RETIRED_NOTE_NO_NEW_NOTE} If Xero has a different credit note for it, choose "${CARD_REFUND_VOID_ALREADY_MADE_LABEL}".`;
 }
 
-/** Said of a note asked about twice: money an officer said needs none may come back, because a refund on the payment failed or its Xero receipt was voided; or a note made for it since leaves a later refund waiting. */
-export function cardRefundVoidAskedAgainMessage(reason: string | null): string {
-  return `An officer said before that no credit note was needed${reason ? ` ("${reason}")` : ""}. Since then a card refund on this payment failed, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`;
+/** Said of a note asked about twice: money an officer said needs none may come back, because a refund on the payment failed or its Xero receipt was voided; or a note made for it since leaves a later refund waiting. Or, whatever was answered, a failed refund's reversal invoice was recorded, so its note stopped covering this one (ALP-1102). */
+export function cardRefundVoidAskedAgainMessage({ answer, reason }: { answer: CardRefundVoidAnswer; reason: string | null }): string {
+  const quoted = reason ? ` ("${reason}")` : "";
+  if (answer === "none-needed") return `An officer said before that no credit note was needed${quoted}. Since then a card refund on this payment failed or had its reversal invoice recorded, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`;
+  return `An officer already answered for part of this refund${quoted}, and that part is dealt with. Since then the reversal invoice of a failed refund on this payment was recorded, so that refund's credit note no longer covers the rest. Answer for this amount only.`;
 }
 
 /** The dialog's line when the amount moves while it is open. */

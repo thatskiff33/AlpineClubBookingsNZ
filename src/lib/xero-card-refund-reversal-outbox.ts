@@ -98,7 +98,7 @@ export async function readUnstatedReversalRowIds(
 /** The reversal rows whose invoice may yet stand in Xero with no link here: see `readPendingCardRefundReversalCents`. */
 async function readPendingReversalRows(
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,
-  where: Pick<Prisma.XeroSyncOperationWhereInput, "localId" | "manuallyResolvedAt">,
+  where: { localId?: string | { in: string[] }; manuallyResolvedAt?: { not: null } },
 ) {
   const rows = await db.xeroSyncOperation.findMany({
     where: {

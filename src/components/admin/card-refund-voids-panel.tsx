@@ -59,8 +59,8 @@ export interface CardRefundVoidPanelRow {
   paidByBank: boolean;
   /** An officer said the refund was handed back in cash. */
   paidInCash: boolean;
-  /** Set where an officer already said none is needed, and the money may have come back since. */
-  noneNeededBefore: { reason: string | null } | null;
+  /** Set where an officer already answered, and money has come back to this note since. */
+  answeredBefore: { answer: CardRefundVoidAnswer; reason: string | null } | null;
 }
 
 /** "voided" or "retired" for the row's note, as every per-row phrase names it. */
@@ -205,8 +205,8 @@ export function CardRefundVoidsPanel({ rows }: { rows: readonly CardRefundVoidPa
                     now has no credit note.
                   </div>
                 ) : null}
-                {row.noneNeededBefore ? (
-                  <div className="break-words text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.noneNeededBefore.reason)}</div>
+                {row.answeredBefore ? (
+                  <div className="break-words text-xs text-muted-foreground">{cardRefundVoidAskedAgainMessage(row.answeredBefore)}</div>
                 ) : null}
               </div>
               <ViewOnlyActionButton

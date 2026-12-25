@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { adminListPageField } from "@/lib/admin-list-page";
 import { HAND_MADE_CREDIT_NOTE_NUMBER_MAX } from "@/lib/bank-refund-void-follow-up-copy";
+import { HAND_MADE_INVOICE_NUMBER_MAX } from "@/lib/xero-resolve-reversal-copy";
 import { dateOnlyStringSchema } from "@/lib/date-only-schema";
 import { seasonYearQuerySchema } from "@/lib/season-year-range";
 import { XERO_OPERATION_REASON_MAX, XERO_OPERATION_REASON_MIN } from "@/lib/xero-operation-resolution";
@@ -89,6 +90,11 @@ export const xeroOperationResolveBodySchema = z.object({
   // Kept as typed: the check refuses a space at either end and says so, so the
   // number recorded is the one Xero was asked for (`xero-where.ts`).
   creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).optional(),
+  // ALP-1102: asked of a failed card refund's reversal, exactly one of the two:
+  // the number of the invoice made in Xero, kept as typed for the same reason,
+  // or that none was made (`resolveReversalInvoice`). Refused for every other row.
+  reversalInvoiceNumber: z.string().max(HAND_MADE_INVOICE_NUMBER_MAX).optional(),
+  noReversalInvoiceMade: z.literal(true).optional(),
 });
 
 // --- One record's Xero activity ---------------------------------------------
