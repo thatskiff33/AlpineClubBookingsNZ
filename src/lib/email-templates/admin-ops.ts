@@ -21,6 +21,7 @@ import {
   multilineBlock,
   paragraph,
 } from "./layout";
+import type { WithheldEmailNextStep } from "@/lib/email/withheld-next-step";
 import { emailPalette } from "@/lib/email-theme";
 import {
   FOOD_ORDER_NO_NOTE_TEXT,
@@ -277,6 +278,10 @@ export function websiteContactTemplate(data: {
   `);
 }
 
+/** For an email no job re-sends from a kept copy: its own feature may still send a new one. */
+const CHECK_FOR_A_NEWER_COPY =
+  "Some features send it again themselves, so check the recipient has not had a newer copy before you send a fresh one.";
+
 /**
  * `admin-email-failure`, as the retry cron sends it: a member's email has now
  * failed EMAIL_RETRY_MAX_ATTEMPTS times and will not be tried again.
@@ -314,7 +319,7 @@ export function adminEmailDeliveryFailedTemplate(data: {
     return layout(`
       ${heading("Email Delivery Permanently Failed")}
       ${paragraph(
-        `${who} was never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. Some features send it again themselves, so check the recipient has not had a newer copy before you send a fresh one.`,
+        `${who} was never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. ${CHECK_FOR_A_NEWER_COPY}`,
       )}
     `);
   }
@@ -325,6 +330,37 @@ export function adminEmailDeliveryFailedTemplate(data: {
     )}
   `);
 }
+
+/**
+ * What officers are told for each next step. Every sentence has to hold however
+ * late it is read, so an email another job sends is never called unsent for
+ * good, and only `by-hand` says to send a fresh one straight away.
+ */
+const WITHHELD_EMAIL_WORDING: Record<WithheldEmailNextStep, { outcome: string; whatToDo: string }> = {
+  "retry-job": {
+    outcome:
+      "An email about a booking was held back. The app tries it again by itself, so do not send it again yourself: the recipient could get it twice.",
+    whatToDo:
+      "The next try is usually within the hour, so it may already have happened. It reads the setting first. If the setting is off, the email is sent, unless another check stops it, such as a blocked address. If it is on, the email is not sent. If it still cannot be read, the email stays held back and the app tries again about every 30 minutes, without another alert like this one. If the recipient needs the information sooner, contact them directly.",
+  },
+  "own-feature": {
+    outcome:
+      "An email about a booking was held back. The part of the app that sends it normally sends a new one by itself, so do not send one yourself yet: the recipient could get it twice.",
+    whatToDo:
+      'The new one usually goes within a day, once the setting can be read and is off. If the recipient still has not had it after that, check the booking and, if "No emails" is off, send a fresh one. If they need the information sooner, contact them directly.',
+  },
+  "not-recorded": {
+    outcome:
+      "An email about a booking was held back, and the app could not confirm that it had recorded it. It may or may not be sent later by itself, so do not send it again straight away: the recipient could get it twice.",
+    whatToDo:
+      'Once the app has been working normally for a few hours, ask the recipient whether the email arrived. If it did not, check the booking and, if "No emails" is off, send a fresh one. If they need the information sooner, contact them directly.',
+  },
+  "by-hand": {
+    outcome:
+      "An email about a booking was NOT sent. The app kept no copy of it, so it will NOT be retried automatically.",
+    whatToDo: `Check the booking. If "No emails" is on, leave it: the email was meant to be withheld. If it is off, the email still needs to go. ${CHECK_FOR_A_NEWER_COPY}`,
+  },
+};
 
 /**
  * `admin-email-failure`, as the FAIL-CLOSED path sends it: a booking's
@@ -346,21 +382,24 @@ export function adminEmailDeliveryFailedTemplate(data: {
  * are escaped and the body uses the shared club shell.
  */
 export function adminEmailWithheldTemplate(data: {
+  /** The email's human name (`withheldEmailDisplayName`). */
+  emailName: string;
   templateName: string;
   bookingId: string;
+  nextStep: WithheldEmailNextStep;
 }): string {
+  const { outcome, whatToDo } = WITHHELD_EMAIL_WORDING[data.nextStep];
   return layout(`
     ${heading("Email Withheld")}
-    ${paragraph(
-      "An email to a member was NOT sent and will NOT be retried automatically.",
-    )}
+    ${paragraph(outcome)}
     ${infoTable([
+      { label: "Email", value: escapeHtml(data.emailName) },
       { label: "Template", value: escapeHtml(data.templateName) },
       { label: "Booking", value: escapeHtml(data.bookingId) },
     ])}
     ${paragraph(
-      `The booking's "No emails" setting could not be read, so the system withheld the message rather than risk sending one that was meant to be held back. ` +
-        "The setting itself may well be off — check the booking, then re-send the message if it is.",
+      `The booking's "No emails" setting could not be read, so the app held the email back rather than risk sending one that was meant to be withheld. The setting itself may well be off.`,
     )}
+    ${paragraph(whatToDo)}
   `);
 }

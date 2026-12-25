@@ -1374,22 +1374,28 @@ const MOVED_SEND_SITE_CASES: EmailRenderCase[] = [
         stranded: "never_sent",
       }),
   },
-  {
-    id: "adminEmailWithheldTemplate:minimal",
-    fn: "adminEmailWithheldTemplate",
-    render: () =>
-      adminEmailWithheldTemplate({
-        templateName: "booking-confirmed",
-        bookingId: "bkg_example",
-      }),
-  },
+  ...(["retry-job", "own-feature", "not-recorded", "by-hand"] as const).map(
+    (nextStep): EmailRenderCase => ({
+      id: `adminEmailWithheldTemplate:${nextStep}`,
+      fn: "adminEmailWithheldTemplate",
+      render: () =>
+        adminEmailWithheldTemplate({
+          emailName: "Booking Confirmed",
+          templateName: "booking-confirmed",
+          bookingId: "bkg_example",
+          nextStep,
+        }),
+    }),
+  ),
   {
     id: "adminEmailWithheldTemplate:escaping",
     fn: "adminEmailWithheldTemplate",
     render: () =>
       adminEmailWithheldTemplate({
+        emailName: `Booking <&"' Confirmed`,
         templateName: `booking<&"'confirmed`,
         bookingId: `bkg_<&"'example`,
+        nextStep: "by-hand",
       }),
   },
 ];
