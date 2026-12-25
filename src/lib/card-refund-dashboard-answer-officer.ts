@@ -29,6 +29,7 @@ import {
   deadCardRefundStillOwed,
   type DeadCardRefundPayment,
 } from "@/lib/card-refund-dead-row";
+import { getClubFormat } from "@/lib/club-format-settings";
 import { DASHBOARD_REFUND_BEING_SENT, dashboardRefundRefusedAdvice, dashboardRefundUndoRefused } from "@/lib/dashboard-refund-match-note";
 import { planOnceMarkReleased } from "@/lib/card-refund-moved-debt";
 import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
@@ -261,6 +262,7 @@ export async function undoDashboardRefundAnswer(input: {
   if (!dashboardAnswerDelegate(prisma)) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
   const exhaustion: DashboardAnswerExhaustionAlert[] = [];
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
+  const format = await getClubFormat(); // likewise: it reads through the module-level client
   const owedAgain = await prisma.$transaction(async (tx) => {
     const table = dashboardAnswerDelegate(tx);
     if (!table) throw new DeadCardRefundActionError(NOTHING_TO_UNDO, 409);
@@ -297,8 +299,7 @@ export async function undoDashboardRefundAnswer(input: {
       const refusal = openMatchUndoRefusal(payment, match, undone.plan, undone.paidBy);
       if (refusal !== null) {
         const equalDebt = hasEqualDebt(payment, match, await cardRefundCameOffRowIds(tx, operation.idempotencyKey));
-        const { getClubFormat } = await import("@/lib/club-format-settings");
-        const equalDebtAmount = equalDebt ? formatCents(prior.amountCents, await getClubFormat()) : null;
+        const equalDebtAmount = equalDebt ? formatCents(prior.amountCents, format) : null;
         throw new DeadCardRefundActionError(dashboardRefundUndoRefused({ refusal, stripeRefundId: prior.stripeRefundId, equalDebtAmount, stillOpen: true }), 409);
       }
       if (!(await writeAnsweredPlan(tx, operation, undone.plan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
@@ -306,9 +307,7 @@ export async function undoDashboardRefundAnswer(input: {
         const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
         if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
         const { markPaymentRecoveryOperationFailed } = await import("@/lib/payment-recovery");
-        const { getClubFormat } = await import("@/lib/club-format-settings");
         const message = "The Stripe refund link was undone, so automatic retries stay stopped.";
-        const format = await getClubFormat();
         const outcome = await markPaymentRecoveryOperationFailed({
           operation: full,
           message,
