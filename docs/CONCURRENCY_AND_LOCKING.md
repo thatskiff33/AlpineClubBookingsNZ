@@ -236,6 +236,12 @@ answers from the first booking.
 creates**: a waitlist press that wrote it first would hold the pair while waiting
 for a promo row the other press holds, and deadlock with it. The looks before and
 after the transaction take no lock.
+**The booking row always comes before the press row.** Deleting a draft locks its
+booking, then its press through `SET NULL`, so a member merge resolves press
+collisions straight after `applyMoves`, not with its other resolvers: the other
+way round, merging an officer's duplicate account deadlocked with the deletion of
+a draft that officer had saved. Raced in
+`booking-create-same-press.realdb.test.ts`.
 
 **A waitlist position read takes no lock** (#5402, `INV-CAP-041`). The position
 is display only and drives no decision, so a screen or API reads it through
@@ -4226,6 +4232,7 @@ lockAdultMemberHostingPolicySet(tx)                              policy config
               one sorted `FOR NO KEY UPDATE SKIP LOCKED` inside this attempt;
               a shortfall rolls the attempt back and waits for that one
               booking while holding no rows, #4860)
+        then the `BookingCreateRequest` collisions (ALP-1093)
   → master/loser/ancillary `Member … FOR UPDATE`, all at once:     member rows
         sorted SKIP LOCKED attempts in a savepoint, waiting for one
         skipped row at a time while holding none (#4855, 10s, T6)

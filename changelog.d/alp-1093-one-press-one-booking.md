@@ -7,5 +7,6 @@
   emails nothing more. If the party, dates, price or options changed in between, or
   a different button was pressed, the page says what the earlier press did, offers a
   button to open it, and makes a separate one only if the button is pressed again. Two bookings made on
-  purpose are still two bookings. A page that was open during the upgrade behaves
+  purpose are still two bookings. The protection needs the site to be served from
+  a secure (https) address. A page that was open during the upgrade behaves
   as before until it is reloaded. Nothing to do after upgrading.
