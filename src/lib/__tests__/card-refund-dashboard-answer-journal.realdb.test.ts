@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { memberMoneyEventKeys, postMemberMoneyEvent, readBookingRefundCensus, reconcileMadeRefundReservations, releaseReservationByOperator } from "@/lib/member-money";
+import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyApplicationTotals, memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
@@ -938,7 +939,7 @@ const unanswered = async (debt: Debt) => {
       await recordLate(debt);
       await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000), nextRetryAt: null } });
       const posted = await events(debt);
-      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.` });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them. ${dashboardRefundRefusedAdvice(debt.refundId)}` });
       expect([await appOwes(debt), await events(debt), (await owedAgain(debt)).length]).toEqual([0, posted, 0]);
     });
 
@@ -1033,7 +1034,7 @@ const unanswered = async (debt: Debt) => {
       const refusal = "A refund that Stripe failed later is on this payment, so the app could not let you close the debt again.";
       expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: refusal });
       const before = [await events(debt), await row(debt.operationId)];
-      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: refusal });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `${refusal} ${dashboardRefundRefusedAdvice(debt.refundId)}` });
       expect([await events(debt), await row(debt.operationId)]).toEqual(before);
       expect(await owedAgain(debt)).toEqual([]);
       expect(await appOwes(debt)).toBe(1_000);
@@ -1129,7 +1130,7 @@ const unanswered = async (debt: Debt) => {
       const reserved = await db.$transaction((tx) => doors.reserveCardRefundSlice(tx, context, { paymentId: debt.paymentId, obligation: { scope: "capture-return", id: debt.row.stripePaymentIntentId, ensureFaceCents: 5_000 },
         attemptKey, senderKeyPrefix: attemptKey, paymentTransactionId: debt.row.id, amountCents: 5_000, planAttemptKeys: [attemptKey] }));
       expect(reserved).toMatchObject({ outcome: "reserved" });
-      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: "This payment has too little left to owe this amount as well as its other refunds, so the app cannot owe it to the member again." });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `This payment has too little left to owe this amount as well as its other refunds, so the app cannot owe it to the member again. ${dashboardRefundRefusedAdvice(debt.refundId)}` });
       expect(await appOwes(debt)).toBe(0);
       const { id: reservationId } = await db.memberMoneyRefundReservation.findUniqueOrThrow({ where: { attemptKey } });
       await db.$transaction((tx) => releaseReservationByOperator(tx, context, { reservationId }));
@@ -1450,7 +1451,7 @@ const unanswered = async (debt: Debt) => {
         if (state === "closed") {
           const refusal = `Stripe refund ${own}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.`;
           expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: refusal });
-          await expect(undo(owing)).rejects.toMatchObject({ status: 409, message: refusal });
+          await expect(undo(owing)).rejects.toMatchObject({ status: 409, message: `${refusal} ${dashboardRefundRefusedAdvice(debt.refundId)}` }); // the row it came off is not an equal debt
         } else {
           expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: null, alsoPaidBy: own, holdsLess: false, notClosable: false });
           await undo(owing);

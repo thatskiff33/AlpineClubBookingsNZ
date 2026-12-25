@@ -20,15 +20,12 @@ export const ALSO_PAID_TWICE_NOTE = `That refund may also be listed under "${CAR
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 
 /**
- * What an equal card refund means for paying the match's own. It says what the two still need between them, not that the
- * total the app shows is right: another refund may have paid this one too, or the payment may hold nothing, and the other
- * then reads as owed, or as $0.00, when it is not.
+ * Two debts of one amount and one refund owe the same whichever it paid (`equalDebt`): the dialog and the email say so
+ * before an Undo. It says what the two still need between them, not that the total the app shows is right: another refund
+ * may have paid this one too, or the payment may hold nothing, and the other then reads as owed, or as $0.00, when it is not.
  */
-const equalPair = (amount: string) => `beside that refund, the two need one ${amount} payment between them, and it may already have been made.`;
-
-/** Two debts of one amount and one refund owe the same whichever it paid (`equalDebt`): the dialog and the email say so before an Undo. */
 export function equalCardRefundWarning(amount: string): string {
-  return `This booking has another ${amount} card refund. If the Stripe refund was meant for that one, keep the match: ${equalPair(amount)} Undo only if it paid neither.`;
+  return `This booking has another ${amount} card refund. If the Stripe refund was meant for that one, keep the match: beside that refund, the two need one ${amount} payment between them, and it may already have been made. Undo only if it paid neither.`;
 }
 
 /** What to do where an answer is refused: the refund is named by its id, as the reason before it may name another. */
@@ -37,8 +34,23 @@ export function dashboardRefundRefusedAdvice(stripeRefundId: string): string {
 }
 
 /**
- * The whole of a refused Undo: the reason, a warning where the money may be another debt's, what to check before paying,
- * and how to close a card refund that is still open. The list, the email and the Undo itself all say it.
+ * The same, where the payment has another card refund of the amount. One instruction for each thing the refund can have
+ * been for: after "do not pay this one", the general advice's "pay them another way" would pay the member a third time.
+ */
+function equalCardRefundRefusedAdvice(stripeRefundId: string, amount: string): string {
+  return [
+    `This booking has another ${amount} card refund. If Stripe refund ${stripeRefundId} was meant for that one, do not pay this one: the two need one more ${amount} payment between them.`,
+    `Check Stripe and the bank for it, not counting Stripe refund ${stripeRefundId}. If you find it, pay nothing.`,
+    `If you don't, and the other card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} as still owed, do what its row says.`,
+    "If it is not listed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site.",
+    `If Stripe refund ${stripeRefundId} was for something else altogether, check for a payment of this card refund, not counting Stripe refund ${stripeRefundId} or a payment of the other one.`,
+    `If there is none, pay the member ${amount} another way, not in Stripe, and record it in your accounts, because the app will not record it.`,
+  ].join(" ");
+}
+
+/**
+ * The whole of a refused Undo: the reason, what to check before paying, and how to close a card refund that is still
+ * open. The list, the email and the Undo itself all say it.
  */
 export function dashboardRefundUndoRefused({ refusal, stripeRefundId, equalDebtAmount, stillOpen }: {
   refusal: string;
@@ -50,9 +62,8 @@ export function dashboardRefundUndoRefused({ refusal, stripeRefundId, equalDebtA
 }): string {
   return [
     refusal,
-    ...(equalDebtAmount === null ? [] : [`This booking has another ${equalDebtAmount} card refund. If Stripe refund ${stripeRefundId} was meant for that one, do not pay this one as well: ${equalPair(equalDebtAmount)}`]),
-    dashboardRefundRefusedAdvice(stripeRefundId),
-    ...(stillOpen ? [`Then, once the card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} and reads nothing left owed, close it there with Nothing left owed.`] : []),
+    equalDebtAmount === null ? dashboardRefundRefusedAdvice(stripeRefundId) : equalCardRefundRefusedAdvice(stripeRefundId, equalDebtAmount),
+    ...(stillOpen ? [`Then, once the card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} and reads nothing left owed, close it there with Nothing left owed. If it is never listed, tell whoever looks after the site.`] : []),
   ].join(" ");
 }
 

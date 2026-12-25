@@ -153,14 +153,13 @@ describe("the officers' email of a match", () => {
     expect(sendToAdmins.mock.calls[0][0].templateData.correctionNote).toContain("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: beside that refund, the two need one $80.00 payment between them, and it may already have been made. Undo only if it paid neither.");
   });
 
-  it("MUTATION: warns of it before saying to pay, where the match can't be undone either", async () => {
+  it("MUTATION: says what to pay in each case, in place of the general advice, where the match can't be undone either", async () => {
     const two = record({ tookCents: 8_000 });
     two.payment.recoveryOperations.push({ ...two.payment.recoveryOperations[0], id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 } as never] });
     db.findFirst.mockResolvedValue(two);
     await send();
     const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
-    expect(correctionNote).toContain(`${MATCH_NOTHING_LEFT} This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $80.00 payment between them, and it may already have been made. Check Stripe and the bank`);
-    expect(correctionNote).not.toContain("Then, once the card refund is listed"); // the email's body already says how to close one
+    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${MATCH_NOTHING_LEFT} This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one: the two need one more $80.00 payment between them. Check Stripe and the bank for it, not counting Stripe refund re_dash. If you find it, pay nothing. If you don't, and the other card refund is listed under Card refunds Stripe gave up on as still owed, do what its row says. If it is not listed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site. If Stripe refund re_dash was for something else altogether, check for a payment of this card refund, not counting Stripe refund re_dash or a payment of the other one. If there is none, pay the member $80.00 another way, not in Stripe, and record it in your accounts, because the app will not record it. Do not make another refund in Stripe.`);
   });
 
   it("MUTATION: is withdrawn when the match was undone before it went", async () => {

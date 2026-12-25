@@ -18,9 +18,10 @@ vi.mock("@/lib/card-refund-dashboard-answer-store", async (original) => ({
 vi.mock("@/lib/card-refund-stripe-refunds", () => ({ listRefundsOnCardCharge: listed }));
 vi.mock("@/lib/dashboard-refund-match-alert", () => ({ sendDashboardRefundMatchedAlerts: alerts }));
 
-import { CLOSED_MATCH_NOT_UNDOABLE } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, MATCH_TOO_LITTLE_LEFT } from "@/lib/card-refund-closed-match-undo";
 import { answerDashboardRefund, undoDashboardRefundAnswer } from "@/lib/card-refund-dashboard-answer-officer";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
+import { dashboardRefundRefusedAdvice, dashboardRefundUndoRefused } from "@/lib/dashboard-refund-match-note";
 import { prisma } from "@/lib/prisma";
 
 const RAISED = new Date("2026-06-20T00:00:00.000Z");
@@ -117,11 +118,20 @@ describe("undoing a match after its card refund closed", () => {
 
   it("MUTATION: refuses, writing nothing, where the payment no longer holds the 80.00, or it was closed as a group's refund", async () => {
     const short = harness({ amountCents: 15_000 }); // 70.00 left
-    await expect(undo()).rejects.toMatchObject({ status: 409 });
+    await expect(undo()).rejects.toMatchObject({ status: 409, message: `${MATCH_TOO_LITTLE_LEFT} ${dashboardRefundRefusedAdvice("re_dash")}` });
     expect(short).toEqual(nothing);
     const none = harness({ row: operation({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_other" }] }) });
-    await expect(undo()).rejects.toMatchObject({ status: 409, message: CLOSED_MATCH_NOT_UNDOABLE });
+    await expect(undo()).rejects.toMatchObject({ status: 409, message: `${CLOSED_MATCH_NOT_UNDOABLE} ${dashboardRefundRefusedAdvice("re_dash")}` });
     expect(none).toEqual(nothing);
+  });
+
+  it.each(["open", "closed"])("MUTATION: refused beside another 80.00 card refund, %s, it says what to pay in each case, and nothing of closing this one", async (state) => {
+    const other = operation({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 }], ...(state === "open" ? { status: "PENDING", succeededAt: null } : {}) });
+    const writes = harness({ others: [other], amountCents: 15_000 });
+    const message = dashboardRefundUndoRefused({ refusal: MATCH_TOO_LITTLE_LEFT, stripeRefundId: "re_dash", equalDebtAmount: "$80.00", stillOpen: false });
+    expect(message).toContain("This booking has another $80.00 card refund.");
+    await expect(undo()).rejects.toMatchObject({ status: 409, message });
+    expect(writes).toEqual(nothing);
   });
 });
 

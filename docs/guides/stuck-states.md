@@ -534,10 +534,18 @@ one of them twice. Where the booking has another card refund of the same amount,
 open or closed, the dialog and the email say so. Undo only if the Stripe refund
 paid neither.
 
-Where such a match can't be undone, the list, the email and the refusal say it too.
-If the Stripe refund was meant for the other card refund, don't pay this one as
-well. Don't go by the total shown: the other one can still read as owed when
-another Stripe refund paid this one.
+Where such a match can't be undone, first decide what the Stripe refund was for.
+
+- **The other card refund:** don't pay this one. The two need one more payment
+  between them. Check Stripe and the bank for it, not counting the matched refund.
+  - If you find it, pay nothing. If the other card refund is still listed as owed,
+    tell whoever looks after the site.
+  - If you don't, and the other is listed as still owed, do what its row says.
+  - If you don't, and it isn't listed, pay nothing yet. The app may still be sending
+    it: tell whoever looks after the site.
+- **Something else altogether:** check for a payment of this card refund. Don't
+  count the matched refund, or a payment of the other card refund. If there is none,
+  pay the member another way, not in Stripe, and record it in your accounts.
 
 #### When a match can't be undone
 
@@ -569,13 +577,16 @@ undone. One whose card refund has closed can't be undone when:
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.
 
-Where a match can't be undone, check Stripe and the bank for another payment of
-the debt, not counting the Stripe refund the message names there, which is the one
-that was matched. If there is none, the member is still out of pocket: pay them
-another way, not in Stripe, and record it in your accounts, because the app will not
-record it. If there is one, there is nothing to pay. If the card refund is still
-open, close it either way: once it is listed under **Card refunds Stripe gave up on**
-and reads **nothing left owed**, use **Nothing left owed** there.
+Unless the booking has another card refund of the same amount (above), check Stripe
+and the bank for another payment of the debt where a match can't be undone. Don't
+count the Stripe refund the message names there, which is the one that was matched.
+If there is none, the member is still out of pocket: pay them another way, not in
+Stripe, and record it in your accounts, because the app will not record it. If there
+is one, there is nothing to pay.
+
+If the card refund is still open, close it either way: once it is listed under
+**Card refunds Stripe gave up on** and reads **nothing left owed**, use **Nothing
+left owed** there. If it is never listed, tell whoever looks after the site.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,
 or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under

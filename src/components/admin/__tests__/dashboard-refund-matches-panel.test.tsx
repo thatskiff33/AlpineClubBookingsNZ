@@ -103,11 +103,11 @@ describe("the refunds matched automatically", () => {
     expect(screen.getByText(/^This card refund is being sent\./)).toBeInTheDocument();
   });
 
-  it("MUTATION: a refused match warns of another card refund of the same amount before saying to pay, and only an open one says how to close it", () => {
-    const equal = "This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $80.00 payment between them, and it may already have been made.";
-    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed.";
+  it("MUTATION: a refused match with another card refund of the same amount says what to pay in each case, in place of the general advice, and only an open one says how to close it", () => {
+    const equal = "This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one: the two need one more $80.00 payment between them. Check Stripe and the bank for it, not counting Stripe refund re_dash. If you find it, pay nothing. If you don't, and the other card refund is listed under Card refunds Stripe gave up on as still owed, do what its row says. If it is not listed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site. If Stripe refund re_dash was for something else altogether, check for a payment of this card refund, not counting Stripe refund re_dash or a payment of the other one. If there is none, pay the member $80.00 another way, not in Stripe, and record it in your accounts, because the app will not record it.";
+    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed. If it is never listed, tell whoever looks after the site.";
     render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT, equalDebt: true })]} />);
-    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${equal} ${ADVICE}`)).toBeInTheDocument();
+    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${equal}`)).toBeInTheDocument();
     cleanup();
     render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT, closed: false })]} />);
     expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${ADVICE} ${close}`)).toBeInTheDocument();

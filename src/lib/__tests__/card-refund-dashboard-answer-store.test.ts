@@ -461,7 +461,7 @@ describe("an officer's answer", () => {
     const spy = withTransaction(tx);
     await expect(
       answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 4_000, paysNone: false }),
-    ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, do not pay it again: tell whoever looks after the site\. Otherwise record that it paid none of these debts\.$/) });
+    ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, do not pay that amount again: tell whoever looks after the site, who can say what is still owed\. Otherwise record that it paid none of these debts\.$/) });
     expect(updates).toHaveLength(0);
     expect(created).toHaveLength(0);
     spy.mockRestore();
@@ -794,11 +794,11 @@ describe("an officer's answer", () => {
       spy.mockRestore();
       return { done, wrote: harness.updates.length + harness.created.length };
     };
-    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed.";
+    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed. If it is never listed, tell whoever looks after the site.";
     expect(await undo(4_000)).toEqual({ done: `${MATCH_NOTHING_LEFT} ${dashboardRefundRefusedAdvice("re_dash")} ${close}`, wrote: 0 });
-    // Two debts of one amount are what an officer is asked about, so a record of theirs is where the warning matters most.
+    // Two debts of one amount are what an officer is asked about, so a record of theirs is where saying what to pay matters most.
     const equal = { ...op, id: "op-2", succeededAt: null, idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000 }] };
-    expect(await undo(4_000, [equal])).toEqual({ done: `${MATCH_NOTHING_LEFT} This booking has another $40.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $40.00 payment between them, and it may already have been made. ${dashboardRefundRefusedAdvice("re_dash")} ${close}`, wrote: 0 });
+    expect(await undo(4_000, [equal])).toEqual({ done: `${MATCH_NOTHING_LEFT} This booking has another $40.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one: the two need one more $40.00 payment between them. Check Stripe and the bank for it, not counting Stripe refund re_dash. If you find it, pay nothing. If you don't, and the other card refund is listed under Card refunds Stripe gave up on as still owed, do what its row says. If it is not listed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site. If Stripe refund re_dash was for something else altogether, check for a payment of this card refund, not counting Stripe refund re_dash or a payment of the other one. If there is none, pay the member $40.00 another way, not in Stripe, and record it in your accounts, because the app will not record it. ${close}`, wrote: 0 });
     expect(await undo(5_500)).toEqual({ done: null, wrote: 2 }); // $15.00 left: listed at that
     expect(await undo(9_000)).toEqual({ done: null, wrote: 2 });
   });

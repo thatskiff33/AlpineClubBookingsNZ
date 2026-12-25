@@ -23,7 +23,7 @@ If you go back to the old version:
   For each one, open its card payment in Stripe and look for a refund of that amount that the app made and has not recorded. The old version does not know that such a refund paid the row the Undo raised, so it would go on listing that row as owed. If there is one, get it recorded while the new version is still running:
 
   1. In Stripe, find that card payment's `charge.refunded` events and open one whose delivery to this site failed.
-  2. Choose **Resend**. The app then records every refund on that card payment, whichever of its refunds the event was for. Stripe offers **Resend** in the Dashboard for 15 days after the event, and `stripe events resend` in its CLI for 30.
+  2. Choose **Resend**. The app then records every refund on that card payment, whichever of its refunds the event was for. Stripe offers **Resend** in the Dashboard for 15 days after the event. For 30 days its CLI can do it: `stripe events resend <event_id> --webhook-endpoint=<endpoint_id>`, with the id of this site's own endpoint. Without `--webhook-endpoint` the event goes only to the CLI's local listener, not to the site.
   3. Check **Card refunds Stripe gave up on**. If the Undo's row was open, it should now read **nothing left owed**. If it still shows money owed, do not pay it: the app may have counted that refund on another card refund. If the row was already closed by bank transfer, it is now listed under **Card refunds paid back twice**.
 
   Resending an event the app has already handled does nothing: it answers that it has seen it. If no undelivered event is left to resend, the app has no button that records the refund. Write down the row's id and the refund's id, and tell the finance officers not to pay that row.
