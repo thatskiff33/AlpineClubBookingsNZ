@@ -153,6 +153,8 @@ describe("the advisory-lock race protocol's own CI job (#5672)", () => {
     expect(OWN_JOB_FILES).toContainEqual({ file: PROTOCOL_FILE, job: RACE_PROTOCOL_JOB_ID });
     const names = steps().map((candidate) => String(candidate.name));
     // Last, right after the run, on the run's own report.
+    // MUTATION (ALP-1137): dropping the list entry fails with "expected [] to deep equally contain";
+    // removing the step with "expected [ …(2) ] to deeply equal [ …(2) ]".
     expect(names.slice(-2)).toEqual([RACE_PROTOCOL_STEP_NAME, NO_SKIP_STEP_NAME]);
     expect(step(NO_SKIP_STEP_NAME)?.run).toBe(`node scripts/ci/check-realdb-ran.mjs ${REPORT} --job ${RACE_PROTOCOL_JOB_ID}`);
   });

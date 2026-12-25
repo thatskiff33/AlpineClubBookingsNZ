@@ -123,6 +123,8 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   it("has every realdb file on disk in exactly one shard, the quarantine or the own-job list", () => {
     const dealt = shards();
     // Also names a quarantine or own-job entry whose file is gone ("not on disk").
+    // MUTATION (ALP-1137): `realdbFilesToRun` ignoring OWN_JOB_FILES names the protocol
+    // file as "shard 3, own job advisory-lock-races"; quarantining it too fails as well.
     expect(
       misplacedFiles(realdbFilesOnDisk(), { shards: dealt, quarantine: readQuarantine(), ownJobs: OWN_JOB_FILES }),
       `Each realdb file belongs in exactly one place: a ${JOB} shard (scripts/ci/realdb-files.mjs --shard), ${QUARANTINE_FILE}, or OWN_JOB_FILES in scripts/ci/realdb-files.mjs. A realdb file that no job runs is green in CI and proves nothing; fix scripts/ci/realdb-files.mjs, or quarantine the file with its issue.`,
@@ -147,6 +149,8 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   it("proves each own-job file in its own job as a shard would, and that job is required (ALP-1137)", () => {
     const { jobs } = parseWorkflowYaml(ci);
     expect(OWN_JOB_FILES.length).toBeGreaterThan(0);
+    // MUTATION (ALP-1137): the job pointed at another file, its last step removed, its
+    // RUN_CONCURRENCY_RACE_TESTS dropped, or its name taken off verify's poll each fail here.
     expect(OWN_JOB_FILES.flatMap((entry) => ownJobProblems(entry, jobs))).toEqual([]);
   });
 
@@ -182,6 +186,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     // hide another's fault; the shards are where each runs as a file.
     const imported = OWN_JOB_FILES.flatMap(({ file }) => importedTestFiles(file, stripComments(readFileSync(join(REPO_ROOT, file), "utf8"))));
     expect(imported.length, "the import scan is not vacuous").toBeGreaterThan(100);
+    // MUTATION (ALP-1137): quarantining an imported suite fails with "imported by the race protocol, but in no shard".
     const inShard = new Set(shards().flat());
     expect(imported.filter((file) => !inShard.has(file)), "imported by the race protocol, but in no shard").toEqual([]);
   }, CENSUS_TIMEOUT_MS);
