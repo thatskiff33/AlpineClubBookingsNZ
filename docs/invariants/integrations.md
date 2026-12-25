@@ -1483,23 +1483,23 @@ record is named on its row, and no run of the app makes another.
   invoice reverses one refund.
 - **How it is named.** Code `REVERSAL_INVOICE_UNRECORDED`, a message, and
   `unrecordedReversalInvoiceId` in the response payload; never `xeroObjectId`,
-  which says recorded. Texts give the Xero id and link, never the number: the
-  redactor blanks a text holding eight digits together.
+  which says recorded. Texts give the Xero id and link, never the number, over
+  which the redactor blanks a text.
 - **It is written at once.** An unresolved row becomes FAILED in the same
   guarded write, and loses another run's claim, so no later outcome lands over
-  it unless that run records its invoice first.
+  it unless that run records first.
 - **Not run again.** Retry, Requeue and Retry all refuse it, in
   `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
   and the stale reset keep the code.
 - **An officer ends it.** The named invoice's own number is accepted, unless it
   is another refund's. "None was made", or another number, only once Xero shows
-  the named invoice voided or deleted, or it is another refund's reversal.
+  the named one voided or deleted, or it is another refund's.
   Unread is refused.
 - **Cleared** by the officer's claim, or by a run that records its invoice, which
-  takes the FAILED row back. A different invoice's name is reported when a
-  write takes it off.
-- **Read in Xero before every receipt**: a voided one takes none; officers are
-  told.
+  takes the FAILED row back. A run that replaces a different name reports it;
+  another refund's invoice never replaces one.
+- **Read in Xero before every receipt**, or a resolve without one: a voided one
+  takes none; officers are told.
 - **A run whose close has another reversal on record** links nothing, reports
   its invoice and fails its row; Retry then finishes the one on record.
 

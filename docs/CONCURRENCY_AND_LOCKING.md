@@ -10922,14 +10922,19 @@ run that wrote the name matches nothing, so the name does not come back.
 and made two) reports the invoice that name was for, after the commit, unless it
 is another failed refund's reversal. That goes for a record and for a write that
 puts this run's invoice in its place. Its alert has a key of its own, as the one
-sent when it was named is once-ever.
+sent when it was named is once-ever. A run whose own invoice is another refund's
+never takes this refund's name off: it writes that name again, under no run's
+claim, and reports only its own.
 
 **Before every receipt,** a Retry's too, the worker reads the invoice from Xero
-again, outside any transaction (`rereadRecordedReversalInvoice`). A row naming it
+again, outside any transaction (`reversalVoidedBeforeReceipt`). A row naming it
 had told the officers they may void it, and Xero sends no later change for a void
 made before the link. One found voided takes no receipt, and the officers are
 told to void any other they made in its place. One that cannot be read goes on:
-Xero refuses a receipt on a voided invoice, and Retry reads it again.
+Xero refuses a receipt on a voided invoice, and Retry reads it again. A link
+already retired with no receipt, by Xero's notice or a run that stopped, is
+reported by the Retry that finds it. A resolved row takes no Retry, so resolving
+one whose invoice has no receipt makes the same check first.
 
 **A run that finds another reversal on record** for its close links nothing and
 then ends its own row as FAILED, saying that Retry finishes it. That write, and
