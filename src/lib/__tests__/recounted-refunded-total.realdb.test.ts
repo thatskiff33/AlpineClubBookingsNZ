@@ -431,7 +431,7 @@ async function closeHandBackTask(cents: number): Promise<void> {
     it.each([
       { name: "THE ASK: an ask", write: () => askFifty() },
       { name: "A RECOUNT: a recount alone", write: () => recount() },
-    ])("MUTATION VOID HELD OPEN, THEN $name that queues on the Payment row while the void's status write is uncommitted reads the link it leaves, and stores $$0", async ({ write }) => {
+    ])("MUTATION VOID HELD OPEN, THEN $name that queues on the Payment row while the void's status write is uncommitted reads the link it leaves, and stores nothing refunded", async ({ write }) => {
       await keptThenRaised();
       const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
       const { decideBankTransferRefundedTotal } = retire;
@@ -686,7 +686,7 @@ async function closeHandBackTask(cents: number): Promise<void> {
   });
 
   describe("payments an older release left wrong", () => {
-    it("MUTATION AUDIT, LIVE: a dropped correction is listed $100 short for another reason, and the next recount, or the note read again, puts it back and clears it", async () => {
+    it("MUTATION AUDIT, LIVE: a dropped correction is listed short by the correction for another reason, and the next recount, or the note read again, puts it back and clears it", async () => {
       await keptThenRaised();
       expect(await audited()).toEqual([]);
       await droppedByAnOldRecount();
@@ -708,7 +708,7 @@ async function closeHandBackTask(cents: number): Promise<void> {
       { policy: "100%", price: 28_000, credited: 28_000, cancel: expectCancelCredits },
       { policy: "100%", price: 30_000, credited: 30_000, cancel: expectCancelCredits },
       { policy: "50%", price: 25_000, credited: 12_500, cancel: expectHalfPolicyCancelCredits },
-    ])("MUTATION AUDIT, CANCELLED: a $policy cancel over a dropped correction, crediting $credited cents, is listed $100 short, still after a recount and once the credit's own note is in Xero", async ({ price, credited, cancel }) => {
+    ])("MUTATION AUDIT, CANCELLED: a $policy cancel over a dropped correction, crediting $credited cents, is listed short by the correction, still after a recount and once the credit's own note is in Xero", async ({ price, credited, cancel }) => {
       await keptThenRaised();
       await priceNow(price);
       await droppedByAnOldRecount();

@@ -165,7 +165,7 @@ describe("deriveRefundedTotalShortfall (#3640)", () => {
     expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 20000, accountCreditCents: 10000, cancelledRowsCents: 20000 }))).toBeNull();
   });
 
-  it.each([25000, 28000, 30000])("MUTATION (ALP-1068) lists the $100 correction a cancelled booking's rows lack however much too much was credited: %i cents where $200 was right", (credited) => {
+  it.each([25000, 28000, 30000])("MUTATION (ALP-1068) lists the whole correction a cancelled booking's rows lack however much too much was credited: %i cents where 20000 was right", (credited) => {
     const cancelled = { amountCents: 30000, refundedAmountCents: 30000, cardRefundCents: 0, accountCreditCents: credited, invoiceCorrectionCents: 10000, cancelledRowsCents: credited };
     expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: credited + 10000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
   });
