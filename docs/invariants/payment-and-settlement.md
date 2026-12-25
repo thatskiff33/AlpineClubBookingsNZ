@@ -5252,31 +5252,28 @@ One live answer per Stripe dashboard refund.
 
 - **One press of a create button makes at most one booking** (ALP-1093). The
   booking wizard and the booking desk send a random key with every Confirm,
-  waitlist and draft press; a repeat of the key answers with the first booking's
-  id, status and amount owed now, never its row, and creates, charges, credits,
-  invoices and emails nothing.
+  waitlist and draft press; a repeat answers with the first booking's id, status
+  and amount owed, never its row, and does nothing else.
 - **`BookingCreateRequest`** holds the key, scoped to whoever pressed, and is
-  written in the booking's own transaction, so both commit or neither. Its
-  unique pair is the last guard. It has no prune job and outlives a deleted
-  draft. A split booking's child gets no row.
-- **One lookup, `lookUpAttempt`**, runs before any refusal, again under the
-  lodge capacity lock, and again before a refusal or fault leaves the route.
+  written in the booking's own transaction. Its unique pair is the last guard.
+  It is never pruned and outlives a deleted draft. A split's child gets no row.
+- **One lookup, `lookUpAttempt`**, runs before any refusal, under the lodge
+  capacity lock, and before a refusal or fault leaves the route.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
-  never merged and never a success. The ask is the whole request plus the price
-  and credit choice the page showed, without the credit amount or the officer's
-  answers to warnings. A first booking since cancelled, bumped, removed or
-  changed is `BOOKING_ATTEMPT_ENDED`.
+  never merged. The ask is the whole request plus the price and credit choice
+  shown, without the credit amount or the officer's answers to warnings. A first
+  booking since cancelled, bumped, removed or changed is
+  `BOOKING_ATTEMPT_ENDED`.
 - **The page keeps one key until the server has answered for it**
   (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
-  party, date, lodge, member, price or code, any other refusal, a 429, a 503, a
-  lost reply, a wizard reload and a reply landing after the member left all keep it.
+  party, date, lodge, member, price or code, any other refusal, a 503, a lost
+  reply, a wizard reload and a reply landing after the member left all keep it.
 - **While another press's reply is missing, no message says nothing was saved.**
 - **It is not a duplicate-booking rule**: two keys make two bookings.
 - **Limits.** A request with no key (an older page, an AI app's draft) is not
-  deduplicated. A closed tab, "Start again", a request sent to a Booking
-  Officer, or a desk or `?replaceRequest=` visit left or reloaded has a new key.
-  A repeat overlapping its first press can leave one extra
-  `member_guest.add_refused` audit row.
+  deduplicated. A closed tab, "Start again", an officer request sent, or a desk
+  or `?replaceRequest=` visit left or reloaded has a new key. An overlapping
+  repeat can leave an extra `member_guest.add_refused` audit row.
 - Pinned by `booking-create-same-press.realdb.test.ts`,
   `booking-create-attempt.test.ts`, `use-booking-attempt-key.test.ts`,
   `use-booking-wizard-same-press.test.tsx` and `desk-same-press.test.tsx`.

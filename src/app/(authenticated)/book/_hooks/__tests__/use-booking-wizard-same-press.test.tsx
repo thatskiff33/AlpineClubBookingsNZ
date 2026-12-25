@@ -222,8 +222,8 @@ describe("the wizard's key", () => {
   });
 
   it("survives a refusal that lands after the member has left: they never read it", async () => {
-    let answer = (_reply: Response) => {};
-    const late = new Promise<Response>((resolve) => { answer = resolve; });
+    let answer!: (reply: Response) => void;
+    const late = new Promise<Response>((resolve) => (answer = resolve));
     const { presses } = stubFetch([lost, () => late, different]);
     const first = await wizardAtReview();
     await press(first);
