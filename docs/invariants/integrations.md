@@ -1485,9 +1485,9 @@ record is named on its row, and no run of the app makes another.
   `unrecordedReversalInvoiceId` in the response payload; never `xeroObjectId`,
   which says recorded. Texts give the Xero id and link, never the number, over
   which the redactor blanks a text.
-- **It is written at once.** An unresolved row becomes FAILED in the same
-  guarded write, and loses another run's claim, so no later outcome lands over
-  it unless that run records first.
+- **Written at once.** An unresolved row becomes FAILED in the same
+  guarded write, and loses any other run's claim, so nothing later lands on it
+  unless that run records first.
 - **Not run again.** Retry, Requeue and Retry all refuse it, in
   `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
   and the stale reset keep the code.
