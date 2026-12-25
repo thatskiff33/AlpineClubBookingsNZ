@@ -156,8 +156,10 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   it("proves each own-job file in its own job as a shard would, and that job is required (ALP-1137)", () => {
     const { jobs, defaults } = parseWorkflowYaml(ci);
     expect(OWN_JOB_FILES.length).toBeGreaterThan(0);
-    // A `shell` set for the whole workflow would reach every step that proves a file ran.
+    // Either would reach every step that proves a file ran: a `shell` set for the whole
+    // workflow, or a `BASH_ENV` set for it, for the job or through `$GITHUB_ENV`.
     expect(defaults, "ci.yml has workflow-level `defaults:`").toBeUndefined();
+    expect(withoutComments(ci)).not.toContain("BASH_ENV");
     // MUTATION (ALP-1137): the job pointed at another file, its last step removed, its
     // RUN_CONCURRENCY_RACE_TESTS dropped, a BASH_ENV on that step, or its name taken off
     // verify's poll each fail here.
