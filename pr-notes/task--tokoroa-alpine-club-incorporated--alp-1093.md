@@ -29,16 +29,20 @@ None
   PostgreSQL through the real `POST` by `booking-create-same-press.realdb.test.ts`, which holds `lock(1)` or the lodge
   key while both presses queue, then counts bookings, payment steps, credit, redemptions, key rows and sender calls.
   Taking the look out of any one of the three creates turns its own case red.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the base: #6053, #6060, #6059, #6058, #6057 and #6056, which touch none of them.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the base: #6068, #6067, #6066, #6064, #6063 and #6053, whose locks and transactions none of these creates share.
   #5140 gave the creates their contended 503, and #6043 the sentence for a fault that can follow a commit; both keep
   their meaning here, and a 503 on a key whose earlier reply was lost no longer says "nothing was saved". #5167 (the
   import) and #5424 (the waitlist position, a read with no lock) keep their own transactions and carry no press.
   #5788 moved the credit writers inside these transactions onto the ledger engine; the look runs before them.
   Counterpart writers that cancel, edit, bump or delete a booking are unchanged: a repeat reads what they
   committed and is refused. A member merge now also moves the source's key rows inside its own transaction, under the
-  locks it already takes, and drops one only where both members hold the same key. The two foreign keys to `Member` and
-  `Booking` are in two migrations, because one that locks both tables deadlocks with a running merge in either order; the second locks `Booking` first,
-  while it holds nothing. The old release never reads or writes the new table, and `ON DELETE SET NULL` and
+  locks it already takes, and drops one only where both members hold the same key. It does so straight after its other
+  moves, so it locks a booking before the press that made it, as deleting a draft does (`SET NULL`); resolving presses
+  first deadlocked with that deletion on PostgreSQL, and the race is now a test. The two foreign keys to `Booking` and
+  `Member` are in two migrations, because one that locks both tables deadlocks with a running merge in either order. The
+  first makes the table and its key to `Booking`, while nobody else can see the table. The second locks `Member` first,
+  while it holds nothing, so a merge or a member hard-delete in progress is only waited for. No path of the old release
+  deletes a booking and then writes `Member`. The old release never reads or writes the new table, and `ON DELETE SET NULL` and
   `CASCADE` keep its deletes working. Guide: `docs/CONCURRENCY_AND_LOCKING.md`, "A repeated press is answered under
   this key".
 - Provider calls inside a transaction (write `None`, or justify the bounded exception from `docs/CONCURRENCY_AND_LOCKING.md`): None.
