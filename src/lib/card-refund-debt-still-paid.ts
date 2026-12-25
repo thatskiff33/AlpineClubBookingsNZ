@@ -1,7 +1,6 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 
 import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
   attributeRecordedRefunds,
@@ -18,7 +17,7 @@ import { buildCardRefundFailedLaterRecoveryKey, isRefundSliceKeyOfAnyGeneration 
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /**
- * #5535 (`INV-PAY-176`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
+ * #5535 (`INV-PAY-183`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
  *
  * Stripe can make the app's own refund and lose its reply. An officer refunds the same amount in the Stripe dashboard,
  * and the debt closes on that one. The debt has then been paid twice, and it is owed again only once both have failed.
@@ -120,25 +119,23 @@ export function failedRefundDebtStillPaid({
 
 /**
  * An open row's slice, once the refund marked on it has failed and the mark is off (`replanned`): the refund that would then
- * pay it by its amount or its note, when that refund may already have been used. It had been recorded and paid nothing here
- * (`spareSince`, the caller asks whether anything was sized since), or it had paid a debt that closed on it (`spent`). Null
- * where the slice reads as owed, or where that refund had counted on another open row, which owes the amount instead.
+ * pay it by its amount or its note, and when the app first recorded that one. It may already have been used, on a debt that
+ * closed on it or by something sized since, which the caller asks (`moneySizedSince`). Null where the slice reads as owed, or
+ * where that refund had counted on another open row, which owes the amount instead.
  */
 export function refundTakingFreedSlice(
   payment: Payment,
   { failedRefundId, operationId, sliceIndex, replanned }: { failedRefundId: string; operationId: string; sliceIndex: number; replanned: readonly RefundAllocationSlice[] },
-): { stripeRefundId: string; spent: boolean; spareSince: Date } | null {
+): { stripeRefundId: string; recordedAt: Date } | null {
   const recoveryOperations = payment.recoveryOperations.map((row) => (row.id === operationId ? { ...row, allocationPlan: replanned as unknown as Row["allocationPlan"] } : row));
   const takes = refundBySlice({ ...payment, recoveryOperations }).get(at(operationId, sliceIndex));
   const refund = payment.refunds.find((each) => each.stripeRefundId === takes);
   if (takes === undefined || !refund) return null;
-  let paid: { status: string; succeededAt: Date | null } | null = null;
+  let paidOpenRow = false;
   attributeRecordedRefunds(cardRefundPaymentBeforeFailure(payment, failedRefundId), (each, operation) => {
-    if (each.stripeRefundId === takes) paid = operation;
+    if (each.stripeRefundId === takes && isOpen(operation)) paidOpenRow = true;
   });
-  const was = paid as { status: string; succeededAt: Date | null } | null;
-  if (was !== null && isOpen(was)) return null;
-  return { stripeRefundId: takes, spent: was !== null && !recordedAfterClose(was, refund.createdAt), spareSince: refund.createdAt };
+  return paidOpenRow ? null : { stripeRefundId: takes, recordedAt: refund.createdAt };
 }
 
 /**
@@ -149,7 +146,7 @@ export function refundTakingFreedSlice(
  */
 export function equalRefundPaysNothingKnown(payment: Payment, { rowIds, debt, alsoFailing }: { rowIds: readonly string[]; debt: Debt; alsoFailing: ReadonlySet<string> }): boolean {
   const raised = payment.recoveryOperations.filter((row) => rowIds.includes(row.id));
-  const placed = new Set([...refundBySlice(payment).values(), ...refundIdsMarkedOnRows(payment.recoveryOperations), ...refundsPlacedByMarkOnly(payment.dashboardRefundAnswers ?? []), ...alsoFailing]);
+  const placed = new Set([...refundBySlice(payment).values(), ...refundsPlacedByMarkOnly(payment.dashboardRefundAnswers ?? []), ...alsoFailing]);
   return payment.refunds.some(
     (refund) =>
       isCountedCardRefund(refund) &&

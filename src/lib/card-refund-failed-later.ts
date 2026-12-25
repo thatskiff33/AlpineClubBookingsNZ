@@ -45,8 +45,8 @@
  *   owes or owed the debt itself, so nothing new is raised (the audit log says
  *   why); a bank transfer on it, or two debts that could each have made the
  *   refund, is HELD for a person as below.
- * - **A debt refunded twice** (#5535, `card-refund-debt-still-paid.ts`): the
- *   app's own refund, whose reply was lost, and a dashboard refund that answered
+ * - **A debt refunded twice** (`INV-PAY-183`, `card-refund-debt-still-paid.ts`):
+ *   the app's own refund, whose reply was lost, and a dashboard refund that answered
  *   it. It is owed once both have failed, on one row. While one of them counts,
  *   or a row already owes the debt, the other's failure raises nothing. HELD as
  *   below where only the amounts say another refund paid it, or where the
@@ -92,7 +92,6 @@ import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDe
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
-import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -415,16 +414,16 @@ type Decision = { debt?: FailedLaterCardRefundDebt; readAsRefused?: true };
 
 /**
  * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already. By its amount or
- * its note another refund would now pay it (`refundTakingFreedSlice`), and that one is spent: it paid a debt that closed on
- * it, or something on the booking was sized while both counted (`moneySizedSince`). Or, with none to pay it, a row was
- * raised for the same debt when the app's own refund failed first.
+ * its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on that one, or something on the
+ * booking was sized, since it was recorded (`moneySizedSince`). Or, with none to pay it, a row was raised for the same debt
+ * when the app's own refund failed first, and an officer may have paid that one by bank.
  */
 async function freedSliceMayBePaidAlready(
   tx: Prisma.TransactionClient,
   { failed, row, sliceIndex, replanned, raisedForThem, refund, failure }: { failed: FailedPayment; row: PaymentRecoveryOperation; sliceIndex: number; replanned: readonly RefundAllocationSlice[]; raisedForThem: readonly string[]; refund: FailedLaterRefundInput; failure: Failure },
 ): Promise<boolean> {
   const takes = refundTakingFreedSlice(failed, { failedRefundId: refund.id, operationId: row.id, sliceIndex, replanned });
-  if (takes) return takes.spent || (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.spareSince }));
+  if (takes) return moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt });
   return raisedForSameDebt(failed.recoveryOperations, raisedForThem, { paymentTransactionId: failure.paymentTransactionId, amountCents: refund.amount });
 }
 
@@ -655,18 +654,7 @@ export async function keepFailedLaterCardRefundOwed(
   };
 }
 
-/**
- * #5535: the refunds in the order they are decided: as the writer saw them, but one a row is marked with after the others.
- * Where two refunds paid one debt and both fail in one delivery, the marked one is the one that owes it. The other first
- * finds that debt still spoken for, and any row held for it is there when the marked one is decided.
- */
-async function markedLast<Seen extends { refund: FailedLaterRefundInput }>(tx: Prisma.TransactionClient, paymentId: string, seen: readonly Seen[]): Promise<readonly Seen[]> {
-  if (seen.length < 2) return seen;
-  const marked = refundIdsMarkedOnRows(await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY }));
-  return [...seen.filter(({ refund }) => !marked.has(refund.id)), ...seen.filter(({ refund }) => marked.has(refund.id))];
-}
-
-/** Each refund the ledger writer saw fail later, decided in its transaction, in the order `markedLast` gives. */
+/** Each refund the ledger writer saw fail later, decided in its transaction. */
 export async function keepFailedLaterCardRefundsOwed(
   tx: Prisma.TransactionClient,
   {
@@ -685,7 +673,7 @@ export async function keepFailedLaterCardRefundsOwed(
   if (seen.length === 0) return decisions;
   const cutoffSeconds = await cardRefundFailedLaterCutoffSeconds(tx);
   const failing = new Set(seen.map(({ refund }) => refund.id));
-  for (const { refund, kind } of await markedLast(tx, paymentId, seen)) {
+  for (const { refund, kind } of seen) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
     if (decided.debt) decisions.debts.push(decided.debt);

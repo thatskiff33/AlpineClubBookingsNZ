@@ -101,13 +101,13 @@ describe("whether the debt a failed refund was made for is still paid without it
 describe("the refund that would pay an open row's slice once the one marked on it has failed", () => {
   const taking = (of: Payment) => refundTakingFreedSlice(of, { failedRefundId: "re_dash", operationId: "op-edit", sliceIndex: 0, replanned: [slice(undefined, { stripeKeySuffix: "refused1", failedRefundIds: ["re_dash"] })] });
 
-  it("MUTATION: is the app's own, spare since the app first recorded it", () => {
-    expect(taking(payment([open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", spent: false, spareSince: at(5) });
+  it("is the app's own, and when the app first recorded it", () => {
+    expect(taking(payment([open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5) });
   });
 
-  it("MUTATION: is spent when it had paid a debt that closed on it", () => {
+  it("is one that had paid a debt that closed on it", () => {
     const closedOnIt = row({ id: "op-other", idempotencyKey: "payment_recovery_modification_refund_mod-0", createdAt: new Date(at(0).getTime() - 60_000) });
-    expect(taking(payment([closedOnIt, open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toMatchObject({ stripeRefundId: "re_own", spent: true });
+    expect(taking(payment([closedOnIt, open({ allocationPlan: [slice("re_dash")] })], [refund("re_own", 5), failed("re_dash", 6)]))).toEqual({ stripeRefundId: "re_own", recordedAt: at(5) });
   });
 
   it("is none where nothing would pay it, or where that one had counted on another open row, which owes it instead", () => {
@@ -183,6 +183,7 @@ describe("whether the booking's money was worked out while the refund counted", 
     ["account credit given since", { credits: 1 }],
     ["another card refund raised since", { rows: [debt(), row({ id: "op-new", createdAt: at(12), allocationPlan: [slice("re_new")] })] }],
     ["a card refund closed since on no named refund", { rows: [row()] }],
+    ["a card refund an older release closed with no time", { rows: [row({ succeededAt: null })] }],
     ["a superseded charge's refund closed since", { rows: [row({ allocationPlan: null })] }],
     ["a refund made since that no row names", { rows: [debt()], refunds: [{ stripeRefundId: "re_other", status: "succeeded" }] }],
   ])("MUTATION: is yes after %s", async (_what, reads) => {

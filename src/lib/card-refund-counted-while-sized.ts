@@ -6,7 +6,7 @@ import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 
 /**
- * #5535 (`INV-PAY-176`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
+ * #5535 (`INV-PAY-183`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
  *
  * A debt refunded twice leaves the member with more than it was for, and the payment holding less. A cancellation, an
  * edit or another refund worked out in that time gives back only what was left, so it has used the second refund. If that
@@ -44,8 +44,9 @@ export async function moneySizedSince(
     // A row raised for a failure, or that carries a debt on, sized nothing: it is an older debt.
     const olderDebt = cardRefundFailedLaterRefundId(row.idempotencyKey) !== null || cardRefundStillOwedSource(row.idempotencyKey) !== null;
     if (!olderDebt && row.createdAt >= since) return true;
-    // Closed since with a slice no refund is marked on: what the payment had left may have capped what it was closed for.
-    const closed = !isOpenCardRefundOperationStatus(row.status) && row.succeededAt !== null && row.succeededAt >= since;
+    // Closed since with a slice no refund is marked on: this refund may have paid it, or what the payment had left may have
+    // capped what it was closed for. An old row can carry no close time.
+    const closed = !isOpenCardRefundOperationStatus(row.status) && (row.succeededAt === null || row.succeededAt >= since);
     if (closed && (plan === null || plan.some((slice) => slice.madeRefundId === undefined && slice.owedAgain === undefined))) return true;
   }
   // A refund made since that no row is marked with: a door that keeps no row, or a person, sent it.

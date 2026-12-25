@@ -806,7 +806,6 @@ describe("#5535: a debt refunded twice", () => {
       const tx = twiceTx([closed("re_dash")], both, { cutoff: at(-60) });
       const { debts } = await keepFailedLaterCardRefundsOwed(tx as never, { paymentId: "pay-1", paymentTransactionId: "txn-1", seen: refunds.map((refund) => ({ refund, kind: "transition" as const })), fallbackPaymentIntentId: "pi_1" });
       expect(debts).toEqual([expect.objectContaining({ outcome: "raised", stripeRefundId: "re_dash", amountCents: 4_000 })]);
-      // The unmarked one is decided first, whatever the order.
       expect(tx.auditLog.create.mock.calls.map(([args]) => (args as { data: { entityId: string } }).data.entityId)).toEqual(["re_1"]);
     }
   });

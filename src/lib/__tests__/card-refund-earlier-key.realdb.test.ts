@@ -907,6 +907,20 @@ async function resentTwice(debt: Debt) {
         // At most the 80.00 is sent, and what is not sent still reads as owed.
         expect(has(provider) + (await owedNow(debt)).reduce((sum, cents) => sum + cents, 0)).toBe(CHARGED);
       });
+
+      it("holds the second failure, and sends nothing, when an officer has paid the first one's 40.00 by bank and the row is still open", async () => {
+        const { debt, provider, own, dashboard } = await cancelledWhileBothCounted("open");
+        await fails(debt, provider, own.id);
+        await paidAnotherWay((await raisedFor(own.id)).id);
+        await fails(debt, provider, dashboard.id);
+        const held = await raisedFor(dashboard.id);
+        expect(held.attempts).toBe(5);
+        const sent = provider.asked.length;
+        await sendAll(debt);
+        expect(provider.asked).toHaveLength(sent);
+        // 20.00 by card and 40.00 by bank is back, of 100.00.
+        expect([has(provider), await refundedCents(debt), await owedNow(debt)]).toEqual([2_000, 2_000 + OWED, [OWED]]);
+      });
     });
   });
 
