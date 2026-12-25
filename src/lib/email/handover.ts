@@ -80,6 +80,13 @@ export async function claimEmailHandover(emailLogId: string): Promise<Date | nul
 }
 
 /**
+ * What one of the sender's row writes came to: it landed; the row was no longer
+ * the sender's (`taken`); or the database refused it (`failed`), which says
+ * nothing about who has the row.
+ */
+export type SenderRowWrite = "written" | "taken" | "failed";
+
+/**
  * The row one `sendEmail` call recorded, written to only while it is still
  * that sender's (#5298, `INV-INT-043`). Before the hand-over a write is guarded
  * on `NEVER_HANDED_OVER`, after it on the claim (`STARTED` at the claim's
@@ -97,11 +104,8 @@ export async function claimEmailHandover(emailLogId: string): Promise<Date | nul
  */
 export interface SenderEmailRow {
   readonly id: string;
-  /**
-   * Write `data` while the row is still this sender's; false when it is not,
-   * or the write failed (both logged with `what`). Never throws.
-   */
-  write(data: Prisma.EmailLogUpdateManyMutationInput, what: string): Promise<boolean>;
+  /** Write `data` while the row is still this sender's. Never throws; a write that did not land is logged with `what`. */
+  write(data: Prisma.EmailLogUpdateManyMutationInput, what: string): Promise<SenderRowWrite>;
   /**
    * `claimEmailHandover`: true only when this sender may now send. A lost
    * claim or a database error both answer false, and the row is then the
@@ -118,12 +122,13 @@ export function senderEmailRow(id: string, options: { deferred: boolean }): Send
     async write(data, what) {
       try {
         const { count } = await prisma.emailLog.updateMany({ where: guard, data });
-        if (count === 1) return true;
+        if (count === 1) return "written";
         logger.warn({ emailLogId: id, what }, `Left an email row as it is: ${settledBy}`);
+        return "taken";
       } catch (err) {
         logger.error({ err, emailLogId: id }, `Failed to update EmailLog: ${what}`);
+        return "failed";
       }
-      return false;
     },
     async claimHandover(templateName) {
       try {

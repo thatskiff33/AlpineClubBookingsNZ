@@ -4791,6 +4791,40 @@ review queue marks an `UNCONFIRMED` row "May already have been delivered"; its
 **Try again** warns that the member may receive it twice. Pinned by
 `handover.test.ts` and `stranded-queued-email.realdb.test.ts`.
 
+A booking email whose "No emails" switch cannot be read is held back: its row goes
+to `FAILED` at attempts 1, with the body if one was kept. With a body, the retry job
+reads the switch again on a later run: off sends it (after its usual checks), on
+retires it as `SKIPPED_NO_EMAILS`, and still unreadable leaves the row for the next
+run, with no second alert. Without one, nothing replays the row. Officers get an
+`admin-email-withheld` alert that says which applies (`withheldEmailNextStep` in
+`email/withheld-next-step.ts`, ALP-1065). It is not `admin-email-failure`, whose
+saved wording could tell them the email will not be retried; a club's own wording
+for it must keep the two answer tokens:
+
+- body kept: the app tries it again, so do not re-send it. This holds when the
+  database refused the row's write too: the row stays `QUEUED` with its body, and
+  the sweep above hands it to the retry job;
+- no body, but the email's own feature sends a new one on its next run
+  (`hosting-coverage-lost`, `pre-arrival-reminder`): do not send one yet;
+- a split guest's payment link (`split-guest-payment-link`): the confirm-pending
+  job may mint another when the hold next runs out, up to about two days on. It
+  mints none while a link is active or once check-in day has ended. If the
+  undelivered link could not be revoked, the owed-notice sweep may replace it
+  sooner. So send a fresh one from the booking page; it replaces any earlier link,
+  and the app then sends none;
+- no body otherwise: it will not be retried, so check the booking and send a
+  fresh one;
+- the row could not be created: the app cannot say, so wait and ask the recipient.
+
+No alert is sent when the row was no longer the sender's (its guarded write matched
+nothing): the retry job or the sweep has it, and the sweep alerts officers itself
+when no body was kept. A refused write is not that case, and still alerts. The alert
+is throttled in memory per booking, template and answer, and capped overall
+(`FAIL_CLOSED_ALERT_GLOBAL_MAX`). While the database cannot list the officers
+either, or past that cap, only the server log and the email's own row record the
+withhold. Pinned by
+`booking-no-emails-gate.test.ts` and `withheld-next-step.test.ts`.
+
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 `INV-INT-044`). Each mail service's report becomes one neutral event
 (`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`, and
@@ -5236,7 +5270,7 @@ before #5433; otherwise (a provider failure, a bounce or suppressed address,
 a "No emails" switch that could not be read, or no address at all, a walk-in's
 placeholder or an organisation with none, D8) the officers get the alert, once
 per payment, through the notice's own durable claim. For an unreadable "No
-emails" switch the email core also sends its own `admin-email-failure` alert,
+emails" switch the email core also sends its own `admin-email-withheld` alert,
 to support-area editors rather than the booking-review officers, so officers
 can get both. That is accepted: the core's alert is not durable (it is
 throttled in memory, a failure to send it is only logged, and it is never

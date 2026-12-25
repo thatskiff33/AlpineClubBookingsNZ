@@ -552,6 +552,20 @@ describe("newly-registered hardcoded email templates (#1797)", () => {
     expect(definition.defaultBody).toContain("{{duplicateCaptureKeptAction}}");
   });
 
+  it("keeps the held-back email alert locked, with its answer in any wording a club saves (ALP-1065)", () => {
+    // MUTATION PROOF: drop it from LOCKED_DELIVERY_TEMPLATE_NAMES, or its row from
+    // REQUIRED_TEMPLATE_TOKENS, and this fails.
+    const definition = getEmailTemplateDefinition("admin-email-withheld");
+    if (!definition) throw new Error("missing admin-email-withheld");
+    expect(definition.audience).toBe("system");
+    expect(definition.deliveryEditable).toBe(false);
+    expect(getDefaultDeliveryMode("admin-email-withheld")).toBe("always");
+    expect(definition.requiredTokens).toEqual(["withheldOutcome", "withheldWhatToDo"]);
+    // Whether the app tries again differs per email, so only the tokens say it.
+    expect(definition.defaultBody).not.toMatch(/retried|send it again/i);
+    expect(definition.sampleData.withheldOutcome).toContain("The app tries it again by itself");
+  });
+
   it("keeps the refused-superseded-capture alert admin-audience, delivery-locked and pinned to its note (#4300)", () => {
     // A payment the member made was not applied and the booking may still owe;
     // MUTATION PROOF: drop it from LOCKED_DELIVERY_TEMPLATE_NAMES and this fails.

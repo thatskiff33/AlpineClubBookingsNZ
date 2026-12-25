@@ -211,7 +211,7 @@ describe("sendEmail logging safeguards", () => {
     vi.resetModules();
   });
 
-  it("does not persist retry HTML for admin-email-failure alerts", async () => {
+  it.each(["admin-email-failure", "admin-email-withheld"])("does not persist retry HTML for %s alerts", async (templateName) => {
     const { sendEmail } = await import("../email");
 
     await sendEmail({
@@ -219,12 +219,12 @@ describe("sendEmail logging safeguards", () => {
       to: "admin@example.com",
       subject: "Email delivery permanently failed",
       html: "<p>Alert body</p>",
-      templateName: "admin-email-failure",
+      templateName,
     });
 
     expect(mockPrisma.emailLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        templateName: "admin-email-failure",
+        templateName,
         htmlBody: null,
       }),
     });
