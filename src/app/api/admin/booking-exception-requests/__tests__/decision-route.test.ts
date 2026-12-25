@@ -83,7 +83,6 @@ vi.mock("@/lib/booking-exception-approval", async (importOriginal) => {
 
 import { GET, PATCH } from "@/app/api/admin/booking-exception-requests/[id]/route";
 import { POLICY_DRIFT_MESSAGE } from "@/lib/booking-exception-execution";
-import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import {
   computeProposalHash,
   freezePolicyExceptionEvidence,
@@ -668,10 +667,9 @@ describe("PATCH — approve", () => {
     );
   });
 
-  it("tells the officer a night has no rate, and keeps the request pending (ALP-1101)", async () => {
-    mocks.approve.mockRejectedValue(
-      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-07-01T00:00:00.000Z")),
-    );
+  it("passes on a booking service's refusal, and keeps the request pending (ALP-1101)", async () => {
+    const { ApiError } = await import("@/lib/api-error");
+    mocks.approve.mockRejectedValue(new ApiError("This booking cannot be priced.", 400));
     const res = await PATCH(
       patchRequest({
         action: "approve",
@@ -686,7 +684,7 @@ describe("PATCH — approve", () => {
       id: "req-1",
       status: "REQUESTED",
       keptPending: true,
-      error: missingNightlyRateOfficerMessage(),
+      error: "This booking cannot be priced.",
     });
   });
 

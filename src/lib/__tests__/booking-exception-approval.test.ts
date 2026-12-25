@@ -163,6 +163,7 @@ import { requireCalendarDate } from "@/lib/club-time";
 import type { BatchModificationPreTransaction } from "@/lib/booking-batch-modification-service";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { OwnDependantIdentityRefusedError } from "@/lib/booking-dependant-identity";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 
 // #3123 (`INV-LOCK-004`) — the CLUB's day, resolved by the caller BEFORE it opens
 // its transaction and threaded in. Pinned to the frozen clock's club day, so
@@ -1110,6 +1111,22 @@ describe("executeApprovedProposal — new booking", () => {
       }),
     ).rejects.toBeInstanceOf(PolicyExceptionExecutionCapacityError);
     // Nothing was recorded as executed: the request must not look approved.
+    expect(outcome.createdBookingId).toBeNull();
+  });
+
+  it("refuses in the officer's words when a night has no rate, so the approval rolls back (ALP-1101)", async () => {
+    createConfirmedBooking.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-07-01T00:00:00.000Z")),
+    );
+    const { hooks, outcome } = hooksFor();
+    await expect(
+      hooks.executeApprovedProposal({
+        tx: makeTx(),
+        request: loadedRequest({ bookingId: null, kind: null }),
+        snapshot: NEW_BOOKING_SNAPSHOT,
+        override: MIN_STAY_OVERRIDE,
+      }),
+    ).rejects.toMatchObject({ name: "ApiError", status: 400, message: missingNightlyRateOfficerMessage() });
     expect(outcome.createdBookingId).toBeNull();
   });
 

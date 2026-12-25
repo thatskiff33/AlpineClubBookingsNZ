@@ -93,7 +93,6 @@ import {
   priceBookingGuests,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
-import { nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { resolveGuestRateMembershipTypes } from "@/lib/membership-type-policy";
 import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import {
@@ -594,16 +593,14 @@ export async function calculateIndicativeNonMemberPriceCents(input: {
       isMember: false,
     })),
   });
-  try {
-    return priceBookingGuests({
-      checkIn: input.checkIn,
-      checkOut: input.checkOut,
-      guests: ratedGuests,
-      seasons: toSeasonRateData(seasons),
-    }).totalPriceCents;
-  } catch (err) {
-    return nullWhenNightlyRateMissing(err);
-  }
+  const price = priceBookingGuests({
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    guests: ratedGuests,
+    seasons: toSeasonRateData(seasons),
+  });
+
+  return price?.totalPriceCents ?? null;
 }
 
 // ---------------------------------------------------------------------------

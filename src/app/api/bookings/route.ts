@@ -145,17 +145,19 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lodgeGuestLimitMessage } from "@/lib/lodge-booking-readiness";
 
 /**
- * A create that ran out of its lock(1) budget (`INV-LOCK-006`) or lost a write
- * conflict: the shared retryable 503 (`transaction-contended-response.ts`).
- * Nothing was committed - the booking, its guests, payment rows and any credit
- * roll back together and no provider call runs before commit - so its default
- * "Nothing was saved" wording holds; only the code stays create-specific.
+ * A create that rolled back with nothing committed - the booking, its guests,
+ * payment rows and any credit go together and no provider call runs before
+ * commit - for one of two reasons, else `null`:
+ * - a night has no nightly rate: the 400 in `missing-nightly-rate-response.ts`;
+ * - it ran out of its lock(1) budget (`INV-LOCK-006`) or lost a write conflict:
+ *   the shared retryable 503 (`transaction-contended-response.ts`), whose default
+ *   "Nothing was saved" wording holds; only the code stays create-specific.
  */
-function bookingCreateContendedResponse(
-  err: unknown,
-  logMessage: string,
-): NextResponse | null {
-  return transactionContendedResponse(err, logMessage, { code: BOOKING_CREATE_CONTENDED_CODE });
+function bookingCreateRolledBackResponse(err: unknown, what: string, forOfficer: boolean): NextResponse | null {
+  return (
+    missingNightlyRateResponse(err, `${what} refused: no nightly rate; nothing was saved`, { forOfficer }) ??
+    transactionContendedResponse(err, `${what} contended; nothing was saved`, { code: BOOKING_CREATE_CONTENDED_CODE })
+  );
 }
 
 export const POST = answerRepeatPresses(async function POST(request: NextRequest, press) {
@@ -1506,13 +1508,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
           { status: err.status },
         );
       }
-      const unpriced = missingNightlyRateResponse(err, "Draft booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
-      if (unpriced) return unpriced;
-      const contended = bookingCreateContendedResponse(
-        err,
-        "Draft booking create contended; nothing was saved",
-      );
-      if (contended) return contended;
+      const rolledBack = bookingCreateRolledBackResponse(err, "Draft booking create", isAuthorizedOnBehalf);
+      if (rolledBack) return rolledBack;
       // #1888 — unexpected (non-typed) errors must not leak their message to
       // the client; the raw error stays in the log only.
       // 500, not 400: the fault can follow the commit or be a connection lost at it.
@@ -1675,13 +1672,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
           { status: waitlistErr.status },
         );
       }
-      const unpriced = missingNightlyRateResponse(waitlistErr, "Waitlisted booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
-      if (unpriced) return unpriced;
-      const contended = bookingCreateContendedResponse(
-        waitlistErr,
-        "Waitlisted booking create contended; nothing was saved",
-      );
-      if (contended) return contended;
+      const rolledBack = bookingCreateRolledBackResponse(waitlistErr, "Waitlisted booking create", isAuthorizedOnBehalf);
+      if (rolledBack) return rolledBack;
       logger.error({ err: waitlistErr }, "Failed to create waitlisted booking");
       return NextResponse.json({ error: "Failed to create waitlisted booking" }, { status: 500 });
     }
@@ -1764,13 +1756,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         { status: err.status },
       );
     }
-    const unpriced = missingNightlyRateResponse(err, "Booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
-    if (unpriced) return unpriced;
-    const contended = bookingCreateContendedResponse(
-      err,
-      "Booking create contended; nothing was saved",
-    );
-    if (contended) return contended;
+    const rolledBack = bookingCreateRolledBackResponse(err, "Booking create", isAuthorizedOnBehalf);
+    if (rolledBack) return rolledBack;
     // #1888 — unexpected (non-typed) errors must not leak their message to
     // the client; the raw error stays in the log only.
     // 500, not 400: the fault can follow the commit or be a connection lost at it.

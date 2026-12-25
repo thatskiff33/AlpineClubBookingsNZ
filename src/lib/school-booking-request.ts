@@ -135,7 +135,6 @@ import {
   toGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
-import { nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { priceWholeLodgeFlat } from "@/lib/policies/pricing";
 import type { PriceBreakdown } from "@/lib/policies/pricing";
 import {
@@ -408,8 +407,7 @@ export async function resolveSchoolGuestOverride(input: {
 
 /**
  * Price the school guest list at non-member rates, with the GroupDiscountSetting
- * discount where eligible; null when no active season has a rate for every guest
- * and night.
+ * discount where eligible; null when a guest-night has no active season's rate.
  */
 async function priceSchoolGuests(input: {
   checkIn: Date;
@@ -446,20 +444,18 @@ async function priceSchoolGuests(input: {
     })),
   });
 
-  // NULL substitution target (row created post-migration) resolves to the
-  // built-in FULL type so the discount is never silently inert (#1930, E4).
-  const groupDiscount = await resolveGroupDiscountRateType(prisma, toGroupDiscountConfig(groupDiscountSetting));
-  try {
-    return priceBookingGuests({
-      checkIn: input.checkIn,
-      checkOut: input.checkOut,
-      guests: ratedGuests,
-      seasons: toSeasonRateData(seasons),
-      groupDiscount,
-    });
-  } catch (err) {
-    return nullWhenNightlyRateMissing(err);
-  }
+  return priceBookingGuests({
+    checkIn: input.checkIn,
+    checkOut: input.checkOut,
+    guests: ratedGuests,
+    seasons: toSeasonRateData(seasons),
+    // NULL substitution target (row created post-migration) resolves to the
+    // built-in FULL type so the discount is never silently inert (#1930, E4).
+    groupDiscount: await resolveGroupDiscountRateType(
+      prisma,
+      toGroupDiscountConfig(groupDiscountSetting),
+    ),
+  });
 }
 
 async function calculateSchoolIndicativePriceCents(input: {
