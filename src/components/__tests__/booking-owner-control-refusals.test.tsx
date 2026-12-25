@@ -3,8 +3,9 @@
 /**
  * The booking page's delete, refund appeal and change request word a refusal for
  * whoever is reading it, the member or an officer acting for them, and the switch
- * to Internet Banking for the owner, who alone is offered it (#5347). The appeal and the switch are about money,
- * so a lost reply sends the reader to look before asking twice.
+ * to Internet Banking for the owner, who alone is offered it (#5347). The appeal
+ * and the switch are about money, so a lost reply sends the reader to look before
+ * asking twice.
  */
 
 import "@testing-library/jest-dom/vitest";

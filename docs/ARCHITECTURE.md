@@ -2135,18 +2135,19 @@ the requested-room editor requires its `audience`; a member is told a sentence
 from `src/lib/member-refusal-copy.ts`, never "your admin role". The calendar's
 event dialog, the profile photo editor and the booking page's notes, arrival
 time, cancel, delete, draft confirm, refund appeal and change request controls
-serve both readers too: each is told which one it has
-and words its write through `writeForAudience` (`src/hooks/refused-write.ts`),
-whose 4xx keeps the route's reason and whose 5xx, dropped connection or
-unreadable success is unconfirmed, never failed. The switch to Internet Banking
-and the organiser's group card (`organiser-group-refusals.ts`) are offered to the
-owner alone, so their writes are always worded for a member. The one 5xx kept as sent is a worded 503 from a
-route whose wording sets `contended` (cancel, delete, draft confirm, the switch,
-and the group's closing, reopening and settling). A module-gated route answers a
-signed-out caller with a bare "Not found", which `readLoadedObject` always
-replaces and a write replaces when its wording sets `moduleGated`, as the
-calendar's and the group card's do. The booking page decides the reader once
-(`refusalAudience` in its `booking-detail-viewer.ts`): an owner is a member
+serve both readers too: each is told which one it has and words its write
+through `writeForAudience` (`src/hooks/refused-write.ts`), whose 4xx keeps the
+route's reason and whose 5xx, dropped connection or unreadable success is
+unconfirmed, never failed. The switch to Internet Banking and the organiser's
+group card (`organiser-group-refusals.ts`) are offered to the owner alone, so
+their writes are always worded for a member. The one 5xx kept as sent is a
+worded 503 from a route whose wording sets `contended` (cancel, delete, draft
+confirm, the switch, and the group's closing, reopening and settling). A
+module-gated route answers a signed-out caller with a bare "Not found", which
+`readLoadedObject` always replaces and a write replaces when its wording sets
+`moduleGated`, as the calendar's and the group card's do. The booking page
+decides the reader once (`refusalAudience` in its `booking-detail-viewer.ts`):
+an owner is a member
 there, whatever roles they hold. A list whose emptiness means something
 ("nobody found", "no eligible members") is read through `readLoadedList`
 (`src/hooks/loaded-reply.ts`), so a refusal, or a reply without the list, is
