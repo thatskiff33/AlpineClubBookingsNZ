@@ -114,15 +114,15 @@ async function reviewRaised(): Promise<void> {
   await prisma.manualRefundTask.create({ data: { id: REVIEW_ID, bookingId: BOOKING_ID, kind: "CANCELLED_BOOKING_HAND_BACK", partPaymentReviewPaymentId: PAYMENT_ID, reason: "race-1117 review" } });
 }
 
-async function resolve(taskId: string, resolution: "completed" | "dismissed", dismissReason?: "raised-in-error"): Promise<unknown> {
+async function dismiss(taskId: string, dismissReason?: "raised-in-error"): Promise<unknown> {
   const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
   return resolveManualRefundTask(
-    { taskId, resolution, note: "Settled in Xero", actingMemberId: OFFICER_ID, confirmedAmountCents: null, direction: null, recordedNightPrices: null, dismissReason },
+    { taskId, resolution: "dismissed", note: "Settled in Xero", actingMemberId: OFFICER_ID, recordedNightPrices: null, dismissReason },
     CLUB_FORMAT_TEST,
   );
 }
 
-const dismissReview = () => resolve(REVIEW_ID, "dismissed");
+const dismissReview = () => dismiss(REVIEW_ID);
 
 /** A dismissal from a screen that showed this much late cash on the review, or none. */
 async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt: Date; partPaymentReviewXeroPaidCents: number } | null): Promise<unknown> {
@@ -256,7 +256,7 @@ async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt
       if (resolution === "completed") await closeHandBackTask(12_000);
       else {
         const [first] = await tasksNow();
-        await resolve(first.id, "dismissed", "raised-in-error");
+        await dismiss(first.id, "raised-in-error");
       }
       await deliverCash(30_000);
       expect((await tasksNow()).map((task) => task.amountCents)).toEqual([12_000, 18_000]);
