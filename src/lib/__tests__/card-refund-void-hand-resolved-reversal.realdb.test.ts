@@ -783,12 +783,28 @@ let f: CardRefundVoidRaceFixture;
         expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
         await recordFindsNoSession();
         const { prisma } = await import("@/lib/prisma");
-        vi.spyOn(prisma.xeroSyncOperation, "findUniqueOrThrow").mockRejectedValueOnce(new Error("Unable to start a transaction in the given time."));
+        vi.spyOn(prisma.xeroSyncOperation, "findUniqueOrThrow").mockRejectedValueOnce(new Error("Can't reach database server"));
+        const timer = vi.spyOn(globalThis, "setTimeout");
 
         expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        expect(timer).toHaveBeenCalledWith(expect.any(Function), 1_000);
         const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
         expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([rowId]);
         expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.not.stringContaining("Resolve the operation by hand")]);
+      });
+
+      it("MUTATION: the record and every look at the row fail: the alert says what to do whatever the operation has on record", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        await recordFindsNoSession();
+        const { prisma } = await import("@/lib/prisma");
+        const look = vi.spyOn(prisma.xeroSyncOperation, "findUniqueOrThrow");
+        for (let looks = 0; looks < 3; looks += 1) look.mockRejectedValueOnce(new Error("Can't reach database server"));
+
+        expect((await run.comesBack()).error?.message).toContain(`INV-${LATE_ID}`);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, ask the treasurer/)]);
+        expect(await linkedInvoices()).toEqual([]);
       });
 
       it("MUTATION: either answer from a dialog opened before the row named the invoice is refused; after a reload its number is taken", async () => {

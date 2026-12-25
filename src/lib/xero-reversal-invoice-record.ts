@@ -110,6 +110,9 @@ export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoi
 /** How often a record that failed looks at the row: again when it changes under it, as an officer's answer does, or when the look fails too. */
 const STAND_ATTEMPTS = 3;
 
+/** The pause after a look that failed: a refused connection fails at once, and three would be spent in one blip. */
+const FAILED_LOOK_PAUSE_MS = 1_000;
+
 /**
  * How the close and its row stand once the record failed. A commit whose answer
  * was lost still recorded the invoice. Otherwise the row names the invoice at
@@ -117,12 +120,17 @@ const STAND_ATTEMPTS = 3;
  * so a "none was made" is taken back here, and an answer being given to a row
  * nobody has resolved loses to this write. One write guarded on the row as it
  * was read, with no other lock; a row changed meanwhile is read again. Never
- * throws: a database that stays away leaves the alert to say what to check.
+ * throws: a database that stays away leaves the alert to say what to check, or
+ * only the log if it is still away then (`traceLateXeroObject`).
  */
 async function standAfterFailedRecord(invoice: CreatedReversalInvoice): Promise<NotRecordedOutcome | "recorded" | "record-failed"> {
   for (let attempt = 1; attempt <= STAND_ATTEMPTS; attempt += 1) {
-    const outcome = await lookAfterFailedRecord(invoice).catch(() => null);
-    if (outcome) return outcome;
+    try {
+      const outcome = await lookAfterFailedRecord(invoice);
+      if (outcome) return outcome;
+    } catch {
+      if (attempt < STAND_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, FAILED_LOOK_PAUSE_MS));
+    }
   }
   return "record-failed";
 }
@@ -180,7 +188,7 @@ function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record
   if (reason === "voided-invoice") {
     return "This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it.";
   }
-  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing; if it has another, void this one." : "";
+  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, ask the treasurer first." : "";
   return `The app did not record it or a payment against it. Do not retry the operation. Open it under Xero operations and record this invoice's number, or void the invoice in Xero and say that none was made.${byHand}`;
 }
 
