@@ -9608,10 +9608,11 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   row reads as owing nothing there, and its message names the failed refund: the
   officer acts on the message. Between its runs, the open
   row that alone can have sent the refund is the one re-planned
-  (`openSliceMadeFor`), so a door still finishing cannot close it on that refund;
-  not where another refund already fills its slice. An open row that had counted
-  the refund owes that again by itself, and the officers are told of it as well
-  (`owed-where-counted`). A refund from before slices carried their key does not say
+  (`openSliceMadeFor`), so a door still finishing cannot close it on that refund.
+  Where another refund pays that slice by its amount, nothing is owed on it and only
+  the audit log says so. An open row that had counted
+  the failed refund owes that again by itself, and the officers are told of it as
+  well (`owed-where-counted`). A refund from before slices carried their key does not say
   which of two equal debts sent it: while either row is untouched the report is
   refused, for as long as that takes. One refusal rolls back everything its delivery
   reported, the other refunds and their totals too, and the next one records them

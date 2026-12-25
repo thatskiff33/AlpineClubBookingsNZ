@@ -37,10 +37,11 @@
  *   its caller as refused, since the caller is that row's door or worker and
  *   moves it itself (`INV-PAY-128`'s refusal path).
  * - **The open row that alone can have sent it** (`INV-PAY-183`, `openSliceMadeFor`),
- *   whichever row the amounts counted it on, unless another refund fills its slice:
- *   moved to its next key in the same way, so a door still finishing cannot close it on
- *   the failed refund. An open row that had counted it owes that again by itself, and the
- *   officers are told of that one too (`owed-where-counted`).
+ *   whichever row the amounts counted it on: moved to its next key in the same way, so a
+ *   door still finishing cannot close it on the failed refund. Where another refund pays
+ *   that slice by its amount, nothing is owed on it and only the audit log says so. An open
+ *   row that had counted the failed one owes that again by itself, and the officers are
+ *   told of that one too (`owed-where-counted`).
  * - **Otherwise** a new row, for exactly that refund's amount on its own charge,
  *   under a key Stripe has never seen. A closed row is never reopened: nothing
  *   ties its other slices to the refunds that made them.
@@ -261,9 +262,10 @@ type FailedPayment = Omit<CardRefundOwedPaymentRow, "recoveryOperations"> & { re
 
 /**
  * The open row that counted this refund as made: the slice it moves, or (`sliceIndex` null) a plan-less row that re-derives what
- * it sends. `alsoOwing` (#5535): the other open rows the amounts had counted it on, which owe that again.
+ * it sends. #5535, for the open row that alone can have sent it: `paidBy`, the refund that pays that slice without this one, and
+ * `alsoOwing`, the other open rows the amounts had counted it on, which owe that again.
  */
-type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null; failed: FailedPayment; alsoOwing?: ReturnType<typeof openRowsOwingMore> };
+type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null; failed: FailedPayment; paidBy?: string; alsoOwing?: ReturnType<typeof openRowsOwingMore> };
 
 /**
  * #4166: which row made a refund no open row owes, and no closed row is marked
@@ -465,7 +467,8 @@ async function owedOnOpenRow(
     return { raise: { madeBy: row.id, filledBy: row.id, senderIds: [], raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: "unclear", owingMore: [], recordedAt: null } };
   }
   // With tries left the runner finds the refund that pays it, before it sends. With none, a person is told to look for it.
-  const outcome = !isPaymentRecoveryOperationExhausted(row) ? "re-planned" : paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
+  const stillPaid = owner.paidBy !== undefined;
+  const outcome = !stillPaid && !isPaymentRecoveryOperationExhausted(row) ? "re-planned" : stillPaid || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.
@@ -486,6 +489,10 @@ async function owedOnOpenRow(
     const [elsewhere] = paidBy.owedElsewhere;
     if (!elsewhere) return {};
     return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
+  }
+  if (stillPaid) {
+    await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${owner.paidBy} counts toward the card refund it was made for, so nothing more is owed on that one` });
+    return {};
   }
   return {
     debt: {
@@ -672,12 +679,16 @@ export async function keepFailedLaterCardRefundsOwed(
   if (seen.length === 0) return decisions;
   const cutoffSeconds = await cardRefundFailedLaterCutoffSeconds(tx);
   const failing = new Set(seen.map(({ refund }) => refund.id));
+  const alsoOwing: FailedLaterCardRefundDebt[] = [];
   for (const { refund, kind } of seen) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
     const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
-    decisions.debts.push(...[decided.debt, decided.alsoOwing].filter((debt) => debt !== undefined));
+    if (decided.debt) decisions.debts.push(decided.debt);
+    if (decided.alsoOwing) alsoOwing.push(decided.alsoOwing);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
+  // A row that its own refund's failure in this delivery already names is not told of twice.
+  decisions.debts.push(...alsoOwing.filter(({ operationId }) => !decisions.debts.some((debt) => debt.operationId === operationId)));
   // #6010 (`INV-ADDPAY-069`): a refund answered "no credit note is needed" may be the one that failed, and that answer
   // must not hold back a later refund. A `replayed` one was settled when it first failed. A dynamic import: the hold's
   // readers reach back to `payment-transactions.ts`.
@@ -692,8 +703,8 @@ export async function keepFailedLaterCardRefundsOwed(
  * Never throws: the debt is already owed. Limit: no outcome is stored as an
  * alert owed, so a process that stops between the commit and this sends none.
  * For the two a row raised here does not show (`owed-elsewhere`,
- * `owed-where-counted`, #5535), the audit log and the row that owes the money
- * are then what says so.
+ * `owed-where-counted`, #5535), the row that owes the money is then what says
+ * so, and the audit log where the failed refund's own debt owes nothing.
  */
 export async function alertFailedLaterCardRefunds(debts: ReadonlyArray<FailedLaterCardRefundDebt>): Promise<void> {
   if (debts.length === 0) return;

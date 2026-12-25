@@ -115,8 +115,8 @@ it("MUTATION: an open row's unmarked slice owes the failure where it alone can h
   expect(from([open(), twin], `modify_dates_refund_mod-2_${DEBT.paymentTransactionId}_${OWED}`)).toMatchObject({ row: { id: "op-twin" } });
   expect(from([row()])).toBeNull(); // closed
   expect(from([open({ allocationPlan: [slice("re_dash")] })])).toBeNull(); // marked with another
-  expect(from([open()], undefined, [refund("re_dash", 4)])).toBeNull(); // paid by another, recorded first and marked nowhere
-  expect(from([open()], undefined, [refund("re_dash", 4, { status: "failed" })])).toMatchObject({ row: { id: "op-edit" } });
+  expect(from([open()], undefined, [refund("re_dash", 4)])).toMatchObject({ row: { id: "op-edit" }, paidBy: "re_dash" }); // recorded first, and marked nowhere
+  expect(from([open()], undefined, [refund("re_dash", 4, { status: "failed" })])).toMatchObject({ row: { id: "op-edit" }, paidBy: undefined });
 });
 
 describe("the refund that would pay an open row's slice once the one marked on it has failed", () => {

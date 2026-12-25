@@ -86,14 +86,20 @@ export function rowSendingRefund(payment: Payment, senderIds: readonly string[],
 }
 
 /**
- * The unmarked slice on an open row that this refund was made for, where it can be only that one and no refund that still
- * counts fills it. That row owes the failure, whichever row the amounts counted the refund on: moved to its next key now, the
- * slice cannot be closed on the failed refund by a door that sent it and has not finished.
+ * The unmarked slice on an open row that this refund was made for, where it can be only that one. That row owes the failure,
+ * whichever row the amounts counted the refund on: moved to its next key now, the slice cannot be closed on the failed
+ * refund by a door that sent it and has not finished. `paidBy`: the refund that pays the slice by its amount without this one,
+ * so nothing is owed on it.
  */
-export function openSliceMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): { row: Row; sliceIndex: number } | null {
+export function openSliceMadeFor(
+  /** As it stands now, this refund failed. */
+  payment: Payment,
+  senderIds: readonly string[],
+  refund: Debt & { id: string; sliceKey: string | undefined },
+): { row: Row; sliceIndex: number; paidBy: string | undefined } | null {
   const [fit, another] = slicesMadeFor(payment, senderIds, refund);
   if (!fit?.slice || another || !isOpen(fit.row) || fit.slice.madeRefundId !== undefined) return null;
-  return refundBySlice(payment).has(at(fit.row.id, fit.sliceIndex)) ? null : { row: fit.row, sliceIndex: fit.sliceIndex };
+  return { row: fit.row, sliceIndex: fit.sliceIndex, paidBy: refundBySlice(payment).get(at(fit.row.id, fit.sliceIndex)) };
 }
 
 /** A slice's debt: `paid` by another refund that counts, or owed already on a row of its own; `owed` by nothing here; or the marks do not say. */
@@ -166,10 +172,10 @@ export function failedRefundDebtStillPaid({
 }
 
 /**
- * An open row's slice, once the refund marked on it has failed and the mark is off (`replanned`): the refund that would then
- * pay it by its amount or its note, and when the app first recorded that one. It may already have been used, on a debt that
- * closed on it or by something sized since, which the caller asks (`moneySizedSince`). Null where the slice reads as owed, or
- * where that refund had counted on another open row, which owes the amount instead.
+ * An open row's slice, once the refund marked on it, or made for it, has failed (`replanned`): the refund that then pays it by
+ * its amount or its note, and when the app first recorded that one. It may already have been used, on a debt that closed on it
+ * or by something sized since, which the caller asks (`moneySizedSince`). Null where the slice reads as owed, or where that
+ * refund had counted on another open debt, which owes the amount instead.
  */
 export function refundTakingFreedSlice(
   payment: Payment,
@@ -179,11 +185,11 @@ export function refundTakingFreedSlice(
   const takes = refundBySlice({ ...payment, recoveryOperations }).get(at(operationId, sliceIndex));
   const refund = payment.refunds.find((each) => each.stripeRefundId === takes);
   if (takes === undefined || !refund) return null;
-  let paidOpenRow = false;
-  attributeRecordedRefunds(cardRefundPaymentBeforeFailure(payment, failedRefundId), (each, operation) => {
-    if (each.stripeRefundId === takes && isOpen(operation)) paidOpenRow = true;
+  let paidOther = false;
+  attributeRecordedRefunds(cardRefundPaymentBeforeFailure(payment, failedRefundId), (each, operation, index) => {
+    if (each.stripeRefundId === takes && isOpen(operation) && at(operation.id, index) !== at(operationId, sliceIndex)) paidOther = true;
   });
-  return paidOpenRow ? null : { stripeRefundId: takes, recordedAt: refund.createdAt };
+  return paidOther ? null : { stripeRefundId: takes, recordedAt: refund.createdAt };
 }
 
 /**
