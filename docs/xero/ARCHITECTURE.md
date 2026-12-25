@@ -2459,10 +2459,19 @@ both amounts so the allocation source gets verified (since #3979 the invoice's
 total less the member's own applied credit, against the cash). Verified cash
 arriving after a mint, or after an organisation's hand-back, never credits
 automatically: it raises one hand-back task for the excess, a further receipt
-and an alert (ALP-1117, `INV-PAY-025`).
+and an alert (ALP-1117, `INV-PAY-025`). When a member's extra is marked paid
+back, the payment's refunded total may leave out the earlier account credit until
+the refund's own note is in Xero, so approve no refund appeal before then.
+It needs an earlier transfer on record as late, so three cases still raise
+nothing: a booking paid before it was cancelled (the policy settled that money,
+ALP-1131); a first transfer that left nothing to credit or hand back (officers
+were told to check it); and an organisation's booking cancelled for want of beds
+in v0.15.0 or older, which has no task (the ALP-1111 report lists it).
 Two never-settled payments on one invoice each mint no more than the invoice's
 cash NOT already minted for the other (a defensive invariant — no app flow
-produces that shape; the remaining-cash read-back happens inside each payment's
+produces that shape: `Payment.xeroInvoiceId` is unique and the settle writes it,
+so the second payment's settle is refused, rolls back and fails the event for an
+operator; the remaining-cash read-back happens inside each payment's
 reconcile transaction under the shared advisory lock, so it stays idempotent
 under retry, and a capped mint raises the same loud alert, never a silent
 overmint). An organisation's booking is credited by neither arm: both raise one

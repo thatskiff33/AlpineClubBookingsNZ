@@ -9880,9 +9880,12 @@ against the matrix. No advisory key is added, and no order changes
   writes the further receipt, the task and its refund debt. The reconcile
   re-takes the `Payment` row the settle holds. The debt reads the owner plainly
   after that row, so there is no Payment -> booking edge; a member merge cannot
-  move the booking meanwhile, because it needs the lodge key and the owner's
-  credit key first. Two deliveries of one report queue on `lock(1)`, and the
-  second finds the first's task by its key.
+  move the booking meanwhile, because it needs the owner's credit key first, and
+  none moves an organisation's booking. Two deliveries of one report queue on
+  `lock(1)`, and the second finds the first's task by its key. While a deploy
+  runs both versions, an old server that settles the later transfer owes
+  nothing and leaves no receipt for it; the next report of the invoice to reach
+  a new server owes it then.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
