@@ -328,7 +328,7 @@ function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: 
  */
 async function findOwner(
   tx: Prisma.TransactionClient,
-  payment: { id: string; status: string; amountCents: number; refundedAmountCents: number },
+  payment: { id: string; bookingId: string; status: string; amountCents: number; refundedAmountCents: number },
   refund: FailedLaterRefundInput,
   paymentTransactionId: string,
   answeredDebtIds: readonly string[],
