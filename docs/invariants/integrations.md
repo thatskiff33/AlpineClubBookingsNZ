@@ -1459,8 +1459,9 @@ was made in Xero, so an officer says so.
   is asked again whole; a new or recorded note, for the rest only. Money no
   voided note answers for is raised as any missing note.
 - **Once.** Under `lock(1)`, then the Payment row; any change to the row since
-  it was read refuses with a 409. "None" may later give way to a number; a
-  number is final. A row already resolved keeps its first officer, time and
+  it was read refuses with a 409, and "none" since the officer opened it
+  (`operationUpdatedAt`). "None" may later give way to a number; a number is
+  final. A row already resolved keeps its first officer, time and
   reason. Every refusal is audited.
 - **The app's own late invoice is never linked over an answer**
   (`recordCreatedReversalInvoice`). It is reported; "none" is taken back.

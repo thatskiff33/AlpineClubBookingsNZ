@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { XeroOperation } from "../types"
+import { useResolveOperation } from "../use-resolve-operation"
 import { useResolveWithReversalDialog, type ResolveWithReversalAnswer } from "../resolve-with-reversal-dialog"
 
 /**
@@ -30,6 +32,22 @@ async function open(props: Parameters<typeof Harness>[0]) {
   fireEvent.click(screen.getByText("open"))
   await screen.findByRole("dialog")
 }
+
+/** The panel's own resolve, over the row as the page loaded it. */
+function PanelHarness({ operation }: { operation: Partial<XeroOperation> }) {
+  const { resolveOperation, resolveDialogs } = useResolveOperation({
+    prompt: async () => null, failAction: () => {}, clearActionError: () => {}, onMessage: () => {},
+    setResolvingOperationId: () => {}, fetchOperations: async () => {}, onRefreshDiagnostics: () => {},
+  })
+  return (
+    <div>
+      <button type="button" onClick={() => void resolveOperation(operation as XeroOperation)}>open</button>
+      {resolveDialogs}
+    </div>
+  )
+}
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe("the reversal invoice's resolve dialog (ALP-1102)", () => {
   it("MUTATION: picks neither answer, and records nothing until one is given", async () => {
@@ -60,6 +78,17 @@ describe("the reversal invoice's resolve dialog (ALP-1102)", () => {
     fireEvent.click(screen.getByLabelText(NONE))
     fireEvent.click(record())
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ noReversalInvoiceMade: true, reason: "Checked in Xero" }))
+  })
+
+  it("MUTATION: tells the route when the row the officer read was last changed", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true, message: "Recorded" }), { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+    render(<PanelHarness operation={{ id: "op-1", updatedAt: "2026-06-30T01:02:03.004Z", resolveReversalInvoiceAmountCents: 3_000, reversalSaidNoneMade: false }} />)
+    fireEvent.click(screen.getByText("open"))
+    fireEvent.click(await screen.findByLabelText(NONE))
+    fireEvent.click(record())
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toEqual({ noReversalInvoiceMade: true, reason: "Checked in Xero", operationUpdatedAt: "2026-06-30T01:02:03.004Z" })
   })
 
   it("asks only for the number where an officer already said none was made", async () => {

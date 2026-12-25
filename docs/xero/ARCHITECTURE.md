@@ -3146,7 +3146,9 @@ on `manuallyResolvedAt`.
     treats it as the worker's.
   - *None was made* is kept on the row (`noReversalInvoiceMade` in its response
     payload). The credit note still stands in Xero and goes on counting, so no
-    second note is raised beside it.
+    second note is raised beside it. It carries the row's `updatedAt` as the
+    officer saw it, and is refused if the row has changed since: it may name an
+    invoice by then.
   - *Neither*, on a row resolved by an older release: the reversal counts as
     still on its way (`readPendingCardRefundReversalCents`), the row stays on the
     active failure list and in the health counts (`failuresToActOnWhere`), and no

@@ -95,6 +95,9 @@ export const xeroOperationResolveBodySchema = z.object({
   // or that none was made (`resolveReversalInvoice`). Refused for every other row.
   reversalInvoiceNumber: z.string().max(HAND_MADE_INVOICE_NUMBER_MAX).optional(),
   noReversalInvoiceMade: z.literal(true).optional(),
+  // "None was made" rests on what the officer read, so it carries the row's
+  // `updatedAt` as they saw it: a row changed since may name an invoice.
+  operationUpdatedAt: z.string().datetime().optional(),
 });
 
 // --- One record's Xero activity ---------------------------------------------

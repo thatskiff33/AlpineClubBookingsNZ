@@ -35,7 +35,7 @@ export function useResolveOperation(input: {
   const clubFormat = useClubFormat()
 
   /** Sends one resolve; resolves to the route's refusal, or null once it is marked. */
-  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string } | ResolveWithReversalAnswer): Promise<string | null> => {
+  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string } | (ResolveWithReversalAnswer & { operationUpdatedAt: string })): Promise<string | null> => {
     setResolvingOperationId(operationId)
     clearActionError()
     onMessage("")
@@ -76,7 +76,7 @@ export function useResolveOperation(input: {
       openResolveWithReversal({
         amountLabel: formatCents(operation.resolveReversalInvoiceAmountCents, clubFormat),
         saidNoneMade: operation.reversalSaidNoneMade,
-        submit: (answer) => send(operation.id, answer),
+        submit: (answer) => send(operation.id, { ...answer, operationUpdatedAt: operation.updatedAt }),
       })
       return
     }

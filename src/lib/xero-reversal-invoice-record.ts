@@ -95,14 +95,21 @@ async function readCloseRecord(db: Pick<Prisma.TransactionClient, "xeroObjectLin
 export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoice): Promise<void> {
   let outcome: NotRecordedOutcome | "recorded" | "record-failed";
   let failure: unknown;
+  let rowUnread = false;
   try {
     outcome = await recordOrStandDown(invoice);
   } catch (error) {
     failure = error;
-    outcome = await standAfterFailedRecord(invoice).catch(() => "record-failed" as const);
+    outcome = await standAfterFailedRecord(invoice).catch(() => {
+      rowUnread = true;
+      return "record-failed" as const;
+    });
   }
   if (outcome === "recorded") return;
   if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, failure);
+  // What failed the record can fail that look too (no session free), so it looks once more: "none was made" must not stand.
+  if (rowUnread) outcome = await standAfterFailedRecord(invoice).catch(() => "record-failed" as const);
+  if (outcome === "recorded") return;
   if (outcome === "record-failed") throw new Error(notRecordedRowMessage(invoice), { cause: failure });
   throw new ReversalInvoiceNotRecordedError(outcome, invoice);
 }

@@ -102,11 +102,12 @@ let f: CardRefundVoidRaceFixture;
       return reversal!.id;
     }
 
-    /** The officer's "Resolve by hand", through the real route. */
-    async function resolve(rowId: string, said: Said): Promise<{ status: number; text: string }> {
+    /** The officer's "Resolve by hand", through the real route, of the row as it stands or as they saw it at `opened`. */
+    async function resolve(rowId: string, said: Said, opened?: string | null): Promise<{ status: number; text: string }> {
+      const operationUpdatedAt = opened === undefined ? (await rowOf(rowId)).updatedAt.toISOString() : (opened ?? undefined);
       const { POST } = await import("@/app/api/admin/xero/operations/[id]/resolve/route");
       const request = new NextRequest(`http://localhost/api/admin/xero/operations/${rowId}/resolve`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: REASON, ...said }),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: REASON, operationUpdatedAt, ...said }),
       });
       const response = await f.withFakeXero(() => POST(request, { params: Promise.resolve({ id: rowId }) }));
       const body = (await response.json()) as { message?: string; error?: string };
@@ -773,6 +774,39 @@ let f: CardRefundVoidRaceFixture;
         expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual(unstated ? [rowId] : []);
         expect((await rowOf(rowId)).lastErrorMessage).toEqual(unstated ? expect.stringContaining(`INV-${LATE_ID}`) : expect.not.stringContaining(LATE_ID));
         expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining(unstated ? "record this invoice's number" : "void this one")]);
+      });
+
+      it("MUTATION: the record fails and so does the first look at the row: it looks again once the officers are told, and 'none was made' does not stand", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
+        await recordFindsNoSession();
+        const { prisma } = await import("@/lib/prisma");
+        vi.spyOn(prisma.xeroSyncOperation, "findUniqueOrThrow").mockRejectedValueOnce(new Error("Unable to start a transaction in the given time."));
+
+        expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
+        expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([rowId]);
+        expect(alerts).toHaveBeenCalledTimes(1);
+      });
+
+      it("MUTATION: 'none was made' from a dialog opened before the row named the invoice is refused; its number is taken", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        const opened = (await rowOf(rowId)).updatedAt.toISOString();
+        await recordFindsNoSession();
+        await run.comesBack();
+        // The clock is frozen, so the run's own write leaves `updatedAt` where it was.
+        await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { updatedAt: new Date("2026-07-01T00:05:00.000Z") } });
+
+        for (const seen of [opened, null]) {
+          expect(await resolve(rowId, { noReversalInvoiceMade: true }, seen)).toEqual({ status: 409, text: expect.stringContaining("changed after you opened it") });
+        }
+        expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedAt: null });
+        expect(await resolve(rowId, thirtyMade({ id: LATE_ID }), opened)).toMatchObject({ status: 200 });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
       });
 
       it("MUTATION: the record fails on a row nobody has resolved: the row names the invoice before anyone is told of it", async () => {

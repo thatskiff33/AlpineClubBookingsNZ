@@ -64,6 +64,7 @@ import {
   RESOLVE_REVERSAL_NUMBER_INVALID_MESSAGE,
   RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE,
   RESOLVE_REVERSAL_SAID_NONE_MESSAGE,
+  RESOLVE_REVERSAL_STALE_MESSAGE,
   reversalInvoiceOnRecordMessage,
   reversalInvoiceRecordedMessage,
   reversalInvoiceUsedElsewhereMessage,
@@ -270,7 +271,7 @@ export async function answerReversalResolve(input: Parameters<typeof resolveReve
  */
 export async function resolveReversalInvoice(input: {
   operation: XeroSyncOperation;
-  offered: { reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; creditNoteNumber?: string };
+  offered: { reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; operationUpdatedAt?: string; creditNoteNumber?: string };
   readAt: Date;
   reason: string;
   resolvedById: string;
@@ -290,6 +291,8 @@ export async function resolveReversalInvoice(input: {
   if (!answered) return refused(400, RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE);
   if (offeredNumber !== undefined && saysNone) return refused(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
   if (saidNone && saysNone) return refused(409, RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE);
+  // A late invoice may have been named on the row after the officer opened it (`standAfterFailedRecord`).
+  if (saysNone && offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refused(409, RESOLVE_REVERSAL_STALE_MESSAGE);
   const precheck = operation.manuallyResolvedAt ? null : await resolvePrecheckRefusal(operation);
   if (precheck) return refused(409, precheck);
   try {
