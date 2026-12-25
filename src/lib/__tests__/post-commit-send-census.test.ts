@@ -280,23 +280,34 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Not a notice a committed change owes: the release skipped a started stay and committed nothing; the once-ever claim keeps, holds or gives back by the send's result (#3663), and the hold is selected again on a later run.",
   },
 
-  // cron-group-settlement-reaper.ts, group-settlement.ts, group-late-joiner.ts
+  // cron-group-settlement-reaper.ts, group-settlement-release.ts, group-settlement.ts, group-late-joiner.ts
   "src/lib/cron-group-settlement-reaper.ts#reapAndResume#finishReap": {
     calls: 1,
     after: ["releaseSettlementChildren"],
     reason: "#5433 PR 7 (RP-1): the organiser's and joiners' emails after a stale settlement is reaped.",
   },
+  "src/lib/cron-group-settlement-reaper.ts#releaseClaimsWithNoSettlement#finishReap": {
+    calls: 1,
+    after: ["releaseClaimWithNoSettlement"],
+    reason: "#5433 PR 7 (RP-1), ALP-1126: the same emails after beds claimed with no settlement recorded are released.",
+  },
+  "src/lib/cron-group-settlement-reaper.ts#reapAndResume#releaseClaimsWithNoSettlement": {
+    calls: 1,
+    after: ["releaseSettlementChildren"],
+    reason:
+      "Wrapper: the sends are releaseClaimsWithNoSettlement's own (listed under it, ALP-1126); the commit before it is the settlement phase's, whose emails are listed under finishReap.",
+  },
   "src/lib/cron-group-settlement-reaper.ts#finishReap#sendGroupSettlementExpiredEmail": {
     calls: 1,
-    after: ["processWaitlistForDates"],
+    after: ["settleHostingCoverageAfterCommit"],
     reason:
-      "#5433 PR 7 (RP-1): the organiser's email. Its real commit is the release in reapAndResume (listed); inside finishReap the census sees the waitlist pass before it.",
+      "#5433 PR 7 (RP-1): the organiser's email. Its real commit is the release in the caller (listed); inside finishReap the census sees the hosting pass before it.",
   },
   "src/lib/cron-group-settlement-reaper.ts#finishReap#sendGroupJoinReleasedEmail": {
     calls: 1,
-    after: ["processWaitlistForDates"],
+    after: ["settleHostingCoverageAfterCommit"],
     reason:
-      "#5433 PR 7 (RP-1): the joiners' emails. Their real commit is the release in reapAndResume (listed); inside finishReap the census sees the waitlist pass before them.",
+      "#5433 PR 7 (RP-1): the joiners' emails. Their real commit is the release in the caller (listed); inside finishReap the census sees the hosting pass before them.",
   },
   "src/lib/cron-group-settlement-reaper.ts#reapAndResume#expireReapedChildren": {
     calls: 1,
@@ -397,7 +408,8 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason: MARK_PAID_ALERTS,
   },
   "src/lib/cron-confirm-pending.ts#confirmPendingBookings#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
-  "src/lib/cron-group-settlement-reaper.ts#reapAndResume#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/cron-group-settlement-reaper.ts#finishReap#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
+  "src/lib/group-settlement-release.ts#releaseFailedCardClaim#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#createGroupSettlementIntent#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#createGroupSettlementInvoice#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },
   "src/lib/group-settlement.ts#settleConfirmedChildrenAndNotify#settleHostingCoverageAfterCommit": { calls: 1, after: [OWN_COMMIT], reason: HOSTING_COVER },

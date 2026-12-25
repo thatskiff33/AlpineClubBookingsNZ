@@ -680,6 +680,20 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-002",
   },
   {
+    site: "releaseClaimWithNoSettlement#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1126: giving back beds claimed with no settlement recorded races the settle that would record one; both take this key, so either the settlement is seen and the beds are kept, or they are reverted under the sorted child-lodge keys and that settle's re-total refuses.",
+    invariant: "INV-LOCK-002",
+  },
+  {
+    site: "releaseFailedCardClaim#1",
+    tier: "GLOBAL",
+    reason:
+      "ALP-1126: a card settle that could not start a payment gives back the beds it claimed. It re-reads the group and settlement under the cohort key, so it never takes a bed from a group another writer has cancelled, paid or put on a new payment, then takes the sorted child-lodge keys.",
+    invariant: "INV-LOCK-002",
+  },
+  {
     site: "releaseSettlementChildren#1",
     tier: "GLOBAL",
     reason:
@@ -807,7 +821,7 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
-    site: "createGroupSettlementIntent#1",
+    site: "startCardPaymentForClaim#1",
     tier: "GLOBAL",
     reason:
       "Attaching a freshly minted PaymentIntent must not cross a reap, a failure mark or an organiser cancel of the same group; all of them serialise on this key and the attach re-reads the group status under it.",

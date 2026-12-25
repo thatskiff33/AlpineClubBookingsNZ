@@ -1,6 +1,6 @@
 /**
  * Giving back the beds a group settlement claimed and nobody is paying for
- * (ALP-1126, `INV-PAY-181`).
+ * (ALP-1126, `INV-PAY-032`).
  *
  * A settle confirms its joiners, which holds their beds, before any payment
  * exists. The clean-up cron (`cron-group-settlement-reaper.ts`) gives them back

@@ -50,6 +50,24 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("the card is declined between two presses of one attempt");
     expect(suite).toContain("the one payment is taken and refunded before the second press attaches: refused");
     expect(suite).toContain("card, bank transfer, the invoice released, card again for the same $90.00");
+    // ALP-1126: beds nobody is paying for, and a payment that has just started.
+    expect(suite).toContain("a refunded payment's beds are released on the usual deadline, the joiners then expire on the next, and the refunded payment never settles anyone");
+    expect(suite).toContain("a new payment settles the group, and the refunded one still settles nobody");
+    expect(suite).toContain("the organiser cancels a refunded group as the clean-up runs");
+    expect(suite).toContain("the beds it claimed are given back, and the next press claims them again");
+    expect(suite).toContain("only that joiner is given back, and the $90.00 still settles the other two");
+    expect(suite).toContain("the $90.00 is paid as a failed press gives its $20.00 joiner back, %s");
+    expect(suite).toContain("another press of the attempt attaches before the failed one gives its beds back, %s: the beds stay with the payment");
+    expect(suite).toContain("another press of the attempt attaches after the failed one gave its beds back, %s: it is given no payment");
+    expect(suite).toContain("a bank-transfer settle records its invoice %s");
+    expect(suite).toContain("the organiser cancels the group before a failed press gives its beds back");
+    expect(suite).toContain("the app stops dead between the claim and the payment: the clean-up releases the beds owed for on the usual deadline");
+    expect(suite).toContain("a payment is recorded as the clean-up reaches a group with none: the beds stay with the payment");
+    expect(suite).toContain("a bed is claimed again as the clean-up reaches a group with no payment");
+    expect(suite).toContain("a new payment replaces %s as the clean-up reaches it: the beds are kept and the new payment is not cancelled");
+    expect(suite).toContain("the dropped payment is not handed back");
+    expect(suite).toContain("the outstanding $90.00 payment is taken and refunded after this press read it");
+    expect(suite).toContain("another tab has claimed a $20.00 joiner this press never listed");
     expect(suite).toContain("pg_advisory_xact_lock(1)");
   });
 });

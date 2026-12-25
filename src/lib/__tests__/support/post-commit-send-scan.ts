@@ -58,6 +58,8 @@ export const POST_COMMIT_SEND_SCOPE: readonly RegExp[] = [
   /^src\/lib\/xero-inbound\/.+\.ts$/,
   /^src\/lib\/stripe-webhook-service\.ts$/,
   /^src\/lib\/group-settlement\.ts$/,
+  // ALP-1126: the bed release, moved out of the two files either side of it.
+  /^src\/lib\/group-settlement-release\.ts$/,
   /^src\/lib\/group-late-joiner\.ts$/,
   /^src\/lib\/waitlist\.ts$/,
   /^src\/app\/api\/webhooks\/.+\.ts$/,

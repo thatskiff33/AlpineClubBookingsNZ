@@ -40,6 +40,11 @@
  * two tabs (one held while Stripe makes its payment), and the key each new card
  * payment is asked for under. Each case says what the organiser is charged and
  * invoiced.
+ *
+ * ALP-1126 (`INV-PAY-032`): beds held by a group nobody is paying for (refunded,
+ * never started, or a press Stripe failed) against the clean-up, the undo and a
+ * payment that starts as either runs, and a payment that moves before it is
+ * handed back. The clean-up's clock is the frozen one, moved on by hand.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";

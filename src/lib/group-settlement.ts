@@ -328,6 +328,7 @@ export async function createGroupSettlementIntent(
     return { outcome: "already_settled", amountCents: claim.paidCents, childCount: 0 };
   }
   try {
+    if (claim.hostingCoverageQueued) await settleHostingCoverageAfterCommit({ limit: 25 });
     return await startCardPaymentForClaim({ group, claim, existingIntent, format });
   } catch (err) {
     // ALP-1126: no payment was started for the beds this press claimed.
@@ -357,10 +358,7 @@ async function startCardPaymentForClaim({
   existingIntent: Awaited<ReturnType<typeof readSettlementCardIntent>>;
   format: ClubFormat;
 }): Promise<GroupSettlementIntentResult> {
-  const { children: committedChildren, hostingCoverageQueued } = claim;
-  if (hostingCoverageQueued) {
-    await settleHostingCoverageAfterCommit({ limit: 25 });
-  }
+  const { children: committedChildren } = claim;
   const amountCents = groupSettlementTotalCents(committedChildren);
   if (amountCents <= 0) {
     return { outcome: "nothing_to_settle", amountCents: 0, childCount: 0 };
@@ -461,8 +459,7 @@ async function startCardPaymentForClaim({
     });
     // ALP-1113: re-totalled as the apply will. Another window can add a joiner, or
     // one can leave, after this attempt's claim. The row is written even so: the
-    // reaper releases a claimed bed only through it, and the next press's key moves
-    // with it, so Stripe never replays this payment.
+    // next press's key moves with it, so Stripe never replays this payment.
     const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
     return {
       attached: true as const,
