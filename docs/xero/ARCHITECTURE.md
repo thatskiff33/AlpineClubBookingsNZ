@@ -2456,8 +2456,10 @@ quantified cash, clamped to the receipt's figure (#1357/#1459, which since
 matched to one invoice, to the invoice's remaining cash (#1505): a mixed
 cash+allocation invoice credits only the cash portion, the admin alert names
 both amounts so the allocation source gets verified (since #3979 the invoice's
-total less the member's own applied credit, against the cash), and verified cash
-arriving after a mint alerts with the delta (it never credits automatically).
+total less the member's own applied credit, against the cash). Verified cash
+arriving after a mint, or after an organisation's hand-back, never credits
+automatically: it raises one hand-back task for the excess, a further receipt
+and an alert (ALP-1117, `INV-PAY-025`).
 Two never-settled payments on one invoice each mint no more than the invoice's
 cash NOT already minted for the other (a defensive invariant — no app flow
 produces that shape; the remaining-cash read-back happens inside each payment's
@@ -2768,7 +2770,8 @@ account-credit note, because an organisation has no account to hold it. They
 put on the rows only what fits beside the cash to be handed back, so recording
 the hand-back is never refused because of it. When Xero says cash arrived but not
 how much, the task is for the receipt less the invoice corrections: $200 where a
-$300 invoice was corrected by $100. That takes off the larger of what the invoice
+$300 invoice was corrected by $100. A member's account credit is sized the same
+way (`lateCashCents`, ALP-1117). That takes off the larger of what the invoice
 lists and what the app has stored, never both, because they are usually two
 readings of the same notes. An invoice that carries several payments lists no
 share for each, so only the stored figure counts there. **With no cash figure
@@ -2778,14 +2781,17 @@ correction sits on another booking's invoice. That is why the task and the alert
 say nobody has read that figure and tell the officer to check the bank statement
 before anyone pays or closes it, as they do when only part of the cash could be
 read. If a different amount arrived, the task is dismissed as raised in error and
-the credit note is raised by hand.
+the credit note is raised by hand. **When Xero later gives the cash in full**,
+anything above what the task was raised for is owed by a task of its own, for a
+member's credit too (`INV-PAY-025`). The figure the first task was raised for
+counts as dealt with even if it was dismissed.
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is
 cancelled, before or by that settle (the cash becomes account credit and writes
 no row); one counted when cash is settled for an organisation's booking already cancelled
 whose payment has a part-payment review, open or closed (the cash goes to that
-review, so no hand-back task is raised); and one on a transfer refunded in full
+review, so no hand-back task is raised, for that transfer or a later one); and one on a transfer refunded in full
 that an earlier release cancelled. A refund on a row, written before or after
 the correction was counted, then leaves the total low by at most the correction
 until that refund's own note is in Xero. A cancel that rightly credited $200 of

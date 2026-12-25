@@ -1,6 +1,6 @@
 /**
  * A LATER bank transfer on the invoice of a cancelled booking (ALP-1117,
- * `INV-PAY-025`, `INV-PAY-117`).
+ * `INV-PAY-025`).
  *
  * The first transfer to reach a booking that cannot be kept is credited to its
  * member, or owed back to its organisation by a hand-back task, for the cash

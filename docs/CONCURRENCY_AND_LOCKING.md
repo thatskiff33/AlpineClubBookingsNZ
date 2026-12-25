@@ -5799,8 +5799,8 @@ lease, its release, the record and a claim's growth of the task - takes
 supplementary task. It takes the key ALONE, holds it for a read and an
 update, and makes no provider call inside. Its
 COMPLETION joins the cohort too: `resolveManualRefundTask` takes `lock(1)`
-first for this task (as for an edit review and a non-cancellation hand-back,
-`resolveManualRefundTask#1`), so a growth and a completion never interleave,
+first for this task (as for an edit review, a non-cancellation hand-back and,
+since ALP-1117, a part-payment review, `resolveManualRefundTask#1`), so a growth and a completion never interleave,
 and a completion must name the total its screen showed; a grown one is
 refused. No new key
 or order.
@@ -6170,7 +6170,9 @@ stands in), and a poster may post only for a booking already confirmed on the le
 (`bookingHasConfirmationLines`). The settle asks that question under `lock(1)`;
 a closure asking it without the key could see "not yet" while a first settle
 does too, and both would post. So `resolveManualRefundTask` takes
-`pg_advisory_xact_lock(1)` for an `EDIT_FINANCIAL_REVIEW` task only, and:
+`pg_advisory_xact_lock(1)` for an `EDIT_FINANCIAL_REVIEW` task (kinds that
+joined later are in their own sections, a part-payment review's dismissal the
+latest, ALP-1117), and:
 
 - **first, and before the task is read**: only the task's `kind` is read
   unlocked (it is immutable for this kind; the one `kind` write,
@@ -9761,12 +9763,47 @@ Payment row. No new advisory key or row-lock statement. Every other hand-back wr
 `lock(1)`. An organisation's late-cash hand-back (`organisation-hand-back.ts`)
 posts its R05 after the delivery's Payment row, so it reads the owner plainly
 rather than taking the booking row: no Payment -> booking edge, and no member
-merge moves an organisation's booking (#4516 review C). Re-taking the row later in the same
+merge moves an organisation's booking (#4516 review C). A later transfer's
+hand-back (`later-cash-hand-back.ts`, below) does the same for a member's too.
+Re-taking the row later in the same
 transaction (the approval's allocation) waits on nothing. The member's request,
 the review screen and the booking page read the same figure unlocked, as advice. The provider calls - the
 webhook's own Stripe payload, and the cron's read-back
 (`reconcilePendingCardRefunds`) - run outside the transaction, and the officers'
 alert after its commit.
+
+**Later cash on a cancelled booking's invoice, and a part-payment review's
+dismissal (ALP-1117, `INV-PAY-025`, `INV-PAY-108`).** Two writers classified
+against the matrix. No advisory key is added, and no order changes
+(`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
+
+- **The inbound settle** (`syncInternetBankingPaymentsForPaidInvoice`,
+  settlement money, global tier) keeps its order: `lock(1)`, the lodge key, the
+  owner's credit key for a member's booking, the `Payment` row. Under all of
+  them `oweLaterCashAfterCancel` reads the credits, tasks and receipts, and
+  writes the further receipt, the task and its refund debt. The reconcile
+  re-takes the `Payment` row the settle holds. The debt reads the owner plainly
+  after that row, so there is no Payment -> booking edge; a member merge cannot
+  move the booking meanwhile, because it needs the lodge key and the owner's
+  credit key first. Two deliveries of one report queue on `lock(1)`, and the
+  second finds the first's task by its key.
+- **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
+  `lock(1)` as its first lock, then the review by the status-guarded claim, then
+  the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
+  row. Its counterparts are the settle's note (`routeLateCashToPartPaymentReview`)
+  and the reopen, which hold the same key. After the key it compares the review's
+  noted cash with what the officer's screen showed, and refuses with a 409
+  before any claim. An older page that names none is compared with the read
+  made before the key.
+- **The settle's note is guarded on the status and the note it read**, because a
+  server on the code before ALP-1117 dismisses without `lock(1)`. A write that
+  matches nothing reads the review again, three times at most, then throws, so
+  the whole event is retried. It never reports the cash as noted when no row
+  says so. An old server's dismissal that commits after the note still closes
+  over it, until every server runs this code.
+
+Proved by `later-cash-after-cancel.realdb.test.ts`, where a held row shows each
+side queued before it is released.
 
 **Stated limit: a failure seen before the refund was ever recorded** (delta
 review B-2). `recordRefusedCardRefund` writes a refund it has never seen as

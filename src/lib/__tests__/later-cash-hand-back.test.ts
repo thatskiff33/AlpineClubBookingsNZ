@@ -1,6 +1,6 @@
 /**
  * A later bank transfer on a cancelled booking's invoice (ALP-1117,
- * `INV-PAY-025`, `INV-PAY-117`): each decision of the rule, on a fake store. The
+ * `INV-PAY-025`): each decision of the rule, on a fake store. The
  * settle, the overlaps and the ledger run on PostgreSQL in
  * `later-cash-after-cancel.realdb.test.ts`.
  */

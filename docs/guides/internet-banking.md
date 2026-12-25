@@ -87,6 +87,19 @@ before you approve any later refund request for the booking. When it was the
 lodge that had no beds left, the organisation is emailed that its booking is
 cancelled and that the club will be in touch.
 
+**Another transfer after that.** If more money then arrives on the same invoice,
+the app does not credit it, for a member or an organisation. It puts a separate
+task in **Money to settle** for the extra amount only, and emails admins. For
+example, $120 arrived and was credited, then another $180: the task is for $180.
+The task is raised once Xero gives the invoice's cash in full. Check the invoice
+in Xero and the bank statement, return the money, then mark the task paid back.
+If the money was already sent back, dismiss it as **Already paid another way**;
+if you already added it as account credit by hand, as **Raised in error**. When
+the booking has an item with no amount for a part payment, the extra is noted on
+that item instead, and the item comes back if you had closed it. If money is
+noted on it while you are closing it, the app refuses and asks you to look
+again.
+
 **The booking records what the invoice collected** (#3979). When Xero shows a
 booking's invoice paid, the app records the money the invoice actually took, so
 a booking whose price changed before its invoice was raised is settled at the

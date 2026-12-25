@@ -4564,7 +4564,9 @@ to contact the club. The same cancel raises one item in the hand-back queue
 still owes, then close the item with a note; it cannot be marked paid back,
 because nothing in the app moves money for it. Once it is closed the repair CLI
 stops reporting the booking; putting the item back on the queue re-arms the
-finding. The repair CLI never queues or retries a full clearing note
+finding. More money on the invoice is noted on the item and puts it back on the
+queue by itself, and closing it is refused when the screen did not show the money
+noted (ALP-1117, `INV-PAY-108`). The repair CLI never queues or retries a full clearing note
 over a recorded or recognised part payment, including a recognised booking whose
 unpaid-rest note failed; it reports `MANUAL_REVIEW_REQUIRED`, naming the
 recorded payment, until the hand-back item above is closed. A recognised booking is only reported while that rest note is
