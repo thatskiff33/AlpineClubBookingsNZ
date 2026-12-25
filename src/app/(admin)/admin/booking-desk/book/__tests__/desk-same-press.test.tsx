@@ -135,6 +135,9 @@ import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-respo
 
 interface Press {
   forMemberId?: string
+  draft?: boolean
+  notifyMember?: boolean
+  adultMemberHostingReason?: string
   attempt: { key: string; quotedPriceCents: number; useCredit: boolean }
 }
 
@@ -143,7 +146,7 @@ const QUOTE = {
   totalPriceCents: 24_000,
   availableCreditCents: 0,
 }
-const DIFFERENT = differentAttemptMessage("PENDING", "10 Aug 2026 to 12 Aug 2026")
+const DIFFERENT = differentAttemptMessage("PENDING", "10 Aug 2026 to 12 Aug 2026", "Alex Member")
 
 // Each answer is a factory: a Response body can be read once.
 const lost = (): Response => {
@@ -271,6 +274,29 @@ describe("the booking desk's key", () => {
     expect(third).not.toBe(first)
   })
 
+  it("says whose booking it found, not the member picked now", async () => {
+    answers = [lost, different]
+    render(<AdminBookPage />)
+    await reachReviewStep()
+    await press()
+    await alertSays(CREATE_UNCONFIRMED)
+    fireEvent.click(screen.getByRole("button", { name: "Clear member" }))
+    await reachReviewStep("Bo")
+    await press()
+    await alertSays("An earlier press on this page already made a booking in Alex Member's name for 10 Aug 2026 to 12 Aug 2026.")
+  })
+
+  it("is left out over plain HTTP, where the browser cannot make one, and the press still goes", async () => {
+    vi.stubGlobal("crypto", {})
+    answers = [reply({ error: "Not this weekend." }, 409)]
+    render(<AdminBookPage />)
+    await reachReviewStep()
+    await press()
+    expect(presses[0]).not.toHaveProperty("attempt")
+    await alertSays("Not this weekend.")
+    expect(screen.getByRole("button", { name: "Confirm Booking" })).toBeEnabled()
+  })
+
   it("offers no booking to open when the earlier one was removed", async () => {
     answers = [reply({ error: endedAttemptMessage("removed"), code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: null }, 409)]
     render(<AdminBookPage />)
@@ -278,6 +304,27 @@ describe("the booking desk's key", () => {
     await press()
     await alertSays(endedAttemptMessage("removed"))
     expect(screen.queryByRole("link", { name: "Open that booking" })).not.toBeInTheDocument()
+  })
+})
+
+describe("the officer's reason for a stay with no adult member (#2364)", () => {
+  const needsReason = reply({ error: "No adult member is staying.", code: "ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED" }, 409)
+
+  it.each([
+    ["Confirm Booking", "Record the reason and create", { notifyMember: false }],
+    ["Save as Draft", "Record the reason and save the draft", { draft: true }],
+  ] as const)("goes with the second %s press, under the same key", async (button, record, sentToo) => {
+    answers = [needsReason]
+    render(<AdminBookPage />)
+    await reachReviewStep()
+    await press(button)
+    fireEvent.change(await screen.findByLabelText(/reason/i), { target: { value: " Known to the club " } })
+    fireEvent.click(screen.getByRole("button", { name: record }))
+    await waitFor(() => expect(presses).toHaveLength(2))
+
+    expect(presses[0]).not.toHaveProperty("adultMemberHostingReason")
+    expect(presses[1]).toMatchObject({ ...sentToo, adultMemberHostingReason: "Known to the club" })
+    expect(new Set(keys()).size).toBe(1)
   })
 })
 

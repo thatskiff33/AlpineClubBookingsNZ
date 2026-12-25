@@ -21,9 +21,9 @@ export interface DashboardPaymentSnapshot {
   status: string;
   /**
    * What the booking itself still asks the member to pay: `readBookingOwnDueCents`,
-   * the one read's floored `dueCents` (price plus recorded change fee, less ledger credit), so
-   * the card quotes the booking page's Amount due. Zero when the booking is not
-   * payment-owed or its payment has succeeded.
+   * the one read's floored `dueCents` (price plus recorded change fee, less
+   * ledger credit), so the card quotes the booking page's Amount due. Zero when
+   * the booking is not payment-owed or its payment has succeeded.
    */
   amountDueCents: number;
   payment: DashboardPaymentAsk | null;
@@ -37,8 +37,8 @@ export interface DashboardPaymentSummary {
 
 /**
  * #4944 (`INV-PAY-119`): reads what each payment-owed booking still owes
- * through `readBookingOwnDueCents`, over the one read the booking page and the card
- * intent share, so the dashboard's Payment Owed card cannot quote a different
+ * through `readBookingOwnDueCents`, over the one read the booking page and the
+ * card intent share, so the dashboard's Payment Owed card cannot quote a different
  * figure. The floored `dueCents`, never `owedCents`: credit beyond one
  * booking's worth must not lower the total for the member's others.
  */

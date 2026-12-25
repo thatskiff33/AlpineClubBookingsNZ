@@ -28,6 +28,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
+import { createRaceMember, expectFulfilled, previewMerge } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
@@ -50,6 +51,10 @@ const OTHER_LODGE = `${PREFIX}lodge-2`;
 const LODGES = [LODGE, OTHER_LODGE];
 const CAPACITY = 6;
 const PROMO_CODE = "RACE1093ONEUSE";
+/** The stored digest is keyed with the server's secret; this one is a throwaway for a throwaway database. */
+const TEMP_AUTH_SECRET = "made-up-secret-for-the-race-database";
+/** A merge's journal event is keyed by its members and outlives them, so every run merges a fresh pair. */
+const MERGE_MEMBERS = `${PREFIX}merge-${randomUUID().slice(0, 8)}-`;
 
 /** Friday 3 and Saturday 4 July 2026; today is frozen at Wednesday 1 July. */
 const SOON = { checkIn: "2026-07-03", checkOut: "2026-07-05" };
@@ -101,8 +106,8 @@ function ask(key: string | null, changes: Record<string, unknown> = {}, shown: R
 }
 
 /** One press, on the real route. */
-async function press(body: Record<string, unknown>, as = MEMBER): Promise<Reply> {
-  signIn(as);
+async function press(body: Record<string, unknown>, as = MEMBER, isOfficer = as === OFFICER): Promise<Reply> {
+  signIn(as, isOfficer);
   const response = await bookingsRoute.POST(
     new NextRequest("http://localhost/api/bookings", {
       method: "POST",
@@ -113,9 +118,9 @@ async function press(body: Record<string, unknown>, as = MEMBER): Promise<Reply>
   return { status: response.status, body: (await response.json()) as Reply["body"] };
 }
 
-function signIn(id: string) {
+function signIn(id: string, isOfficer: boolean) {
   raceSession.current = {
-    user: id === OFFICER
+    user: isOfficer
       ? { id, role: "ADMIN", accessRoles: [{ role: "ADMIN" }], canLogin: true }
       : { id, role: "MEMBER", accessRoles: [{ role: "USER" }], canLogin: true },
   };
@@ -188,7 +193,7 @@ function expectOneMadeOneReplayed(replies: Reply[], replay?: { amountOwedCents: 
 }
 
 async function setModules(data: Prisma.ClubModuleSettingsUpdateInput) {
-  await prisma.clubModuleSettings.upsert({ where: { id: "default" }, update: data, create: { id: "default", ...(data as object) } });
+  await prisma.clubModuleSettings.upsert({ where: { id: "default" }, update: data, create: { id: "default", ...(data as object) }, select: { id: true } });
 }
 
 async function grantCredit(cents: number) {
@@ -260,8 +265,8 @@ async function seedFixtures() {
   for (const id of MEMBERS) {
     await prisma.member.create({
       data: {
-        id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: "Race", lastName: "Member",
-        ageTier: "ADULT", emailVerified: true, canLogin: true, xeroContactId: `${id}-contact`, ...COMPLETE_PROFILE, detailsConfirmedByMemberId: id, ...(id === OFFICER ? { role: "ADMIN" as const } : {}),
+        id, email: `${id}@example.invalid`, passwordHash: "not-a-real-password", firstName: id === OTHER_MEMBER ? "Bo" : "Race", lastName: id === OTHER_MEMBER ? "Other" : "Member",
+        ageTier: "ADULT", emailVerified: true, canLogin: true, xeroContactId: `${id}-contact`, ...COMPLETE_PROFILE, detailsConfirmedByMemberId: id, ...(id === OFFICER ? { role: "ADMIN" as const, accessRoles: { create: { role: "ADMIN" as const } } } : {}),
       },
     });
     await prisma.seasonalMembershipAssignment.create({ data: { memberId: id, seasonYear: 2026, membershipTypeId: full } });
@@ -284,11 +289,14 @@ async function seedFixtures() {
 }
 
 (RUN ? describe : describe.skip)("a repeat of one press makes one booking — real PostgreSQL (ALP-1093)", { timeout: 180_000 }, () => {
+  let savedAuthSecret: string | undefined;
   let savedModules: Pick<Prisma.ClubModuleSettingsUpdateInput, "waitlist" | "internetBankingPayments" | "xeroIntegration"> | null;
 
   beforeAll(async () => {
     assertSafeRaceDbUrl(RACE_DB_URL, "Booking create, same press");
     process.env.DATABASE_URL = RACE_DB_URL;
+    savedAuthSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = TEMP_AUTH_SECRET;
     ({ prisma } = await import("@/lib/prisma"));
     bookingsRoute = await import("@/app/api/bookings/route");
     bookingRoute = await import("@/app/api/bookings/[id]/route");
@@ -319,6 +327,7 @@ async function seedFixtures() {
 
   afterEach(async () => {
     vi.restoreAllMocks();
+    process.env.AUTH_SECRET = TEMP_AUTH_SECRET;
     resetStripeRaceHooks();
     raceSession.current = null;
     if (!prisma) return;
@@ -327,6 +336,8 @@ async function seedFixtures() {
   }, 60_000);
 
   afterAll(async () => {
+    if (savedAuthSecret === undefined) delete process.env.AUTH_SECRET;
+    else process.env.AUTH_SECRET = savedAuthSecret;
     if (prisma) await cleanFixtures();
   }, 60_000);
 
@@ -385,6 +396,53 @@ async function seedFixtures() {
       expect(await world()).toEqual(ONE_BOOKING);
       expect(await prisma.bookingCreateRequest.count({ where: { requestedById: OFFICER } })).toBe(1);
     });
+  });
+
+  it("carries nothing an officer has recorded on the booking since the first press", async () => {
+    const body = ask(randomUUID());
+    const first = await press(body);
+    const at = new Date("2026-07-01T00:00:00.000Z");
+    await prisma.booking.update({
+      where: { id: first.body.id },
+      data: {
+        adminReviewNotes: "For officers only", adminReviewedById: OFFICER, adminReviewedAt: at,
+        adultMemberHostingReviewReason: "For officers only", adultMemberHostingReviewedById: OFFICER, adultMemberHostingReviewedAt: at,
+        capacityOverriddenAt: at, capacityOverriddenByMemberId: OFFICER, noEmails: true, noEmailsAt: at, noEmailsByMemberId: OFFICER,
+      },
+    });
+    const second = await press(body);
+    expect(second.status).toBe(200);
+    expect(Object.keys(second.body).sort()).toEqual(["id", "replay", "status"]);
+    expect(Object.keys(second.body.replay as object).sort()).toEqual(["amountOwedCents", "hasGroup"]);
+  });
+
+  it("after the server's secret changes, refuses an older press as different and books nothing", async () => {
+    const body = ask(randomUUID());
+    const first = await press(body);
+    process.env.AUTH_SECRET = `${TEMP_AUTH_SECRET}-changed`;
+    expect(await press(body)).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_DIFFERENT", bookingId: first.body.id } });
+    expect(await world()).toEqual(ONE_BOOKING);
+  });
+
+  it("two members holding one key merge: the survivor keeps their own press, and the other's remaining presses move", async () => {
+    const [master, loser] = [`${MERGE_MEMBERS}master`, `${MERGE_MEMBERS}loser`];
+    const [shared, own] = [randomUUID(), randomUUID()];
+    await createRaceMember(prisma, master);
+    await createRaceMember(prisma, loser);
+    try {
+      const row = (requestedById: string, requestKey: string) => ({ requestedById, requestKey, fingerprint: `${requestedById}-digest` });
+      await prisma.bookingCreateRequest.createMany({ data: [row(master, shared), row(loser, shared), row(loser, own)] });
+      const merge = await previewMerge(master, loser, OFFICER);
+      const [merged] = await Promise.allSettled([merge()]);
+      expectFulfilled(merged!);
+      const kept = await prisma.bookingCreateRequest.findMany({ where: { requestKey: { in: [shared, own] } }, select: { requestedById: true, requestKey: true, fingerprint: true } });
+      expect(kept).toHaveLength(2);
+      expect(kept).toEqual(expect.arrayContaining([row(master, shared), { ...row(loser, own), requestedById: master }]));
+    } finally {
+      const members = { startsWith: MERGE_MEMBERS };
+      await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: members }, { subjectMemberId: members }, { targetId: members }] } });
+      await prisma.member.deleteMany({ where: { id: members } });
+    }
   });
 
   describe("a first press that made nothing", () => {
@@ -559,8 +617,25 @@ async function seedFixtures() {
       const first = await press(ask(key));
       const second = await press(ask(key, changes, shown));
       expect(second).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_DIFFERENT", bookingId: first.body.id } });
+      // No name: a member's own press is never told whose booking it is.
       expect(second.body.error).toContain("An earlier press on this page already made a booking for");
       expect(second.body.error).toContain("Nothing new was booked.");
+      expect(await world()).toEqual(ONE_BOOKING);
+    });
+
+    it("names the first booking's member to the officer who booked it for them, and not once they are no longer an officer", async () => {
+      const key = randomUUID();
+      const first = await press(ask(key, { forMemberId: MEMBER }), OFFICER);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      // The reply was lost, and the officer picks somebody else on the same page.
+      const second = await press(ask(key, { forMemberId: OTHER_MEMBER }), OFFICER);
+      expect(second).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_DIFFERENT", bookingId: first.body.id } });
+      expect(second.body.error).toContain("already made a booking in Race Member's name for");
+      expect(second.body.error).not.toContain("Bo Other");
+      // Once they are no longer an officer, their own key names nobody.
+      const asMember = await press(ask(key), OFFICER, false);
+      expect(asMember.body.code, JSON.stringify(asMember.body)).toBe("BOOKING_ATTEMPT_DIFFERENT");
+      expect(asMember.body.error).toContain("already made a booking for");
       expect(await world()).toEqual(ONE_BOOKING);
     });
 
