@@ -33,6 +33,7 @@ import { Prisma } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
@@ -139,7 +140,7 @@ let refundCreatedSeconds = 0;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-4368-holder");
       observerClient = separate("race-4368-observer");

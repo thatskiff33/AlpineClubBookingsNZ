@@ -62,6 +62,7 @@ import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import type { CalendarDate } from "@/lib/club-time";
 import type { EditFinancialReviewOccurrence } from "@/lib/edit-financial-review-context";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -368,9 +369,9 @@ let observerClient: PrismaClient;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       lockHolderClient = createSeparateClient("race-3032-lock-holder");
       observerClient = createSeparateClient("race-3032-observer");

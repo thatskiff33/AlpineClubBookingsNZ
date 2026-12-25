@@ -45,6 +45,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
 import { SERVERNZ_EXPECTED_SERVER_VERSION } from "@/lib/servernz-api-version";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
+import { releaseOnDisconnect } from "@/lib/__tests__/support/release-on-disconnect";
 
 // The orphan-sweep case's stored file. Built rather than written as one string:
 // gitleaks' generic-api-key reads a quoted name after `key` as a credential
@@ -217,7 +218,7 @@ type Latch = ReturnType<typeof latch>;
     const [{ PrismaClient: Client }, { createPrismaPgAdapter }] = await Promise.all([
       import("@prisma/client"), import("@/lib/prisma-adapter"),
     ]);
-    observer = new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) });
+    observer = releaseOnDisconnect(new Client({ adapter: createPrismaPgAdapter(RACE_DB_URL) }));
     await observer.$connect();
   });
 
