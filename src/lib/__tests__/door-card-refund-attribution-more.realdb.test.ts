@@ -360,6 +360,10 @@ async function capacityRaceDoor(): Promise<{ bookingId: string; door: Door & { c
   async function cleanup() {
     // Audit rows are keyed by booking or request id, which restart at the same `race-alp1012-<n>` each run.
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { startsWith: PREFIX } }, { targetId: { startsWith: PREFIX } }] } });
+    // Webhook event ids are built from booking ids too (`evt_<bookingId>_saved`): left behind, the next run's event
+    // reads as already handled and refunds nothing.
+    await prisma.processedWebhookEvent.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
+    await prisma.webhookLog.deleteMany({ where: { eventId: { startsWith: `evt_${PREFIX}` } } });
     await prisma.refundRequest.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
     await prisma.bookingModification.deleteMany({ where: { bookingId: { startsWith: PREFIX } } });
     await prisma.lodgeSettings.deleteMany({ where: { id: NAMES.lodgeId } });
