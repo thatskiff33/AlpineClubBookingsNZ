@@ -10,7 +10,7 @@ import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 
 /**
- * #5535 (`INV-PAY-183`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
+ * #5535 (`INV-PAY-184`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
  *
  * A debt refunded twice leaves the member with more than it was for, and the payment holding less. A cancellation, an
  * edit or another refund worked out in that time gives back only what was left, so it has used the second refund. If that

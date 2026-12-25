@@ -1497,7 +1497,7 @@ one, check the other.
     else one row per Stripe refund owes it. A retry failing too, a refund no
     open row owes that Stripe created before the cutoff migration, or one whose
     row closed "Paid another way" (`INV-PAY-142`) is raised dead; one naming no
-    booking only alerts and is audited. Refunded twice: `INV-PAY-183`.
+    booking only alerts and is audited. Refunded twice: `INV-PAY-184`.
   - **Paid another way** queues a Stripe reversal for the cents a card note
     still covers, and a bank note for the whole close (`INV-PAY-151`).
   - **Inbound recount**: `INV-PAY-155`.
@@ -5207,7 +5207,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `owedSince`; refused unless exactly the slice more is owed and INV-PAY-122
   could close it.
 - A moved debt is owed once: the old row's late refund marks the new, even
-  bank-closed; failed, see `whereMovedDebtIs`. Refunded twice: `INV-PAY-183`.
+  bank-closed; failed, see `whereMovedDebtIs`. Refunded twice: `INV-PAY-184`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
@@ -5368,7 +5368,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `booking-create-attempt.test.ts`, `use-booking-attempt-key.test.ts`,
   `use-booking-wizard-same-press.test.tsx` and `desk-same-press.test.tsx`.
 
-## INV-PAY-183
+## INV-PAY-184
 
 **Related: `INV-PAY-128`** (a refund that fails later), **`INV-PAY-147`** and
 **`INV-PAY-176`**.
