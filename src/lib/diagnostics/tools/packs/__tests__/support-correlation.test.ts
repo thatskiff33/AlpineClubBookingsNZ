@@ -346,11 +346,10 @@ describe("AID-6A correlation category sets (#2375)", () => {
     // at all. `AuditLog.category` is optional and `audit.ts` writes the column only when
     // a caller supplies one. 82 production call sites did not; #2581's second child
     // classified all 82, so no NEW row is born without one and
-    // `audit-writer-census.test.ts` now pins that set EMPTY. Every row written before
-    // that runtime deployed still has no category, and giving those a category is a
-    // separate, independently reviewable data change that has not run — so this
-    // declaration is not stale, and it must not be removed on the strength of the
-    // writers being fixed.
+    // `audit-writer-census.test.ts` now pins that set EMPTY. The third child's backfill
+    // gave the older rows a category from a reviewed list of exact actions, but a row
+    // whose action was on no list still has none — so this declaration is not stale, and
+    // it must not be removed on the strength of the writers and the backfill.
     //
     // `WHERE "category" = ANY ($1)` is NULL for such a row, so it is returned by NONE of
     // the five entries. Untreated, a Finance Officer asking "what did the platform record
