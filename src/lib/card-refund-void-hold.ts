@@ -196,17 +196,19 @@ export interface SettledVoidedNote {
 }
 
 /**
- * The payment's voided card refund notes that are done with, a close's left out:
- * answered "make a new note" or "already made", or marked spare. Read only where
- * cover was taken off since (`askAgainForReturnedMoney`): the answer may have been
- * about part of the note, and what made one spare may be the cover that went.
+ * The payment's voided card refund notes an officer's answer is done with, a
+ * close's left out: "make a new note", "already made", or "none needed" trimmed
+ * to a spare. Read only where cover was taken off since (`askAgainForReturnedMoney`):
+ * the answer may have been about part of the note, and what trimmed one may be the
+ * cover that went. One the nightly run marked spare is left out: live notes covered
+ * every refund then, the failed one too, so money returned since is a later refund's.
  */
 export async function readSettledVoidedNotes(db: HoldStore, paymentId: string): Promise<SettledVoidedNote[]> {
   const links = (await db.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId }, select: VOIDED_LINK_SELECT })) ?? [];
   const settled: SettledVoidedNote[] = [];
   for (const link of links) {
     const marker = readBankRefundVoidMarker(link.metadata);
-    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || !marker || !SETTLED_OUTCOMES.has(marker.outcome)) continue;
+    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || !marker || !SETTLED_OUTCOMES.has(marker.outcome) || !marker.memberId) continue;
     const { closeId, amountCents } = await readVoidedNoteRecord(db, paymentId, link);
     if (closeId === null) settled.push({ link, amountCents, replacedCents: marker.outcome === "spare" ? 0 : heldCentsOrNull(marker.amountCents) });
   }

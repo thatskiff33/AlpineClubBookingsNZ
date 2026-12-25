@@ -16,13 +16,12 @@
  * about a refund another note now covers. Until that run, a new refund on such
  * a payment may be asked about rather than raised.
  *
- * HOLDING NOTHING IS NOT BEING COVERED, and nothing here takes the mark off
- * again (only a hand-resolved reversal's number does,
- * `askAgainForReturnedMoney`). A note can
- * hold nothing because another voided note took the gap, or because a refund
- * failed or a receipt was retired, so there is less for a note to answer. Such
- * a note stays unmarked, and may be asked about later: being asked twice is
- * the safer error (`readTidyWork`).
+ * HOLDING NOTHING IS NOT BEING COVERED, and nothing takes this mark off again:
+ * a hand-resolved reversal's number asks again only about notes an officer
+ * answered (`readSettledVoidedNotes`). A note can hold nothing because another
+ * voided note took the gap, or because a refund failed or a receipt was retired,
+ * so there is less for a note to answer. Such a note stays unmarked, and may be
+ * asked about later: being asked twice is the safer error (`readTidyWork`).
  *
  * "NONE NEEDED" OUTLIVED. A "none needed" note keeps the amount it was about
  * until something on this release trims it. An older release, back after a

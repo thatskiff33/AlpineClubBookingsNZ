@@ -26,8 +26,8 @@
  *   answer was about $20. Once an officer names the reversal invoice they made
  *   for the $30, that note covers nothing, and the other $30 of the $50 was
  *   never asked about. It is asked about, whatever the answer was, and never
- *   raised by itself. The same goes for a voided note marked spare, which that
- *   cover may be why.
+ *   raised by itself. The same goes for a "none needed" trimmed to a spare,
+ *   which that cover may be why.
  *
  * STATED LIMIT: a cap is measured from the refunded total as it stands. Two $50
  * refunds, both notes voided, with the total $50 short (#3640): answering one
@@ -139,11 +139,8 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   else await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
 }
 
-/** What the officer is told they said of a note; a trimmed "none needed" reads as a spare that keeps its amount. Null on a spare nobody answered. */
-function answerOf(marker: BankRefundVoidMarker): BankRefundVoidMarker | null {
-  if (marker.outcome !== "spare") return marker;
-  return typeof marker.amountCents === "number" ? { ...marker, outcome: "none-needed" } : null;
-}
+/** What the officer is told they said of a note: one marked spare here was "none needed", trimmed to nothing (`trimToHeld`). */
+const answerOf = (marker: BankRefundVoidMarker): BankRefundVoidMarker => (marker.outcome === "spare" ? { ...marker, outcome: "none-needed" } : marker);
 
 /** Take these notes' answers back, so the officer is asked again, about `shareCents` at most, and told what was said. */
 async function takeAnswersBack(tx: Prisma.TransactionClient, answered: ReadonlyArray<{ note: Pick<CardRefundVoidedNote, "link">; shareCents: number | null }>): Promise<void> {
@@ -151,8 +148,7 @@ async function takeAnswersBack(tx: Prisma.TransactionClient, answered: ReadonlyA
   for (const { note: { link }, shareCents } of answered) {
     const marker = readBankRefundVoidMarker(link.metadata);
     if (!marker) continue;
-    const said = answerOf(marker);
-    const askedAgain = JSON.stringify({ ...(said ? { [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: said } : {}), ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
+    const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: answerOf(marker), ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
     await tx.$executeRaw`
       UPDATE "XeroObjectLink"
          SET "metadata" = ("metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${askedAgain}::jsonb
@@ -199,9 +195,9 @@ async function readNotesWithRoom(tx: Prisma.TransactionClient, voids: PaymentVoi
  * let none of it be raised by itself. "None needed" is taken back and asked
  * about whole; "a new note" and "already made" are taken back for the rest
  * alone, since what they were about has its note; one nobody answered, held to
- * a share, may hold that much more; and a spare, marked while the cover stood
- * ("none needed" trimmed to nothing, say), is asked about too. What is left was
- * under no voided note, and is raised as any missing note is. The caller holds
+ * a share, may hold that much more; and a "none needed" trimmed to a spare
+ * while the cover stood is asked about too. What is left was under no voided
+ * note still to be answered for, and is raised as any missing note is. The caller holds
  * `lock(1)` and the Payment row, and has written what took the cover off.
  * Returns the cents asked about.
  */

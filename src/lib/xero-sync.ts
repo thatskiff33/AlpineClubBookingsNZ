@@ -1099,7 +1099,7 @@ export async function failXeroSyncOperation(
     retryClaim: options?.retryClaim, keepResolvedByHand: options?.keepResolvedByHand,
     alsoKeep: options?.keepCancelled ? "CANCELLED" : undefined,
   });
-  const [operation] = await prisma.xeroSyncOperation.updateManyAndReturn({ where: { id: operationId, ...guard}, data });
+  const [operation] = await prisma.xeroSyncOperation.updateManyAndReturn({ where: { id: operationId, ...guard }, data });
   if (!operation) return refusedOutcomeWrite(prisma, claim, "FAILED", options ?? {});
 
   try {

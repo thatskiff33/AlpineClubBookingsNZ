@@ -10487,8 +10487,7 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 3. under both, in this order: a pending card refund reversal
    (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
    then an officer's resolve on the payment within the last hour. Either of the
-   first or the last marks nothing, for nothing here takes a spare mark off again (only a hand-resolved
-   reversal's number does, below). The reversal's
+   first or the last marks nothing, for nothing takes a spare mark made here off again. The reversal's
    run does not take these locks and takes cover away when it lands, so it is
    looked for before the cover it would take. The resolve can still be withdrawn
    (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
@@ -10859,9 +10858,11 @@ before the other reads. If the run is first, the claim finds the link and
 refuses. If the officer is first, the run links nothing. Where they had given a
 number, that invoice stands and the run's is reported to officers. Where they had
 said none was made, that answer is taken back in the same write, so the row is
-listed again, counted as pending, and asks for the number. A run's late failure
-does not land on a resolved row either (`keepResolvedByHand`), so it cannot erase
-the officer's answer. Proved in the same suite, "the app's own stalled run comes
+listed again, counted as pending, and asks for the number. If that transaction
+fails, the same is done by one write guarded on the row's `updatedAt`, with no
+other lock, and the close's links are read again after it. A run's late failure
+does not land on a resolved row either (`keepResolvedByHand`, in the worker's
+write and the outbox's), so it cannot erase the officer's answer. Proved in the same suite, "the app's own stalled run comes
 back with an invoice after the officer resolved the row".
 
 ## Refund-note link writes racing a void (#4195, #4223)

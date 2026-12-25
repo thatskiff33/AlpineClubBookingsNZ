@@ -1407,8 +1407,8 @@ _Legacy: settles tasks raised before #4317._
   an older release missed.
 - **Holding nothing is not being covered.** Each night a voided note is marked
   spare only when live notes cover every refund, failed ones too (a close's
-  note: when the close's own do), and no reversal is pending. Only
-  `INV-INT-054` undoes it.
+  note: when the close's own do), and no reversal is pending. Nothing undoes
+  that mark.
 - **A "Paid another way" close's voided note** is listed, sized by its own
   record (`INV-PAY-122`), holds back that close alone, and never comes off the
   card ask.

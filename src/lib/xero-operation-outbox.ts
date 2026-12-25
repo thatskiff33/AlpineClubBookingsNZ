@@ -2583,7 +2583,7 @@ export async function processQueuedXeroOutboxOperations(options?: {
           outcomeClaim,
           error instanceof Error ? error : new Error(String(error)),
           undefined,
-          { keepCancelled: true }
+          { keepCancelled: true, ...(queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE && { keepResolvedByHand: true }) } // ALP-1102: nor over what an officer said of a reversal.
         );
       } catch (failErr) {
         logger.error(

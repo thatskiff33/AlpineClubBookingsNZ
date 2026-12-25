@@ -3746,8 +3746,8 @@ payment is held.
 missing-note list is read, a voided note other notes have replaced is marked
 `bankRefundVoid: { outcome: "spare" }` on its link, so it cannot hold a later
 refund. Until that run a new refund on such a payment may be asked about rather
-than raised. Only the number of a hand-resolved reversal invoice takes the mark
-off again (`askAgainForReturnedMoney`), and holding nothing is not being covered:
+than raised. Nothing takes the nightly mark off again, and holding nothing is not
+being covered:
 another voided note may have taken the gap, or a refund may have failed. So a
 card note is a spare only when the card gap is zero and live notes add up to
 every refund the payment made, including those that failed, those of a capture
@@ -3822,8 +3822,9 @@ read, so:
 - when an officer gives the number of a failed refund's reversal invoice, that
   refund's note covers nothing more, and what it covered of a voided note's
   refund is asked about (`askAgainForReturnedMoney`): "none needed" is taken back
-  and asked whole, even one since trimmed to a spare, a new or recorded note for
-  the rest alone, and a capped note
+  and asked whole, even one an answer trimmed to a spare (never one the nightly run
+  marked: live notes covered every refund then, so the money is a later refund's),
+  a new or recorded note for the rest alone, and a capped note
   may hold that much more. Each note takes no more than its own amount; money
   under no voided note is raised as any missing note is;
 - an older release, during a deploy or after a rollback, does neither: it raises
