@@ -719,7 +719,7 @@ function redactSensitiveTextValue(
 
   const redactedValue = redactSecretsInText(value);
   // An address or number in JSON that was hidden still costs the whole line. That
-  // is read word by word, so that a word too long to be an address counts too.
+  // is read word by word, so that a long word with an at sign counts too.
   return isSensitiveStringValue(redactedValue) ||
     (value.search(JSON_CREDENTIAL_PATTERN) !== -1 &&
       redactSecretsInText(value, false).split(/\s+/).some(isSensitiveWord))
