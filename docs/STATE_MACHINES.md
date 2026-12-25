@@ -2385,7 +2385,9 @@ senders: the settle after its commit, a replay of the invoice event, and the
 
 The cancel arms (a cancelled booking's late cash, the late capacity cancel) size
 their credit from the receipt's figure, measure a mixed invoice against its
-total less the member's own applied credit, and alert on their own.
+total less the member's own applied credit, and alert on their own. For an
+organisation's booking both raise one hand-back task instead of a credit
+(`handBackOrganisationLateCash`, ALP-1111).
 
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and

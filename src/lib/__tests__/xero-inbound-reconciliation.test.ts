@@ -146,7 +146,7 @@ const confirmationLedger = vi.hoisted(() => ({
 vi.mock("@/lib/booking-ledger-confirmation-sync", () => confirmationLedger);
 
 // ALP-1068: the fold beside an organisation's hand-back runs on PostgreSQL (`recounted-refunded-total.realdb.test.ts`); this store has no payment rows to fold.
-const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}) }));
+const handBackFold = vi.hoisted(() => ({ foldCorrectionBesideHandBack: vi.fn(async () => {}), refundedCentsNoRowShows: vi.fn(async () => 0) }));
 vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => handBackFold);
 
 // #4516 (M4b): the receipt hook runs on PostgreSQL (`member-money-receipts.realdb.test.ts`), not on this fake store.
@@ -2146,6 +2146,8 @@ describe("processStoredXeroInboundEvents", () => {
           bookingEvent: { findFirst: mocks.txBookingEventFindFirst, create: mocks.txBookingEventCreate },
           xeroSyncOperation: {
             findFirst: mocks.txOperationFindFirst,
+            // ALP-1111: an organisation's late cash retires the clearing note still waiting to run.
+            updateMany: async () => ({ count: 0 }),
           },
         };
         txRef.current = tx;
@@ -2488,8 +2490,9 @@ describe("processStoredXeroInboundEvents", () => {
     expect(sendBookingCancelledEmail).not.toHaveBeenCalled();
   });
 
-  it("restores nothing on an organisation-owned booking: there is no member credit ledger to restore into (#3792, #3369)", async () => {
+  it("restores and credits nothing on an organisation-owned booking: its cash is owed back by one hand-back task (#3792, #3369, ALP-1111)", async () => {
     mockCapacityFailInboundEvent();
+    mocks.manualRefundTaskCreate.mockResolvedValueOnce({ id: "hand-back-cap" });
     const memberOwned = await mocks.paymentFindUnique();
     mocks.paymentFindUnique.mockResolvedValue({
       ...memberOwned,
@@ -2505,6 +2508,23 @@ describe("processStoredXeroInboundEvents", () => {
     expect(cancellationLedger.postCancellationLedgerLines).toHaveBeenCalledTimes(1);
     // ALP-1068: this settle cancelled the booking, so it folds, keeping the cash to be returned free.
     expect(handBackFold.foldCorrectionBesideHandBack).toHaveBeenCalledExactlyOnceWith(expect.anything(), { paymentId: "pay_ib_cap", handBackCents: 12345 });
+    // ALP-1111: the same task and refund debt as cash for a booking already cancelled, and no credit said, queued or counted.
+    // The figures and the replay: `organisation-late-capacity-hand-back.realdb.test.ts`.
+    expect(mocks.manualRefundTaskCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ bookingId: "booking_ib_cap", paymentId: "pay_ib_cap", amountCents: 12345, raisedAmountCents: 12345, kind: "CANCELLED_BOOKING_HAND_BACK" }),
+      select: { id: true },
+    });
+    expect(receiptDoors.postHandBackObligation).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
+      bookingId: "booking_ib_cap", taskId: "hand-back-cap", amountCents: 12345, origin: "XERO", debtorRead: "plain",
+    });
+    expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+    // Only the event's own inbound record: no account-credit note.
+    expect(mocks.startXeroSyncOperation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ direction: "INBOUND" }));
+    expect(mocks.recordBookingEvent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "CREDITED" }));
+    expect(sendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ amountCents: 12345, memberName: "Cap School", errorMessage: expect.stringContaining("manual refund task has been raised") }),
+      CLUB_FORMAT_TEST,
+    );
   });
 
   it("restores nothing on a cash-only booking: the late capacity cancel mints the cash and writes no restore row (#3792)", async () => {

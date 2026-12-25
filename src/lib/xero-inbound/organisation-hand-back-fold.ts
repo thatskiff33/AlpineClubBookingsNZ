@@ -3,6 +3,28 @@ import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
 import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 
+/** A payment's captured rows, what they show refunded, and what the stored total counts that no row shows. */
+async function readRefundedFigures(tx: Prisma.TransactionClient, paymentId: string) {
+  const { refundedAmountCents, transactions } = await tx.payment.findUniqueOrThrow({
+    where: { id: paymentId },
+    select: {
+      refundedAmountCents: true,
+      transactions: { where: { status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, select: { id: true, amountCents: true, refundedAmountCents: true } },
+    },
+  });
+  const rowsRefundedCents = transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0);
+  return { transactions, rowsRefundedCents, unshownCents: Math.max(0, refundedAmountCents - rowsRefundedCents) };
+}
+
+/**
+ * The refunded cents no captured row shows: a counted invoice correction, which
+ * Xero holds already. A hand-back sized at a figure nobody has read leaves them
+ * out (`organisation-hand-back.ts`), and the fold below writes the same cents.
+ */
+export async function refundedCentsNoRowShows(tx: Prisma.TransactionClient, paymentId: string): Promise<number> {
+  return (await readRefundedFigures(tx, paymentId)).unshownCents;
+}
+
 /**
  * ALP-1068 (`INV-PAY-126`): an organisation's cash is handed back by hand, and
  * recording that writes it to the rows, where a recount of a CANCELLED booking
@@ -31,18 +53,11 @@ export async function foldCorrectionBesideHandBack(
   tx: Prisma.TransactionClient,
   { paymentId, handBackCents }: { paymentId: string; handBackCents: number },
 ): Promise<void> {
-  const { refundedAmountCents, transactions } = await tx.payment.findUniqueOrThrow({
-    where: { id: paymentId },
-    select: {
-      refundedAmountCents: true,
-      transactions: { where: { status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, select: { id: true, amountCents: true, refundedAmountCents: true } },
-    },
-  });
-  const rowsRefundedCents = transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0);
-  if (refundedAmountCents <= rowsRefundedCents) return;
+  const { transactions, rowsRefundedCents, unshownCents } = await readRefundedFigures(tx, paymentId);
+  if (unshownCents === 0) return;
   const { byTransaction } = await readHandBackAllocationHeldBack(tx, paymentId, true);
   const roomCents = transactions.reduce((sum, row) => sum + Math.max(0, row.amountCents - row.refundedAmountCents - (byTransaction.get(row.id) ?? 0)), 0);
-  const foldCents = Math.min(refundedAmountCents - rowsRefundedCents, roomCents - handBackCents);
+  const foldCents = Math.min(unshownCents, roomCents - handBackCents);
   if (foldCents <= 0) return;
   // The shared walk, asked for exactly these cents: what it is handed is a payment partly refunded by the rows and
   // the fold, so its own rule of which payments fold stays as the paid and group cancels rely on it.

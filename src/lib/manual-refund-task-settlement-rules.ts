@@ -405,6 +405,9 @@ export const NOT_NON_CANCELLATION_HAND_BACK_WHERE = {
   ],
 };
 
+/** ALP-1111: a CANCELLATION's own hand-backs, the kind and that exclusion together, so no reader takes one without the other. */
+export const CANCELLATION_HAND_BACK_WHERE = { kind: "CANCELLED_BOOKING_HAND_BACK" satisfies ManualRefundTaskKind, ...NOT_NON_CANCELLATION_HAND_BACK_WHERE } as const;
+
 /**
  * #3827 (`INV-PAY-117`): the POSITIVE form - the non-cancellation hand-backs
  * themselves, for a reader that sizes money already promised back by hand

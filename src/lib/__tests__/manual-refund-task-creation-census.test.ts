@@ -34,7 +34,7 @@ const SITES: Record<string, Entry> = {
   "src/lib/cancel-card-refund-shortfall.ts|raiseCardShortfallPart|createMany|1": { class: "posts R05", reason: "a card refund shortfall's bank part or part to check" },
   "src/lib/edit-refund-hand-back.ts|raiseEditRefundHandBackIfOwed|createMany|1": { class: "posts R05", reason: "an edit's refund paid back by hand" },
   "src/lib/edit-refund-hand-back.ts|raiseRefundRequestHandBack|createMany|1": { class: "posts R05", reason: "an approved refund request's bank part, its concession against goodwill" },
-  "src/lib/xero-inbound/invoice-paid-effects.ts|runAlreadyCancelledCreditMintArm|create|1": { class: "posts R05", reason: "an organisation's late cash on a booking already cancelled" },
+  "src/lib/xero-inbound/organisation-hand-back.ts|handBackOrganisationLateCash|create|1": { class: "posts R05", reason: "an organisation's late cash on a booking already cancelled, or cancelled by it with no beds left (ALP-1111)" },
   "src/lib/card-refund-paid-another-way.ts|closeCardRefundPaidAnotherWay|create|1": {
     class: "recorded by another step", calls: "closePaidAnotherWayRest",
     reason: "a card refund closed as paid another way: the close record's R14 and any kept rest's close-out (M4c)",
