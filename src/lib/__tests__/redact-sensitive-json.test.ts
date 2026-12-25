@@ -490,8 +490,12 @@ describe("redact-sensitive-json", () => {
       ['password={"v":"x","w":"hush"} was refused', "password=[REDACTED] was refused"],
       ['[xero] password={"v":"x","w":"hush"}', "[xero] password=[REDACTED]"],
       ['[xero] token = ["x", "hush"], then {"n":1}', '[xero] token=[REDACTED], then {"n":1}'],
-      ['[xero] token=["}]", "hu\\"sh"]hush; done', "[xero] token=[REDACTED]; done"],
+      ['[xero] token=["}]", "hu\\"sh"]; done', "[xero] token=[REDACTED]; done"],
+      ['[xero] token=["x"]hush; done', "[xero] token=[REDACTED]; done"],
+      ['[xero] token=["x","hush"]password = hush', "[xero] token=[REDACTED] password=[REDACTED]"],
       ['cut password={"v":"x","w":{"a":"hu', "cut password=[REDACTED]"],
+      ['cut password={"v":"x","w":"hu\n    at sync (sync.ts:1)', "cut password=[REDACTED]\n    at sync (sync.ts:1)"],
+      ['sent password="{\\"v\\":\\"x, hush\\"}" twice', "sent password=[REDACTED] twice"],
       ['password={"v":"x","w":"jane@example.test"} for Jane', "[REDACTED]"],
       ["[xero] idToken=[object Object] is wrong", "[xero] idToken=[REDACTED] is wrong"],
     ])("hides all of it in a line that is not JSON to its end: %s", (line, redacted) => {
@@ -530,8 +534,8 @@ describe("redact-sensitive-json", () => {
       ["a value cut short", `sent Basic ${VALUE.slice(0, 21)}`, "sent Basic [REDACTED]"],
       ["a header whose value is not encoded", "Authorization: Basic membership", "Authorization: Basic [REDACTED]"],
       ["such a value under a quoted key", "{ 'authorization': [ 'Basic membership' ] }", "{ 'authorization': [ 'Basic [REDACTED]' ] }"],
-      ["a credential's name and Basic", `token: Basic ${VALUE}`, "token:[REDACTED]"],
-      ["a credential's name and Bearer", `token: Bearer ${VALUE}`, "token:[REDACTED]"],
+      ["a credential's name and Basic", `token: Basic ${VALUE}`, "token:[REDACTED] [REDACTED]"],
+      ["a credential's name and Bearer", `token: Bearer ${VALUE}`, "token:[REDACTED] [REDACTED]"],
       ["a credential's name and the word twice", `token: Bearer Bearer ${VALUE}`, "token:[REDACTED] Bearer [REDACTED]"],
       ["each of several", `Basic ${VALUE} Basic ${VALUE}`, "Basic [REDACTED] Basic [REDACTED]"],
     ])("hides %s", (_what, line, redacted) => {
@@ -552,6 +556,8 @@ describe("redact-sensitive-json", () => {
       "Unexpected token: bearer access_token = hush",
       "password: Basic token = hush",
       "password: Basic (token= hush",
+      "token: Basic authorization:Bearer hush",
+      "token: Bearer x-Bearer hush",
     ])("still hides a second credential after the word: %s", (line) => {
       expect(redactSensitiveText(line)).not.toContain("hush");
     });
@@ -582,6 +588,14 @@ describe("redact-sensitive-json", () => {
       "The basic authorization: none",
     ])("leaves an ordinary phrase alone: %s", (line) => {
       expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it("reads a long value that holds an at sign, before JSON, without stalling", () => {
+      const started = process.hrtime.bigint();
+      for (const name of ["Authorization: Basic", "token: Bearer", 'password: Basic "']) {
+        redactSensitiveText(`${name} ${"a".repeat(100_000)}@ {"a":1}`);
+      }
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
     });
 
     it.each(["authorization ", "authorization: ", "Basic ", "Basic", " ", "a", "token: Bearer ", "token: Bearer x", "password=[", "password={} ", VALUE])(

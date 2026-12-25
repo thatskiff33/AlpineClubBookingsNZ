@@ -259,19 +259,23 @@ const STRIPE_SECRET_VALUE_PATTERN =
   /\b(?:(?:sk|rk)_(?:live|test)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+|(?:pi|seti|si|cs)_[A-Za-z0-9]+_secret_[A-Za-z0-9]+)\b/g;
 /** The names whose value is a credential in a sentence. */
 const TEXT_CREDENTIAL_NAMES = `(?:${CREDENTIAL_NAME_ALTERNATIVES}|api[_-]?key|password|stripe[_-]?token)`;
-const TEXT_VALUE = `(?:"[^"]*"|'[^']*'|[^,\\s;&]+)`;
-/**
- * `name=value` or `name: value` in a sentence. A `Basic` or `Bearer` before the
- * value belongs to it: hidden alone, it would leave the value standing. What
- * follows is not that value when it is JSON or names a credential of its own.
- */
+/** `name=value` or `name: value` in a sentence. A quoted value may be JSON with its quotes escaped. */
 const TOKEN_KEY_VALUE_PATTERN = new RegExp(
-  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*(?:(?:Basic|Bearer)\\s+(?!(?:Basic|Bearer)\\b|[{[]|[^,\\s;&]*\\b${TEXT_CREDENTIAL_NAMES}["'\\\\]*\\s*[:=])(${TEXT_VALUE})|${TEXT_VALUE})`,
+  `\\b(${TEXT_CREDENTIAL_NAMES})\\s*([:=])\\s*("[{[\\s]+\\\\"(?:[^"\\\\]|\\\\.)*"|"[^"]*"|'[^']*'|[^,\\s;&]+)`,
+  "gi"
+);
+/**
+ * `token: Bearer <value>`. This runs first because the pattern above would hide
+ * the word `Bearer` alone and leave the value standing. A value ending in a word
+ * that another rule reads, such as `token`, is left to that rule.
+ */
+const SCHEME_VALUE_PATTERN = new RegExp(
+  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*(?:Basic|Bearer)\\s+["'\\\\]*)(?![\\w.~+/-]*\\b(?:${TEXT_CREDENTIAL_NAMES}|authorization|Basic|Bearer)(?![\\w.~+/-]))([\\w.~+/-]+=*)(?![\\w.~+/=@-])`,
   "gi"
 );
 /** A credential's name and `=` before JSON. `redactJsonStringCandidate` says why not a colon. */
 const JSON_CREDENTIAL_PATTERN = new RegExp(
-  `\\b${TEXT_CREDENTIAL_NAMES}\\s*=\\s*(?=[{[])`,
+  `\\b${TEXT_CREDENTIAL_NAMES}\\s*=\\s*(?=${JSON_START.source})`,
   "gi"
 );
 /**
@@ -547,7 +551,7 @@ function redactJsonStringCandidate(
     if (
       ctx.blankTextBeforeJson &&
       ctx.readAsText &&
-      isSensitiveStringValue(redactSecretsInText(trimmed))
+      isSensitiveStringValue(redactSecretsInText(trimmed, false))
     ) {
       return REDACTED_SECRET;
     }
@@ -611,7 +615,9 @@ function redactBasicValues(text: string): string {
     BASIC_VALUE_PATTERN,
     (match, name: string, scheme: string, value: string) =>
       // An address or number stays, so that the whole line is still judged by it.
-      (name || isBasicCredential(value)) && !isSensitiveStringValue(value)
+      // A longer value is not read for one, because that is slow.
+      (name || isBasicCredential(value)) &&
+      (value.length > MAX_EMAIL_WORD_LENGTH || !isSensitiveStringValue(value))
         ? `${name}${scheme}${REDACTED_SECRET}`
         : match
   );
@@ -623,8 +629,8 @@ function hidesWhatFollows(text: string, redacted = redactSecretsInText(text)): b
 }
 
 /**
- * Where the JSON that opens at `start` ends, with anything joined on to it. JSON
- * cut short runs to the end of the text.
+ * Where the JSON that opens at `start` ends. JSON cut short ends with its line,
+ * so that a stack trace after it stays.
  */
 function endOfJsonValue(text: string, start: number): number {
   let depth = 0;
@@ -635,12 +641,10 @@ function endOfJsonValue(text: string, start: number): number {
     else if (char === '"') inString = !inString;
     else if (inString) continue;
     else if (char === "{" || char === "[") depth += 1;
-    else if ((char === "}" || char === "]") && --depth === 0) {
-      const joined = text.slice(index).search(/[,\s;&]/);
-      return joined === -1 ? text.length : index + joined;
-    }
+    else if ((char === "}" || char === "]") && --depth === 0) return index + 1;
   }
-  return text.length;
+  const lineBreak = text.indexOf("\n", start);
+  return lineBreak === -1 ? text.length : lineBreak;
 }
 
 /**
@@ -655,24 +659,30 @@ function redactJsonCredentials(text: string): string {
     const start = match.index + match[0].length;
     redacted += text.slice(end, start) + REDACTED_SECRET;
     end = endOfJsonValue(text, start);
+    // A space keeps what is joined on to the JSON for the other rules to read.
+    // Without one in the JSON, `TOKEN_KEY_VALUE_PATTERN` hides both as one value.
+    if (/[,\s;&]/.test(text.slice(start, end)) && /[^,\s;&]/.test(text.charAt(end))) {
+      redacted += " ";
+    }
   }
   return redacted + text.slice(end);
 }
 
 /** Every rule that blanks a secret where it stands and keeps the text around it. */
-function redactSecretsInText(value: string): string {
-  const redacted = redactAddressSecrets(value)
-    .replace(JSON_TEXT_KEY_VALUE_PATTERN, (match, quote: string, key: string) =>
+function redactSecretsInText(value: string, hideJson = true): string {
+  const pairs = redactAddressSecrets(value).replace(
+    JSON_TEXT_KEY_VALUE_PATTERN,
+    (match, quote: string, key: string) =>
       isSensitiveJsonKey(key)
         ? `${quote}${key}${quote}:"${REDACTED_SECRET}"`
         : match
+  );
+  const redacted = (hideJson ? redactJsonCredentials(pairs) : pairs)
+    .replace(SCHEME_VALUE_PATTERN, (match, name: string, credential: string) =>
+      // A number stays, as in `redactBasicValues`. An address never matches.
+      hasPhoneLikeDigits(credential) ? match : `${name}${REDACTED_SECRET}`
     )
-    .replace(
-      TOKEN_KEY_VALUE_PATTERN,
-      // An address or number after a scheme stays, as in `redactBasicValues`.
-      (_match, name: string, separator: string, value?: string) =>
-        `${name}${separator}${REDACTED_SECRET}${value && isSensitiveStringValue(value) ? ` ${value}` : ""}`
-    )
+    .replace(TOKEN_KEY_VALUE_PATTERN, `$1$2${REDACTED_SECRET}`)
     .replace(STRIPE_SECRET_VALUE_PATTERN, REDACTED_SECRET)
     .replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b/gi, `Bearer ${REDACTED_SECRET}`);
   return redactBasicValues(redacted);
@@ -697,11 +707,12 @@ function redactSensitiveTextValue(
     return redactedJsonCandidate;
   }
 
-  const text = redactJsonCredentials(value);
-  const redactedValue = redactSecretsInText(text);
-  // An address or number in the JSON just hidden still costs the whole line.
+  const redactedValue = redactSecretsInText(value);
+  // An address or number in JSON that was hidden still costs the whole line. That
+  // is read word by word, which is quick on a long one.
   return isSensitiveStringValue(redactedValue) ||
-    (text !== value && isSensitiveStringValue(redactSecretsInText(value)))
+    (value.search(JSON_CREDENTIAL_PATTERN) !== -1 &&
+      redactSecretsInText(value, false).split(/\s+/).some(isSensitiveWord))
     ? REDACTED_SECRET
     : redactedValue;
 }
