@@ -41,6 +41,10 @@ start_disposable_postgres() {
   # migrations and tests keep the caller's checkout and dependency permissions.
   pg_runner=()
   if [ "$(id -u)" -eq 0 ]; then
+    # Under a 0077 umask the mkdir above makes /tmp/scratch root-only, and the
+    # postgres account cannot reach its own directory inside it. Search only:
+    # the names in /tmp/scratch stay unlisted.
+    chmod o+x /tmp/scratch
     chown postgres:postgres "$pg_dir"
     pg_runner=(runuser -u postgres --)
   fi

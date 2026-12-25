@@ -221,7 +221,7 @@ describe('sendEmail gate: booking "No emails" switch on', () => {
     },
   );
 
-  it.each(["admin-email-failure", "admin-email-withheld"])("never withholds the system-audience %s template", async (templateName) => {
+  it.each(["admin-email-failure", "admin-email-withheld", "admin-email-interrupted"])("never withholds the system-audience %s template", async (templateName) => {
     mocks.bookingFindUnique.mockResolvedValue({ noEmails: true });
 
     const outcome = await sendEmail({

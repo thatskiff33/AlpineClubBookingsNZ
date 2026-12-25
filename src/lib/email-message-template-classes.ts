@@ -147,9 +147,10 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-waitlist-offer",
   "admin-family-group-request",
   "admin-email-failure",
-  // ALP-1065: its own entry, so a club's saved "will not be retried" wording for
-  // the one above cannot replace what this alert says happens next.
+  // ALP-1065, ALP-1115: their own entries, so a club's saved "will not be retried"
+  // wording for the one above cannot replace what these alerts say happens next.
   "admin-email-withheld",
+  "admin-email-interrupted",
   "website-contact",
   "admin-booking-request-pending",
   "admin-booking-request-hold-expired",
@@ -190,6 +191,7 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
 export const LOCKED_DELIVERY_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   "admin-email-failure",
   "admin-email-withheld",
+  "admin-email-interrupted",
   "admin-school-manual-invoice",
   // #2263: same money risk, same lock — disabling it would let an approved
   // member whole-lodge booking go un-invoiced while the member has been told an
