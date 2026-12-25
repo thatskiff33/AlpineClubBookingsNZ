@@ -9614,7 +9614,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   the failed refund owes that again by itself, and the officers are told of it as
   well (`owed-where-counted`). A refund from before slices carried their key does not say
   which of two equal debts sent it: while either row is untouched the report is
-  refused, for as long as that takes. One refusal rolls back everything its delivery
+  refused, for as long as that takes. After several failures on one booking, two held
+  rows can each read the same missing amount as owed, so each says to add up what the
+  member has had back before paying. One refusal rolls back everything its delivery
   reported, the other refunds and their totals too, and the next one records them
   together.
   Where an Undo raised the row, the same write
