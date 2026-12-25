@@ -3,8 +3,9 @@
  * alerts (#5433, `email-message-owed-notice-triggers.ts` and
  * `email-message-owed-notice-samples.ts`), the officers' complaint alert
  * (#5469, `email-message-complaint-alert.ts`), the nightly booking money
- * check's alert (#4910, `email-message-booking-money-census-alert.ts`) and the
- * held-back email alert (`email-message-withheld-alert.ts`). Each alert's
+ * check's alert (#4910, `email-message-booking-money-census-alert.ts`), the
+ * held-back email alert (`email-message-withheld-alert.ts`) and the interrupted
+ * email alert (`email-message-interrupted-alert.ts`). Each alert's
  * entries are defined once, in its own module; this one only combines them, so
  * `email-message-registry.ts` and `email-message-audit-defaults.ts`, both past
  * their size budgets, import one thing and spread each kind of entry once.
@@ -20,6 +21,12 @@ import {
   EMAIL_COMPLAINT_ALERT_TRIGGER,
   emailComplaintAlertSampleValue,
 } from "@/lib/email-message-complaint-alert";
+import {
+  EMAIL_INTERRUPTED_ALERT_DEFAULTS,
+  EMAIL_INTERRUPTED_ALERT_REQUIRED_TOKENS,
+  EMAIL_INTERRUPTED_ALERT_TOKENS,
+  EMAIL_INTERRUPTED_ALERT_TRIGGER,
+} from "@/lib/email-message-interrupted-alert";
 import { owedNoticeAlertSampleValue } from "@/lib/email-message-owed-notice-samples";
 import {
   OWED_NOTICE_ALERT_DEFAULTS,
@@ -39,6 +46,7 @@ export const EXTERNAL_ALERT_DEFAULTS = {
   ...EMAIL_COMPLAINT_ALERT_DEFAULTS,
   ...BOOKING_MONEY_CENSUS_ALERT_DEFAULTS,
   ...EMAIL_WITHHELD_ALERT_DEFAULTS,
+  ...EMAIL_INTERRUPTED_ALERT_DEFAULTS,
 } as const;
 
 /** Tokens an edited body must keep, for the registry's `REQUIRED_TEMPLATE_TOKENS`. */
@@ -46,6 +54,7 @@ export const EXTERNAL_ALERT_REQUIRED_TOKENS = {
   ...OWED_NOTICE_ALERT_REQUIRED_TOKENS,
   ...EMAIL_COMPLAINT_ALERT_REQUIRED_TOKENS,
   ...EMAIL_WITHHELD_ALERT_REQUIRED_TOKENS,
+  ...EMAIL_INTERRUPTED_ALERT_REQUIRED_TOKENS,
 };
 
 /** When each alert goes and how often, for the registry's `TEMPLATE_TRIGGER_METADATA`. */
@@ -54,10 +63,15 @@ export const EXTERNAL_ALERT_TRIGGERS = {
   ...EMAIL_COMPLAINT_ALERT_TRIGGER,
   ...BOOKING_MONEY_CENSUS_ALERT_TRIGGER,
   ...EMAIL_WITHHELD_ALERT_TRIGGER,
+  ...EMAIL_INTERRUPTED_ALERT_TRIGGER,
 };
 
 /** Tokens these alerts add to the registry's approved list. */
-export const EXTERNAL_ALERT_TOKENS = [...EMAIL_COMPLAINT_ALERT_TOKENS, ...EMAIL_WITHHELD_ALERT_TOKENS] as const;
+export const EXTERNAL_ALERT_TOKENS = [
+  ...EMAIL_COMPLAINT_ALERT_TOKENS,
+  ...EMAIL_WITHHELD_ALERT_TOKENS,
+  ...EMAIL_INTERRUPTED_ALERT_TOKENS,
+] as const;
 
 /** The preview sample for one of these alerts' tokens, or undefined for any other token. */
 export function externalAlertSampleValue(token: string): string | undefined {

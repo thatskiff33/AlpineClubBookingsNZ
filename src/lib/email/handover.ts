@@ -2,6 +2,7 @@ import type { EmailHandoverState, Prisma } from "@prisma/client";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { alertOfficersOfUndeliveredEmail } from "./delivery-failed-alert";
+import type { InterruptedEmailOutcome } from "./interrupted-email-wording";
 import { isOwnerRetriedAlertTemplate } from "./internal";
 import { replayInFlightWindowMs } from "./replay-in-flight";
 import {
@@ -180,7 +181,7 @@ export async function handLostHandoversToTheRetryJob(emailLogIds: readonly strin
 }
 
 /** What the sweep did with one stranded row. */
-type StrandedOutcome = "requeued" | "released_to_owner" | "never_sent" | "unconfirmed";
+type StrandedOutcome = "requeued" | "released_to_owner" | InterruptedEmailOutcome;
 
 /** Stranded rows settled this run, by outcome. */
 type StrandedSweepResult = Record<StrandedOutcome, number>;
@@ -315,7 +316,6 @@ async function settleStrandedRow(row: StrandedRow, keepsBody: boolean, now: Date
     await alertOfficersOfUndeliveredEmail({
       recipient: row.to,
       templateName: row.templateName,
-      attemptCount: row.attempts,
       stranded: outcome,
     });
   }

@@ -211,7 +211,7 @@ describe("sendEmail logging safeguards", () => {
     vi.resetModules();
   });
 
-  it.each(["admin-email-failure", "admin-email-withheld"])("does not persist retry HTML for %s alerts", async (templateName) => {
+  it.each(["admin-email-failure", "admin-email-withheld", "admin-email-interrupted"])("does not persist retry HTML for %s alerts", async (templateName) => {
     const { sendEmail } = await import("../email");
 
     await sendEmail({

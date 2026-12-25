@@ -176,10 +176,8 @@ const REQUIRED_TOKEN_GUIDANCE: Record<string, string> = {
     "this email is sent for three different hand-backs — a cash booking that was cancelled, a group paid by Internet Banking that its organiser cancelled, whose joiners' refunds are already recorded, and a card booking whose card refund could not carry all of the refund due, part of which may need checking before anything is paid — so it must keep {{handBackNote}}, which explains whichever one it is. Wording typed in by hand would tell the treasurer the wrong thing for two of the three",
 };
 
-// #2774: the same plain-English treatment for the SUBJECT requirements. Naming a
-// token and stopping would read as pedantry on the one alert where a wrong subject
-// is a statement about money, so the message says what the subject has to be able
-// to say and why a fixed wording cannot say it.
+// #2774: the same plain-English treatment for the SUBJECT requirements: what the
+// subject has to be able to say, and why a fixed wording cannot say it.
 const REQUIRED_SUBJECT_TOKEN_GUIDANCE: Record<string, string> = {
   handBackConflictLabel:
     "this email is sent in two opposite directions — a refund that was withheld, and one that may have paid a member twice — so its subject must keep {{handBackConflictLabel}}, which fills in whichever happened. A subject with the wording typed in by hand would title every double payment as a withheld refund",
@@ -188,6 +186,8 @@ const REQUIRED_SUBJECT_TOKEN_GUIDANCE: Record<string, string> = {
   // #4911: the dispute alert's two stages share one template.
   disputeSubjectLabel:
     "this email is sent once when a cardholder's dispute opens and once when it closes, so its subject must keep {{disputeSubjectLabel}}, which says which it is and how the dispute ended. A subject typed in by hand would title a closed dispute as a new one, or a new one as closed",
+  interruptedLabel:
+    "this email is sent both for an email that may already have arrived and for one that was never sent, so its subject must keep {{interruptedLabel}}, which says which it is. A subject typed in by hand would title an email the recipient may already have as one that failed, or the other way round",
 };
 
 /**

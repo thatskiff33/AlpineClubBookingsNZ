@@ -566,6 +566,25 @@ describe("newly-registered hardcoded email templates (#1797)", () => {
     expect(definition.sampleData.withheldOutcome).toContain("The app tries it again by itself");
   });
 
+  it("keeps the interrupted-email alert locked, with its answer in any wording a club saves (ALP-1115)", () => {
+    // MUTATION PROOF: drop it from LOCKED_DELIVERY_TEMPLATE_NAMES, or its row from
+    // REQUIRED_TEMPLATE_TOKENS, and this fails.
+    const definition = getEmailTemplateDefinition("admin-email-interrupted");
+    if (!definition) throw new Error("missing admin-email-interrupted");
+    expect(definition.audience).toBe("system");
+    expect(definition.deliveryEditable).toBe(false);
+    expect(getDefaultDeliveryMode("admin-email-interrupted")).toBe("always");
+    expect(definition.requiredTokens).toEqual([
+      "originalRecipient",
+      "originalTemplateName",
+      "interruptedOutcome",
+      "interruptedWhatToDo",
+    ]);
+    // Whether it may have arrived differs per email, so only the tokens say it.
+    expect(`${definition.defaultSubject} ${definition.defaultBody}`).not.toMatch(/failed|not confirmed|never sent/i);
+    expect(definition.sampleData.interruptedOutcome).toContain("may or may not have been delivered");
+  });
+
   it("keeps the refused-superseded-capture alert admin-audience, delivery-locked and pinned to its note (#4300)", () => {
     // A payment the member made was not applied and the booking may still owe;
     // MUTATION PROOF: drop it from LOCKED_DELIVERY_TEMPLATE_NAMES and this fails.
