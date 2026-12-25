@@ -23,6 +23,7 @@ import {
   sendBookingModifiedEmail,
 } from "@/lib/email";
 import { ADULT_SUPERVISION_REVIEW_REASON } from "@/lib/booking-review";
+import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { guestRemovalXeroSettlement, queueGuestRemovalXeroSettlement } from "@/lib/booking-guest-removal-xero";
 import logger from "@/lib/logger";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
@@ -210,26 +211,18 @@ export async function DELETE(
       removed.consentStatus != null &&
       removed.memberId !== session.user.id
     ) {
-      const { sendMemberGuestWithdrawnNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      try {
-        await sendMemberGuestWithdrawnNotifications({
-          bookingId,
-          targetMemberIds: [removed.memberId],
-          // A request nobody had answered yet was called off; a settled place
-          // was taken off. Two different things to the reader.
-          context:
-            removed.consentStatus === "PENDING"
-              ? "REQUEST_CANCELLED"
-              : "TAKEN_OFF",
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId, guestId },
-          "Failed to dispatch a member-guest withdrawal notification",
-        );
-      }
+      await noticeMemberGuestsWithdrawn({
+        bookingId,
+        targetMemberIds: [removed.memberId],
+        // A request nobody had answered yet was called off; a settled place
+        // was taken off. Two different things to the reader.
+        context:
+          removed.consentStatus === "PENDING"
+            ? "REQUEST_CANCELLED"
+            : "TAKEN_OFF",
+        failureLogMessage: "Failed to dispatch a member-guest withdrawal notification",
+        logContext: { guestId },
+      });
     }
 
     // A zero-dollar auto-pay supersedes any outstanding primary
