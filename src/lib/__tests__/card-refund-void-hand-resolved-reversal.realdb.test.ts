@@ -678,6 +678,22 @@ let f: CardRefundVoidRaceFixture;
         expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
       });
 
+      it("MUTATION: the record commits but its answer is lost: the invoice is on record, so the run goes on and nobody is told to record it", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        const { prisma } = await import("@/lib/prisma");
+        const transaction = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+        vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: unknown[]) => {
+          await transaction(...args);
+          throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
+        }) as never);
+
+        expect(await run.comesBack()).toEqual({ invoiceId: LATE_ID, error: null });
+        expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: LATE_ID });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+        expect(alerts).not.toHaveBeenCalled();
+      });
+
       it("MUTATION: the officer's number and the late invoice at the same moment: the second to reach the payment sees the first", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
