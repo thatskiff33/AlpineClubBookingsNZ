@@ -67,6 +67,21 @@ templates here. Each tells officers that an email a member was owed did not
 reach them and will not be sent automatically. Set one to *Do not email* and
 that email is still dropped, but nobody is told.
 
+**An email to a member could not be sent** (`admin-email-failure`) is different:
+it is locked, so it cannot be turned off here. The app sends it when it could
+not read a booking's **No emails** setting and held an email back. The alert
+says what happens next, so do what it asks rather than sending the email again
+straight away (ALP-1065):
+
+| The alert says | What to do |
+| --- | --- |
+| The app tries it again by itself | Do not send it again. The next try is usually within the hour. It is sent if **No emails** is off and not sent if it is on. If the setting still cannot be read, the app keeps trying, without another alert |
+| The part of the app that sends it normally sends a new one | Do not send one yet. If the recipient still has not had it after a day, check the booking, then send a fresh one if **No emails** is off |
+| The app could not confirm that it had recorded the email | Wait until the app has been working normally for a few hours, then ask the recipient before you send anything |
+| It will not be retried | Check the booking. If **No emails** is off, check the recipient has not had a newer copy, then send a fresh one |
+
+No alert is sent when another part of the app has already picked the email up.
+
 **Confirm pending guests now** asks whether to email the member (#5470). When
 the booking's saved card is charged, **Confirm and email member** sends the
 member one booking confirmation, whether the officer's click or Stripe's

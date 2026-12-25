@@ -697,7 +697,9 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > the **No emails** switch could not be read, this alert is sent as well as
 > the existing **An email to a member could not be sent** alert, which goes to
 > a different group of officers; the existing one is not retried if it fails,
-> so this one makes sure the booking-review officers hear.
+> so this one makes sure the booking-review officers hear. (Since ALP-1065 the
+> existing alert says whether the app sends the held-back email again by itself.
+> It never does for a booking confirmation, so that one asks for a fresh copy.)
 >
 > Nothing changes for the other ways a booking is confirmed: an officer's
 > charge of a saved card, an officer's confirmation of pending guests (which

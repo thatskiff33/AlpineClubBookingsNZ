@@ -1,0 +1,15 @@
+- **The "Email Withheld" alert no longer asks officers to re-send an email the
+  app is about to send itself (ALP-1065).** When the app cannot read a
+  booking's **No emails** setting it holds the email back and tells officers.
+  The alert always said the email would not be retried and asked for a re-send,
+  even when the app does retry it, so a member could get two copies.
+
+  The alert now names the email and says which case applies: the app will try
+  it again, so leave it; the part of the app that sends it normally sends a new
+  one, so wait; the app cannot tell, so ask the recipient first; or no copy was
+  kept, so check the booking and send a fresh one. No alert is sent when the
+  app's retry job has already picked the email up. A database fault does not
+  stop the alert.
+
+  Which emails are held back, who gets the alert and how often the app retries
+  are unchanged. Nothing to do after upgrading.

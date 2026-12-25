@@ -4779,6 +4779,30 @@ review queue marks an `UNCONFIRMED` row "May already have been delivered"; its
 **Try again** warns that the member may receive it twice. Pinned by
 `handover.test.ts` and `stranded-queued-email.realdb.test.ts`.
 
+A booking email whose "No emails" switch cannot be read is held back: its row goes
+to `FAILED` at attempts 1, with the body if one was kept. With a body, the retry job
+reads the switch again on a later run: off sends it (after its usual checks), on
+retires it as `SKIPPED_NO_EMAILS`, and still unreadable leaves the row for the next
+run, with no second alert. Without one, nothing replays the row. Officers get an
+`admin-email-failure` alert that says which applies (`withheldEmailNextStep` in
+`email/withheld-next-step.ts`, ALP-1065):
+
+- body kept: the app tries it again, so do not re-send it. This holds when the
+  database refused the row's write too: the row stays `QUEUED` with its body, and
+  the sweep above hands it to the retry job;
+- no body, but the email's own feature sends a new one (`hosting-coverage-lost`,
+  `pre-arrival-reminder`, `split-guest-payment-link`): do not send one yet;
+- no body otherwise: it will not be retried, so check the booking and send a
+  fresh one;
+- the row could not be created: the app cannot say, so wait and ask the recipient.
+
+No alert is sent when the row was no longer the sender's (its guarded write matched
+nothing): the retry job or the sweep has it, and the sweep alerts officers itself
+when no body was kept. A refused write is not that case, so a database fault never
+silences the alert. The alert is throttled in memory per booking, template and
+answer (15 minutes, and 10 alerts overall in that time). Pinned by
+`booking-no-emails-gate.test.ts` and `withheld-next-step.test.ts`.
+
 Bounce and complaint reports (#5469, owner decisions of 27 and 28 Nov 2026,
 `INV-INT-044`). Each mail service's report becomes one neutral event
 (`email/delivery-feedback.ts`; SES's adapter is `email/ses-feedback.ts`, and
