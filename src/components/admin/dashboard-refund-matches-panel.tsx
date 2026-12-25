@@ -25,7 +25,7 @@ import {
   DASHBOARD_REFUND_BEING_SENT,
   DASHBOARD_REFUND_MATCH_DAYS,
   DASHBOARD_REFUND_MATCHES_TITLE,
-  DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE,
+  dashboardRefundUndoRefused,
   equalCardRefundWarning,
   ALSO_PAID_TWICE_NOTE,
 } from "@/lib/dashboard-refund-match-note";
@@ -121,7 +121,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
         ) : null}
         <ul className="space-y-2" aria-label={DASHBOARD_REFUND_MATCHES_TITLE}>
           {rows.map((row) => {
-            const blocked = row.undoRefusal !== null ? `Can't be undone: ${row.undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}` : row.sending ? DASHBOARD_REFUND_BEING_SENT : null;
+            const blocked = row.undoRefusal !== null ? `Can't be undone: ${dashboardRefundUndoRefused({ refusal: row.undoRefusal, stripeRefundId: row.stripeRefundId, equalDebtAmount: row.equalDebt ? formatCents(row.amountCents, format) : null, stillOpen: !row.closed })}` : row.sending ? DASHBOARD_REFUND_BEING_SENT : null;
             return (
               <li
                 key={row.answerId}

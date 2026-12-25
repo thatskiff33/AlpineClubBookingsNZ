@@ -21,7 +21,6 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
 import { DashboardRefundMatchesPanel } from "@/components/admin/dashboard-refund-matches-panel";
 import { contendedRefusalCases } from "@/lib/__tests__/support/refund-refusal-cases";
 import { servedAdminPathname } from "@/lib/admin-hubs";
-import { DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
 import { MATCH_NOTHING_LEFT } from "@/lib/card-refund-closed-match-undo";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 
@@ -53,6 +52,8 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
   };
 }
 
+/** What a refused match says to do, naming its own refund: the reason before it may name another. */
+const ADVICE = "Check Stripe and the bank for another payment of this debt, not counting Stripe refund re_dash. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay.";
 const UNDO = { name: "Undo match of Stripe refund re_dash on booking ABCDEF12" };
 const dialog = () => within(screen.getByRole("dialog"));
 function respond(status: number, body: unknown) {
@@ -95,11 +96,21 @@ describe("the refunds matched automatically", () => {
   it("MUTATION: says why instead of offering an Undo the app would refuse", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
-    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`)).toBeInTheDocument();
+    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${ADVICE}`)).toBeInTheDocument();
     cleanup();
     render(<DashboardRefundMatchesPanel rows={[match({ closed: false, sending: true })]} />);
     expect(screen.queryByRole("button", UNDO)).not.toBeInTheDocument();
     expect(screen.getByText(/^This card refund is being sent\./)).toBeInTheDocument();
+  });
+
+  it("MUTATION: a refused match warns of another card refund of the same amount before saying to pay, and only an open one says how to close it", () => {
+    const equal = "This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $80.00 payment between them, and it may already have been made.";
+    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed.";
+    render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT, equalDebt: true })]} />);
+    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${equal} ${ADVICE}`)).toBeInTheDocument();
+    cleanup();
+    render(<DashboardRefundMatchesPanel rows={[match({ undoRefusal: MATCH_NOTHING_LEFT, closed: false })]} />);
+    expect(screen.getByText(`Can't be undone: ${MATCH_NOTHING_LEFT} ${ADVICE} ${close}`)).toBeInTheDocument();
   });
 
   it("a view-only finance officer sees the list and cannot undo", () => {
@@ -154,7 +165,7 @@ describe("the refunds matched automatically", () => {
   it("MUTATION: warns first where the booking has another card refund of the same amount: undone, both could be paid", () => {
     render(<DashboardRefundMatchesPanel rows={[match({ equalDebt: true })]} />);
     fireEvent.click(screen.getByRole("button", UNDO));
-    expect(screen.getByRole("dialog")).toHaveTextContent("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: the total owed is already right. Undo only if it paid neither.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: beside that refund, the two need one $80.00 payment between them, and it may already have been made. Undo only if it paid neither.");
     expect(dialog().getByRole("button", { name: "Undo match" })).toBeEnabled();
   });
 

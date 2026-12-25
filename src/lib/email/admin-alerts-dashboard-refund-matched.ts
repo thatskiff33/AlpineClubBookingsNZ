@@ -27,7 +27,7 @@ export async function sendAdminDashboardRefundMatchedAlert(
     memberName: match.memberName,
     refundAmount,
     stripeRefundId: match.stripeRefundId,
-    correctionNote: dashboardRefundCorrectionNote({ undoRefusal: match.undoRefusal, equalDebtAmount: match.equalDebt ? refundAmount : null }),
+    correctionNote: dashboardRefundCorrectionNote({ stripeRefundId: match.stripeRefundId, undoRefusal: match.undoRefusal, equalDebtAmount: match.equalDebt ? refundAmount : null }),
     reviewUrl: `${getAppBaseUrl()}${adminHref("stuck-states")}`,
   };
   return sendToAdmins({

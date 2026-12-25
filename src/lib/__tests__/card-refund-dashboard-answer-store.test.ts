@@ -22,7 +22,7 @@ import {
   withListedDashboardRefunds,
 } from "@/lib/card-refund-dashboard-answer-store";
 import { markSlice } from "@/lib/card-refund-plan-write";
-import { DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
+import { dashboardRefundRefusedAdvice } from "@/lib/dashboard-refund-match-note";
 import { cardRefundFailuresAnsweredBy } from "@/lib/open-card-refund-owed";
 import { prisma } from "@/lib/prisma";
 
@@ -461,7 +461,7 @@ describe("an officer's answer", () => {
     const spy = withTransaction(tx);
     await expect(
       answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 4_000, paysNone: false }),
-    ).rejects.toMatchObject({ status: 409, message: expect.stringContaining("re-sends a refund Stripe failed") });
+    ).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, do not pay it again: tell whoever looks after the site\. Otherwise record that it paid none of these debts\.$/) });
     expect(updates).toHaveLength(0);
     expect(created).toHaveLength(0);
     spy.mockRestore();
@@ -547,7 +547,7 @@ describe("an officer's answer", () => {
       spy.mockRestore();
       return { refused, wrote: updates.length + audits.length + tx.cardRefundDashboardAnswer.updateMany.mock.calls.length };
     };
-    expect(await paysNone(4_000)).toEqual({ refused: `${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE} Then close the card refund it counts on with Nothing left owed.`, wrote: 0 });
+    expect(await paysNone(4_000)).toEqual({ refused: `${MATCH_NOTHING_LEFT} ${dashboardRefundRefusedAdvice("re_dash")} Then close the card refund it counts on with Nothing left owed.`, wrote: 0 });
     expect((await paysNone(5_500)).refused).toBeNull(); // $15.00 left: listed at that
   });
 
@@ -778,23 +778,27 @@ describe("an officer's answer", () => {
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }],
     };
     const prior = { ...question(), answered: true, paymentRecoveryOperationId: "op-1", sliceIndex: 0 };
-    const paid = (amountCents: number) => ({
+    const paid = (amountCents: number, beside: object[]) => ({
       bookingId: "booking-1", source: "STRIPE", status: "PARTIALLY_REFUNDED", amountCents, refundedAmountCents: 4_000, additionalAmountCents: 0,
       additionalPaymentStatus: null, _count: { transactions: 1 }, transactions: [],
       booking: { deletedAt: null, status: "PAID", organiserSettled: false, parentBookingId: null, creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [] },
-      recoveryOperations: [{ ...op, succeededAt: null }], dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
+      recoveryOperations: [{ ...op, succeededAt: null }, ...beside], dashboardRefundAnswers: [{ stripeRefundId: "re_dash", answered: true, source: "automatic", paymentRecoveryOperationId: "op-1" }],
       refunds: [{ stripeRefundId: "re_dash", paymentTransactionId: "txn-1", amountCents: 4_000, status: "succeeded", createdAt: new Date(CREATED * 1000), stripeCreatedAt: new Date(CREATED * 1000) }],
     });
-    const undo = async (amountCents: number) => {
+    const undo = async (amountCents: number, beside: object[] = []) => {
       const harness = txFor([op], [prior]);
       harness.findUnique.mockResolvedValue(op);
-      harness.tx.payment.findUnique.mockResolvedValue(paid(amountCents));
+      harness.tx.payment.findUnique.mockResolvedValue(paid(amountCents, beside));
       const spy = withTransaction(harness.tx);
       const done = await undoDashboardRefundAnswer({ operationId: "op-1", stripeRefundId: "re_dash", answerId: "ans-1", actingMemberId: "member-1" }).then(() => null, (error: Error) => error.message);
       spy.mockRestore();
       return { done, wrote: harness.updates.length + harness.created.length };
     };
-    expect(await undo(4_000)).toEqual({ done: `${MATCH_NOTHING_LEFT} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`, wrote: 0 });
+    const close = "Then, once the card refund is listed under Card refunds Stripe gave up on and reads nothing left owed, close it there with Nothing left owed.";
+    expect(await undo(4_000)).toEqual({ done: `${MATCH_NOTHING_LEFT} ${dashboardRefundRefusedAdvice("re_dash")} ${close}`, wrote: 0 });
+    // Two debts of one amount are what an officer is asked about, so a record of theirs is where the warning matters most.
+    const equal = { ...op, id: "op-2", succeededAt: null, idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000 }] };
+    expect(await undo(4_000, [equal])).toEqual({ done: `${MATCH_NOTHING_LEFT} This booking has another $40.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $40.00 payment between them, and it may already have been made. ${dashboardRefundRefusedAdvice("re_dash")} ${close}`, wrote: 0 });
     expect(await undo(5_500)).toEqual({ done: null, wrote: 2 }); // $15.00 left: listed at that
     expect(await undo(9_000)).toEqual({ done: null, wrote: 2 });
   });

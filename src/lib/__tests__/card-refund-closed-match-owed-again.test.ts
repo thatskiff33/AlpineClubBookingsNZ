@@ -182,7 +182,7 @@ describe("recording which card refund a dashboard refund paid", () => {
 
   it("MUTATION: marks nothing on a card refund that re-sends one Stripe failed: that failure's credit note would cover it", async () => {
     const writes = harness({ answered: false, row: open({ idempotencyKey: "card_refund_failed_later_re_gone" }) });
-    await expect(paidThis()).rejects.toThrow(/re-sends a refund Stripe failed/);
+    await expect(paidThis()).rejects.toThrow(/re-sends a refund Stripe failed.* If the dashboard refund paid this debt, close it with Nothing left owed\. Otherwise record that it paid none of these debts\.$/);
     expect(writes).toEqual(nothing);
   });
 

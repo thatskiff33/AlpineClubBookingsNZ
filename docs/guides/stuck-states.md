@@ -92,8 +92,9 @@ Never a new dashboard refund. A charge-backed row offers:
   debts. Recording it never closes the row: once nothing is left owed, close it
   with **Nothing left owed**. Neither choice sends money or puts the row back in
   the queue. Use **Try the card again** when the member is still owed. **Undo**
-  takes back any record shown on the row, until the card refund is closed. After
-  that, a record an officer made can't be undone. A match the app made by itself
+  usually takes back a record shown on the row while the card refund is open, and
+  says why when it can't. After the card refund closes, a record an officer made
+  can't be undone. A match the app made by itself
   may still be ([below](#undo-a-refund-the-app-matched-by-itself)).
 
 When the app can tell which card refund a Stripe dashboard refund paid, it
@@ -527,10 +528,16 @@ card refund with **Nothing left owed**. You don't have to answer the question fi
 
 A booking can have two card refunds of the same amount, and one Stripe refund.
 Whichever of the two that refund was meant for, the member is owed the same in
-total, so the match is already right. If you undo it and then pay both, the
-member gets one of them twice. Where the booking has another card refund of the
-same amount, open or closed, the dialog and the email say so. Undo only if the
-Stripe refund paid neither.
+total: beside that refund, the two need one more payment between them, and it may
+already have been made. If you undo the match and then pay both, the member gets
+one of them twice. Where the booking has another card refund of the same amount,
+open or closed, the dialog and the email say so. Undo only if the Stripe refund
+paid neither.
+
+Where such a match can't be undone, the list, the email and the refusal say it too.
+If the Stripe refund was meant for the other card refund, don't pay this one as
+well. Don't go by the total shown: the other one can still read as owed when
+another Stripe refund paid this one.
 
 #### When a match can't be undone
 
@@ -553,20 +560,22 @@ undone. One whose card refund has closed can't be undone when:
   leave nothing owed. If the member was paid another card refund of the same amount
   by bank, this refund may also be listed under **Card refunds paid back twice**, and
   the row says so. If it paid this one, don't ask the member for that money, and
-  mark the listed row **Resolved** with that note. If they have already paid it
-  back, it no longer counts as a payment of this debt. One refund pays one debt: if
-  two matches name it, count it for one of them, and the member is still owed the
-  other. The same goes where the card refund is open: it can't be undone when the
+  mark the listed row **Resolved**, saying so in the note. If they have already paid
+  it back, it no longer counts as a payment of this debt. One refund can pay only one
+  card refund: if two matches name it, count it for one of them, and the member is
+  still owed the other. The same goes where the card refund is open: it can't be undone when the
   app would then show a card refund as owed that had been paid.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.
 
 Where a match can't be undone, check Stripe and the bank for another payment of
-the debt, not counting the refund that was matched. If there is none, the member
-is still out of pocket: pay them another way, not in Stripe, and record it in
-your accounts, because the app will not record it. If there is one, there is
-nothing to pay.
+the debt, not counting the Stripe refund the message names there, which is the one
+that was matched. If there is none, the member is still out of pocket: pay them
+another way, not in Stripe, and record it in your accounts, because the app will not
+record it. If there is one, there is nothing to pay. If the card refund is still
+open, close it either way: once it is listed under **Card refunds Stripe gave up on**
+and reads **nothing left owed**, use **Nothing left owed** there.
 
 A match leaves the list when it is undone, when Stripe later fails that refund,
 or after 90 days. Undoing one is recorded in the [audit log](audit-log.md) under

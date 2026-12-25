@@ -130,7 +130,7 @@ describe("the officers' email of a match", () => {
       templateData: { memberName: "Jane Example", refundAmount: "$80.00", stripeRefundId: "re_dash" },
     });
     const text = email.html.replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-    expect(text).toContain('find it under "Refunds matched automatically" and choose Undo match.');
+    expect(text).toContain('find it under "Refunds matched automatically" and choose Undo match. The app says what is then owed before you confirm, and nothing is sent by itself.');
     expect(text).toContain("If it can no longer be undone, the list says why and what to do. If it is not there within 90 days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.");
     expect(text).toContain('The app now counts this $80.00 as paid back and will not send it again. If this is right, nobody needs paying. If the card refund is still listed under "Card refunds Stripe gave up on", close it there with Nothing left owed.');
     expect(text).not.toContain("This booking has another");
@@ -142,7 +142,7 @@ describe("the officers' email of a match", () => {
     db.findFirst.mockResolvedValue(record({ tookCents: 8_000 }));
     await send();
     const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
-    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${MATCH_NOTHING_LEFT} Check Stripe and the bank for another payment of this debt, not counting this refund. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay. Do not make another refund in Stripe.`);
+    expect(correctionNote).toBe(`If this refund was for something else, the match can't be undone. ${MATCH_NOTHING_LEFT} Check Stripe and the bank for another payment of this debt, not counting Stripe refund re_dash. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay. Do not make another refund in Stripe.`);
   });
 
   it("MUTATION: warns when the booking has another card refund of the same amount", async () => {
@@ -150,7 +150,17 @@ describe("the officers' email of a match", () => {
     two.payment.recoveryOperations.push({ ...two.payment.recoveryOperations[0], id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 } as never] });
     db.findFirst.mockResolvedValue(two);
     await send();
-    expect(sendToAdmins.mock.calls[0][0].templateData.correctionNote).toContain("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: the total owed is already right. Undo only if it paid neither.");
+    expect(sendToAdmins.mock.calls[0][0].templateData.correctionNote).toContain("This booking has another $80.00 card refund. If the Stripe refund was meant for that one, keep the match: beside that refund, the two need one $80.00 payment between them, and it may already have been made. Undo only if it paid neither.");
+  });
+
+  it("MUTATION: warns of it before saying to pay, where the match can't be undone either", async () => {
+    const two = record({ tookCents: 8_000 });
+    two.payment.recoveryOperations.push({ ...two.payment.recoveryOperations[0], id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000 } as never] });
+    db.findFirst.mockResolvedValue(two);
+    await send();
+    const { correctionNote } = sendToAdmins.mock.calls[0][0].templateData;
+    expect(correctionNote).toContain(`${MATCH_NOTHING_LEFT} This booking has another $80.00 card refund. If Stripe refund re_dash was meant for that one, do not pay this one as well: beside that refund, the two need one $80.00 payment between them, and it may already have been made. Check Stripe and the bank`);
+    expect(correctionNote).not.toContain("Then, once the card refund is listed"); // the email's body already says how to close one
   });
 
   it("MUTATION: is withdrawn when the match was undone before it went", async () => {

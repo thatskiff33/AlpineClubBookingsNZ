@@ -10,7 +10,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
-import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, hasEqualDebt, openMatchUndoRefusal, paysNoneRefusal } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
@@ -29,7 +29,7 @@ import {
   deadCardRefundStillOwed,
   type DeadCardRefundPayment,
 } from "@/lib/card-refund-dead-row";
-import { DASHBOARD_REFUND_BEING_SENT, DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE } from "@/lib/dashboard-refund-match-note";
+import { DASHBOARD_REFUND_BEING_SENT, dashboardRefundRefusedAdvice, dashboardRefundUndoRefused } from "@/lib/dashboard-refund-match-note";
 import { planOnceMarkReleased } from "@/lib/card-refund-moved-debt";
 import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
@@ -43,12 +43,14 @@ import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
+import { formatCents } from "@/lib/utils";
 
 const NOT_WAITING = "This Stripe refund is not waiting for an answer. Refresh the list.";
 const NOTHING_TO_UNDO = "There is no recorded match of this Stripe refund to undo. Someone may have undone it already. Refresh the list.";
 const ALREADY = "This Stripe refund already has an answer. Undo that answer first.";
-const RESENDS_FAILURE =
-  "This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, close it with Nothing left owed. Otherwise record that it paid none of these debts.";
+/** A row that still owes can't be closed with Nothing left owed, and Paid another way would pay the member twice. */
+const resendsFailure = (owedCents: number) =>
+  `This card refund re-sends a refund Stripe failed, so a dashboard refund is not recorded against it: that failure's credit note would then cover the dashboard refund. If the dashboard refund paid this debt, ${owedCents > 0 ? "do not pay it again: tell whoever looks after the site" : "close it with Nothing left owed"}. Otherwise record that it paid none of these debts.`;
 const PAID_ANOTHER_DEBT =
   "This Stripe refund already paid another card refund on this payment, so it cannot pay this one too. Record that it paid none of these debts, then settle what this one still owes.";
 /** After the reason and the advice an Undo is refused with: the way on, which the open question does not stop. */
@@ -137,7 +139,7 @@ export async function answerDashboardRefund(input: {
     };
     if (input.paysNone) {
       const refusal = paysNoneRefusal(await paymentUnderLock(tx, prior.paymentId), prior.stripeRefundId);
-      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE} ${PAYS_NONE_REFUSED_EXIT}`, 409);
+      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${dashboardRefundRefusedAdvice(prior.stripeRefundId)} ${PAYS_NONE_REFUSED_EXIT}`, 409);
       await writeDecisions(tx, {
         paymentId: prior.paymentId,
         paymentTransactionId: prior.paymentTransactionId,
@@ -162,7 +164,7 @@ export async function answerDashboardRefund(input: {
     if (found.length !== 1 || !match) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     const sliceIndex = match.sliceIndex;
     const plan = parseRefundAllocationPlan(operation.allocationPlan);
-    if (sliceResendsAFailure(operation, plan, sliceIndex)) throw new DeadCardRefundActionError(RESENDS_FAILURE, 409);
+    if (sliceResendsAFailure(operation, plan, sliceIndex)) throw new DeadCardRefundActionError(resendsFailure(input.expectedOwedCents), 409);
     const next = plan ? markSlice(plan, sliceIndex, prior.stripeRefundId) : null;
     if (!next) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
     if (!(await writeAnsweredPlan(tx, operation, next))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
@@ -290,8 +292,15 @@ export async function undoDashboardRefundAnswer(input: {
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
       const released = refundPlanWithoutMark(plan, prior.stripeRefundId);
       const undone = await planOnceMarkReleased(tx, { paymentId: prior.paymentId, operation, stripeRefundId: prior.stripeRefundId, sliceIndex: markedAt, released, by: "undo" });
-      const refusal = openMatchUndoRefusal(await paymentUnderLock(tx, prior.paymentId), { operationId: operation.id, stripeRefundId: prior.stripeRefundId }, undone.plan, undone.paidBy);
-      if (refusal !== null) throw new DeadCardRefundActionError(`${refusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`, 409);
+      const payment = await paymentUnderLock(tx, prior.paymentId);
+      const match = { operationId: operation.id, stripeRefundId: prior.stripeRefundId };
+      const refusal = openMatchUndoRefusal(payment, match, undone.plan, undone.paidBy);
+      if (refusal !== null) {
+        const equalDebt = hasEqualDebt(payment, match, await cardRefundCameOffRowIds(tx, operation.idempotencyKey));
+        const { getClubFormat } = await import("@/lib/club-format-settings");
+        const equalDebtAmount = equalDebt ? formatCents(prior.amountCents, await getClubFormat()) : null;
+        throw new DeadCardRefundActionError(dashboardRefundUndoRefused({ refusal, stripeRefundId: prior.stripeRefundId, equalDebtAmount, stillOpen: true }), 409);
+      }
       if (!(await writeAnsweredPlan(tx, operation, undone.plan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       if (restoreHold) {
         const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });

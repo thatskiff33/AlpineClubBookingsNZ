@@ -5139,23 +5139,24 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   refund's: an unmarked slice of its amount on this charge, its debt raised
   by the refund's whole second. Never off-charge, nor for an empty plan.
   Else a question; older than all debts, ignored.
-- A refund marked on any row is never matched or named to another debt.
+- A refund marked on any row is never given another debt.
 - A PROCESSING debt, or one re-sending a failed refund, stays a
   question. The runner holds on a live answer its plan lacks; INV-PAY-145's
   hold clears once adopted.
 - An officer names the debt or "pays none"; neither re-queues nor closes a row
   (INV-PAY-149). An answered slice is never sent (INV-MONEY-048).
-- **Owed:** one that "pays none", or whose match was undone, fills a slice
-  only by mark (`refundsPlacedByMarkOnly`).
+- **Owed:** one that "pays none", or was undone, fills a slice only by mark
+  (`refundsPlacedByMarkOnly`).
 - **Undo** (refused while PROCESSING) sends nothing, leaves a question. An
   open row's mark is cleared, or replaced by another refund that paid it.
-  Refused, like "pays none", if an open row then leaves the list
-  (`openDebtLeavesTheList`). A closed row stays so, its debt on a dead row
+  Refused if a paid debt then reads owed (`marksAnotherDebtOwed`), or, like
+  "pays none", an open row leaves the list (`openDebtLeavesTheList`). A
+  closed row stays so, its debt on a dead row
   (`card_refund_still_owed_answer-<answer>`), dated by
   `owedSince`; refused unless exactly the slice more is owed and INV-PAY-122
   could close it.
-- A moved debt is owed once: the old row's late refund marks the new row, even
-  bank-closed; if failed, see `whereMovedDebtIs`.
+- A moved debt is owed once: the old row's late refund marks the new, even
+  bank-closed; failed, see `whereMovedDebtIs`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is

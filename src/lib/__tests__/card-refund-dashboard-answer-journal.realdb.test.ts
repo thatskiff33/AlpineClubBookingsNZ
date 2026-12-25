@@ -938,7 +938,7 @@ const unanswered = async (debt: Debt) => {
       await recordLate(debt);
       await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { status: "SUCCEEDED", succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000), nextRetryAt: null } });
       const posted = await events(debt);
-      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. It can have paid only one: if another match names it too, count it for one of them.` });
+      await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: `Stripe refund re_${debt.id}_own, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.` });
       expect([await appOwes(debt), await events(debt), (await owedAgain(debt)).length]).toEqual([0, posted, 0]);
     });
 
@@ -1448,7 +1448,7 @@ const unanswered = async (debt: Debt) => {
         const [match] = await db.cardRefundDashboardAnswer.updateManyAndReturn({ where: { stripeRefundId: debt.refundId, undoneAt: null }, data: { source: "automatic" } });
         const own = `re_${debt.id}_own`;
         if (state === "closed") {
-          const refusal = `Stripe refund ${own}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. It can have paid only one: if another match names it too, count it for one of them.`;
+          const refusal = `Stripe refund ${own}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.`;
           expect(await matches.readDashboardRefundMatch(match!.id)).toMatchObject({ undoRefusal: refusal });
           await expect(undo(owing)).rejects.toMatchObject({ status: 409, message: refusal });
         } else {

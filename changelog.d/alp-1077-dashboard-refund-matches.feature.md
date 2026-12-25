@@ -14,7 +14,9 @@
   booking has another card refund of the same amount, the app warns first: undoing could have the member paid twice.
 
   Where a card refund is still open and the payment holds nothing more for it, the match can't be undone, because the
-  debt would then be on no list. Where the card refund has closed, the row says why the match can't be undone if the
+  debt would then be on no list. **This refund paid none of these debts** is refused for the same reason. Nor can a match
+  be undone, open or closed, where that would make another card refund of the same amount read as owed when it has been
+  paid. Where the card refund has closed, the row says why the match can't be undone if the
   payment no longer holds enough to owe it again, another refund paid it as well, or a refund that Stripe failed later
   is on the payment. An undone match can't be put back on the list, but an officer can still record that the refund
   paid the debt after all. Once a match is more than 90 days old, it can't be undone if its card refund has closed.

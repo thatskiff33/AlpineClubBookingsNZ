@@ -27,7 +27,7 @@ export const CLOSED_MATCH_NOT_CLOSABLE_AGAIN =
   "A refund that Stripe failed later is on this payment, so the app could not let you close the debt again.";
 
 export function closedMatchPaidByAnother({ stripeRefundId, countedLate }: Pick<MatchedDebtPaidBy, "stripeRefundId" | "countedLate">): string {
-  return `Stripe refund ${stripeRefundId}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. It can have paid only one: if another match names it too, count it for one of them.${countedLate ? ` ${ALSO_PAID_TWICE_NOTE}` : ""}`;
+  return `Stripe refund ${stripeRefundId}, for the same amount on the same card payment, looks to have paid this card refund too, so the app will not owe it again. One refund can pay only one card refund: if another match names it too, count it for one of them.${countedLate ? ` ${ALSO_PAID_TWICE_NOTE} If it paid this one, mark the row on that list Resolved and say so in the note.` : ""}`;
 }
 
 /** Why no officer could close this row on the payment as paid another way, or null: the rule the close itself runs. */
@@ -288,7 +288,7 @@ export interface DashboardMatchUndoStanding {
  * them owe the same whichever it paid, so undoing the match could have the member paid once too often. A slice whose
  * debt an earlier Undo moved is said by the row it moved to, and a row this debt itself came off is not another debt.
  */
-function hasEqualDebt(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string }, cameOff: readonly string[]): boolean {
+export function hasEqualDebt(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string }, cameOff: readonly string[]): boolean {
   const owedSlices = payment.recoveryOperations.filter(isOwedCardRefundOperation).flatMap((row) =>
     (parseRefundAllocationPlan(row.allocationPlan) ?? [{ paymentTransactionId: "", amountCents: row.amountCents }]).map((slice) => ({ row, slice })),
   );

@@ -26,10 +26,12 @@ export const DASHBOARD_REFUND_MATCHED_ALERT_TRIGGER: Partial<
   },
 };
 
+const SAMPLE_STRIPE_REFUND_ID = "re_3PExampleRefund";
+
 /** The sample for one of this alert's own tokens, or undefined for any other token. */
 export function dashboardRefundMatchedAlertSampleValue(token: string): string | undefined {
-  if (token === "stripeRefundId") return "re_3PExampleRefund";
-  if (token === "correctionNote") return dashboardRefundCorrectionNote({ undoRefusal: null, equalDebtAmount: null });
+  if (token === "stripeRefundId") return SAMPLE_STRIPE_REFUND_ID;
+  if (token === "correctionNote") return dashboardRefundCorrectionNote({ stripeRefundId: SAMPLE_STRIPE_REFUND_ID, undoRefusal: null, equalDebtAmount: null });
   return undefined;
 }
 

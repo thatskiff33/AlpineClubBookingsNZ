@@ -2,6 +2,7 @@
  * #5535 (`INV-PAY-176`): the words the officers' email and the Stuck States list share about a dashboard refund the app
  * matched by itself. A leaf: the email registry's preview, the sender and the client panel all read it.
  */
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 
 /** How far back the list goes. The email leads there, so a match is listed long after its email. */
 export const DASHBOARD_REFUND_MATCH_DAYS = 90;
@@ -18,12 +19,41 @@ export const ALSO_PAID_TWICE_NOTE = `That refund may also be listed under "${CAR
 /** Why a match waits while the runner holds its card refund: the list says it, and the Undo refuses with it. */
 export const DASHBOARD_REFUND_BEING_SENT = "This card refund is being sent. Wait until that finishes, then refresh the list.";
 
-/** What to do about a match that can't be undone: the list and the email both follow the reason with it. */
-export const DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE = "Check Stripe and the bank for another payment of this debt, not counting this refund. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay.";
+/**
+ * What an equal card refund means for paying the match's own. It says what the two still need between them, not that the
+ * total the app shows is right: another refund may have paid this one too, or the payment may hold nothing, and the other
+ * then reads as owed, or as $0.00, when it is not.
+ */
+const equalPair = (amount: string) => `beside that refund, the two need one ${amount} payment between them, and it may already have been made.`;
 
 /** Two debts of one amount and one refund owe the same whichever it paid (`equalDebt`): the dialog and the email say so before an Undo. */
 export function equalCardRefundWarning(amount: string): string {
-  return `This booking has another ${amount} card refund. If the Stripe refund was meant for that one, keep the match: the total owed is already right. Undo only if it paid neither.`;
+  return `This booking has another ${amount} card refund. If the Stripe refund was meant for that one, keep the match: ${equalPair(amount)} Undo only if it paid neither.`;
+}
+
+/** What to do where an answer is refused: the refund is named by its id, as the reason before it may name another. */
+export function dashboardRefundRefusedAdvice(stripeRefundId: string): string {
+  return `Check Stripe and the bank for another payment of this debt, not counting Stripe refund ${stripeRefundId}. If there is none, the member is still out of pocket: pay them another way, not in Stripe, and record it in your accounts, because the app will not record it. If there is one, there is nothing to pay.`;
+}
+
+/**
+ * The whole of a refused Undo: the reason, a warning where the money may be another debt's, what to check before paying,
+ * and how to close a card refund that is still open. The list, the email and the Undo itself all say it.
+ */
+export function dashboardRefundUndoRefused({ refusal, stripeRefundId, equalDebtAmount, stillOpen }: {
+  refusal: string;
+  stripeRefundId: string;
+  /** The amount, where the payment has another card refund of the same; null where it has none. */
+  equalDebtAmount: string | null;
+  /** Its card refund is still open. The email leaves this out: its body already says how to close one still listed. */
+  stillOpen: boolean;
+}): string {
+  return [
+    refusal,
+    ...(equalDebtAmount === null ? [] : [`This booking has another ${equalDebtAmount} card refund. If Stripe refund ${stripeRefundId} was meant for that one, do not pay this one as well: ${equalPair(equalDebtAmount)}`]),
+    dashboardRefundRefusedAdvice(stripeRefundId),
+    ...(stillOpen ? [`Then, once the card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} and reads nothing left owed, close it there with Nothing left owed.`] : []),
+  ].join(" ");
 }
 
 /**
@@ -31,14 +61,15 @@ export function equalCardRefundWarning(amount: string): string {
  * in Stripe: an Undo leaves the debt for a person to settle in the app, and sends nothing. It usually goes while the card
  * refund is still open, so a match it offers to undo may be one the list refuses by the time an officer looks.
  */
-export function dashboardRefundCorrectionNote({ undoRefusal, equalDebtAmount }: {
+export function dashboardRefundCorrectionNote({ stripeRefundId, undoRefusal, equalDebtAmount }: {
+  stripeRefundId: string;
   undoRefusal: string | null;
-  /** The amount, where the payment has another card refund of the same; null where it has none. */
+  /** As `dashboardRefundUndoRefused`'s. */
   equalDebtAmount: string | null;
 }): string {
   const correction =
     undoRefusal === null
-      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The list says what is then owed, and nothing is sent by itself. If it can no longer be undone, the list says why and what to do. If it is not there within ${DASHBOARD_REFUND_MATCH_DAYS} days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.${equalDebtAmount === null ? "" : ` ${equalCardRefundWarning(equalDebtAmount)}`}`
-      : `If this refund was for something else, the match can't be undone. ${undoRefusal} ${DASHBOARD_REFUND_NOT_UNDOABLE_ADVICE}`;
+      ? `If this refund was for something else, open Stuck States, find it under "${DASHBOARD_REFUND_MATCHES_TITLE}" and choose Undo match. The app says what is then owed before you confirm, and nothing is sent by itself. If it can no longer be undone, the list says why and what to do. If it is not there within ${DASHBOARD_REFUND_MATCH_DAYS} days of this email, the match no longer stands: someone has undone it, or Stripe failed the refund.${equalDebtAmount === null ? "" : ` ${equalCardRefundWarning(equalDebtAmount)}`}`
+      : `If this refund was for something else, the match can't be undone. ${dashboardRefundUndoRefused({ refusal: undoRefusal, stripeRefundId, equalDebtAmount, stillOpen: false })}`;
   return `${correction} Do not make another refund in Stripe.`;
 }

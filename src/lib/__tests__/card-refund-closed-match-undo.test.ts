@@ -80,7 +80,9 @@ describe("undoing a match after its card refund closed", () => {
     const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };
     const both = payment({ refundedAmountCents: 16_000, amountCents: 30_000, refunds: [...payment().refunds, own] as DeadCardRefundPayment["refunds"] });
     expect(undo(both)).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }) });
-    expect(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false })).not.toContain("paid back twice");
+    const said = closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false });
+    expect(said).toContain("One refund can pay only one card refund: if another match names it too, count it for one of them.");
+    expect(said).not.toMatch(/paid back twice|Resolved/);
     const asked = [...both.dashboardRefundAnswers, { stripeRefundId: "re_own", answered: false, source: "automatic", paymentRecoveryOperationId: null }] as DeadCardRefundPayment["dashboardRefundAnswers"];
     expect(undo({ ...both, dashboardRefundAnswers: asked })).toMatchObject({ refusal: null, amountCents: 8_000 });
     // One made after the row closed paid nothing on it: the Undo goes ahead, and that refund is asked about on the new row.
@@ -144,6 +146,7 @@ describe("the app's own refund, recorded after an equal debt had closed without 
     expect(refusal).toBe(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: true }));
     // By amount it counts on the debt paid by bank, whose row asks an officer to recover this same $80.00.
     expect(refusal).toContain('listed under "Card refunds paid back twice" for another card refund. If it paid this one, do not ask the member for that money.');
+    expect(refusal).toMatch(/If it paid this one, mark the row on that list Resolved and say so in the note\.$/);
     expect(refusal).toContain("if another match names it too, count it for one of them"); // and the member is still owed the other $80.00
   });
 
@@ -163,6 +166,17 @@ describe("the app's own refund, recorded after an equal debt had closed without 
     const held = { ...base, refundedAmountCents: 24_000, recoveryOperations: [f, matched, e], refunds: [...base.refunds, { ...own, stripeRefundId: "re_z", createdAt: new Date(LATER.getTime() + 60_000), stripeCreatedAt: new Date(REFUNDED.getTime() + 60_000) }] } as DeadCardRefundPayment;
     const { refusal } = dashboardMatchUndoStanding(held, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, { now: LATER, reservedCents: 0, cameOff: [] });
     expect(refusal).toBe(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: true }));
+  });
+
+  // Why neither equal-amount warning says the total the app shows is right: an equal debt on another charge still reads as owed though the
+  // match's own refund was meant for it, the app's own refund having paid the match's debt.
+  it.each([["closed", row()], ["open", row({ status: "FAILED", succeededAt: null })]])("the other debt of the amount reads as owed, though those two refunds paid both, beside a match whose card refund is %s", (_, matched) => {
+    const other = row({ id: "op-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-2", amountCents: 8_000 }] });
+    const held = payment({ amountCents: 40_000, refundedAmountCents: 16_000, recoveryOperations: [matched, other], refunds: [own, ...payment().refunds] as DeadCardRefundPayment["refunds"] });
+    expect(dashboardMatchUndoStanding(held, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, { now: LATER, reservedCents: 0, cameOff: [] })).toMatchObject(
+      matched.succeededAt ? { refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }), equalDebt: true } : { refusal: null, alsoPaidBy: "re_own", owedElsewhereCents: 0, equalDebt: true },
+    );
+    expect(deadCardRefundToSettle(held, "op-2")?.owed.owedCents).toBe(8_000);
   });
 
   // The same, the third debt being another slice of this very row.

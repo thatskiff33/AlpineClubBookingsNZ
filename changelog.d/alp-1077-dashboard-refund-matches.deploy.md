@@ -20,7 +20,16 @@ If you go back to the old version:
   WHERE "idempotencyKey" LIKE 'card\_refund\_still\_owed\_answer-%';
   ```
 
-  For each one, open its card payment in Stripe and look for a refund of that amount that the app made and has not recorded. If there is one, get it recorded while the new version is still running. The old version does not know that such a refund paid the row the Undo raised, so it would go on listing that row as owed. After you go back, nobody should pay one of these rows without checking Stripe first.
+  For each one, open its card payment in Stripe and look for a refund of that amount that the app made and has not recorded. The old version does not know that such a refund paid the row the Undo raised, so it would go on listing that row as owed. If there is one, get it recorded while the new version is still running:
+
+  1. In Stripe, find that card payment's `charge.refunded` events and open one whose delivery to this site failed.
+  2. Choose **Resend**. The app then records every refund on that card payment, whichever of its refunds the event was for. Stripe offers **Resend** in the Dashboard for 15 days after the event, and `stripe events resend` in its CLI for 30.
+  3. Check **Card refunds Stripe gave up on**. If the Undo's row was open, it should now read **nothing left owed**. If it still shows money owed, do not pay it: the app may have counted that refund on another card refund. If the row was already closed by bank transfer, it is now listed under **Card refunds paid back twice**.
+
+  Resending an event the app has already handled does nothing: it answers that it has seen it. If no undelivered event is left to resend, the app has no button that records the refund. Write down the row's id and the refund's id, and tell the finance officers not to pay that row.
+
+- After you go back, nobody should pay one of these rows without checking Stripe first. If the row does not offer **Paid another way**, do not pay it: the old version may be refunding the card.
+- If a row like these was partly paid another way, the rest is on a separate row whose key starts `card_refund_still_owed_` with no `answer-` after it, so the query above misses it. Recording a refund does not reduce it either. Before anyone pays the rest of a part-paid row, on either version, check Stripe for a refund that already covered it.
 - The old version drops any email about a match that has not been sent yet, and it is not sent later. Before going back, or as soon as the new version runs again, read through **Refunds matched automatically** and tell a finance officer about the matches made around that time.
 
 ## How to check it worked
