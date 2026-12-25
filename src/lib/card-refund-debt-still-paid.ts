@@ -10,6 +10,7 @@ import {
   operationWindowTakes,
   parseRefundAllocationPlan,
   recordedAfterClose,
+  stripeMadeAt,
   SUPERSEDED_REFUND_OPERATION_TYPE,
   type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
@@ -74,14 +75,14 @@ function slicesMadeFor(payment: Payment, senderIds: readonly string[], refund: D
  * The row that may be sending this refund now, or about to close on it: one a worker holds, or one its door may still be
  * working, with a slice the refund could have been made for, no other refund marked on it, and this failure not recorded
  * there already. Whatever slice the amounts counted the refund on, nothing is decided over that row: closed on a refund that
- * has failed, it would leave its debt unpaid and nobody told. `marked`: whether its slice is marked with the refund, so the
- * row would not send that slice again by itself.
+ * has failed, it would leave its debt unpaid and nobody told.
  */
-export function rowSendingRefund(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): { row: Row; marked: boolean } | null {
-  const sending = slicesMadeFor(payment, senderIds, refund).find(
-    ({ row, slice }) => isRowBeingWorked(row) && (slice?.madeRefundId ?? refund.id) === refund.id && !(slice?.failedRefundIds ?? []).includes(refund.id),
+export function rowSendingRefund(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): Row | null {
+  return (
+    slicesMadeFor(payment, senderIds, refund).find(
+      ({ row, slice }) => isRowBeingWorked(row) && (slice?.madeRefundId ?? refund.id) === refund.id && !(slice?.failedRefundIds ?? []).includes(refund.id),
+    )?.row ?? null
   );
-  return sending ? { row: sending.row, marked: sending.slice?.madeRefundId === refund.id } : null;
 }
 
 /** A slice's debt: `paid` by another refund that counts, or owed already on a row of its own; `owed` by nothing here; or the marks do not say. */
@@ -189,9 +190,8 @@ export function equalRefundPaysNothingKnown(
   payment: Payment,
   { rowIds, debt, failedRefundId, ours, alsoFailing }: { rowIds: readonly string[]; debt: Debt; failedRefundId: string; ours: boolean; alsoFailing: ReadonlySet<string> },
 ): boolean {
-  const madeAt = (refund: Payment["refunds"][number]) => (refund.stripeCreatedAt ?? refund.createdAt).getTime();
   const failed = payment.refunds.find((each) => each.stripeRefundId === failedRefundId);
-  const madeAfterFailed = (refund: Payment["refunds"][number]) => failed !== undefined && madeAt(refund) > madeAt(failed);
+  const madeAfterFailed = (refund: Payment["refunds"][number]) => failed !== undefined && stripeMadeAt(refund) > stripeMadeAt(failed);
   const raised = payment.recoveryOperations.filter((row) => rowIds.includes(row.id));
   const placed = new Set([...refundBySlice(payment).values(), ...refundsPlacedByMarkOnly(payment.dashboardRefundAnswers ?? []), ...alsoFailing]);
   return payment.refunds.some(

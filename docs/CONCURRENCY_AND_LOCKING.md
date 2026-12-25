@@ -9599,12 +9599,14 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   (`INV-PAY-128`'s refusal path). The same holds for the row that may have SENT
   the refund, whichever row the amounts counted it on (`rowSendingRefund`,
   `INV-PAY-183`): while that row is mid-attempt or untouched nothing is decided,
-  so it cannot close on a refund that has failed. When it is that row's own run
-  that first reads the failure in Stripe's list, before it sends, the run names
-  its row (`runningOperationId`): the failure is recorded and read back to it as
-  refused, unless its slice is marked with the refund, which it would never send
-  again. One refusal rolls back everything its delivery reported, the other
-  refunds and their totals too, and the next delivery records them together. Where an Undo raised the row, the same write
+  so it cannot close on a refund that has failed. That includes the row's own
+  run, when it is the first to read the failure in Stripe's list: its door, or a
+  run that took its claim over, may be about to close it. The run fails and sends
+  nothing, and the next report, from Stripe or the read-back, is recorded between
+  its runs. If its tries are spent first, the row waits on Stuck States and the
+  report is recorded there. One refusal rolls back everything its delivery reported,
+  the other refunds and their totals too, and the next one records them together.
+  Where an Undo raised the row, the same write
   marks it with the app's own refund that had paid the debt before it moved
   (`planOnceMarkReleased`, which the Undo of an open match shares), read under
   the Payment row (#5535). Only a refund the recorder noted on that row as ours

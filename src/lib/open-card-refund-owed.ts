@@ -11,6 +11,7 @@ import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/car
 import { compareCardRefundOperations, compareRecordedCardRefunds } from "@/lib/card-refund-tie-order";
 import {
   cardRefundFailedLaterRefundId,
+  isRowOfFailedCardRefund,
   cardRefundOperationRefundMetadata,
   isGroupSettlementRefundRecoveryKey,
 } from "@/lib/payment-recovery-keys";
@@ -358,7 +359,7 @@ export function sliceTakes(
 }
 
 /** When Stripe made a refund: its own time where recorded, else when the app recorded it. */
-function stripeMadeAt(refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">): Date {
+export function stripeMadeAt(refund: Pick<RecordedCardRefundRow, "createdAt" | "stripeCreatedAt">): Date {
   return refund.stripeCreatedAt ?? refund.createdAt;
 }
 
@@ -571,7 +572,7 @@ export function cardRefundSliceFilledBy(
 export function cardRefundPaymentBeforeFailure(payment: CardRefundOwedPaymentRow, stripeRefundId: string): CardRefundOwedPaymentRow {
   return {
     ...payment,
-    recoveryOperations: payment.recoveryOperations.filter((operation) => cardRefundFailedLaterRefundId(operation.idempotencyKey) !== stripeRefundId),
+    recoveryOperations: payment.recoveryOperations.filter((operation) => !isRowOfFailedCardRefund(operation, stripeRefundId)),
     refunds: payment.refunds.map((refund) => (refund.stripeRefundId === stripeRefundId ? { ...refund, status: "pending" } : refund)),
   };
 }
