@@ -373,7 +373,7 @@ export async function createXeroCardRefundReversalInvoice(
       invoiceBody = response.body;
       sent = { lines: [line], taxRendering };
       // Linked before its receipt, and only while no officer has resolved this row (`INV-INT-054`).
-      const { rowNamedIt } = await recordCreatedReversalInvoice({
+      await recordCreatedReversalInvoice({
         claim: syncOperation,
         reversal: queued,
         invoiceId,
@@ -381,17 +381,19 @@ export async function createXeroCardRefundReversalInvoice(
         documentDate: dated.date,
         requestPayload: { ...(asRecord(row?.requestPayload) ?? {}), invoices: [buildInvoice(contactId, dated.date)] },
       });
-      if (rowNamedIt) {
-        // The row told the officers they may void it (`INV-INT-055`), and Xero sends no later change for a void made before the link.
-        const { rereadRecordedReversalInvoice } = await import("@/lib/xero-reversal-invoice-reread");
-        await rereadRecordedReversalInvoice(invoiceId);
-        if ((await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE))?.active === false) return await endVoided();
-      }
     }
 
     let paymentRecordId: string | null = null;
     let paymentError: unknown = null;
     if (!(await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_PAYMENT_ROLE))) {
+      // The officers may have been told to void it (`INV-INT-055`), and Xero sends no later change for a void made before the link.
+      // Read every time, a Retry's too. One that cannot be read goes on: Xero refuses a receipt on a voided invoice, and Retry reads again.
+      const { rereadRecordedReversalInvoice, reportReversalVoidedBeforeReceipt } = await import("@/lib/xero-reversal-invoice-reread");
+      await rereadRecordedReversalInvoice(invoiceId!);
+      if ((await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE))?.active === false) {
+        await reportReversalVoidedBeforeReceipt({ operationId: syncOperation.id, invoiceId: invoiceId!, bookingId });
+        return await endVoided();
+      }
       try {
         paymentRecordId = await providers.createXeroPaymentForInvoice({
           localModel: "Payment",

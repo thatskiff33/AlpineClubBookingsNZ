@@ -1027,7 +1027,7 @@ let f: CardRefundVoidRaceFixture;
       it.each([
         { inXero: "AUTHORISED", ends: { invoiceId: LATE_ID, error: null }, live: true },
         { inXero: "VOIDED", ends: { invoiceId: null, error: null }, live: false },
-      ] as const)("MUTATION: the record commits but its answer is lost: the invoice is on record, nobody is told to record it, and it is read again: $inXero", async ({ inXero, ends, live }) => {
+      ] as const)("MUTATION: the record commits but its answer is lost: the invoice is on record, nobody is told to record it, and it is read before its receipt: $inXero", async ({ inXero, ends, live }) => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
         const { prisma } = await import("@/lib/prisma");
@@ -1042,7 +1042,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: ends.invoiceId });
         expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: live }]);
         expect(receipts).toHaveBeenCalledTimes(live ? 1 : 0);
-        expect(alerts).not.toHaveBeenCalled();
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual(live ? [] : [expect.stringContaining("void that one too")]);
       });
 
       it("MUTATION: the officer's number and the late invoice at the same moment: the second to reach the payment sees the first", async () => {
@@ -1232,13 +1232,12 @@ let f: CardRefundVoidRaceFixture;
 
         it("MUTATION: a run that records a different invoice reports the one the row named, unless that one reverses another refund", async () => {
           const { rowId, second } = await namedUnderASecondRun();
-          await f.prisma.alertCooldown.deleteMany({ where: { key: { endsWith: `:${LATE_ID}` } } });
           alerts.mockClear();
           await recordedBy(second, `${P}-other`);
           expect(await rowOf(rowId)).toMatchObject(NOTHING_NAMED);
           expect(await linkedInvoices()).toEqual([{ xeroObjectId: `${P}-other`, active: true }]);
           expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(new RegExp(`${NAMED}|${LATE_ID}`))]);
-          expect((await lateAudits()).map(({ metadata }) => metadata)).toContainEqual(expect.objectContaining({ invoiceId: LATE_ID, reason: "another-invoice" }));
+          expect((await lateAudits()).map(({ metadata }) => metadata)).toContainEqual(expect.objectContaining({ invoiceId: LATE_ID, reason: "replaced" }));
         });
 
         it("MUTATION: the named invoice was voided in Xero, as the row says to do, before the second run recorded it: it counts as nothing and is not paid", async () => {
@@ -1255,6 +1254,41 @@ let f: CardRefundVoidRaceFixture;
           expect(receipts).not.toHaveBeenCalled();
           expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: null });
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
+          // An officer may have made another in its place, whose number is refused from here on.
+          expect(alerts).toHaveBeenLastCalledWith(expect.objectContaining({ errorMessage: expect.stringMatching(new RegExp(`${NAMED}.*void that one too`)) }));
+          expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409 });
+        });
+
+        it("MUTATION: voided while Xero could not be read before the receipt: Retry reads it again, takes no receipt and counts it as nothing", async () => {
+          const rowId = await failedThirtyBesideVoidedFifty();
+          const run = await stalledRun(rowId);
+          receipts.mockRejectedValue(new Error("Invoice is not of valid status for payment"));
+          const inbound = await import("@/lib/xero-inbound/invoice");
+          const unread = vi.spyOn(inbound, "reconcileXeroInvoice").mockRejectedValue(new Error("Xero is away"));
+          await run.comesBack();
+          expect(await rowOf(rowId)).toMatchObject({ status: "PARTIAL", xeroObjectId: LATE_ID });
+          unread.mockRestore();
+          receipts.mockClear();
+          f.invoiceMadeInXero({ id: LATE_ID, number: LATE_NUMBER, cents: 3_000, status: "VOIDED" });
+          await retry(rowId);
+          const again = (await import("@/lib/xero-operation-claim")).claimXeroSyncOperationToRunning(rowId, {});
+          const { createXeroCardRefundReversalInvoice } = await import("@/lib/xero-card-refund-reversal-invoice");
+          expect(await f.withFakeXero(async () => createXeroCardRefundReversalInvoice({ syncOperation: (await again)! }))).toBeNull();
+          expect(receipts).not.toHaveBeenCalled();
+          expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: false }]);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
+        });
+
+        it("MUTATION: two runs name two invoices on a row said to have none: the officers are told of the first again, which the row no longer names", async () => {
+          const rowId = await namedRow({ saidNone: true });
+          alerts.mockClear();
+          await recordFindsNoSession();
+          await expect(recordedBy({ id: rowId, startedAt: new Date("2026-06-29T00:00:00.000Z") }, `${P}-other`)).rejects.toThrow("Do not retry");
+          expect(await rowOf(rowId)).toMatchObject({ responsePayload: expect.objectContaining({ unrecordedReversalInvoiceId: `${P}-other` }) });
+          expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([
+            expect.stringMatching(new RegExp(`${NAMED}.*void it if it is still live`)),
+            expect.stringContaining(`Xero id ${P}-other`),
+          ]);
         });
 
         it("MUTATION: the invoice's own number is taken as any other, and the row then names nothing", async () => {

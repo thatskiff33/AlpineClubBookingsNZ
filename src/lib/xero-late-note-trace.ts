@@ -122,6 +122,8 @@ export interface LateXeroObjectTrace {
   lateObject: () => Promise<UnrecordedXeroObject> | UnrecordedXeroObject;
   alertMessage?: (row: XeroSyncOperation, late: UnrecordedXeroObject) => string;
   alertWarning?: string;
+  /** ALP-1102: set where this object was alerted before and there is something else to say of it (`xeroSuccessAfterResolutionAlertKey`). */
+  alertLater?: string;
 }
 
 /**
@@ -156,7 +158,7 @@ export async function traceLateXeroObject(input: LateXeroObjectTrace): Promise<L
   }
   try {
     const late = await input.lateObject();
-    await unrecordedLateSuccessAlert(row, late, input.alertMessage?.(row, late), input.alertWarning)();
+    await unrecordedLateSuccessAlert(row, late, input.alertMessage?.(row, late), input.alertWarning, input.alertLater)();
   } catch (error) {
     logger.error({ ...trace, err: error }, `${notRecorded}, and its alert failed (${issue})`);
   }

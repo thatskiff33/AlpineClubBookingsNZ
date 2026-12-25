@@ -96,6 +96,7 @@ const run = () => recordCreatedReversalInvoice({ claim: xeroClaim("op-1"), rever
 const failure = async () => run().then(() => null, (error: unknown) => error as Error);
 const linkOf = (xeroObjectId: string, over: Partial<Link> = {}): Link => ({ localId: "pay-1", xeroObjectId, active: true, metadata: { closeTaskId: "close-1" }, ...over });
 const failsTheRecord = () => { world.record = () => { throw new Error("canceling statement due to lock timeout"); }; };
+const alertKeys = () => world.alert.mock.calls.map(([alert]) => (alert as { key: string }).key);
 const alerted = () => JSON.stringify(world.alert.mock.calls);
 
 beforeEach(() => {
@@ -114,7 +115,7 @@ beforeEach(() => {
 describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
   it("links it and says nothing more of an invoice the row named before", async () => {
     Object.assign(row(), { lastErrorCode: CODE, lastErrorMessage: "Do not retry.", responsePayload: responsePayloadStating({ kept: 1 }, { unrecordedInvoiceId: "inv-late" }) });
-    expect(await run()).toEqual({ rowNamedIt: true });
+    await run();
     expect(links()).toMatchObject([{ xeroObjectId: "inv-late", metadata: { closeTaskId: "close-1", amountCents: 3_000 } }]);
     expect(row()).toMatchObject({ status: "RUNNING", lastErrorCode: null, lastErrorMessage: null, responsePayload: { kept: 1 }, requestPayload: { sent: true } });
     expect(namedReversalInvoiceId(row().responsePayload)).toBeNull();
@@ -136,24 +137,36 @@ describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
 
   it("MUTATION: tells the officers of a different invoice the row named, which it names no longer", async () => {
     Object.assign(row(), { lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
-    expect(await run()).toEqual({ rowNamedIt: false });
+    await run();
     expect(links()).toMatchObject([{ xeroObjectId: "inv-late" }]);
     expect(namedReversalInvoiceId(row().responsePayload)).toBeNull();
-    expect(alerted()).toContain("inv-first");
-    expect(alerted()).toContain("void this one");
-    expect(alerted()).not.toContain("inv-late");
+    expect(alerted()).toContain("invoice for $30.00 (Xero id inv-first");
+    expect(alerted()).toContain("Open this one in Xero and void it if it is still live");
+    // The key of the alert sent when it was named would keep this one from going out.
+    expect(alertKeys()).toEqual(["xero-success-after-resolution:op-1:replaced:inv-first"]);
+  });
+
+  it.each([
+    { when: "the record stands down", fails: false },
+    { when: "the record fails", fails: true },
+  ])("MUTATION: tells the officers of the invoice an answered row named before this one, when $when", async ({ fails }) => {
+    Object.assign(row(), { status: "FAILED", manuallyResolvedAt: RESOLVED_AT, lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
+    if (fails) failsTheRecord();
+    expect(await failure()).toMatchObject({ outcome: "resolved-by-hand" });
+    expect(namedReversalInvoiceId(row().responsePayload)).toBe("inv-late");
+    expect(alertKeys()).toEqual(["xero-success-after-resolution:op-1:replaced:inv-first", "xero-success-after-resolution:op-1:inv-late"]);
   });
 
   it("MUTATION: says nothing of a different invoice that reverses another failed refund", async () => {
     Object.assign(row(), { lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
     world.links = [linkOf("inv-first", { localId: "pay-2", metadata: { closeTaskId: "close-2" } })];
-    expect(await run()).toEqual({ rowNamedIt: false });
+    await run();
     expect(world.alert).not.toHaveBeenCalled();
   });
 
   it("is content when an earlier run linked this very invoice", async () => {
     world.links = [linkOf("inv-late")];
-    expect(await run()).toEqual({ rowNamedIt: false });
+    await run();
     expect(links()).toHaveLength(1);
     expect(world.alert).not.toHaveBeenCalled();
   });
@@ -224,9 +237,9 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
     expect(row()).toMatchObject({ status: "PARTIAL", completedAt: null, lastErrorCode: CODE });
   });
 
-  it("finds a commit whose answer was lost: recorded, nobody told, and read again in case the row had named it", async () => {
+  it("finds a commit whose answer was lost: recorded, and nobody told", async () => {
     world.links = [linkOf("inv-late")];
-    expect(await run()).toEqual({ rowNamedIt: true });
+    await run();
     expect(row().status).toBe("RUNNING");
     expect(world.alert).not.toHaveBeenCalled();
   });
