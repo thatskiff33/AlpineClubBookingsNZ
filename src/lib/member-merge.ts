@@ -1867,9 +1867,8 @@ export async function executeMemberMerge(params: {
     // If a Member row is busy, or one of the captured bookings is (#4860), the savepoint rolls back, so merge waits
     // for that one row holding none of the rows it just wrote, then tries the whole attempt again (a busy credit key,
     // #4517, likewise, without waiting on it). Counts and the plan below are the successful attempt's only.
-    // 1) Null self-relation cycles value-conditionally (#2437). 2) Resolve
-    // collisions. 3) Moves, self-relations bounded to the token's ids (#2437)
-    // and never the master's own row (#2445), then the `afterMoves` collisions. The plan's owners join the lock.
+    // 1) Null self-relation cycles value-conditionally (#2437). 2) Resolve collisions. 3) Moves, self-relations bounded to the
+    // token's ids (#2437) and never the master's own row (#2445), then the `afterMoves` collisions. The plan's owners join the lock.
     let selfRelationNulls: Awaited<ReturnType<typeof nullSelfRelationCycles>>;
     let resolveResults: Awaited<ReturnType<typeof resolveAllCollisions>>;
     let relationMoves: Awaited<ReturnType<typeof applyMoves>>;
