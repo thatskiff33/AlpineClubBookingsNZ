@@ -155,8 +155,9 @@ export async function handBackOrganisationLateCash(
       select: { id: true },
     });
     // #4516 (M4d): the organisation's late cash is a hand-back debt. This delivery holds lock(1) and, by now, the
-    // Payment row, so the owner is read plainly (no Payment -> booking edge, INV-LOCK-002). It cannot move: a member
-    // merge takes the lodge key this settle holds, and an organisation's booking no member merge moves.
+    // Payment row, so the owner is read plainly (no Payment -> booking edge, INV-LOCK-002). A merge tries the owner's
+    // credit key before it moves a booking. The settle either holds that key first, or waited for it and reads the
+    // owner after the merge committed. An organisation's booking is never moved by a merge.
     if (input.journal) {
       await postHandBackObligation(tx, input.journal, { bookingId: payment.bookingId, taskId: task.id, amountCents: cents, origin: "XERO", debtorRead: "plain" });
     }

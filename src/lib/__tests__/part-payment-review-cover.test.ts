@@ -83,7 +83,7 @@ describe("late cash on a part-payment review (ALP-1117)", () => {
   it("MUTATION: a review that keeps moving fails the event, never answering that the cash was routed", async () => {
     findUnique.mockResolvedValue(review());
     updateMany.mockResolvedValue({ count: 0 });
-    await expect(route(30_000)).rejects.toThrow(/will be retried/);
+    await expect(route(30_000)).rejects.toThrow(/nothing was written; a stored event is retried/);
     expect(updateMany).toHaveBeenCalledTimes(3);
   });
 });

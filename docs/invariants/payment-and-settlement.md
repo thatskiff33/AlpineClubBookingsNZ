@@ -1342,8 +1342,8 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   minted for the OTHER Internet Banking payments matched to the same invoice.
   That figure is read INSIDE each payment's reconcile
   transaction, under the shared advisory lock and excluding the payment's own
-  booking, so the cap is idempotent under retry; an apportioned or exhausted mint raises the partial mint's admin alert, never a silent overmint. When it mints, the
-  inbound reconcile creates the member credit and enqueues the offsetting
+  booking, so the cap is idempotent under retry; an apportioned or exhausted mint raises the partial mint's admin alert. When it mints, it
+  creates the member credit and enqueues the offsetting
   account-credit note, both at the minted amount, and retires the
   still-PENDING invoice-clearing refund note, all in ONE
   transaction, alerting once.
@@ -1352,11 +1352,12 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
   holds beyond the other bookings' credits and what this cancellation already
   credited or handed back raises one hand-back task, keyed on the payment and
-  that cash total, a further PRIMARY receipt and an alert. Never sized
-  from the payment's own amount (`later-cash-after-cancel.realdb.test.ts`).
+  that cash total, and a further PRIMARY receipt. The task is the record; its
+  email is best-effort. Never sized from the payment's own amount
+  (`later-cash-after-cancel.realdb.test.ts`).
 - Cash-classified evidence that quantifies to zero on a never-settled payment
   alerts as a payload anomaly rather than settling without a credit. A PAID invoice event never
-  overwrites a (PARTIALLY_)REFUNDED payment or transaction status back to
+  overwrites a (PARTIALLY_)REFUNDED payment or transaction status to
   SUCCEEDED.
 
 ## INV-PAY-026

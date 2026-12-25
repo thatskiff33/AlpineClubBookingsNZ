@@ -1460,10 +1460,11 @@ _Legacy: settles tasks raised before #4317._
   (`paidAnotherWayTaskId`, as a close is, `INV-PAY-122`) when the payment has
   that note linked or on its way (a create row PENDING, RUNNING, FAILED or
   unreadable, so equal hand-backs never dedupe into one row), or has any
-  STRIPE transaction row (any status) or card refund row (a wrong "own" is
-  harmless; `cancellationHandBackNotedOnItsOwnRecord`). Sized from its task less its
+  STRIPE transaction row (any status) or card refund row, or the booking has
+  late-cash credit, which the refunded total never held (ALP-1117)
+  (`cancellationHandBackNotedOnItsOwnRecord`). Sized from its task less its
   own notes (`readPaidAnotherWayCloseShare`), never payment-wide cash less all
-  coverage, which floors at nothing once card refunds exist.
+  coverage.
 - **Its cash counts while its refund stands.** Once a note row
   names it (any status), it - or a re-confirmed `bank-refund-void:` follow-up
   (#4315 item 2), also once a hand-made note is linked to it - is noted bank

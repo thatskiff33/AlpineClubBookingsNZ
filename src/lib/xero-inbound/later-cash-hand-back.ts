@@ -110,7 +110,7 @@ export function unreceiptedCents(input: { bookingCashCents: number; receipts: re
 }
 
 function taskReason(bookingId: string): string {
-  return `Booking ${storedShortBookingId(bookingId)} was cancelled, and an earlier bank transfer for it was already credited or owed back. More money has since arrived on its Xero invoice: this task is for the extra. Return it by hand. Check the invoice in Xero and the bank statement first. If the extra was already sent back, close this task as "${HAND_BACK_DISMISS_REASON_COPY["paid-another-way"].label}"; if it was already added as account credit by hand, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}".`.slice(
+  return `Booking ${storedShortBookingId(bookingId)} was cancelled, and an earlier bank transfer for it was already credited or owed back. Its Xero invoice now shows more money than was dealt with: this task is for the difference. Return it by hand. Check the invoice in Xero and the bank statement first. If the extra was already sent back, close this task as "${HAND_BACK_DISMISS_REASON_COPY["paid-another-way"].label}"; if it was already added as account credit by hand, as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}".`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
@@ -187,8 +187,9 @@ export async function oweLaterCashAfterCancel(
     },
     select: { id: true },
   });
-  // #4516 (M4d): the owner is read plainly, with no Payment -> booking edge (INV-LOCK-002). It cannot move: a member
-  // merge takes the owner's credit key first, and the settle holds it; no merge moves an organisation's booking.
+  // #4516 (M4d): the owner is read plainly, with no Payment -> booking edge (INV-LOCK-002). A merge tries the owner's
+  // credit key before it moves a booking. The settle either holds that key first, or waited for it and reads the owner
+  // after the merge committed. An organisation's booking is never moved by a merge.
   if (journal) {
     await postHandBackObligation(tx, journal, { bookingId: payment.bookingId, taskId: task.id, amountCents: cents, origin: "XERO", debtorRead: "plain" });
   }
@@ -206,6 +207,6 @@ export const LATER_CASH_OWED_SENTENCE = "If more cash arrives for this invoice l
 export function laterCashAlert(laterCash: LaterCash, format: ClubFormat): { amountCents: number; errorMessage: string } {
   return {
     amountCents: laterCash.cents,
-    errorMessage: `Additional Internet Banking cash of ${formatCents(laterCash.cents, format)} arrived on the invoice of a cancelled booking whose earlier cash was already credited or owed back (the invoice's cash is now ${formatCents(laterCash.invoiceCashCents, format)}; ${formatCents(laterCash.alreadyHandledCents, format)} of it was dealt with before). Later cash is never credited automatically: a manual refund task has been raised on the payments board for the extra and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then return it.`,
+    errorMessage: `The invoice of a cancelled booking holds ${formatCents(laterCash.cents, format)} of Internet Banking cash that has not been dealt with (the invoice's cash is now ${formatCents(laterCash.invoiceCashCents, format)}; ${formatCents(laterCash.alreadyHandledCents, format)} of it was dealt with before). Later cash is never credited automatically: a manual refund task has been raised on the payments board for the extra and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then return it.`,
   };
 }

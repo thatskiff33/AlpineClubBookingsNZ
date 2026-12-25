@@ -2458,8 +2458,9 @@ cash+allocation invoice credits only the cash portion, the admin alert names
 both amounts so the allocation source gets verified (since #3979 the invoice's
 total less the member's own applied credit, against the cash). Verified cash
 arriving after a mint, or after an organisation's hand-back, never credits
-automatically: it raises one hand-back task for the excess, a further receipt
-and an alert (ALP-1117, `INV-PAY-025`). When a member's extra is marked paid
+automatically: it raises one hand-back task for the excess and a further receipt
+(ALP-1117, `INV-PAY-025`). The task is the record; the email about it is
+best-effort, and a crash just after the commit loses it. When a member's extra is marked paid
 back, the payment's refunded total may leave out the earlier account credit until
 the refund's own note is in Xero, so approve no refund appeal before then.
 It needs an earlier transfer on record as late, so three cases still raise
@@ -4130,7 +4131,12 @@ The answer is yes when:
   that cash when it runs would floor at nothing - the "payment-wide figure
   floors at 0" the blueprint names. The charge row is asked, not the refund,
   so a card refund landing between the completion and its note's run cannot
-  shrink the note.
+  shrink the note;
+- **or the booking has account credit from late cash (ALP-1117).** A canonical
+  note is sized as the refunded total less the booking's account credit, but
+  that credit was never in the refunded total, so it would come off this
+  hand-back. $120 credited and then $180 paid back would send a $60 note; on
+  its own task the note is $180. The credit's own note is separate and unchanged.
 
 **Its cash counts beside its note.** A hand-back noted this way is noted bank
 cash in `readPaidAnotherWayCash`, as a close is. Without that, on a payment

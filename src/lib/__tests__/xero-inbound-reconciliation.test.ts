@@ -3536,7 +3536,7 @@ describe("processStoredXeroInboundEvents", () => {
       const messages = vi
         .mocked(sendAdminPaymentFailureAlert)
         .mock.calls.map(([args]) => (args as { errorMessage: string }).errorMessage);
-      expect(messages.some((message) => message.includes("Additional Internet Banking cash"))).toBe(false);
+      expect(messages.some((message) => message.includes("that has not been dealt with"))).toBe(false);
       expect(messages.some((message) => message.includes("top up the member's account credit"))).toBe(false);
     });
   });

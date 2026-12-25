@@ -54,7 +54,7 @@ export type PartPaymentReviewRouting =
       noted: boolean;
     };
 
-/** Reads of the review before the settle gives up and the event is retried whole. */
+/** Reads of the review before the settle gives up: nothing was written, and a stored event is retried. */
 const NOTE_ATTEMPTS = 3;
 
 type LateCashEvent = {
@@ -70,7 +70,7 @@ export async function routeLateCashToPartPaymentReview(tx: Prisma.TransactionCli
     const routing = await noteLateCashOnReview(tx, input);
     if (routing !== "changed") return routing;
   }
-  throw new Error(`The part-payment review for payment ${input.paymentId} kept changing while its invoice's cash was being noted; the event will be retried`);
+  throw new Error(`The part-payment review for payment ${input.paymentId} kept changing while its invoice's cash was being noted; nothing was written; a stored event is retried`);
 }
 
 /** One read and one guarded write. `changed`: the review moved in between, so nothing was written. */

@@ -351,7 +351,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
 
       // Pre-lock read: only the lodge key, which is immutable. The booking's
-      // owner is NOT (member merge re-points it holding the lodge key, #3792),
+      // owner is NOT (a member merge re-points it under the credit key, #3792),
       // so every field below, the owner included, comes from the post-lodge-lock
       // read that follows.
       const lodgeTarget = await tx.payment.findUnique({

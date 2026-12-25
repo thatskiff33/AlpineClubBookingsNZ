@@ -2962,8 +2962,8 @@ mispricing a booking.
   closure posts under), then `SET LOCAL lock_timeout = '5s'` so no later wait
   holds the global key for long (a booking that times out is rolled back and
   listed `LOCK_TIMEOUT` for a re-run), the booking's lodge key, then reads the
-  owner — only now, because member merge re-points it holding the lodge key
-  (the settle's order since #3792) — the member credit-ledger key of every
+  owner (after the lodge key, the settle's order since #3792; a merge tries
+  the owner's credit key before it moves a booking) — the member credit-ledger key of every
   member its credit rows name (sorted), then `SELECT 1 FROM "Payment" …
   FOR NO KEY UPDATE` and `SELECT 1 FROM "Booking" … FOR NO KEY UPDATE`, and
   re-reads everything under them. Payment before booking is the order of the
@@ -8831,10 +8831,11 @@ and then waited for the key would deadlock against it (reproduced as `40P01`,
 the settle before its `Payment` upsert, and the inbound reconcile before its
 receipt write) therefore take the member key explicitly, right after their
 lodge key. The settle and the inbound reconcile read the owner that key names
-**after** the lodge key, and their restore reuses that same id: member merge
-re-points `Booking.memberId` holding the lodge key but not `lock(1)`, so an owner
-read taken before the lodge key can name a member the booking no longer has,
-and the restore would then take a second member key after the `Payment` row.
+**after** the lodge key, and their restore reuses that same id, so it never
+takes a second member key after the `Payment` row. A merge tries the owner's
+credit key before it moves a booking, but takes neither `lock(1)` nor, for every
+booking, its lodge key: the credit key is what keeps the two apart, and an owner
+read earlier can name a member the booking no longer has.
 The caller set and both orders are pinned by
 `bed-allocation-lock-topology-contract.test.ts`, and the interleaving is proved
 against PostgreSQL in `ib-capacity-cancel-credit-restore.realdb.test.ts`. The Xero inbound applied-credit repair
@@ -9879,13 +9880,14 @@ against the matrix. No advisory key is added, and no order changes
   them `oweLaterCashAfterCancel` reads the credits, tasks and receipts, and
   writes the further receipt, the task and its refund debt. The reconcile
   re-takes the `Payment` row the settle holds. The debt reads the owner plainly
-  after that row, so there is no Payment -> booking edge; a member merge cannot
-  move the booking meanwhile, because it needs the owner's credit key first, and
-  none moves an organisation's booking. Two deliveries of one report queue on
+  after that row, so there is no Payment -> booking edge. A merge tries the
+  owner's credit key before it moves a booking. The settle either holds that key
+  first, or waited for it and reads the owner after the merge committed. An
+  organisation's booking is never moved by a merge. Two deliveries of one report queue on
   `lock(1)`, and the second finds the first's task by its key. While a deploy
-  runs both versions, an old server that settles the later transfer owes
-  nothing and leaves no receipt for it; the next report of the invoice to reach
-  a new server owes it then.
+  runs both versions, an old server that takes the event for the larger total
+  raises no task, leaves no receipt and marks the event done; a later reading of
+  the invoice on the new version owes it then.
 - **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
   `lock(1)` as its first lock, then the review by the status-guarded claim, then
   the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`

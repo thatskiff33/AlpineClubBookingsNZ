@@ -26,6 +26,7 @@ import { laterCashHandBackOccurrenceKey, lateCashNoted } from "@/lib/late-cash-t
 import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { lateCashCents, ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
 
@@ -157,6 +158,15 @@ describe("owing a later transfer back (ALP-1117)", () => {
     expect(mocks.postHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, journal, { bookingId: "booking-1", taskId: "task-later", amountCents: 18_000, origin: "XERO", debtorRead: "plain" });
   });
 
+  it("MUTATION: the task says what the invoice shows, whole, within the length a task's reason may have", async () => {
+    await owe(30_000);
+    const { reason } = (taskCreate.mock.calls[0][0] as { data: { reason: string } }).data;
+    expect(reason).toContain("Its Xero invoice now shows more money than was dealt with: this task is for the difference.");
+    // Its last words are there, so nothing was cut off the end.
+    expect(reason).toMatch(/if it was already added as account credit by hand, as "Raised in error"\.$/);
+    expect(reason.length).toBeLessThanOrEqual(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+
   it("MUTATION: raises nothing until the invoice's cash can be read in full", async () => {
     await expect(owe(30_000, { cash: { knownCents: 30_000, complete: false } })).resolves.toBeNull();
     wroteNothing();
@@ -196,6 +206,8 @@ describe("owing a later transfer back (ALP-1117)", () => {
   it("tells the officers the extra, the invoice's cash and what was dealt with before", () => {
     const alert = laterCashAlert({ cents: 18_000, invoiceCashCents: 30_000, alreadyHandledCents: 12_000, receiptId: null }, CLUB_FORMAT_TEST);
     expect(alert.amountCents).toBe(18_000);
+    // It may be an invoice changed in Xero, not a new transfer, so it says what the invoice holds and not what arrived.
+    expect(alert.errorMessage).toMatch(/^The invoice of a cancelled booking holds \$180\.00 of Internet Banking cash that has not been dealt with \(/);
     for (const text of ["$180.00", "$300.00", "$120.00", "manual refund task has been raised"]) expect(alert.errorMessage).toContain(text);
   });
 });
