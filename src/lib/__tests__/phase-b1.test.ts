@@ -1127,14 +1127,14 @@ describe("#31: Booking creation schema accepts expectedArrivalTime", () => {
   it("is the SAME rule the booking-create schema and the arrival-time route enforce", async () => {
     const { ARRIVAL_TIME_PATTERN } = await import("@/lib/arrival-time");
     const createSource = await readFile(
-      new URL("../../app/api/bookings/route.ts", import.meta.url),
+      new URL("../booking-create-request-schema.ts", import.meta.url),
       "utf8"
     );
     const arrivalSource = await readFile(
       new URL("../../app/api/bookings/[id]/arrival-time/route.ts", import.meta.url),
       "utf8"
     );
-    // Neither route may carry a regex literal for this field again: three
+    // Neither may carry a regex literal for this field again: three
     // copies of one rule is what let the minute bug live in all three.
     for (const source of [createSource, arrivalSource]) {
       expect(source).toContain("ARRIVAL_TIME_PATTERN");

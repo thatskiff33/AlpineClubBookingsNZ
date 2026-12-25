@@ -89,7 +89,8 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 function handlers(source: string): Array<{ method: string; body: string }> {
-  const marks = [...source.matchAll(/export async function (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g)];
+  // A handler may sit inside one wrapper: `export const POST = wrap(async function POST(`.
+  const marks = [...source.matchAll(/export (?:const \w+ = \w+\()?async function (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g)];
   return marks.map((mark, index) => ({
     method: mark[1],
     body: source.slice(mark.index, index + 1 < marks.length ? marks[index + 1].index : source.length),
@@ -120,6 +121,12 @@ describe("preview write census", () => {
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  it("reads the booking create's handler through its wrapper, so the census still covers it", () => {
+    const create = handlers(readFileSync(path.join(API, "bookings/route.ts"), "utf8"));
+    expect(create.map((handler) => handler.method)).toEqual(["POST"]);
+    expect(create[0]!.body).toMatch(SYMBOLS);
   });
 
   it("refuses lodge kiosk writes inside checkLodgeAuth, before the kiosk tier is decided", () => {

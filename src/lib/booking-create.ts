@@ -117,6 +117,7 @@ import {
   resolveAdultMemberHostingDecision,
   resolveBookingDateEnvelope,
 } from "./booking-create-guests";
+import { recordAttempt, stopRepeatPress } from "@/lib/booking-create-replay";
 import { recordAdultMemberHostingReviewForNewBooking } from "@/lib/adult-member-hosting-review";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import {
@@ -310,6 +311,9 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     // before trusting active/access/room state so lodge deactivation cannot
     // commit between validation and the booking write (INV-LOCK-002).
     await acquireLodgeCapacityLock(tx, lodgeId);
+    // ALP-1093 (`INV-PAY-182`): a repeat of a press already booked stops here,
+    // before any check its own first booking would fail.
+    await stopRepeatPress(tx, input.attempt);
     const bookingLodgeId = await resolveBookingLodgeId(
       tx,
       lodgeId,
@@ -456,6 +460,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
       },
       include: { guests: true },
     });
+    await recordAttempt(tx, input.attempt, createdBooking.id);
 
     // #3827: one redemption per applied code, each in the booker's order. The
     // booking was created a statement above in this transaction, which is the
@@ -804,6 +809,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
       // The caller-provided id is also the immutable capacity-lock key.  The
       // authoritative active/access/requested-room reads belong after it.
       await acquireLodgeCapacityLock(tx, lodgeId);
+      await stopRepeatPress(tx, input.attempt);
       const bookingLodgeId = await resolveBookingLodgeId(
         tx,
         lodgeId,
@@ -1093,6 +1099,7 @@ export async function createConfirmedBooking(input: ConfirmedBookingInput): Prom
         },
         include: { guests: true },
       });
+      await recordAttempt(tx, input.attempt, newBooking.id);
 
       // #3827: one redemption per applied code, in the booker's order, on the
       // booking created above in this transaction (the switch probe's
@@ -1845,6 +1852,7 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
 
   const { newBooking, position } = await prisma.$transaction(async (tx) => {
     await acquireLodgeCapacityLock(tx, lodgeId);
+    await stopRepeatPress(tx, input.attempt);
     // The preflight above is only for pricing/error quality.  Re-establish the
     // authoritative scope after the lock immediately before persisting.
     const lockedLodgeId = await resolveBookingLodgeId(
@@ -1944,6 +1952,8 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
         redemption.applicationOrder,
       );
     }
+    // After the promo rows, the order the other two creates take them in.
+    await recordAttempt(tx, input.attempt, createdBooking.id);
 
     // #3276: the build-up of every night this booking was just sold, after the
     // last night write and the redemption write. With no promotion the targets
