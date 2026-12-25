@@ -43,7 +43,6 @@ import {
   cancelPaymentIntentIfCancellable,
   createPaymentIntent,
   findOrCreateCustomer,
-  getPaymentIntent,
 } from "@/lib/stripe";
 import { acquireLodgeCapacityLock, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { getCapacityFullNights } from "@/lib/capacity-full-nights";
@@ -100,9 +99,11 @@ import { BELOW_STRIPE_MINIMUM_CODE, BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, BelowSt
 import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import {
-  PAYMENT_PROCESSING_CODE,
-  PAYMENT_PROCESSING_MESSAGE,
-} from "@/lib/payment-recovery-contract";
+  cardPaymentSettledBeforeInvoice,
+  readSettlementCardIntent,
+  readSettlementCardIntentBeforeInvoice,
+  settlementHasRefundHistory,
+} from "@/lib/group-settlement-card-payment";
 import type { ClubFormat } from "@/lib/club-format";
 
 /** Statuses an organiser-settled child can hold before it is settled. */
@@ -147,13 +148,14 @@ interface SettleableChild extends GroupSettlementChildWorth {
 /** #3750: the fee recorded on a child's payment, read with its price. */
 const CHILD_FEE_SELECT = { select: { changeFeeCents: true } } as const;
 
-/** The settlement fields the binding rule reads, re-read under `lock(1)`. */
+/** The settlement fields the binding and card-payment rules read, re-read under `lock(1)`. */
 const SETTLEMENT_BINDING_SELECT = {
   id: true,
   source: true,
   status: true,
   amountCents: true,
   xeroInvoiceId: true,
+  stripePaymentIntentId: true,
 } as const;
 
 /** Load the group with the fields settlement needs, asserting organiser ownership. */
@@ -212,6 +214,27 @@ async function loadSettleableChildren(
   });
 }
 
+function refuseBelowCardMinimum(format: ClubFormat, amountCents: number): void {
+  if (localChargeRefusal(format, amountCents) instanceof BelowStripeMinimumError) {
+    throw new GroupBookingError(BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, 409, { code: BELOW_STRIPE_MINIMUM_CODE });
+  }
+}
+
+/**
+ * Captured money is reconciled, never charged or invoiced again. The apply path
+ * revalidates the capture, settlement, children and total under its own lock,
+ * and its real answer is reported: a capture that settled nothing is never
+ * called settled (#1883), and the webhook safety net owns refunding it.
+ */
+async function reconcileCapturedSettlementIntent(
+  intent: Parameters<typeof applyGroupSettlementSucceeded>[0],
+  bill: { amountCents: number; childCount: number },
+  format: ClubFormat
+): Promise<GroupSettlementIntentResult> {
+  const { outcome } = await applyGroupSettlementSucceeded(intent, format);
+  return { outcome: outcome === "settled" ? "already_settled" : outcome, ...bill };
+}
+
 /**
  * Start (or resume) an organiser settlement: commit the children to CONFIRMED
  * (capacity held) and return a Stripe client secret for the combined total.
@@ -220,27 +243,6 @@ async function loadSettleableChildren(
  * outstanding PaymentIntent for the same total is returned rather than charged
  * twice.
  */
-/**
- * #3635: a settlement intent Stripe is still `processing` (a bank debit, say)
- * is never superseded, whatever the total or currency now is - its cancel
- * fails, and the fresh intent minted beside it would charge the group twice.
- * Nor is it handed back: it cannot be confirmed a second time. The organiser is
- * told to wait, with the body both single-booking card doors send.
- */
-function refuseProcessingSettlementIntent(intent: { status: string }): void {
-  if (intent.status === "processing") {
-    throw new GroupBookingError(PAYMENT_PROCESSING_MESSAGE, 409, {
-      code: PAYMENT_PROCESSING_CODE,
-    });
-  }
-}
-
-function refuseBelowCardMinimum(format: ClubFormat, amountCents: number): void {
-  if (localChargeRefusal(format, amountCents) instanceof BelowStripeMinimumError) {
-    throw new GroupBookingError(BELOW_STRIPE_MINIMUM_MEMBER_MESSAGE, 409, { code: BELOW_STRIPE_MINIMUM_CODE });
-  }
-}
-
 export async function createGroupSettlementIntent(
   rawCode: string,
   sessionUserId: string,
@@ -273,6 +275,18 @@ export async function createGroupSettlementIntent(
   // Internet Banking: raise one combined Xero invoice to the organiser instead
   // of charging a card. Reconciliation flips the children to PAID on payment.
   if (paymentMethod === "internet_banking") {
+    // ALP-1108: the card payment the invoice would replace is read first. One
+    // that succeeded is reconciled whatever the total now is: the money is
+    // taken, so it settles the bill it paid or is refunded, and never sits
+    // beside an invoice.
+    const cardIntent = await readSettlementCardIntentBeforeInvoice(group.settlement);
+    if (group.settlement && cardIntent?.status === "succeeded") {
+      return reconcileCapturedSettlementIntent(
+        cardIntent,
+        { amountCents: group.settlement.amountCents, childCount: children.length },
+        format,
+      );
+    }
     return createGroupSettlementInvoice(
       group.id,
       group.organiserBooking.checkIn,
@@ -291,11 +305,7 @@ export async function createGroupSettlementIntent(
   // card) — before the children are committed to CONFIRMED or a customer exists.
   if (chargeCurrencyRefusal(format)) throw new GroupBookingError(UNSUPPORTED_CHARGE_CURRENCY_MEMBER_MESSAGE, 409);
 
-  const settlementHasRefundHistory =
-    group.settlement?.status === PaymentStatus.REFUNDED ||
-    group.settlement?.status === PaymentStatus.PARTIALLY_REFUNDED;
   const preLockAmountCents = groupSettlementTotalCents(children);
-  let existingIntent: Awaited<ReturnType<typeof getPaymentIntent>> | null = null;
 
   // #3635: any existing organiser intent is read before anything else, whatever
   // the totals or its currency, so one Stripe is still processing refuses the
@@ -303,34 +313,19 @@ export async function createGroupSettlementIntent(
   // settlement with refund history is the exception: its intent is the one
   // captured and refunded, which is never `processing`, and it is never read
   // (#1883).
-  if (group.settlement?.stripePaymentIntentId && !settlementHasRefundHistory) {
-    existingIntent = await getPaymentIntent(
-      group.settlement.stripePaymentIntentId
-    );
-    refuseProcessingSettlementIntent(existingIntent);
-  }
+  const existingIntent = await readSettlementCardIntent(group.settlement);
 
   // Captured money is reconciled before attempting a new capacity claim. The
-  // pre-lock total is not sent to a provider here; the apply path revalidates
-  // the capture, settlement, children and total under its own lock.
+  // pre-lock total is not sent to a provider here.
   if (
-    existingIntent &&
-    group.settlement?.stripePaymentIntentId &&
-    group.settlement.amountCents === preLockAmountCents &&
-    !settlementHasRefundHistory
+    existingIntent?.status === "succeeded" &&
+    group.settlement?.amountCents === preLockAmountCents
   ) {
-    if (existingIntent.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded(existingIntent, format);
-      return {
-        outcome:
-          applied.outcome === "settled" ||
-          applied.outcome === "already_settled"
-            ? "already_settled"
-            : applied.outcome,
-        amountCents: group.settlement.amountCents,
-        childCount: children.length,
-      };
-    }
+    return reconcileCapturedSettlementIntent(
+      existingIntent,
+      { amountCents: preLockAmountCents, childCount: children.length },
+      format,
+    );
   }
 
   // #101: below the card minimum, refused before any child is committed to CONFIRMED.
@@ -354,48 +349,26 @@ export async function createGroupSettlementIntent(
   // real outcome. A settlement with refund history is never reused (#1883,
   // mirroring #1765): a refunded Stripe intent reports "succeeded" forever, so
   // re-admitting it would settle the children with money already handed back.
-  // Skipping the branch mints a FRESH intent whose idempotency key is
-  // discriminated by the refunded intent id, so Stripe cannot replay it either.
-  if (
-    group.settlement?.stripePaymentIntentId &&
-    group.settlement.amountCents === amountCents &&
-    !settlementHasRefundHistory
-  ) {
-    const existing =
-      existingIntent ??
-      (await getPaymentIntent(group.settlement.stripePaymentIntentId));
-    if (existing.status === "succeeded") {
-      const applied = await applyGroupSettlementSucceeded(existing, format);
-      if (
-        applied.outcome === "settled" ||
-        applied.outcome === "already_settled"
-      ) {
-        return { outcome: "already_settled", amountCents, childCount: committedChildren.length };
-      }
-      // The capture did NOT settle anything (refund history, drifted total, or
-      // a vanished settlement row). Never report it settled (#1883): surface
-      // the real state and mint nothing — the webhook safety net owns
-      // refunding an unapplied capture, and the organiser can retry once the
-      // settlement state is resolved.
-      return {
-        outcome: applied.outcome,
-        amountCents,
-        childCount: committedChildren.length,
-      };
+  // It reads as no payment, so this branch is skipped and a FRESH intent is
+  // minted whose idempotency key is discriminated by the refunded intent id, so
+  // Stripe cannot replay it either.
+  if (existingIntent && group.settlement?.amountCents === amountCents) {
+    if (existingIntent.status === "succeeded") {
+      return reconcileCapturedSettlementIntent(
+        existingIntent,
+        { amountCents, childCount: committedChildren.length },
+        format,
+      );
     }
-    // #3635: the post-lock backstop, for an intent this attempt did not read
-    // before the lock (today every existing intent is read there, so this
-    // re-checks that read): no second intent is minted beside a processing one.
-    refuseProcessingSettlementIntent(existing);
     // #3567: an intent in another currency is not reused; a fresh one is minted
     // below and this one voided once superseded.
-    if (existing.client_secret && existing.status !== "canceled" && !intentCurrencyDiffers(existing, format)) {
+    if (existingIntent.client_secret && existingIntent.status !== "canceled" && !intentCurrencyDiffers(existingIntent, format)) {
       return {
         outcome: "ready",
         amountCents,
         childCount: committedChildren.length,
-        clientSecret: existing.client_secret,
-        paymentIntentId: existing.id,
+        clientSecret: existingIntent.client_secret,
+        paymentIntentId: existingIntent.id,
       };
     }
   }
@@ -577,10 +550,15 @@ async function createGroupSettlementInvoice(
     children: committedChildren,
     hostingCoverageQueued,
     claimedNewChild,
+    paidCents,
   } = await commitChildrenToConfirmed(groupBookingId, children, {
     method: "internet_banking",
     replacement,
+    cardIntentRead: staleStripePaymentIntentId,
   });
+  if (paidCents !== null) {
+    return { outcome: "already_settled", amountCents: paidCents, childCount: 0 };
+  }
   if (hostingCoverageQueued) {
     await settleHostingCoverageAfterCommit({ limit: 25 });
   }
@@ -589,7 +567,7 @@ async function createGroupSettlementInvoice(
     return { outcome: "nothing_to_settle", amountCents: 0, childCount: 0 };
   }
 
-  const { settlement, queued } = await prisma.$transaction(async (tx) => {
+  const settled = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
     const currentGroup = await tx.groupBooking.findUnique({
       where: { id: groupBookingId },
@@ -605,6 +583,12 @@ async function createGroupSettlementInvoice(
       where: { groupBookingId },
       select: SETTLEMENT_BINDING_SELECT,
     });
+    // ALP-1108: likewise for the card payment. One applied between the two
+    // transactions has settled the group, and is never overwritten with an
+    // invoice.
+    if (cardPaymentSettledBeforeInvoice(current, staleStripePaymentIntentId)) {
+      return { paidCents: current!.amountCents };
+    }
     refuseChangeToBoundSettlement(
       current,
       { method: "internet_banking", amountCents, claimedNewChild, replacement },
@@ -655,6 +639,10 @@ async function createGroupSettlementInvoice(
     );
     return { settlement, queued };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  if (settled.paidCents !== undefined) {
+    return { outcome: "already_settled", amountCents: settled.paidCents, childCount: 0 };
+  }
+  const { settlement, queued } = settled;
 
   // Void the dropped card intent in Stripe so a retained client_secret in a
   // stale tab can no longer capture money alongside the combined invoice.
@@ -727,12 +715,19 @@ async function commitChildrenToConfirmed(
    */
   intent:
     | { method: "stripe"; format: ClubFormat }
-    | { method: "internet_banking"; replacement: ClearedReplacement | null }
+    | {
+        method: "internet_banking";
+        replacement: ClearedReplacement | null;
+        /** ALP-1108: the settlement's card intent when Stripe was asked, if any. */
+        cardIntentRead: string | null;
+      }
 ): Promise<{
   children: SettleableChild[];
   hostingCoverageQueued: boolean;
   /** #3642: a child moved PAYMENT_PENDING -> CONFIRMED by this commit. */
   claimedNewChild: boolean;
+  /** ALP-1108: the organiser had already paid this much, so nothing was claimed. */
+  paidCents: number | null;
 }> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
@@ -746,14 +741,21 @@ async function commitChildrenToConfirmed(
     // #3642: a card attempt on a bound settlement is refused BEFORE any claim,
     // so its answer is the binding and never a capacity refusal for a joiner
     // it could not have paid for anyway.
+    const currentSettlement = await tx.groupBookingSettlement.findUnique({
+      where: { groupBookingId },
+      select: SETTLEMENT_BINDING_SELECT,
+    });
     if (intent.method === "stripe") {
-      refuseChangeToBoundSettlement(
-        await tx.groupBookingSettlement.findUnique({
-          where: { groupBookingId },
-          select: SETTLEMENT_BINDING_SELECT,
-        }),
-        intent
-      );
+      refuseChangeToBoundSettlement(currentSettlement, intent);
+    } else if (cardPaymentSettledBeforeInvoice(currentSettlement, intent.cardIntentRead)) {
+      // ALP-1108: paid since the request read it. A joiner the payment released
+      // to pay for themselves is still in `children`, and must not be claimed.
+      return {
+        children: [],
+        hostingCoverageQueued: false,
+        claimedNewChild: false,
+        paidCents: currentSettlement!.amountCents,
+      };
     }
 
     // Flipping PAYMENT_PENDING -> CONFIRMED is a net-new capacity claim, so it
@@ -919,24 +921,19 @@ async function commitChildrenToConfirmed(
     if (intent.method === "stripe") refuseBelowCardMinimum(intent.format, groupSettlementTotalCents(committed));
 
     if (intent.method === "internet_banking") {
-      refuseChangeToBoundSettlement(
-        await tx.groupBookingSettlement.findUnique({
-          where: { groupBookingId },
-          select: SETTLEMENT_BINDING_SELECT,
-        }),
-        {
-          method: "internet_banking",
-          amountCents: groupSettlementTotalCents(committed),
-          claimedNewChild,
-          replacement: intent.replacement,
-        }
-      );
+      refuseChangeToBoundSettlement(currentSettlement, {
+        method: "internet_banking",
+        amountCents: groupSettlementTotalCents(committed),
+        claimedNewChild,
+        replacement: intent.replacement,
+      });
     }
 
     return {
       children: committed,
       hostingCoverageQueued,
       claimedNewChild,
+      paidCents: null,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -1096,10 +1093,7 @@ async function settleConfirmedChildrenAndNotify(
     // #1883 — a refund can land between the caller's status read and this
     // lock (markGroupSettlementIntentRefunded takes the SAME global lock, so the
     // two serialize). Refunded money must never settle the children.
-    if (
-      current?.status === PaymentStatus.REFUNDED ||
-      current?.status === PaymentStatus.PARTIALLY_REFUNDED
-    ) {
+    if (settlementHasRefundHistory(current)) {
       return "refunded" as const;
     }
 
@@ -1505,10 +1499,7 @@ export async function applyGroupSettlementSucceeded(
   // settlement is marked REFUNDED/PARTIALLY_REFUNDED the same intent must
   // never be re-admitted as settlement. The children stay unsettled; the
   // organiser owes a fresh payment via a new intent.
-  if (
-    settlement.status === PaymentStatus.REFUNDED ||
-    settlement.status === PaymentStatus.PARTIALLY_REFUNDED
-  ) {
+  if (settlementHasRefundHistory(settlement)) {
     logger.warn(
       {
         paymentIntentId: paymentIntent.id,
