@@ -13,7 +13,7 @@ const NOW = new Date("2026-07-01T00:00:00.000Z");
 const ASKED = "the app asks an officer before making another";
 const NONE_NEEDED = "an officer said no other is needed";
 
-const mocks = vi.hoisted(() => ({ closesUncovered: vi.fn(), closeShare: vi.fn(), eligibleCash: vi.fn(), readGap: vi.fn() }));
+const mocks = vi.hoisted(() => ({ closesUncovered: vi.fn(), closeShare: vi.fn(), eligibleCash: vi.fn(), readGap: vi.fn(), covered: vi.fn() }));
 
 interface FakeLink {
   id: string;
@@ -46,9 +46,15 @@ vi.mock("@/lib/refund-note-eligible-cash", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/refund-note-eligible-cash")),
   resolveRefundNoteEligibleCash: mocks.eligibleCash,
 }));
+vi.mock("@/lib/xero-resolved-in-xero-fences", async (importOriginal) => ({
+  ...((await importOriginal()) as typeof import("@/lib/xero-resolved-in-xero-fences")),
+  readResolvedRefundCreditNoteCoverage: vi.fn(async () => []),
+  sumRefundCreditNoteCoverageCents: mocks.covered,
+}));
 vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: mocks.readGap }));
 
-import { sizeCardRefundNote } from "@/lib/card-refund-note-size";
+import { CARD_REFUND_VOID_SHARE_KEY } from "@/lib/bank-refund-void-marker";
+import { sizeCardRefundNote, sizeCloseRefundNote } from "@/lib/card-refund-note-size";
 import { readCardRefundVoidHold, readUnheldCardGap, readUnheldCloseGap } from "@/lib/card-refund-void-hold";
 import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 
@@ -56,11 +62,12 @@ type HoldDb = Parameters<typeof readCardRefundVoidHold>[0];
 const store = db as unknown as HoldDb;
 
 /** A voided note, found `hoursAgo`; `cents` null is an amount nobody can read. */
-function voided(id: string, cents: number | null, given: { hoursAgo?: number; status?: string; marker?: Record<string, unknown> } = {}) {
+function voided(id: string, cents: number | null, given: { hoursAgo?: number; status?: string; marker?: Record<string, unknown>; shareCents?: unknown } = {}) {
   links.push({
     id, localId: "pay-1", xeroObjectId: `note-${id}`, updatedAt: new Date(NOW.getTime() - (given.hoursAgo ?? 0) * 60 * 60 * 1000),
     metadata: {
       status: given.status ?? "VOIDED", ...(cents === null ? {} : { amountCents: cents }),
+      ...(given.shareCents === undefined ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: given.shareCents }),
       ...(given.marker ? { bankRefundVoid: { at: NOW.toISOString(), ...given.marker } } : {}),
     },
   });
@@ -79,6 +86,7 @@ beforeEach(() => {
   source = "STRIPE";
   mocks.closesUncovered.mockResolvedValue(0);
   mocks.closeShare.mockResolvedValue(null);
+  mocks.covered.mockReset().mockResolvedValue(0);
 });
 
 describe("how a payment's gap is shared among its voided notes (#6010)", () => {
@@ -112,6 +120,25 @@ describe("how a payment's gap is shared among its voided notes (#6010)", () => {
     expect(await heldOf(5_000)).toEqual({ part: [0, 2_000] });
   });
 
+  it("a note another answer froze is asked about for its share then, and for its whole amount when that cannot be read", async () => {
+    voided("frozen", 5_000, { shareCents: 2_000 });
+    voided("nothing", 3_000, { shareCents: 0 });
+    expect(await heldOf(9_000)).toEqual({ frozen: [2_000, 0], nothing: [0, 0] });
+    links = [];
+    voided("frozen", 5_000, { shareCents: -1 });
+    expect(await heldOf(9_000)).toEqual({ frozen: [5_000, 0] });
+  });
+
+  it("names what each note answered: from its create row, else from a hand-made note's own link", async () => {
+    voided("app", 5_000);
+    voided("hand", 3_000, { hoursAgo: 1 });
+    raisedBy = { "note-app": { paymentIntentId: "pi_late", creditsInvoiceId: "invoice-late" } };
+    Object.assign(links[1].metadata, { paymentIntentId: "pi_hand", creditsInvoiceId: "invoice-hand", paidAnotherWayTaskId: null });
+    const { notes } = await readCardRefundVoidHold(store, "pay-1", 8_000);
+    expect(notes.map(({ link, paymentIntentId, creditsInvoiceId, paidAnotherWayTaskId }) => [link.id, paymentIntentId, creditsInvoiceId, paidAnotherWayTaskId]))
+      .toEqual([["app", "pi_late", "invoice-late", null], ["hand", "pi_hand", "invoice-hand", null]]);
+  });
+
   it("a live note, one done with, and a bank payment's hold nothing", async () => {
     voided("live", 5_000, { status: "AUTHORISED" });
     for (const outcome of ["spare", "fresh-note", "recorded-in-xero"]) voided(outcome, 5_000, { marker: { outcome } });
@@ -134,8 +161,8 @@ describe("how a payment's gap is shared among its voided notes (#6010)", () => {
     expect(hold.closes).toEqual({ awaitingOfficerCents: 4_000, noneNeededCents: 0 });
     expect(hold.notes.map(({ link, paidAnotherWayTaskId, paymentIntentId }) => [link.id, paidAnotherWayTaskId, paymentIntentId]))
       .toEqual([["close", "task-1", null], ["card", null, "pi_late"]]);
-    expect(await readUnheldCloseGap(store, "pay-1", "task-1", 4_000)).toEqual({ unheldCents: 0, heldMessage: expect.stringContaining(ASKED) });
-    expect(await readUnheldCloseGap(store, "pay-1", "task-2", 4_000)).toEqual({ unheldCents: 4_000, heldMessage: null });
+    expect(await readUnheldCloseGap(store, "pay-1", "task-1", 4_000)).toEqual({ unheldCents: 0, heldMessage: expect.stringContaining(ASKED), heldBy: "officer" });
+    expect(await readUnheldCloseGap(store, "pay-1", "task-2", 4_000)).toEqual({ unheldCents: 4_000, heldMessage: null, heldBy: null });
 
     mocks.closeShare.mockResolvedValue(null);
     expect((await readCardRefundVoidHold(store, "pay-1", 3_000)).closes).toEqual({ awaitingOfficerCents: 0, noneNeededCents: 0 });
@@ -143,10 +170,10 @@ describe("how a payment's gap is shared among its voided notes (#6010)", () => {
 
   it("a payment-wide gap keeps its closes' cash while nothing is held, and loses it once something is", async () => {
     mocks.closesUncovered.mockResolvedValue(2_000);
-    expect(await readUnheldCardGap(store, "pay-1", 0)).toEqual({ unheldCents: 0, heldMessage: null });
-    expect(await readUnheldCardGap(store, "pay-1", 8_000)).toEqual({ unheldCents: 8_000, heldMessage: null });
+    expect(await readUnheldCardGap(store, "pay-1", 0)).toEqual({ unheldCents: 0, heldMessage: null, heldBy: null });
+    expect(await readUnheldCardGap(store, "pay-1", 8_000)).toEqual({ unheldCents: 8_000, heldMessage: null, heldBy: null });
     voided("n", 5_000, { marker: { outcome: "none-needed" } });
-    expect(await readUnheldCardGap(store, "pay-1", 8_000)).toEqual({ unheldCents: 1_000, heldMessage: expect.stringContaining(NONE_NEEDED) });
+    expect(await readUnheldCardGap(store, "pay-1", 8_000)).toEqual({ unheldCents: 1_000, heldMessage: expect.stringContaining(NONE_NEEDED), heldBy: "none-needed" });
   });
 });
 
@@ -157,12 +184,38 @@ describe("what a card note may be raised for when it runs (#6010)", () => {
   it("the uncovered cash less the closes' and less what a voided note holds, which it logs", async () => {
     mocks.eligibleCash.mockResolvedValue(cash(10_000));
     mocks.closesUncovered.mockResolvedValue(2_000);
+    mocks.covered.mockResolvedValue(1_000);
     voided("n", 5_000);
     expect(await sizeCardRefundNote(payment, 1_000)).toEqual({
       unheldCents: 2_000,
       heldMessage: expect.stringContaining(ASKED),
+      heldBy: "officer",
       evidenceLog: { heldAfterVoidCents: 5_000, cashRefundCents: 10_000, cashEvidenceSource: "refund-ledger", paidAnotherWayUncoveredCents: 2_000 },
     });
+  });
+
+  it("MUTATION: raises nothing, and waits for the next run, when the cover it was given has moved by the time the hold is read", async () => {
+    mocks.eligibleCash.mockResolvedValue(cash(5_000));
+    // "I've already made one" committed between the two: cover for the $50, and the hold let go.
+    mocks.covered.mockImplementation(async () => (db.xeroObjectLink.findMany.mock.calls.length > 0 ? 5_000 : 0));
+    await expect(sizeCardRefundNote(payment, 0)).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized; the note waits for the next run");
+  });
+
+  it("a Paid another way close: its uncovered share less its own voided note's hold, and nothing where its record is not on the payment", async () => {
+    const share = (coveredCents: number, uncoveredCents: number) => ({ amountCents: 8_000, coveredCents, cardNoteCoversCents: 0, uncoveredCents });
+    expect(await sizeCloseRefundNote("pay-1", "task-1")).toBeNull();
+    voided("close", 5_000);
+    raisedBy = { "note-close": { paidAnotherWayTaskId: "task-1" } };
+    mocks.closeShare.mockResolvedValue(share(1_000, 7_000));
+    expect(await sizeCloseRefundNote("pay-1", "task-1")).toEqual({
+      unheldCents: 2_000, heldMessage: expect.stringContaining(ASKED), heldBy: "officer", closeCoveredCents: 1_000,
+      evidenceLog: { paidAnotherWayTaskId: "task-1", closeAmountCents: 8_000, closeCoveredCents: 1_000 },
+    });
+    // MUTATION: a note recorded while it was sized, or the record gone, has the run raise nothing and wait for the next.
+    for (const after of [share(6_000, 2_000), null]) {
+      mocks.closeShare.mockReset().mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValueOnce(share(1_000, 7_000)).mockResolvedValue(after);
+      await expect(sizeCloseRefundNote("pay-1", "task-1")).rejects.toThrow("The notes covering payment pay-1 changed while its credit note was sized");
+    }
   });
 
   it("reads the cash again when a close commits beside it, and gives up when it never settles", async () => {

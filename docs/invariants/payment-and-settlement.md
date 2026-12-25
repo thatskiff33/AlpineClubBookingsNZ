@@ -547,14 +547,14 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   #4361 decision 4): the close's bank transfer may already have paid it.
 - **Which close.** A completed close record
   (`cardRefundPaidAnotherWayClosesWhere`) on any row whose runner metadata the
-  refund carries, or whose slice it fills before the failure. A close on
-  another row of the payment holds nothing.
+  refund carries, or whose slice it fills before the failure, or on a row
+  raised for that debt's earlier failure (#5535). Another row's close holds
+  nothing.
 - **Held, not decided.** The failure's own row is raised as `INV-PAY-128`
   raises it, attempts spent: never claimed, listed under "Card refunds Stripe
   gave up on", counted in "Refunds owed" as every dead row is. Officers are
   alerted once: settle anything owed with "Paid another way", never a new
-  Stripe dashboard refund (decision 7). Whether the close covered it, and
-  Xero, are stage 3 of #4361.
+  Stripe dashboard refund (decision 7).
 - **Read on the writer's client, under its Payment row lock**; a close takes
   that row after `lock(1)`, before its record. No new lock (`INV-LOCK-001`). A
   duplicate delivery writes and alerts nothing.
@@ -565,7 +565,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 - **Limits.** After a part close the figure can include what that close
   recorded as no longer owed: check its record before paying. After a full
   close the held row owes nothing the payment holds, so no close is offered;
-  it keeps the health check's payment recovery red until stage 3.
+  it keeps the health check's payment recovery red until stage 3 of #4361.
 - Pinned by `card-refund-failed-later.test.ts`,
   `card-refund-failed-later-after-paid-another-way.realdb.test.ts`,
   `card-refund-reversal-bank-cash-floor.realdb.test.ts` and, for a group
@@ -1028,12 +1028,13 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   decision, 24 Dec 2026,
   [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
   it still counts as asked, as does a FAILED original whose retry's note was
-  voided. Nor does any other door: on a card payment it waits for an officer
-  (`INV-ADDPAY-069`), and on a bank transfer Stuck States asks one
-  (`INV-ADDPAY-042`).
+  voided. Nor does any other door: on a card payment it waits for an officer's
+  answer (`INV-ADDPAY-069`), and on a bank transfer Stuck States asks one
+  (`INV-ADDPAY-042`). An answer and the note it leads to count that refund once.
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
-  `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.
+  `late-capture-voided-note-answers`, `refund-note-retry-group` and
+  `late-capture-retried-note-counted-once.realdb`.
 
 ## INV-PAY-019
 
@@ -1944,33 +1945,36 @@ and **`INV-PAY-147`** (slice evidence).
 **`INV-PAY-146`** (frozen edit allocation).
 
 - Every slice sent by `refundPaymentTransactions` with `idempotencyKeyPrefix`
-  carries Stripe metadata `refundSliceKey`, exactly the key produced by
-  `refundSliceStripeIdempotencyKey`. Its name constant and stamp live in
-  `src/lib/refund-slice-evidence.ts`. Existing metadata entries and idempotency keys are
-  preserved; the evidence depends only on that key. The name fits Stripe's
-  40-character limit; a value exceeding 500 characters is refused, never cut.
+  carries Stripe metadata `refundSliceKey`, exactly
+  `refundSliceStripeIdempotencyKey`'s key. Its constant and stamp live in
+  `src/lib/refund-slice-evidence.ts`. Other metadata and idempotency keys are
+  preserved. A value over Stripe's 500 characters is refused, never cut.
   An unkeyed send adds no slice evidence.
 - Before recovery sends again, its preflight marks an unmarked stored-plan
   slice `madeRefundId` only when a listed refund's slice key equals that
-  slice's key under this row's own sending prefix. Status must count under
-  `isRecordedRefundStatus`; the ledger's stored refusal overrides a stale
-  counted listing. Amount, charge, time and edit metadata are never matching
-  evidence. A failed or canceled refund never marks a slice.
-- The mark is one `onPlanWhere` compare-and-set on the stored plan as read
-  (later charges: the plan just written), `PROCESSING` and the runner's
-  `processingStartedAt`. A changed plan or lost claim refuses the attempt;
-  no slice is sent and no existing mark is overwritten. Both runners use the
-  returned plan and send only unmarked slices; a wholly marked row completes.
-- No new advisory lock (`INV-LOCK-001` through `INV-LOCK-003`). Provider reads
-  remain outside transactions; canonical ledger recording keeps its Payment
-  row lock. Refusal generations and prefix selection are unchanged.
+  slice's key under this row's own prefix. Status must count
+  (`isRecordedRefundStatus`); the ledger's stored refusal overrides a stale
+  listing. Amount, charge, time and edit metadata are never evidence.
+- **Held, never taken** (#5535), as another debt may have used it: a match
+  another row used (`refundSpentOnAnotherRow`); and
+  (`earlierKeyRefundsToHold`) an earlier generation of this row's key, any of a
+  row its debt came from, its own keyless refund, or, the move
+  unproved, an equal one no row explains.
+- "Nothing left owed" (`INV-PAY-149`) marks a slice one refund of its cents
+  fills, bar one re-sending a failure (#4312).
+- One Payment-row-locked transaction reads the rows and writes the mark, an
+  `onPlanWhere` compare-and-set on the stored plan as read and the runner's
+  claim, read again before any send. A lost one sends nothing. Only unmarked
+  slices are sent; a wholly marked row completes.
+- No advisory lock (`INV-LOCK-001` through `INV-LOCK-003`); provider reads
+  stay outside transactions.
 - A keyed send Stripe refuses with `idempotency_error` is resent once under
-  that key with the caller's metadata alone, the pre-evidence body, answered
-  with any refund made then. A second refusal moves no money.
-- Limit: legacy refunds without slice evidence cannot be matched; past
-  Stripe's 24-hour key expiry, one never recorded can be refunded again.
-  Unmatched evidence retains existing handling, including the outside-app hold.
-- Proven by `card-refund-resend-preflight.test.ts`,
+  that key with the caller's metadata alone, the pre-evidence body, which
+  returns any refund made then. A second refusal moves no money.
+- Limit: a legacy refund without slice evidence cannot be matched; past
+  Stripe's 24-hour expiry it can be made again.
+- Proven by `card-refund-earlier-key.realdb.test.ts`,
+  `card-refund-resend-preflight.test.ts`,
   `payment-transactions-refunds.test.ts`, `payment-recovery.test.ts` and
   `stripe.test.ts`.
 
@@ -5104,26 +5108,27 @@ One live answer per Stripe dashboard refund.
   refund's whole second. Off-charge (an organiser's card included) and empty
   plans are not guessed. Anything else is one open question, never settled
   by id, time or amount. Older than every open debt: ignored.
+- A refund marked on any row, closed too, is never matched or named to
+  another debt (#5535).
 - A PROCESSING debt, and one re-sending a refund Stripe failed, stay a
-  question. The runner also holds on a live answer whose mark is not on the
-  plan it would send.
-- An officer may name the debt or "pays none" on a question. Neither re-queues
-  or closes the row: Nothing left owed closes it (INV-PAY-149). Undo
+  question. The runner holds on a live answer not marked on its plan.
+- An officer may name the debt or "pays none" on a question. Its status stands:
+  Nothing left owed closes it (INV-PAY-149). Undo
   is refused while PROCESSING or once SUCCEEDED; it clears the mark, leaves a
   question, and restores a re-queued row's hold.
 - A later failure undoes the answer. An open debt keeps its mark for the
-  failed-later re-plan; a closed one is owed on a row of its own, made by
-  that debt whatever the refund's metadata (INV-PAY-142). A canceled
-  refund's mark is cleared, on status alone, unless another row owes it.
-- The member-money journal follows the live answer in its transaction:
+  failed-later re-plan; a closed one is owed on its own row, made by that
+  debt whatever the metadata (INV-PAY-142). A canceled
+  refund's mark is cleared on status alone, unless another row owes it.
+- The member-money journal follows the answer in its transaction:
   `refund-answer:<id>` pays the debt through the slice's own reservation; Undo
-  reverses both once. The cash stands. The census lists disagreement.
+  reverses both once; cash stands. The census lists disagreement.
 - An answered slice is refused a send (INV-MONEY-048).
 - The automatic writer takes the Payment row; an officer's answer and undo
   take `lock(1)` first. A lost plan claim writes nothing.
 - The re-send hold (INV-PAY-145) clears for an adopted refund.
-- Pinned by `card-refund-dashboard-answer.test.ts` and its `.realdb` and
-  `-journal.realdb` suites.
+- Pinned by `card-refund-dashboard-answer.test.ts` and its real-database
+  suites.
 
 ## INV-PAY-177
 

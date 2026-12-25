@@ -214,6 +214,12 @@ describe("applyDashboardRefundAnswers", () => {
     expect(created[0]).toMatchObject({ answered: false, paymentRecoveryOperationId: null });
   });
 
+  it("leaves a refund a closed row is marked with alone: no mark, no question and no hold on the open debt (#5535)", async () => {
+    const { tx, created, updates } = txFor([operation(), operation({ id: "op-closed", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] })]);
+    const result = await applyDashboardRefundAnswers(tx, { paymentId: "pay-1", paymentTransactionId: "txn-1", refunds: [refund()] });
+    expect([updates, created, result.adoptedByOperation.size, result.holdingByOperation.size]).toEqual([[], [], 0, 0]);
+  });
+
   it("does nothing when the client has no answer table", async () => {
     const tx = { paymentRecoveryOperation: { findMany: vi.fn(), updateMany: vi.fn() } };
     const result = await applyDashboardRefundAnswers(tx, {
@@ -449,6 +455,19 @@ describe("an officer's answer", () => {
       }),
     ).rejects.toMatchObject({ status: 409 });
     expect(updates).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it("refuses to name a debt when another row, closed too, is marked with the refund, and still records that it paid none (#5535)", async () => {
+    const op = { ...operation({ idempotencyKey: "group_settlement_refund_recovery_set-1" }), paymentId: "pay-1" };
+    const { tx, updates, audits, findUnique } = txFor([op, operation({ id: "op-closed", status: "SUCCEEDED", idempotencyKey: "payment_recovery_modification_refund_mod-2", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_dash" }] })], [question()]);
+    findUnique.mockResolvedValue(op);
+    const spy = withTransaction(tx);
+    const answer = (paysNone: boolean) => answerDashboardRefund({ operationId: "op-1", stripeRefundId: "re_dash", actingMemberId: "member-1", expectedOwedCents: 4_000, paysNone });
+    await expect(answer(false)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already paid another card refund on this payment") });
+    expect([updates, audits]).toEqual([[], []]);
+    await answer(true);
+    expect([updates.length, audits.length]).toEqual([0, 1]);
     spy.mockRestore();
   });
 

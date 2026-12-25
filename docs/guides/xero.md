@@ -118,7 +118,7 @@ does not record a refund (#4315).
    (retry those). If you later void a card refund's credit note in Xero, even
    one you resolved, the app does not make another: it lists the refund on
    [Stuck States](stuck-states.md#card-refunds-whose-xero-credit-note-was-voided)
-   for an officer (#6010). A credit note operation held back this way is marked
+   for an officer to answer (#6010). A credit note operation held back this way is marked
    **Waiting for an officer** here, with the reason and no Retry button:
    it has neither finished nor failed, and retrying it would change nothing.
    One already **Repaired** or **Superseded** keeps that label instead.

@@ -140,7 +140,7 @@ export async function readRefundNoteLinks(
   return (await db.xeroObjectLink.findMany({
     // Only defined keys: an undefined `role` would drop the role filter, not keep the default.
     where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, role: only?.role ?? REFUND_CREDIT_NOTE_LINK_WHERE.role, ...(only?.xeroObjectId !== undefined ? { xeroObjectId: only.xeroObjectId } : {}), localId },
-    select: { localId: true, xeroObjectId: true, xeroObjectNumber: true, metadata: true, active: true },
+    select: { id: true, localId: true, xeroObjectId: true, xeroObjectNumber: true, metadata: true, active: true },
   })) ?? [];
 }
 

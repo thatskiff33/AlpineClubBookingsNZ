@@ -17,12 +17,16 @@ import type { WriteWording } from "@/hooks/refused-write";
  * it a duplicate, or when another officer deals with it, and an earlier pick for
  * the same note leaves the same kind of item on Money to settle. A deferred note
  * that still needs a pick comes back.
+ *
+ * #6010 (`INV-ADDPAY-069`): `cardAnswer` is the card refund notes' own answer
+ * (`card-refund-voids/[id]/answer`), in one transaction with the new note it
+ * queues, and refused a second time, so it too is safe to look for and repeat.
  */
 
 /** A refusal with no sentence of its own, as the panel has always worded it. */
 const FAILED = "Could not record that.";
 
-export const BANK_REFUND_VOID_WRITES: Record<"pick" | "answer", WriteWording> = {
+export const BANK_REFUND_VOID_WRITES: Record<"pick" | "answer" | "cardAnswer", WriteWording> = {
   pick: {
     failed: FAILED,
     outcome: "the refund was taken back out of the payment's records",
@@ -35,6 +39,13 @@ export const BANK_REFUND_VOID_WRITES: Record<"pick" | "answer", WriteWording> = 
     outcome: "your answer was recorded",
     check:
       "Copy what you typed first, because reloading clears it. Then reload this page before recording it again: if the note has left the list, it no longer needs an answer here.",
+    contended: true,
+  },
+  cardAnswer: {
+    failed: FAILED,
+    outcome: "your answer was recorded",
+    check:
+      "Copy what you typed first, because reloading clears it. Then reload this page before answering again: if the note has left the list, it no longer needs an answer. Do not make a credit note in Xero until you have checked.",
     contended: true,
   },
 };

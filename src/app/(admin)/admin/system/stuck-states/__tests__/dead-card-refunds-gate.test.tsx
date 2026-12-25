@@ -191,7 +191,7 @@ describe("who sees the card refunds Stripe gave up on", () => {
     }
   });
 
-  it("#6010: a Finance viewer sees each voided card refund note, how much it holds back, and that the answers are still to come", async () => {
+  it("#6010: a Finance viewer sees each voided card refund note, how much it holds back, and an Answer button for each", async () => {
     mocks.areas = ["support"];
     render(await AdminStuckStatesPage());
     expect(mocks.listCardRefundVoidsToAnswer).not.toHaveBeenCalled();
@@ -208,7 +208,6 @@ describe("who sees the card refunds Stripe gave up on", () => {
     render(await AdminStuckStatesPage());
 
     expect(screen.getByText("Voided or retired card refund notes to answer")).toBeInTheDocument();
-    expect(screen.getByTestId("card-refund-voids-answers-coming")).toHaveTextContent("You cannot answer these here yet: the answer buttons are coming in the next update.");
     const rows = screen.getByRole("list", { name: "Voided or retired card refund notes to answer" }).children;
     expect(rows[0]).toHaveTextContent("Booking B-123: $40.00");
     expect(rows[0]).toHaveTextContent("Xero credit note CN-0456 was found voided on 30 Jun 2026.");
@@ -217,7 +216,6 @@ describe("who sees the card refunds Stripe gave up on", () => {
     expect(rows[2]).toHaveTextContent("The app cannot read the note's own amount");
     // #5678: a note Xero does not hold is never asked to be raised again.
     expect(rows[3]).toHaveTextContent("Do not raise another credit note for it");
-    // Read-only until the answers ship: nothing here can be pressed.
-    expect(screen.queryByRole("button", { name: /voided/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Answer the (voided|retired) card refund note/ })).toHaveLength(4);
   });
 });

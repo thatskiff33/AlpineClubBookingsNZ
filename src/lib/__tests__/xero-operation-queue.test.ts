@@ -60,7 +60,7 @@ import {
   processQueuedXeroOperationRetries,
 } from "@/lib/xero-operation-queue";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
-import { XeroRefundCreditNoteInFlightError, XeroRefundCreditNoteUnrecordedError } from "@/lib/xero-applied-credit-operation-serialization";
+import { XeroRefundCreditNoteCoverMovedError, XeroRefundCreditNoteInFlightError, XeroRefundCreditNoteUnrecordedError } from "@/lib/xero-applied-credit-operation-serialization";
 import { RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import {
   XeroOperationNotReplayableError,
@@ -323,9 +323,12 @@ describe("processQueuedXeroOperationRetries", () => {
     });
   });
 
-  it("MUTATION (#3880): a refund note's retry that finds another note on its payment mid-raise waits in PENDING, nothing failed", async () => {
+  it.each([
+    ["(#3880): a refund note's retry that finds another note on its payment mid-raise", new XeroRefundCreditNoteInFlightError("payment_1", "op_running"), "op_running"],
+    ["(#6010): a refund note's retry whose cover moved while it was sized", new XeroRefundCreditNoteCoverMovedError("payment_1"), "payment_1 changed"],
+  ])("MUTATION %s waits in PENDING, nothing failed", async (_name, error, says) => {
     mocks.findManyQueued.mockResolvedValue([makeQueuedOperation()]);
-    mocks.retryXeroSyncOperation.mockRejectedValue(new XeroRefundCreditNoteInFlightError("payment_1", "op_running"));
+    mocks.retryXeroSyncOperation.mockRejectedValue(error);
 
     await expect(processQueuedXeroOperationRetries({ limit: 5 }, CLUB_FORMAT_TEST)).resolves.toEqual({
       found: 1,
@@ -342,7 +345,7 @@ describe("processQueuedXeroOperationRetries", () => {
         status: "PENDING",
         startedAt: null,
         lastErrorCode: null,
-        lastErrorMessage: expect.stringContaining("op_running"),
+        lastErrorMessage: expect.stringContaining(says),
       },
     });
     expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();

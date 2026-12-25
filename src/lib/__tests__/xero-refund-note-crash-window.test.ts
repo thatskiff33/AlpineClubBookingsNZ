@@ -76,6 +76,8 @@ function matches(row: Row, where: Row | undefined): boolean {
     if (expected === undefined) return true;
     // #3880: the in-flight check's shapes - an OR of alternatives, `notIn`, and a date floor.
     if (key === "OR") return (expected as Row[]).some((alternative) => matches(row, alternative));
+    // #6010: a note made by hand for a close is matched on two links' keys at once (`handMadeNoteIdsOf`).
+    if (key === "AND") return (expected as Row[]).every((part) => matches(row, part));
     const actual = row[key] ?? null;
     if (expected && typeof expected === "object" && !(expected instanceof Date)) {
       if ("in" in expected) return (expected as { in: unknown[] }).in.includes(actual);

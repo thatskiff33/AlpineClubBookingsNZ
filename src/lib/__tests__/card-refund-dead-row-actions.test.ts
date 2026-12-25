@@ -90,6 +90,7 @@ import {
 } from "@/lib/card-refund-dead-row-actions";
 import { deadCardRefundOperationWhere, paidAnotherWayRefusal, laterStripeRefundsCovering, supersededCloseFillsItsCharge, tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { cardRefundOperationRefundMetadata } from "@/lib/payment-recovery-keys";
+import { APP_REFUND_HOLD_REASON } from "@/lib/card-refund-hold-refunds";
 import { isOwnUnstampedCardRefund } from "@/lib/open-card-refund-owed";
 import { rearmedPaymentRecoveryOperationData } from "@/lib/payment-recovery-constants";
 
@@ -215,11 +216,43 @@ describe("Nothing left owed", () => {
         nextRetryAt: null,
         processingStartedAt: null,
         lastError: NOTHING_LEFT_OWED_MARKER,
+        // #5535 (INV-PAY-147): the mark that says this debt used that refund.
+        allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_1" }],
       },
     });
     expect(result.coveredBy).toEqual([{ stripeRefundId: "re_later_1", amountCents: 15_000, madeAt: "2026-06-25T00:00:00.000Z" }]);
     // No allocation, no record, no ledger line, no journal, no Xero: the transaction client has nothing else.
     expect(calls).not.toContain("allocate");
+  });
+
+  describe("the marks the close writes (#5535, INV-PAY-147)", () => {
+    const LATER_REFUND_2 = { ...LATER_REFUND, stripeRefundId: "re_later_2", createdAt: new Date("2026-06-26T00:00:00.000Z"), stripeCreatedAt: new Date("2026-06-26T00:00:00.000Z") };
+    /** Closes a row on this plan and these refunds, and returns the plan the claim wrote, or undefined when it left the plan alone. */
+    async function planWritten(slices: Array<Record<string, unknown>>, refunds: unknown[], others: unknown[] = []) {
+      const plan = slices.map((slice) => ({ ...PLAN[0], ...slice }));
+      const operation = deadOperation({ allocationPlan: plan, amountCents: 15_000 * slices.length });
+      mocks.findOperation.mockResolvedValue(operation);
+      mocks.findPayment.mockResolvedValue(payment([operation, ...others], { amountCents: 60_000, refundedAmountCents: 15_000 * refunds.length, status: "PARTIALLY_REFUNDED", refunds }));
+      await nothingLeftOwed(refunds.filter((refund) => !others.length || refund !== LATER_REFUND_2).map((refund) => (refund as typeof LATER_REFUND).stripeRefundId));
+      return (mocks.claim.mock.calls[0]![0] as { data: { allocationPlan?: unknown } }).data.allocationPlan;
+    }
+
+    it("each of two equal slices with its own refund", async () => {
+      expect(await planWritten([{}, {}], [LATER_REFUND, LATER_REFUND_2])).toEqual([
+        { ...PLAN[0], madeRefundId: "re_later_1" },
+        { ...PLAN[0], madeRefundId: "re_later_2" },
+      ]);
+    });
+    it("never with a refund that fills another row", async () => {
+      const other = deadOperation({ id: "op-2", idempotencyKey: "booking_cancel_refund_recovery_b-2", allocationPlan: [{ ...PLAN[0], madeRefundId: "re_later_2" }] });
+      expect(await planWritten([{}], [LATER_REFUND, LATER_REFUND_2], [other])).toEqual([{ ...PLAN[0], madeRefundId: "re_later_1" }]);
+    });
+    it("leaves the plan alone when its slice is already marked", async () => {
+      expect(await planWritten([{ madeRefundId: "re_later_1" }], [LATER_REFUND])).toBeUndefined();
+    });
+    it("MUTATION (#4312): never a slice sent again for a refund Stripe failed - its failure's note would cover this refund", async () => {
+      expect(await planWritten([{ failedRefundIds: ["re_failed"] }], [LATER_REFUND])).toBeUndefined();
+    });
   });
 
   it("MUTATION: audits the close under payment, naming the refund that covers it", async () => {
@@ -712,6 +745,22 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     expect(refuse(superseded, [later({ status: "SUCCEEDED", lastError: "Closed by the treasurer: nothing left owed, a later Stripe refund covers it (#4368)" })])).toMatch(/has not gone back to the card/);
     expect(refuse(superseded, [later({ allocationPlan: [{ paymentTransactionId: "different", amountCents: 15_000 }], paymentIntentId: "different" })])).toBeNull();
     expect(refuse(superseded, [later({ allocationPlan: null, paymentIntentId: superseded.paymentIntentId })])).not.toBeNull();
+  });
+  it.each(["PENDING", "FAILED", "SUCCEEDED"])("MUTATION: #5535: a row held on the app's own refund beside a %s failed-later sibling is told what to do instead of waiting", (status) => {
+    const held = deadOperation({ lastError: `Stripe refund to check: re_own. ${APP_REFUND_HOLD_REASON} The app sent nothing.` });
+    expect(refuse(held, [later({ status })])).toBe(
+      "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site.",
+    );
+    expect(refuse(held, [])).toBeNull();
+  });
+  it.each([
+    ["Stripe's own refusal", "Stripe: card_declined"],
+    ["no failure recorded", null],
+    ["a hold for a dashboard refund", "Stripe refund to check: re_dash. A refund made outside the app may already have paid this debt (INV-PAY-145)."],
+  ])("MUTATION: #5535: every other row keeps its text: %s", (_which, lastError) => {
+    expect(refuse(deadOperation({ lastError }))).toBe(
+      "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way.",
+    );
   });
   it("the try-again hint cannot recommend a refused bank close", () => {
     const refusal = refuse();
