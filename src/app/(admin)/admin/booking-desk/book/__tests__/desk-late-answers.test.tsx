@@ -125,6 +125,7 @@ let internetBanking: boolean
 let answers: Array<() => Response>
 let presses: Press[]
 let familyReads: string[]
+let familyFails: boolean
 /** While set, the next answer at that address waits for its release. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -142,6 +143,7 @@ beforeEach(() => {
   answers = []
   presses = []
   familyReads = []
+  familyFails = false
   held = null
   vi.stubGlobal(
     "fetch",
@@ -158,7 +160,9 @@ beforeEach(() => {
       }
       if (creates) return (answers.shift() ?? reply({ id: "booking-new" }, 201))()
       if (url.includes("/api/admin/bookings/eligible-family")) {
-        return Response.json({ familyMembers: [], ownDependants: [] })
+        return familyFails
+          ? Response.json({ error: "Failed" }, { status: 500 })
+          : Response.json({ familyMembers: [], ownDependants: [] })
       }
       if (url.includes("/api/availability/check")) {
         return Response.json({ minAvailable: 20, lodgeCapacity: 30, nightDetails: [{ occupiedBeds: 10, availableBeds: 20 }] })
@@ -269,9 +273,9 @@ describe("an availability answer for dates since cleared", () => {
 })
 
 const ABOUT_BOOKING =
-  "The page has changed since you tried to make a booking for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A. To try again, go through that booking again. About that booking: "
+  "The page has changed since you tried to make a booking for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons no longer act on that booking. About that booking: "
 const ABOUT_DRAFT =
-  "The page has changed since you tried to save a draft for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A. To try again, go through that draft again. About that draft: "
+  "The page has changed since you tried to save a draft for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons no longer act on that draft. About that draft: "
 
 describe("a refusal that lands on the next member's booking", () => {
   it.each<[string, Button, () => Response, string]>([
@@ -398,6 +402,18 @@ describe("a refusal for the booking on the page", () => {
     await press()
     await waitFor(() => expect(banner()).toHaveTextContent(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE))
     expect(screen.queryByRole("link", { name: "Open that booking" })).not.toBeInTheDocument()
+  })
+
+  it("still says the dependant question could not load after the same member's guests changed", async () => {
+    answers = [DEPENDANT]
+    render(<AdminBookPage />)
+    await reachReview()
+    const release = holdNext("/eligible-family")
+    await press()
+    await click("One child")
+    familyFails = true
+    await release()
+    await waitFor(() => expect(banner()).toHaveTextContent(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE))
   })
 
   it("says nothing more about a dependant once the officer has moved to another member", async () => {
