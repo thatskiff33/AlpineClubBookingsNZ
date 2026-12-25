@@ -1,14 +1,15 @@
 /**
  * Admin operations alerts: the daily digest, member-reported issues, the
- * public website's contact form, and the two "an email did not get through"
+ * public website's contact form, and the three "an email did not get through"
  * alerts.
  *
- * The family boundary is `src/lib/email/admin-alerts-ops.ts`. The last three
- * arrived in #2689: they used to build their HTML at the send site, which left
- * them unpinnable by the rendered-output gate — a refactor could have changed
- * what an operator receives with nothing going red. They now use the same
- * escaped blocks and club shell as the rest of the template catalogue, and the
- * intentional output change is pinned by the render-equivalence gate.
+ * The family boundary is `src/lib/email/admin-alerts-ops.ts`. The contact form
+ * and those alerts' wording arrived in #2689: they used to build their HTML at
+ * the send site, which left them unpinnable by the rendered-output gate — a
+ * refactor could have changed what an operator receives with nothing going red.
+ * They now use the same escaped blocks and club shell as the rest of the
+ * template catalogue, and the intentional output change is pinned by the
+ * render-equivalence gate.
  */
 import { escapeHtml } from "./escape";
 import {
@@ -21,8 +22,8 @@ import {
   multilineBlock,
   paragraph,
 } from "./layout";
+import { INTERRUPTED_EMAIL_WORDING, type InterruptedEmailOutcome } from "@/lib/email/interrupted-email-wording";
 import {
-  CHECK_FOR_A_NEWER_COPY,
   WITHHELD_EMAIL_WORDING,
   type WithheldEmailNextStep,
 } from "@/lib/email/withheld-next-step";
@@ -295,39 +296,33 @@ export function adminEmailDeliveryFailedTemplate(data: {
   recipient: string;
   templateName: string;
   attemptCount: number;
-  /**
-   * #5298 (INV-INT-043): why the stranded-email sweep stopped it, when it did.
-   * `unconfirmed`: the send was interrupted after it may have reached the mail
-   * server, so the member may already have it. `never_sent`: it was interrupted
-   * before then, and no copy was kept to send again.
-   */
-  stranded?: "unconfirmed" | "never_sent";
 }): string {
-  const who = `Email to ${escapeHtml(data.recipient)} (template: ${escapeHtml(data.templateName)})`;
-  if (data.stranded === "unconfirmed") {
-    return layout(`
-      ${heading("Email Delivery Not Confirmed")}
-      ${paragraph(
-        `${who} was being sent when the app stopped, so it may or may not have been delivered. It will not be sent again automatically.`,
-      )}
-      ${paragraph(
-        "Check with the recipient before you press Try again in the email review queue: if it did arrive, they would get it twice.",
-      )}
-    `);
-  }
-  if (data.stranded === "never_sent") {
-    return layout(`
-      ${heading("Email Delivery Permanently Failed")}
-      ${paragraph(
-        `${who} was never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. ${CHECK_FOR_A_NEWER_COPY}`,
-      )}
-    `);
-  }
   return layout(`
     ${heading("Email Delivery Permanently Failed")}
     ${paragraph(
-      `${who} has failed after ${data.attemptCount} attempts and will not be retried.`,
+      `Email to ${escapeHtml(data.recipient)} (template: ${escapeHtml(data.templateName)}) has failed after ${data.attemptCount} attempts and will not be retried.`,
     )}
+  `);
+}
+
+/**
+ * `admin-email-interrupted`: the app stopped while it was sending an email, and
+ * the stranded-email sweep will not send it again (#5298, INV-INT-043).
+ */
+export function adminEmailInterruptedTemplate(data: {
+  recipient: string;
+  templateName: string;
+  stranded: InterruptedEmailOutcome;
+}): string {
+  const { label, outcome, whatToDo } = INTERRUPTED_EMAIL_WORDING[data.stranded];
+  return layout(`
+    ${heading(label)}
+    ${paragraph(outcome)}
+    ${infoTable([
+      { label: "Recipient", value: escapeHtml(data.recipient) },
+      { label: "Template", value: escapeHtml(data.templateName) },
+    ])}
+    ${paragraph(whatToDo)}
   `);
 }
 

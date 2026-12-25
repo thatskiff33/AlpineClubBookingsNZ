@@ -1232,7 +1232,7 @@ function titleCaseTemplateKey(key: string): string {
 }
 
 function audienceForTemplate(key: EmailAuditTemplateName): EmailTemplateAudience {
-  if (key === "admin-email-failure" || key === "admin-email-withheld") return "system";
+  if (key === "admin-email-failure" || key === "admin-email-withheld" || key === "admin-email-interrupted") return "system";
   if (ADMIN_SYSTEM_TEMPLATE_NAMES.has(key)) return "admin";
   return "member";
 }
