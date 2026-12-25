@@ -80,6 +80,7 @@ describe("the real-PostgreSQL jobs' did-it-really-run check (#4458)", () => {
     const bad = run(write("bad.json", (i) => (i === 0 ? "skipped" : "passed")));
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain(`${files[0]}: no test passed`);
+    expect(bad.stderr).toContain("Or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.");
     expect(run().status).toBe(2);
   }, CENSUS_TIMEOUT_MS);
 
@@ -126,6 +127,9 @@ describe("the real-PostgreSQL jobs' did-it-really-run check (#4458)", () => {
     const skipped = run([result(file, "skipped", "skipped")], ...job);
     expect(skipped.status).toBe(1);
     expect(skipped.stderr).toContain(`${file}: no test passed`);
+    // The census refuses a file both quarantined and in OWN_JOB_FILES, so never the shards' advice.
+    expect(skipped.stderr).toContain("Do not add it to scripts/ci/realdb-quarantine.txt while OWN_JOB_FILES");
+    expect(skipped.stderr).not.toContain("Or quarantine it");
     // RUN_CONCURRENCY_RACE_TESTS unset: the file's few checks that need no database
     // pass, the rest skip, and Vitest itself reports it as green.
     const gateUnset = run([result(file, "passed", "skipped", "skipped")], ...job);

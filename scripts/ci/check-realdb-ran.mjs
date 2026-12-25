@@ -71,8 +71,13 @@ function main(reportPath, listArgs) {
   const scope = listArgs.length > 0 ? ` (${listArgs.join(" ")})` : "";
   const problems = unexercisedRealdbFiles(JSON.parse(readFileSync(reportPath, "utf8")), files);
   if (problems.length > 0) {
+    // An own-job file cannot simply be quarantined: the census refuses a file in both places.
+    const otherwise =
+      listArgs[0] === "--job"
+        ? "No shard runs this file, so fix it here. Do not add it to scripts/ci/realdb-quarantine.txt while OWN_JOB_FILES (scripts/ci/realdb-files.mjs) names it. If a suite it imports is what skipped, that suite can be quarantined with its issue once its import is removed"
+        : "Or quarantine it in scripts/ci/realdb-quarantine.txt with its issue";
     console.error(
-      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the job that ran it (.github/workflows/ci.yml), or quarantine it in scripts/ci/realdb-quarantine.txt with its issue.`,
+      `${problems.length} of ${files.length} real-PostgreSQL files${scope} did not really run. A suite that skips itself reads as green and proves nothing; wire what it needs in the job that ran it (.github/workflows/ci.yml). ${otherwise}.`,
     );
     for (const problem of problems) console.error(`  ${problem}`);
     return 1;

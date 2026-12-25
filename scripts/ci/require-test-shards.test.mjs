@@ -946,11 +946,11 @@ describe("e2e.yml's required jobs, their shards and the run action", () => {
   });
 
   it("Playwright E2E gates exactly shards 2 to 4, failing at once on an upstream failure", () => {
-    const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith("node scripts/ci/require-test-shards.mjs"));
+    const gateStep = e2e.jobs.playwright.steps.find((step) => step.run?.startsWith(GATE));
     expect(gateStep?.if).toBeUndefined();
     expect(gateStep?.["continue-on-error"]).toBeUndefined();
     expect(e2e.jobs.playwright.steps.indexOf(gateStep)).toBeGreaterThan(e2e.jobs.playwright.steps.indexOf(runStep(e2e.jobs.playwright)));
-    const options = parseShardGateArgs(gateStep.run.replace("node scripts/ci/require-test-shards.mjs", "").match(/"[^"]*"|\S+/g).map((arg) => arg.replace(/^"|"$/g, "")));
+    const options = parseShardGateArgs(gateStep.run.replace(GATE, "").match(/"[^"]*"|\S+/g).map((arg) => arg.replace(/^"|"$/g, "")));
     // #5671: four shards. Every place that names the count says the same
     // one, so the gate waits for exactly the matrix jobs that exist, and the
     // jobs together run every shard from 1 to the count once.

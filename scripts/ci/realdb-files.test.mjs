@@ -69,7 +69,8 @@ describe("realdb shards (#5670)", () => {
     expect(own).toContain("src/lib/__tests__/concurrency-lock-races.realdb.test.ts");
     const run = new Set(realdbFilesToRun());
     expect(findRealdbFiles().filter((file) => !run.has(file))).toEqual([...own, ...readQuarantine()].toSorted());
-    expect(realdbFilesForJob(RACE_PROTOCOL_JOB_ID)).toEqual(own);
+    const protocol = OWN_JOB_FILES.filter(({ job }) => job === RACE_PROTOCOL_JOB_ID).map(({ file }) => file);
+    expect(realdbFilesForJob(RACE_PROTOCOL_JOB_ID)).toEqual(protocol);
   }, CENSUS_TIMEOUT_MS);
 
   it("reads its arguments: none for the whole list, --shard for one share, --job for one job's files, and nothing else", () => {

@@ -2422,7 +2422,9 @@ job's last step is the same script with `--job advisory-lock-races`. The seed su
 per-file steps in `migration-drift` and `data-migration-verification` stay:
 they report sooner than the shards. A flaky suite now blocks every
 pull request, so quarantine it with its issue rather than loosening the no-skip
-check.
+check. If the race harness (`concurrency-lock-races.realdb.test.ts`) imports the
+suite, also remove that import, from the harness or from the suite it is reached
+through: the census fails while the harness runs a suite that no shard does.
 
 ### A whole-club billing preview names every suite's members
 

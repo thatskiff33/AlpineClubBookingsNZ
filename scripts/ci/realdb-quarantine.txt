@@ -1,9 +1,10 @@
-# Real-PostgreSQL suites the `realdb-all` CI job does not run (#4458).
-# One repo-relative path per line; `#` starts a comment. Each entry is a suite
-# that is red for a known reason: name its issue in the comment. Empty means
-# every `*.realdb.test.ts` file runs. A file that a required job of its own runs
-# goes in `OWN_JOB_FILES` (scripts/ci/realdb-files.mjs), not here. The census
-# (src/lib/__tests__/realdb-ci-coverage-census.test.ts) reads this file too.
+# Real-PostgreSQL suites the `realdb-all` CI job does not run because they are
+# red for a known reason or cannot run there (#4458). One repo-relative path per
+# line; `#` starts a comment: name the entry's issue or PR in one. The other
+# place a file can be instead of a shard is `OWN_JOB_FILES`
+# (scripts/ci/realdb-files.mjs): a file that a required job of its own runs goes
+# there, never in both. A `*.realdb.test.ts` file in neither runs in a shard. The
+# census (src/lib/__tests__/realdb-ci-coverage-census.test.ts) reads this file too.
 
 # Not red, but it cannot run in the one vitest process. It gates on
 # SEED_BOOKING_LEDGER_HISTORY=1 and seeds a database the booking ledger's

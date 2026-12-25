@@ -12,7 +12,7 @@ import {
   realdbFilesToRun,
 } from "../../../scripts/ci/realdb-files.mjs";
 import { jobBlock, stepBlock, VERIFY_GATE, verifyPolledJobs } from "./helpers/ci-workflow";
-import { importedTestFiles } from "./helpers/imported-test-files";
+import { importedTestFiles, reachedTestFiles } from "./helpers/imported-test-files";
 import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 
@@ -84,6 +84,16 @@ function misplacedFiles(onDisk: readonly string[], { shards, quarantine, ownJobs
   return [...places].filter(([, at]) => at.length !== 1).map(([file, at]) => `${file}: ${at.join(", ") || "nowhere"}`);
 }
 
+const QUARANTINING_AN_IMPORT =
+  "To quarantine a suite the race harness imports, also remove its import from the harness, or from the suite the harness reaches it through: every suite the harness runs must be in a shard as well.";
+
+/** The suites `file` runs by importing them, at any depth, that no shard runs. */
+const reachedInNoShard = (file: string, read: (file: string) => string, dealt: readonly string[][]) => {
+  const inShard = new Set(dealt.flat());
+  return reachedTestFiles(file, read).filter((suite) => !inShard.has(suite));
+};
+const readCode = (file: string) => stripComments(readFileSync(join(REPO_ROOT, file), "utf8"));
+
 /**
  * Why an own-job entry does not prove its file as a shard would; empty when it
  * does. The commands are held to their whole text, so a filter
@@ -134,7 +144,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     // file as "shard 3, own job advisory-lock-races"; quarantining it too fails as well.
     expect(
       misplacedFiles(realdbFilesOnDisk(), { shards: dealt, quarantine: readQuarantine(), ownJobs: OWN_JOB_FILES }),
-      `Each realdb file belongs in exactly one place: a ${JOB} shard (scripts/ci/realdb-files.mjs --shard), ${QUARANTINE_FILE}, or OWN_JOB_FILES in scripts/ci/realdb-files.mjs. A realdb file that no job runs is green in CI and proves nothing; fix scripts/ci/realdb-files.mjs, or quarantine the file with its issue.`,
+      `Each realdb file belongs in exactly one place: a ${JOB} shard (scripts/ci/realdb-files.mjs --shard), ${QUARANTINE_FILE}, or OWN_JOB_FILES in scripts/ci/realdb-files.mjs. A realdb file that no job runs is green in CI and proves nothing; fix scripts/ci/realdb-files.mjs, or quarantine the file with its issue. ${QUARANTINING_AN_IMPORT}`,
     ).toEqual([]);
     // The shards are the whole list, and nothing but it.
     expect(dealt.flat().sort()).toEqual(realdbFilesToRun());
@@ -201,12 +211,31 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
   it("still runs every suite the race protocol imports in a shard, on its own (ALP-1137)", () => {
     // The protocol runs them all in one process, where one suite's leftovers can
     // hide another's fault; the shards are where each runs as a file.
-    const imported = OWN_JOB_FILES.flatMap(({ file }) => importedTestFiles(file, stripComments(readFileSync(join(REPO_ROOT, file), "utf8"))));
-    expect(imported.length, "the import scan is not vacuous").toBeGreaterThan(100);
-    // MUTATION (ALP-1137): quarantining an imported suite fails with "imported by the race protocol, but in no shard".
-    const inShard = new Set(shards().flat());
-    expect(imported.filter((file) => !inShard.has(file)), "imported by the race protocol, but in no shard").toEqual([]);
+    const files = OWN_JOB_FILES.map(({ file }) => file);
+    expect(files.flatMap((file) => reachedTestFiles(file, readCode)).length, "the import scan is not vacuous").toBeGreaterThan(100);
+    // MUTATION (ALP-1137): quarantining an imported suite names it here, also one reached only
+    // through another suite, as `booking-ledger-projection-census-reviews.realdb.test.ts` is.
+    const dealt = shards();
+    expect(
+      files.flatMap((file) => reachedInNoShard(file, readCode, dealt)),
+      `run by the race protocol, but in no shard. ${QUARANTINING_AN_IMPORT}`,
+    ).toEqual([]);
   }, CENSUS_TIMEOUT_MS);
+
+  it("names a suite in no shard however deep its import is, and ends on a cycle", () => {
+    const code: Record<string, string> = {
+      "src/x/own.realdb.test.ts": 'import "./a.realdb.test";',
+      "src/x/a.realdb.test.ts": 'import "./b.realdb.test";',
+      "src/x/b.realdb.test.ts": 'import "./c.realdb.test"; import "./a.realdb.test"; import "./own.realdb.test";',
+      "src/x/c.realdb.test.ts": "",
+    };
+    const [own, a, b, c] = Object.keys(code) as [string, string, string, string];
+    const read = (file: string) => code[file]!;
+    expect(reachedTestFiles(own, read)).toEqual([a, b, c]);
+    expect(reachedInNoShard(own, read, [[a, b], [c]])).toEqual([]);
+    expect(reachedInNoShard(own, read, [[a, b], []])).toEqual([c]);
+    expect(reachedInNoShard(own, read, [[a], [c]])).toEqual([b]);
+  });
 
   it("reads every form of import of a test file, and no commented-out one", () => {
     const source = [

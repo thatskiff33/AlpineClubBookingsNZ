@@ -17,3 +17,17 @@ export function importedTestFiles(file: string, code: string): string[] {
   }
   return [...found].sort();
 }
+
+/**
+ * Every test file that importing `file` runs: the ones it imports, the ones
+ * those import, and so on down, sorted and without `file` itself. `read` gives a
+ * repo-relative file's text as `stripComments` returns it. Each file is read
+ * once, so suites that import each other end the walk.
+ */
+export function reachedTestFiles(file: string, read: (file: string) => string): string[] {
+  const seen = new Set([file]);
+  // A Set visits what is added to it while it is being walked.
+  for (const next of seen) for (const target of importedTestFiles(next, read(next))) seen.add(target);
+  seen.delete(file);
+  return [...seen].sort();
+}
