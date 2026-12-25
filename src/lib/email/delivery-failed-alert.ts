@@ -25,7 +25,12 @@ type UndeliveredEmail = { recipient: string; templateName: string } & (
  * a club's saved wording for one replaces its whole body, and "failed, and will
  * not be retried" is untrue of an email that may already have arrived (ALP-1115).
  */
-function composeAlert(email: UndeliveredEmail) {
+async function composeAlert(email: UndeliveredEmail): Promise<{
+  templateName: string;
+  subject: string;
+  html: string;
+  templateData: Record<string, string | number>;
+}> {
   const original = {
     originalRecipient: email.recipient,
     originalTemplateName: email.templateName,
@@ -35,7 +40,7 @@ function composeAlert(email: UndeliveredEmail) {
     return {
       templateName: INTERRUPTED_ALERT_TEMPLATE,
       subject: label,
-      render: () => adminEmailInterruptedTemplate(email),
+      html: await renderEmailHtml(() => adminEmailInterruptedTemplate(email)),
       templateData: {
         ...original,
         interruptedLabel: label,
@@ -47,7 +52,7 @@ function composeAlert(email: UndeliveredEmail) {
   return {
     templateName: DELIVERY_FAILED_ALERT_TEMPLATE,
     subject: "Email delivery permanently failed",
-    render: () => adminEmailDeliveryFailedTemplate(email),
+    html: await renderEmailHtml(() => adminEmailDeliveryFailedTemplate(email)),
     templateData: { ...original, attemptCount: email.attemptCount },
   };
 }
@@ -70,14 +75,16 @@ export async function alertOfficersOfUndeliveredEmail(email: UndeliveredEmail): 
     // same audience as every other one - access-role resolved, with
     // definition-backed custom roles included.
     const admins = await getAdminEmails();
-    const { render, ...alert } = composeAlert(email);
+    const { templateName, subject, html, templateData } = await composeAlert(email);
     for (const adminEmail of admins) {
       await sendEmail({
-        ...alert,
         to: adminEmail,
-        html: await renderEmailHtml(render),
+        subject,
+        html,
         // Admin failure alert: never withheld by a booking flag (#2258).
         bookingContext: "none",
+        templateName,
+        templateData,
       }).catch(() => {}); // Don't let alert failure break the cron
     }
   } catch {
