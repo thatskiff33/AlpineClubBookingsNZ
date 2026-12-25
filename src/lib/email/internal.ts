@@ -258,6 +258,7 @@ export const NON_RETRYABLE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
   // a second EmailLog retry authority could replay a successful incident send.
   "hosting-coverage-lost",
   "admin-email-failure",
+  "admin-email-withheld",
 ]);
 
 /**

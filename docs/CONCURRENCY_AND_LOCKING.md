@@ -3417,7 +3417,9 @@ mispricing a booking.
   (#5616); the job's claim raises attempts, so a write after it matches nothing.
   A write before it that ends the email (`BOUNCED`, "No emails", a copy of the
   site) stops the claim; one that records a fault leaves the row `FAILED` for
-  the job to claim. The retry job
+  the job to claim. A sender's write answers `written`, `taken` (it matched
+  nothing) or `failed` (the database refused it), and the unreadable "No emails"
+  alert is dropped on `taken`, not on `failed` (ALP-1065). The retry job
   is guarded the same way (#5569): every write after its claim (a replay's SENT
   or FAILED) on the row as it claimed it, and every write before it (a blocked
   address, "No emails", a booking email with no booking) on the row as it read
