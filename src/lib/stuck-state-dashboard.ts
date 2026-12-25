@@ -704,7 +704,7 @@ async function addWaitlistItems(
     summary: `${offerEmailFailures} active waitlist ${plural(
       offerEmailFailures,
       "offer",
-    )} have missing, bounced, or exhausted offer-email delivery, or are silenced by the booking's "No emails" switch while their offer is still live.`,
+    )} have an offer email that is missing, bounced, exhausted its retries, or may already have arrived, or are silenced by the booking's "No emails" switch while their offer is still live.`,
   });
   addItem(items, {
     id: "waitlist-expired-offers",
