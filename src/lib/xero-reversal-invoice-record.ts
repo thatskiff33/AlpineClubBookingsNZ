@@ -95,26 +95,19 @@ async function readCloseRecord(db: Pick<Prisma.TransactionClient, "xeroObjectLin
 export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoice): Promise<void> {
   let outcome: NotRecordedOutcome | "recorded" | "record-failed";
   let failure: unknown;
-  let rowUnread = false;
   try {
     outcome = await recordOrStandDown(invoice);
   } catch (error) {
     failure = error;
-    outcome = await standAfterFailedRecord(invoice).catch(() => {
-      rowUnread = true;
-      return "record-failed" as const;
-    });
+    outcome = await standAfterFailedRecord(invoice);
   }
   if (outcome === "recorded") return;
   if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, failure);
-  // What failed the record can fail that look too (no session free), so it looks once more: "none was made" must not stand.
-  if (rowUnread) outcome = await standAfterFailedRecord(invoice).catch(() => "record-failed" as const);
-  if (outcome === "recorded") return;
   if (outcome === "record-failed") throw new Error(notRecordedRowMessage(invoice), { cause: failure });
   throw new ReversalInvoiceNotRecordedError(outcome, invoice);
 }
 
-/** How often a record that failed looks again when the row changes under it, as an officer's answer does. */
+/** How often a record that failed looks at the row: again when it changes under it, as an officer's answer does, or when the look fails too. */
 const STAND_ATTEMPTS = 3;
 
 /**
@@ -123,20 +116,27 @@ const STAND_ATTEMPTS = 3;
  * once, before anyone is told: the worker never fails a row an officer resolved,
  * so a "none was made" is taken back here, and an answer being given to a row
  * nobody has resolved loses to this write. One write guarded on the row as it
- * was read, with no other lock; a row changed meanwhile is read again.
+ * was read, with no other lock; a row changed meanwhile is read again. Never
+ * throws: a database that stays away leaves the alert to say what to check.
  */
 async function standAfterFailedRecord(invoice: CreatedReversalInvoice): Promise<NotRecordedOutcome | "recorded" | "record-failed"> {
-  let resolved = false;
   for (let attempt = 1; attempt <= STAND_ATTEMPTS; attempt += 1) {
-    const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: invoice.operationId }, select: { manuallyResolvedAt: true, responsePayload: true, updatedAt: true } });
-    resolved = row.manuallyResolvedAt !== null;
-    const onRecord = await readCloseRecord(prisma, invoice);
-    if (onRecord === "this-invoice") return resolved ? "same-invoice" : "recorded";
-    if (onRecord !== "none") return onRecord;
-    const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice);
-    const named = await prisma.xeroSyncOperation.updateMany({ where: { id: invoice.operationId, manuallyResolvedAt: row.manuallyResolvedAt, updatedAt: row.updatedAt }, data: { lastErrorMessage, ...(resolved ? { responsePayload } : {}) } });
-    if (named.count === 1) break;
+    const outcome = await lookAfterFailedRecord(invoice).catch(() => null);
+    if (outcome) return outcome;
   }
+  return "record-failed";
+}
+
+/** One look, and its write. Null when the row changed in between. */
+async function lookAfterFailedRecord(invoice: CreatedReversalInvoice): Promise<NotRecordedOutcome | "recorded" | "record-failed" | null> {
+  const row = await prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id: invoice.operationId }, select: { manuallyResolvedAt: true, responsePayload: true, updatedAt: true } });
+  const resolved = row.manuallyResolvedAt !== null;
+  const onRecord = await readCloseRecord(prisma, invoice);
+  if (onRecord === "this-invoice") return resolved ? "same-invoice" : "recorded";
+  if (onRecord !== "none") return onRecord;
+  const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice);
+  const named = await prisma.xeroSyncOperation.updateMany({ where: { id: invoice.operationId, manuallyResolvedAt: row.manuallyResolvedAt, updatedAt: row.updatedAt }, data: { lastErrorMessage, ...(resolved ? { responsePayload } : {}) } });
+  if (named.count !== 1) return null;
   return resolved ? "resolved-by-hand" : "record-failed";
 }
 
@@ -180,7 +180,7 @@ function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record
   if (reason === "voided-invoice") {
     return "This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it.";
   }
-  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running." : "";
+  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing; if it has another, void this one." : "";
   return `The app did not record it or a payment against it. Do not retry the operation. Open it under Xero operations and record this invoice's number, or void the invoice in Xero and say that none was made.${byHand}`;
 }
 

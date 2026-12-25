@@ -1064,8 +1064,10 @@ Operations**. Fix what the error names and retry it if you can. Otherwise choose
   the app does not check that part.
 - **No invoice was made.** Look in Xero first, on the member's contact: the app
   may have made it before the job failed. The failed refund's credit note then
-  stays counted. If the job changed after you opened it, the app refuses this
-  answer: reload the page, as the job may now name an invoice.
+  stays counted.
+
+If the job changed after you opened it, the app refuses your answer. Reload the
+page and read the job again, as it may now name an invoice.
 
 The answer decides how much other refunds on the payment still need in Xero. If
 one of them had its credit note voided, giving the number can put it back on

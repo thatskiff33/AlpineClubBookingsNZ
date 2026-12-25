@@ -776,7 +776,7 @@ let f: CardRefundVoidRaceFixture;
         expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining(unstated ? "record this invoice's number" : "void this one")]);
       });
 
-      it("MUTATION: the record fails and so does the first look at the row: it looks again once the officers are told, and 'none was made' does not stand", async () => {
+      it("MUTATION: the record fails and so does the first look at the row: it looks again, 'none was made' does not stand, and the officers are told once", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
         await run.markFailed();
@@ -788,10 +788,10 @@ let f: CardRefundVoidRaceFixture;
         expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
         const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
         expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([rowId]);
-        expect(alerts).toHaveBeenCalledTimes(1);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.not.stringContaining("Resolve the operation by hand")]);
       });
 
-      it("MUTATION: 'none was made' from a dialog opened before the row named the invoice is refused; its number is taken", async () => {
+      it("MUTATION: either answer from a dialog opened before the row named the invoice is refused; after a reload its number is taken", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
         await run.markFailed();
@@ -801,11 +801,14 @@ let f: CardRefundVoidRaceFixture;
         // The clock is frozen, so the run's own write leaves `updatedAt` where it was.
         await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { updatedAt: new Date("2026-07-01T00:05:00.000Z") } });
 
+        const late = thirtyMade({ id: LATE_ID });
         for (const seen of [opened, null]) {
-          expect(await resolve(rowId, { noReversalInvoiceMade: true }, seen)).toEqual({ status: 409, text: expect.stringContaining("changed after you opened it") });
+          for (const said of [{ noReversalInvoiceMade: true } as const, late]) {
+            expect(await resolve(rowId, said, seen)).toEqual({ status: 409, text: expect.stringContaining("changed after you opened it") });
+          }
         }
         expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedAt: null });
-        expect(await resolve(rowId, thirtyMade({ id: LATE_ID }), opened)).toMatchObject({ status: 200 });
+        expect(await resolve(rowId, late)).toMatchObject({ status: 200 });
         expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
       });
 

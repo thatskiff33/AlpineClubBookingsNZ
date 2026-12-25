@@ -291,8 +291,8 @@ export async function resolveReversalInvoice(input: {
   if (!answered) return refused(400, RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE);
   if (offeredNumber !== undefined && saysNone) return refused(400, RESOLVE_REVERSAL_ONE_ANSWER_MESSAGE);
   if (saidNone && saysNone) return refused(409, RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE);
-  // A late invoice may have been named on the row after the officer opened it (`standAfterFailedRecord`).
-  if (saysNone && offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refused(409, RESOLVE_REVERSAL_STALE_MESSAGE);
+  // Either answer rests on what the officer read, and a late invoice may have been named on the row since (`standAfterFailedRecord`).
+  if (offered.operationUpdatedAt !== operation.updatedAt.toISOString()) return refused(409, RESOLVE_REVERSAL_STALE_MESSAGE);
   const precheck = operation.manuallyResolvedAt ? null : await resolvePrecheckRefusal(operation);
   if (precheck) return refused(409, precheck);
   try {

@@ -10861,10 +10861,10 @@ said none was made, that answer is taken back in the same write, so the row is
 listed again, counted as pending, and asks for the number. If that transaction
 fails, the row is made to name the invoice, and any "none was made" taken back,
 by one write guarded on the row's `updatedAt`, with no other lock, before the
-officers are told. A write that loses to an officer's answer reads the row and
-the close's links again, three times at most, and a look that fails outright is
-taken once more after they are told. "None was made" carries the `updatedAt` the
-officer's page showed, so one said without seeing that name is refused. A run's late failure
+officers are told. A write that loses to an officer's answer, or a look that
+fails, reads the row and the close's links again, three looks at most. Either
+answer carries the `updatedAt` the officer's page showed, so one given without
+seeing that name is refused. A run's late failure
 does not land on a resolved row either (`keepResolvedByHand`, in the worker's
 write and the outbox's), so it cannot erase the officer's answer. Proved in the same suite, "the app's own stalled run comes
 back with an invoice after the officer resolved the row".
