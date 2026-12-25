@@ -13,6 +13,7 @@ import {
   type QueuedSupplementaryInvoiceOutboxPayload,
 } from "@/lib/xero-operation-outbox-payload";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor } from "@/lib/xero-supplementary-invoice-key";
+import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 /**
  * ALP-1119 (`INV-PAY-183`): WHAT AN OFFICER'S RETRY OF A
@@ -32,7 +33,7 @@ import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAncho
 type RetriedRow = Pick<XeroSyncOperation, "id" | "direction" | "entityType" | "operationType" | "localModel" | "localId" | "requestPayload"> &
   Partial<Pick<XeroSyncOperation, "correlationKey" | "queueType" | "createdAt">>;
 
-export interface SupplementaryRetrySource {
+interface SupplementaryRetrySource {
   /** The queued row: the retried row itself, or the one its key leads back to. */
   row: XeroSyncOperation;
   payload: QueuedSupplementaryInvoiceOutboxPayload;
@@ -40,7 +41,7 @@ export interface SupplementaryRetrySource {
   recordPayment: boolean;
 }
 
-export type SupplementaryRetryPlan =
+type SupplementaryRetryPlan =
   | { kind: "replay"; source: SupplementaryRetrySource }
   /** No queued request survives, and the key is the booking change's own figures: rebuilt from the change (#1356). */
   | { kind: "rebuild" }
@@ -57,7 +58,7 @@ const SENT_BEFORE_REASON = (operationId: string) =>
 const WITHDRAWN_REASON =
   "The request this invoice was first queued with has been withdrawn, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
 const RETRY_THE_OTHER_REASON = (operationId: string) =>
-  `This attempt does not bill what the booking's invoice was queued to bill, so retrying it would leave part of the money unbilled. Retry operation ${operationId} instead, which bills the full amount. Do not mark this one resolved first: that means the invoice was made by hand, and it would stop the other operation.`;
+  `This attempt does not bill what this booking change's invoice was last queued to bill, so retrying it could leave part of the money unbilled. Retry operation ${operationId} instead, which bills the full amount. Do not mark this one resolved first: that means the invoice was made by hand, and it would stop the other operation.`;
 const AMOUNT_LOST_REASON =
   "This invoice was first queued for a different amount from the booking change it is recorded against, and that amount is no longer stored, so retrying it could bill the wrong amount. Check what the member owes, raise the invoice by hand in Xero, and then mark this operation resolved.";
 export const SECOND_ASK_AMOUNTS_LOST_REASON =
@@ -99,7 +100,7 @@ const newestFirst = (left: XeroSyncOperation, right: XeroSyncOperation) => right
 /** Every supplementary invoice create on the retried row's anchor, newest first. */
 async function readAnchorCreates(operation: RetriedRow): Promise<XeroSyncOperation[]> {
   const rows = await prisma.xeroSyncOperation.findMany({
-    where: { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: operation.localModel, localId: operation.localId },
+    where: { ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE, localModel: operation.localModel, localId: operation.localId },
   });
   return rows.filter(isSupplementaryInvoiceCreate).sort(newestFirst);
 }
@@ -138,7 +139,7 @@ function otherBilledChangeIds(operation: RetriedRow, source: SupplementaryRetryS
 async function readActiveCreatesOfChanges(changeIds: string[]): Promise<XeroSyncOperation[]> {
   if (changeIds.length === 0) return [];
   return prisma.xeroSyncOperation.findMany({
-    where: { direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", localModel: "BookingModification", localId: { in: changeIds }, status: { in: [...XERO_ACTIVE_OPERATION_STATUSES] } },
+    where: { ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE, localModel: "BookingModification", localId: { in: changeIds }, status: { in: [...XERO_ACTIVE_OPERATION_STATUSES] } },
   });
 }
 
@@ -191,16 +192,20 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow): Prom
   const sentBefore = others.find((row) => operation.correlationKey && row.correlationKey === operation.correlationKey && (row.status === "PARTIAL" || (row.status === "SUCCEEDED" && row.xeroObjectId)));
   if (sentBefore) return refused(SENT_BEFORE_REASON(sentBefore.id));
 
+  // Requests of another amount. A failed one still owes its money: a newer one replaced the
+  // request this row leads back to, at the change's new total (#4274).
+  const queuedOtherwise = others.filter((row) => !(operation.correlationKey && row.correlationKey === operation.correlationKey) && readSupplementaryPayload(row.requestPayload));
+  const stillOwed = queuedOtherwise.find((row) => row.status === "FAILED" && (!source || row.createdAt > source.row.createdAt));
+
   if (source) {
     if (source.row.id !== operation.id && source.row.status !== "FAILED") return refused(WITHDRAWN_REASON);
+    if (stillOwed) return refused(RETRY_THE_OTHER_REASON(offeredAttempt(stillOwed, rows)));
     if (operation.localModel === "ManualRefundTask" && !isSecondAskPayload(source.payload)) return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
     return { kind: "replay", source };
   }
   if (withdrawn) return refused(WITHDRAWN_REASON);
   if (operation.localModel === "ManualRefundTask") return refused(SECOND_ASK_AMOUNTS_LOST_REASON);
 
-  const queuedOtherwise = others.filter((row) => readSupplementaryPayload(row.requestPayload));
-  const stillOwed = queuedOtherwise.find((row) => row.status === "FAILED");
   if (stillOwed) return refused(RETRY_THE_OTHER_REASON(offeredAttempt(stillOwed, rows)));
   if (queuedOtherwise.some((row) => isPrimaryInvoiceGapPayload(asRecord(row.requestPayload)))) return refused(WITHDRAWN_REASON);
   return (await keyBillsTheChangeItself(operation)) ? { kind: "rebuild" } : refused(AMOUNT_LOST_REASON);
@@ -209,13 +214,14 @@ export async function planSupplementaryInvoiceRetry(operation: RetriedRow): Prom
 /**
  * The refusal a click on Retry or Retry all answers with, or null to queue it.
  * A PARTIAL row only records its invoice's payment. A late capture's change
- * invoice keeps its own refusal, which says what to record by hand
- * (`linkedChangeInvoiceRetryRefusal`), given when the retry runs.
+ * invoice already in Xero keeps its own refusal, which says what to record by
+ * hand (`linkedChangeInvoiceRetryRefusal`), given when the retry runs.
  */
 export async function supplementaryInvoiceRetryRefusal(operation: RetriedRow & Pick<XeroSyncOperation, "status">): Promise<string | null> {
   if (operation.status === "PARTIAL") return null;
   const plan = await planSupplementaryInvoiceRetry(operation);
   if (plan?.kind !== "refused") return null;
+  if (plan.reason !== ALREADY_IN_XERO_REASON) return plan.reason;
   const queued = plan.source ? asRecord(plan.source.row.requestPayload) : null;
   return queued && (await isLateCaptureApprovalChangeInvoice(queued)) ? null : plan.reason;
 }

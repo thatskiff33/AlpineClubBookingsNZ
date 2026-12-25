@@ -16,16 +16,18 @@ import { sanitizeForJson } from "@/lib/xero-sync";
  * is skipped without asking again (d-2: the write and the close are separate,
  * so a failed close leaves that decision behind). Null: repair as before.
  *
- * ALP-1119: `queuedRow` is the row the invoice was queued on, where an
- * officer's Retry raised it on a new one. The question is asked of that row and
+ * ALP-1119: `queued` is the row the invoice was queued on, where an officer's
+ * Retry raised it on a new one, and whether any row sharing its key was set
+ * unpaid (`findSupplementaryRetrySource`). The question is asked of that row and
  * the decision written there: a gap payload on the retried row too would read
  * as a second gap invoice (`supplementaryBilledCents`).
  */
 export async function skipPartialGapRepairPayment(
   operation: { id: string; localModel: string | null; requestPayload: unknown },
   claim: { id: string; startedAt: Date | null },
-  queuedRow: { id: string; requestPayload: unknown } = operation,
+  queued?: { row: { id: string; requestPayload: unknown }; recordPayment: boolean },
 ): Promise<{ paymentOutcome: Record<string, unknown>; message: string } | null> {
+  const queuedRow = queued?.row ?? operation;
   const payload = asRecord(queuedRow.requestPayload);
   const own = queuedRow.id === operation.id;
   const bookingId = payload?.bookingId;
@@ -34,7 +36,7 @@ export async function skipPartialGapRepairPayment(
   // earlier repair whose close failed, or at its queue): never paid, never re-asked.
   // Another row's request that records no payment is a decision too, a gap's or not (ALP-1119).
   const gap = isPrimaryInvoiceGapPayload(payload);
-  const decided = (gap || !own) && payload.recordPayment === false;
+  const decided = (gap || !own) && (payload.recordPayment === false || queued?.recordPayment === false);
   if (!decided) {
     const unpaid = await unpaidGapPayloadIfOverlapping({ operationId: queuedRow.id, bookingId, payload });
     if (!unpaid) return null;

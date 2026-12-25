@@ -14,6 +14,7 @@ import {
   planSupplementaryInvoiceRetry,
   SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
+  supplementaryInvoiceRetryRefusal,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 import {
   readQueuedOutboxPayload,
@@ -1351,7 +1352,9 @@ export async function retryXeroSyncOperation(
   const releasedChangeInvoicePayload = releasedLateCaptureChangeInvoiceRequeuePayload(releasedRow);
   if (releasedChangeInvoicePayload && (await isLateCaptureApprovalChangeInvoice(releasedChangeInvoicePayload))) {
     // Round 10: one already in Xero is marked resolved, never sent again.
-    const refusal = await linkedChangeInvoiceRetryRefusal(releasedRow, releasedChangeInvoicePayload, format);
+    const linkedRefusal = await linkedChangeInvoiceRetryRefusal(releasedRow, releasedChangeInvoicePayload, format);
+    // ALP-1119 (`INV-PAY-183`): then every refusal the inline replay makes, such as another invoice for the change on its way.
+    const refusal = linkedRefusal ?? (await supplementaryInvoiceRetryRefusal(operation));
     if (refusal) throw new XeroOperationRetryError(refusal, 409);
     // #3953 round 11: decided again under the change's anchor lock (a receipt recording its capture sets it unpaid there), and the stored payload kept - never written back from this earlier read.
     if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: releasedRow.localId! });
@@ -1451,7 +1454,7 @@ export async function retryXeroSyncOperation(
             await recordRepairCaptureReceipt(receiptRow, repair, recorded.paymentId);
             return result;
           }
-          const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued?.row);
+          const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued ?? undefined);
           if (gapSkip) return close(gapSkip.paymentOutcome, gapSkip.message); // #4494: overlaps the credit-release sweep's share.
           const paymentId = await xero.createXeroPaymentForInvoice({
             localModel: operation.localModel!,

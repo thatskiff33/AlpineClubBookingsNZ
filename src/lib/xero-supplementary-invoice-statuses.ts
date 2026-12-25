@@ -18,14 +18,23 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 export const OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES = XERO_ACTIVE_OPERATION_STATUSES;
 
 /**
+ * ALP-1119 (`INV-PAY-183`): every attempt at a supplementary invoice, the row
+ * an officer's Retry sends on included, which carries no `queueType`. Read it
+ * with an anchor of a supplementary invoice; on its own it is any invoice create.
+ */
+export const SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE = {
+  direction: "OUTBOUND",
+  entityType: "INVOICE",
+  operationType: "CREATE",
+} as const satisfies Prisma.XeroSyncOperationWhereInput;
+
+/**
  * A supplementary-invoice create, any anchor and status: the outbox columns
  * every supplementary-invoice read starts from, matched on the immutable
  * `queueType` column. #3403 review: named once rather than copied per module.
  */
 export const SUPPLEMENTARY_INVOICE_CREATE_WHERE = {
-  direction: "OUTBOUND",
-  entityType: "INVOICE",
-  operationType: "CREATE",
+  ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
   queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
 } as const satisfies Prisma.XeroSyncOperationWhereInput;
 

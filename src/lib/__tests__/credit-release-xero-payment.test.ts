@@ -760,7 +760,7 @@ describe("#4494 fix round: the unpaid payload a gap invoice is sent with", () =>
     it("MUTATION ALP-1119: decides on the queued row's request and writes the decision there, never on the retried row", async () => {
       outbox.gapRows = [{ ...partial, status: "FAILED" }];
       mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ ...partial, status: "FAILED" });
-      await expect(skipPartialGapRepairPayment(retried, retriedClaim, operation)).resolves.toEqual(
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: operation, recordPayment: true })).resolves.toEqual(
         expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
       );
       expect(mocks.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledTimes(1);
@@ -772,10 +772,17 @@ describe("#4494 fix round: the unpaid payload a gap invoice is sent with", () =>
 
     it("MUTATION ALP-1119: records no payment where the queued request, a combined invoice's or not, records none", async () => {
       const unpaidOwn = { id: "op-queued", requestPayload: { bookingId: "bk-12345678", recordPayment: false } };
-      await expect(skipPartialGapRepairPayment(retried, retriedClaim, unpaidOwn)).resolves.toEqual({
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: unpaidOwn, recordPayment: false })).resolves.toEqual({
         paymentOutcome: { payment: null, paymentSkipped: true, paymentSkipReason: expect.stringContaining("records no card payment") },
         message: expect.stringContaining("Closed without recording a payment."),
       });
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION ALP-1119: records no payment where another queued row sharing the key was set unpaid, though this one was not", async () => {
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: operation, recordPayment: false })).resolves.toEqual(
+        expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
+      );
       expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     });
 

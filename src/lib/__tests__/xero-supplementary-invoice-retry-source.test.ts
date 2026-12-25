@@ -233,6 +233,16 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("Retry operation queued instead");
   });
 
+  // #4274: a later share queues the change's new total beside a failed request for the first one.
+  it("MUTATION: a $30.00 request is refused, naming the newer one for the change's new $50.00 total, which is replayed", async () => {
+    const thirty = queued("thirty", FIRST, 3_000);
+    const retriedThirty = attempt("retried-thirty", FIRST, 3_000);
+    const fifty = queued("fifty", FIRST, 5_000);
+    await expect(refusal(thirty)).resolves.toContain("Retry operation fifty instead");
+    await expect(refusal(retriedThirty)).resolves.toContain("Retry operation fifty instead");
+    await expect(replayedCents(fifty)).resolves.toBe(5_000);
+  });
+
   it("MUTATION: that $50.00 attempt is refused, too, once the $90.00 request was withdrawn", async () => {
     combined({ status: "CANCELLED" });
     await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain("has been withdrawn");
@@ -292,5 +302,12 @@ describe("what the Retry button answers at once", () => {
     link(FIRST);
     db.lateCaptureTask = { id: "task-late" };
     await expect(supplementaryInvoiceRetryRefusal(operation)).resolves.toBeNull();
+  });
+
+  it("MUTATION: refuses a late card payment's change invoice for every other reason, such as another invoice on its way", async () => {
+    const operation = queued("late", FIRST, 5_000, {}, { paymentIntentId: "pi_late" });
+    queued("seventy", FIRST, 7_000, { status: "RUNNING" });
+    db.lateCaptureTask = { id: "task-late" };
+    await expect(supplementaryInvoiceRetryRefusal(operation)).resolves.toContain("already on its way (operation seventy)");
   });
 });

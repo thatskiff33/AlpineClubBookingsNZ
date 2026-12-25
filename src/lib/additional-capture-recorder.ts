@@ -54,6 +54,7 @@ import {
   readPrimaryInvoiceFeeAtLink,
   type GapAnchorStore,
 } from "@/lib/xero-primary-invoice-gap-anchors";
+import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 
 export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">;
@@ -419,9 +420,7 @@ export async function gapPaymentMayBeInXero(
   if (row.correlationKey) {
     const attempts = await store.xeroSyncOperation.findMany({
       where: {
-        direction: "OUTBOUND",
-        entityType: "INVOICE",
-        operationType: "CREATE",
+        ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
         localModel: row.localModel,
         localId: row.localId,
         correlationKey: row.correlationKey,
