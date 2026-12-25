@@ -39,6 +39,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
+import { raiseQueuedNote } from "@/lib/__tests__/support/fake-xero-note-worker";
 import { assertSafeRaceDbUrl } from "@/lib/__tests__/support/race-db-url";
 import type { ResolvedBankRefundVoidAnswer } from "@/lib/bank-refund-void-answer";
 
@@ -189,46 +190,6 @@ function answerRefundsAsStripeWould(params: { paymentIntentId: string; amountCen
         const recorded = parsePaymentCreditNoteRetryInput(row);
         return { id: row.id, status: row.status, cents: recorded?.amountCents, ownRecord: recorded?.paidAnotherWayTaskId ?? null, handBackTaskId: recorded?.handBackTaskId ?? null, key: row.correlationKey };
       });
-    }
-
-    /** The outbox worker for one queued note, against a fake Xero. Returns what Xero was asked to raise. */
-    async function raiseQueuedNote(operationId: string, noteId: string) {
-      const sent: number[] = [];
-      const xero = {
-        accountingApi: {
-          createCreditNotes: async (_t: string, body: { creditNotes: Array<{ lineItems: Array<{ unitAmount: number }> }> }) => {
-            const total = body.creditNotes[0]!.lineItems[0]!.unitAmount;
-            sent.push(Math.round(total * 100));
-            return { body: { creditNotes: [{ creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, total, remainingCredit: total, status: "AUTHORISED", payments: [] }] } };
-          },
-          getCreditNote: async () => ({ body: { creditNotes: [] } }),
-          // #3993: an edit's note first reads what the invoice still owes. As
-          // the allocation below always lands, the invoice can take the note.
-          getInvoice: async () => ({ body: { invoices: [{ status: "AUTHORISED", amountDue: 100 }] } }),
-          createCreditNoteAllocation: async (_t: string, _id: string, body: unknown) => ({ body }),
-        },
-      };
-      const apiClient = await import("@/lib/xero-api-client");
-      const contacts = await import("@/lib/xero-contacts");
-      const invoicedParty = await import("@/lib/organisation-xero-contacts");
-      const invoicePayments = await import("@/lib/xero-invoice-payments");
-      const spies = [
-        vi.spyOn(apiClient, "getAuthenticatedXeroClient").mockResolvedValue({ xero, tenantId: "tenant-4287" } as never),
-        vi.spyOn(apiClient, "callXeroApi").mockImplementation(((call: () => unknown) => call()) as never),
-        vi.spyOn(invoicedParty, "findOrCreateXeroContactForInvoicedParty").mockResolvedValue("contact-4287"),
-        vi.spyOn(contacts, "retryXeroWriteWithContactRepair").mockImplementation((async (opts: { run: (input: { contactId: string }) => unknown; currentContactId: string }) =>
-          opts.run({ contactId: opts.currentContactId })) as never),
-        vi.spyOn(invoicePayments, "resolveRefundSettlement").mockResolvedValue({ kind: "unsettled", reason: P }),
-      ];
-      try {
-        // Oldest first is the worker's order: this row goes first, alone.
-        await prisma.$executeRaw`UPDATE "XeroSyncOperation" SET "createdAt" = ${new Date("2000-01-01T00:00:00.000Z")} WHERE "id" = ${operationId}`;
-        const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");
-        await processQueuedXeroOutboxOperations({ limit: 1 });
-      } finally {
-        for (const spy of spies) spy.mockRestore();
-      }
-      return sent;
     }
 
     /** The inbound reconcile of one note, read from a fake Xero, and the refund-ledger divergence alerts it raised. */

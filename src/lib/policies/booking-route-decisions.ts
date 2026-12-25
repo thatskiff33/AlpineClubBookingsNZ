@@ -22,6 +22,7 @@ import {
   daysUntilDate,
   type CancellationRule,
 } from "./cancellation";
+import { nullWhenNightlyRateMissing } from "./missing-nightly-rate";
 import { formatCents } from "@/lib/utils";
 import { cancelAppliedCreditBaseCents, cancelRefundableBaseCents } from "@/lib/booking-payment-state";
 import type { ClubFormat } from "@/lib/club-format";
@@ -255,20 +256,25 @@ export function toGuestPricingInputs(
   }));
 }
 
+/** Null when a guest-night has no rate. For a request, which can go on without a price. */
 export function priceBookingGuests(input: {
   checkIn: Date;
   checkOut: Date;
   guests: GuestInput[];
   seasons: SeasonRateData[];
   groupDiscount?: GroupDiscountConfig;
-}): PriceBreakdown {
-  return calculateBookingPrice(
-    input.checkIn,
-    input.checkOut,
-    input.guests,
-    input.seasons,
-    input.groupDiscount
-  );
+}): PriceBreakdown | null {
+  try {
+    return calculateBookingPrice(
+      input.checkIn,
+      input.checkOut,
+      input.guests,
+      input.seasons,
+      input.groupDiscount
+    );
+  } catch (err) {
+    return nullWhenNightlyRateMissing(err);
+  }
 }
 
 /**

@@ -844,9 +844,10 @@ you). None of them sends or takes back any money:
   refund, that note is listed next: answer it too. If a card refund on the
   payment fails later and the app cannot tell which one you meant, the row comes
   back with the reason given before. The row can also come back if a credit note
-  was made for this refund after all, or its payment's receipt was voided in
-  Xero. A later refund on the same payment is still
-  asked about, or gets its own credit note.
+  was made for this refund after all, its payment's receipt was voided in Xero,
+  or someone records the reversal invoice of a failed refund on the payment. A
+  later refund on the same payment is still asked about, or gets its own credit
+  note.
 
 Each row is answered **once**. If someone else has answered it, or the amount
 has changed since you opened the page, nothing is recorded and the list
@@ -862,6 +863,14 @@ payment has more than one voided note, so can the other two answers. Answer once
 that refund has been sent again or closed; it is on this page too if it is stuck.
 If you have already closed it, wait until its reversal invoice shows as sent on
 the Xero operations list.
+
+All three answers are refused when that reversal invoice was **resolved by hand
+without saying whether it was made in Xero**, because the amount shown may be too
+small. Find the job under **Xero → Operations** and press **Say if it was made**,
+then answer here ([how](payments.md#resolve-a-failed-refunds-reversal-invoice)).
+If the invoice was made, the amount here goes up. A row already answered can come
+back for the rest: with a new note made for $20 of a $50 refund, it asks about
+the other $30 only.
 
 Any answer about a card refund can be refused because "an earlier "None is
 needed" answer on this payment was about more money than is waiting on it now".

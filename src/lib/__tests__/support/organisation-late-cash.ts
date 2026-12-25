@@ -17,6 +17,10 @@ import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
  */
 export type ReportedCash = number | null | { cents: number; besideUnreadable: true };
 
+/** What an organisation's late-cash task said in v0.15.0 and older. Such tasks are still on record, so this never changes. */
+export const ORGANISATION_LATE_CASH_REASON_V0_15 =
+  "Booking RACE1117 was cancelled and an Internet Banking payment arrived for it. The booking belongs to an organisation, which has no member account for the money to be held as credit, so it must be returned to the organisation by hand (#3369).";
+
 type PaymentWrite = Parameters<PrismaClient["payment"]["update"]>[0]["data"];
 
 export function organisationLateCash(prefix: string, fixture: ReturnType<typeof keptBankSettleFixture>, db: () => PrismaClient) {

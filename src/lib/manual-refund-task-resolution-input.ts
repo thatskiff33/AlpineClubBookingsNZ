@@ -11,6 +11,7 @@
 import type { ManualRefundTaskDirection } from "@prisma/client";
 import type { RecordedStrandNightPrices } from "@/lib/stored-night-price-repair";
 import type { ResolvedBankRefundVoidAnswer } from "@/lib/bank-refund-void-answer";
+import type { LateCashNote } from "@/lib/late-cash-task-marks";
 import type { HandBackDismissalReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 
 /**
@@ -119,6 +120,8 @@ export type ManualRefundTaskResolution =
        * under the completion's locks, and is written to the closure's audit entry.
        */
       dismissReason?: "paid-another-way" | null;
+      /** ALP-1117: a part-payment review is only ever dismissed. */
+      shownLateCash?: never;
     }
   | {
       taskId: string;
@@ -152,4 +155,10 @@ export type ManualRefundTaskResolution =
        * "not now" leaves the task open (`manual-refund-task-dismiss-reason.ts`), so neither arrives here.
        */
       dismissReason?: HandBackDismissalReason | null;
+      /**
+       * ALP-1117 (`INV-PAY-108`): the late cash the officer's screen showed on this part-payment review, null when
+       * it showed none. The dismissal is refused when the review now carries another figure. Left out (an older
+       * page), it is compared with what the review carried when the request arrived.
+       */
+      shownLateCash?: LateCashNote | null;
     };

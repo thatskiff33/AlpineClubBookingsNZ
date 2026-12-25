@@ -319,7 +319,7 @@ export function HealthAndDiagnosticsPanels({
               <HealthStatCard
                 label="Active failed issues"
                 value={health.failedOperations.count}
-                subtitle={health.failedOperations.legacyCount > 0 ? `Replayable failures that still need action. ${health.failedOperations.legacyCount} older failed rows are already repaired or superseded.` : "Replayable failures that still need action."}
+                subtitle={health.failedOperations.legacyCount > 0 ? `Failures that still need action. ${health.failedOperations.legacyCount} older failed rows are already repaired or superseded.` : "Failures that still need action."}
                 badge={health.failedOperations.count > 0 ? <ToneChip tone="danger" icon={AlertTriangle}>Needs attention</ToneChip> : <ToneChip tone="success" icon={CheckCircle2}>Clear</ToneChip>}
                 onClick={() => scrollToSection("operations")}
               />
@@ -399,7 +399,7 @@ export function HealthAndDiagnosticsPanels({
         resyncing={resyncingGroupMismatches}
         currentXeroPath={currentXeroPath}
         onToggle={onToggle}
-        onRefresh={resyncGroupMismatches}
+        onRefresh={() => { onMessage(""); return resyncGroupMismatches() }}
       />
       <FocusedActionError
         id="xero-contact-link-error"
@@ -435,7 +435,7 @@ export function HealthAndDiagnosticsPanels({
         resyncing={resyncingLinkMismatches}
         currentXeroPath={currentXeroPath}
         onToggle={onToggle}
-        onRefresh={resyncLinkMismatches}
+        onRefresh={() => { onMessage(""); return resyncLinkMismatches() }}
         unlinkingMemberId={unlinkingMemberId}
         recoveryActive={linkRecovery !== null}
         onUnlink={unlinkContactMismatch}

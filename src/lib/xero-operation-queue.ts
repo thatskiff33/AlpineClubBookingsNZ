@@ -16,6 +16,7 @@ import {
   retryAbandonedItsClaim,
   retryXeroSyncOperation,
   XeroOperationNotReplayableError,
+  XeroOperationUnrecordedReversalError,
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
@@ -23,6 +24,7 @@ import { CardRefundNoteHeldError } from "@/lib/card-refund-void-hold";
 import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 import type { ClubFormat } from "@/lib/club-format";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
+import { supplementaryInvoiceRetryRefusal } from "@/lib/xero-supplementary-invoice-retry-source";
 import { xeroSyncErrorText } from "@/lib/xero-sync-error-text";
 import { XeroRefundCreditNoteCoverMovedError, XeroRefundCreditNoteInFlightError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
@@ -121,6 +123,9 @@ export async function enqueueXeroSyncOperationRetry(
   // #6010 (`INV-ADDPAY-069`): nor while a voided note holds the row's whole refund back.
   const heldRefusal = await heldCardNoteRetryRefusal(operation);
   if (heldRefusal) throw new XeroOperationRetryError(heldRefusal, 409);
+  // ALP-1119 (`INV-PAY-183`): nor a supplementary invoice that could bill part of its money, or bill it twice.
+  const supplementaryRefusal = await supplementaryInvoiceRetryRefusal(operation);
+  if (supplementaryRefusal) throw new XeroOperationRetryError(supplementaryRefusal, 409);
 
   const correlationKey = buildXeroOperationRequeueCorrelationKey(operationId);
   const existingQueuedRetry = await prisma.xeroSyncOperation.findFirst({
@@ -288,6 +293,22 @@ export async function processQueuedXeroOperationRetries(
             skipped: "not-replayable",
             reason: error.message,
             note: "Nothing ran. The operation is marked not replayable, so there is nothing to requeue.",
+          },
+        });
+        result.skipped += 1;
+        continue;
+      }
+      if (error instanceof XeroOperationUnrecordedReversalError) {
+        // ALP-1102 (`INV-INT-055`): the operation was found to have made an
+        // invoice nobody has recorded after this retry was queued. Nothing ran,
+        // and a requeue would be refused too, so it is skipped.
+        await completeXeroSyncOperation(claimed, {
+          status: "CANCELLED",
+          responsePayload: {
+            originalOperationId,
+            skipped: "unrecorded-reversal-invoice",
+            reason: error.message,
+            note: "Nothing ran, and no invoice was made.",
           },
         });
         result.skipped += 1;

@@ -762,6 +762,26 @@ replay hands its claim to `createXeroInvoiceForBooking`, whose completion is
 written under it (#4373). A repair whose process died after its payment was recorded is
 closed by the next retry from the payment's link (live, this invoice, this
 amount), with no second Xero call.
+A PARTIAL gap invoice raised by an officer's Retry is repaired from the row it
+was queued on (ALP-1119, `INV-PAY-183`): the repair claims the PARTIAL row, and
+where the payment must not be recorded it sets the FAILED queued row unpaid with
+one status-guarded `updateMany`, under no key.
+A retry of a supplementary invoice holds no lock from its check to the end of its
+send (ALP-1125). A share that settles while an earlier invoice for the same
+change is being retried can be billed twice. Example: a $90 share's invoice
+failed and is being retried. A $30 share on the same change settles. The enqueue
+does not count the retry's row, because it has no queueType, and it does not read
+failed rows. It queues $120. Neither send looks for an existing invoice link
+first, so $210 is billed for $120.
+For a supplementary invoice create, the mark non-replayable route first reads, in
+its own transaction and under no key, whether a row sharing the correlation key
+is PENDING or RUNNING (`supplementaryInvoiceIsSending`), and answers 409: the mark
+would not stop that send. A WAITING_PAYMENT row does not refuse it. Where a Retry
+puts another row back to PENDING (a late capture's change invoice), it reads the
+clicked row's `replayable` again just before that write. A mark is still lost
+(ALP-1125) where its own read runs before the sending row is PENDING or RUNNING
+and it commits after the retry last read `replayable`: an instant for that late
+capture, and for any other retry the Xero lookups before its new row is written.
 The modification credit-note repair reads its plan's allocation links only
 under the claim, allocates the rest (each allocation's own row and link, as
 before), each only after `holdsXeroOperationClaim` reads the claim still held
@@ -1404,7 +1424,7 @@ No holder of this key takes a new lock after it, so wherever it composes it is t
 
 ### Supplementary invoice anchor: the change-capture receipt and its planning gate (#3953)
 
-Since #3953 (`INV-PAY-139`) the CHANGE-CAPTURE RECEIPT (`enqueueAdditionalCaptureReceiptOperation`, `additional-capture-receipt-enqueue.ts`) takes it on the change the capture pays for (`PaymentTransaction.bookingModificationId`, else the booking - anchors it already serialises, so no new key) for find-by-correlation-key -> who-records-this-capture (`readCaptureRecorder`, on the transaction's client) -> create of the capture's one `ADDITIONAL_CAPTURE_RECEIPT` row, so it serialises with the change's own supplementary-invoice enqueue on the same anchor; it is reached from that same release's `none-queued` branch, after the capture is recorded, from the primary invoice create's link save before its gap check (`queueReceiptsForUnrecordedCaptures`, after the link's own transaction has committed), and from the repair pass's `QUEUE_ADDITIONAL_CAPTURE_RECEIPT`, all holding nothing (and, since #4324, inside the keep's decision, below). The worker plans one receipt per booking at a time through a PLANNING GATE (review round 4, `passPlanningGate` in `additional-capture-receipt-gate.ts`): on a transaction of its own it takes this lock on the BOOKING's id - an anchor the lock already serialises, so no new key - and there looks for a LIVE receipt row on the booking already stamped `ADDITIONAL_CAPTURE_RECEIPT_PLANNING`; it waits (back to `PENDING`) for one, or stamps its own RUNNING row with that code, status-guarded, and commits. Whichever takes the lock second sees the first's stamp, so exactly one passes whatever order the outbox's claims committed in, and there is no both-wait to break (round 3's `(startedAt, id)` order read the app's clock, which is not commit order). It arrives holding nothing, holds the lock for the check and the stamp only, and runs every Xero read and write after committing; the stamp ends with the row (a wait, failure or refusal writes its own code, success clears it) and a dead row stops counting past the staleness threshold (`liveRunningXeroOperationFilter`). It also waits while a LIVE invoice create for the booking runs. Round 6: the receipt STORES its decision in a further short transaction under this lock on the change its capture pays for (else the booking), after reading who records the capture again there. Since #4434 that read compares the ordered list of invoice ids, one not in Xero yet keyed by its outbox operation (a mismatch waits) and the write is an `updateMany` guarded on RUNNING and `ADDITIONAL_CAPTURE_RECEIPT_PLANNING`. No new key. And the supplementary ENQUEUE, under the same anchor, raises its invoice unpaid where a capture of the change (or the one it names) has a receipt that is linked, RUNNING or carrying a stored decision (`anchorCaptureHasReceipt`), so the two serialise on one key and one capture never gets two recorders whatever a repair sweep read. A retry whose own payment is in Xero and finds another invoice that would record the capture switches that invoice, if it has not sent, to unpaid in its own transaction under that invoice's anchor (`switchUnsentRecorderUnpaid`). Each of these transactions holds its one anchor key and nothing else - the gate's and the plan store's booking key is never held with a change's key - and no Xero call runs under any of them. Round 7 (the change a capture pays for, where its ledger row carries no stamp): REACHABLE, so settled here. Two such captures can meet an enqueue asking to record a payment - an officer's review charge (reason `edit_financial_review_charge_<change>`, no stamp), whose change the repair pass queues paid and naming the capture through `planEditReviewChargeInvoicePayment`'s `covers-ask` plan (`xero-booking-repair-classify.ts`, `queue:supplementary-invoice:<change>`); and an older member ask from before the #3954 stamp, whose change nothing records, for which the same arm with no review queues the invoice at the enqueue's default (`recordPayment` true, naming nothing). A review charge's change is read from its reason (`captureChangeId`, `additional-capture-receipt-link.ts`), so its receipt enqueue and plan store take that change's key and `anchorCaptureHasReceipt` finds it by the reason. A capture no change can be read from (`bookingHasUnattributedCaptures` - a fixed set, since every mint stamps its row, so read before any lock) stores its plan under the BOOKING's key and refuses (`change-unknown`, an officer told) where a paid supplementary invoice on the booking names no capture (`bookingHasPaidUnnamedSupplementary`); a paying, non-gap supplementary ENQUEUE on such a booking takes the BOOKING's key first and then its anchor's, and `anchorCaptureHasReceipt` counts every such capture on the booking. Round 9: only an invoice NAMING NO capture can record such a capture, so only that enqueue takes the booking's key first and only it counts them - an invoice naming its capture records that one alone. The unsent-invoice switch sets unpaid only the change's own invoice or one naming the capture, never a #3980 gap invoice (which may pay for other captures), and an officer's inline Retry of a change's invoice (`xero-operation-retry.ts`) asks again, in its own short transaction under this key on the change and holding nothing else, whether the row is now unpaid or a capture's receipt records it (`supplementaryReplayMayRecordPayment`), before its Xero call, outside the lock; round 11: where a receipt records it, that transaction sets the row itself unpaid, guarded on the unsent statuses (round 12: FAILED or PARTIAL, and only a receipt that linked its payment or stored its decision counts - a bare RUNNING one reads the row again under this key before it decides), and the late card charge's change-invoice requeue asks the same before it requeues, keeping the stored payload rather than writing back the one it read. That enqueue is one of three transactions holding more than one of these keys: it, booking -> change; #3403's move, below, booking -> change or two changes sorted; and the #3980 gap enqueue, next, its anchors sorted. No holder of a change's key takes a booking's, so no cycle.
+Since #3953 (`INV-PAY-139`) the CHANGE-CAPTURE RECEIPT (`enqueueAdditionalCaptureReceiptOperation`, `additional-capture-receipt-enqueue.ts`) takes it on the change the capture pays for (`PaymentTransaction.bookingModificationId`, else the booking - anchors it already serialises, so no new key) for find-by-correlation-key -> who-records-this-capture (`readCaptureRecorder`, on the transaction's client) -> create of the capture's one `ADDITIONAL_CAPTURE_RECEIPT` row, so it serialises with the change's own supplementary-invoice enqueue on the same anchor; it is reached from that same release's `none-queued` branch, after the capture is recorded, from the primary invoice create's link save before its gap check (`queueReceiptsForUnrecordedCaptures`, after the link's own transaction has committed), and from the repair pass's `QUEUE_ADDITIONAL_CAPTURE_RECEIPT`, all holding nothing (and, since #4324, inside the keep's decision, below). The worker plans one receipt per booking at a time through a PLANNING GATE (review round 4, `passPlanningGate` in `additional-capture-receipt-gate.ts`): on a transaction of its own it takes this lock on the BOOKING's id - an anchor the lock already serialises, so no new key - and there looks for a LIVE receipt row on the booking already stamped `ADDITIONAL_CAPTURE_RECEIPT_PLANNING`; it waits (back to `PENDING`) for one, or stamps its own RUNNING row with that code, status-guarded, and commits. Whichever takes the lock second sees the first's stamp, so exactly one passes whatever order the outbox's claims committed in, and there is no both-wait to break (round 3's `(startedAt, id)` order read the app's clock, which is not commit order). It arrives holding nothing, holds the lock for the check and the stamp only, and runs every Xero read and write after committing; the stamp ends with the row (a wait, failure or refusal writes its own code, success clears it) and a dead row stops counting past the staleness threshold (`liveRunningXeroOperationFilter`). It also waits while a LIVE invoice create for the booking runs. Round 6: the receipt STORES its decision in a further short transaction under this lock on the change its capture pays for (else the booking), after reading who records the capture again there. Since #4434 that read compares the ordered list of invoice ids, one not in Xero yet keyed by its outbox operation (a mismatch waits) and the write is an `updateMany` guarded on RUNNING and `ADDITIONAL_CAPTURE_RECEIPT_PLANNING`. No new key. And the supplementary ENQUEUE, under the same anchor, raises its invoice unpaid where a capture of the change (or the one it names) has a receipt that is linked, RUNNING or carrying a stored decision (`anchorCaptureHasReceipt`), so the two serialise on one key and one capture never gets two recorders whatever a repair sweep read. A retry whose own payment is in Xero and finds another invoice that would record the capture switches that invoice, if it has not sent, to unpaid in its own transaction under that invoice's anchor (`switchUnsentRecorderUnpaid`). Each of these transactions holds its one anchor key and nothing else - the gate's and the plan store's booking key is never held with a change's key - and no Xero call runs under any of them. Round 7 (the change a capture pays for, where its ledger row carries no stamp): REACHABLE, so settled here. Two such captures can meet an enqueue asking to record a payment - an officer's review charge (reason `edit_financial_review_charge_<change>`, no stamp), whose change the repair pass queues paid and naming the capture through `planEditReviewChargeInvoicePayment`'s `covers-ask` plan (`xero-booking-repair-classify.ts`, `queue:supplementary-invoice:<change>`); and an older member ask from before the #3954 stamp, whose change nothing records, for which the same arm with no review queues the invoice at the enqueue's default (`recordPayment` true, naming nothing). A review charge's change is read from its reason (`captureChangeId`, `additional-capture-receipt-link.ts`), so its receipt enqueue and plan store take that change's key and `anchorCaptureHasReceipt` finds it by the reason. A capture no change can be read from (`bookingHasUnattributedCaptures` - a fixed set, since every mint stamps its row, so read before any lock) stores its plan under the BOOKING's key and refuses (`change-unknown`, an officer told) where a paid supplementary invoice on the booking names no capture (`bookingHasPaidUnnamedSupplementary`); a paying, non-gap supplementary ENQUEUE on such a booking takes the BOOKING's key first and then its anchor's, and `anchorCaptureHasReceipt` counts every such capture on the booking. Round 9: only an invoice NAMING NO capture can record such a capture, so only that enqueue takes the booking's key first and only it counts them - an invoice naming its capture records that one alone. The unsent-invoice switch sets unpaid only the change's own invoice or one naming the capture, never a #3980 gap invoice (which may pay for other captures), and an officer's inline Retry of a change's invoice (`xero-operation-retry.ts`) asks again, in its own short transaction under this key on the change and holding nothing else, whether the row the invoice was QUEUED on - this one, or the one a retry's own row leads back to (ALP-1119, `INV-PAY-183`) - is now unpaid or a capture's receipt records it (`supplementaryReplayMayRecordPayment`), before its Xero call, outside the lock; round 11: where a receipt records it, that transaction sets the row itself unpaid, guarded on the unsent statuses (round 12: FAILED or PARTIAL, and only a receipt that linked its payment or stored its decision counts - a bare RUNNING one reads the row again under this key before it decides), and the late card charge's change-invoice requeue asks the same before it requeues, keeping the stored payload rather than writing back the one it read. That enqueue is one of three transactions holding more than one of these keys: it, booking -> change; #3403's move, below, booking -> change or two changes sorted; and the #3980 gap enqueue, next, its anchors sorted. No holder of a change's key takes a booking's, so no cycle.
 
 ### Supplementary invoice anchor: a gap invoice and a kept change capture (#4324)
 
@@ -2963,8 +2983,8 @@ mispricing a booking.
   closure posts under), then `SET LOCAL lock_timeout = '5s'` so no later wait
   holds the global key for long (a booking that times out is rolled back and
   listed `LOCK_TIMEOUT` for a re-run), the booking's lodge key, then reads the
-  owner — only now, because member merge re-points it holding the lodge key
-  (the settle's order since #3792) — the member credit-ledger key of every
+  owner (after the lodge key, the settle's order since #3792; a merge tries
+  the owner's credit key before it moves a booking) — the member credit-ledger key of every
   member its credit rows name (sorted), then `SELECT 1 FROM "Payment" …
   FOR NO KEY UPDATE` and `SELECT 1 FROM "Booking" … FOR NO KEY UPDATE`, and
   re-reads everything under them. Payment before booking is the order of the
@@ -5802,8 +5822,8 @@ lease, its release, the record and a claim's growth of the task - takes
 supplementary task. It takes the key ALONE, holds it for a read and an
 update, and makes no provider call inside. Its
 COMPLETION joins the cohort too: `resolveManualRefundTask` takes `lock(1)`
-first for this task (as for an edit review and a non-cancellation hand-back,
-`resolveManualRefundTask#1`), so a growth and a completion never interleave,
+first for this task (as for an edit review, a non-cancellation hand-back and,
+since ALP-1117, a part-payment review, `resolveManualRefundTask#1`), so a growth and a completion never interleave,
 and a completion must name the total its screen showed; a grown one is
 refused. No new key
 or order.
@@ -6173,7 +6193,9 @@ stands in), and a poster may post only for a booking already confirmed on the le
 (`bookingHasConfirmationLines`). The settle asks that question under `lock(1)`;
 a closure asking it without the key could see "not yet" while a first settle
 does too, and both would post. So `resolveManualRefundTask` takes
-`pg_advisory_xact_lock(1)` for an `EDIT_FINANCIAL_REVIEW` task only, and:
+`pg_advisory_xact_lock(1)` for an `EDIT_FINANCIAL_REVIEW` task (kinds that
+joined later are in their own sections, a part-payment review's dismissal the
+latest, ALP-1117), and:
 
 - **first, and before the task is read**: only the task's `kind` is read
   unlocked (it is immutable for this kind; the one `kind` write,
@@ -7678,8 +7700,10 @@ with `migration-drift`, which keeps the other race suites on a race service of i
 own. It blocks a merge through `verify`'s same-attempt poll (`--job`), not as a
 status context of its own, so it has no job-level `if:`, `needs:` or
 `continue-on-error`; `race-protocol-ci-job.test.ts` pins that. The move changed
-no lock, key, order or test body. The same file also runs in the real-PostgreSQL
-shards (#5670), which report later.
+no lock, key, order or test body. No real-PostgreSQL shard (#5670) runs the file
+again (ALP-1137), so this job's last step fails it when the file did not run or
+skipped a test (`check-realdb-ran.mjs --job advisory-lock-races`). The suites the
+harness imports still run one by one in the shards, and a census test holds that.
 Alongside scratch-table lock/CAS probes, the harness seeds the migrated
 application schema and races the real group-settlement failure writer against a
 locked PaymentIntent re-point, proving a stale webhook cannot fail the new
@@ -8856,10 +8880,11 @@ and then waited for the key would deadlock against it (reproduced as `40P01`,
 the settle before its `Payment` upsert, and the inbound reconcile before its
 receipt write) therefore take the member key explicitly, right after their
 lodge key. The settle and the inbound reconcile read the owner that key names
-**after** the lodge key, and their restore reuses that same id: member merge
-re-points `Booking.memberId` holding the lodge key but not `lock(1)`, so an owner
-read taken before the lodge key can name a member the booking no longer has,
-and the restore would then take a second member key after the `Payment` row.
+**after** the lodge key, and their restore reuses that same id, so it never
+takes a second member key after the `Payment` row. A merge tries the owner's
+credit key before it moves a booking, but takes neither `lock(1)` nor, for every
+booking, its lodge key: the credit key is what keeps the two apart, and an owner
+read earlier can name a member the booking no longer has.
 The caller set and both orders are pinned by
 `bed-allocation-lock-topology-contract.test.ts`, and the interleaving is proved
 against PostgreSQL in `ib-capacity-cancel-credit-restore.realdb.test.ts`. The Xero inbound applied-credit repair
@@ -9936,12 +9961,51 @@ Payment row. No new advisory key or row-lock statement. Every other hand-back wr
 `lock(1)`. An organisation's late-cash hand-back (`organisation-hand-back.ts`)
 posts its R05 after the delivery's Payment row, so it reads the owner plainly
 rather than taking the booking row: no Payment -> booking edge, and no member
-merge moves an organisation's booking (#4516 review C). Re-taking the row later in the same
+merge moves an organisation's booking (#4516 review C). A later transfer's
+hand-back (`later-cash-hand-back.ts`, below) does the same for a member's too.
+Re-taking the row later in the same
 transaction (the approval's allocation) waits on nothing. The member's request,
 the review screen and the booking page read the same figure unlocked, as advice. The provider calls - the
 webhook's own Stripe payload, and the cron's read-back
 (`reconcilePendingCardRefunds`) - run outside the transaction, and the officers'
 alert after its commit.
+
+**Later cash on a cancelled booking's invoice, and a part-payment review's
+dismissal (ALP-1117, `INV-PAY-025`, `INV-PAY-108`).** Two writers classified
+against the matrix. No advisory key is added, and no order changes
+(`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
+
+- **The inbound settle** (`syncInternetBankingPaymentsForPaidInvoice`,
+  settlement money, global tier) keeps its order: `lock(1)`, the lodge key, the
+  owner's credit key for a member's booking, the `Payment` row. Under all of
+  them `oweLaterCashAfterCancel` reads the credits, tasks and receipts, and
+  writes the further receipt, the task and its refund debt. The reconcile
+  re-takes the `Payment` row the settle holds. The debt reads the owner plainly
+  after that row, so there is no Payment -> booking edge. A merge tries the
+  owner's credit key before it moves a booking. The settle either holds that key
+  first, or waited for it and reads the owner after the merge committed. An
+  organisation's booking is never moved by a merge. Two deliveries of one report queue on
+  `lock(1)`, and the second finds the first's task by its key. While a deploy
+  runs both versions, an old server that takes the event for the larger total
+  raises no task, leaves no receipt and marks the event done; a later reading of
+  the invoice on the new version owes it then.
+- **A part-payment review's dismissal** (`resolveManualRefundTask#1`) now takes
+  `lock(1)` as its first lock, then the review by the status-guarded claim, then
+  the officer's `Member` KEY SHARE. It takes no booking, credit or `Payment`
+  row. Its counterparts are the settle's note (`routeLateCashToPartPaymentReview`)
+  and the reopen, which hold the same key. After the key it compares the review's
+  noted cash with what the officer's screen showed, and refuses with a 409
+  before any claim. An older page that names none is compared with the read
+  made before the key.
+- **The settle's note is guarded on the status and the note it read**, because a
+  server on the code before ALP-1117 dismisses without `lock(1)`. A write that
+  matches nothing reads the review again, three times at most, then throws, so
+  the whole event is retried. It never reports the cash as noted when no row
+  says so. An old server's dismissal that commits after the note still closes
+  over it, until every server runs this code.
+
+Proved by `later-cash-after-cancel.realdb.test.ts`, where a held row shows each
+side queued before it is released.
 
 **Stated limit: a failure seen before the refund was ever recorded** (delta
 review B-2). `recordRefusedCardRefund` writes a refund it has never seen as
@@ -10690,7 +10754,7 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 3. under both, in this order: a pending card refund reversal
    (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
    then an officer's resolve on the payment within the last hour. Either of the
-   first or the last marks nothing, for a spare is never unmarked. The reversal's
+   first or the last marks nothing, for nothing takes a spare mark made here off again. The reversal's
    run does not take these locks and takes cover away when it lands, so it is
    looked for before the cover it would take. The resolve can still be withdrawn
    (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
@@ -10759,7 +10823,9 @@ may be recorded once only, on any payment. One transaction, in this order
    officer was shown. An answer about a card refund is refused too while an
    earlier "none needed" on the payment has been overtaken and must be
    asked about again (`readOutlivedNoneNeeded`): the nightly run settles that.
-   So is one that rests on a fresh resolve (below);
+   So is one that rests on a fresh resolve (below), and one on a payment whose
+   failed refund's reversal was resolved without saying whether its invoice was
+   made (`readUnstatedReversalRowIds`, `INV-INT-054`);
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
 5. the trim of any "none needed" note that shares the answered note's money (the
@@ -10810,6 +10876,11 @@ Payment row:
 
 A busy link rolls that recording back; Stripe's resend or the next cron run
 records it.
+
+**So does an officer who names a reversal invoice.** `askAgainForReturnedMoney`,
+in the same module, runs inside `claimResolveSayingReversal#1`
+([below](#resolve-by-hand-says-whether-a-reversal-invoice-was-made-alp-1102)),
+under `lock(1)` and the Payment row, link rows last and `NOWAIT`.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
 same press twice, a new refund and a failure each committing while the answer
@@ -10996,6 +11067,163 @@ one per-refund note, the first held at its link write, the second shown queued
 on the `Payment` row and refused; a record behind a Payment row held 7s
 recording; and one behind a row held past 30s leaving its row RUNNING, nothing
 recorded, one audit row and one alert.
+
+
+## Resolve by hand says whether a reversal invoice was made (ALP-1102)
+
+`claimResolveSayingReversal` (`src/lib/xero-resolve-reversal-invoice.ts`,
+`INV-INT-054`) is the one writer behind "Resolve by hand" on a failed card
+refund's reversal invoice. Linking the invoice takes the failed refund's credit
+note off the payment's cover. An officer's answer about a voided note, a "Paid
+another way" close and the nightly check's marking of a spare note size from that
+cover under `lock(1)`, and the invoice may be recorded once only, on any payment.
+So it joins the global cohort (`INV-LOCK-001`). A refund-note enqueue sizes from
+it too, without `lock(1)`: it reads the cover before the hold, and the claim
+links the invoice and asks about the voided notes in one commit, so an enqueue
+never sees the money uncovered but not held. The Xero check runs before the transaction. Then
+one transaction, in this order (`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`);
+3. under both, the operation row again. (`updatedAt` also covers the check of an
+   invoice the row names, below, which was read before the transaction.) Any change to it since the route read it
+   (`updatedAt`) refuses with a 409: a reversal's Retry runs on this same row and
+   may have made the invoice, and another officer's answer writes it. A queued
+   retry running or run since the read refuses too (`findRetryRunningOrSince`),
+   as does a reversal already linked for the close, live or voided;
+4. for a number, every record the invoice could already be under: a link, another
+   outbound operation, a payment, a payment transaction or a subscription;
+5. the claim (`updateMany` guarded on the status, `updatedAt` and mark just
+   read). The worker claims the row without `lock(1)`, so this guard, not the
+   lock, decides between them. A lost claim writes nothing;
+6. for a number, what the app could raise by itself, read before the link, then
+   the invoice's link through the link funnel, then the money it uncovered asked
+   about on the payment's voided notes, their link rows in id order, last and
+   `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`).
+
+A busy link (55P03) rolls the whole answer back and the officer is asked to try
+again in a minute. An answer about a voided note that commits first is asked
+about again by step 6; one that waits behind finds another amount held than the
+officer was shown, and is refused. After the commit the invoice is read once
+more, outside any lock, so a void that landed since the check retires its link.
+"None was made" stops at step 5: it changes no cover. No provider call in the
+transaction, no lodge or member key, no new key.
+
+A row may name an invoice Xero made that the app could not record
+(`INV-INT-055`). "None was made", or another number, is then taken only if Xero
+shows that invoice voided or deleted, read before the transaction, or if it is on
+record as another failed refund's reversal, read under both locks in step 3. A
+name that lands after the read moves `updatedAt`, so the claim refuses.
+
+Proved by `card-refund-void-hand-resolved-reversal.realdb.test.ts`: the two
+answers at once, a Retry and another writer each committing at both sides of the
+claim's read, an answer about the voided note waiting behind, a refund landing
+while the claim waits for the Payment row alone, a busy link, and a void between
+the check and the record. Registered site: `claimResolveSayingReversal#1`.
+
+**The app's own run, back late.** "Mark failed" and the stale reset both keep a
+stalled run's `startedAt`, so its invoice can arrive after an officer resolved
+the row. `recordCreatedReversalInvoice` (`src/lib/xero-reversal-invoice-record.ts`)
+records it as soon as Xero answers, before its receipt, in a short transaction
+of its own: the `Payment` row (`lockPaymentForRefundedTotal`), the close's
+reversal links, a guarded `updateMany` on the operation row
+(`manuallyResolvedAt: null`), then the link. It takes no `lock(1)`, as no other
+outbox record does: the claim above takes the same `Payment` row, so one commits
+before the other reads. If the run is first, the claim finds the link and
+refuses. If the officer is first, the run links nothing. Where they had given a
+number, that invoice stands and the run's is reported to officers. Where they had
+said none was made, that answer is taken back in the same write, so the row is
+listed again, counted as pending, and asks for the number. An invoice already on
+record for another failed refund fails the record: one invoice reverses one
+refund. On one payment its row orders the two; on two payments nothing does, so
+a claim and a record that commit at the same instant could both take it.
+
+**If that transaction fails,** the row is made to name the invoice
+(`REVERSAL_INVOICE_UNRECORDED`, `INV-INT-055`), and any "none was made" taken
+back, by one write guarded on the row's `updatedAt`, with no other lock, before
+the officers are told. On a row nobody resolved the same write sets it FAILED and
+completed, so officers can answer at once, and clears `startedAt` when another
+run holds the row: that run's later failure, part-success or give-back then
+matches nothing (`outcomeWriteGuard`), unless that run records its invoice first. A write that loses to an officer's answer reads the row and
+the close's links again at once. A look that fails does so after a pause of one
+second, since a refused connection fails at once. Three looks at most, so at most
+two pauses, outside any transaction. If none could say how the row stands, the
+officers are told, then the row is looked at once more, by the same read and
+guarded write. An invoice on record after all goes on to its receipt, and nobody
+is told a second time. If the first report could not read the row it told nobody,
+so what the last look finds is reported instead. If the worker's own failure write then throws, the outbox
+gets the original error, so its write keeps the code and the invoice. Either
+answer carries the `updatedAt` the officer's page showed, so one given without
+seeing that name is refused.
+
+**A run that records its invoice clears any name on the row,** read again under
+that write's lock, since a look takes no other. If the row was FAILED, the same
+transaction stamps it with the recording run's `startedAt`. That run's failed
+receipt then lands as PARTIAL, for Retry to finish, and the late failure of the
+run that wrote the name matches nothing, so the name does not come back.
+
+**A write that takes a different name off the row** (Xero had forgotten the key
+and made two) reports the invoice that name was for, after the commit, unless it
+is another failed refund's reversal. That goes for a record and for a write that
+puts this run's invoice in its place. Its alert has a key of its own, as the one
+sent when it was named is once-ever. A run whose own invoice is another refund's
+never takes this refund's name off: it writes that name again, under no run's
+claim, and reports only its own.
+
+**Before every receipt,** a Retry's too, the worker reads the invoice from Xero
+again, outside any transaction (`reversalVoidedBeforeReceipt`). A row naming it
+had told the officers they may void it, and Xero sends no later change for a void
+made before the link. One found voided takes no receipt, and the officers are
+told to void any other they made in its place. One that cannot be read goes on:
+Xero refuses a receipt on a voided invoice, and Retry reads it again. A link
+already retired with no receipt, by Xero's notice or a run that stopped, is
+reported by the Retry that finds it. A resolved row takes no Retry, so resolving
+one whose invoice has no receipt makes the same check first, and tells the
+officers of an invoice it could not read (`rereadTellingOfficers`).
+
+**A run that finds another reversal on record** for its close links nothing and
+then ends its own row as FAILED, saying that Retry finishes it. That write, and
+any other late failure of a run, keeps off a resolved row (`keepResolvedByHand`,
+in the worker's write and the outbox's), so it cannot erase the officer's answer.
+
+**Retry stays off a row that names an invoice**, twice: the reading before the
+claim (`getXeroOperationRetryMeta`), and the guard of the write that queues the
+row (`NOT_AN_UNRECORDED_REVERSAL_INVOICE`), for a name that lands between the two.
+A queued retry that meets one closes CANCELLED.
+
+**Stated limits.**
+
+- A crash after the stand-down commits and before the trace: the row names the
+  invoice, but no alert or audit row is written. Where the close already had
+  another reversal, the row names nothing, so the only report of the second
+  invoice is lost. So is the report of a different name taken off the row, after
+  a crash there or a commit whose answer was lost: only the first alert is left.
+- A crash after Xero answers and before the record: nothing says the invoice
+  exists, and the row stays RUNNING until it is reset. A Retry then sends the
+  same key, which returns the same invoice while Xero still honours it.
+- The database away for every look, the last one after the alert too: no code is
+  stored, unless the worker's own failure write, or the outbox's, lands just after
+  (their error carries the code and the name). Otherwise Retry stays open on that
+  row. If an officer had resolved the row, a "none was made" stands though Xero
+  holds the invoice, because the worker's own write keeps off a resolved row: only
+  the alert, or the log if the alert fails too, says so. The same holds if an
+  officer's "none was made" lands between the last look's read and its write. The
+  officers are alerted, and can still record the invoice's number.
+- The same, where the record had committed and only its answer was lost, or
+  another run records the invoice in between: that late failure write names an
+  invoice that is on record. Retry is then off, and Resolve refuses the invoice's
+  number as already on record, so the app never makes its Stripe receipt, unless
+  that other run finishes its own. The officer does not void the invoice. If Xero shows it unpaid, they
+  record its payment into the club's Stripe account there. Then they press Resolve,
+  which asks for no number once the invoice is on record.
+- Three runs of one row: one names the invoice, the second records it and stops
+  before its receipt, and the third's receipt fails. The third's part-success is
+  refused, and its audit row says the app did not record the invoice on the
+  operation, though the payment has it. The row stays FAILED, and Retry finishes
+  it.
+
+Proved in the same suite, "the app's own stalled run comes back with an invoice
+after the officer resolved the row" and the tests of the unrecorded name.
 
 ## Refund-note link writes racing a void (#4195, #4223)
 

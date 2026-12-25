@@ -1,5 +1,6 @@
 import { PaymentSource, type Prisma } from "@prisma/client";
 
+import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { asRecord, readString } from "@/lib/xero-json";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
@@ -35,7 +36,11 @@ import { findCanonicalPaymentRefundCreditNote } from "@/lib/xero-sync";
  *   that cash is the card refunds alone, which leave the hand-back out. Asked
  *   of the charge, not the refund, so a card refund landing between this
  *   completion and its note's run cannot shrink the note. A wrong "own" is
- *   harmless; a wrong "canonical" would absorb.
+ *   harmless; a wrong "canonical" would absorb;
+ * - or the booking has account credit minted from late cash (ALP-1117). A
+ *   canonical note is sized as the refunded total less the booking's account
+ *   credit, but that credit was never in the refunded total, so it would come
+ *   off this hand-back: $120 credited, then $180 paid back, sent a $60 note.
  *
  * Otherwise - and on any payment that is not a bank transfer, whose note this
  * rule leaves exactly as before - the hand-back's note IS the canonical one.
@@ -48,8 +53,9 @@ export async function cancellationHandBackNotedOnItsOwnRecord(
   paymentId: string,
   handBackTaskId: string,
 ): Promise<boolean> {
-  const payment = await store.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
+  const payment = await store.payment.findUnique({ where: { id: paymentId }, select: { source: true, bookingId: true } });
   if (payment?.source !== PaymentSource.INTERNET_BANKING) return false;
+  if ((await sumInternetBankingMintedCentsForBookings(store, [payment.bookingId])) > 0) return true;
   if (await findCanonicalPaymentRefundCreditNote(paymentId, store)) return true;
   if ((await store.paymentTransaction.count({ where: { paymentId, source: PaymentSource.STRIPE } })) > 0) return true;
   if ((await store.paymentRefund.count({ where: { paymentId } })) > 0) return true;

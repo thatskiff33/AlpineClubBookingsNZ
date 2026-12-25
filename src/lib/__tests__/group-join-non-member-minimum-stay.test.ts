@@ -106,6 +106,7 @@ import {
   getTodayDateOnly,
 } from "@/lib/date-only";
 import { PUBLIC_GROUP_JOIN_MINIMUM_STAY_MESSAGE } from "@/lib/policies/minimum-stay";
+import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 
 /** A correctly-formatted (64 hex char) action token for the verify path. */
 const VALID_TOKEN = "a".repeat(64);
@@ -426,6 +427,22 @@ describe("verifyAndCreateNonMemberJoin re-validates minimum stay (#2363, stage 2
     );
 
     expect(mocks.validateMinimumStay).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the link usable when a night has no rate (ALP-1101)", async () => {
+    mocks.seasonFindMany.mockResolvedValue([]);
+    mocks.groupDiscountFindUnique.mockResolvedValue(null);
+    mocks.priceBookingGuestsWithMembershipTypePolicy.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-nonmember", checkIn),
+    );
+
+    await expect(verifyAndCreateNonMemberJoin(VALID_TOKEN)).resolves.toEqual({
+      outcome: "not_joinable",
+      message: MISSING_NIGHTLY_RATE_MESSAGE,
+    });
+
+    // The join row is claimed inside the transaction, so nothing was spent.
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
   it("refuses BEFORE pricing, so nothing is priced for a stay the policy now forbids", async () => {

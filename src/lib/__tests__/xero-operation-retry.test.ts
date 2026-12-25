@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   // `INV-PAY-101`: the settlement decision the repair leg shares with the
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   findUniqueSubscriptionCharge: vi.fn(),
   // #3994 F1: the requeue looks for a sibling resolved after the row was queued.
   findFirstOperation: vi.fn(),
+  // ALP-1119: the supplementary creates on the retried row's anchor; none unless a case holds some.
+  findManyOperation: vi.fn(),
   findUniquePayment: vi.fn(),
   findUniqueMember: vi.fn(),
   updatePayment: vi.fn(),
@@ -60,7 +62,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/xero-invoicing-guard", () =>
   import("@/lib/__tests__/helpers/xero-invoicing-guard-mock"),
 );
-vi.mock("@/lib/credit-release-xero-payment", () => ({
+vi.mock("@/lib/xero-partial-gap-repair-payment", () => ({
   skipPartialGapRepairPayment: async (...args: unknown[]) => (await mocks.skipPartialGapRepairPayment(...args)) ?? null,
 }));
 
@@ -89,6 +91,7 @@ vi.mock("@/lib/prisma", () => ({
       },
       updateMany: mocks.updateManyOperation,
       findFirst: mocks.findFirstOperation,
+      findMany: mocks.findManyOperation,
     },
     payment: {
       findUnique: mocks.findUniquePayment,
@@ -229,6 +232,7 @@ import {
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
+import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
 import { SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON } from "@/lib/xero-partial-invoice-retry";
 import {
@@ -237,7 +241,8 @@ import {
   type XeroInvoiceSendOutcome,
 } from "@/lib/xero-booking-invoice-outcome";
 import { sanitizeForJson } from "@/lib/xero-sync";
-import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { NOT_AN_UNRECORDED_REVERSAL_INVOICE, UNRECORDED_REVERSAL_INVOICE_RETRY_REASON } from "@/lib/xero-unrecorded-reversal-invoice";
 import { UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
 import {
   XERO_OUTBOX_CREDIT_NOTE_ALLOCATION_TYPE,
@@ -314,10 +319,30 @@ describe("#4688: a row whose refund note Xero made but the app could not record 
   });
 });
 
+describe("ALP-1102: a row naming a reversal invoice Xero made but the app could not record is never offered for retry (INV-INT-054)", () => {
+  const reversal = (overrides: Record<string, unknown> = {}) =>
+    makeOperation({
+      queueType: "CARD_REFUND_REVERSAL_INVOICE",
+      requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: "booking_1", paymentId: "pay_123", closeTaskId: "close_1", amountCents: 3_000, closedOn: "2026-06-20" },
+      ...overrides,
+    });
+
+  it("MUTATION: refuses it with its own reason; the same row with no code, or another code, is retryable", () => {
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE }))).toEqual({ supported: false, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON });
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: null })).supported).toBe(true);
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: "400" })).supported).toBe(true);
+  });
+
+  it("an officer's resolve says resolved, not unrecorded", () => {
+    expect(getXeroOperationRetryMeta(reversal({ lastErrorCode: XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE, manuallyResolvedAt: RESOLVED_AT }))).toEqual({ supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON });
+  });
+});
+
 describe("resolved in Xero is never re-run (#3635, INV-INT-025)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findFirstOperation.mockResolvedValue(null);
+    mocks.findManyOperation.mockResolvedValue([]);
     mocks.updateManyOperation.mockResolvedValue({ count: 1 });
   });
 
@@ -1821,6 +1846,115 @@ describe("retryXeroSyncOperation", () => {
     });
   });
 
+  // ALP-1119 (`INV-PAY-183`): the row a Retry ran on holds only the Xero body, so
+  // the row it was queued on is replayed. These rows share its anchor and key.
+  describe("the row an earlier Retry ran on", () => {
+    const retriedAndQueued = (localModel: "BookingModification" | "ManualRefundTask", localId: string, payload: Record<string, unknown>, other: Record<string, unknown> | null = null) => {
+      const shared = { localModel, localId, correlationKey: buildXeroSupplementaryInvoiceKey({ localModel, localId, priceDiffCents: 3000, changeFeeCents: 0 }) };
+      const retried = makeOperation({ ...shared, createdAt: new Date("2026-06-21T00:00:00.000Z"), requestPayload: { invoices: [{ total: 30 }] } });
+      const queued = makeOperation({
+        ...shared,
+        id: "op_queued",
+        queueType: "SUPPLEMENTARY_INVOICE",
+        createdAt: new Date("2026-06-20T00:00:00.000Z"),
+        requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "book_123", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: true, ...payload },
+      });
+      mocks.findUniqueOperation.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "op_queued" ? queued : retried));
+      mocks.findManyOperation.mockResolvedValue([retried, queued, ...(other ? [{ ...queued, id: "op_other", ...other }] : [])]);
+    };
+    beforeEach(() => mocks.findManyXeroObjectLink.mockResolvedValue([]));
+    afterEach(() => mocks.findManyOperation.mockResolvedValue([]));
+
+    it("MUTATION: a second ask replays the share the queued row holds", async () => {
+      retriedAndQueued("ManualRefundTask", "task_2", { shortfallReviewTaskId: "task_2", recordPayment: false });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(
+        expect.objectContaining({ priceDiffCents: 3000, bookingModificationId: "mod_123", shortfallReviewTaskId: "task_2", recordPayment: false }),
+      );
+    });
+
+    it("MUTATION: a change's invoice asks whether the QUEUED row was set unpaid, and names the card payment it was queued with", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_change" });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.supplementaryReplayMayRecordPayment).toHaveBeenCalledWith({ operationId: "op_queued", bookingId: "book_123", bookingModificationId: "mod_123" });
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ priceDiffCents: 3000, captureIntentId: "pi_change" }));
+    });
+
+    it("MUTATION: records no payment where another queued row sharing the key was set unpaid", async () => {
+      const unpaid = { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "book_123", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: false };
+      retriedAndQueued("BookingModification", "mod_123", {}, { createdAt: new Date("2026-06-19T12:00:00.000Z"), requestPayload: unpaid });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ priceDiffCents: 3000, recordPayment: false }));
+    });
+
+    it("MUTATION: a late card charge's change invoice is not queued again while another invoice for the change is on its way", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" }, { status: "RUNNING", correlationKey: "another-amount" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already on its way (operation op_other)") });
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: nor where an invoice for the change is linked after its own check found none", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      mocks.findManyXeroObjectLink.mockResolvedValue([{ metadata: null }]);
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("already in Xero") });
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION: nor once the row clicked was marked non-replayable meanwhile", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      const read = mocks.findUniqueOperation.getMockImplementation()!;
+      mocks.supplementaryReplayMayRecordPayment.mockImplementationOnce(async () => {
+        mocks.findUniqueOperation.mockImplementation(async (query: { where: { id: string } }) => ({ ...(await read(query)), replayable: query.where.id !== "op_123" }));
+        return { recordPayment: true, raisedUnpaid: false };
+      });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toBeInstanceOf(XeroOperationNotReplayableError);
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["names a card payment", { paymentIntentId: "pi_change" }, "Retried Xero supplementary invoice creation. The invoice was raised unpaid, because a request queued for it records no card payment."],
+      ["is a bank transfer's", {}, "Retried Xero supplementary invoice creation."],
+    ])("MUTATION: the history says an unpaid invoice was raised only where its request %s", async (_which, payload, message) => {
+      retriedAndQueued("BookingModification", "mod_123", { recordPayment: false, ...payload });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({ message });
+    });
+
+    it("MUTATION: a late card charge's change invoice sends the queued row back to the outbox, not this one", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({ message: "Queued the late card charge's change invoice for retry." });
+
+      expect(mocks.supplementaryReplayMayRecordPayment).toHaveBeenCalledWith({ operationId: "op_queued", bookingId: "book_123", bookingModificationId: "mod_123" });
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith({
+        where: { AND: [{ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }, { id: "op_queued", requestPayload: { equals: expect.anything() } }] },
+        data: expect.objectContaining({ status: "PENDING" }),
+      });
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
+    });
+  });
+
   /**
    * AND IT REFUSES RATHER THAN GUESSES when the payload is gone. The change's
    * own invoice can be rebuilt from the `BookingModification` row; a second ask
@@ -2818,7 +2952,7 @@ describe("retryXeroSyncOperation", () => {
     await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({
       message: "Closed without recording a payment.",
     });
-    expect(mocks.skipPartialGapRepairPayment).toHaveBeenCalledWith(operation, expect.objectContaining({ id: "op_123" }));
+    expect(mocks.skipPartialGapRepairPayment).toHaveBeenCalledWith(operation, expect.objectContaining({ id: "op_123" }), undefined);
     expect(mocks.createXeroPaymentForInvoice).not.toHaveBeenCalled();
     expect(mocks.completeXeroSyncOperation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "op_123" }),
@@ -3280,7 +3414,7 @@ describe("retryXeroSyncOperation", () => {
         message: "Queued the kept-payment Xero invoice for retry.",
       });
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null }),
+        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({ status: "PENDING", requestPayload: queued }),
       });
     }
@@ -3331,7 +3465,7 @@ describe("retryXeroSyncOperation", () => {
         message: "Queued the failed-card-refund reversal invoice for retry.",
       });
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null }),
+        where: requeuedWhere({ status: { in: ["FAILED", "PARTIAL"] }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({ status: "PENDING", requestPayload: expected }),
       });
     }
@@ -3375,7 +3509,7 @@ describe("retryXeroSyncOperation", () => {
       select: { id: true },
     });
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       // #3953 round 11: the stored payload - the intent the note step reads,
       // and the charge day - is kept as it stands, never written back.
       data: expect.objectContaining({ status: "PENDING" }),
@@ -3752,7 +3886,7 @@ describe("retryXeroSyncOperation", () => {
       message: "Queued the group settlement invoice operation for retry.",
     });
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       data: expect.objectContaining({ status: "PENDING", requestPayload: payload }),
     });
   });
@@ -3794,7 +3928,7 @@ describe("retryXeroSyncOperation", () => {
     await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST);
 
     expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null }),
+      where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
       data: expect.objectContaining({
         status: "PENDING",
         requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle_1" },
@@ -3895,7 +4029,7 @@ describe("retryXeroSyncOperation", () => {
       );
       expect(mocks.updateManyOperation).toHaveBeenCalledTimes(1);
       expect(mocks.updateManyOperation).toHaveBeenCalledWith({
-        where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null }),
+        where: requeuedWhere({ status: "FAILED", manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE }),
         data: expect.objectContaining({
           status: "PENDING",
           // The blanked id is dropped, not carried back into the queue.

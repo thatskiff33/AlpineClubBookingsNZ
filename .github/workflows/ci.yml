@@ -1200,10 +1200,10 @@ jobs:
       # it runs after this job's own gates, so the required job does real work
       # before it waits (#4425). One poll of this run attempt gates the unit
       # shards, the three jobs `verify` used to run in series, and (#4907,
-      # owner decision 11 Nov 2026) every real-PostgreSQL suite, in the four
+      # owner decision 11 Nov 2026) the real-PostgreSQL suites in the four
       # `realdb-all` shards (#5670: `--matrix`, held to the gate's one shard
       # count, `EXPECTED_SHARD_COUNT`, which the unit shards share), and the
-      # advisory-lock race protocol, which has its own job (#5672: `--job`).
+      # advisory-lock race protocol, which only its own job runs (#5672, `--job`).
       # The script refuses absent, duplicate, skipped and failed jobs and a shard
       # number or count that does not belong; it fails at once on the first
       # failure, and times out rather than making `verify` vacuously green.
@@ -1727,7 +1727,7 @@ jobs:
         run: bash scripts/check-partial-indexes.sh
 
   # #5672: the advisory-lock race protocol, in a job of its own. One vitest
-  # file (`concurrency-lock-races.realdb.test.ts`, which imports about forty
+  # file (`concurrency-lock-races.realdb.test.ts`, which imports about 180
   # suites in one process) took 8.9 of `migration-drift`'s 11.7 minutes (median
   # of 7 PR runs, 2 Dec 2026), so the job that carried it was the longest in CI.
   # Only that step moved: it runs here against a race service of its own, in
@@ -1738,11 +1738,17 @@ jobs:
   # runs long enough to matter can move here, or to a job like this, on
   # measured times.
   #
-  # The step is the one `migration-drift` ran, unchanged, and it runs on every
-  # pull request and push: there is no change-scope step here, as there was none
-  # before it (a proof that imports app code must run on every change, #4433).
-  # The same file is also in the real-PostgreSQL shards (#5670), which report
-  # later; this is the check that reports first.
+  # The protocol runs on every pull request and push: there is no change-scope
+  # step here, as there was none in `migration-drift` (a proof that imports app
+  # code must run on every change, #4433).
+  #
+  # This job is the only one that runs the file (ALP-1137). The real-PostgreSQL
+  # shards ran it too, which made shard 3 twice as long as the others and had it
+  # cancelled at its limit; `OWN_JOB_FILES` in `scripts/ci/realdb-files.mjs` now
+  # leaves it out of them. The suites it imports still run on their own in the
+  # shards. The last step fails the job when the file did not run or skipped any
+  # test, as the shards' last step does, so an unset gate cannot read as green;
+  # `realdb-ci-coverage-census.test.ts` fails if the list and this job part.
   #
   # BLOCKING through `verify`, as the real-PostgreSQL shards are (#4907): no
   # status context of its own and no branch-protection change. `verify`'s
@@ -1757,12 +1763,13 @@ jobs:
   advisory-lock-races:
     name: Advisory-lock race protocol
     runs-on: ubuntu-26.04
-    # About 8.9 minutes for the test step, plus checkout, install, generate and
-    # migrate: about 11 expected as a job (an estimate until its first runs).
-    # 25 is about twice that, for growth of the
-    # one file as suites are imported into it, and stays under the test
+    # The test step took 11.6 and 13.9 minutes in the first two complete runs
+    # after the shards stopped running the file too (ALP-1137, 25 Dec 2026):
+    # 13.1 and 15.3 as a job, with checkout, install, generate and migrate. So
+    # 25 is no longer about twice the job: it leaves about 10 minutes for growth
+    # of the one file as suites are imported into it. It stays under the test
     # shards' 45, so the gate's wait is unchanged (CONTRIBUTING.md, "How long
-    # a gate waits"). The PR that added this job records its first times.
+    # a gate waits").
     timeout-minutes: 25
     permissions:
       contents: read
@@ -1836,7 +1843,12 @@ jobs:
       - name: Test advisory-lock race protocol against dedicated PostgreSQL
         env:
           RUN_CONCURRENCY_RACE_TESTS: "1"
-        run: pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts
+        run: pnpm exec vitest run src/lib/__tests__/concurrency-lock-races.realdb.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/race-protocol-report.json"
+
+      # A suite that skips itself reads as green above. This fails the job unless
+      # the protocol file ran tests, none of them skipped.
+      - name: Require the race protocol to have really run
+        run: node scripts/ci/check-realdb-ran.mjs "$RUNNER_TEMP/race-protocol-report.json" --job advisory-lock-races
 
   # #2418: data-REWRITING migrations, executed against a real PostgreSQL holding
   # realistic pre-state.
@@ -1942,8 +1954,9 @@ jobs:
           DATA_MIGRATION_VERIFICATION_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:55443/data_migration_verification
         run: pnpm exec vitest run src/lib/__tests__/school-pending-adult-resolution.realdb.test.ts
 
-  # #4458: every `*.realdb.test.ts` file, in one place. Real-PostgreSQL suites
-  # skip themselves without `RUN_CONCURRENCY_RACE_TESTS=1`, and the sharded
+  # #4458: every `*.realdb.test.ts` file, in one place, except a file that a
+  # required job of its own runs (ALP-1137). Real-PostgreSQL suites skip
+  # themselves without `RUN_CONCURRENCY_RACE_TESTS=1`, and the sharded
   # `test-shard` job sets neither that nor a database, so until this job only the
   # few files named in `migration-drift` and `data-migration-verification` ever
   # ran against PostgreSQL; a new realdb file was green in CI while proving
@@ -1953,7 +1966,7 @@ jobs:
   #
   # #5670: four shards, each with its own PostgreSQL service, each running
   # `scripts/ci/realdb-files.mjs --shard <i>/4`: the sorted list dealt
-  # round-robin, so every file runs in exactly one shard. The shard count is
+  # round-robin, so each file on it runs in exactly one shard. The shard count is
   # in the matrix, the `name:` and `REALDB_SHARD`; the census and the gate's
   # tests hold all three to the gate's one shard count
   # (`EXPECTED_SHARD_COUNT` in `require-test-shards.mjs`, shared with the unit
@@ -1972,9 +1985,10 @@ jobs:
   # (`deployment-image-contracts.test.ts` pins both links).
   #
   # The file list is `scripts/ci/realdb-files.mjs`: every realdb file minus
-  # `scripts/ci/realdb-quarantine.txt`. The census reads the same two sources,
-  # so a new realdb file is either run by exactly one shard or named in the
-  # quarantine.
+  # `scripts/ci/realdb-quarantine.txt` and minus that script's `OWN_JOB_FILES`
+  # (the race protocol, which `advisory-lock-races` runs). The census reads the
+  # same sources, so a new realdb file is in exactly one of: one shard, the
+  # quarantine, the own-job list.
   # The per-file steps in `migration-drift` and `data-migration-verification`
   # stay: they report sooner, inside their own required jobs. The last step
   # fails the shard when a file on its list skipped itself or never ran
@@ -1993,7 +2007,9 @@ jobs:
     # recent run's per-file times put the largest round-robin share at about
     # 30% of the files' time, so 11 minutes of that step, plus checkout,
     # install and migrate; 25 is about twice that, for an uneven deal and growth.
-    # The four shards' first times are recorded on #5670's PR. A shard that
+    # The four shards' first times are recorded on #5670's PR. By 25 Dec 2026
+    # shard 3 took 15-24 minutes: it also ran the whole race protocol, which has
+    # a job of its own, so ALP-1137 took that file out of the shards. A shard that
     # nears 25 needs a deal by measured time or a fifth shard (which means
     # giving the gate a count of its own for this matrix), not a longer limit
     # (the `verify` gate's run allowance stays the test shards' 45).

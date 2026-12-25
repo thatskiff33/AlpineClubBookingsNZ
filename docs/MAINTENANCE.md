@@ -1943,7 +1943,8 @@ so. That holds for an officer's review charge
 too (its change is read from the charge), and for an older capture whose change
 the app never recorded, any of whose receipts makes an invoice on the booking
 that names no card payment go unpaid (one naming its own payment is left as
-it is). A receipt for such an older capture refuses, telling the treasurer,
+it is). However many times it has failed, a **Retry** bills what the invoice was
+first queued to bill (`INV-PAY-183`), or is refused and says what to do. A receipt for such an older capture refuses, telling the treasurer,
 where a paid invoice on the booking names no card payment, or a change's
 invoice from before that record existed has a Stripe payment recorded in
 Xero: check in Xero whether that
@@ -4565,7 +4566,9 @@ to contact the club. The same cancel raises one item in the hand-back queue
 still owes, then close the item with a note; it cannot be marked paid back,
 because nothing in the app moves money for it. Once it is closed the repair CLI
 stops reporting the booking; putting the item back on the queue re-arms the
-finding. The repair CLI never queues or retries a full clearing note
+finding. More money on the invoice is noted on the item and puts it back on the
+queue by itself, and closing it is refused when the screen did not show the money
+noted (ALP-1117, `INV-PAY-108`). The repair CLI never queues or retries a full clearing note
 over a recorded or recognised part payment, including a recognised booking whose
 unpaid-rest note failed; it reports `MANUAL_REVIEW_REQUIRED`, naming the
 recorded payment, until the hand-back item above is closed. A recognised booking is only reported while that rest note is

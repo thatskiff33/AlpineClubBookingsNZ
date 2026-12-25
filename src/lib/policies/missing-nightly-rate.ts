@@ -11,3 +11,26 @@ export class MissingNightlyRateError extends Error {
     this.name = "MissingNightlyRateError";
   }
 }
+
+/**
+ * For a `catch` whose caller can carry on without a price: null when a
+ * guest-night has no rate. Any other fault is thrown on.
+ */
+export function nullWhenNightlyRateMissing(error: unknown): null {
+  if (error instanceof MissingNightlyRateError) return null;
+  throw error;
+}
+
+const because = (refusal: string) =>
+  `${refusal}, because a guest has no nightly rate for one of the nights.`;
+
+/**
+ * For anyone who cannot set rates: a member, or a guest with a link. It does not
+ * say nothing was saved, because a repeat press can meet it while an earlier
+ * press's reply is still missing (`INV-PAY-182`).
+ */
+export const MISSING_NIGHTLY_RATE_MESSAGE = `${because("This booking cannot be priced")} Ask the club to set the rate, then try again.`;
+
+/** For an officer, who can put it right. `refusal` is what could not be done. */
+export const missingNightlyRateOfficerMessage = (refusal = "This booking cannot be priced") =>
+  `${because(refusal)} Check that a season covers the dates and has a rate for every guest.`;

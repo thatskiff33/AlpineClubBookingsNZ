@@ -6,8 +6,17 @@ import type { XeroContactUpdateData } from "@/lib/xero-contacts";
 import { supplementaryReplayMayRecordPayment } from "@/lib/additional-capture-receipt-gate";
 import {
   isLateCaptureApprovalChangeInvoice,
-  linkedChangeInvoiceRetryRefusal,
 } from "@/lib/late-capture-change-invoice-retry";
+import {
+  findSupplementaryRetrySource,
+  isSecondAskPayload,
+  isMarkedNonReplayable,
+  planSupplementaryInvoiceRetry,
+  releasedChangeInvoiceRetryRefusal,
+  replayedSupplementaryInvoiceMessage,
+  SECOND_ASK_AMOUNTS_LOST_REASON,
+  secondAskMayBeRetried,
+} from "@/lib/xero-supplementary-invoice-retry-source";
 import {
   readQueuedOutboxPayload,
   readQueueType,
@@ -18,7 +27,6 @@ import {
   XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_MODIFICATION_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE,
-  XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import { XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE } from "@/lib/xero-card-refund-reversal-outbox";
@@ -90,6 +98,7 @@ import { queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import type { XERO_UNRECORDED_DOCUMENT_ERROR_CODES } from "@/lib/xero-operation-error-codes";
 
 export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
   "The payment was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
@@ -110,6 +119,7 @@ import { readRefundRequestIdFromPayload } from "@/lib/refund-request-credit-note
 import { findResolvedSiblingSince } from "@/lib/xero-resolved-in-xero-fences";
 import { cardRefundIdOfNoteRow } from "@/lib/card-refund-own-note-share";
 import { holdsUnrecordedRefundNote, UNRECORDED_REFUND_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-in-flight";
+import { holdsUnrecordedReversalInvoice, NOT_AN_UNRECORDED_REVERSAL_INVOICE, UNRECORDED_REVERSAL_INVOICE_RETRY_REASON } from "@/lib/xero-unrecorded-reversal-invoice";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import {
   isStrayInvoiceAfterCloseOutcome,
@@ -194,9 +204,11 @@ async function refuseSubscriptionInvoiceRetryWithNothingToDo(chargeId: string): 
  * the outbox claim stays the one execution authority. A lost guard, or the
  * active-correlation-key index refusing a second live row (the caller's own
  * flow already queued this attempt again), is a 409. The claim also loses to a
- * resolve landing after the read (#3635, INV-INT-025), and says so through
- * `throwLostRetryClaim`. Applied-credit rows are retry-only and stay outside
- * this helper, with no resolved guard on their claim.
+ * resolve (#3635, INV-INT-025) or a mark non-replayable (ALP-1119) landing
+ * after the read, and says so through `throwLostRetryClaim`; and to an
+ * unrecorded reversal invoice named on the row after the read, whose code this
+ * write would clear (ALP-1102, `INV-INT-055`). Applied-credit rows are retry-only
+ * and stay outside this helper, with no resolved guard on their claim.
  *
  * #3994 review F1: a sibling for the same document (same correlation key) an
  * officer resolved after this row was queued makes the outbox cancel it unsent
@@ -223,7 +235,7 @@ async function requeueOutboxRowForRetry(
   // with a request the outbox cannot claim (`returnOutboxRowToPending`).
   const queued = await returnOutboxRowToPending({
     operationId,
-    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null },
+    where: { status: fromStatuses.length === 1 ? fromStatuses[0] : { in: fromStatuses }, manuallyResolvedAt: null, replayable: true, ...NOT_AN_UNRECORDED_REVERSAL_INVOICE },
     data: UNCLAIMED,
     request: requestPayload ? { replace: requestPayload as Prisma.InputJsonObject } : { keep: true },
   }).catch((error: unknown) => {
@@ -373,6 +385,34 @@ export class XeroOperationNotReplayableError extends XeroOperationRetryError {
 }
 
 /**
+ * ALP-1102 (`INV-INT-055`): the row names a reversal invoice Xero made that the
+ * app could not record. Nothing ran and a requeue would be refused too, so the
+ * queued-retry drain closes its row as skipped.
+ */
+export class XeroOperationUnrecordedReversalError extends XeroOperationRetryError {
+  constructor() {
+    super(UNRECORDED_REVERSAL_INVOICE_RETRY_REASON, 409);
+    this.name = "XeroOperationUnrecordedReversalError";
+  }
+}
+
+/** Why each document Xero made and the app could not record is not retried, and which rows hold one. Keyed on every such code, so another does not compile without its answer. */
+const UNRECORDED_DOCUMENT_RETRY = {
+  REFUND_NOTE_UNRECORDED: { heldBy: holdsUnrecordedRefundNote, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON },
+  REVERSAL_INVOICE_UNRECORDED: { heldBy: holdsUnrecordedReversalInvoice, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON },
+} satisfies Record<(typeof XERO_UNRECORDED_DOCUMENT_ERROR_CODES)[number], { heldBy: (row: RetryableOperation) => boolean; reason: string }>;
+
+function unrecordedDocumentRetryReason(operation: RetryableOperation): string | null {
+  return Object.values(UNRECORDED_DOCUMENT_RETRY).find(({ heldBy }) => heldBy(operation))?.reason ?? null;
+}
+
+/** Only the reversal's queued retry closes as skipped. A refund note's goes on closing FAILED, as it did before ALP-1102 (#4688). */
+function unsupportedRetryError(operation: RetryableOperation, reason: string | null | undefined): XeroOperationRetryError {
+  if (holdsUnrecordedReversalInvoice(operation)) return new XeroOperationUnrecordedReversalError();
+  return new XeroOperationRetryError(reason ?? "This Xero operation cannot be retried.");
+}
+
+/**
  * A retry claim matched nothing. If an officer resolved the row in between,
  * say so with the resolved error, so the queued-retry drain closes its row as
  * skipped rather than failed and nobody is told a second retry exists.
@@ -380,10 +420,11 @@ export class XeroOperationNotReplayableError extends XeroOperationRetryError {
 async function throwLostRetryClaim(operationId: string, message: string): Promise<never> {
   const current = await prisma.xeroSyncOperation.findUnique({
     where: { id: operationId },
-    select: { manuallyResolvedAt: true, queueType: true, requestPayload: true, replayable: true },
+    select: { manuallyResolvedAt: true, queueType: true, requestPayload: true, replayable: true, lastErrorCode: true },
   });
   if (current) refuseRetryIfResolvedInXero(current);
   if (current?.replayable === false) throw new XeroOperationNotReplayableError();
+  if (current && holdsUnrecordedReversalInvoice(current)) throw new XeroOperationUnrecordedReversalError();
   throw new XeroOperationRetryError(message, 409);
 }
 
@@ -855,8 +896,8 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
   if (isResolvedInXeroForRetry(operation)) {
     return { supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON };
   }
-  // #4688 (`INV-INT-035`): Xero made this row's note and the app could not record it.
-  if (holdsUnrecordedRefundNote(operation)) return { supported: false, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON };
+  const unrecorded = unrecordedDocumentRetryReason(operation);
+  if (unrecorded) return { supported: false, reason: unrecorded };
 
   if (!operation.replayable) {
     return {
@@ -1076,7 +1117,7 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
      * that failed in Xero sat FAILED forever while the booking's audit trail
      * already said the amount was being billed.
      *
-     * Retryable only from its QUEUED payload. A second ask bills one settled
+     * Retryable only from the payload it was QUEUED with. A second ask bills one settled
      * share, and that figure lives nowhere else - unlike the change's own
      * invoice, which can be rebuilt from the `BookingModification` row.
      * Rebuilding from the task's current `amountCents` would be a guess about
@@ -1089,20 +1130,16 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
      * only the refused request - making this branch dead in the one case it was
      * written for. That handler now keeps a second ask's queued payload and adds
      * the Xero body beside it, so the ordinary Xero-rejection path arrives here
-     * replayable. The refusal below is what remains: a row whose payload was
-     * destroyed some other way. It is deliberately not a rebuild.
+     * replayable. ALP-1119: an officer's Retry runs on a NEW row that never held
+     * the payload, so a row whose key names its review share is offered too, and
+     * is replayed from the queued row sharing that key (`planSupplementaryInvoiceRetry`,
+     * which refuses where none survives). The refusal below is what remains: a
+     * row with neither. It is deliberately not a rebuild.
      */
     if (operation.localModel === "ManualRefundTask" && operation.localId) {
-      const queuedSecondAsk = readQueuedOutboxPayload(operation.requestPayload);
-      return queuedSecondAsk?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
-        queuedSecondAsk.shortfallReviewTaskId &&
-        queuedSecondAsk.bookingModificationId
+      return secondAskMayBeRetried(operation)
         ? { supported: true, reason: null }
-        : {
-            supported: false,
-            reason:
-              "This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.",
-          };
+        : { supported: false, reason: SECOND_ASK_AMOUNTS_LOST_REASON };
     }
 
     return {
@@ -1276,7 +1313,7 @@ export async function retryXeroSyncOperation(
   if (!operation.replayable) throw new XeroOperationNotReplayableError(400);
   const retryMeta = getXeroOperationRetryMeta(operation);
   if (!retryMeta.supported) {
-    throw new XeroOperationRetryError(retryMeta.reason ?? "This Xero operation cannot be retried.");
+    throw unsupportedRetryError(operation, retryMeta.reason);
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
 
@@ -1344,14 +1381,18 @@ export async function retryXeroSyncOperation(
 
   // #3924 round 9: a late capture's released change invoice, so its worker's
   // note step runs (`releasedLateCaptureChangeInvoiceRequeuePayload`).
-  const releasedChangeInvoicePayload = releasedLateCaptureChangeInvoiceRequeuePayload(operation);
+  // ALP-1119: a retry's own row leads back to the row that was queued, and THAT row goes back to the outbox.
+  const releasedRow = (operation.status === "FAILED" ? await findSupplementaryRetrySource(operation) : null)?.row ?? operation;
+  const releasedChangeInvoicePayload = releasedLateCaptureChangeInvoiceRequeuePayload(releasedRow);
   if (releasedChangeInvoicePayload && (await isLateCaptureApprovalChangeInvoice(releasedChangeInvoicePayload))) {
     // Round 10: one already in Xero is marked resolved, never sent again.
-    const refusal = await linkedChangeInvoiceRetryRefusal(operation, releasedChangeInvoicePayload, format);
+    const refusal = await releasedChangeInvoiceRetryRefusal(operation, releasedRow, releasedChangeInvoicePayload, format);
     if (refusal) throw new XeroOperationRetryError(refusal, 409);
     // #3953 round 11: decided again under the change's anchor lock (a receipt recording its capture sets it unpaid there), and the stored payload kept - never written back from this earlier read.
-    if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: operation.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: operation.localId! });
-    await requeueOutboxRowForRetry(operation, null, ["FAILED"], "late card charge's change invoice");
+    if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: releasedRow.localId! });
+    // The clicked row is not the row requeued, so marking it non-replayable meanwhile is read here, last (ALP-1125 holds the instant before the write).
+    if (await isMarkedNonReplayable(operation.id)) throw new XeroOperationNotReplayableError();
+    await requeueOutboxRowForRetry(releasedRow, null, ["FAILED"], "late card charge's change invoice");
     return { message: "Queued the late card charge's change invoice for retry." };
   }
 
@@ -1409,6 +1450,9 @@ export async function retryXeroSyncOperation(
         operation.id,
         async (claim) => {
           const repair = partialInvoiceRepair;
+          // ALP-1119: a retry's own row holds no queued request; what the invoice pays for is on the row that was queued.
+          const queued = await findSupplementaryRetrySource(operation);
+          const receiptRow = queued ? { ...operation, requestPayload: queued.row.requestPayload } : operation;
           const close = (paymentOutcome: Record<string, unknown>, message: string, lostMessage = PARTIAL_REPAIR_CLAIM_LOST_MESSAGE) =>
             closeRepairOnClaim(claim, repairedPartialInvoiceCompletion(operation, repair.invoiceId, paymentOutcome), message, lostMessage);
           if (repair.amountCents === 0) {
@@ -1441,10 +1485,10 @@ export async function retryXeroSyncOperation(
               "The payment was already recorded in Xero; closed the operation without paying again.",
               "The payment is already recorded in Xero; retry once to close this operation.",
             );
-            await recordRepairCaptureReceipt(operation, repair, recorded.paymentId);
+            await recordRepairCaptureReceipt(receiptRow, repair, recorded.paymentId);
             return result;
           }
-          const gapSkip = await (await import("@/lib/credit-release-xero-payment")).skipPartialGapRepairPayment(operation, claim);
+          const gapSkip = await (await import("@/lib/xero-partial-gap-repair-payment")).skipPartialGapRepairPayment(operation, claim, queued ?? undefined);
           if (gapSkip) return close(gapSkip.paymentOutcome, gapSkip.message); // #4494: overlaps the credit-release sweep's share.
           const paymentId = await xero.createXeroPaymentForInvoice({
             localModel: operation.localModel!,
@@ -1463,7 +1507,7 @@ export async function retryXeroSyncOperation(
               ? "Repaired Xero booking invoice payment recording."
               : "Repaired Xero supplementary invoice payment recording.",
           );
-          await recordRepairCaptureReceipt(operation, repair, paymentId);
+          await recordRepairCaptureReceipt(receiptRow, repair, paymentId);
           return result;
         },
         { from: "PARTIAL" },
@@ -1630,19 +1674,18 @@ export async function retryXeroSyncOperation(
     }
 
     if (operation.localModel === "BookingModification") {
-      // Replay the enqueued payload's amounts when they survive (#1356,
-      // following the #1354 queued-payload-first rule): the Xero idempotency
-      // key embeds the amounts, so replaying the stored values keeps the key
-      // identical to the original attempt and Xero dedups instead of creating
-      // a second invoice. Only rebuild from the (signed) modification record
-      // when the payload was overwritten by a prior execution.
-      const queuedPayload = readQueuedOutboxPayload(operation.requestPayload);
+      // Replay the amounts the invoice was QUEUED with (#1356, following the
+      // #1354 queued-payload-first rule), from this row or (ALP-1119) the
+      // queued row its key leads back to: the Xero idempotency key embeds the
+      // amounts, so replaying them keeps the key identical to the original
+      // attempt and Xero dedups instead of creating a second invoice. Only a
+      // legacy row, whose queued request is gone and whose key is the change's
+      // own figures, is rebuilt from the (signed) modification record.
+      const plan = await planSupplementaryInvoiceRetry(operation);
+      if (plan?.kind === "refused") throw new XeroOperationRetryError(plan.reason, 409);
+      const source = plan?.kind === "replay" ? plan.source : null;
       const modification = await getBookingModificationRetryData(operation.localId!);
-      const queuedSupplementaryPayload =
-        queuedPayload?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE
-          ? queuedPayload
-          : null;
-      const amounts = queuedSupplementaryPayload ?? modification;
+      const amounts = source?.payload ?? modification;
       const netAmountCents = amounts.priceDiffCents + amounts.changeFeeCents;
       if (netAmountCents <= 0) {
         throw new XeroOperationRetryError(
@@ -1653,16 +1696,15 @@ export async function retryXeroSyncOperation(
       // (`payload.recordPayment ?? true`) — dropping it let the worker's
       // recordPayment=true default book a Xero Payment from the Stripe
       // clearing account for an uncaptured (e.g. Internet-Banking)
-      // supplementary invoice. When a prior execution overwrote the payload
-      // with the raw Xero request shape (the flag is gone), derive it from
-      // capture evidence: record only when a SUCCEEDED ADDITIONAL Stripe
+      // supplementary invoice. Where no queued payload survives (the flag is
+      // gone), derive it from capture evidence: record only when a SUCCEEDED ADDITIONAL Stripe
       // transaction on this booking matches the modification net and
       // postdates the modification (the additional intent is minted with the
       // edit, so an earlier same-amount capture belongs to another edit).
       // Never record cash without evidence — a skipped payment stays
       // recoverable via the PARTIAL invoice-repair path.
-      const recordPayment = queuedSupplementaryPayload
-        ? queuedSupplementaryPayload.recordPayment ?? true
+      const recordPayment = source
+        ? source.recordPayment
         : Boolean(
             await prisma.paymentTransaction.findFirst({
               where: {
@@ -1676,8 +1718,8 @@ export async function retryXeroSyncOperation(
               select: { id: true },
             })
           );
-      // #3953 round 9 (`INV-PAY-139`): asked again under the change's anchor lock - a capture's receipt may record it, or have set this row unpaid.
-      const replay = recordPayment ? await supplementaryReplayMayRecordPayment({ operationId: operation.id, bookingId: modification.bookingId, bookingModificationId: operation.localId! }) : null;
+      // #3953 round 9 (`INV-PAY-139`): asked again under the change's anchor lock - a capture's receipt may record it, or have set the queued row unpaid.
+      const replay = recordPayment ? await supplementaryReplayMayRecordPayment({ operationId: source?.row.id ?? operation.id, bookingId: modification.bookingId, bookingModificationId: operation.localId! }) : null;
       await xero.createXeroSupplementaryInvoice({
         bookingId: modification.bookingId,
         priceDiffCents: amounts.priceDiffCents,
@@ -1686,31 +1728,22 @@ export async function retryXeroSyncOperation(
         createdByMemberId,
         recordPayment: replay?.recordPayment ?? false,
         repairExistingLink: true,
-        captureIntentId: queuedSupplementaryPayload?.paymentIntentId, // #4525 review: the receipt names the capture this row queued
+        captureIntentId: source?.payload.paymentIntentId, // #4525 review: the receipt names the capture the invoice was queued with
         format,
       });
       if (replay?.raisedUnpaid) return { message: "Retried Xero supplementary invoice creation, raised unpaid: the card payment it would record is recorded by its own receipt, or overlaps a credit-release payment." };
-      return { message: "Retried Xero supplementary invoice creation." };
+      return { message: replayedSupplementaryInvoiceMessage(source) };
     }
 
     if (operation.localModel === "ManualRefundTask") {
-      // #3193 fix round: replay a SECOND ASK exactly as it was queued. The
-      // payload is the only record of the share it bills - which is why the
-      // create path preserves it through a failed attempt rather than replacing
-      // it with the refused Xero body. `getXeroOperationRetryMeta` has already
-      // refused the row if it no longer holds one; this re-check is the type
-      // narrowing, not a second policy.
-      const queuedPayload = readQueuedOutboxPayload(operation.requestPayload);
-      const secondAsk =
-        queuedPayload?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE &&
-        queuedPayload.shortfallReviewTaskId &&
-        queuedPayload.bookingModificationId
-          ? queuedPayload
-          : null;
-      if (!secondAsk?.shortfallReviewTaskId || !secondAsk.bookingModificationId) {
-        throw new XeroOperationRetryError(
-          "This second supplementary invoice cannot be replayed: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.",
-        );
+      // #3193 fix round: replay a SECOND ASK exactly as it was queued, from this
+      // row or (ALP-1119) the queued row its key leads back to. That payload is the
+      // only record of the share it bills, so `planSupplementaryInvoiceRetry`
+      // refuses where none survives, and nothing is ever rebuilt.
+      const plan = await planSupplementaryInvoiceRetry(operation);
+      const secondAsk = plan?.kind === "replay" ? plan.source.payload : null;
+      if (!secondAsk || !isSecondAskPayload(secondAsk)) {
+        throw new XeroOperationRetryError(plan?.kind === "refused" ? plan.reason : SECOND_ASK_AMOUNTS_LOST_REASON, 409);
       }
       await xero.createXeroSupplementaryInvoice({
         bookingId: secondAsk.bookingId,

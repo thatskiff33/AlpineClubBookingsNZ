@@ -21,11 +21,24 @@
  * - `settleOutlivedNoneNeeded`: an older release, back after a rollback or still
  *   running during a deploy, raises a note for money answered "none needed", or
  *   records a failure, and does neither of the above. The nightly run settles it.
+ * - `askAgainForReturnedMoney`: with $50 and $30 refunded, the $50's note voided
+ *   and the $30 since failed, the $30's note covers part of the $50, so an
+ *   answer was about $20. Once an officer names the reversal invoice they made
+ *   for the $30, that note covers nothing, and the other $30 of the $50 was
+ *   never asked about. It is asked about, whatever the answer was, and never
+ *   raised by itself. The same goes for a "none needed" trimmed to a spare,
+ *   which that cover may be why.
  *
  * STATED LIMIT: a cap is measured from the refunded total as it stands. Two $50
  * refunds, both notes voided, with the total $50 short (#3640): answering one
  * with a new note, or one already made, caps the other at $0, and once the
  * total is put right the app raises the other $50 with nobody asked.
+ *
+ * STATED LIMIT: the settled cents are what an officer answered about, not what
+ * the note was sent for. A new note is trimmed to what the payment still needs
+ * when it is sent, so if another refund fails while it is queued, a $30 answer
+ * may make a $20 note. If that $10 comes back later, the app raises it with
+ * nobody asked. The payment's total in Xero is right either way.
  *
  * All run under the caller's Payment row and take link rows last, `NOWAIT`: a
  * busy one throws, and the caller's whole transaction rolls back. All write
@@ -34,13 +47,13 @@
  */
 import { Prisma } from "@prisma/client";
 
-import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
-import { readPaymentVoids, type OutlivedNoneNeeded } from "@/lib/card-refund-void-cover";
-import type { CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
+import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SETTLED_KEY, CARD_REFUND_VOID_SHARE_KEY, readBankRefundVoidMarker, unsettledCardRefundVoidCents, type BankRefundVoidMarker, type BankRefundVoidMarkerOutcome } from "@/lib/bank-refund-void-marker";
+import { readPaymentVoids, type OutlivedNoneNeeded, type PaymentVoids } from "@/lib/card-refund-void-cover";
+import { readSettledVoidedNotes, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 /** Take these voided notes' link rows, in id order; a busy one throws (`isPostgresLockNotAvailable`). */
-export async function lockVoidedNoteLinks(tx: Prisma.TransactionClient, notes: readonly CardRefundVoidedNote[]): Promise<void> {
+export async function lockVoidedNoteLinks(tx: Prisma.TransactionClient, notes: ReadonlyArray<Pick<CardRefundVoidedNote, "link">>): Promise<void> {
   if (notes.length === 0) return;
   const ids = notes.map(({ link }) => link.id);
   await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE NOWAIT`;
@@ -132,16 +145,33 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   else await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
 }
 
-/** Take these notes' "none needed" back, so the officer is asked again, about `shareCents` at most, and told what was said. */
-async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: ReadonlyArray<Pick<OutlivedNoneNeeded, "note" | "shareCents">>): Promise<void> {
-  await lockVoidedNoteLinks(tx, noneNeeded.map(({ note }) => note));
-  for (const { note: { link }, shareCents } of noneNeeded) {
+/** What the officer is told they said of a note: one marked spare here was "none needed", trimmed to nothing (`trimToHeld`). */
+const answerOf = (marker: BankRefundVoidMarker): BankRefundVoidMarker => (marker.outcome === "spare" ? { ...marker, outcome: "none-needed" } : marker);
+
+/** The answers that left their money a credit note of its own. */
+const NOTED_OUTCOMES: ReadonlySet<BankRefundVoidMarkerOutcome> = new Set(["fresh-note", "recorded-in-xero"]);
+
+/**
+ * Take these notes' answers back, so the officer is asked again, about `shareCents` at most, and told what was said.
+ * What an answer gave a note of its own is added to the link's settled cents (`CARD_REFUND_VOID_SETTLED_KEY`) by the
+ * same write. A null on either side of `||` would null the whole metadata, the note's VOIDED status with it, so both
+ * sums fall back to nothing.
+ */
+async function takeAnswersBack(tx: Prisma.TransactionClient, answered: ReadonlyArray<{ note: Pick<CardRefundVoidedNote, "link">; shareCents: number | null }>): Promise<void> {
+  await lockVoidedNoteLinks(tx, answered.map(({ note }) => note));
+  for (const { note: { link }, shareCents } of answered) {
     const marker = readBankRefundVoidMarker(link.metadata);
-    const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: marker, ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
+    if (!marker) continue;
+    const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: answerOf(marker), ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
+    const settled = NOTED_OUTCOMES.has(marker.outcome)
+      ? Prisma.sql`|| jsonb_build_object(${CARD_REFUND_VOID_SETTLED_KEY}::text,
+             COALESCE(("metadata" ->> ${CARD_REFUND_VOID_SETTLED_KEY}::text)::int, 0)
+             + COALESCE(("metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'amountCents')::int, 0))`
+      : Prisma.empty;
     await tx.$executeRaw`
       UPDATE "XeroObjectLink"
-         SET "metadata" = ("metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${askedAgain}::jsonb
-       WHERE "id" = ${link.id} AND "metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = 'none-needed'`;
+         SET "metadata" = ("metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${askedAgain}::jsonb ${settled}
+       WHERE "id" = ${link.id} AND "metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text ->> 'outcome' = ${marker.outcome}`;
   }
 }
 
@@ -153,4 +183,68 @@ async function takeAnswersBack(tx: Prisma.TransactionClient, noneNeeded: Readonl
 export async function settleOutlivedNoneNeeded(tx: Prisma.TransactionClient, outlived: readonly OutlivedNoneNeeded[]): Promise<void> {
   await takeAnswersBack(tx, outlived.filter(({ askAgain }) => askAgain));
   await trimToHeld(tx, outlived.filter(({ askAgain }) => !askAgain).map(({ note }) => note));
+}
+
+/** A voided card refund note, and how much more of its own refund it could still be asked about. */
+interface NoteWithRoom {
+  link: CardRefundVoidedNote["link"];
+  /** What it stays asked about besides: nothing where that has a note, or was no longer owed one. */
+  askedCents: number;
+  roomCents: number;
+}
+
+/**
+ * What a note could still be asked about beyond `takenCents`, once its settled cents are off it. An amount that cannot
+ * be read leaves room for all of it: that errs towards asking, as the hold does.
+ */
+function roomBeyond({ link, amountCents }: Pick<CardRefundVoidedNote, "link" | "amountCents">, takenCents: number): number {
+  const unsettledCents = unsettledCardRefundVoidCents(amountCents, link.metadata);
+  return unsettledCents === null ? Number.POSITIVE_INFINITY : Math.max(0, unsettledCents - takenCents);
+}
+
+/** The payment's voided card refund notes, a close's left out, newest void first: an older one's refund may have had the newer note. */
+async function readNotesWithRoom(tx: Prisma.TransactionClient, voids: PaymentVoids): Promise<NoteWithRoom[]> {
+  const holding = voids.notes
+    .filter((note) => note.paidAnotherWayTaskId === null && note.capCents !== null)
+    .map((note) => ({ link: note.link, askedCents: note.capCents!, roomCents: roomBeyond(note, note.capCents!) }));
+  const settled = (await readSettledVoidedNotes(tx, voids.payment.id)).map((note) => ({ link: note.link, askedCents: 0, roomCents: roomBeyond(note, note.replacedCents ?? note.amountCents ?? 0) }));
+  return [...holding, ...settled]
+    .filter(({ roomCents }) => roomCents > 0)
+    .sort((a, b) => b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1));
+}
+
+/**
+ * After an officer's word took cover off the payment, so that more of its card
+ * refunds could be raised than `raisableBeforeCents`: ask about the difference
+ * on the voided notes it was refunded under, each up to its own amount less
+ * what earlier answers settled, and
+ * let none of it be raised by itself. "None needed" is taken back and asked
+ * about whole; "a new note" and "already made" are taken back for the rest
+ * alone, since what they were about has its note; one nobody answered, held to
+ * a share, may hold that much more; and a "none needed" trimmed to a spare
+ * while the cover stood is asked about too. What is left was under no voided
+ * note still to be answered for, and is raised as any missing note is. The caller holds
+ * `lock(1)` and the Payment row, and has written what took the cover off.
+ * Returns the cents asked about.
+ */
+export async function askAgainForReturnedMoney(tx: Prisma.TransactionClient, paymentId: string, raisableBeforeCents: number): Promise<number> {
+  const voids = await readPaymentVoids(tx, paymentId);
+  const returnedCents = (voids?.gap.cardNoteRaisableCents ?? 0) - raisableBeforeCents;
+  if (!voids || returnedCents <= 0) return 0;
+  let left = returnedCents;
+  const toAsk: Array<{ note: NoteWithRoom; shareCents: number }> = [];
+  for (const note of await readNotesWithRoom(tx, voids)) {
+    const cents = Math.min(note.roomCents, left);
+    if (cents > 0) toAsk.push({ note, shareCents: note.askedCents + cents });
+    left -= cents;
+  }
+  await lockVoidedNoteLinks(tx, toAsk.map(({ note }) => note));
+  await takeAnswersBack(tx, toAsk);
+  for (const { note: { link }, shareCents } of toAsk) {
+    await tx.$executeRaw`
+      UPDATE "XeroObjectLink"
+         SET "metadata" = jsonb_set("metadata", ARRAY[${CARD_REFUND_VOID_SHARE_KEY}]::text[], to_jsonb(${shareCents}::int))
+       WHERE "id" = ${link.id} AND "metadata" -> ${BANK_REFUND_VOID_MARKER_KEY}::text IS NULL`;
+  }
+  return returnedCents - left;
 }

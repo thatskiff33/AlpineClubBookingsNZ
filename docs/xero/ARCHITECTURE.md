@@ -1013,7 +1013,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | Change fee on a late primary invoice (#3502) | A supplementary invoice needs a primary one to supplement, so a change fee the card collected before the booking's primary invoice was raised (a credit-paid or card-plus-credit booking edited while its invoice operation was still pending or failed) is billed on no supplementary invoice. The primary invoice bills every fee recorded on the payment (`recordedChangeFeeCents`) on the one shared fee line (`changeFeeLineItem`), as [The change fee on a booking's primary invoice](#the-change-fee-on-a-bookings-primary-invoice-3750-inv-pay-119) describes, so its total equals the cash recorded plus the applied credit allocated against it and the fee is billed exactly once. |
 | Reduction against an unpaid ask (#3954, `INV-PAY-120`) | An increase's supplementary invoice waits `WAITING_PAYMENT` on its card ask and is never raised before the payment. The reduction reads what the parked invoices it retires would have billed, then CANCELS them in its own transaction (`ADDITIONAL_ASK_RETIRED_BY_REDUCTION`, never revived by a late capture, which is refunded). Which invoice billed the rest of the retired ask is read from evidence, not from which invoices happen to be parked yet (`unpaidAskBillingEvidence`): a request's own money by the asking edit's own answer to whether the primary invoice existed - the minting recovery's frozen `hadIssuedXeroInvoice`, or the one the door stamped on the request row (`PaymentTransaction.hadIssuedXeroInvoice`) - and money a request carried by the re-issue or fold its history names; a re-issue its own reduction was unsure of stays unsure. The offset comes off supplementary money first (`splitUnpaidAskOffsetForXero`). Decision A (owner, 9 Oct 2026): a smaller re-issued ask gets its own supplementary invoice, anchored on the reducing edit, for that money less the offset (never more than the ask), queued once the ask is minted and not retired since (withdrawn or failed; a paid one is still invoiced), waiting on its intent so it is marked paid on capture (`queueReissuedAskSupplementaryInvoice`). Where a later increase folded that re-issue into its own ask, the invoice waits on the increase's intent instead (`queueFoldedReissuedAskInvoices`), from its door's mint or its recovery's replay. The rest of the offset the primary invoice billed (owner decision 10 Oct 2026, "Auto credit note") takes an invoice-correction credit note for exactly that part (`unpaidAskBilledOffsetCents`), queued in the edit's own transaction (`queueReductionAskFollowUps`) and allocated against the primary invoice. It is scoped `UNPAID_ASK_BILLED_OFFSET_NOTE_SCOPE` on the per-share key slot, as #3809's give-back note is, so one reducing edit has one note however often it is replayed; it moved no cash, so the inbound sync leaves it out of the refunded total; and it is raised after the edit's own note - waiting while that note is queued or running, and while the edit expects one not yet queued, for up to six hours, looked at again every five minutes rather than on every outbox run, after which the repair pass hands it to a person (`unpaid-ask-billed-offset-order.ts`); a note the repair pass queues waits exactly when the edit expected an own note, as the edit recorded it on its history row with the same rule (#4049, `unpaidAskBilledOffsetOwnNoteExpected`): an edit that settled by giving back applied credit with nothing captured, or whose note an organiser's card refund raises, expected none, so the note does not wait. A history row written before #4049 has no answer; the repair pass carries one from an earlier operation of the note, else waits whenever a reduction note is due, which can hold the note six hours and hand it to a person but never raise it first. Where the evidence cannot be established (an answer never recorded, a carried figure that does not add up), nothing is credit-noted or invoiced on a guess: the offset the primary invoice may have billed (`unpaidAskBilledOffsetUnsureCents`) and what the re-issue's invoice may still owe (`reissuedAskInvoiceUnsureCents`) are recorded, and the repair pass lists them for a person. The reduction's own credit note covers only what it returned of money paid. The edit's history names every increase whose ask it retired - by a parked invoice's anchor, a waiting recovery, or the edit stamped on the retired request row (`PaymentTransaction.bookingModificationId`), so an ask retired before its increase queued its invoice is named too; the repair pass raises nothing for a named increase and checks the reduction instead (its re-issue invoice present, deferred while its recovery is open, folded into a later increase, or carried by a later reduction), and verifies or queues the billed-offset note (`scopedBilledOffsetNote`). |
 | A change's card capture nothing else records (#3953, `INV-PAY-139`) | A change made while the booking's primary invoice did not exist queues no supplementary invoice, because the primary is built later from the post-change price and bills the extra. A card capture of that change's ask that the primary's own payment did not record gets its own receipt: one `ADDITIONAL_CAPTURE_RECEIPT` outbox row per capture (entity `PAYMENT`, anchored on its `PaymentTransaction`, keyed `payment-intent:<pi>:additional-capture-receipt:v1`), found or created by `enqueueAdditionalCaptureReceiptOperation` (`additional-capture-receipt-enqueue.ts`) under the per-anchor supplementary-invoice lock on the change the capture pays for (else the booking). It is queued by the late-success release when it answers `none-queued` (outcome `receipt-queued`, counted in `released` so the webhook, the confirm route and a keep kick the outbox; a replay answers `already-released`), and by the primary's link save, before its gap check, for every captured change the invoice's recorded cash does not cover (`queueReceiptsForUnrecordedCaptures`) - so a capture that landed between the create's read and its link is covered too. Never on one paid by internet banking, nor on a cancelled booking save a late capture a treasurer kept, which only the keep's decision queues (#4324, `INV-PAY-144`; a replayed release there finds its row and answers `already-released`). **One recorder per capture** (review round 1, `additional-capture-recorder.ts`): the primary's create stores the captures its recorded cash covers, oldest first, and the one it reached part of (`paymentIntentIdsRecordedAtLink`, `partiallyRecordedCaptureAtLink`, from the snapshot's `capturesAtBuild`), so a replay whose invoice Xero recorded at an earlier figure covers fewer; the #3980 gap invoice pays itself only from cash no receipt row claims, no supplementary invoice records, and that is not the credit-release sweep's share (#4494, `INV-ADDPAY-046`) (round 3: one naming the capture, or the change's own invoice that records a payment; `readSupplementaryRecordedIntents`), measured from what the link stored the primary recorded rather than re-walked from its cash, and names the captures it took, with the cents, on its queued payload (`primaryInvoiceGap`, `coveredPaymentIntentIds`, `coveredCaptureCents`; `attributeGapCash`), which the supplementary handler keeps when it sends; and `readCaptureRecorder` - asked by the enqueue under the lock, by the worker before it plans, and by the repair tool - stands the receipt down where the primary, a supplementary invoice naming the capture that records a payment (round 5: one raised unpaid naming it - the repair tool's invoice for a priced edit - is the receipt's `CHANGE_INVOICE` target instead), a gap invoice covering all of it, or the change's own invoice that records a payment records it. Where the gap took only part of the capture, or the primary's payment reached part of it, the receipt records the rest (`alreadyRecordedCents`). The worker (`additional-capture-xero-receipt.ts`) plans one receipt per booking at a time through a planning gate (round 4): under the per-anchor supplementary-invoice lock on the booking it waits for a live receipt already stamped `ADDITIONAL_CAPTURE_RECEIPT_PLANNING`, or stamps its own row and goes on, so whichever takes the lock second waits whatever order the claims committed in - and none while the booking's invoice create runs; only LIVE running rows count (`liveRunningXeroOperationFilter`), so a dead one blocks nothing. A wait returns the row to `PENDING` with code `ADDITIONAL_CAPTURE_RECEIPT_WAITING`, and the outbox scan leaves it out for a minute (`outboxScanSpacesWaitingReceipts`) so it does not take the head of every kick. It records **at capture time against the invoice that bills the capture**, read from Xero: the gap invoice where the capture's change is one it bills for, otherwise the change's own supplementary invoice where it was raised unpaid (target `CHANGE_INVOICE`, round 3: it bills the change and records no payment, so the capture is its money) - waiting while either is `PENDING`, `RUNNING` or `WAITING_PAYMENT` - otherwise the primary, whose room is its AmountDue less the applied credit its card settle still allocates (`primaryInvoiceStripeCashCents`). One recorder per dollar (#4434): the capture less what another writer took is recorded across the invoices that bill it — unpaid invoices naming it, oldest first, then the gap invoice for the change, the change's own unpaid invoice, and the primary — each payment capped at that invoice's room, through `createXeroPaymentForInvoice` with reference `Stripe <pi>`, Xero key `payment-intent:<pi>:additional-capture-payment:<invoice>:v1`, dated the Stripe charge's club day, linked `ADDITIONAL_CAPTURE_PAYMENT` on the `PaymentTransaction` with the invoice in its metadata; cash left over is told to an officer. **Never twice:** the decision is stored in a short transaction under the per-anchor supplementary-invoice lock on the capture's change (round 6), after reading who records the capture again under it, and a supplementary invoice queued for the change under that same lock is raised unpaid where a capture of it has a receipt that is linked, running or carrying a decision (`anchorCaptureHasReceipt`), so the two never both record it (round 7: a capture whose ledger row carries no change stamp takes the change an officer's review charge names in its reason, `captureChangeId`; one no change can be read from stores under the booking's lock, refuses where a paid invoice on the booking names no capture, and a paying supplementary enqueue on that booking naming no capture takes the booking's lock before its anchor's and counts every such capture (round 9: an invoice naming its capture records that one alone, so it is never made unpaid by them); such a capture also refuses where a change of the booking has its invoice's Stripe payment linked in Xero and no live queued row naming a capture or marking a gap invoice explains it (an invoice from before #3641) - `docs/CONCURRENCY_AND_LOCKING.md`; round 8: a reaper-retired invoice the late-success release revives for the capture is revived unpaid, under the same lock, where the capture's receipt records it); a linked payment returns at once when every planned leg is linked (one leg, or a row that has not planned, still returns on any link); each leg's earlier payment is found by its reference and that leg's amount, with no active `CREDIT_RELEASE_PAYMENT` link on its id, and only linked (#4435, reused by #4434); the decision is stored on the row before Xero is called, and a retry sends it unchanged - first linking its own live payment if Xero already shows the same reference and receipt amount with no active `CREDIT_RELEASE_PAYMENT` link on its id (round 5, #4435) - and, where another invoice would now record the capture too, switching that invoice to raise unpaid if it has not sent (round 6, `switchUnsentRecorderUnpaid`; round 9: only the change's own invoice or one naming the capture, never a #3980 gap invoice, a FAILED one only where neither its row nor its response names a Xero invoice, and the officer is asked to check Xero either way) or telling an officer to check if it has; an officer's Retry of a change's invoice asks again under the change's lock whether it may still record the payment (`supplementaryReplayMayRecordPayment`; round 11: where a capture's receipt records it - its payment linked or its decision stored, never a bare running receipt (round 12) - the row is set unpaid there, so the receipt records against that invoice, and the Retry says it was raised unpaid; the late card charge's change-invoice requeue asks the same and keeps the stored payload) - and otherwise refusing with an officer alert where another document now records it before sending a new payment (round 4), and re-checking a primary decision's room net of applied credit - or refuses; it never picks another invoice. With no room on the primary and no gap invoice it runs #3980's own check (`recheckPrimaryInvoiceWorthGap`), which raises a missing gap, never a second, and never from this capture's cash (its receipt row claims it), and the receipt waits for that invoice. **Refuses** (`FAILED`, code `ADDITIONAL_CAPTURE_RECEIPT_REFUSED`, an `ADDITIONAL_CAPTURE_NOT_RECORDED` admin alert) where Xero does not return the invoice, it has nothing left due, the gap invoice for its change is not in Xero, the invoice's own Stripe payment is still owed (its create, or the gap invoice, PARTIAL with a payment fault and not resolved in Xero), or a retry finds the room gone (record by hand, then resolve); a capture no longer kept, or on a booking since cancelled or paid by internet banking, closes `CANCELLED`. Retry sends a FAILED row back to the outbox on its own row, its stored decision kept. A Stripe refund of the capture names the receipt's invoice on its refund note (`creditsInvoiceId`, from its payment link or its stored decision, `additional-capture-receipt-link.ts`); a note queued before the receipt reached a gap invoice is flagged to an officer when it completes. Every payment-wide note still names the primary. The repair tool reports `ADDITIONAL_CAPTURE_NOT_RECORDED_IN_XERO` ("card payment not recorded in Xero") for a change capture nothing records, and a dry-run finding when a receipt planned several legs and linked fewer, and queues the receipt (`QUEUE_ADDITIONAL_CAPTURE_RECEIPT`) - automatically only where the primary's figures say which captures its cash covered; a refused receipt is handed to an officer, a failed one retried; and its missing-supplementary-invoice action raises that invoice unpaid where the change's capture's receipt has recorded it or may be recording it (its payment linked, the row RUNNING, or a decision stored on it), never for one that has decided nothing, which then records against that unpaid invoice. A treasurer-kept change capture on a cancelled booking is recorded by this receipt where the primary bills its change, and a kept-capture invoice counts as that capture's recorder here (`readCaptureRecorder`, `anchorCaptureHasReceipt`); the repair tool names those the keep missed, `KEPT_LATE_CAPTURE_NOT_RECORDED_IN_XERO` (#4324, `INV-PAY-144`). |
-| Supplementary-invoice anchors | One booking change gets ONE supplementary invoice, anchored on its `BookingModification` — that anchor is what the enqueue's link-check and queued-check are scoped to, and what makes "one invoice per change" true rather than asserted. Since #3193 there is a second anchor: a `ManualRefundTask`, for the SECOND ASK — a settled financial-review share's own small invoice, raised when the change's invoice had already been sent and could not be raised to include it. It bills that share alone, never a total, and being on its own anchor is what keeps it out of every read scoped to the change. Same queue type, same handler, same advisory key namespace. **Only a SENT invoice buys one** (#3193 fix round): a row the outbox has merely claimed can return to the queue un-attempted and be raised to the combined total by the next settlement, which would then bill a separately-invoiced share twice - so the enqueue answers `short-sent` and `short-in-flight` separately and only the first raises anything. And because that anchor hides a second ask from the change's reads, it also hid it from the operator: `ManualRefundTask` is now a Xero local model, so the row opens on a record page, can be filtered for in the operations panel, and has a retry branch that replays it from its queued payload. |
+| Supplementary-invoice anchors | One booking change gets ONE supplementary invoice, anchored on its `BookingModification` — that anchor is what the enqueue's link-check and queued-check are scoped to, and what makes "one invoice per change" true rather than asserted. Since #3193 there is a second anchor: a `ManualRefundTask`, for the SECOND ASK — a settled financial-review share's own small invoice, raised when the change's invoice had already been sent and could not be raised to include it. It bills that share alone, never a total, and being on its own anchor is what keeps it out of every read scoped to the change. Same queue type, same handler, same advisory key namespace. **Only a SENT invoice buys one** (#3193 fix round): a row the outbox has merely claimed can return to the queue un-attempted and be raised to the combined total by the next settlement, which would then bill a separately-invoiced share twice - so the enqueue answers `short-sent` and `short-in-flight` separately and only the first raises anything. And because that anchor hides a second ask from the change's reads, it also hid it from the operator: `ManualRefundTask` is now a Xero local model, so the row opens on a record page, can be filtered for in the operations panel, and has a retry branch that replays it from its queued payload. **A retry bills what was queued** (ALP-1119, `INV-PAY-183`): an officer's Retry runs on a new row that holds only the Xero body, so a second Retry reads the amounts, captures and `recordPayment` back from the queued row sharing its anchor and correlation key (`xero-supplementary-invoice-retry-source.ts`, the one reader of the create replay, the second ask, a late capture's released change invoice and the PARTIAL repair), and refuses with a reason where that could bill part of the money or bill it twice. |
 | A superseded change's waiting invoice (#3403, `INV-PAY-140`) | A card change's supplementary invoice waits `WAITING_PAYMENT` on its own ask. When a later request supersedes that ask unpaid and carries its balance (`INV-PAY-098`), the invoice is re-pointed at the request that absorbed it - the first later row still payable or captured that no superseded-intent operation names (`supersededAskCarriers`) - by `followSupersededAskInvoicesToCarrier` (`superseded-ask-invoice-carry.ts`; owner decision 26 Oct 2026, "follow the money"), so that request's capture releases both invoices, each for its own amount, and a request never paid invoices nothing. It runs from the supersede's cancel step (worker and webhook; a superseded request captured late is refunded and carried on, so its refund hand-off runs it too), from every superseding minter before it returns its secret (a declined ask is carried at once, though its cancel, since #4422, may not finish then), from an edit's Xero leg that parks on an already-failed ask, from the booking repair when it queues that same waiting invoice, and from the waiting-invoice reaper before it would retire the invoice. Per change under the per-anchor supplementary-invoice lock on the change and on the carrier (booking first, else sorted), guarded on status, intent and correlation key; refused, the row left as it was, where the booking ended, the change is linked or has another outstanding invoice, or the carrier would bill more than it asks (what bills changes other than its own at most its `carriedAskCents`). A carrier already captured is released at once, unpaid where its own receipt already records the capture or is still queued to (a paid invoice moved onto it would otherwise read as the whole capture's recorder and stand that receipt down). The late-success release checks a capture against every invoice naming it together, never one at a time. The payload keeps the first intent (`parkedFromPaymentIntentId`), which a reduction reads to attribute the invoice to the superseded row's own money, and which a kept capture of that first intent no cancel row owns (a declined ask superseded before #4422 and paid from a stale tab) uses to take the invoice back before its release (`returnMovedInvoicesToCapturedIntent`), deciding again whether it records a payment for that capture. A change's invoice naming another capture never records this one, so where the carrier was paid first the stale-tab capture gets its own receipt; where the carrier is kept after the invoice went back, the change was paid twice and the carrier's release tells an officer once (`alertTakenBackInvoicesPaidAgain`). Never folded onto the later invoice: that double-bills wherever the earlier invoice issued (bank transfer queues each unpaid when priced, so nothing moves there). |
 
 ### Financial document builders (called only by the outbox worker and repair)
@@ -1091,6 +1091,7 @@ module every provider call goes through (`INV-OPS-013`). Shared JSON-guard micro
 | `xero-refund-note-status-recorder` | Read-only provider GETs that record each linked refund credit note's live Xero status onto ALL of its local links, active or not (`--record-statuses`; run automatically before `--apply`). Exists because inbound reconciliation structurally cannot stamp a status onto an inactive link, and the repair never reactivates an unknown-status note. |
 | `xero-refund-note-status` | The one home for "does this credit-note status still count as refund coverage?" (`VOIDED`/`DELETED` do not) and for reading a link's recorded status — shared by the inbound contribution math, `sumCoveredRefundCreditNoteCents`, cleanup, the drift report and the operator repair so no path can disagree (#2901). Also "does this create row count toward coverage?" (`countsTowardRefundNoteCoverage`, #4265): only its own note, never a refund request's. |
 | `xero-resolve-refund-note` | "Resolve by hand" on a FAILED payment refund-note create that names no note (#4421, `INV-INT-028`): which rows ask for the Xero note's number (`refundNoteResolveShape`, `resolveCreditNotePrompt`), the note's check (reusing `verifyHandMadeRefundNote`), the `lock(1)`-then-Payment-row claim that records it on the row and as the payment's link (`writeHandMadeRefundNoteLink`), refusing a retry that ran or a note any other create row or link records, and the withdrawal that retires both (alerting if it fails). It also carries the resolve route's refund-note half (`resolveRecordingRefundNote`, `withdrawRecordedNoteOrAlert`, `answerExistingResolveMark`), and `xero-operation-resolve-guards.ts` its other pre-mark checks and plain mark writes, so the route stays a thin handler. Its words live in `bank-refund-void-follow-up-copy.ts`; the operator reason bounds in `xero-operation-resolution.ts`. |
+| `xero-resolve-reversal-invoice` | "Resolve by hand" on a failed card refund's reversal invoice (ALP-1102, `INV-INT-054`): the operations list's question (`readResolveReversalPrompts`), the check of the invoice the officer made (`verifyHandMadeReversalInvoice`, sharing its reading rules with the refund note's in `xero-hand-made-document`), and the `lock(1)`-then-Payment-row claim that links it or records that none was made. Its words live in `xero-resolve-reversal-copy.ts`; which rows are still unsaid is `xero-card-refund-reversal-outbox.ts`'s. |
 | `xero-credit-sync-checker` | #2501 detect-and-warn reconciliation of **applied account credit**: compares each booking's stamped `BOOKING_APPLIED` sum (BookingApp's known credit, the same figure the #2483 email nets from) against its live Xero invoice `amountCredited`, and warns admins on drift with the exact per-booking amount. Read-only, idempotent, fail-safe. See "Credit-sync drift checker" below. |
 | `xero-cash-credit-conversion`, `xero-cash-credit-backing`, `xero-cash-credit-mismatches`, `xero-cash-credit-deductions` | #5204: turning a document into credit (the cap, the fresh Xero read, the document key), what each document still backs, the queue's out-of-step flags, and an officer's deduction of backed credit. See "Turning a document into credit (#5204)" below. |
 | `own-money-receipt`, `own-money-overpayment-payload`, `xero-own-money-overpayment`, `own-money-receipt-findings` | #5527: a member's own money recorded as a Xero receive overpayment: the waiting-lot rule and the queueing, the outbox payload, the worker that creates or adopts the receipt and stamps the lot, and the unmatched and possible-duplicate checks. See "A member's own money recorded as a receipt (#5527)" below. |
@@ -1635,7 +1636,8 @@ note.
    whose settlement already points at an invoice raises nothing and closes its
    claimed row SUCCEEDED on that invoice (#4710), never left RUNNING. Mark non-replayable writes only onto a FAILED or
    PARTIAL row, so a retry that claimed it after the officer's read gets the
-   409 "a retry is running"; a queued retry of a row marked not replayable is
+   409 "a retry is running", and a supplementary invoice also queued or being
+   sent on another row under its key gets a 409 too (ALP-1119); a queued retry of a row marked not replayable is
    closed as skipped. Rows repaired before this release stay partly
    completed; retry them once and they close.
 
@@ -2456,11 +2458,23 @@ quantified cash, clamped to the receipt's figure (#1357/#1459, which since
 matched to one invoice, to the invoice's remaining cash (#1505): a mixed
 cash+allocation invoice credits only the cash portion, the admin alert names
 both amounts so the allocation source gets verified (since #3979 the invoice's
-total less the member's own applied credit, against the cash), and verified cash
-arriving after a mint alerts with the delta (it never credits automatically).
+total less the member's own applied credit, against the cash). Verified cash
+arriving after a mint, or after an organisation's hand-back, never credits
+automatically: it raises one hand-back task for the excess and a further receipt
+(ALP-1117, `INV-PAY-025`). The task is the record; the email about it is
+best-effort, and a crash just after the commit loses it. When a member's extra is marked paid
+back, the payment's refunded total may leave out the earlier account credit until
+the refund's own note is in Xero, so approve no refund appeal before then.
+It needs an earlier transfer on record as late, so three cases still raise
+nothing: a booking paid before it was cancelled (the policy settled that money,
+ALP-1131); a first transfer that left nothing to credit or hand back (officers
+were told to check it); and an organisation's booking cancelled for want of beds
+in v0.15.0 or older, which has no task (the ALP-1111 report lists it).
 Two never-settled payments on one invoice each mint no more than the invoice's
 cash NOT already minted for the other (a defensive invariant — no app flow
-produces that shape; the remaining-cash read-back happens inside each payment's
+produces that shape: `Payment.xeroInvoiceId` is unique and the settle writes it,
+so the second payment's settle is refused, rolls back and fails the event for an
+operator; the remaining-cash read-back happens inside each payment's
 reconcile transaction under the shared advisory lock, so it stays idempotent
 under retry, and a capped mint raises the same loud alert, never a silent
 overmint). An organisation's booking is credited by neither arm: both raise one
@@ -2768,7 +2782,8 @@ account-credit note, because an organisation has no account to hold it. They
 put on the rows only what fits beside the cash to be handed back, so recording
 the hand-back is never refused because of it. When Xero says cash arrived but not
 how much, the task is for the receipt less the invoice corrections: $200 where a
-$300 invoice was corrected by $100. That takes off the larger of what the invoice
+$300 invoice was corrected by $100. A member's account credit is sized the same
+way (`lateCashCents`, ALP-1117). That takes off the larger of what the invoice
 lists and what the app has stored, never both, because they are usually two
 readings of the same notes. An invoice that carries several payments lists no
 share for each, so only the stored figure counts there. **With no cash figure
@@ -2778,14 +2793,20 @@ correction sits on another booking's invoice. That is why the task and the alert
 say nobody has read that figure and tell the officer to check the bank statement
 before anyone pays or closes it, as they do when only part of the cash could be
 read. If a different amount arrived, the task is dismissed as raised in error and
-the credit note is raised by hand.
+the credit note is raised by hand. **When Xero later gives the cash in full**,
+anything above what the task was raised for is owed by a task of its own, for a
+member's credit too (`INV-PAY-025`). The figure a task was raised for, the first
+or a later one, counts as dealt with even if the task was dismissed. So once a
+wrong amount in Xero has been corrected and its task dismissed as raised in
+error, real money up to that amount raises nothing: an officer checks the
+invoice by hand when more money arrives on it (ALP-1136 is the fix).
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is
 cancelled, before or by that settle (the cash becomes account credit and writes
 no row); one counted when cash is settled for an organisation's booking already cancelled
 whose payment has a part-payment review, open or closed (the cash goes to that
-review, so no hand-back task is raised); and one on a transfer refunded in full
+review, so no hand-back task is raised, for that transfer or a later one); and one on a transfer refunded in full
 that an earlier release cancelled. A refund on a row, written before or after
 the correction was counted, then leaves the total low by at most the correction
 until that refund's own note is in Xero. A cancel that rightly credited $200 of
@@ -3150,6 +3171,62 @@ on `manuallyResolvedAt`.
   not the listing) and asks the treasurer. A refund request's note (#4391), a row that already names its note
   and every other row resolve as before. Legacy: a row resolved before #4421
   names no note and stays so - nothing can backfill a number nobody recorded.
+- **A failed card refund's reversal resolved by hand says whether its invoice was
+  made (ALP-1102, `INV-INT-054`).** The failed refund's credit note stops
+  covering the payment's other refunds only once its reversal is linked, and a
+  row resolved by hand is never run again. So Resolve asks for the number of the
+  invoice made in Xero, or that none was made
+  (`resolveReversalInvoice`, `xero-resolve-reversal-invoice.ts`).
+  - *Its number* is checked in Xero before any transaction, then linked with the
+    worker's own role and metadata, so every reader of cover, and a later void,
+    treats it as the worker's.
+  - *None was made* is kept on the row (`noReversalInvoiceMade` in its response
+    payload). The credit note still stands in Xero and goes on counting, so no
+    second note is raised beside it.
+  - *Neither*, on a row resolved by an older release: the reversal counts as
+    still on its way (`readPendingCardRefundReversalCents`), the row stays on the
+    active failure list and in the health counts (`failuresToActOnWhere`), and no
+    voided card refund note on the payment can be answered until an officer says.
+
+  Either answer carries the row's `updatedAt` as the officer saw it, and is
+  refused if the row has changed since: it may name a late invoice by then.
+
+  With a $50 note voided and a $30 refund failed after its own note, the two
+  answers leave Xero holding the same $80 the member was paid:
+
+  | Said | Asked about the voided $50 note | Xero ends with |
+  | --- | --- | --- |
+  | The $30 reversal was made | $50 | $30 note, less the $30 reversal, a $30 bank note and a $50 new note |
+  | None was made | $20 | the $30 note, a $30 bank note and a $20 new note |
+
+  A number can come after an officer answered about the voided note at $20. In
+  the same transaction `askAgainForReturnedMoney`
+  (`card-refund-void-settle.ts`) asks again about the $30 it uncovered, and
+  nothing raises it by itself. The invoice is read once more after the commit, so
+  a void that landed in between retires its link.
+
+  The app's own run can stall in Xero past the stale reset, or past "Mark
+  failed", and come back with its invoice after the row was resolved.
+  `recordCreatedReversalInvoice` (`xero-reversal-invoice-record.ts`) never links
+  that invoice over an officer's answer: two would reverse one refund twice.
+  After a number, the officer's invoice stands. After "none was made", that
+  answer is taken back and the row asks again, naming the invoice. The officers
+  are alerted and an audit row is written, as for a late credit note
+  (`traceLateXeroObject`), and the queue counts the run as skipped. Neither is
+  certain: both come after the commit, so a crash in between loses them, and with
+  them the only report of a second invoice (the limits are in
+  [the locking guide](../CONCURRENCY_AND_LOCKING.md#resolve-by-hand-says-whether-a-reversal-invoice-was-made-alp-1102)).
+
+  *An invoice Xero made that the app did not record* (`INV-INT-055`) is named on
+  its row under the code `REVERSAL_INVOICE_UNRECORDED`, by its Xero id and link
+  and never its number, which the redactor would blank along with the whole
+  message. The panel explains that code by its own words, links to the invoice,
+  and offers no Retry. The officer gives its number, or voids it in Xero and says
+  none was made. The app reads it in Xero before taking "none was made" or another
+  number, and refuses while it is live or cannot be read; not where it is on
+  record as another failed refund's reversal, which is rightly live. Giving the
+  number links the invoice, but the app never makes the Stripe receipt against an
+  invoice an officer gave, so they record that payment in Xero.
 - **A stalled create never overwrites the officer's note (#4426,
   `INV-INT-028`, `INV-INT-029`).** A create can stall in Xero past the stale
   threshold, be marked failed, and be resolved by hand recording the note the
@@ -3722,7 +3799,8 @@ payment is held.
 missing-note list is read, a voided note other notes have replaced is marked
 `bankRefundVoid: { outcome: "spare" }` on its link, so it cannot hold a later
 refund. Until that run a new refund on such a payment may be asked about rather
-than raised. The mark is for good, and holding nothing is not being covered:
+than raised. Nothing takes the nightly mark off again, and holding nothing is not
+being covered:
 another voided note may have taken the gap, or a refund may have failed. So a
 card note is a spare only when the card gap is zero and live notes add up to
 every refund the payment made, including those that failed, those of a capture
@@ -3731,8 +3809,8 @@ close's note, only when the close's own live notes answer it. A note left
 unmarked may be asked about later, which is the safer error. That can go on for
 good on a payment with a failed refund (even one retried and noted), a refund of
 a capture Xero never received, account credit, or money handed back for an edit:
-no live note answers those, and none is taken off, because a mark made on a
-wrong figure would be for good. Nothing is marked while a card refund's reversal
+no live note answers those, and none is taken off, because nothing would put
+right a mark made on a wrong figure. Nothing is marked while a card refund's reversal
 is on its way to Xero (`INV-PAY-151`), which takes cover away when it lands, or
 within an hour of an officer's resolve on the payment, which can still be
 withdrawn. Locks:
@@ -3794,6 +3872,18 @@ read, so:
   the reason given before (`cardRefundVoidAskedAgain` on the link): kept, it
   could hold back the refund sent again, and trimmed, it could have a note made
   for money the officer said needs none;
+- when an officer gives the number of a failed refund's reversal invoice, that
+  refund's note covers nothing more, and what it covered of a voided note's
+  refund is asked about (`askAgainForReturnedMoney`): "none needed" is taken back
+  and asked whole, even one an answer trimmed to a spare (never one the nightly run
+  marked: live notes covered every refund then, so the money is a later refund's),
+  a new or recorded note for the rest alone, and a capped note
+  may hold that much more. Each note takes no more than its own amount less what
+  earlier answers noted: each "a new note" or "already made" taken back adds its
+  cents to `cardRefundVoidSettledCents` on the link, which never comes down and
+  comes off every later share. So a $50 note answered at $20 and then at $30 has no
+  room for a third return. Money under no voided note is raised as any missing
+  note is;
 - an older release, during a deploy or after a rollback, does neither: it raises
   a note for money answered "none needed", or records a failure, and leaves the
   answer at its old amount. The nightly run settles that
@@ -3815,8 +3905,10 @@ read, so:
 **None is needed** is refused while a failed card refund on the payment is still
 to be sent again or closed, or its close's reversal invoice is still to reach
 Xero, and another note covers part of what is refunded: the amount shown would
-grow, and the rest would be raised with nobody asked. A reversal invoice resolved
-by hand no longer counts, or the answer could be refused for good. A "Paid
+grow, and the rest would be raised with nobody asked. One resolved by hand
+without saying whether it was made refuses all three answers until an officer
+says so on the Xero operations list (`INV-INT-054`); one said not to have been
+made is waited on no longer. A "Paid
 another way" close's own note is never refused this way: no card refund changes
 what the bank paid. The other two answers are taken as usual, unless another unanswered
 voided note of the payment's card refunds holds less than it could: they would
@@ -4115,7 +4207,12 @@ The answer is yes when:
   that cash when it runs would floor at nothing - the "payment-wide figure
   floors at 0" the blueprint names. The charge row is asked, not the refund,
   so a card refund landing between the completion and its note's run cannot
-  shrink the note.
+  shrink the note;
+- **or the booking has account credit from late cash (ALP-1117).** A canonical
+  note is sized as the refunded total less the booking's account credit, but
+  that credit was never in the refunded total, so it would come off this
+  hand-back. $120 credited and then $180 paid back would send a $60 note; on
+  its own task the note is $180. The credit's own note is separate and unchanged.
 
 **Its cash counts beside its note.** A hand-back noted this way is noted bank
 cash in `readPaidAnotherWayCash`, as a close is. Without that, on a payment

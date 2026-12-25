@@ -1,0 +1,240 @@
+/**
+ * A later bank transfer on a cancelled booking's invoice (ALP-1117,
+ * `INV-PAY-025`): each decision of the rule, on a fake store. The
+ * settle, the overlaps and the ledger run on PostgreSQL in
+ * `later-cash-after-cancel.realdb.test.ts`.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { ORGANISATION_LATE_CASH_REASON_V0_15 } from "./support/organisation-late-cash";
+
+const mocks = vi.hoisted(() => ({
+  creditedCents: vi.fn(),
+  retirePendingClearingNote: vi.fn(),
+  postHandBackObligation: vi.fn(),
+  reconcilePaymentAggregates: vi.fn(),
+  refundedCentsNoRowShows: vi.fn(),
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/internet-banking-late-cash-credit", () => ({ sumInternetBankingMintedCentsForBookings: mocks.creditedCents }));
+vi.mock("@/lib/invoice-clearing-note-evidence", () => ({ retirePendingClearingNote: mocks.retirePendingClearingNote, hasInvoiceClearingNote: vi.fn() }));
+vi.mock("@/lib/member-money/doors", () => ({ postHandBackObligation: mocks.postHandBackObligation }));
+vi.mock("@/lib/payment-transactions", () => ({ reconcilePaymentAggregates: mocks.reconcilePaymentAggregates }));
+vi.mock("@/lib/xero-inbound/organisation-hand-back-fold", () => ({ refundedCentsNoRowShows: mocks.refundedCentsNoRowShows, foldCorrectionBesideHandBack: vi.fn() }));
+
+import { laterCashHandBackOccurrenceKey, lateCashNoted } from "@/lib/late-cash-task-marks";
+import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-reason-sentences";
+import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
+import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
+import { lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
+import { lateCashCents, ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
+
+type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
+type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
+
+const task = (cents: number, overrides: Record<string, unknown> = {}) =>
+  ({ kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
+const receipt = (amountCents: number, reason: string | null = IB_RECEIPT_FROM_CASH_REASON, overrides: Record<string, unknown> = {}) =>
+  ({ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason, amountCents, ...overrides }) as Receipts[number];
+const handled = (creditedCents: number, tasks: Tasks, receipts: Receipts = []) => lateCashHandledCents({ creditedCents, tasks, receipts });
+
+describe("what a cancellation already credited or handed back (ALP-1117)", () => {
+  it.each([
+    ["nothing on record", []],
+    ["a cancellation's own hand-back for cash that came first", [task(12_000, { reason: "Booking X was cancelled." })]],
+    ["a part-payment review", [task(12_000, { partPaymentReviewPaymentId: "payment-1" })]],
+    ["an edit's hand-back", [task(12_000, { occurrenceKey: "edit-refund-hand-back:mod-1" })]],
+  ])("MUTATION: answers nothing when no transfer is on record as late: %s", (_name, tasks) => {
+    expect(handled(0, tasks)).toBeNull();
+  });
+
+  it("counts a member's late-cash credit, and an organisation's late-cash task", () => {
+    expect(handled(12_000, [])).toBe(12_000);
+    expect(handled(0, [task(12_000)])).toBe(12_000);
+  });
+
+  it("knows a later transfer's task by its key, and counts it beside the credit", () => {
+    expect(handled(12_000, [task(18_000, { occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 30_000), reason: "More money." })])).toBe(30_000);
+  });
+
+  it.each(["OPEN", "COMPLETED", "DISMISSED"])("MUTATION: counts a task that is %s", (status) => {
+    expect(handled(0, [task(12_000, { status })])).toBe(12_000);
+  });
+
+  it("MUTATION: knows a late-cash task raised by v0.15.0 or older, whose sentence was another", () => {
+    expect(handled(0, [task(12_000, { reason: ORGANISATION_LATE_CASH_REASON_V0_15 })])).toBe(12_000);
+  });
+
+  it("MUTATION: counts a dismissed hand-back and the approved request that paid it once, at the larger", () => {
+    const appeal = (cents: number, status = "OPEN") => task(cents, { occurrenceKey: refundRequestHandBackOccurrenceKey("request-1"), reason: "Appeal", status });
+    expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(12_000)])).toBe(12_000);
+    expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(15_000)])).toBe(15_000);
+    expect(handled(0, [task(12_000, { status: "DISMISSED" }), appeal(15_000, "DISMISSED")])).toBe(12_000);
+  });
+
+  it.each([
+    ["a card payment captured late", { kind: "DELETED_BOOKING_LATE_CAPTURE", reason: "Captured after the booking was deleted." }],
+    ["one from before tasks had a kind", { kind: null, reason: automaticCancelledBookingRefundTaskReasons("intent-1")[0] }],
+    ["an edit's review", { kind: "EDIT_FINANCIAL_REVIEW", reason: "Review." }],
+    ["a card refund that fell short", { occurrenceKey: cancelCardShortfallOccurrenceKey("booking-1", "bank"), reason: "Shortfall." }],
+  ])("MUTATION: a task that is not this cancellation's own hand-back is not money given back for the invoice: %s", (_name, overrides) => {
+    expect(handled(12_000, [task(4_000, overrides)])).toBe(12_000);
+  });
+
+  it("MUTATION: never reads less than receipts sized from the cash, but a receipt kept at the stored figure cannot say", () => {
+    expect(handled(0, [task(4_000)], [receipt(12_000)])).toBe(12_000);
+    expect(handled(0, [task(4_000)], [receipt(12_000, IB_RECEIPT_KEPT_REASON)])).toBe(4_000);
+  });
+});
+
+describe("the cash no receipt holds yet (ALP-1117)", () => {
+  const lacking = (receipts: Receipts, listedCorrectionCents = 0) => unreceiptedCents({ bookingCashCents: 30_000, receipts, listedCorrectionCents });
+
+  it("is what the captured bank receipts leave over", () => {
+    expect(lacking([receipt(12_000)])).toBe(18_000);
+    expect(lacking([receipt(12_000), receipt(18_000, IB_LATER_CASH_REASON)])).toBe(0);
+    expect(lacking([receipt(12_000), receipt(18_000, null, { status: "PENDING" })])).toBe(18_000);
+    expect(lacking([receipt(12_000), receipt(18_000, null, { source: "STRIPE" })])).toBe(18_000);
+  });
+
+  it("MUTATION: takes the corrections out of a receipt kept at the stored figure, and only of that", () => {
+    expect(lacking([receipt(30_000, IB_RECEIPT_KEPT_REASON)], 10_000)).toBe(10_000);
+    expect(lacking([receipt(20_000)], 10_000)).toBe(10_000);
+  });
+
+  it("MUTATION: a later transfer's own receipt does not change what the first one says about corrections", () => {
+    expect(receiptCountsInvoiceCorrections([receipt(30_000, IB_RECEIPT_KEPT_REASON), receipt(5_000, IB_LATER_CASH_REASON)])).toBe(true);
+    expect(receiptCountsInvoiceCorrections([receipt(12_000), receipt(5_000, IB_LATER_CASH_REASON)])).toBe(false);
+    expect(receiptCountsInvoiceCorrections([receipt(5_000, IB_LATER_CASH_REASON)])).toBe(false);
+  });
+});
+
+describe("owing a later transfer back (ALP-1117)", () => {
+  const taskFindMany = vi.fn();
+  const taskCreate = vi.fn();
+  const receiptFindMany = vi.fn();
+  const receiptCreate = vi.fn();
+  const tx = { manualRefundTask: { findMany: taskFindMany, create: taskCreate }, paymentTransaction: { findMany: receiptFindMany, create: receiptCreate } } as never;
+  const journal = { journal: true } as never;
+  const owe = (knownCents: number, overrides: Record<string, unknown> = {}) =>
+    oweLaterCashAfterCancel(tx, {
+      payment: { id: "payment-1", bookingId: "booking-1", reference: "BOOKING-1" },
+      journal,
+      invoice: { id: "invoice-1", number: "INV-1" },
+      cash: { knownCents, complete: true },
+      otherBookingsCents: 0,
+      listedCorrections: [],
+      ...overrides,
+    } as Parameters<typeof oweLaterCashAfterCancel>[1]);
+  const wroteNothing = () => {
+    expect(taskCreate).not.toHaveBeenCalled();
+    expect(receiptCreate).not.toHaveBeenCalled();
+    expect(mocks.postHandBackObligation).not.toHaveBeenCalled();
+    expect(mocks.retirePendingClearingNote).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.creditedCents.mockResolvedValue(0);
+    taskFindMany.mockResolvedValue([task(12_000)]);
+    receiptFindMany.mockResolvedValue([receipt(12_000)]);
+    taskCreate.mockResolvedValue({ id: "task-later" });
+    receiptCreate.mockResolvedValue({ id: "receipt-later" });
+  });
+
+  it("raises one keyed task for the 180 dollars, a receipt that holds it and the debt", async () => {
+    await expect(owe(30_000)).resolves.toEqual({ cents: 18_000, invoiceCashCents: 30_000, alreadyHandledCents: 12_000, receiptId: "receipt-later" });
+    expect(taskCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ bookingId: "booking-1", paymentId: "payment-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "later-cash-hand-back:payment-1:30000", amountCents: 18_000, raisedAmountCents: 18_000 }),
+      select: { id: true },
+    });
+    expect(receiptCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ paymentId: "payment-1", kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: 18_000, reason: IB_LATER_CASH_REASON }),
+      select: { id: true },
+    });
+    expect(mocks.reconcilePaymentAggregates).toHaveBeenCalledExactlyOnceWith({ paymentId: "payment-1", store: tx });
+    expect(mocks.retirePendingClearingNote).toHaveBeenCalledExactlyOnceWith(tx, "booking-1");
+    expect(mocks.postHandBackObligation).toHaveBeenCalledExactlyOnceWith(tx, journal, { bookingId: "booking-1", taskId: "task-later", amountCents: 18_000, origin: "XERO", debtorRead: "plain" });
+  });
+
+  it("MUTATION: the task says what the invoice shows, whole, within the length a task's reason may have", async () => {
+    await owe(30_000);
+    const { reason } = (taskCreate.mock.calls[0][0] as { data: { reason: string } }).data;
+    expect(reason).toContain("Its Xero invoice now shows more money than was dealt with: this task is for the difference.");
+    // Its last words are there, so nothing was cut off the end.
+    expect(reason).toMatch(/if it was already added as account credit by hand, as "Raised in error"\.$/);
+    expect(reason.length).toBeLessThanOrEqual(MANUAL_REFUND_TASK_REASON_MAX);
+  });
+
+  it("MUTATION: raises nothing until the invoice's cash can be read in full", async () => {
+    await expect(owe(30_000, { cash: { knownCents: 30_000, complete: false } })).resolves.toBeNull();
+    wroteNothing();
+  });
+
+  it("MUTATION: raises nothing when no earlier transfer is on record as late", async () => {
+    taskFindMany.mockResolvedValue([]);
+    await expect(owe(30_000)).resolves.toBeNull();
+    wroteNothing();
+  });
+
+  it.each([12_000, 9_000])("raises nothing for %s cents already dealt with", async (cents) => {
+    await expect(owe(cents)).resolves.toBeNull();
+    wroteNothing();
+  });
+
+  it("MUTATION: raises nothing twice for one cash total, even once an officer's reopen lowered the task", async () => {
+    receiptFindMany.mockResolvedValue([receipt(30_000, IB_RECEIPT_KEPT_REASON)]);
+    taskFindMany.mockResolvedValue([task(12_000), task(8_000, { occurrenceKey: laterCashHandBackOccurrenceKey("payment-1", 30_000) })]);
+    await expect(owe(30_000)).resolves.toBeNull();
+    wroteNothing();
+  });
+
+  it("MUTATION: leaves out what other bookings on the invoice were credited", async () => {
+    await expect(owe(30_000, { otherBookingsCents: 10_000 })).resolves.toMatchObject({ cents: 8_000, alreadyHandledCents: 12_000 });
+  });
+
+  it("writes no receipt when the receipts hold the cash already, and no debt when the booking keeps no journal", async () => {
+    receiptFindMany.mockResolvedValue([receipt(30_000, IB_RECEIPT_KEPT_REASON)]);
+    await expect(owe(30_000, { journal: null })).resolves.toMatchObject({ cents: 18_000, receiptId: null });
+    expect(receiptCreate).not.toHaveBeenCalled();
+    expect(mocks.reconcilePaymentAggregates).not.toHaveBeenCalled();
+    expect(mocks.postHandBackObligation).not.toHaveBeenCalled();
+    expect(taskCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the officers the extra, the invoice's cash and what was dealt with before", () => {
+    const alert = laterCashAlert({ cents: 18_000, invoiceCashCents: 30_000, alreadyHandledCents: 12_000, receiptId: null }, CLUB_FORMAT_TEST);
+    expect(alert.amountCents).toBe(18_000);
+    // It may be an invoice changed in Xero, not a new transfer, so it says what the invoice holds and not what arrived.
+    expect(alert.errorMessage).toMatch(/^The invoice of a cancelled booking holds \$180\.00 of Internet Banking cash that has not been dealt with \(/);
+    for (const text of ["$180.00", "$300.00", "$120.00", "manual refund task has been raised"]) expect(alert.errorMessage).toContain(text);
+  });
+});
+
+describe("the late cents a cancelled booking is credited or owed (ALP-1117)", () => {
+  const sized = (cashUnread: boolean, countedCents: number, listedCents: number[]) => {
+    mocks.refundedCentsNoRowShows.mockResolvedValue(countedCents);
+    return lateCashCents({} as never, "payment-1", { mintableCents: 30_000, cashUnread }, listedCents.map((appliedCents, index) => ({ id: `note-${index}`, appliedCents })));
+  };
+
+  it("is Xero's figure when it gave one, whatever was corrected", async () => {
+    await expect(sized(false, 10_000, [10_000])).resolves.toBe(30_000);
+  });
+
+  it.each([
+    ["the stored total's reading", 10_000, [], 20_000],
+    ["the invoice's list", 0, [4_000, 6_000], 20_000],
+    ["the larger of the two, never both", 10_000, [10_000], 20_000],
+    ["everything, never below zero", 0, [40_000], 0],
+  ])("MUTATION: with no amount to read, takes the corrections off: %s", async (_name, counted, listed, expected) => {
+    await expect(sized(true, counted, listed)).resolves.toBe(expected);
+  });
+});
+
+it("compares a review's noted cash by its date and its cents (ALP-1117)", () => {
+  const at = new Date("2026-07-01T00:00:00.000Z");
+  expect(lateCashNoted(null)).toBe(lateCashNoted({ partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null }));
+  expect(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 12_000 })).not.toBe(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 30_000 }));
+  expect(lateCashNoted({ partPaymentReviewXeroPaidAt: at, partPaymentReviewXeroPaidCents: 0 })).not.toBe(lateCashNoted(null));
+});

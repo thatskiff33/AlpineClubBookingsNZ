@@ -190,6 +190,44 @@ describe("Admin waitlist page", () => {
     expect(recoveryLink.getAttribute("href")).toBe(adminHref("email-deliverability"));
   });
 
+  it("says an unconfirmed offer email may already have arrived, and to check before sending it again (ALP-1124)", async () => {
+    openAt("");
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        entries: [
+          {
+            ...waitlistEntry(),
+            offerEmailDelivery: {
+              status: "FAILED",
+              emailLogId: "email-log-1",
+              attempts: 3,
+              lastAttemptAt: "2026-06-01T09:30:00.000Z",
+              // A failed Try again leaves its own error on the row (ALP-1121).
+              errorMessage: "421 try later",
+              retryState: "unconfirmed",
+              needsOperatorAction: true,
+            },
+          },
+        ],
+        page: 1,
+        pageSize: 25,
+        total: 1,
+      }),
+    });
+
+    render(<AdminWaitlistPage />);
+
+    const badge = await screen.findByText("Offer email may already have arrived");
+    // A warning, not a failure: nobody knows that it failed.
+    expect(badge).toHaveClass("text-warning");
+    expect(screen.getByText(/Check with the recipient before you press Try again .* they would get it twice\./)).toBeTruthy();
+    expect(screen.queryByText("421 try later")).toBeNull();
+    expect(screen.getByRole("link", { name: "Review email recovery" }).getAttribute("href")).toBe(
+      adminHref("email-deliverability"),
+    );
+  });
+
   it("prints the shared email retry ceiling in a retrying offer email label", async () => {
     openAt("");
     fetchMock.mockResolvedValue({

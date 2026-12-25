@@ -8,6 +8,7 @@ import { formatCents } from "@/lib/utils"
 import { postJson } from "./api"
 import { resolveDialogDescription } from "./resolve-dialog-copy"
 import { useResolveWithNoteDialog } from "./resolve-with-note-dialog"
+import { useResolveWithReversalDialog, type ResolveWithReversalAnswer } from "./resolve-with-reversal-dialog"
 import type { XeroOperation } from "./types"
 
 /**
@@ -15,7 +16,8 @@ import type { XeroOperation } from "./types"
  * #4421's refund credit note branch: a row the route will refuse says why
  * before anything is typed; a refund credit note the app never raised is
  * resolved with the number of the note made in Xero, through a dialog that
- * stays open while the route checks it; every other row asks only for a
+ * stays open while the route checks it; a failed card refund's reversal asks
+ * whether its invoice was made (ALP-1102); every other row asks only for a
  * reason. Its own module so the panel stays within its file-size budget.
  */
 export function useResolveOperation(input: {
@@ -26,13 +28,14 @@ export function useResolveOperation(input: {
   setResolvingOperationId: (operationId: string | null) => void
   fetchOperations: () => Promise<void>
   onRefreshDiagnostics: () => void
-}): { resolveOperation: (operation: XeroOperation) => Promise<void>; resolveWithNoteDialog: ReactNode } {
+}): { resolveOperation: (operation: XeroOperation) => Promise<void>; resolveDialogs: ReactNode } {
   const { prompt, failAction, clearActionError, onMessage, setResolvingOperationId, fetchOperations, onRefreshDiagnostics } = input
   const { openResolveWithNote, resolveWithNoteDialog } = useResolveWithNoteDialog()
+  const { openResolveWithReversal, resolveWithReversalDialog } = useResolveWithReversalDialog()
   const clubFormat = useClubFormat()
 
   /** Sends one resolve; resolves to the route's refusal, or null once it is marked. */
-  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string }): Promise<string | null> => {
+  const send = async (operationId: string, body: { reason: string; creditNoteNumber?: string } | (ResolveWithReversalAnswer & { operationUpdatedAt: string })): Promise<string | null> => {
     setResolvingOperationId(operationId)
     clearActionError()
     onMessage("")
@@ -69,6 +72,14 @@ export function useResolveOperation(input: {
       })
       return
     }
+    if (operation.resolveReversalInvoiceAmountCents !== null) {
+      openResolveWithReversal({
+        amountLabel: formatCents(operation.resolveReversalInvoiceAmountCents, clubFormat),
+        saidNoneMade: operation.reversalSaidNoneMade,
+        submit: (answer) => send(operation.id, { ...answer, operationUpdatedAt: operation.updatedAt }),
+      })
+      return
+    }
     const reason = await prompt({
       title: "Resolve this Xero operation?",
       description: resolveDialogDescription(operation.entityType),
@@ -81,5 +92,5 @@ export function useResolveOperation(input: {
     if (refused !== null) failAction(refused)
   }
 
-  return { resolveOperation, resolveWithNoteDialog }
+  return { resolveOperation, resolveDialogs: <>{resolveWithNoteDialog}{resolveWithReversalDialog}</> }
 }

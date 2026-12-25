@@ -49,12 +49,16 @@ export type KeyedEmailState = "sent" | "withheld" | "retrying" | "undeliverable"
 /** What a row's status alone says; a `FAILED` row still needs its bodies to tell replayable from not. */
 type StatusReading = "sent" | "withheld" | "replaying" | "failed" | "undeliverable";
 
-/** The fields of a keyed email's row the told rule needs. */
+/**
+ * The fields of a keyed email's row the told rule needs. All required, so a
+ * read that leaves one out does not compile (ALP-1124): without
+ * `handoverState` an email that may have arrived reads as one never sent.
+ */
 export type KeyedEmailRowStatus = {
   status: EmailLogStatus;
   attempts: number;
   lastAttemptAt: Date;
-  handoverState?: EmailHandoverState | null;
+  handoverState: EmailHandoverState | null;
 };
 
 function readStatus({ status, attempts, lastAttemptAt, handoverState }: KeyedEmailRowStatus, now: Date): StatusReading {
@@ -105,12 +109,17 @@ export function keyedEmailRowState(
 
 export const isToldKeyedEmailState = (state: KeyedEmailState) => state === "sent" || state === "withheld";
 
-/** The columns `keyedEmailRowState` reads. */
-export const KEYED_EMAIL_ROW_SELECT = {
+/** The columns `isKeyedEmailRowTold` reads: no bodies, so a transaction can read many rows. */
+export const KEYED_EMAIL_STATUS_SELECT = {
   status: true,
   attempts: true,
   lastAttemptAt: true,
   handoverState: true,
+} as const satisfies Record<keyof KeyedEmailRowStatus, true>;
+
+/** The columns `keyedEmailRowState` reads. */
+export const KEYED_EMAIL_ROW_SELECT = {
+  ...KEYED_EMAIL_STATUS_SELECT,
   htmlBody: true,
   bookingRetryHtmlBody: true,
 } as const;

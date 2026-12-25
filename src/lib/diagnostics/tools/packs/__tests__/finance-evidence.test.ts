@@ -14,6 +14,7 @@
  * test a copy of the thing under test, so the Prisma client beneath them is what is
  * stubbed and the real functions run.
  */
+import type { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@ const { prismaMock, txMock, globalClientReads, recordingWindow } = vi.hoisted(
       payment: { findUnique: vi.fn() },
       memberCredit: { findMany: vi.fn(), aggregate: vi.fn() },
       xeroSyncOperation: { findMany: vi.fn() },
-      xeroObjectLink: { findFirst: vi.fn() },
+      xeroObjectLink: { findFirst: vi.fn(), findMany: vi.fn() },
       paymentRecoveryOperation: { findMany: vi.fn() },
       manualRefundTask: { count: vi.fn() },
       refundRequest: { count: vi.fn() },
@@ -83,6 +84,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 import { netCollectedCaptureEvidenceSelect } from "@/lib/additional-ledger-gap";
 import { objectKeysAndLeaves } from "@/lib/__tests__/support/object-keys-and-leaves";
 import { prisma } from "@/lib/prisma";
+import { responsePayloadStating } from "@/lib/xero-card-refund-reversal-outbox";
 
 import {
   DIAGNOSTICS_READ_ONLY_STATEMENT_TIMEOUT_MS,
@@ -125,6 +127,8 @@ interface Scenario {
     type?: string;
   }[];
   xeroOperations?: { id: string; status: string; createdAt: Date }[];
+  /** ALP-1102: failed card refunds' reversals an officer resolved by hand, and what each says of its invoice. */
+  resolvedReversals?: { id: string; saysNoneMade: boolean }[];
   /** An ACTIVE PRIMARY_INVOICE `XeroObjectLink` exists for the payment. */
   primaryInvoiceLink?: boolean;
   recoveryOperations?: { status: string; attempts: number }[];
@@ -196,13 +200,27 @@ function setup(scenario: Scenario): void {
   );
   // `buildXeroActivityByRecord` keys on `localModel:localId`, so the fixture rows
   // have to carry the same two columns the screen's query selects.
-  vi.mocked(prisma.xeroSyncOperation.findMany).mockResolvedValue(
-    (scenario.xeroOperations ?? []).map((operation) => ({
-      ...operation,
-      localModel: "Payment",
-      localId: payment?.id ?? PAYMENT_ID,
-    })) as never,
-  );
+  const localId = payment?.id ?? PAYMENT_ID;
+  const resolvedAt = new Date("2026-06-30T00:00:00.000Z");
+  const reversals = (scenario.resolvedReversals ?? []).map(({ id, saysNoneMade }) => ({
+    id,
+    status: "FAILED",
+    createdAt: resolvedAt,
+    localModel: "Payment",
+    localId,
+    manuallyResolvedAt: resolvedAt,
+    requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: BOOKING_ID, paymentId: localId, closeTaskId: `close-${id}`, amountCents: 3_000, closedOn: "2026-06-29" },
+    responsePayload: saysNoneMade ? responsePayloadStating(null, { noneMadeAt: resolvedAt }) : null,
+  }));
+  vi.mocked(prisma.xeroSyncOperation.findMany).mockImplementation((async ({ where }: { where: Prisma.XeroSyncOperationWhereInput }) => {
+    if (where.queueType === "CARD_REFUND_REVERSAL_INVOICE") return reversals;
+    const named = (where.OR ?? []).flatMap(({ id }) => (id as { in: string[] } | undefined)?.in ?? []);
+    return [
+      ...(scenario.xeroOperations ?? []).map((operation) => ({ ...operation, localModel: "Payment", localId })),
+      ...reversals.filter(({ id }) => named.includes(id)),
+    ];
+  }) as never);
+  vi.mocked(prisma.xeroObjectLink.findMany).mockResolvedValue([] as never);
   vi.mocked(prisma.xeroObjectLink.findFirst).mockResolvedValue(
     (scenario.primaryInvoiceLink ? { id: "link-1" } : null) as never,
   );
@@ -649,6 +667,15 @@ describe("booking finance state: blockers and their order (#2377)", () => {
     }
   });
 
+  it("counts a resolved reversal that does not say whether its invoice was made, and not one that says none was (ALP-1102)", async () => {
+    const scenario = { booking: { finalPriceCents: 10_000 }, payment: { amountCents: 10_000 } };
+    setup({ ...scenario, resolvedReversals: [{ id: "op-silent", saysNoneMade: false }] });
+    expect((await readRow()).xero_state).toBe("operationFailed");
+    vi.mocked(prisma.xeroSyncOperation.findMany).mockClear();
+    setup({ ...scenario, resolvedReversals: [{ id: "op-none-made", saysNoneMade: true }] });
+    expect((await readRow()).xero_state).not.toBe("operationFailed");
+  });
+
   it("excludes a Xero operation an administrator resolved by hand", async () => {
     // The query filters `manuallyResolvedAt: null`, exactly as the admin overview
     // does. Asserted on the query rather than the result, because the filter is what
@@ -658,7 +685,7 @@ describe("booking finance state: blockers and their order (#2377)", () => {
       payment: { amountCents: 10_000 },
     });
     await readRow();
-    const call = vi.mocked(prisma.xeroSyncOperation.findMany).mock.calls[0]?.[0];
+    const call = vi.mocked(prisma.xeroSyncOperation.findMany).mock.calls.at(-1)?.[0];
     expect(call?.where).toMatchObject({ manuallyResolvedAt: null });
   });
 
@@ -671,7 +698,7 @@ describe("booking finance state: blockers and their order (#2377)", () => {
       payment: { amountCents: 10_000 },
     });
     await readRow();
-    const call = vi.mocked(prisma.xeroSyncOperation.findMany).mock.calls[0]?.[0];
+    const call = vi.mocked(prisma.xeroSyncOperation.findMany).mock.calls.at(-1)?.[0];
     expect(call?.where?.localId).toBe(PAYMENT_ID);
     expect(call?.where?.localModel).toBe("Payment");
   });
