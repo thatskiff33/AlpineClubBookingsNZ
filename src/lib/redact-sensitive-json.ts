@@ -301,7 +301,7 @@ const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
 const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*[:=]|${AUTHORIZATION}|(?:Basic|Bearer)\\s)`;
 /**
  * Quotes and backslashes inside a value, with a letter or digit after them. Before
- * another `Authorization`, or in a line break written as `\n`, they end it instead.
+ * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
  */
 const INNER_QUOTES = `["'\\\\]+(?<!\\\\(?=[nrt]))(?=\\w)(?![\\w-]*${NEXT_AUTHORIZATION})`;
 /** An unquoted value after a scheme. */
@@ -705,7 +705,7 @@ function redactSchemeValues(
   return text.replace(pattern, (match, name: string, scheme: string, value: string) => {
     if (name || isCredential(value)) return `${name}${scheme}${markFor(value)}`;
     // `Bearer "<value> has expired"`: the first word of a quoted phrase.
-    const word = value.split(/[\s,;:"'\\]/, 1)[0];
+    const word = /^[^\s,;:"'\\]*/.exec(value)![0];
     return isCredential(word) ? `${scheme}${markFor(word)}${value.slice(word.length)}` : match;
   });
 }
