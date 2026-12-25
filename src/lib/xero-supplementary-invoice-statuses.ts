@@ -202,10 +202,8 @@ export function waitingSupplementaryInvoiceOperationsWhere(
   bookingModificationId: string,
 ): Prisma.XeroSyncOperationWhereInput {
   return {
+    ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
     status: "WAITING_PAYMENT",
-    direction: "OUTBOUND",
-    entityType: "INVOICE",
-    operationType: "CREATE",
     localModel: "BookingModification",
     requestPayload: {
       path: ["bookingModificationId"],
@@ -242,10 +240,8 @@ export function restatableSupplementaryInvoiceOperationsWhere({
   localId: string;
 }): Prisma.XeroSyncOperationWhereInput {
   return {
+    ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
     status: { in: [...RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES] },
-    direction: "OUTBOUND",
-    entityType: "INVOICE",
-    operationType: "CREATE",
     localModel,
     localId,
     requestPayload: {
@@ -266,10 +262,9 @@ export function restatableSupplementaryInvoiceOperationsWhere({
  * bills the earlier figure" is the difference between a settled share that is
  * billed and one the club has to collect by hand. Deciding that HERE, where the
  * link check, the queued check and the restate all happen under one lock, is the
- * only place it can be decided at all - the caller can no longer tell afterwards,
- * because `createXeroSupplementaryInvoice` replaces THIS anchor's payload with
- * the Xero invoice body at dispatch. (A second ask's payload survives, but that
- * is a different row on a different anchor, never the one read here.)
+ * only place it can be decided at all. The queued figures do survive a send
+ * (`createXeroSupplementaryInvoice` adds the Xero invoice body beside them), but
+ * once the lock is let go they no longer say whether THIS ask was in them.
  *
  *   * `covers-total` - the ask bills at least the requested net, because this
  *     call queued it, raised it, or found it already asking for that much.

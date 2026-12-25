@@ -14,6 +14,7 @@ import {
   planSupplementaryInvoiceRetry,
   SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
+  sourceLeavesCardPaymentOut,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 import {
   readQueuedOutboxPayload,
@@ -1358,6 +1359,9 @@ export async function retryXeroSyncOperation(
     if (refusal) throw new XeroOperationRetryError(refusal, 409);
     // #3953 round 11: decided again under the change's anchor lock (a receipt recording its capture sets it unpaid there), and the stored payload kept - never written back from this earlier read.
     if (typeof releasedChangeInvoicePayload.bookingId === "string") await supplementaryReplayMayRecordPayment({ operationId: releasedRow.id, bookingId: releasedChangeInvoicePayload.bookingId, bookingModificationId: releasedRow.localId! });
+    // The clicked row is not the row requeued, so marking it non-replayable meanwhile is read here, last (ALP-1125 holds the instant before the write).
+    const clicked = await prisma.xeroSyncOperation.findUnique({ where: { id: operation.id }, select: { replayable: true } });
+    if (clicked?.replayable === false) throw new XeroOperationNotReplayableError();
     await requeueOutboxRowForRetry(releasedRow, null, ["FAILED"], "late card charge's change invoice");
     return { message: "Queued the late card charge's change invoice for retry." };
   }
@@ -1698,6 +1702,7 @@ export async function retryXeroSyncOperation(
         format,
       });
       if (replay?.raisedUnpaid) return { message: "Retried Xero supplementary invoice creation, raised unpaid: the card payment it would record is recorded by its own receipt, or overlaps a credit-release payment." };
+      if (source && sourceLeavesCardPaymentOut(source)) return { message: "Retried Xero supplementary invoice creation. The invoice was raised unpaid, because a request queued for it records no card payment." };
       return { message: "Retried Xero supplementary invoice creation." };
     }
 

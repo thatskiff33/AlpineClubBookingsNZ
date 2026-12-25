@@ -27,7 +27,8 @@ import {
 import { FocusedActionError } from "@/components/focused-action-error"
 import { Message } from "./_components/message"
 import { WebhookAmberBadge } from "./_components/webhook-amber-badge"
-import { SECTION_DEFAULTS, type SectionKey, type SyncResult } from "./_components/types"
+import { SkippedOperations } from "./_components/skipped-operations"
+import { SECTION_DEFAULTS, type SectionKey, type SkippedOperation, type SyncResult } from "./_components/types"
 import { useXeroConnection } from "./_hooks/use-xero-connection"
 import { useXeroOrgShortCode } from "@/hooks/use-xero-org-short-code"
 
@@ -56,6 +57,7 @@ export default function XeroPage() {
   const [syncing, setSyncing] = useState<string | null>(null)
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null)
   const [operationMessage, setOperationMessage] = useState("")
+  const [skippedOperations, setSkippedOperations] = useState<SkippedOperation[]>([])
   const [diagnosticsRefreshToken, setDiagnosticsRefreshToken] = useState(0)
   const [operationsRefreshToken, setOperationsRefreshToken] = useState(0)
   const [usageRefreshToken, setUsageRefreshToken] = useState(0)
@@ -69,8 +71,10 @@ export default function XeroPage() {
     useXeroOrgShortCode(connected)
   const refreshDiagnostics = () => setDiagnosticsRefreshToken((value) => value + 1)
   const refreshOperations = () => setOperationsRefreshToken((value) => value + 1)
-  const publishMessage = (message: string) => {
+  // Every action clears the message first, and the skipped list goes with it.
+  const publishMessage = (message: string, skipped: SkippedOperation[] = []) => {
     setOperationMessage(message)
+    setSkippedOperations(skipped)
     if (message) setUsageRefreshToken((value) => value + 1)
   }
 
@@ -122,7 +126,11 @@ export default function XeroPage() {
 
       {error && <Message tone="error" message={error} onDismiss={() => setError("")} />}
       <FocusedActionError id="xero-disconnect-error" error={disconnectError} attentionKey={disconnectAttention} className="mb-4" />
-      {operationMessage && <Message tone="success" message={operationMessage} onDismiss={() => setOperationMessage("")} />}
+      {operationMessage && (
+        <Message tone="success" message={operationMessage} onDismiss={() => publishMessage("")}>
+          <SkippedOperations operations={skippedOperations} />
+        </Message>
+      )}
       {connectSuccess && <Message tone="success" message="Xero connected successfully!" onDismiss={() => setConnectSuccess(false)} />}
 
       <WebhookAmberBadge connected={connected} />
