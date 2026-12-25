@@ -1361,10 +1361,9 @@ const BOOKING_AUDIT_CATEGORIES =
  * so a consumer reads ONE convention for "the platform's own recorded events
  * for this record, newest first, stable codes only".
  *
- * `entityId` is used as a PREDICATE against an id the caller already supplied
- * and is never projected: the row carries the audit row's own id as its evidence
- * reference, and echoing the caller's own argument back on every row would only
- * spend the entry's byte ceiling. `memberId`, `subjectMemberId`, the free text, the
+ * `entityId` is used as a PREDICATE against an id the caller already supplied and is
+ * never projected: the row carries the audit row's own id as its evidence reference,
+ * and echoing the argument back would only spend the byte ceiling. `memberId`, `subjectMemberId`, the free text, the
  * arbitrary metadata Json and the network fields all stay ungranted. `actorMemberId` is
  * granted since ALP-946, for `packs/audit-actor.ts` only, and is not read here. So this
  * entry can say that an event of this kind occurred on this booking at this instant with
