@@ -97,6 +97,15 @@ export async function readUnstatedReversalRowIds(
   return rows.map((row) => row.id);
 }
 
+/**
+ * The failures an officer may still have to act on: none resolved by hand, but
+ * for a failed card refund's reversal that does not say whether its invoice was
+ * made (ALP-1102, `readUnstatedReversalRowIds`).
+ */
+export function failuresToActOnWhere(unstatedReversalIds: string[]): Prisma.XeroSyncOperationWhereInput {
+  return unstatedReversalIds.length === 0 ? { manuallyResolvedAt: null } : { OR: [{ manuallyResolvedAt: null }, { id: { in: unstatedReversalIds } }] };
+}
+
 /** The reversal rows whose invoice may yet stand in Xero with no link here: see `readPendingCardRefundReversalCents`. */
 async function readPendingReversalRows(
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,

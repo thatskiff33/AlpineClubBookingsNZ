@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { requireAdmin } from "@/lib/session-guards";
 import { prisma } from "@/lib/prisma";
-import { failuresToActOnWhere, resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
+import { resolveFailedXeroOperationStates } from "@/lib/xero-admin-failures";
 import logger from "@/lib/logger";
 import { applyXeroOrgShortCode, buildXeroObjectUrl } from "@/lib/xero-links";
 import { getXeroOrgShortCode } from "@/lib/xero-link-short-code";
@@ -12,7 +12,7 @@ import { buildLocalAdminUrl } from "@/lib/xero-record-links";
 import { isStaleRunningXeroOperation } from "@/lib/xero-stale-operations";
 import { refundNoteResolveShape, resolveCreditNotePrompt } from "@/lib/xero-resolve-refund-note";
 import { readResolveReversalPrompts } from "@/lib/xero-resolve-reversal-invoice";
-import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
+import { failuresToActOnWhere, readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 import { findSupersededRefundNoteRowIds } from "@/lib/xero-operation-resolve-guards";
 import {
   endOfClubDayInclusive,

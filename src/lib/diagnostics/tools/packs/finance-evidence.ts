@@ -136,6 +136,7 @@ import {
   type CancellationCreditEntry,
 } from "@/lib/payment-status-display";
 import { readBookingInvoiceEvidence } from "@/lib/xero-booking-invoice-evidence";
+import { failuresToActOnWhere, readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
 
 import type { DiagnosticsToolRawRow } from "../define";
 import { withBoundedReadOnlyTransaction } from "../read-only-transaction";
@@ -391,6 +392,9 @@ async function readXeroActivity(
   paymentId: string | null,
 ): Promise<XeroActivitySummary> {
   if (!paymentId) return emptyXeroActivitySummary();
+  // ALP-1102 (`INV-INT-054`): a failed refund's reversal resolved without saying
+  // whether its invoice was made still needs an officer, so it still counts.
+  const toActOn = failuresToActOnWhere(await readUnstatedReversalRowIds(tx, paymentId));
   const operations = await tx.xeroSyncOperation.findMany({
     where: {
       localModel: "Payment",
@@ -398,7 +402,7 @@ async function readXeroActivity(
       // An operation an administrator resolved by hand in Xero is deliberately
       // excluded from the failure counts, exactly as the admin overview excludes
       // it — otherwise a fixed problem keeps being reported as a live one.
-      manuallyResolvedAt: null,
+      ...toActOn,
     },
     select: {
       id: true,

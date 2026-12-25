@@ -1,4 +1,4 @@
-import type { Prisma, XeroSyncOperation } from "@prisma/client";
+import type { XeroSyncOperation } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { isRefundRequestNoteOperation } from "@/lib/refund-request-credit-note";
 import { readUnstatedReversalRowIds } from "@/lib/xero-card-refund-reversal-outbox";
@@ -379,15 +379,6 @@ export async function resolveFailedXeroOperationStates(
   }
 
   return resolutions;
-}
-
-/**
- * The failures an officer may still have to act on: none resolved by hand, but
- * for a failed card refund's reversal that does not say whether its invoice was
- * made (ALP-1102, `readUnstatedReversalRowIds`).
- */
-export function failuresToActOnWhere(unstatedReversalIds: string[]): Prisma.XeroSyncOperationWhereInput {
-  return unstatedReversalIds.length === 0 ? { manuallyResolvedAt: null } : { OR: [{ manuallyResolvedAt: null }, { id: { in: unstatedReversalIds } }] };
 }
 
 export async function getFailedXeroOperationOverview(options?: {
