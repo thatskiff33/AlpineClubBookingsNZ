@@ -324,10 +324,16 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
       "Already recovered: the treasurer's mid-stay alert is a once-ever claim that the group reaper re-drives from the payer-switch events (alertStartedStayPayerSwitches, #3672).",
   },
   "src/lib/group-settlement.ts#createGroupSettlementIntent#reconcileCapturedSettlementIntent": {
-    calls: 2,
-    after: ["createGroupSettlementInvoice", "commitChildrenToConfirmed"],
+    calls: 1,
+    after: ["createGroupSettlementInvoice"],
     reason:
-      "#5433 PR 7 (B1): reconcileCapturedSettlementIntent calls applyGroupSettlementSucceeded, which commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). Both calls run before any transaction of their own, on an intent that has already succeeded. The card path's is counted after the Internet Banking branch's invoice transaction, which returns first.",
+      "#5433 PR 7 (B1): reconcileCapturedSettlementIntent calls applyGroupSettlementSucceeded, which commits the settlement and sends from settleConfirmedChildrenAndNotify (listed). This is the card path's call, on an intent that has already succeeded; no commit of its own comes before it. It is counted after the Internet Banking branch's reconcile and invoice transaction, which return first.",
+  },
+  "src/lib/group-settlement.ts#applyGroupSettlementSucceeded#settleConfirmedChildrenAndNotify": {
+    calls: 1,
+    after: ["markGroupSettlementIntentRefunded"],
+    reason:
+      "False positive (ALP-1113): the commit before it marks a capture Stripe shows refunded in full, on a branch that returns first and sends nothing. The settle's own sends are listed under settleConfirmedChildrenAndNotify.",
   },
   "src/lib/group-late-joiner.ts#releaseJoinersLeftBehindPaidSettlements#notifyJoinersReleasedToMemberPays": {
     calls: 1,

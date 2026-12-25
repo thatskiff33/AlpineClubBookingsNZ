@@ -70,24 +70,34 @@ function captureFullyRefunded(intent: Pick<SettlementIntent, "latest_charge">): 
 
 /**
  * ALP-1113: `captureFullyRefunded` for the apply, asked before a capture
- * settles anyone. The webhook's event names the charge without its state, so
- * Stripe is asked; the settle paths hand over an intent whose charge
- * `readSettlementCardIntent` has just read. A read that fails throws: the event
- * is sent again, and nobody is marked paid on money that may have gone back.
+ * settles anyone. One is handed back with nothing recorded here when, say, the
+ * webhook's own refund of a mismatched capture failed, staff refunded it, the
+ * total came back to the one recorded and the event was sent again.
+ *
+ * The webhook's event names the charge without its state, so Stripe is asked;
+ * the settle paths hand over an intent whose charge `readSettlementCardIntent`
+ * has just read. A read that fails throws: the event is sent again, and nobody
+ * is marked paid on money that may have gone back.
  */
 export async function settlementCaptureHandedBack(
   intent: Pick<SettlementIntent, "id"> & Partial<Pick<SettlementIntent, "latest_charge">>
 ): Promise<boolean> {
   const { id, latest_charge: charge } = intent;
-  if (charge !== null && typeof charge === "object") {
-    return captureFullyRefunded({ latest_charge: charge });
-  }
-  return captureFullyRefunded(
-    await getPaymentIntent(id, {
-      expand: ["latest_charge"],
-      timeoutMs: WEBHOOK_CHARGE_READ_TIMEOUT_MS,
-    })
+  const handedBack = captureFullyRefunded(
+    charge !== null && typeof charge === "object"
+      ? { latest_charge: charge }
+      : await getPaymentIntent(id, {
+          expand: ["latest_charge"],
+          timeoutMs: WEBHOOK_CHARGE_READ_TIMEOUT_MS,
+        })
   );
+  if (handedBack) {
+    logger.warn(
+      { paymentIntentId: id },
+      "Group settlement payment was refunded in Stripe - refusing to settle the group on it"
+    );
+  }
+  return handedBack;
 }
 
 /**
@@ -195,8 +205,10 @@ export function cardPaymentSettledBeforeInvoice(
  * It is the last part of the idempotency key a new card payment is asked for
  * under. Stripe answers a key it has seen in the last 24 hours with the payment
  * it made then, cancelled or not, so a new attempt needs a new key, while two
- * presses of one attempt read the same row and share one. The intent id alone
- * was not enough: an invoice clears it, and a refund leaves it in place.
+ * presses of one attempt read the same row and share one. The amount alone is not
+ * enough: it can change and change back, and the key would replay the payment
+ * dropped in between. Nor is the intent id: an invoice clears it, and a refund
+ * leaves it in place.
  */
 export function settlementAttempt(
   settlement: Pick<CardSettlement, "stripePaymentIntentId" | "updatedAt"> | null
