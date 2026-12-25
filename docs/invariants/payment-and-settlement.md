@@ -5256,12 +5256,12 @@ One live answer per Stripe dashboard refund.
 - **`BookingCreateRequest`** holds the key, scoped to whoever pressed, and is
   written in the booking's transaction. Its unique pair is the last guard.
   Never pruned, it outlives a deleted draft. A split's child gets no row.
-- **One lookup, `lookUpAttempt`**, runs before any refusal, under the lodge
+- **One lookup, `lookUpAttempt`**, runs before refusals, under the lodge
   lock, and before a refusal or fault leaves.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
   never merged; only an officer is told whose booking it was. The ask, stored as
   a keyed digest, is the whole request plus the price and credit choice shown,
-  without the credit amount or the officer's answers to warnings. A first booking
+  without the credit amount or the officer's warning answers. A first booking
   since cancelled, bumped, removed or changed is `BOOKING_ATTEMPT_ENDED`.
 - **The page keeps one key until the server has answered for it**
   (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
