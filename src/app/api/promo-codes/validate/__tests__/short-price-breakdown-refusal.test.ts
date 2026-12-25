@@ -94,6 +94,7 @@ vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => ({
 }));
 
 import { POST } from "@/app/api/promo-codes/validate/route";
+import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 
 /** Two adults, one night, over the frozen clock's own week. */
 function twoGuestRequest() {
@@ -179,6 +180,18 @@ describe("POST /api/promo-codes/validate with a short price breakdown", () => {
       error: "Failed to calculate price",
     });
     // Nothing was allocated, because nothing could be priced honestly.
+    expect(mocks.validateAndCalculatePromoDiscount).not.toHaveBeenCalled();
+  });
+
+  it("tells a member to ask the club when a night has no rate (ALP-1101)", async () => {
+    mocks.priceBookingGuestsWithMembershipTypePolicy.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-nonmember", new Date("2026-08-01T00:00:00.000Z")),
+    );
+
+    const response = await POST(twoGuestRequest());
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: MISSING_NIGHTLY_RATE_MESSAGE });
     expect(mocks.validateAndCalculatePromoDiscount).not.toHaveBeenCalled();
   });
 

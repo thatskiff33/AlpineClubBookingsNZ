@@ -83,6 +83,7 @@ vi.mock("@/lib/booking-exception-approval", async (importOriginal) => {
 
 import { GET, PATCH } from "@/app/api/admin/booking-exception-requests/[id]/route";
 import { POLICY_DRIFT_MESSAGE } from "@/lib/booking-exception-execution";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import {
   computeProposalHash,
   freezePolicyExceptionEvidence,
@@ -665,6 +666,28 @@ describe("PATCH — approve", () => {
     expect(mocks.buildHooks.mock.calls[0][0].memberMessage).toContain(
       "one-night stay",
     );
+  });
+
+  it("tells the officer a night has no rate, and keeps the request pending (ALP-1101)", async () => {
+    mocks.approve.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-07-01T00:00:00.000Z")),
+    );
+    const res = await PATCH(
+      patchRequest({
+        action: "approve",
+        source: "MODIFICATION",
+        expectedVersion: 3,
+        confirm: true,
+      }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      id: "req-1",
+      status: "REQUESTED",
+      keptPending: true,
+      error: missingNightlyRateOfficerMessage(),
+    });
   });
 
   it("refuses a guest-authorisation failure with its own status, not as kept-pending", async () => {
