@@ -1,6 +1,7 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
 import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import {
   CREDENTIAL_NAME_ALTERNATIVES,
   isTokenQueryKey,
@@ -10,6 +11,8 @@ import {
 import { UUID_SHAPE } from "@/lib/uuid-shape";
 
 export const REDACTED_SECRET = "[REDACTED]";
+/** Where JSON may start in a line: a bracket that does not open this redactor's own mark. */
+const JSON_START = new RegExp(`(?!${escapeRegExp(REDACTED_SECRET)})[{[]`);
 
 /**
  * Recursion and failure bounds for the object walk (#2683).
@@ -224,27 +227,23 @@ const SENSITIVE_JSON_KEY_FRAGMENT_LIST = Array.from(
   SENSITIVE_JSON_KEY_FRAGMENTS
 );
 
-const SENSITIVE_STRING_VALUE_PATTERNS = [
-  // Email addresses, bare and URL-encoded: one rule, shared with the
-  // provider-fixture privacy gate.
-  ...EMAIL_ADDRESS_VALUE_PATTERNS,
-  // Phone-like digit runs, but only when standalone. The boundaries stop this
-  // from matching digits embedded in an alphanumeric identifier (e.g. a cuid
-  // such as "cmqdxeu50002101n22w2ivcas", which contains "50002101"). Without
-  // them, internal operation/record IDs that happen to hold 8+ consecutive
-  // digits were rewritten to "[REDACTED]", corrupting load-bearing IDs stored
-  // in persisted payloads (e.g. a requeue's originalOperationId).
-  // Tested against the value with UUIDs masked (`PHONE_LIKE_DIGIT_RUN` below).
-];
+/** Every email address holds one of these, so a value without one skips the slow patterns. */
+const AT_SIGN = /@|%40/;
 /**
- * The phone-like digit rule, kept apart from the list above so it alone reads
- * the value with UUID-shaped identifiers masked. A Xero id is a UUID, and a
- * hyphen is not an alphanumeric boundary, so a UUID whose first (8) or last
- * (12) segment happened to be all digits - about 2.7% of them - matched as a
- * "phone number" and a stored invoice id came back as "[REDACTED]" (#3535).
- * Only 8-4-4-4-12 hex shapes are masked, and only for this rule: a digit run
- * anywhere else in the value is still redacted, and the email rules above see
- * the value unmasked.
+ * Phone-like digit runs, but only when standalone. The boundaries stop this
+ * from matching digits embedded in an alphanumeric identifier (e.g. a cuid
+ * such as "cmqdxeu50002101n22w2ivcas", which contains "50002101"). Without
+ * them, internal operation/record IDs that happen to hold 8+ consecutive
+ * digits were rewritten to "[REDACTED]", corrupting load-bearing IDs stored
+ * in persisted payloads (e.g. a requeue's originalOperationId).
+ *
+ * This rule alone reads the value with UUID-shaped identifiers masked. A Xero
+ * id is a UUID, and a hyphen is not an alphanumeric boundary, so a
+ * UUID whose first (8) or last (12) segment happened to be all digits - about
+ * 2.7% of them - matched as a "phone number" and a stored invoice id came back
+ * as "[REDACTED]" (#3535). Only 8-4-4-4-12 hex shapes are masked, and only for
+ * this rule: a digit run anywhere else in the value is still redacted, and the
+ * email rules see the value unmasked.
  */
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 /**
@@ -367,7 +366,8 @@ function hasPhoneLikeDigits(value: string) {
 
 function isSensitiveStringValue(value: string) {
   return (
-    SENSITIVE_STRING_VALUE_PATTERNS.some((pattern) => pattern.test(value)) ||
+    (AT_SIGN.test(value) &&
+      EMAIL_ADDRESS_VALUE_PATTERNS.some((pattern) => pattern.test(value))) ||
     hasPhoneLikeDigits(value)
   );
 }
@@ -375,12 +375,14 @@ function isSensitiveStringValue(value: string) {
 /**
  * `isSensitiveStringValue` for one word, without its cost on a long one. No
  * pattern there matches across a space, so judging each word finds what judging
- * the whole text would. An email address holds an `@` or a `%40`; a word with
- * one that is over `MAX_EMAIL_WORD_LENGTH` counts as sensitive unread.
+ * the whole text would. A word over `MAX_EMAIL_WORD_LENGTH` that holds an at
+ * sign counts as sensitive unread.
  */
 function isSensitiveWord(word: string) {
-  if (!/@|%40/.test(word)) return hasPhoneLikeDigits(word);
-  return word.length > MAX_EMAIL_WORD_LENGTH || isSensitiveStringValue(word);
+  return (
+    (word.length > MAX_EMAIL_WORD_LENGTH && AT_SIGN.test(word)) ||
+    isSensitiveStringValue(word)
+  );
 }
 
 /**
@@ -403,10 +405,9 @@ type RedactionContext = {
   /**
    * Set inside the JSON of a line that was redacted before. The walk then also
    * hides what only the text rules did there: phone-like numbers, and secrets
-   * in keys. `hiddenAsText` counts them.
+   * in keys.
    */
   readAsText: boolean;
-  hiddenAsText: number;
   entries: number;
   ancestors: WeakSet<object>;
   rendered: Map<object, Map<number, MemoisedSubtree>>;
@@ -418,9 +419,9 @@ type RedactionOptions = {
   /**
    * An email address or phone-like number in the text before JSON blanks all of
    * that text, not only the word holding it. For Sentry: the words around an
-   * address can name its owner. A line that was redacted before goes whole when
-   * that text holds one, or its JSON a phone-like number or a secret in a key. A
-   * stored failure message keeps its sentence: it says why Xero refused.
+   * address can name its owner. The whole line goes when that text holds a secret
+   * too, or when a line that was redacted before still holds one in either half.
+   * A stored failure message keeps its sentence: it says why Xero refused.
    */
   blankTextBeforeJson?: boolean;
 };
@@ -435,7 +436,6 @@ function createContext(
     maxEntries,
     blankTextBeforeJson,
     readAsText: false,
-    hiddenAsText: 0,
     entries: 0,
     ancestors: new WeakSet<object>(),
     rendered: new Map<object, Map<number, MemoisedSubtree>>(),
@@ -477,8 +477,7 @@ function redactJsonStringCandidate(
   ctx: RedactionContext
 ): string | null {
   const trimmed = value.trim();
-  // `[REDACTED]` is this redactor's own mark, not the start of JSON.
-  const firstBraceIndex = trimmed.search(/\[(?!REDACTED\])|\{/);
+  const firstBraceIndex = trimmed.search(JSON_START);
 
   if (firstBraceIndex === -1) {
     return null;
@@ -525,7 +524,14 @@ function redactJsonStringCandidate(
   ctx.rendered = new Map<object, Map<number, MemoisedSubtree>>();
   ctx.readAsText ||= before.includes(REDACTED_SECRET);
   try {
-    const hiddenSoFar = ctx.hiddenAsText;
+    // Judged whole, like text without JSON: the words around what is left go too.
+    if (
+      ctx.blankTextBeforeJson &&
+      ctx.readAsText &&
+      isSensitiveStringValue(redactSecretsInText(trimmed))
+    ) {
+      return REDACTED_SECRET;
+    }
     const text = redactSecretsInText(before);
     const kept = maskSensitiveWords(text);
     let json = JSON.stringify(redactSensitiveJsonValue(parsed, 0, ctx));
@@ -533,11 +539,8 @@ function redactJsonStringCandidate(
     if (ctx.readAsText && redactSecretsInText(`${before}x`) !== `${text}x`) {
       json = JSON.stringify(REDACTED_SECRET);
     }
-    if (!ctx.blankTextBeforeJson) return kept + json;
-
-    if (ctx.readAsText && ctx.hiddenAsText !== hiddenSoFar) return REDACTED_SECRET;
-    if (kept === text) return text + json;
-    return ctx.readAsText ? REDACTED_SECRET : REDACTED_SECRET + json;
+    if (!ctx.blankTextBeforeJson || kept === text) return kept + json;
+    return text === before ? REDACTED_SECRET + json : REDACTED_SECRET;
   } catch {
     return null;
   } finally {
@@ -734,7 +737,6 @@ function redactPlainObject(
     const shownKey = ctx.readAsText
       ? maskSensitiveWords(redactSecretsInText(key))
       : key;
-    if (shownKey !== key) ctx.hiddenAsText += 1;
     if (
       isSensitiveJsonKey(key) ||
       isNameValuePairSecret(normalizeJsonKey(key), normalizedKeys)
@@ -779,7 +781,6 @@ function redactSensitiveJsonValue(
     typeof value === "number" &&
     hasPhoneLikeDigits(String(value))
   ) {
-    ctx.hiddenAsText += 1;
     return REDACTED_SECRET;
   }
 

@@ -415,6 +415,27 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(redactTokensInText('/pay/[REDACTED] jane@example.test {"a":1}')).toBe("[REDACTED]");
   });
 
+  it.each([`/pay/${TOKEN}`, `Bearer ${TOKEN}`])("sends nothing of a line with %s and an address before its JSON", (secret) => {
+    expect(redactTokensInJson(`${secret} sent to jane@example.test {"to":"Jane Doe"}`)).toBe("[REDACTED]");
+  });
+
+  // As for text without JSON: the words around what the line still holds go too.
+  it.each([
+    ["an address in a value", '{"note":"jane@example.test"}'],
+    ["an address inside a longer value", '{"a":{"note":"sent to jane@example.test today"}}'],
+    ["a phone number under a sensitive key", '{"phone":64211234567}'],
+    ["a phone number in JSON inside the JSON", '{"m":"{\\"n\\":64211234567}"}'],
+  ])("sends nothing of a line redacted before whose JSON still holds %s", (_what, json) => {
+    expect(redactTokensInText(`/pay/[REDACTED] for Jane Doe ${json}`)).toBe("[REDACTED]");
+  });
+
+  it("judges a redacted line with long JSON without stalling", () => {
+    const line = `/pay/[REDACTED] ${JSON.stringify(Array(2000).fill({ id: 1, c: "abc".repeat(20) }))}`;
+    const started = process.hrtime.bigint();
+    expect(redactTokensInText(line)).toBe(line);
+    expect(realElapsedMs(started)).toBeLessThan(2_000);
+  });
+
   it("sends nothing of a redacted line whose JSON names a person in a key", () => {
     expect(redactTokensInJson(`/pay/${TOKEN} for Jane Doe {"jane@example.test":1}`)).toBe("[REDACTED]");
   });

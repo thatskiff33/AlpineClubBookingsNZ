@@ -4,7 +4,7 @@
 
 ## Plan Deviation
 
-None.
+None
 
 ## Concurrency And Lock Impact
 
