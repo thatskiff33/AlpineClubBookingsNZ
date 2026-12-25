@@ -273,9 +273,9 @@ describe("an availability answer for dates since cleared", () => {
 })
 
 const ABOUT_BOOKING =
-  "The page has changed since you tried to make a booking for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons no longer act on that booking. About that booking: "
+  "The page has changed since you tried to make a booking for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons act on what it shows now. About that booking: "
 const ABOUT_DRAFT =
-  "The page has changed since you tried to save a draft for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons no longer act on that draft. About that draft: "
+  "The page has changed since you tried to save a draft for Alex Member, 10 Aug 2026 to 12 Aug 2026 at Lodge A, and its buttons act on what it shows now. About that draft: "
 
 describe("a refusal that lands on the next member's booking", () => {
   it.each<[string, Button, () => Response, string]>([

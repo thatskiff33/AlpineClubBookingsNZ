@@ -54,7 +54,7 @@ export type BookingReply = { kind: "saved"; id: string } | RefusedBookingReply;
 /**
  * A refusal that lands after the officer has left the booking it is about. It
  * names that booking, because another may be on the page, and says the buttons
- * are not for it, because `message` may ask for another press. It gives no advice
+ * act on what is shown now, because `message` may ask for another press. It gives no advice
  * of its own: `message` may say to check for the booking first (`INV-PAY-182`).
  */
 export function lateRefusal(
@@ -64,7 +64,7 @@ export function lateRefusal(
   stay: string,
 ): string {
   const [tried, it] = action === "draft" ? ["save a draft", "draft"] : ["make a booking", "booking"];
-  return `The page has changed since you tried to ${tried} for ${bookedFor}, ${stay}, and its buttons no longer act on that ${it}. About that ${it}: ${message}`;
+  return `The page has changed since you tried to ${tried} for ${bookedFor}, ${stay}, and its buttons act on what it shows now. About that ${it}: ${message}`;
 }
 
 /** Posts a create (`draft` false) or a draft. */
