@@ -3310,7 +3310,7 @@ That does not work for a row held under #5535 whose member has been paid in
 full: the row was raised again on its own, so it still reads as owing, and
 procedure B refuses a row that owes anything. Close it with **Nothing left owed**
 where Stuck States offers it. Otherwise leave it there, never **Paid another
-way**: it stays in Refunds owed until ALP-1091 ships.
+way**: it stays in Refunds owed until ALP-1139 ships.
 
 A row held under #5535 offers no **Paid another way** at all once any refund on
 the payment has failed later, whether that one has since been sent or not

@@ -6568,6 +6568,16 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        debt already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
+(none)                (#5535 one of two refunds of one debt failing later while
+                       the other counts, or while a row already owes the debt:
+                       no row changes and none is raised, only an audit row;
+                       INV-PAY-183)
+(none) -> PENDING     (#5535 the same, where the app cannot tell what is still
+                       owed: card_refund_failed_later_<refund> is raised with
+                       its attempts spent, never sent, and the officers are
+                       told (raised-may-be-paid). An open row it had counted on
+                       keeps the slice's mark and is not re-planned;
+                       INV-PAY-183)
 (none)                (#5535 a refund recorded as paying none, or whose match
                        was undone, failing later: no row changes and none is
                        raised. The officers are emailed once

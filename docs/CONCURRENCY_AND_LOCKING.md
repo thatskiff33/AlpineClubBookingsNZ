@@ -9600,9 +9600,21 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   close moved the debt since is read there too (`cardRefundCarriedTo`), and a
   close on that row counts as well. The app's own refund and the
   dashboard refund that answered it can both fail, and an officer may have paid
-  the first failure's row by bank. Limit: if the second failure is recorded while
-  that row is still open, it is raised to send, and one debt then has two rows
-  that owe it (ALP-1091).
+  the first failure's row by bank.
+- **A debt refunded twice is decided in that same step** (`INV-PAY-183`): whether
+  another refund still pays the debt, or a row already owes it
+  (`failedRefundDebtStillPaid`), from the rows, refunds and answers already read
+  under the lock. Whether the booking's money was worked out while both refunds
+  counted (`moneySizedSince`) is read after that, on the writer's client: the
+  booking's status and `CANCELLED` events, its edits, hand-back tasks and credits,
+  and the payment's card refund rows and refunds. Plain reads, no lock and no new
+  order. A writer that sizes a refund by what the payment has given back takes the
+  Payment row before it reads that, so it either committed first and is seen, or
+  waits and then reads the refund as failed. One delivery that reports several
+  refunds failed decides them in one transaction, each knowing the others failed.
+  Two deliveries queue on the Payment row, and the second reads the
+  row the first raised, so in either order one debt has at most one row that is
+  sent.
 - **The same transaction ends by settling "none needed" credit notes** (#6010,
   `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
   and `NOWAIT`. A busy one rolls the recording back, as above

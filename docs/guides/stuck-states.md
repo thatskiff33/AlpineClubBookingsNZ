@@ -149,7 +149,7 @@ record. Compare the total with everything the club owed back on the booking:
 - **They have been paid in full:** never use **Paid another way**. Close the row
   with **Nothing left owed** where it is offered. Where it is not, leave the row
   there. It stays in **Refunds owed** and on this list, although nothing is owed,
-  until a later release can tell that the two are one debt (ALP-1091).
+  until a later release lets you record that the refund paid it (ALP-1139).
 - **The row says nothing is left to pay, but they have been paid short:** do not
   close it with **Nothing left owed**. That can happen when a cancellation used
   up the rest of the card payment and a refund counted on this row then failed.
@@ -222,7 +222,7 @@ it again: it shows under **Refunds owed**, the officers are emailed once, and it
 is asked for again as a new request. Where it was the cancellation's own card
 refund, the member's booking page stops saying that amount was refunded and says where
 the new request stands: on its way, refunded again, waiting on the club, or
-paid back another way (#4166). Three kinds are not asked for again, and are
+paid back another way (#4166). Four kinds are not asked for again, and are
 listed here under **Card refunds Stripe gave up on** straight away, for you to
 pay the member another way and close:
 
@@ -239,7 +239,35 @@ pay the member another way and close:
   everything, nothing is left to close here: the row stays in the **Exhausted
   recovery operations** count, and the health check's payment recovery result
   stays red, until a developer closes it with procedure B of
-  [the written repair](#card-refunds-that-ask-for-a-developer).
+  [the written repair](#card-refunds-that-ask-for-a-developer);
+- a refund whose debt another refund may already have paid (#5535) - the row says
+  "Another refund on this booking may already have paid the member what it was
+  for". See below.
+
+**One card refund paid twice, and one of the two fails** (#5535). Stripe can make
+the app's refund while its reply is lost, and an officer then refunds the same
+amount in the Stripe dashboard. The member has been paid twice. If one of those
+refunds fails later, the member still has the other, so the app asks for nothing
+and lists nothing: the [audit log](audit-log.md) says why, under **Payment**. If
+both fail, the money is owed once and asked for once.
+
+The app cannot always tell. It holds the refund here, sends nothing and emails the
+officers when only the amounts match, or when the booking was cancelled, changed
+or refunded while both refunds still counted. In that second case the app gave back
+less because the second refund counted, so the member can be short even though the
+first debt is paid. For example: a member paid $100.00, a change to the booking
+owed them $40.00, and both refunds of it went through. A cancellation then gave
+back the last $20.00. If one $40.00 refund fails, the member has $60.00 of their
+$100.00.
+
+Add up everything the member has had back, by card and by bank transfer, and
+compare it with what they were due back:
+
+- **They are short:** pay them only what is missing and use **Paid another way**,
+  if the row offers it.
+- **They have had it all:** never use **Paid another way**. Leave the row there if
+  it does not offer **Nothing left owed**; it stays in **Refunds owed** although
+  nothing is owed (ALP-1139).
 
 A refund whose retries had already run out when it failed stays here too, with
 the failure noted on it.
@@ -703,7 +731,7 @@ buttons here. This is every such state (#5268):
 | **Paid another way** answers "This superseded payment's refund cannot be closed here: its payment as a whole reads as holding less than both this refund and its charge"; the row's note says "Paid another way cannot close it either, because its payment as a whole reads as holding less than both this refund and its charge" | The payment's figures read less than both the refund and its charge, so lowering the refund to the charge would not settle it. The tests reach it only by setting the figures directly, two ways: an open hand-back on the booking counted first, and a payment's refunded total read above its charges' refunds | Not known: no test produces it through the app's own screens, and whether one can is part of #5656 | **Procedure C** reports it and writes nothing. No procedure settles it until #5656 ships: the report goes to the club's owner. Do not pay anything on it until that is decided |
 | The refund is not on this list; its row under **Exhausted recovery operations** says "Nothing is left owed on it, so no button closes it" | The payment has nothing more to give back because refunds of other amounts returned the money, so no one Stripe refund covers this one. A refund held after a **Paid another way** close that paid back everything is the same state: its note ends "If nothing is left owed, there is nothing to close there" | Yes | A developer runs **procedure B**, which closes it once Stripe, the app and Xero agree |
 | **Nothing left owed** answers "No Stripe refund on this payment is matched to this card refund" | The same state as the row above, met from a list that was open while the refunds changed | Yes | Refresh the list. If the refund has left it, **procedure B** |
-| The row on this list says "The app sent nothing. Check this Stripe refund before paying the member", its email says "The app made a refund that may already have paid this debt", and the member turns out to have been paid in full | The app's own refund went through while its reply was lost, another refund answered the debt, and that one failed later. The debt was raised again as a refund of its own, so it still reads as owed (#5535) | Yes, until ALP-1091 ships | Nobody's repair: **procedure B** refuses it, because it still reads as owed. Do not use **Paid another way**. Use **Nothing left owed** where it is offered; otherwise leave it |
+| The row on this list says "The app sent nothing. Check this Stripe refund before paying the member", its email says "The app made a refund that may already have paid this debt", and the member turns out to have been paid in full | The app's own refund went through while its reply was lost, another refund answered the debt, and that one failed later. The debt was raised again as a refund of its own, so it still reads as owed (#5535) | Yes, until ALP-1139 ships | Nobody's repair: **procedure B** refuses it, because it still reads as owed. Do not use **Paid another way**. Use **Nothing left owed** where it is offered; otherwise leave it |
 | "This card refund is not settled with this button. Refresh the list and use the buttons shown on its row" | A button was used on a refund it does not settle: a list left open, or a group refund sent to a single booking's button | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | "This refund comes out of the group organiser's card payment. Refresh the list and use Try the card again or Paid another way on its own row" | The same, for a refund out of the group organiser's card | Yes, and it is harmless | Nobody's repair. Refresh and use the row's own buttons |
 | A group refund's button answers "Stripe holds a refund for this amount on the organiser's card that cannot be told apart from this refund", or "Stripe holds another refund on the organiser's card" | Stripe holds a refund on the organiser's card that carries nothing to match it by: one made in the Stripe dashboard, or an older one. The app cannot tell whose refund it was | Yes, until #4361 stage 3 lets you match a dashboard refund here | **Procedure C** reports what Stripe holds on that card and writes nothing. Compare it with the group's rows. No procedure closes it until #4361 stage 3 ships |

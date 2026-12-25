@@ -415,6 +415,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-179` | A late capture's retried card note counts once; a voided one none |
 | `INV-PAY-180` | A note that stops counting puts excess bank-transfer money to an officer |
 | `INV-PAY-182` | One press of a create button makes at most one booking |
+| `INV-PAY-183` | A card debt refunded twice is owed once, or held |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
