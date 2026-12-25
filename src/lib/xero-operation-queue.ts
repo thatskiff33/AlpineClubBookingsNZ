@@ -16,6 +16,7 @@ import {
   retryAbandonedItsClaim,
   retryXeroSyncOperation,
   XeroOperationNotReplayableError,
+  XeroOperationUnrecordedReversalError,
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
@@ -292,6 +293,22 @@ export async function processQueuedXeroOperationRetries(
             skipped: "not-replayable",
             reason: error.message,
             note: "Nothing ran. The operation is marked not replayable, so there is nothing to requeue.",
+          },
+        });
+        result.skipped += 1;
+        continue;
+      }
+      if (error instanceof XeroOperationUnrecordedReversalError) {
+        // ALP-1102 (`INV-INT-055`): the operation was found to have made an
+        // invoice nobody has recorded after this retry was queued. Nothing ran,
+        // and a requeue would be refused too, so it is skipped.
+        await completeXeroSyncOperation(claimed, {
+          status: "CANCELLED",
+          responsePayload: {
+            originalOperationId,
+            skipped: "unrecorded-reversal-invoice",
+            reason: error.message,
+            note: "Nothing ran, and no invoice was made.",
           },
         });
         result.skipped += 1;

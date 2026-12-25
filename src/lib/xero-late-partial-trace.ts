@@ -10,7 +10,9 @@
  * is it linked: a link would answer the queued run's own checks for it (a
  * credit note's counts toward the payment's refund coverage, `INV-INT-028`),
  * and the queued run makes the same keyed call, which normally answers with
- * this very object and records it itself. This is its one trace, the late
+ * this very object and records it itself. (A failed card refund's reversal
+ * invoice is linked before this, unless its row was resolved by hand:
+ * `recordCreatedReversalInvoice`.) This is its one trace, the late
  * credit notes' skeleton (`traceLateXeroObject`, `INV-SSOT`):
  *
  * 1. a warning naming the object, logged inside the refused write

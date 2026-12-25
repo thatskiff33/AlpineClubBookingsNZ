@@ -79,12 +79,18 @@ const STRIP = "stripXeroOrgShortCode(";
  * funnel: it is the link funnel's create-only insert, moved out of
  * `xero-sync.ts` for its size budget. Only `xero-sync.ts` may import it, which
  * the first test below pins.
+ *
+ * `xero-resolve-reversal-invoice.ts` (ALP-1102): an officer's resolve of a
+ * failed card refund's reversal is a guarded claim (`updateMany` on the status,
+ * `updatedAt` and mark just read), and the row stays FAILED. A completion would
+ * defeat both, so this writer strips the short code itself.
  */
 const KNOWN_URL_WRITER_FILES = [
   "src/lib/membership-cancellation-xero.ts",
   "src/lib/xero-contact-create-recovery.ts",
   "src/lib/xero-hardening-backfill.ts",
   "src/lib/xero-object-link-create-only.ts",
+  "src/lib/xero-resolve-reversal-invoice.ts",
   "src/lib/xero-subscription-invoices.ts",
   "src/lib/xero-sync.ts",
 ];

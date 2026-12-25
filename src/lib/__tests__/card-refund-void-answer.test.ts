@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   creditedInvoice: vi.fn(),
   closeShare: vi.fn(),
   pendingReversal: vi.fn(),
+  unstatedReversals: vi.fn(),
 }));
 
 let links: FakeLink[] = [];
@@ -141,6 +142,7 @@ vi.mock("@/lib/xero-operation-outbox", async (importOriginal) => ({
 vi.mock("@/lib/xero-card-refund-reversal-outbox", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/xero-card-refund-reversal-outbox")),
   readPendingCardRefundReversalCents: mocks.pendingReversal,
+  readUnstatedReversalRowIds: mocks.unstatedReversals,
 }));
 vi.mock("@/lib/card-refund-paid-another-way-cash", async (importOriginal) => ({
   ...((await importOriginal()) as typeof import("@/lib/card-refund-paid-another-way-cash")),
@@ -207,6 +209,7 @@ beforeEach(() => {
   resolvedAt = [];
   refunded(5_000);
   mocks.pendingReversal.mockResolvedValue(0);
+  mocks.unstatedReversals.mockResolvedValue([]);
   mocks.closeShare.mockResolvedValue(null);
   mocks.creditedInvoice.mockResolvedValue({ receipt: null, invoiceId: "inv-1" });
   mocks.expectation.mockResolvedValue({ xeroInvoiceId: "inv-1", ownerXeroContactId: "contact-1" });
@@ -416,6 +419,7 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
   const ANSWERED = "This credit note has already been answered. The list has been refreshed.";
   const NOTHING = "No refund is waiting on this credit note any more, so nothing was recorded. The list has been refreshed.";
   const ON_ITS_WAY = "Another credit note for this payment is on its way to Xero, so nothing was recorded. It is on the Xero operations list: wait until it has been sent, then answer again.";
+  const REVERSAL_NOT_STATED = expect.stringContaining("resolved by hand without saying whether it was made in Xero");
   const STILL_OWED =
     'Nothing was recorded. A card refund on this payment failed, so the amount waiting on this credit note can still change. If that refund is listed on this page under "Card refunds Stripe gave up on", settle it there. If it is already closed, its reversal invoice has not reached Xero yet: check the Xero operations list. Then answer again.';
 
@@ -488,10 +492,20 @@ describe("what is refused, and that a refusal writes nothing (#6010)", () => {
       owed = [];
       mocks.pendingReversal.mockResolvedValue(3_000);
       await refused(answer("n50", NONE), 409, STILL_OWED);
-      expect(mocks.pendingReversal).toHaveBeenCalledWith(db, "pay-1", { leaveOutResolvedByHand: true });
+      expect(mocks.pendingReversal).toHaveBeenCalledWith(db, "pay-1");
       // MUTATION: nothing owed, it is recorded.
       mocks.pendingReversal.mockResolvedValue(0);
       expect(await answer("n50", NONE)).toMatchObject({ amountCents: 5_000 });
+    });
+
+    it("MUTATION: 409 for every answer while its reversal was resolved by hand without saying whether it was made, and none once that is said (ALP-1102)", async () => {
+      owed = [];
+      mocks.unstatedReversals.mockResolvedValue(["op-reversal"]);
+      for (const picked of [FRESH, MADE, NONE]) await refused(answer("n50", picked), 409, REVERSAL_NOT_STATED);
+      expect(mocks.verify).not.toHaveBeenCalled();
+      expect(mocks.enqueue).not.toHaveBeenCalled();
+      mocks.unstatedReversals.mockResolvedValue([]);
+      expect(await answer("n50", FRESH)).toMatchObject({ amountCents: 5_000 });
     });
 
     it("409 for a new note that would cap another voided note below what it can still come to hold, and not otherwise", async () => {

@@ -56,6 +56,27 @@ export function readCardRefundVoidShareCents(metadata: unknown): number | null {
   return heldCentsOrNull(readNumber(asRecord(metadata)?.[CARD_REFUND_VOID_SHARE_KEY]));
 }
 
+/**
+ * ALP-1102: the cents of a voided CARD note that have a note of their own by
+ * an officer's earlier answers ("a new note", "already made"), added up each
+ * time one was taken back to ask about the rest (`takeAnswersBack`). It never
+ * comes down. The note may be asked about its own amount less this, or a second
+ * return of money would ask again for what the first answer noted. A standing
+ * answer is not in it; a share kept under `CARD_REFUND_VOID_SHARE_KEY` is
+ * already less this.
+ */
+export const CARD_REFUND_VOID_SETTLED_KEY = "cardRefundVoidSettledCents";
+
+/** The settled cents a link records: nothing where it records none. */
+export function readCardRefundVoidSettledCents(metadata: unknown): number {
+  return heldCentsOrNull(readNumber(asRecord(metadata)?.[CARD_REFUND_VOID_SETTLED_KEY])) ?? 0;
+}
+
+/** What is left of a voided note's amount once its settled cents are off it; null when the amount cannot be read. */
+export function unsettledCardRefundVoidCents(amountCents: number | null, metadata: unknown): number | null {
+  return amountCents === null ? null : Math.max(0, amountCents - readCardRefundVoidSettledCents(metadata));
+}
+
 /** A recorded share, nothing included, or null where none was recorded. */
 export function heldCentsOrNull(cents: number | null | undefined): number | null {
   return typeof cents === "number" && Number.isSafeInteger(cents) && cents >= 0 ? cents : null;
