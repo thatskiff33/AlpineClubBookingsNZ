@@ -39,6 +39,10 @@ const FAILURE = "The club could not do that just now.";
 
 type Reply = { ok: boolean; status?: number; body: unknown };
 
+// A refusal the route worded, sent before anything changed: never a 5xx, whose
+// outcome a money write reports as unknown instead (#5347).
+const REFUSED: Reply = { ok: false, status: 409, body: { error: FAILURE } };
+
 // With `load`, a GET only loads the surface's initial state and answers it at
 // once; every other request is the action under test and answers `action`
 // after `delayMs` of real time.
@@ -167,7 +171,7 @@ const failures: Array<{
 describe("action failures land in a recovery alert that takes focus (#4949)", () => {
   describe.each(REPLY_SPEEDS)("$speed reply", ({ delayMs }) => {
     it.each(failures)("$surface", async ({ ui, alertId, steps, failsWith, load }) => {
-      installFetch(failsWith ?? { ok: false, body: { error: FAILURE } }, { load, delayMs });
+      installFetch(failsWith ?? REFUSED, { load, delayMs });
       render(ui);
       for (const step of steps) await press(step);
 
@@ -184,8 +188,8 @@ describe("action failures land in a recovery alert that takes focus (#4949)", ()
     });
 
     it("delete cancelled booking", async () => {
-      installFetch({ ok: false, body: { error: FAILURE } }, { delayMs });
-      render(<DeleteBookingButton bookingId="bk_1" mode="cancelled" returnHref="/bookings" />);
+      installFetch(REFUSED, { delayMs });
+      render(<DeleteBookingButton audience="admin" bookingId="bk_1" mode="cancelled" returnHref="/bookings" />);
       fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "Duplicate" } });
       await press(/Delete Cancelled Booking/);
       await expectFailureAnnounced("delete-booking-bk_1-error");

@@ -95,6 +95,8 @@ function fakeTx({
       ]),
     },
     paymentTransaction: { findUnique: vi.fn(async () => ({ stripePaymentIntentId: transactionIntent })) },
+    // #6010: the refund notes a failure trims a "none needed" answer on; none here (the realdb suite proves the trim).
+    xeroObjectLink: { findMany: vi.fn(async () => []) },
     // #4210: the completed "Paid another way" close records keyed on the rows asked about.
     manualRefundTask: {
       count: vi.fn<(args: unknown) => Promise<number>>(async (args) => {

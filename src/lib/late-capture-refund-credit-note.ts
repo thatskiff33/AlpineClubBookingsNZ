@@ -12,7 +12,6 @@ import logger from "@/lib/logger";
 import { ADDITIONAL_ASK_INTENT_TYPE } from "@/lib/ordinary-ask-request";
 import { lateCaptureRefundPaymentIntentId } from "@/lib/payment-recovery-keys";
 import { prisma } from "@/lib/prisma";
-import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import {
   classifyLateCaptureCardNote,
   readLateCaptureCardNotes,
@@ -28,8 +27,8 @@ import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another
 import { readLateCaptureCardRefunds, readLateCaptureNotableRefunds, sumLateCaptureNotedCents } from "@/lib/late-capture-note-room";
 import { cardRefundIdOfNoteRow, cardRefundNoteCutoverSeconds, madeSinceCardRefundNoteCutover, planLateCaptureCardNotes } from "@/lib/card-refund-own-note-share";
 import { readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
-import { paymentIdsWithVoidedNote } from "@/lib/card-refund-void-hold";
-import { readPaymentVoids } from "@/lib/card-refund-void-scan";
+import { paymentIdsWithVoidedNote, type CardRefundVoidHolder } from "@/lib/card-refund-void-hold";
+import { readPaymentVoids } from "@/lib/card-refund-void-cover";
 
 /**
  * #1350 / #3639 / #3635: the Xero correction that follows a refund of a late
@@ -60,7 +59,8 @@ import { readPaymentVoids } from "@/lib/card-refund-void-scan";
  * N4) so a caller reporting to an operator claims no note it did not queue:
  * `queued`, `nothing-owed` (no receipt, or every refunded cent already noted),
  * `awaiting-officer` (#6010, `INV-ADDPAY-069`: a note on its payment was voided
- * or retired, so nothing is left to ask for here until an officer answers), or
+ * or retired, so nothing is left to ask for here until an officer answers),
+ * `none-needed` (the same, but the officer answered that none is needed), or
  * `failed` (logged; the note must be raised by hand).
  *
  * #4312 (`INV-ADDPAY-047`): ON A BANK-TRANSFER PAYMENT the same ask is split
@@ -69,7 +69,7 @@ import { readPaymentVoids } from "@/lib/card-refund-void-scan";
  * single-note branch never folds it; older refunds keep the one note for the
  * capture they always had.
  */
-export type LateCaptureNoteResult = "queued" | "nothing-owed" | "awaiting-officer" | "failed";
+export type LateCaptureNoteResult = "queued" | "nothing-owed" | "awaiting-officer" | "none-needed" | "failed";
 
 export async function noteLateCaptureRefunds(params: {
   paymentId: string;
@@ -81,7 +81,7 @@ export async function noteLateCaptureRefunds(params: {
     if (!notable) return "nothing-owed";
     const counted = notable.refunds;
     const askCents = notable.notableCents - (await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId));
-    if (askCents <= 0) return (await voidedCaptureNoteAwaitsOfficer(paymentId, paymentIntentId)) ? "awaiting-officer" : "nothing-owed";
+    if (askCents <= 0) return (await voidedCaptureNoteResult(paymentId, paymentIntentId)) ?? "nothing-owed";
     const clubZone = await readClubTimeZoneOutsideRequest();
     const dayOf = (refunds: typeof counted) =>
       xeroDocumentDateFromInstant(refunds.map((refund) => refund.stripeCreatedAt ?? refund.createdAt).reduce((max, at) => (at > max ? at : max)), clubZone);
@@ -92,7 +92,7 @@ export async function noteLateCaptureRefunds(params: {
     ];
     let queuedAny = false;
     let refused = false;
-    let held = false; // #6010 (`INV-ADDPAY-069`): its note was voided or retired, and an officer answers first.
+    const heldBy = new Set<CardRefundVoidHolder>(); // #6010 (`INV-ADDPAY-069`): its note was voided or retired, and an officer decides.
     for (const ask of asks) {
       const queued = await enqueueXeroRefundCreditNoteOperation(paymentId, ask.cents, {
         refundMethod: "card",
@@ -104,9 +104,9 @@ export async function noteLateCaptureRefunds(params: {
       // A refusal over an unreadable hand-resolved note is logged by the
       // enqueue and wants the note raised by hand; anything else is covered.
       else if ("resolvedInXeroOperationId" in queued && queued.resolvedInXeroOperationId) refused = true;
-      else if ("heldByVoidedNote" in queued) held = true;
+      else if ("heldBy" in queued && queued.heldBy) heldBy.add(queued.heldBy);
     }
-    if (!queuedAny) return refused ? "failed" : held ? "awaiting-officer" : "nothing-owed";
+    if (!queuedAny) return refused ? "failed" : heldBy.has("officer") ? "awaiting-officer" : heldBy.has("none-needed") ? "none-needed" : "nothing-owed";
     if (await isXeroConnected()) {
       await kickQueuedXeroOutboxOperationsIfConnected({ limit: 1 });
     }
@@ -121,18 +121,21 @@ export async function noteLateCaptureRefunds(params: {
 }
 
 /**
- * #6010: whether a voided or retired note of THIS capture's waits for an
- * officer. The gap is shared newest void first, so another voided note may hold
- * all of it: while any in its pool does, this one is not answered either. A
- * bank transfer's voided card note has its own follow-up (`INV-ADDPAY-042`).
+ * #6010: what stands of THIS capture's voided or retired notes: one waits for
+ * an officer, one still holds money an officer said needs no note, or null. The
+ * gap is shared newest void first, so another voided note may hold all of it:
+ * while any in its pool does, this one is not answered either. A bank
+ * transfer's voided card note has its own follow-up (`INV-ADDPAY-042`).
  */
-async function voidedCaptureNoteAwaitsOfficer(paymentId: string, paymentIntentId: string): Promise<boolean> {
-  if (!(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return false;
+async function voidedCaptureNoteResult(paymentId: string, paymentIntentId: string): Promise<"awaiting-officer" | "none-needed" | null> {
+  if (!(await paymentIdsWithVoidedNote(prisma, [paymentId])).has(paymentId)) return null;
   const payment = await prisma.payment.findUnique({ where: { id: paymentId }, select: { source: true } });
-  if (payment?.source !== "STRIPE") return false;
+  if (payment?.source !== "STRIPE") return null;
   const notes = (await readPaymentVoids(prisma, paymentId))?.notes ?? [];
   const waitingPools = new Set(notes.filter((note) => note.awaitingOfficerCents > 0).map((note) => note.paidAnotherWayTaskId));
-  return notes.some((note) => note.paymentIntentId === paymentIntentId && !readBankRefundVoidMarker(note.link.metadata) && waitingPools.has(note.paidAnotherWayTaskId));
+  const own = notes.filter((note) => note.paymentIntentId === paymentIntentId);
+  if (own.some((note) => !readBankRefundVoidMarker(note.link.metadata) && waitingPools.has(note.paidAnotherWayTaskId))) return "awaiting-officer";
+  return own.some((note) => note.noneNeededCents > 0) ? "none-needed" : null;
 }
 
 /**
@@ -155,10 +158,9 @@ async function planLateCaptureAsk(
   const askedByRefund = new Map<string, number>();
   let legacyNotedCents = 0;
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId)) {
-    // A note Xero voided still counts as asked: not asked for here again (`INV-PAY-179`, #6010).
+    // A note Xero voided still counts as asked until an officer answers for it (`INV-PAY-179`, #6010).
     if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
-    const recorded = parsePaymentCreditNoteRetryInput(note);
-    const cents = recorded?.amountCents ?? 0;
+    const cents = note.askedCents;
     const refundId = cardRefundIdOfNoteRow(note);
     if (refundId && own.some((refund) => refund.stripeRefundId === refundId)) askedByRefund.set(refundId, (askedByRefund.get(refundId) ?? 0) + cents);
     else legacyNotedCents += cents;
@@ -203,7 +205,9 @@ async function planLateCaptureAsk(
  * resolved by hand naming no note (a resolve before #4424): an original and
  * its retries are one note (`refundNoteRetryGroups`). Case 4: a note Xero
  * voided is not in Xero once its link records the void, switched off or not;
- * its amount is `mayBeInXeroCents`, since another note may stand in its place.
+ * its amount is `mayBeInXeroCents`, since another note may stand in its place -
+ * until an officer answers for it (#6010): refund money they said needs no note
+ * is never recorded by hand either.
  *
  * While the card verdict (`readLateCaptureXeroReceipt`) still names an
  * invoice in Xero, or (round 15) another receipt row is on its way to Xero, a
@@ -254,8 +258,8 @@ export async function readUnnotedLateCaptureCardRefunds(
     const askedCents = await sumLateCaptureNotedCents(prisma, paymentId, paymentIntentId);
     return { ...none, notedLaterCents: Math.max(0, refundedCents - askedCents) };
   }
-  const { inXeroCents, checkFirstCents } = inXero ?? (await readLateCaptureCardNotesInXero(paymentId, paymentIntentId));
-  const unnotedCents = Math.max(0, refundedCents - inXeroCents);
+  const { inXeroCents, checkFirstCents, noneNeededCents } = inXero ?? (await readLateCaptureCardNotesInXero(paymentId, paymentIntentId));
+  const unnotedCents = Math.max(0, refundedCents - inXeroCents - noneNeededCents);
   const mayBeInXeroCents = Math.min(unnotedCents, checkFirstCents);
   return { ...none, byHandCents: unnotedCents - mayBeInXeroCents, mayBeInXeroCents };
 }

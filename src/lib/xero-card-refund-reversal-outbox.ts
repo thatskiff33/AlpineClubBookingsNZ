@@ -66,10 +66,16 @@ export function raisedCardRefundReversalCents(metadata: unknown): number {
  * yet, active or retired. A linked one is coverage's to count; a voided one
  * reverses nothing. A row whose payload cannot be read counts nothing, as the
  * worker would raise nothing from it.
+ *
+ * #6010: a row an officer resolved by hand is never run again, so no invoice
+ * will come from it. A caller asking whether cover is still to fall leaves it
+ * out (`leaveOutResolvedByHand`), or it would wait for ever; a close sizing its
+ * cover still counts it.
  */
 export async function readPendingCardRefundReversalCents(
   db: Pick<Prisma.TransactionClient, "xeroSyncOperation" | "xeroObjectLink">,
   paymentId: string,
+  options?: { leaveOutResolvedByHand: true },
 ): Promise<number> {
   const rows = await db.xeroSyncOperation.findMany({
     where: {
@@ -80,6 +86,7 @@ export async function readPendingCardRefundReversalCents(
       localId: paymentId,
       queueType: XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
       status: { not: "CANCELLED" },
+      ...(options?.leaveOutResolvedByHand ? { manuallyResolvedAt: null } : {}),
     },
     select: { requestPayload: true },
   });

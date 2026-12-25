@@ -198,7 +198,7 @@ describe("followUpVoidedBankRefundNote (#4162)", () => {
     await pickRefundForUnmatchedVoid({ linkId: "link-1", lineId: "line-1", actingMemberId: "officer-1" });
     expect(calls.slice(-3)).toEqual(["audit", 'SELECT 1 FROM "XeroObjectLink" WHERE "id" = ? FOR UPDATE NOWAIT', "marker"]);
     expect(tx.xeroObjectLink.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { metadata: expect.objectContaining({ bankRefundVoid: expect.objectContaining({ outcome: "picked", memberId: "officer-1" }) }) } }),
+      expect.objectContaining({ data: expect.objectContaining({ metadata: expect.objectContaining({ bankRefundVoid: expect.objectContaining({ outcome: "picked", memberId: "officer-1" }) }) }) }),
     );
     // A note of unreadable amount takes one pick only: that pick marks it.
     calls.length = 0;
@@ -253,7 +253,7 @@ describe("followUpVoidedBankRefundNote (#4162)", () => {
     expect(calls.slice(0, 3)).toEqual(["SELECT pg_advisory_xact_lock(1)", "lock-payment:pay-1", "classify"]);
     expect(tx.xeroObjectLink.update).toHaveBeenCalledWith({
       where: { id: "link-1" },
-      data: { metadata: expect.objectContaining({ bankRefundVoid: expect.objectContaining({ outcome: "answered", memberId: "officer-1", note: "Raised CN-9 by hand" }) }) },
+      data: expect.objectContaining({ metadata: expect.objectContaining({ bankRefundVoid: expect.objectContaining({ outcome: "answered", memberId: "officer-1", note: "Raised CN-9 by hand" }) }) }),
     });
 
     classify.mockResolvedValue(classified({ kind: "handled", by: "answered", followUpTaskId: null }));

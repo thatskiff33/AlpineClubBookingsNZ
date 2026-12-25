@@ -482,6 +482,7 @@ const EXPECTED_ROUTE_AREAS: Record<string, AdminPermissionArea> = {
   "/api/admin/payments/[id]/generate-invoice": "finance",
   "/api/admin/payments/bank-refund-voids/[id]/answered": "finance",
   "/api/admin/payments/bank-refund-voids/[id]/pick": "finance",
+  "/api/admin/payments/card-refund-voids/[id]/answer": "finance",
   // B5 (#2262): the open hand-back queue and the endpoint that closes a task.
   // The /api/admin/payments prefix already resolves to finance, so no
   // SPECIAL_ROUTE_AREA_PATTERNS entry is needed for this one.

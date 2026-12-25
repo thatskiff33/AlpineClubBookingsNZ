@@ -11,6 +11,7 @@ import {
   neverCanonicalRefundNoteIds,
   readCanonicalRefundNoteField,
 } from "./xero-refund-note-status";
+import { readRefundNoteLinkRecordedCents } from "./bank-refund-void-marker";
 import { adoptCanonicalRefundNote, newestLiveCanonicalRefundNoteId, type CanonicalRefundNoteAdoption } from "./xero-refund-note-adoption";
 import { completeUnderPaymentRows, noteAllocationIntentOf } from "./xero-payment-first-completion";
 import { buildXeroObjectUrl, stripXeroOrgShortCode } from "./xero-links";
@@ -238,17 +239,6 @@ export function buildXeroIdempotencyKey(
 }
 
 /**
- * A REFUND_CREDIT_NOTE link's own recorded `amountCents` (#1162), from its
- * metadata alone; null when it records none. The first source
- * `recoverRefundCreditNoteLinkAmountCents` reads, and the only one the bulk
- * read below may use.
- */
-function readRefundCreditNoteLinkRecordedCents(metadata: unknown): number | null {
-  const recorded = asRecord(metadata)?.amountCents;
-  return typeof recorded === "number" && Number.isFinite(recorded) ? Math.max(0, Math.round(recorded)) : null;
-}
-
-/**
  * The cents one REFUND_CREDIT_NOTE link contributes to a payment's covered
  * refund total (#1162): the link metadata's recorded `amountCents` when
  * present, else the create operation's persisted request payload
@@ -269,7 +259,7 @@ export async function recoverRefundCreditNoteLinkAmountCents(
   if (isRefundCreditNoteLinkCancelledInXero(link.metadata)) {
     return null;
   }
-  const recorded = readRefundCreditNoteLinkRecordedCents(link.metadata);
+  const recorded = readRefundNoteLinkRecordedCents(link.metadata);
   if (recorded !== null) {
     return recorded;
   }
@@ -367,7 +357,7 @@ export async function readActiveRefundNoteMetadataCentsByPayment(
   for (const link of links) {
     const cents = isRefundCreditNoteLinkCancelledInXero(link.metadata)
       ? 0
-      : (readRefundCreditNoteLinkRecordedCents(link.metadata) ?? 0);
+      : (readRefundNoteLinkRecordedCents(link.metadata) ?? 0);
     centsByPayment.set(link.localId, (centsByPayment.get(link.localId) ?? 0) + cents);
   }
   return centsByPayment;

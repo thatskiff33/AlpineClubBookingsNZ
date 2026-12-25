@@ -24,7 +24,7 @@ import { heldCardNoteRetryRefusal } from "@/lib/card-refund-void-retry";
 import type { ClubFormat } from "@/lib/club-format";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import { xeroSyncErrorText } from "@/lib/xero-sync-error-text";
-import { XeroRefundCreditNoteInFlightError } from "@/lib/xero-applied-credit-operation-serialization";
+import { XeroRefundCreditNoteCoverMovedError, XeroRefundCreditNoteInFlightError } from "@/lib/xero-applied-credit-operation-serialization";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { isRetryOfVoidedRefundRequestNote, VOIDED_REQUEST_NOTE_RETRY_REASON } from "@/lib/xero-refund-note-status";
 import { RefundNoteNotRecordedError, refundNoteRecordedElsewhere } from "@/lib/xero-refund-note-record";
@@ -326,8 +326,8 @@ export async function processQueuedXeroOperationRetries(
         else result.skipped += 1;
         continue;
       }
-      if (error instanceof XeroRefundCreditNoteInFlightError) {
-        // #3880: another refund note on this payment is mid-raise. Nothing ran,
+      if (error instanceof XeroRefundCreditNoteInFlightError || error instanceof XeroRefundCreditNoteCoverMovedError) {
+        // #3880: another refund note on this payment is mid-raise, or (#6010) its cover moved while this one was sized. Nothing ran,
         // so this retry waits its turn in PENDING, reason kept, as the outbox does;
         // a wait on an unrecorded note names itself, so the scan spaces it (#4692 review).
         await prisma.xeroSyncOperation.updateMany({
