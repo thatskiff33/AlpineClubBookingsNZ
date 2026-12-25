@@ -7656,13 +7656,13 @@ its claim, and the reaper's `releaseClaimWithNoSettlement`. Each is its own
 transaction taking `lock(1)`, then the children's lodge locks in sorted order,
 then a guarded `updateMany` per child. The first re-reads the group and
 settlement and releases only the ids it claimed, unless the group is cancelled,
-paid, on a payment its claim did not see or on an outstanding one, or an
-invoice, for the confirmed total (a card declined since the claim included). A
-closed settlement with no card payment on it has nothing to pay, so it never
-stops the release. After a release it writes a FAILED or REFUNDED row back as it
-is, which restarts the expiry clock. It never throws, and the reaper is its
-backstop. The second re-reads that there is still no settlement and that the
-latest claim is past the deadline. The reaper's own release asks
+paid, on a payment its claim did not see or on an outstanding one, or an invoice
+not yet raised, for the confirmed total (a card declined since the claim
+included). A closed settlement with no card payment on it has nothing to pay, so
+it never stops the release. After a release it writes a FAILED or REFUNDED row
+back as it is, which restarts the expiry clock. It never throws, and the reaper
+is its backstop. The second re-reads that there is still no settlement and that
+the latest claim is past the deadline. The reaper's own release asks
 `groupSettlementReapDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
 locked row, so a settle that got the lock first keeps its beds. Beds released

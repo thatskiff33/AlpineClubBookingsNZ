@@ -45,6 +45,7 @@ const READ = {
   status: PaymentStatus.PENDING as PaymentStatus,
   amountCents: 9000,
   stripePaymentIntentId: "pi_read" as string | null,
+  xeroInvoiceId: null as string | null,
   updatedAt: new Date("2026-06-30T00:00:00.000Z"),
 };
 const tx = {
@@ -152,11 +153,12 @@ describe("releaseFailedSettleClaim", () => {
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("gives them back when the invoice they were claimed for has been released since", async () => {
+  it.each([
+    ["the invoice they were claimed for has been released since", { status: PaymentStatus.FAILED }],
+    ["an invoice for the same total was raised before the claim, and names somebody else", { xeroInvoiceId: "inv-1" }],
+  ])("gives them back when %s", async (_label, since) => {
     const atClaim = { ...READ, stripePaymentIntentId: null };
-    mocks.groupFindUnique.mockResolvedValue(
-      groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, status: PaymentStatus.FAILED } })
-    );
+    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, ...since } }));
 
     await giveBack(atClaim);
 

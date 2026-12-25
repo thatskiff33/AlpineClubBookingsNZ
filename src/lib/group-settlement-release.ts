@@ -179,13 +179,13 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * In its own `lock(1)` transaction, and only while nobody else has started a
  * payment for them: the settlement must not be paid, and must still be the one
  * the claim saw under `lock(1)`, unless it is closed with no card payment on it,
- * when there is nothing on it to pay. Nor while its outstanding payment or
- * invoice is for exactly the joiners now confirmed: another press may have been
- * handed that payment, which writes nothing to the row, and an invoice not raised
- * yet bills whoever is confirmed when it is. A cancelled group is the
- * cancellation's to clean up. Never throws: the settle's own failure is the
- * answer the organiser is given, and the clean-up cron releases whatever this
- * could not.
+ * when there is nothing on it to pay. Nor while its outstanding payment, or an
+ * invoice still to be raised, is for exactly the joiners now confirmed: another
+ * press may have been handed that payment, which writes nothing to the row, and an
+ * invoice not raised yet bills whoever is confirmed when it is. One already raised
+ * bills the joiners it names, whatever the total now is. A cancelled group is the
+ * cancellation's to clean up. Never throws: the settle's own failure is the answer
+ * the organiser is given, and the clean-up cron releases whatever this could not.
  *
  * A FAILED or REFUNDED settlement is written back as it is, to restart the clock
  * its joiners expire by: the organiser has just tried to pay, so the clean-up
@@ -217,6 +217,7 @@ export async function releaseFailedSettleClaim({
               status: true,
               amountCents: true,
               stripePaymentIntentId: true,
+              xeroInvoiceId: true,
               updatedAt: true,
             },
           },
@@ -233,7 +234,7 @@ export async function releaseFailedSettleClaim({
         const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
         // A card declined since the claim is still open in the window that holds it.
         const outstanding =
-          settlement.status === PaymentStatus.PENDING ||
+          (settlement.status === PaymentStatus.PENDING && !settlement.xeroInvoiceId) ||
           (settlement.status === PaymentStatus.FAILED &&
             settlement.stripePaymentIntentId !== null &&
             settlementAtClaim?.status === PaymentStatus.PENDING);
