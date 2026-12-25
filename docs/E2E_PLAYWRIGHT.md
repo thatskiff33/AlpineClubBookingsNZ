@@ -723,7 +723,7 @@ the summariser; `playwright-config-loading.test.ts` checks this. Rollover `--lis
 not summarised.
 
 When a test appears, inspect the HTML report and retained retry evidence, then
-file an issue with its spec, project and run link. Check the Flake invariants
+file it (`AGENTS.md` → "Change discipline") with its spec, project and run link. Check the Flake invariants
 below and investigate a real intermittent product defect as well; a retry
 passing is not a reason to ignore the failure. No cross-run history is kept.
 

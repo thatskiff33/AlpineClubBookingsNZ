@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { CHANGE_ESTIMATE_FAILED, readChangeRequestEstimate } from "@/components/booking-control-refusals";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -13,6 +14,8 @@ import {
 import { MEMBER_GUEST_FIND_ENDPOINTS } from "@/components/book/member-guest-find-panel";
 import { useClubFormat } from "@/components/club-format-provider";
 import type { BookingData, FamilyMember, NewGuest } from "@/components/edit-booking/types";
+import type { RefusalAudience } from "@/hooks/refused-write";
+import { refusalMessageOr } from "@/lib/api-error-message";
 import type { AgeTierOption } from "@/lib/use-age-tier-options";
 import type {
   ChangeRequestAddGuest,
@@ -40,6 +43,8 @@ import { shiftDateOnly } from "@/components/edit-booking/stay-nights";
 export interface ChangeRequestGuestContext {
   /** The booking: its stay, who is already on it, and the member-guest finder's reach. */
   booking: Pick<BookingData, "id" | "checkIn" | "checkOut" | "guests" | "memberGuest" | "editPolicy">;
+  /** Who a refused price estimate is worded for (#5347). */
+  audience: RefusalAudience;
   ageTierOptions: AgeTierOption[];
   familyMembers: readonly FamilyMember[];
 }
@@ -77,7 +82,7 @@ export function ChangeRequestCard({
   const format = useClubFormat();
   const [guests, setGuests] = useState<NewGuest[]>([]);
   const [estimateState, setEstimateState] = useState<EstimateState | null>(null);
-  const { booking } = guestContext;
+  const { audience, booking } = guestContext;
   const inProgress = booking.editPolicy.mode === "in-progress";
   // #4030 review S3: the last night the member can no longer book themselves
   // (the night before the edit window opens), so Date In never offers a night
@@ -104,23 +109,23 @@ export function ChangeRequestCard({
           body: payloadJson,
           signal: controller.signal,
         });
-        const data = await response.json().catch(() => ({}));
+        const estimate = await readChangeRequestEstimate(response, audience);
+        if (controller.signal.aborted) return;
+        setEstimateState({ forPayload: payloadJson, estimate, error: "" });
+      } catch (caught) {
         if (controller.signal.aborted) return;
         setEstimateState({
           forPayload: payloadJson,
-          estimate: response.ok ? (data.estimate as ChangeRequestEstimate) : null,
-          error: response.ok ? "" : data.error || "Could not work out the price",
+          estimate: null,
+          error: refusalMessageOr(caught, CHANGE_ESTIMATE_FAILED),
         });
-      } catch {
-        if (controller.signal.aborted) return;
-        setEstimateState({ forPayload: payloadJson, estimate: null, error: "Could not work out the price" });
       }
     }, 400);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [bookingId, payloadJson]);
+  }, [audience, bookingId, payloadJson]);
 
   const current = payloadJson && estimateState?.forPayload === payloadJson ? estimateState : null;
   const hasStructuredChange = hasEditorChanges || payload.length > 0;
