@@ -85,7 +85,7 @@ describe("booking wizard work storage (#4950)", () => {
     },
   );
 
-  // `INV-PAY-181`: a press after a reload has to say which press it repeats.
+  // `INV-PAY-182`: a press after a reload has to say which press it repeats.
   it("keeps the key of a press the server has not answered for, but nothing that is not one", () => {
     const attemptKey = madeUpPressKey(1);
     saveWizardWork(work({ attemptKey }));

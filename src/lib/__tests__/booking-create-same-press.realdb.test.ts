@@ -1,5 +1,5 @@
 /**
- * Real-PostgreSQL proof of ALP-1093 (`INV-PAY-181`): a repeat of one press of a
+ * Real-PostgreSQL proof of ALP-1093 (`INV-PAY-182`): a repeat of one press of a
  * create button returns the booking the first press made, and makes nothing.
  *
  * The party is the one no older rule caught: people with no member record, so
@@ -27,8 +27,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
-import { createRaceMember, expectFulfilled, previewMerge } from "./support/member-merge-race";
+import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
+import { createRaceMember, expectFulfilled, isDeadlock, previewMerge } from "./support/member-merge-race";
 import { raceSession } from "./support/race-session-double";
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
@@ -445,6 +445,45 @@ async function seedFixtures() {
     }
   });
 
+  it("MUTATION: merging an officer's duplicate account while a draft it saved is being deleted: no deadlock, and both commit", async () => {
+    const [master, loser] = [`${MERGE_MEMBERS}race-master`, `${MERGE_MEMBERS}race-loser`];
+    const draftId = `${MERGE_MEMBERS}draft`;
+    await createRaceMember(prisma, master);
+    await createRaceMember(prisma, loser);
+    try {
+      await prisma.booking.create({
+        data: {
+          id: draftId, memberId: MEMBER, createdById: loser, lodgeId: LODGE, status: "DRAFT", totalPriceCents: 0, finalPriceCents: 0,
+          checkIn: new Date(`${SOON.checkIn}T00:00:00.000Z`), checkOut: new Date(`${SOON.checkOut}T00:00:00.000Z`),
+        },
+      });
+      const requestKey = randomUUID();
+      await prisma.bookingCreateRequest.create({ data: { requestedById: loser, requestKey, fingerprint: "digest", bookingId: draftId } });
+      const merge = await previewMerge(master, loser, OFFICER);
+      let merging: Promise<unknown> | undefined;
+      // The deletion's own locks: its booking's row, then, as the key sets null, the press that made it.
+      const [deleted] = await Promise.allSettled([prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT 1 FROM "Booking" WHERE "id" = ${draftId} FOR UPDATE`;
+        const pid = await backendPid(tx);
+        merging = merge();
+        merging.catch(() => undefined);
+        await untilBlockedChain(prisma, pid);
+        await tx.booking.delete({ where: { id: draftId } });
+      }, RACE_TRANSACTION_BUDGET)]);
+      const [merged] = await Promise.allSettled([merging]);
+      for (const side of [deleted!, merged!]) {
+        expect(side.status === "rejected" && isDeadlock(side.reason), side.status === "rejected" ? String(side.reason) : "").toBe(false);
+        expectFulfilled(side);
+      }
+      expect(await prisma.bookingCreateRequest.findMany({ where: { requestKey }, select: { requestedById: true, bookingId: true } })).toEqual([{ requestedById: master, bookingId: null }]);
+    } finally {
+      const members = { startsWith: MERGE_MEMBERS };
+      await prisma.booking.deleteMany({ where: { id: draftId } });
+      await prisma.auditLog.deleteMany({ where: { OR: [{ memberId: members }, { subjectMemberId: members }, { targetId: members }] } });
+      await prisma.member.deleteMany({ where: { id: members } });
+    }
+  });
+
   describe("a first press that made nothing", () => {
     it("(g) lodge full, then beds free up: the same key books", async () => {
       const filler = await fillLodge(1);
@@ -637,6 +676,31 @@ async function seedFixtures() {
       expect(asMember.body.code, JSON.stringify(asMember.body)).toBe("BOOKING_ATTEMPT_DIFFERENT");
       expect(asMember.body.error).toContain("already made a booking for");
       expect(await world()).toEqual(ONE_BOOKING);
+    });
+
+    it("names the member to the officer, never to a member, when the booking has since been changed, cancelled or removed", async () => {
+      const key = randomUUID();
+      const first = await press(ask(key, { forMemberId: MEMBER }), OFFICER);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const id = first.body.id!;
+      const at = new Date("2026-07-01T00:00:00.000Z");
+      await prisma.bookingModification.create({ data: { bookingId: id, memberId: OFFICER, modificationType: "GUEST_ADD", previousData: {}, newData: {} } });
+      for (const [how, data] of [["changed", {}], ["cancelled", { status: "CANCELLED" }], ["removed", { deletedAt: at }]] as const) {
+        await prisma.booking.update({ where: { id }, data });
+        // The officer picks somebody else on the same page: the name must be the first booking's.
+        const officer = await press(ask(key, { forMemberId: OTHER_MEMBER }), OFFICER);
+        expect(officer).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_ENDED", bookingId: how === "removed" ? null : id } });
+        expect(officer.body.error).toContain(`but what it made in Race Member's name has since been ${how}.`);
+        expect(officer.body.error).not.toContain("Bo Other");
+        const asMember = await press(ask(key), OFFICER, false);
+        expect(asMember.body.code, JSON.stringify(asMember.body)).toBe("BOOKING_ATTEMPT_ENDED");
+        expect(asMember.body.error).toContain(`but what it made has since been ${how}.`);
+      }
+      // The row is gone altogether: there is nobody left to name.
+      await deleteBookings({ id });
+      const gone = await press(ask(key, { forMemberId: OTHER_MEMBER }), OFFICER);
+      expect(gone).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_ENDED", bookingId: null } });
+      expect(gone.body.error).toContain("but what it made has since been removed.");
     });
 
     it("(o) after a cancellation, an edit or a deleted draft: refused as ended, and a new key books", async () => {

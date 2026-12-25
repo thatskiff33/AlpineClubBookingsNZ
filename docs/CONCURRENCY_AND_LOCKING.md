@@ -218,7 +218,7 @@ lodges still queue behind one another. A waitlist create
 (`createWaitlistedBooking`) takes this lodge key, then its member-night keys,
 without the global one.
 
-**A repeated press is answered under this key** (ALP-1093, `INV-PAY-181`). Each
+**A repeated press is answered under this key** (ALP-1093, `INV-PAY-182`). Each
 of the three creates calls `stopRepeatPress(tx, …)` as its first statement after
 `acquireLodgeCapacityLock`: two requests of one press queue on that key, so the
 second sees the first one's committed `BookingCreateRequest` row (`INV-LOCK-005`)

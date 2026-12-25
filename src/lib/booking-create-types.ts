@@ -65,7 +65,7 @@ interface BaseInput {
   isOnBehalf: boolean;
   sessionUserId: string;
   /**
-   * The keyed press this create is for (ALP-1093, `INV-PAY-181`). Only
+   * The keyed press this create is for (ALP-1093, `INV-PAY-182`). Only
    * `POST /api/bookings` sends one, and never with a caller's own `tx`: a repeat
    * is found by rolling the create's own transaction back.
    */

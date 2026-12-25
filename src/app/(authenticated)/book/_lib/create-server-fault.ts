@@ -19,7 +19,7 @@ export type BookingWrite = keyof typeof BOOKING_WRITE_OUTCOME;
  * who would press again and book twice. `contended` keeps a worded 503, such as
  * the busy one's "Nothing was saved, so please try again in a moment", unless
  * another press with the same key may have been saved (`otherMayBeSaved`): then
- * the reassurance would be wrong (`INV-PAY-181`).
+ * the reassurance would be wrong (`INV-PAY-182`).
  */
 export function createServerFault(
   write: BookingWrite,

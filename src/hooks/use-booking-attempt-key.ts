@@ -35,7 +35,7 @@ function newKey(): string | null {
 
 /**
  * The ONE key a booking page sends with every create, waitlist and draft press
- * (`INV-PAY-181`), so pressing again after a lost reply finds the first booking
+ * (`INV-PAY-182`), so pressing again after a lost reply finds the first booking
  * instead of making a second. It is made and stored before the first request
  * leaves, and dropped only when `replySettlesKey` says so. `shown` is what the
  * page was showing when the button was pressed.

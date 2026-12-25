@@ -2405,7 +2405,7 @@ model Booking {
   // created this booking as a group child (issue: group-booking join code).
   groupBookingAsOrganiser     GroupBooking?                   @relation("GroupBookingOrganiser")
   groupBookingJoin            GroupBookingJoin?               @relation("GroupBookingJoinBooking")
-  // ALP-1093: the keyed press that made this booking (`INV-PAY-181`).
+  // ALP-1093: the keyed press that made this booking (`INV-PAY-182`).
   createRequests              BookingCreateRequest[]
 
   @@index([memberId])
@@ -8692,7 +8692,7 @@ model AdminCreditAdjustmentRequest {
   @@index([xeroCashCreditId])
 }
 
-/// ALP-1093 (`INV-PAY-181`): one row per keyed press of a create button that made
+/// ALP-1093 (`INV-PAY-182`): one row per keyed press of a create button that made
 /// a booking, written in that booking's own transaction. The unique pair is why a
 /// repeat of the press answers with the first booking and never makes a second.
 /// `fingerprint` is what the press asked for, so the same key with a different ask

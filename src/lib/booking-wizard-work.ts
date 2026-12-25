@@ -106,7 +106,7 @@ const savedWorkSchema = z.object({
   // seeded on return.
   selfSeedSettled: z.boolean(),
   // The key of a create press the server has not answered for yet, or null
-  // (`INV-PAY-181`). Random, and only useful to the member who pressed.
+  // (`INV-PAY-182`). Random, and only useful to the member who pressed.
   attemptKey: z.string().uuid().nullable(),
 });
 

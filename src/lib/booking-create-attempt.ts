@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * One press of a create button, as the page and `POST /api/bookings` both see it
- * (ALP-1093, `INV-PAY-181`): what the page sends, the two refusals a repeat can
+ * (ALP-1093, `INV-PAY-182`): what the page sends, the two refusals a repeat can
  * get, their wording, and when a page's key is finished with. The server half is
  * `booking-create-replay.ts`. Browser-safe: this module reaches no server code.
  */
@@ -64,9 +64,10 @@ export function differentAttemptMessage(status: string, stay: string, bookedFor:
   return `An earlier press on this page already ${did} for ${stay}. This press was for something different, or at a different price. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
 }
 
-export function endedAttemptMessage(how: BookingAttemptEnd): string {
+/** `bookedFor` as above. */
+export function endedAttemptMessage(how: BookingAttemptEnd, bookedFor: string | null = null): string {
   const next = how === "changed" ? OPEN_OR_PRESS_AGAIN : "Press again to make a new one.";
-  return `An earlier press on this page went through, but what it made has since been ${how}. Nothing new was booked. ${next}`;
+  return `An earlier press on this page went through, but what it made${bookedFor ? ` in ${bookedFor}'s name` : ""} has since been ${how}. Nothing new was booked. ${next}`;
 }
 
 function replyField(data: unknown, field: string): unknown {

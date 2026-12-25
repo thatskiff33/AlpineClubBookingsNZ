@@ -1,7 +1,7 @@
--- ALP-1093 (INV-PAY-181): one row per keyed press of a create button that made a
+-- ALP-1093 (INV-PAY-182): one row per keyed press of a create button that made a
 -- booking, so a repeat of the press answers with that booking instead of making a
 -- second. Expand-only: one new empty table, its indexes and its key to
--- Member. No backfill. The deployed old code never reads or writes it.
+-- Booking. No backfill. The deployed old code never reads or writes it.
 
 CREATE TABLE "BookingCreateRequest" (
     "id" TEXT NOT NULL,
@@ -18,6 +18,8 @@ CREATE INDEX "BookingCreateRequest_bookingId_idx" ON "BookingCreateRequest"("boo
 
 CREATE UNIQUE INDEX "BookingCreateRequest_requestedById_requestKey_key" ON "BookingCreateRequest"("requestedById", "requestKey");
 
--- The key to Booking is the next migration's. One migration holding write locks on
--- both Member and Booking could deadlock with a member merge, whichever came first.
-ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_requestedById_fkey" FOREIGN KEY ("requestedById") REFERENCES "Member"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- Booking is the only shared table locked here, and nobody else can see the new
+-- table until this commits, so nothing can wait on this migration while it waits.
+-- The key to Member is the next migration's: one migration holding write locks on
+-- both Booking and Member could deadlock with a member merge, whichever came first.
+ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "Booking"("id") ON DELETE SET NULL ON UPDATE CASCADE;

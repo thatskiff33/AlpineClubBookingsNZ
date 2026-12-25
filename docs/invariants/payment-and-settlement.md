@@ -5278,7 +5278,7 @@ One live answer per Stripe dashboard refund.
   `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.
 
-## INV-PAY-181
+## INV-PAY-182
 
 **Related: `INV-PAY-125`**, **`INV-LOCK-001`**, **`INV-LOCK-005`**.
 

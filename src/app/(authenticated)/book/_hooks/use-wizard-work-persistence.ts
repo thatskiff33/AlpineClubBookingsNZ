@@ -55,7 +55,7 @@ type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
  * it was for the next plain visit.
  *
  * It also holds the key of the create press the server has not answered for yet
- * (`INV-PAY-181`, `use-booking-attempt.ts`), so a reload presses with the same one.
+ * (`INV-PAY-182`, `use-booking-attempt.ts`), so a reload presses with the same one.
  * A Join visit takes over that key and nothing else.
  */
 export function useWizardWorkPersistence({

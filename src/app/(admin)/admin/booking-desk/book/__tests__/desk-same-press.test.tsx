@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /*
-  ALP-1093 (`INV-PAY-181`): the booking desk sends one key with every Confirm and
+  ALP-1093 (`INV-PAY-182`): the booking desk sends one key with every Confirm and
   draft press until the server has answered for it, so a press after a lost reply
   finds the first booking. The server half is
   `booking-create-same-press.realdb.test.ts`.

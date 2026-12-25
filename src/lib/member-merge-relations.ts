@@ -210,7 +210,7 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   // BookingChangeRequest.
   spec("NewBookingPolicyExceptionRequest", "requestedBy", "requestedByMemberId", "move"),
   spec("NewBookingPolicyExceptionRequest", "reviewedBy", "reviewedByMemberId", "move"),
-  // ALP-1093: which booking a press made (INV-PAY-181). Keys are random, so both
+  // ALP-1093: which booking a press made (INV-PAY-182). Keys are random, so both
   // members hold the same one only when one open page was used by both accounts,
   // or for a hand-made request.
   spec("BookingCreateRequest", "requestedBy", "requestedById", "resolve", {

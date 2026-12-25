@@ -247,7 +247,7 @@ describe("review-step failures land where the member is looking (#4945)", () => 
   });
 
   it("offers the booking an earlier press made when this one asked for something else", async () => {
-    // ALP-1093 (`INV-PAY-181`): the sentence says "open that booking", so it can.
+    // ALP-1093 (`INV-PAY-182`): the sentence says "open that booking", so it can.
     const error = differentAttemptMessage("PENDING", "1 Aug 2026 to 3 Aug 2026");
     await renderOnReviewStep({
       status: 409,

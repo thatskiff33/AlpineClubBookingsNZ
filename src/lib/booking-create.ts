@@ -311,7 +311,7 @@ export async function createDraftBooking(input: DraftBookingInput): Promise<Book
     // before trusting active/access/room state so lodge deactivation cannot
     // commit between validation and the booking write (INV-LOCK-002).
     await acquireLodgeCapacityLock(tx, lodgeId);
-    // ALP-1093 (`INV-PAY-181`): a repeat of a press already booked stops here,
+    // ALP-1093 (`INV-PAY-182`): a repeat of a press already booked stops here,
     // before any check its own first booking would fail.
     await stopRepeatPress(tx, input.attempt);
     const bookingLodgeId = await resolveBookingLodgeId(

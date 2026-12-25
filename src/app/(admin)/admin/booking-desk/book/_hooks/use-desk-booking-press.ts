@@ -10,7 +10,7 @@ import {
 } from "../_lib/booking-create-refusals";
 
 /**
- * Sends the desk's Confirm and draft presses under one key (`INV-PAY-181`). The
+ * Sends the desk's Confirm and draft presses under one key (`INV-PAY-182`). The
  * key outlives a change of member: after a lost reply the server still knows
  * which booking this page made, and the officer may not. `shown` is what the
  * page was showing when the button was pressed.

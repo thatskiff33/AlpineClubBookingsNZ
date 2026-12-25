@@ -1,5 +1,5 @@
 /**
- * A made-up `attempt.key` (ALP-1093, `INV-PAY-181`): a well-formed version 4 UUID
+ * A made-up `attempt.key` (ALP-1093, `INV-PAY-182`): a well-formed version 4 UUID
  * from one digit. Built, because the secret scan reads a quoted one as a credential.
  */
 export function madeUpPressKey(digit: number): string {

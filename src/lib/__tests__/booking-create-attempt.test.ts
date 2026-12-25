@@ -18,7 +18,7 @@ import { madeUpPressKey } from "./support/made-up-press-key";
 
 const KEY = madeUpPressKey(1);
 
-describe("replySettlesKey (INV-PAY-181)", () => {
+describe("replySettlesKey (INV-PAY-182)", () => {
   it.each([
     ["a saved booking", 201, { id: "booking-1" }],
     ["a replay", 200, { id: "booking-1", replay: { amountOwedCents: 0, hasGroup: false } }],
@@ -93,6 +93,16 @@ describe("the wording", () => {
   it.each(["cancelled", "removed"] as const)("of a booking since %s offers a new one", (how) => {
     expect(endedAttemptMessage(how)).toBe(
       `An earlier press on this page went through, but what it made has since been ${how}. Nothing new was booked. Press again to make a new one.`,
+    );
+  });
+
+  it.each([
+    ["cancelled", "Press again to make a new one."],
+    ["removed", "Press again to make a new one."],
+    ["changed", "Open that booking to check it, or press again to make a separate booking."],
+  ] as const)("of a booking since %s tells an officer whose name it was in", (how, next) => {
+    expect(endedAttemptMessage(how, "Ann Lee")).toBe(
+      `An earlier press on this page went through, but what it made in Ann Lee's name has since been ${how}. Nothing new was booked. ${next}`,
     );
   });
 

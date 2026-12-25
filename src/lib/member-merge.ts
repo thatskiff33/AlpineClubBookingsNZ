@@ -1230,7 +1230,7 @@ async function loserAccessRolesGainedByMaster(
  * when the keep-master resolver drops the loser's colliding row. `matchColumn`
  * is the column both tables share; `memberColumn` is the dependent table's own
  * member id, still the loser's at resolve time because the generic moves run
- * after every resolver (`resolveAllCollisions` precedes `applyMoves`).
+ * after these resolvers (all but an `afterMoves` entry, which may have none).
  */
 type DependentRows = {
   delegate: string;
@@ -1244,6 +1244,8 @@ const GENERIC_KEYED_RESOLVERS: readonly {
   memberColumn: string;
   keys: string[][];
   dependents?: readonly DependentRows[];
+  /** Resolve straight after `applyMoves`, so the merge locks `Booking` rows before the rows naming them. */
+  afterMoves?: true;
 }[] = [
   { spec: "MemberAccessRole.member", delegate: "memberAccessRole", memberColumn: "memberId", keys: [["role"], ["roleDefinitionId"]] },
   { spec: "MemberSubscription.member", delegate: "memberSubscription", memberColumn: "memberId", keys: [["seasonYear"]] },
@@ -1281,8 +1283,9 @@ const GENERIC_KEYED_RESOLVERS: readonly {
   // #3366: one association row per (organisation, person), so two people merged
   // into one keep the master's attachment to a school they were both listed on.
   { spec: "OrganisationContact.member", delegate: "organisationContact", memberColumn: "memberId", keys: [["organisationId"]] },
-  // ALP-1093: a dropped row only stops answering the loser's old press; its booking stays.
-  { spec: "BookingCreateRequest.requestedBy", delegate: "bookingCreateRequest", memberColumn: "requestedById", keys: [["requestKey"]] },
+  // ALP-1093: a dropped row only stops answering the loser's old press; its booking stays. Deleting a
+  // draft locks its booking, then its press through SET NULL, so the press comes second here too.
+  { spec: "BookingCreateRequest.requestedBy", delegate: "bookingCreateRequest", memberColumn: "requestedById", keys: [["requestKey"]], afterMoves: true },
 ];
 
 /** Fetch both members' partner links and plan the merge (read-only). */
@@ -1866,7 +1869,7 @@ export async function executeMemberMerge(params: {
     // #4517, likewise, without waiting on it). Counts and the plan below are the successful attempt's only.
     // 1) Null self-relation cycles value-conditionally (#2437). 2) Resolve
     // collisions. 3) Moves, self-relations bounded to the token's ids (#2437)
-    // and never the master's own row (#2445). The plan's owners join the lock.
+    // and never the master's own row (#2445), then the `afterMoves` collisions. The plan's owners join the lock.
     let selfRelationNulls: Awaited<ReturnType<typeof nullSelfRelationCycles>>;
     let resolveResults: Awaited<ReturnType<typeof resolveAllCollisions>>;
     let relationMoves: Awaited<ReturnType<typeof applyMoves>>;
@@ -1908,6 +1911,7 @@ export async function executeMemberMerge(params: {
           loserOwnedBookingIds,
           capturedMoveRowIds,
         );
+        resolved.collisions.push(...(await resolveGenericCollisions(tx, masterId, loserId, true)));
         const bookingOwnerMove = moves.find((move) => move.model === "Booking.member");
         if ((bookingOwnerMove?.count ?? 0) !== loserOwnedBookingIds.length) {
           throw bookingOwnershipDrift();
@@ -2774,15 +2778,12 @@ type ResolveOutcome = {
   warnings: string[];
 };
 
-async function resolveAllCollisions(
-  tx: Prisma.TransactionClient,
-  masterId: string,
-  loserId: string,
-): Promise<ResolveOutcome> {
-  const collisions: { model: string; resolution: string; count: number }[] = [];
-  const warnings: string[] = [];
-
+async function resolveGenericCollisions(
+  tx: Prisma.TransactionClient, masterId: string, loserId: string, afterMoves: boolean,
+): Promise<ResolveOutcome["collisions"]> {
+  const collisions: ResolveOutcome["collisions"] = [];
   for (const g of GENERIC_KEYED_RESOLVERS) {
+    if ((g.afterMoves ?? false) !== afterMoves) continue;
     const res = await resolveKeyedCollisions(tx, {
       delegate: g.delegate,
       memberColumn: g.memberColumn,
@@ -2799,6 +2800,14 @@ async function resolveAllCollisions(
       });
     }
   }
+  return collisions;
+}
+
+async function resolveAllCollisions(
+  tx: Prisma.TransactionClient, masterId: string, loserId: string,
+): Promise<ResolveOutcome> {
+  const collisions = await resolveGenericCollisions(tx, masterId, loserId, false);
+  const warnings: string[] = [];
 
   // FamilyGroupMember (billing membership re-point; #2520 removed the role MAX).
   const fgm = await resolveFamilyGroupMembers(tx, masterId, loserId);

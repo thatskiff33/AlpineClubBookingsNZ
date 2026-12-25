@@ -81,7 +81,7 @@ export const createBookingSchema = z.object({
   confirmOverCapacity: z.boolean().optional(),
   notifyMember: z.boolean().optional(),
   // ALP-1093: the press this request is, so a repeat of it answers with the
-  // first booking (`INV-PAY-181`). Not in the core shape above: the AI app's
+  // first booking (`INV-PAY-182`). Not in the core shape above: the AI app's
   // draft has no button to press twice. Absent from a page opened before this
   // release, which books as it always did.
   attempt: bookingAttemptSchema.optional(),

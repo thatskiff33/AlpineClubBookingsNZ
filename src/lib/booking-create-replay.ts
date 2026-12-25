@@ -22,7 +22,7 @@ import { stableDigest } from "@/lib/stable-digest";
 
 /**
  * A repeat of one press of a create button answers with the booking the first
- * press made (ALP-1093, `INV-PAY-181`). `POST /api/bookings` looks for the first
+ * press made (ALP-1093, `INV-PAY-182`). `POST /api/bookings` looks for the first
  * press three times, always through {@link lookUpAttempt}:
  *
  *  1. {@link lookBeforeCreate}, once the caller is known and before any refusal,
@@ -44,7 +44,7 @@ export interface BookingCreateAttempt {
 
 type EarlierPress =
   | { type: "replay"; bookingId: string }
-  | { type: "ended"; how: BookingAttemptEnd; bookingId: string | null }
+  | { type: "ended"; how: BookingAttemptEnd; bookingId: string | null; ownerName: string | null }
   | { type: "different"; bookingId: string; status: BookingStatus; checkIn: Date; checkOut: Date; ownerName: string };
 
 const MISSING_SECRET_ERROR = "AUTH_SECRET or NEXTAUTH_SECRET is required to recognise a repeated booking press";
@@ -113,9 +113,10 @@ export async function lookUpAttempt(
   });
   if (!row) return null;
   const { booking } = row;
-  if (!booking) return { type: "ended", how: "removed", bookingId: null };
+  if (!booking) return { type: "ended", how: "removed", bookingId: null, ownerName: null };
+  const ownerName = bookingOwnerName(booking);
   const how = howItEnded(booking);
-  if (how) return { type: "ended", how, bookingId: how === "removed" ? null : booking.id };
+  if (how) return { type: "ended", how, bookingId: how === "removed" ? null : booking.id, ownerName };
   return row.fingerprint === attempt.fingerprint
     ? { type: "replay", bookingId: booking.id }
     : {
@@ -124,7 +125,7 @@ export async function lookUpAttempt(
         status: booking.status,
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
-        ownerName: bookingOwnerName(booking),
+        ownerName,
       };
 }
 
@@ -201,16 +202,17 @@ async function answerForEarlierPress(
   { onBehalf, format }: { onBehalf: boolean; format: ClubDateFormat },
 ): Promise<Response> {
   if (earlier.type === "replay") return replayResponse(earlier.bookingId);
+  // The desk keeps its key across a change of member, so its officer has to be
+  // told whose booking this is. A member's own press is never given a name.
+  const bookedFor = onBehalf ? earlier.ownerName : null;
   if (earlier.type === "ended") {
     return NextResponse.json(
-      { error: endedAttemptMessage(earlier.how), code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: earlier.bookingId },
+      { error: endedAttemptMessage(earlier.how, bookedFor), code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: earlier.bookingId },
       { status: 409 },
     );
   }
   const stay = [earlier.checkIn, earlier.checkOut].map((day) => formatStayDate(day.toISOString(), format)).join(" to ");
-  // The desk keeps its key across a change of member, so its officer has to be
-  // told whose booking this is. A member's own press is never given a name.
-  const error = differentAttemptMessage(earlier.status, stay, onBehalf ? earlier.ownerName : null);
+  const error = differentAttemptMessage(earlier.status, stay, bookedFor);
   return NextResponse.json(
     { error, code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
     { status: 409 },
