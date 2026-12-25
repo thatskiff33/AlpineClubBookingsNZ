@@ -198,7 +198,7 @@ describe("the officer's answer (#6010)", () => {
   });
 
   it("a note answered any other way says part of its refund is dealt with, and that a recorded reversal uncovered the rest (ALP-1102)", () => {
-    render(<CardRefundVoidsPanel rows={[row({ answeredBefore: { answer: FRESH, reason: "Made one" } }), row({ linkId: "link-2", answeredBefore: { answer: "recorded-in-xero", reason: null } })]} />);
+    render(<CardRefundVoidsPanel rows={[row({ answeredBefore: { answer: "fresh-note", reason: "Made one" } }), row({ linkId: "link-2", answeredBefore: { answer: "recorded-in-xero", reason: null } })]} />);
     expect(listed()[0]).toHaveTextContent(`An officer already answered for part of this refund ("Made one"), and that part is dealt with. Since then the reversal invoice of a failed refund on this payment was recorded, so that refund's credit note no longer covers the rest. Answer for this amount only.`);
     expect(listed()[1]).toHaveTextContent("An officer already answered for part of this refund, and that part");
   });
