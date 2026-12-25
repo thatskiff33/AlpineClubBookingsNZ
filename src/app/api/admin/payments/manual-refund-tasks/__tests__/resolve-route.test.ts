@@ -273,6 +273,17 @@ describe("what the operator is told afterwards", () => {
     expect(body.message.toLowerCase()).not.toContain("refund");
     expect(body.message).toContain("It moved no money and raised no invoice");
   });
+
+  // ALP-1117 (`INV-PAY-108`): the door compares what the screen showed with what the review carries now.
+  it.each([
+    ["the late cash the screen showed", { shownLateCash: { reportedAt: "2026-07-01T00:00:00.000Z", cashCents: 30_000 } }, { partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 30_000 }],
+    ["that it showed none", { shownLateCash: null }, null],
+    ["nothing, from an older page", {}, undefined],
+  ])("hands a review's dismissal %s", async (_name, sent, shownLateCash) => {
+    mocks.resolveManualRefundTask.mockResolvedValue({ kind: "CANCELLED_BOOKING_HAND_BACK", partPaymentReview: true });
+    await POST(request({ resolution: "dismissed", confirmed: true, note: "Settled in Xero.", ...sent }), { params });
+    expect(mocks.resolveManualRefundTask.mock.calls.at(-1)![0].shownLateCash).toEqual(shownLateCash);
+  });
 });
 
 describe("the officer's cash-or-bank answer on a hand-settled refund (#3536)", () => {

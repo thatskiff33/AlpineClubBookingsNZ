@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -116,6 +117,22 @@ describe("#3643 - a part payment the club settles in Xero", () => {
       /Xero reported this invoice paid on 1 Jul 2026, with \$200\.00 of cash recorded against it\./,
     );
     expect(queue).toHaveTextContent(/Nothing was credited or handed back automatically/);
+  });
+
+  // ALP-1117: the server refuses the dismissal when the review carries cash this screen did not show.
+  it.each([
+    ["the noted cash", { reportedAt: "2026-07-01T00:00:00.000Z", cashCents: 20000 }],
+    ["that none was noted", null],
+  ])("MUTATION: closing it sends what the card showed: %s", async (_name, partPaymentReviewXeroPaid) => {
+    const queue = await renderQueue([{ ...REVIEW_TASK, partPaymentReviewXeroPaid }]);
+    fireEvent.click(within(queue).getByRole("button", { name: "Close this item" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Settled in Xero" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close as settled in Xero" }));
+
+    const posted = () => (vi.mocked(fetch).mock.calls as unknown as [string, { method?: string; body: string } | undefined][]).find(([, init]) => init?.method === "POST");
+    await waitFor(() => expect(posted()).toBeDefined());
+    expect(JSON.parse(posted()![1]!.body)).toMatchObject({ resolution: "dismissed", shownLateCash: partPaymentReviewXeroPaid });
   });
 
   it("prints no such note on a review the sync has not touched", async () => {

@@ -10,14 +10,16 @@ const canonical = vi.hoisted(() => ({ link: null as null | { xeroObjectId: strin
 vi.mock("@/lib/xero-sync", () => ({ findCanonicalPaymentRefundCreditNote: vi.fn(async () => canonical.link) }));
 
 import { cancellationHandBackNotedOnItsOwnRecord } from "@/lib/bank-hand-back-refund-note";
+import { INTERNET_BANKING_LATE_CASH_CREDIT_WHERE } from "@/lib/internet-banking-late-cash-credit";
 
 const TASK = "task-new";
 
-function store(options: { source?: string; cardCharges?: number; cardRefunds?: number; rows?: unknown[] } = {}) {
+function store(options: { source?: string; cardCharges?: number; cardRefunds?: number; lateCashCreditCents?: number | null; rows?: unknown[] } = {}) {
   const findMany = vi.fn(async () => (options.rows ?? []).map((requestPayload) => ({ requestPayload })));
   return {
     db: {
-      payment: { findUnique: vi.fn(async () => ({ source: options.source ?? "INTERNET_BANKING" })) },
+      payment: { findUnique: vi.fn(async () => ({ source: options.source ?? "INTERNET_BANKING", bookingId: "booking-1" })) },
+      memberCredit: { aggregate: vi.fn(async () => ({ _sum: { amountCents: options.lateCashCreditCents ?? null } })) },
       paymentTransaction: { count: vi.fn(async () => options.cardCharges ?? 0) },
       paymentRefund: { count: vi.fn(async () => options.cardRefunds ?? 0) },
       xeroSyncOperation: { findMany },
@@ -59,6 +61,15 @@ describe("whether a cancellation hand-back's note stands on its own record (#428
 
   it("MUTATION: the payment has card refund rows (an organiser child's refund names no charge row)", async () => {
     await expect(cancellationHandBackNotedOnItsOwnRecord(store({ cardRefunds: 1 }).db, "payment-1", TASK)).resolves.toBe(true);
+  });
+
+  it("MUTATION (ALP-1117): the booking has credit minted from late cash, which a canonical note would take off this hand-back", async () => {
+    const { db } = store({ lateCashCreditCents: 12_000 });
+    await expect(cancellationHandBackNotedOnItsOwnRecord(db, "payment-1", TASK)).resolves.toBe(true);
+    // Only the pipeline's own credit counts: an ordinary cancellation credit is in the refunded total already.
+    const { memberCredit } = db as unknown as { memberCredit: { aggregate: ReturnType<typeof vi.fn> } };
+    expect(memberCredit.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ ...INTERNET_BANKING_LATE_CASH_CREDIT_WHERE, sourceBookingId: { in: ["booking-1"] } }) }));
+    await expect(cancellationHandBackNotedOnItsOwnRecord(store({ source: "STRIPE", lateCashCreditCents: 12_000 }).db, "payment-1", TASK)).resolves.toBe(false);
   });
 
   it("MUTATION: another refund's canonical note is on its way - queued, running or failed, in either payload shape", async () => {

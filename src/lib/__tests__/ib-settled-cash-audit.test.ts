@@ -133,6 +133,19 @@ describe("auditIbSettledCash", () => {
     expect(report).toContain("no payment recorded locally");
   });
 
+  it("MUTATION: judges an invoice's receipts together, so a later transfer's own receipt is no difference (ALP-1117)", async () => {
+    const twoReceipts = (id: string) => {
+      const payment = receipt(id, 12_000);
+      return { ...payment, transactions: [...payment.transactions, { ...payment.transactions[0]!, amountCents: 18_000 }] };
+    };
+    const { store } = db([twoReceipts("later"), twoReceipts("short")], [link("later", "inv-later", 120), link("later", "inv-later", 180), link("short", "inv-short", 250)]);
+
+    const result = await auditIbSettledCash(store);
+
+    expect(result.scanned).toBe(4);
+    expect(result.differences).toEqual([expect.objectContaining({ paymentId: "short", recordedCents: 30_000, cashCents: 25_000 })]);
+  });
+
   // #5749: before the reader took cents, a repaired invoice's receipt was listed as "cannot be read".
   it("judges a receipt whose invoice the PARTIAL repair paid, at the cents its link records (#5749)", async () => {
     const { store } = db(

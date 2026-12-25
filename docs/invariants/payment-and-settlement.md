@@ -888,14 +888,20 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   arms (an organisation's hand-back, a member's account credit) size and mint
   nothing. They find the task by its marker, never by `paymentId`.
 - Instead, in the same transaction, the sync writes onto the task when it
-  learned the invoice was paid and the invoice's cash in cents, once (a replay
-  adds nothing), and reopens a dismissed task; the queue card shows it. An
-  email is attempted too, but it is best-effort: the note is the record
-  (`part-payment-review-cover.ts`).
+  learned the invoice was paid and the invoice's cash in cents, and reopens a
+  dismissed task; the queue card shows it. Once per cash total: a replay adds
+  nothing, and a larger total read in full notes again and reopens again
+  (ALP-1117). An email is attempted too, but it is best-effort: the note is the
+  record (`part-payment-review-cover.ts`).
+- **A dismissal never closes over cash the officer has not seen** (ALP-1117).
+  It takes `lock(1)` first, as the sync does, and is refused with a 409 when
+  the task's note differs from the one the officer's screen showed.
 - An OPEN task counts as a recorded payment for the Xero repair tool, with or
   without a local `PAYMENT` link, so it never offers the full clearing note.
 - Pinned by `xero-inbound-reconciliation.test.ts`, `booking-cancel.test.ts`,
-  `xero-booking-repair.test.ts` and `manual-refund-task-constraints.test.ts`.
+  `xero-booking-repair.test.ts`, `manual-refund-task-constraints.test.ts`,
+  `part-payment-review-cover.test.ts` and
+  `later-cash-after-cancel.realdb.test.ts`.
 
 ## INV-PAY-018
 
@@ -1321,32 +1327,37 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
 ## INV-PAY-025
 
 - A payment landing on an already-CANCELLED booking's stale open invoice must
-  never settle silently (#1357). Minting therefore requires positive CASH evidence on the invoice
+  never settle silently (#1357). Minting requires positive CASH evidence on the invoice
   (`amountPaid`, falling back to actual payment records), a payment that never
-  settled (PENDING/FAILED), and no credit already minted by this pipeline (matched by its own credit descriptions — never by amount, which collides with unrelated cancellation-flow rows). Both
+  settled (PENDING/FAILED), and no credit already minted by this pipeline (matched by its own credit descriptions, never by amount). Both
   credit-minting arms (already-cancelled and late-capacity-failure) size the mint
   by the invoice's QUANTIFIED cash (#1459), clamped per payment to its
   receipt's figure ([INV-PAY-125]) — `amountPaid` plus overpayment/prepayment allocations, falling back
-  to the invoice's non-DELETED payment records only when `amountPaid` is unusable
-  — never by the payment's face amount alone.
+  to the invoice's non-DELETED payment records only when `amountPaid` is unusable.
   Partially quantifiable evidence floors the mint at the verified cash and the
   alert says the figures are unverified; only evidence that quantifies NOTHING
-  falls back to the full payment amount. The mint is also capped PER INVOICE
+  falls back to the payment amount less the invoice's corrections
+  (`lateCashCents`, ALP-1117). The mint is also capped PER INVOICE
   (#1505): each arm caps at the invoice's quantified cash MINUS the cash already
-  minted for the OTHER Internet Banking payments matched to the same invoice, so
-  two never-settled payments on one invoice can never in aggregate mint more
-  than the invoice's cash. The remaining-cash figure is read INSIDE each payment's reconcile
+  minted for the OTHER Internet Banking payments matched to the same invoice.
+  That figure is read INSIDE each payment's reconcile
   transaction, under the shared advisory lock and excluding the payment's own
-  booking, so the cap is idempotent under retry (a replayed payment finds its own credit via the per-booking dedup and mints nothing); an apportioned or fully-exhausted mint raises the same loud admin alert the partial-mint path uses, never a silent overmint. When it mints, the
-  inbound reconcile creates the member credit and enqueues the offsetting
-  account-credit note — both sized at the minted amount — and retires the
-  now-obsolete still-PENDING invoice-clearing refund note, all in ONE
-  transaction, then alerts once. Cash arriving AFTER a mint
-  never credits automatically; when a later event's fully-verified cash exceeds
-  the minted credit the reconcile alerts with the delta, and cash-classified
-  evidence that quantifies to zero on a never-settled payment alerts as a payload
-  anomaly rather than settling without a credit. A PAID invoice event never
-  overwrites a (PARTIALLY_)REFUNDED payment or transaction status back to
+  booking, so the cap is idempotent under retry; an apportioned or exhausted mint raises the partial mint's admin alert. When it mints, it
+  creates the member credit and enqueues the offsetting
+  account-credit note, both at the minted amount, and retires the
+  still-PENDING invoice-clearing refund note, all in ONE
+  transaction, alerting once.
+- **Cash arriving AFTER a mint, or after an organisation's hand-back, never
+  credits automatically, and is owed once** (ALP-1117,
+  `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
+  holds beyond the other bookings' credits and what this cancellation already
+  credited or handed back raises one hand-back task, keyed on the payment and
+  that cash total, and a further PRIMARY receipt. The task is the record; its
+  email is best-effort. Never sized from the payment's own amount
+  (`later-cash-after-cancel.realdb.test.ts`).
+- Cash-classified evidence that quantifies to zero on a never-settled payment
+  alerts as a payload anomaly rather than settling without a credit. A PAID invoice event never
+  overwrites a (PARTIALLY_)REFUNDED payment or transaction status to
   SUCCEEDED.
 
 ## INV-PAY-026
@@ -2379,8 +2390,9 @@ total at apply).
   `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the retired
   fence and constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
 - **Late cash on an ORGANISATION-owned booking, already cancelled or cancelled by
-  that settle for want of beds, raises one hand-back task and an admin alert,
+  that settle for want of beds, raises one hand-back task and an alert,
   never account credit** (#3369, ALP-1111, `handBackOrganisationLateCash`).
+  Later cash: `INV-PAY-025`.
 
 ## INV-PAY-067
 
@@ -4185,9 +4197,9 @@ _Split from `INV-PAY-057` (#3220)._
   themselves: their credit's face is the receipt, and a mixed invoice is
   measured against its total less the member's own applied credit and any
   applied correction or no-cash note, which moved no cash (#4095).
-- `pnpm run payments:audit-ib-settled-cash` lists receipts differing from the
-  recorded cash, refunded totals beyond the rows, and organisations' late cash
-  once reported as credited (ALP-1111).
+- `pnpm run payments:audit-ib-settled-cash` lists invoices whose receipts
+  together differ from the recorded cash, refunded totals beyond the rows, and
+  organisations' late cash once reported as credited (ALP-1111).
 - Pinned by `settle-from-cash.test.ts`, `xero-inbound-reconciliation.test.ts`,
   `ib-settled-cash-audit.test.ts`, `caller-retried-alert-replay.test.ts` and
   `ib-settle-from-cash.realdb.test.ts`.
@@ -4201,9 +4213,9 @@ _Split from `INV-PAY-057` (#3220)._
   no cash (`noCashModificationNoteIds`). The edit words it by whether a bank
   receipt was captured, never the aggregate status (#1765).
 - **Except against a receipt recorded at the stored figure**
-  (`receiptCountsInvoiceCorrections`): settled before #3979, or kept, decided
-  from an allowlist of the reasons a receipt is born with. Any other receipt,
-  a part payment recognised at cancel included, is cash-sized. That receipt
+  (`receiptCountsInvoiceCorrections`): settled before #3979, or kept, by an
+  allowlist of birth reasons. Any other receipt, a part payment recognised at
+  cancel included, is cash-sized; a later transfer's decides nothing. That receipt
   still includes the corrected amount, so the correction counts and the net
   stays the cash. A shared note counts once: on its edit's payment, its card or bank leftover on the invoice paid, never an older one (#5466).
   A card total never exceeds Stripe's refunds (owner). A keep sets the

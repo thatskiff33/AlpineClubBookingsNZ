@@ -69,17 +69,38 @@ const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
   assumed: ` Xero did not say how much arrived: the amount is the payment's, less any corrections the app could match to this payment.${CHECK_THE_FIGURE}`,
 };
 
+/**
+ * The words in every late-cash task, and only those: what says a payment settled after its booking could not be kept
+ * (`later-cash-hand-back.ts`). Tasks raised before ALP-1111 (v0.15.0 and older) say it in another sentence that also
+ * holds these words, so they are matched, never the whole sentence. Never change them.
+ */
+export const ORGANISATION_LATE_CASH_MARK = "by hand (#3369)";
+
 function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
   const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled: its bank transfer arrived when the lodge had no beds left";
-  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money by hand (#3369).${FIGURE_CAUTION[figure]}`.slice(
+  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money ${ORGANISATION_LATE_CASH_MARK}.${FIGURE_CAUTION[figure]}`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
 }
 
-/** The invoice corrections inside a receipt nobody has read: the larger of the two readings of them, never both. */
-async function knownCorrectionCents(tx: Prisma.TransactionClient, paymentId: string, listed: readonly AppliedCreditNote[]): Promise<number> {
-  return Math.max(await refundedCentsNoRowShows(tx, paymentId), listed.reduce((sum, note) => sum + note.appliedCents, 0));
+/**
+ * The cents that arrived for a booking that cannot be kept: what a member is
+ * credited and an organisation is owed. Xero's figure when it gave one. When no
+ * amount could be read the mint assumes the whole receipt, so the invoice
+ * corrections inside it are taken off: the larger of the two readings of them
+ * (the invoice's own list, and what the stored total counts that no row shows),
+ * never both. One rule for every arm (`INV-SSOT`, ALP-1117).
+ */
+export async function lateCashCents(
+  tx: Prisma.TransactionClient,
+  paymentId: string,
+  mint: { mintableCents: number; cashUnread: boolean },
+  listed: readonly AppliedCreditNote[],
+): Promise<number> {
+  if (!mint.cashUnread) return mint.mintableCents;
+  const correctionCents = Math.max(await refundedCentsNoRowShows(tx, paymentId), listed.reduce((sum, note) => sum + note.appliedCents, 0));
+  return Math.max(0, mint.mintableCents - correctionCents);
 }
 
 /**
@@ -96,16 +117,15 @@ export async function handBackOrganisationLateCash(
     invoiceId: string;
     /** This delivery brought the cash: a replay, or a payment settled before its cancel, owes nothing. */
     owed: boolean;
-    mint: { mintableCents: number; cashUnverified: boolean; cashUnread: boolean; aggregateCapped: boolean };
-    /** The invoice corrections the invoice itself lists; none when it carries several payments, whose shares nobody knows. */
-    listedCorrections: readonly AppliedCreditNote[];
+    /** What arrived, as `lateCashCents` decided it. */
+    cents: number;
+    mint: { cashUnverified: boolean; cashUnread: boolean; aggregateCapped: boolean };
     review: PartPaymentReviewRouting;
   },
 ): Promise<OrganisationHandBack> {
-  const { arm, payment, owed, mint, review } = input;
+  const { arm, payment, owed, cents, mint, review } = input;
   if (!owed) return { outcome: "notOwed" };
 
-  const cents = mint.cashUnread ? Math.max(0, mint.mintableCents - (await knownCorrectionCents(tx, payment.id, input.listedCorrections))) : mint.mintableCents;
   const figure: FigureRead = mint.cashUnread ? "assumed" : mint.cashUnverified ? "partlyRead" : "read";
   const owesTask = !review.routed && cents > 0;
   // Idempotent on the (booking, payment, kind) triple rather than on status, so a delivery after an officer has
@@ -135,8 +155,9 @@ export async function handBackOrganisationLateCash(
       select: { id: true },
     });
     // #4516 (M4d): the organisation's late cash is a hand-back debt. This delivery holds lock(1) and, by now, the
-    // Payment row, so the owner is read plainly (no Payment -> booking edge, INV-LOCK-002): this runs only for an
-    // organisation's booking, whose owner no member merge moves.
+    // Payment row, so the owner is read plainly (no Payment -> booking edge, INV-LOCK-002). A merge tries the owner's
+    // credit key before it moves a booking. The settle either holds that key first, or waited for it and reads the
+    // owner after the merge committed. An organisation's booking is never moved by a merge.
     if (input.journal) {
       await postHandBackObligation(tx, input.journal, { bookingId: payment.bookingId, taskId: task.id, amountCents: cents, origin: "XERO", debtorRead: "plain" });
     }

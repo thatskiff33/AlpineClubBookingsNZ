@@ -46,6 +46,7 @@ import {
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { setAsideLine, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualRefundTaskDismissReasons } from "@/components/admin/manual-refund-task-dismiss-reasons";
+import { figuresShownOnCard } from "@/components/admin/manual-refund-task-shown-figures";
 import { ManualRefundTaskWithheldShareInstruction } from "@/components/admin/manual-refund-task-withheld-share-instruction";
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -516,10 +517,7 @@ export function ManualRefundTaskQueue() {
             resolution: target.resolution,
             confirmed: true,
             note: note.trim() || null,
-            ...(target.resolution === "completed" && target.task.groupOrganiserHandBack === true
-              ? // #4042: the total this card showed; the server refuses it once another share has grown the task.
-                { confirmedAmountCents: target.task.amountCents }
-              : {}),
+            ...figuresShownOnCard(target.resolution, target.task),
             // #4162: a re-confirmed bank refund's answer, only on its own completion.
             ...(target.resolution === "completed" && target.task.bankRefundVoidFollowUp && voidAnswer
               ? {
