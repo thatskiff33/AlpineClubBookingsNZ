@@ -297,7 +297,7 @@ let f: CardRefundVoidRaceFixture;
       it.each([
         { title: "the $50's note waits on an answer", answered: false, asked: { n50: { heldCents: 5_000, before: null }, n20: { heldCents: 2_000, before: "none-needed" } }, made: [3_000] },
         { title: "the $50 has had its new $40 note", answered: true, asked: { n50: { heldCents: 1_000, before: "fresh-note" }, n20: { heldCents: 2_000, before: "none-needed" } }, made: [3_000, 4_000] },
-      ] as const)('MUTATION: "None is needed" said of the $20 and marked spare, $title: it is asked about again, never raised by itself', async ({ answered, asked, made }) => {
+      ] as const)('MUTATION: "None is needed" said of the smaller note and marked spare, $title: it is asked about again, never raised by itself', async ({ answered, asked, made }) => {
         const rowId = await failedThirtyBesideTwoVoided();
         await f.answer(`${P}-n20`, NONE_NEEDED);
         expect(await markerOf(`${P}-n20`)).toBe("spare");
@@ -314,7 +314,7 @@ let f: CardRefundVoidRaceFixture;
       it.each([
         { title: "nobody had answered", answered: false },
         { title: 'answered "None is needed" first', answered: true },
-      ])("MUTATION: the $50's note was replaced and the nightly run marked it spare, $title: the money returned is a later $30 refund's, raised as any missing note is, and nobody is asked", async ({ answered }) => {
+      ])("MUTATION: the voided note was replaced and the nightly run marked it spare, $title: the money returned is a later refund's, raised as any missing note is, and nobody is asked", async ({ answered }) => {
         await f.cardPayment();
         await f.cardRefund(5_000);
         await f.note({ id: `${P}-n50`, cents: 5_000 });
