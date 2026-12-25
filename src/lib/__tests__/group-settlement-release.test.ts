@@ -141,14 +141,26 @@ describe("releaseFailedSettleClaim", () => {
   });
 
   it.each([
-    ["outstanding", PaymentStatus.PENDING],
-    ["declined since, and still open in another window", PaymentStatus.FAILED],
-  ])("keeps the beds a payment that is %s is for: another press may have been handed it", async (_label, status) => {
-    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...READ, status, amountCents: 4000 } }));
+    ["an outstanding payment, which another press may have been handed", READ, {}],
+    ["a payment declined since, and still open in another window", READ, { status: PaymentStatus.FAILED }],
+    ["an invoice not raised yet, which bills whoever is confirmed when it is", { ...READ, stripePaymentIntentId: null }, {}],
+  ])("keeps the beds that are for %s", async (_label, atClaim, since) => {
+    mocks.groupFindUnique.mockResolvedValue(groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, ...since } }));
 
-    await giveBack();
+    await giveBack(atClaim);
 
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("gives them back when the invoice they were claimed for has been released since", async () => {
+    const atClaim = { ...READ, stripePaymentIntentId: null };
+    mocks.groupFindUnique.mockResolvedValue(
+      groupUnderLock({ settlement: { ...atClaim, amountCents: 4000, status: PaymentStatus.FAILED } })
+    );
+
+    await giveBack(atClaim);
+
+    expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(2);
   });
 
   it.each([

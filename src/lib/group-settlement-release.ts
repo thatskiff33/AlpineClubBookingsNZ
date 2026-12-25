@@ -16,11 +16,7 @@ import { acquireLodgeCapacityLock } from "@/lib/capacity";
 import type { ClubFormat } from "@/lib/club-format";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
-import {
-  cardPaymentIsFor,
-  onThePaymentRead,
-  type CardSettlement,
-} from "@/lib/group-settlement-card-payment";
+import { onThePaymentRead, type CardSettlement } from "@/lib/group-settlement-card-payment";
 import { CHILD_FEE_SELECT, loadConfirmedChildren } from "@/lib/group-settlement-children";
 import {
   groupSettlementChildWorthCents,
@@ -183,9 +179,10 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * In its own `lock(1)` transaction, and only while nobody else has started a
  * payment for them: the settlement must not be paid, and must still be the one
  * the claim saw under `lock(1)`, unless it is closed with no card payment on it,
- * when there is nothing on it to pay. Nor while its outstanding payment is for
- * exactly the joiners now confirmed: another press may have been handed that
- * payment, which writes nothing to the row. A cancelled group is the
+ * when there is nothing on it to pay. Nor while its outstanding payment or
+ * invoice is for exactly the joiners now confirmed: another press may have been
+ * handed that payment, which writes nothing to the row, and an invoice not raised
+ * yet bills whoever is confirmed when it is. A cancelled group is the
  * cancellation's to clean up. Never throws: the settle's own failure is the
  * answer the organiser is given, and the clean-up cron releases whatever this
  * could not.
@@ -234,16 +231,13 @@ export async function releaseFailedSettleClaim({
           settlement.status !== PaymentStatus.PENDING && !settlement.stripePaymentIntentId;
         if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) return [];
         const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
-        // One declined since the claim is still open in the window that holds it.
-        const declinedSince =
-          settlement.status === PaymentStatus.FAILED &&
-          settlementAtClaim?.status === PaymentStatus.PENDING;
-        if (
-          (settlement.status === PaymentStatus.PENDING || declinedSince) &&
-          cardPaymentIsFor(settlement, groupSettlementTotalCents(confirmed))
-        ) {
-          return [];
-        }
+        // A card declined since the claim is still open in the window that holds it.
+        const outstanding =
+          settlement.status === PaymentStatus.PENDING ||
+          (settlement.status === PaymentStatus.FAILED &&
+            settlement.stripePaymentIntentId !== null &&
+            settlementAtClaim?.status === PaymentStatus.PENDING);
+        if (outstanding && settlement.amountCents === groupSettlementTotalCents(confirmed)) return [];
       }
       const children = await releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
         id: { in: claimedIds },

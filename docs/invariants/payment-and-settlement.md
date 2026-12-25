@@ -2079,7 +2079,8 @@ and **`INV-PAY-147`** (slice evidence).
   recorded, timed from the latest claim. $0.00 joiners owe nothing and stay.
 - **A settle that starts no payment, card or bank transfer, gives back the
   joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
-  paid, on a payment the claim did not see, or on an outstanding one for this total.
+  paid, on a payment the claim did not see, or on an outstanding payment or
+  invoice for this total.
 - The organiser's email gives the released places' own total and never says that
   no money was taken: a payment can be taken and not yet recorded.
 - Pinned by `cron-group-settlement-reaper.test.ts`,
