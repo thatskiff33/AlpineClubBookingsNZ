@@ -9604,10 +9604,18 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   run that took its claim over, may be about to close it. The run fails and sends
   nothing, and the next report is recorded between its runs: Stripe's, or the
   read-back's, which asks only about refunds not yet recorded as succeeded. If its
-  tries are spent first, the row waits on Stuck States. Between its runs, the open
+  tries are spent first, the row waits on Stuck States. Until that report comes the
+  row reads as owing nothing there, and its message names the failed refund: the
+  officer acts on the message. Between its runs, the open
   row that alone can have sent the refund is the one re-planned
-  (`openSliceMadeFor`), so a door still finishing cannot close it on that refund. One refusal rolls back everything its delivery reported,
-  the other refunds and their totals too, and the next one records them together.
+  (`openSliceMadeFor`), so a door still finishing cannot close it on that refund;
+  not where another refund already fills its slice. An open row that had counted
+  the refund owes that again by itself, and the officers are told of it as well
+  (`owed-where-counted`). A refund from before slices carried their key does not say
+  which of two equal debts sent it: while either row is untouched the report is
+  refused, for as long as that takes. One refusal rolls back everything its delivery
+  reported, the other refunds and their totals too, and the next one records them
+  together.
   Where an Undo raised the row, the same write
   marks it with the app's own refund that had paid the debt before it moved
   (`planOnceMarkReleased`, which the Undo of an open match shares), read under

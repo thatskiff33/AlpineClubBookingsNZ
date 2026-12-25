@@ -908,11 +908,35 @@ async function resentTwice(debt: Debt) {
         });
       });
 
+      it.each([["tries left", false], ["no tries left", true]] as const)("owes nothing, and tells nobody it does, when the app's own fails and a dashboard refund fills the open row unmarked, with %s", async (_tries, spent) => {
+        const debt = await paidByCard(journal, 1_500);
+        const edit = await owedEdit(debt, "edit", 0, journal ? CHARGED : undefined);
+        const provider = stripe(debt, { lostReplies: 1 });
+        expect(await run(edit.id)).toBe("failed");
+        asSent(provider);
+        const own = provider.made[0]!;
+        const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
+        provider.elsewhere.push(dashboard);
+        // Recorded while the app was working the row, so neither is marked on it, and first, so the row counts it.
+        await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [dashboard] });
+        vi.setSystemTime(new Date(Date.now() + 1_000));
+        await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [own, dashboard] });
+        if (spent) await dead(edit.id);
+        const before = await rowOf(edit.id);
+        provider.made[0] = { ...own, status: "failed" };
+        const { failedLaterDebts } = await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [provider.made[0], dashboard] });
+        expect([failedLaterDebts, await rowOf(edit.id), await owedNow(debt)]).toEqual([[], before, []]);
+        expect((await openRows(debt)).map(({ id }) => id)).toEqual([edit.id]);
+        if (!spent) await sendAll(debt);
+        expect([provider.made.length, has(provider), await refundedCents(debt)]).toEqual([1, OWED, OWED]);
+      });
+
       /**
        * 100.00 paid, and an edit owes 40.00. The app's refund and a dashboard one both go through, the dashboard one marked on
-       * the row. A cancellation then refunds the 20.00 left, so both have been spent on it.
+       * the row, unless the app was working the row when it heard of them. A cancellation then refunds the 20.00 left, so both
+       * have been spent on it.
        */
-      async function cancelledWhileBothCounted(row: "open" | "closed") {
+      async function cancelledWhileBothCounted(row: "open" | "open and marked with neither" | "closed") {
         await db.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100 } });
         const debt = await paidByCard(journal, 1_500);
         await db.booking.update({ where: { id: debt.id }, data: { status: "PAID" } });
@@ -923,10 +947,16 @@ async function resentTwice(debt: Debt) {
         const own = provider.made[0]!;
         const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
         provider.elsewhere.push(dashboard);
+        const beingWorked = row === "open and marked with neither";
+        if (beingWorked) await db.paymentRecoveryOperation.update({ where: { id: edit.id }, data: { status: "PROCESSING", processingStartedAt: new Date() } });
         await webhook(debt, [dashboard]);
         if (row === "closed") expect(await run(edit.id)).toBe("succeeded");
+        // Recorded first, it is the one the open row counts by its amount.
+        if (beingWorked) vi.setSystemTime(new Date(Date.now() + 1_000));
         await webhook(debt, [own, dashboard]);
-        expect((await rowOf(edit.id)).allocationPlan).toMatchObject([{ madeRefundId: dashboard.id }]);
+        if (beingWorked) await db.paymentRecoveryOperation.update({ where: { id: edit.id }, data: { status: "FAILED", processingStartedAt: null } });
+        const [slice] = (await rowOf(edit.id)).allocationPlan as Array<{ madeRefundId?: string }>;
+        expect(slice!.madeRefundId).toBe(beingWorked ? undefined : dashboard.id);
         vi.setSystemTime(new Date(Date.now() + 60_000));
         expect((await cancel.cancelBooking(debt.id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card")).status).toBe(200);
         expect([await refundedCents(debt), has(provider)]).toEqual([CHARGED, CHARGED]);
@@ -949,7 +979,7 @@ async function resentTwice(debt: Debt) {
         expect((await rowOf(edit.id)).status).toBe("SUCCEEDED");
       });
 
-      it.each(["open", "closed"] as const)("holds 40.00 for an officer when only the app's own fails after the cancellation, the row %s", async (row) => {
+      it.each(["open", "open and marked with neither", "closed"] as const)("holds 40.00 for an officer when only the app's own fails after the cancellation, the row %s", async (row) => {
         const { debt, provider, own } = await cancelledWhileBothCounted(row);
         await fails(debt, provider, own.id);
         const held = await raisedFor(own.id);
@@ -1261,11 +1291,17 @@ async function resentTwice(debt: Debt) {
           if (moment === "between two runs") {
             await webhook(debt, made);
             await dead(second.id); // tried before, so no worker or door is on it
-            await firstFails();
+            const { failedLaterDebts } = await firstFails();
             // A door still finishing closes only the plan it sent, so it cannot close the row that sent it on the failed refund.
             // An older release's refund has no slice key, so where two debts share its metadata the one it counted on is moved.
             const moved = keyed || prefix !== "modify_dates_refund_" ? first : second;
             expect((await rowOf(moved.id)).allocationPlan).toMatchObject([{ stripeKeySuffix: "refused1", failedRefundIds: [made[0]!.id] }]);
+            // The second row read as paid, and has no tries left: the officers are told that it owes again too.
+            expect(failedLaterDebts).toMatchObject(
+              moved === first
+                ? [{ outcome: "re-planned", operationId: first.id, amountCents: OWED }, { outcome: "owed-where-counted", operationId: second.id, amountCents: OWED }]
+                : [{ outcome: "re-planned-dead", operationId: second.id, amountCents: OWED }],
+            );
           } else if (moment === "and the app's next run is the first to see it") {
             await webhook(debt, made);
             made[0] = { ...made[0]!, status: "failed" };

@@ -86,13 +86,14 @@ export function rowSendingRefund(payment: Payment, senderIds: readonly string[],
 }
 
 /**
- * The unmarked slice on an open row that this refund was made for, where it can be only that one. That row owes the failure,
- * whichever row the amounts counted the refund on: moved to its next key now, the slice cannot be closed on the failed
- * refund by a door that sent it and has not finished.
+ * The unmarked slice on an open row that this refund was made for, where it can be only that one and no refund that still
+ * counts fills it. That row owes the failure, whichever row the amounts counted the refund on: moved to its next key now, the
+ * slice cannot be closed on the failed refund by a door that sent it and has not finished.
  */
 export function openSliceMadeFor(payment: Payment, senderIds: readonly string[], refund: Debt & { id: string; sliceKey: string | undefined }): { row: Row; sliceIndex: number } | null {
   const [fit, another] = slicesMadeFor(payment, senderIds, refund);
-  return fit?.slice && !another && isOpen(fit.row) && fit.slice.madeRefundId === undefined ? { row: fit.row, sliceIndex: fit.sliceIndex } : null;
+  if (!fit?.slice || another || !isOpen(fit.row) || fit.slice.madeRefundId !== undefined) return null;
+  return refundBySlice(payment).has(at(fit.row.id, fit.sliceIndex)) ? null : { row: fit.row, sliceIndex: fit.sliceIndex };
 }
 
 /** A slice's debt: `paid` by another refund that counts, or owed already on a row of its own; `owed` by nothing here; or the marks do not say. */

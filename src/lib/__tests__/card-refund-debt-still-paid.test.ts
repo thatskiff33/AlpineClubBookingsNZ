@@ -107,14 +107,16 @@ describe("whether the debt a failed refund was made for is still paid without it
 });
 
 it("MUTATION: an open row's unmarked slice owes the failure where it alone can have been sent", () => {
-  const from = (rows: PaymentRecoveryOperation[], sliceKey?: string) =>
-    openSliceMadeFor(payment(rows, [failed("re_own", 5)]), rows.map(({ id }) => id), { id: "re_own", ...DEBT, sliceKey });
+  const from = (rows: PaymentRecoveryOperation[], sliceKey?: string, others: Payment["refunds"] = []) =>
+    openSliceMadeFor(payment(rows, [failed("re_own", 5), ...others]), rows.map(({ id }) => id), { id: "re_own", ...DEBT, sliceKey });
   const twin = open({ id: "op-twin", idempotencyKey: "payment_recovery_modification_refund_mod-2", stripeKeyPrefix: "modify_dates_refund_mod-2" });
   expect(from([open()])).toMatchObject({ row: { id: "op-edit" }, sliceIndex: 0 });
   expect(from([open(), twin])).toBeNull(); // either can have sent it
   expect(from([open(), twin], `modify_dates_refund_mod-2_${DEBT.paymentTransactionId}_${OWED}`)).toMatchObject({ row: { id: "op-twin" } });
   expect(from([row()])).toBeNull(); // closed
   expect(from([open({ allocationPlan: [slice("re_dash")] })])).toBeNull(); // marked with another
+  expect(from([open()], undefined, [refund("re_dash", 4)])).toBeNull(); // paid by another, recorded first and marked nowhere
+  expect(from([open()], undefined, [refund("re_dash", 4, { status: "failed" })])).toMatchObject({ row: { id: "op-edit" } });
 });
 
 describe("the refund that would pay an open row's slice once the one marked on it has failed", () => {
