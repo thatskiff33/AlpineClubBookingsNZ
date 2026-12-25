@@ -2143,10 +2143,10 @@ read, so it is worded for the same reader through `readLoadedObject`. The switch
 to Internet Banking and the organiser's group card
 (`organiser-group-refusals.ts`) are offered to the owner alone, so their writes
 are always worded for a member; the promo correction on a finished stay is
-offered to an officer alone, so it is always worded for one. The one 5xx kept as sent is a
-worded 503 from a route whose wording sets `contended` (cancel, delete, draft
-confirm, the switch, and the group's closing, reopening and settling). A
-module-gated route answers a signed-out caller with a bare "Not found", which
+offered to an officer alone, so it is always worded for one. The one 5xx kept
+as sent is a worded 503 from a route whose wording sets `contended` (cancel,
+delete, draft confirm, the switch, and the group's closing, reopening and
+settling). A module-gated route answers a signed-out caller with a bare "Not found", which
 `readLoadedObject` always replaces and a write replaces when its wording sets
 `moduleGated`, as the calendar's and the group card's do. The booking page
 decides the reader once (`refusalAudience` in its `booking-detail-viewer.ts`):
