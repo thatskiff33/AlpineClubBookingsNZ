@@ -115,10 +115,38 @@ vi.mock("@/lib/bed-allocation-lifecycle", () => ({
   reconcileBedAllocationsForBookingWithGlobalLockHeld: vi.fn().mockResolvedValue(undefined),
 }));
 
+// ALP-1099: the two notifiers, loaded lazily after the add is saved. A getter, so a
+// case can make the load itself fail; the match is wrapped so a case can owe a notice.
+const notices = vi.hoisted(() => ({
+  loads: vi.fn(),
+  sendMemberGuest: vi.fn(),
+  sendFamily: vi.fn(),
+}));
+vi.mock("@/lib/member-guest-consent-notifications", () => ({
+  get sendMemberGuestAddNotifications() {
+    notices.loads();
+    return notices.sendMemberGuest;
+  },
+}));
+vi.mock("@/lib/family-booking-add-notifications", () => ({
+  get sendFamilyMemberBookingAddNotifications() {
+    notices.loads();
+    return notices.sendFamily;
+  },
+}));
+vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-guest-add-policy");
+  return {
+    ...actual,
+    matchMemberGuestNotificationRows: vi.fn(actual.matchMemberGuestNotificationRows),
+  };
+});
+
 import { auth } from "@/lib/auth";
 import { checkCapacity, checkCapacityForGuestRanges } from "@/lib/capacity";
 import { logAudit } from "@/lib/audit";
 import { sendBookingModifiedEmail } from "@/lib/email";
+import logger from "@/lib/logger";
 import {
   fenceHostingCoverageQueue,
   fenceHostingPolicyFindMany,
@@ -874,5 +902,42 @@ describe("POST /api/bookings/[id]/guests measures the booking's own lodge only (
     expect(res.status).toBe(400);
     expect((await res.json()).error).toBe("A booking cannot exceed 1 guests");
     expect(tx.bookingGuest.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/bookings/[id]/guests answers for the saved add, not for its notices (ALP-1099)", () => {
+  // Mutation: put either notifier's load back in the route, ahead of a `try`, and this goes red.
+  it("answers 200, audits and emails when neither notifier can be loaded", async () => {
+    notices.loads.mockImplementation(() => {
+      throw new Error("module could not be loaded");
+    });
+    const { matchMemberGuestNotificationRows } = await import("@/lib/member-guest-add-policy");
+    vi.mocked(matchMemberGuestNotificationRows).mockReturnValueOnce([
+      { bookingGuestId: "new-g", targetMemberId: "m2", notification: "ADDED_NOTICE" },
+    ]);
+    const tx = makeTx(makeBooking());
+    // The saved row carries a member, so the family notice is owed too.
+    tx.bookingGuest.create.mockImplementation(({ data }) =>
+      Promise.resolve({ id: "new-g", ...data, memberId: "m2" }),
+    );
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
+
+    try {
+      const res = await POST(guestsRequest({ guests: [NON_MEMBER_GUEST] }), params);
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).addedGuests).toHaveLength(1);
+    } finally {
+      notices.loads.mockReset();
+    }
+
+    expect(mockedLogAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking.modify.guests.add", outcome: "success" }),
+    );
+    expect(mockedSendModifiedEmail).toHaveBeenCalledTimes(1);
+    const line = { err: expect.any(Error), bookingId: "bk1" };
+    expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest add notifications");
+    expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch family booking-add notifications");
   });
 });

@@ -28,9 +28,9 @@ import {
   type DependantIdentityDeclaration,
   type DependantIdentityRefusal,
 } from "@/lib/booking-dependant-identity";
+import { noticeFamilyMembersAdded, noticeMemberGuestsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
-  matchMemberGuestNotificationRows,
   planMemberGuestConsentWrites,
   type MemberGuestAddPolicy,
   type MemberGuestConsentWritePlanEntry,
@@ -1161,51 +1161,22 @@ async function dispatchNewBookingMemberGuestNotifications(args: {
 }): Promise<void> {
   const { booking, bookerMemberId, actorMemberId, memberGuestEntries } = args;
 
-  if (memberGuestEntries.size > 0) {
-    const rows = matchMemberGuestNotificationRows({
-      createdGuests: booking.guests,
-      entriesByMemberId: memberGuestEntries,
-    });
-    if (rows.length > 0) {
-      try {
-        const { sendMemberGuestAddNotifications } = await import(
-          "@/lib/member-guest-consent-notifications"
-        );
-        await sendMemberGuestAddNotifications({
-          bookingId: booking.id,
-          rows,
-          // The member asked; the officer only let the reviewed rule through.
-          actor: { kind: "MEMBER" },
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId: booking.id },
-          "Failed to dispatch member-guest add notifications for an approved policy exception",
-        );
-      }
-    }
-  }
-
-  const addedMemberIds = booking.guests
-    .map((guest) => guest.memberId)
-    .filter((memberId): memberId is string => Boolean(memberId));
-  if (addedMemberIds.length === 0) return;
-  try {
-    const { sendFamilyMemberBookingAddNotifications } = await import(
-      "@/lib/family-booking-add-notifications"
-    );
-    await sendFamilyMemberBookingAddNotifications({
-      bookingId: booking.id,
-      bookerMemberId,
-      actorMemberId,
-      addedMemberIds,
-    });
-  } catch (err) {
-    logger.error(
-      { err, bookingId: booking.id },
+  await noticeMemberGuestsAdded({
+    booking,
+    entriesByMemberId: memberGuestEntries,
+    // The member asked; the officer only let the reviewed rule through.
+    actor: { kind: "MEMBER" },
+    failureLogMessage:
+      "Failed to dispatch member-guest add notifications for an approved policy exception",
+  });
+  await noticeFamilyMembersAdded({
+    bookingId: booking.id,
+    bookerMemberId,
+    actorMemberId,
+    addedGuests: booking.guests,
+    failureLogMessage:
       "Failed to dispatch family booking-add notifications for an approved policy exception",
-    );
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------

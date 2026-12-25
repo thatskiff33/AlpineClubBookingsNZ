@@ -40,6 +40,7 @@ import {
   toPipelineGuestCreateData,
   type HeldBookingGuestInput,
 } from "@/lib/booking-request-shared";
+import { noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -1384,17 +1385,6 @@ export async function respondToBookingRequestQuote(input: {
         409
       );
     }
-    // MG4 (#2309), AFTER the commit: the hold is gone, so anybody the hold told
-    // they were on a booking has to be told they are not. Without this the
-    // member is left holding "the club has put you on a lodge booking" for a
-    // booking that no longer exists, and only finds out if they ask.
-    if (cancelled.releasedHeldBookingId) {
-      await notifyMemberGuestsHoldReleased({
-        bookingId: cancelled.releasedHeldBookingId,
-        targetMemberIds: cancelled.withdrawnMemberGuestIds,
-        logContext: { bookingRequestId: quote.bookingRequestId, quoteId: quote.id },
-      });
-    }
 
     logAudit({
       action: "booking_request.quote_cancelled",
@@ -1411,6 +1401,17 @@ export async function respondToBookingRequestQuote(input: {
         releasedHeldBooking: Boolean(quote.bookingRequest.heldBookingId),
       },
     });
+    // MG4 (#2309), AFTER the commit: the hold is gone, so anybody the hold told
+    // they were on a booking has to be told they are not. Without this the
+    // member is left holding "the club has put you on a lodge booking" for a
+    // booking that no longer exists, and only finds out if they ask.
+    if (cancelled.releasedHeldBookingId) {
+      await notifyMemberGuestsHoldReleased({
+        bookingId: cancelled.releasedHeldBookingId,
+        targetMemberIds: cancelled.withdrawnMemberGuestIds,
+        logContext: { bookingRequestId: quote.bookingRequestId, quoteId: quote.id },
+      });
+    }
     return { outcome: "cancelled" as const };
   }
 
@@ -2127,40 +2128,6 @@ export async function holdBookingRequestSlots(input: {
     // scoped to this booking's owner; the cron sweep is the authority on completion.
     await settleHostingCoverageAfterCommit({ bookingId: booking.id, yearEndMonth });
 
-    // MG4-D-b (#2309), AFTER the commit and outside the capacity lock: no
-    // provider call may sit inside a booking transaction. The dispatcher is
-    // documented never to reject; the try/catch is belt and braces around an
-    // already-committed hold, which must not fail because a mail did.
-    //
-    // AND NEVER TWICE FOR ONE REQUEST. A member who was already told by the
-    // hold this one replaces is filtered out here rather than mailed again —
-    // see `staleHoldNotifiedMemberIds` above for why suppression is the right
-    // shape and a retract-then-re-add is not. The consent COLUMNS are written
-    // on the fresh rows either way; only the mail is suppressed.
-    const owedRows =
-      staleHoldNotifiedMemberIds.length === 0
-        ? booking.memberGuestNotificationRows
-        : booking.memberGuestNotificationRows.filter(
-            (row) => !staleHoldNotifiedMemberIds.includes(row.targetMemberId)
-          );
-    if (owedRows.length > 0) {
-      const { sendMemberGuestAddNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      try {
-        await sendMemberGuestAddNotifications({
-          bookingId: booking.id,
-          rows: owedRows,
-          actor: memberGuestActor,
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId: booking.id, bookingRequestId: request.id },
-          "Failed to dispatch member-guest add notifications for a held booking",
-        );
-      }
-    }
-
     logAudit({
       action: "booking_request.capacity_held",
       memberId: input.adminMemberId,
@@ -2177,6 +2144,27 @@ export async function holdBookingRequestSlots(input: {
         optionId: option.id,
         priceCents: option.totalCents,
       },
+    });
+
+    // MG4-D-b (#2309), AFTER the commit and outside the capacity lock: no
+    // provider call may sit inside a booking transaction. The hold is saved, so a
+    // notice that fails is logged and never fails it
+    // (`booking-guest-notices.ts`).
+    //
+    // AND NEVER TWICE FOR ONE REQUEST. A member who was already told by the
+    // hold this one replaces is filtered out here rather than mailed again —
+    // see `staleHoldNotifiedMemberIds` above for why suppression is the right
+    // shape and a retract-then-re-add is not. The consent COLUMNS are written
+    // on the fresh rows either way; only the mail is suppressed.
+    await noticeMemberGuestRowsAdded({
+      bookingId: booking.id,
+      rows: booking.memberGuestNotificationRows.filter(
+        (row) => !staleHoldNotifiedMemberIds.includes(row.targetMemberId)
+      ),
+      actor: memberGuestActor,
+      failureLogMessage:
+        "Failed to dispatch member-guest add notifications for a held booking",
+      logContext: { bookingRequestId: request.id },
     });
 
     return { type: "held" as const, bookingId: booking.id, reused: booking.reused };
