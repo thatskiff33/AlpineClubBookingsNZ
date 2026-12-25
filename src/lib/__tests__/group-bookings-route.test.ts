@@ -117,6 +117,7 @@ import { GroupBookingError } from "@/lib/group-booking";
 // The REAL constant, from the unmocked leaf module that owns it — so this suite
 // fails if the sentence the public routes answer with ever changes shape.
 import { PUBLIC_GROUP_JOIN_MINIMUM_STAY_MESSAGE } from "@/lib/policies/minimum-stay";
+import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import type { MinimumStayPolicyExceptionViolation } from "@/lib/booking-policy-exceptions";
 
 /** A correctly-formatted (64 hex char) action token. */
@@ -431,6 +432,17 @@ describe("POST /api/group-bookings/[code]/join", () => {
       code: "CAPACITY_EXCEEDED",
       details: { fullNights: ["2026-07-01"] },
     });
+  });
+
+  it("tells the joiner to ask the club when a night has no rate (ALP-1101)", async () => {
+    mocks.joinGroupBookingAsMember.mockRejectedValueOnce(
+      new MissingNightlyRateError("ADULT", "type-nonmember", new Date("2026-07-01T00:00:00.000Z")),
+    );
+    const res = await joinPOST(joinRequest(validBody), {
+      params: Promise.resolve({ code: "ABCD2345" }),
+    });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: MISSING_NIGHTLY_RATE_MESSAGE });
   });
 
   it("preserves the frozen minimum-stay review while keeping the join blocked", async () => {

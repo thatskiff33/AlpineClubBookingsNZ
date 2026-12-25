@@ -44,6 +44,7 @@ import { computeMemberGuestBoundary } from "@/lib/booking-guests";
 import { loadMemberGuestAddPolicy, planMemberGuestConsentWrites } from "@/lib/member-guest-add-policy";
 import { guestConsentStatus } from "@/lib/member-guest-consent";
 import { promoPreviewEditContext } from "@/lib/promo-preview-edit";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { promoValidateRequestSchema } from "@/lib/promo-validate-request";
 import { PROMO_CHECK_CONNECTION_SHAPE } from "@/lib/connection-shapes-bookings";
 import { connectionJson, memberOnlySessionUser } from "@/lib/mcp-connection-request";
@@ -434,6 +435,8 @@ export async function POST(req: NextRequest) {
         { status: err.status },
       );
     }
+    const unpriced = missingNightlyRateResponse(err, "Promo code check refused: no nightly rate", { forOfficer: isAuthorizedOnBehalf });
+    if (unpriced) return unpriced;
     // #1888 — unexpected (non-typed) errors must not leak their message to
     // the client; the raw error stays in the log only.
     logger.error({ err }, "Promo code validation failed");

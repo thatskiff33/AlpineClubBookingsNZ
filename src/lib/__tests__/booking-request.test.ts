@@ -552,6 +552,39 @@ describe("createBookingRequest", () => {
     expect(createArgs.lodgeId).toBe("lodge-2");
   });
 
+  it("takes a request with no estimate when a season has no rate for a guest (ALP-1101)", async () => {
+    mockedSettingsFindUnique.mockResolvedValue({
+      id: "default",
+      showPricingToNonMembers: true,
+      quoteResponseTtlDays: 14,
+      quoteReminderLeadDays: 3,
+    } as never);
+    vi.mocked(prisma.season.findMany).mockResolvedValueOnce([
+      {
+        id: "season-1",
+        startDate: new Date("2026-07-01T00:00:00.000Z"),
+        endDate: new Date("2026-09-01T00:00:00.000Z"),
+        type: "WINTER",
+        membershipTypeRates: [
+          { membershipTypeId: "type-nonmember", ageTier: "CHILD", pricePerNightCents: 2500 },
+        ],
+      },
+    ] as never);
+
+    await createBookingRequest({
+      contactFirstName: "Tara",
+      contactLastName: "Tester",
+      contactEmail: "tara@example.com",
+      checkIn: new Date("2026-08-01T00:00:00.000Z"),
+      checkOut: new Date("2026-08-03T00:00:00.000Z"),
+      guests: GUESTS,
+      lodgeId: "lodge-2",
+    });
+
+    const createArgs = mockedCreate.mock.calls[0][0].data as Record<string, unknown>;
+    expect(createArgs.indicativePriceCents).toBeNull();
+  });
+
   it("never sets exclusivityRequested: the PUBLIC front-door may not ask for the whole lodge (#121, superseded for members by #2263)", async () => {
     /*
       This test replaces the original "the whole-lodge request front-door is

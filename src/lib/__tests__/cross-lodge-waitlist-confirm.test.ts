@@ -140,6 +140,7 @@ import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscrip
 // Real class (this module is NOT mocked here), so both the production code and
 // the test share its identity and `instanceof` works.
 import { DuplicateStayConflictError } from "@/lib/booking-create-types";
+import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import {
   HOSTING_COVERAGE_RETRY_CODE,
   HOSTING_COVERAGE_RETRY_MESSAGE,
@@ -325,6 +326,18 @@ describe("confirmCrossLodgeWaitlistOffer in-transaction duplicate-stay guard (M2
     // reverted to WAITLISTED — no booking mutation happens on this path.
     expect(mocks.bookingUpdate).not.toHaveBeenCalled();
     expect(mocks.reconcileBedAllocations).not.toHaveBeenCalled();
+  });
+
+  it("tells the member to ask the club when a night has lost its rate, and keeps the offer (ALP-1101)", async () => {
+    mocks.createConfirmedBooking.mockRejectedValue(
+      new MissingNightlyRateError("ADULT", "type-full", new Date("2026-08-01T00:00:00.000Z")),
+    );
+
+    const result = await confirmCrossLodgeWaitlistOffer("entry-1", "member-1", CLUB_FORMAT_TEST);
+
+    expect(result).toEqual({ success: false, error: MISSING_NIGHTLY_RATE_MESSAGE });
+    expect(mocks.createConfirmedBooking).toHaveBeenCalledTimes(1);
+    expect(mocks.bookingUpdate).not.toHaveBeenCalled();
   });
 
   it("lets a non-guard error from createConfirmedBooking propagate to the generic failure (not misclassified as DUPLICATE_STAY)", async () => {
