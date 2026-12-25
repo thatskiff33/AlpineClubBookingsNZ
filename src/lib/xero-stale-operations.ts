@@ -136,7 +136,7 @@ function carriedStaleRunningCause(row: {
   return at === -1 ? null : message.slice(at + CARRIED_CAUSE_LEAD.length) || null;
 }
 
-/** The rows naming a document Xero made that the app could not record: a refund note (#4688), or a failed refund's reversal invoice (ALP-1102, `INV-INT-054`). */
+/** The rows naming a document Xero made that the app could not record: a refund note (#4688), or a failed refund's reversal invoice (ALP-1102, `INV-INT-055`). */
 const UNRECORDED_DOCUMENT_CODES: readonly string[] = [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE];
 
 type StaleResetWriter = Pick<Prisma.TransactionClient, "xeroSyncOperation">;

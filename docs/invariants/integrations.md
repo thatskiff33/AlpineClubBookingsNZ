@@ -1454,19 +1454,54 @@ was made in Xero, so an officer says so.
   approved or paid, a sales invoice, the booking's contact, exactly the reversed
   cents, not the booking's own, and recorded here for nothing else.
 - **Uncovered money is asked about, never raised.** In the same transaction the
-  payment's voided notes take the money the number uncovered, each up to its
-  own amount (`askAgainForReturnedMoney`), whatever was answered. "None needed"
-  is asked again whole; a new or recorded note, for the rest only. Money no
-  voided note answers for is raised as any missing note.
+  payment's voided notes take it (`askAgainForReturnedMoney`), whatever was
+  answered, each up to its own amount less what earlier answers noted
+  (`cardRefundVoidSettledCents`, which never comes down). "None needed" is asked
+  again whole; a new or recorded note, for the rest only. Other money is raised
+  as any missing note.
 - **Once.** Under `lock(1)`, then the Payment row; any change to the row since
   it was read refuses with a 409, and so does one since the officer opened it
-  (`operationUpdatedAt`). "None" may later give way to a number; a number is
-  final. A resolved row keeps its first officer, time and
+  (`operationUpdatedAt`). "None" may give way to a number; a number is
+  final, voided since or not. A resolved row keeps its first officer, time and
   reason. Refusals are audited.
-- **The app's own late invoice is never linked over an answer**
-  (`recordCreatedReversalInvoice`). It is reported; "none" is taken back. Nor
-  is another failed refund's.
+- **The app's own late invoice is never linked over an answer**:
+  `INV-INT-055`.
 
 Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
-`xero-operation-routes.test.ts`, `xero-admin-failures.test.ts` and
-`advisory-lock-guard.test.ts`.
+`xero-resolve-reversal-invoice.test.ts`, `card-refund-void-settle.test.ts` and
+`xero-operation-routes.test.ts`.
+
+### INV-INT-055
+
+**Related: `INV-INT-054`**, **`INV-INT-029`** and **`INV-INT-025`**.
+
+A failed card refund's reversal invoice that Xero made and the app did not
+record is named on its row, and no run of the app makes another.
+
+- **When.** Its record failed; an officer answered first (a "none was made" is
+  taken back); or it is on record as another failed refund's reversal: one
+  invoice reverses one refund.
+- **How it is named.** Code `REVERSAL_INVOICE_UNRECORDED`, a message, and
+  `unrecordedReversalInvoiceId` in the response payload; never `xeroObjectId`,
+  which says recorded. Texts give the Xero id and link, never the number: the
+  redactor blanks a text holding eight digits together.
+- **It is written at once.** An unresolved row becomes FAILED in the same
+  guarded write, and loses another run's claim, so no later outcome short of a
+  success lands over it.
+- **Not run again.** Retry, Requeue and Retry all refuse it, in
+  `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
+  and the stale reset keep the code.
+- **An officer ends it.** The named invoice's own number is accepted, unless it
+  is another refund's. "None was made", or another number, only once Xero shows
+  the named invoice voided or deleted, or it is another refund's reversal.
+  Unread in Xero is refused.
+- **Cleared** by the officer's claim, or by a run that records its invoice.
+- **A run whose close has another reversal on record** links nothing, reports
+  its invoice and fails its row; Retry then finishes the one on record.
+
+Limits: `docs/CONCURRENCY_AND_LOCKING.md`.
+
+Pinned by `xero-reversal-invoice-record.test.ts`,
+`xero-resolve-reversal-invoice.test.ts`, `xero-operation-retry.test.ts`,
+`xero-failure-explanation.test.ts` and
+`card-refund-void-hand-resolved-reversal.realdb.test.ts`.

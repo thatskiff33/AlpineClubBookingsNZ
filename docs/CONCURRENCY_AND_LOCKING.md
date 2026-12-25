@@ -10847,7 +10847,8 @@ one transaction, in this order (`INV-LOCK-002`):
 
 1. `lock(1)`, the transaction's first lock;
 2. the `Payment` row (`lockPaymentForRefundedTotal`);
-3. under both, the operation row again. Any change to it since the route read it
+3. under both, the operation row again. (`updatedAt` also covers the check of an
+   invoice the row names, below, which was read before the transaction.) Any change to it since the route read it
    (`updatedAt`) refuses with a 409: a reversal's Retry runs on this same row and
    may have made the invoice, and another officer's answer writes it. A queued
    retry running or run since the read refuses too (`findRetryRunningOrSince`),
@@ -10870,6 +10871,12 @@ more, outside any lock, so a void that landed since the check retires its link.
 "None was made" stops at step 5: it changes no cover. No provider call in the
 transaction, no lodge or member key, no new key.
 
+A row may name an invoice Xero made that the app could not record
+(`INV-INT-055`). "None was made", or another number, is then taken only if Xero
+shows that invoice voided or deleted, read before the transaction, or if it is on
+record as another failed refund's reversal, read under both locks in step 3. A
+name that lands after the read moves `updatedAt`, so the claim refuses.
+
 Proved by `card-refund-void-hand-resolved-reversal.realdb.test.ts`: the two
 answers at once, a Retry and another writer each committing at both sides of the
 claim's read, an answer about the voided note waiting behind, a refund landing
@@ -10891,16 +10898,48 @@ said none was made, that answer is taken back in the same write, so the row is
 listed again, counted as pending, and asks for the number. An invoice already on
 record for another failed refund fails the record: one invoice reverses one
 refund. On one payment its row orders the two; on two payments nothing does, so
-a claim and a record that commit at the same instant could both take it. If that transaction
-fails, the row is made to name the invoice, and any "none was made" taken back,
-by one write guarded on the row's `updatedAt`, with no other lock, before the
-officers are told. A write that loses to an officer's answer, or a look that
-fails, reads the row and the close's links again, three looks at most. Either
-answer carries the `updatedAt` the officer's page showed, so one given without
-seeing that name is refused. A run's late failure
-does not land on a resolved row either (`keepResolvedByHand`, in the worker's
-write and the outbox's), so it cannot erase the officer's answer. Proved in the same suite, "the app's own stalled run comes
-back with an invoice after the officer resolved the row".
+a claim and a record that commit at the same instant could both take it.
+
+**If that transaction fails,** the row is made to name the invoice
+(`REVERSAL_INVOICE_UNRECORDED`, `INV-INT-055`), and any "none was made" taken
+back, by one write guarded on the row's `updatedAt`, with no other lock, before
+the officers are told. On a row nobody resolved the same write sets it FAILED and
+completed, so officers can answer at once, and clears `startedAt` when another
+run holds the row: that run's later failure, part-success or give-back then
+matches nothing (`outcomeWriteGuard`), and only its recorded success, which clears
+the name, can land. A write that loses to an officer's answer reads the row and
+the close's links again at once. A look that fails does so after a pause of one
+second, since a refused connection fails at once. Three looks at most, so at most
+two pauses, outside any transaction. Either answer carries the `updatedAt` the
+officer's page showed, so one given without seeing that name is refused.
+
+**A run that finds another reversal on record** for its close links nothing and
+then ends its own row as FAILED, saying that Retry finishes it. That write, and
+any other late failure of a run, keeps off a resolved row (`keepResolvedByHand`,
+in the worker's write and the outbox's), so it cannot erase the officer's answer.
+
+**Retry stays off a row that names an invoice**, twice: the reading before the
+claim (`getXeroOperationRetryMeta`), and the guard of the write that queues the
+row (`NOT_AN_UNRECORDED_REVERSAL_INVOICE`), for a name that lands between the two.
+A queued retry that meets one closes CANCELLED.
+
+**Stated limits.**
+
+- A crash after the stand-down commits and before the trace: the row names the
+  invoice, but no alert or audit row is written. Where the close already had
+  another reversal, the row names nothing, so the only report of the second
+  invoice is lost.
+- A crash after Xero answers and before the record: nothing says the invoice
+  exists, and the row stays RUNNING until it is reset. A Retry then sends the
+  same key, which returns the same invoice while Xero still honours it.
+- The database away for every look: no code is stored, unless the worker's own
+  failure write lands just after (its error carries the code and the name).
+  Otherwise Retry stays open on that row.
+- Another run's record that commits after this run named an invoice clears the
+  name: with the same key it is the same invoice, now on record.
+
+Proved in the same suite, "the app's own stalled run comes back with an invoice
+after the officer resolved the row" and the tests of the unrecorded name.
 
 ## Refund-note link writes racing a void (#4195, #4223)
 

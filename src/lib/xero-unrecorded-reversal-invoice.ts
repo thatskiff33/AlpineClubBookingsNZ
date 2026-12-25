@@ -1,5 +1,5 @@
 /**
- * ALP-1102 (`INV-INT-054`, `INV-INT-029`): A FAILED CARD REFUND'S REVERSAL
+ * ALP-1102 (`INV-INT-055`, `INV-INT-029`): A FAILED CARD REFUND'S REVERSAL
  * INVOICE THAT XERO MADE AND THE APP COULD NOT RECORD, as its operation row
  * says it. Client-safe: the record writes these texts and the Xero panels'
  * explanation reads them back.

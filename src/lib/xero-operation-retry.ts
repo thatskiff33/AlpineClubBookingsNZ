@@ -197,7 +197,7 @@ async function refuseSubscriptionInvoiceRetryWithNothingToDo(chargeId: string): 
  * flow already queued this attempt again), is a 409. The claim also loses to a
  * resolve landing after the read (#3635, INV-INT-025), and says so through
  * `throwLostRetryClaim`; and to an unrecorded reversal invoice named on the row
- * after the read, whose code this write would clear (ALP-1102, `INV-INT-054`).
+ * after the read, whose code this write would clear (ALP-1102, `INV-INT-055`).
  * Applied-credit rows are retry-only and stay outside this helper, with no resolved guard on their claim.
  *
  * #3994 review F1: a sibling for the same document (same correlation key) an
@@ -375,7 +375,7 @@ export class XeroOperationNotReplayableError extends XeroOperationRetryError {
 }
 
 /**
- * ALP-1102 (`INV-INT-054`): the row names a reversal invoice Xero made that the
+ * ALP-1102 (`INV-INT-055`): the row names a reversal invoice Xero made that the
  * app could not record. Nothing ran and a requeue would be refused too, so the
  * queued-retry drain closes its row as skipped.
  */
@@ -872,7 +872,7 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
   }
   // #4688 (`INV-INT-035`): Xero made this row's note and the app could not record it.
   if (holdsUnrecordedRefundNote(operation)) return { supported: false, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON };
-  // ALP-1102 (`INV-INT-054`): nor its reversal invoice.
+  // ALP-1102 (`INV-INT-055`): nor its reversal invoice.
   if (holdsUnrecordedReversalInvoice(operation)) return { supported: false, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON };
 
   if (!operation.replayable) {

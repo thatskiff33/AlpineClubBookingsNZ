@@ -3190,9 +3190,23 @@ on `manuallyResolvedAt`.
   `recordCreatedReversalInvoice` (`xero-reversal-invoice-record.ts`) never links
   that invoice over an officer's answer: two would reverse one refund twice.
   After a number, the officer's invoice stands. After "none was made", that
-  answer is taken back and the row asks again, naming the invoice. Either way
-  the officers are alerted and an audit row is written, as for a late credit
-  note (`traceLateXeroObject`), and the queue counts the run as skipped.
+  answer is taken back and the row asks again, naming the invoice. The officers
+  are alerted and an audit row is written, as for a late credit note
+  (`traceLateXeroObject`), and the queue counts the run as skipped. Neither is
+  certain: both come after the commit, so a crash in between loses them, and with
+  them the only report of a second invoice (the limits are in
+  [the locking guide](../CONCURRENCY_AND_LOCKING.md#resolve-by-hand-says-whether-a-reversal-invoice-was-made-alp-1102)).
+
+  *An invoice Xero made that the app did not record* (`INV-INT-055`) is named on
+  its row under the code `REVERSAL_INVOICE_UNRECORDED`, by its Xero id and link
+  and never its number, which the redactor would blank along with the whole
+  message. The panel explains that code by its own words, links to the invoice,
+  and offers no Retry. The officer gives its number, or voids it in Xero and says
+  none was made. The app reads it in Xero before taking "none was made" or another
+  number, and refuses while it is live or cannot be read; not where it is on
+  record as another failed refund's reversal, which is rightly live. Giving the
+  number links the invoice, but the app never makes the Stripe receipt against an
+  invoice an officer gave, so they record that payment in Xero.
 - **A stalled create never overwrites the officer's note (#4426,
   `INV-INT-028`, `INV-INT-029`).** A create can stall in Xero past the stale
   threshold, be marked failed, and be resolved by hand recording the note the
@@ -3844,8 +3858,12 @@ read, so:
   and asked whole, even one an answer trimmed to a spare (never one the nightly run
   marked: live notes covered every refund then, so the money is a later refund's),
   a new or recorded note for the rest alone, and a capped note
-  may hold that much more. Each note takes no more than its own amount; money
-  under no voided note is raised as any missing note is;
+  may hold that much more. Each note takes no more than its own amount less what
+  earlier answers noted: each "a new note" or "already made" taken back adds its
+  cents to `cardRefundVoidSettledCents` on the link, which never comes down and
+  comes off every later share. So a $50 note answered at $20 and then at $30 has no
+  room for a third return. Money under no voided note is raised as any missing
+  note is;
 - an older release, during a deploy or after a rollback, does neither: it raises
   a note for money answered "none needed", or records a failure, and leaves the
   answer at its old amount. The nightly run settles that

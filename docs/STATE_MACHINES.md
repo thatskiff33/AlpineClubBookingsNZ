@@ -5765,6 +5765,15 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   turns up; a number is final; the first mark and reason stay. None made ->
   neither, when the app's own stalled run comes back with an invoice: the row
   asks again, naming it (`recordCreatedReversalInvoice`)
+RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
+  run whose invoice Xero made and the app could not record, in the write that
+  names it; another run's claim on the row ends there. No Retry, Requeue or Retry
+  all; Mark failed and the stale reset keep the code -> an officer's answer
+  clears it ("none was made", or another number, only once Xero shows the named
+  invoice voided or deleted, or it is another failed refund's), or a run that
+  records its invoice does
+RUNNING -> FAILED when a run finds its close already has another reversal on
+  record: Retry finishes that one, making no second invoice
   the create's own call, stalled past a Mark failed and a resolve recording a
   note, then answers (#4426): its note is recorded only under a
   guarded claim refusing a row whose resolve recorded a note -> lost:
@@ -5806,7 +5815,8 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   or when the nightly check finds the answer overtaken (`readOutlivedNoneNeeded`);
   any answer -> unanswered, for the money it did not settle, when an officer gives
   the number of a failed refund's reversal invoice (`askAgainForReturnedMoney`,
-  `INV-INT-054`);
+  `INV-INT-054`), what "a new note" and "already made" settled staying off the
+  note's amount for good (`cardRefundVoidSettledCents`);
   `none-needed` is refused (409) while such a refund is still being put right and
   another note covers part of it, and so is either other answer there when
   another voided note is left holding less than its share. No

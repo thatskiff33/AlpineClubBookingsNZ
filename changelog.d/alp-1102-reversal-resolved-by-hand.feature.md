@@ -16,5 +16,9 @@
 
   A job resolved before this release stays on the failed list under **Xero →
   Operations**, marked **Needs an answer**. Until someone answers it, the voided
-  credit notes on the same payment cannot be answered. See
+  credit notes on the same payment cannot be answered.
+
+  If Xero made the invoice and the app could not record it, the job now says so,
+  links to it in Xero, and cannot be retried, which could have made a second
+  invoice. Give its number, or void it in Xero and say none was made. See
   [the payments guide](../docs/guides/payments.md#resolve-a-failed-refunds-reversal-invoice).

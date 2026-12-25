@@ -295,7 +295,7 @@ export async function processQueuedXeroOperationRetries(
         continue;
       }
       if (error instanceof XeroOperationUnrecordedReversalError) {
-        // ALP-1102 (`INV-INT-054`): the operation was found to have made an
+        // ALP-1102 (`INV-INT-055`): the operation was found to have made an
         // invoice nobody has recorded after this retry was queued. Nothing ran,
         // and a requeue would be refused too, so it is skipped.
         await completeXeroSyncOperation(claimed, {

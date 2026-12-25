@@ -1,5 +1,5 @@
 /**
- * ALP-1102 (`INV-INT-054`, `INV-INT-029`, `INV-PAY-151`): the reversal worker's
+ * ALP-1102 (`INV-INT-055`, `INV-INT-029`, `INV-PAY-151`): the reversal worker's
  * record of the invoice Xero just made, written before its Stripe receipt.
  *
  * A create can stall in Xero past the stale threshold. Mark failed then fails
