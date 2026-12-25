@@ -301,7 +301,7 @@ async function chargedOnTheJournal(): Promise<void> {
       await arrives(arm, () => deliverCash(null, { listedNotes: [{ id: fixture.CORRECTION.noteId, cents: 10_000 }] }));
       const tasks = await tasksNow();
       expect(tasks).toMatchObject([{ amountCents: 20_000, raisedAmountCents: 20_000 }]);
-      expect(tasks[0].reason).toContain("less corrections the app knows of");
+      expect(tasks[0].reason).toContain("less any corrections the app could match to this payment");
       expect(alertsNow()).toMatchObject([{ amountCents: 20_000 }]);
       await closeHandBackTask(20_000);
       expect(await queuedNotes()).toEqual([{ queueType: "REFUND_CREDIT_NOTE", cents: 20_000 }]);
@@ -314,19 +314,28 @@ async function chargedOnTheJournal(): Promise<void> {
       await arrives(arm, async () => {
         const receipt = await fixture.holdReceiptRow();
         const deliveries: Promise<unknown>[] = [];
+        const deliver = () => {
+          const delivery = deliverCash(20_000);
+          delivery.catch(() => undefined); // Never unhandled while the test polls; thrown below.
+          deliveries.push(delivery);
+        };
+        let overlapFailure: unknown = null;
         try {
           // The first is stopped at its receipt write, its locks held; the second has then started, and waits on it.
-          deliveries.push(deliverCash(20_000));
+          deliver();
           const [firstPid] = await fixture.untilQueuedBehind(receipt.pid);
-          deliveries.push(deliverCash(20_000));
+          deliver();
           await fixture.untilQueuedBehind(firstPid);
           expect(await tasksNow()).toEqual([]);
+        } catch (error) {
+          overlapFailure = error;
         } finally {
           receipt.release();
-          await receipt.done;
-          await Promise.allSettled(deliveries);
+          await Promise.allSettled([receipt.done, ...deliveries]);
         }
+        // A delivery's own error first: it is why the overlap was never seen.
         await Promise.all(deliveries);
+        if (overlapFailure) throw overlapFailure;
       });
       const tasks = await tasksNow();
       expect(tasks).toMatchObject([{ amountCents: 20_000, status: "OPEN" }]);

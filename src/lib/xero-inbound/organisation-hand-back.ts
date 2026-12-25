@@ -17,8 +17,9 @@
  * the whole receipt; an invoice correction is inside that figure and in Xero
  * already, so it is taken off, and closing the task cannot send it back twice.
  * The app may know of a correction from the invoice, which lists it, or from its
- * own stored total, which counts it once the note's sync has run. Those are two
- * readings of the same notes, so the larger is taken off, never both. The task then says nobody has read the figure and what to check first,
+ * own stored total, which counts it once the note's sync has run. Those are
+ * usually two readings of the same notes, so the larger is taken off, never
+ * both. The task then says nobody has read the figure and what to check first,
  * as it does when only part of the cash could be read.
  */
 import { ManualRefundTaskKind, type Prisma } from "@prisma/client";
@@ -65,12 +66,12 @@ const CHECK_THE_FIGURE = ` Check the bank statement before paying or closing the
 const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
   read: "",
   partlyRead: ` Xero did not say in full how much arrived, so nobody has confirmed the amount.${CHECK_THE_FIGURE}`,
-  assumed: ` Xero did not say how much arrived: the amount is the payment's, less corrections the app knows of.${CHECK_THE_FIGURE}`,
+  assumed: ` Xero did not say how much arrived: the amount is the payment's, less any corrections the app could match to this payment.${CHECK_THE_FIGURE}`,
 };
 
 function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
-  const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled because its bank transfer arrived when the lodge had no beds left";
-  return `Booking ${storedShortBookingId(bookingId)} ${what}. It belongs to an organisation, which has no account to hold credit, so return the money by hand (#3369).${FIGURE_CAUTION[figure]}`.slice(
+  const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled: its bank transfer arrived when the lodge had no beds left";
+  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money by hand (#3369).${FIGURE_CAUTION[figure]}`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
@@ -197,7 +198,7 @@ export function organisationHandBackAlert(
     const why = handBack.aggregateCapped
       ? "this invoice's cash is already credited for other booking(s) on the same invoice"
       : handBack.figure === "assumed"
-        ? "Xero did not say how much arrived, and corrections the app knows of cover the whole payment"
+        ? "Xero did not say how much arrived, and the corrections the app could match to this payment cover all of it"
         : "Xero's own figures for the invoice's cash come to zero";
     return {
       amountCents: paymentCents,
