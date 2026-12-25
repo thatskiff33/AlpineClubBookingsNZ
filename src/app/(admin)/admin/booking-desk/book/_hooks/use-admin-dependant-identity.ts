@@ -21,8 +21,8 @@
  * layer further down again — `booking-dependant-identity.ts` for the rule the
  * server re-runs, `use-dependant-identity-answers.ts` for the answer state the
  * member wizard shares — so what is left here is only what is specific to this
- * screen: the two invalidations a relink owes, and what a refusal does to a
- * wizard that has already moved past the guest step.
+ * screen: what a refusal does to a wizard that has already moved past the guest
+ * step.
  */
 
 import { useCallback, useEffect, useRef } from "react";
@@ -93,9 +93,8 @@ export function useAdminDependantIdentity(params: {
    * is the disclosure half of `INV-GUEST-019`.
    */
   ownDependants: BookerDependant[];
-  setGuests: (guests: GuestData[]) => void;
-  /** Drop the quote, promo and credit after a relink repriced the party. */
-  onPartyRepriced: () => void;
+  /** Replace the party, dropping the quote, promo and credit worked out for the old one. */
+  changeGuests: (guests: GuestData[]) => void;
   /** Re-read the on-behalf family picker; `null` when the read failed. */
   reloadFamily: () => Promise<{ ownDependants: BookerDependant[] } | null>;
   /** Put the officer back on the guest step, clearing panels from other checks. */
@@ -106,8 +105,7 @@ export function useAdminDependantIdentity(params: {
     bookingForMemberId,
     guests,
     ownDependants,
-    setGuests,
-    onPartyRepriced,
+    changeGuests,
     reloadFamily,
     sendBackToGuestStep,
     setError,
@@ -140,8 +138,7 @@ export function useAdminDependantIdentity(params: {
   ) => {
     const next = relinkCollidingGuestToMember(guests, normalizedName, member);
     if (!next) return;
-    setGuests(next);
-    onPartyRepriced();
+    changeGuests(next);
   };
 
   /**

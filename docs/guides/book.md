@@ -119,7 +119,11 @@ what that member receives.
 
 1. Check the **Booking Summary** (dates, nights, guests, and per-guest prices).
    If the member has account credit, tick **Apply credit to this booking** to
-   use it. Add a promo code with the promo field if you have one.
+   use it. Add a promo code with the promo field if you have one. If you then
+   go back and change the guests, the dates or the lodge, the code comes off and
+   the credit box is unticked, because both were worked out for the booking as it
+   was. A note at the top of this step says what came off; apply the code and tick
+   the box again if the booking should still have them.
 2. Add optional **Notes** and an **Expected Arrival Time** if relevant. The
    arrival time is **information only** — it tells the hut leader roughly when
    to expect people, and it appears on the lodge kiosk and on the lobby display
@@ -218,6 +222,7 @@ This is a wizard, not a settings page. The inputs it collects:
 | "An earlier press on this page already made a booking in …'s name for …" (or saved a draft) | An earlier **Confirm Booking** or **Save as Draft** on this page went through but its reply was lost, and this press was not the same: the member, party, dates, price, options or the choice about emailing the member have changed, or it was the other button | The name is the member the earlier booking is for, who may not be the one picked now. Press **Open that booking** to check it. To make a separate booking, press the button again |
 | "An earlier press on this page went through, but what it made in …'s name has since been changed" (or cancelled, or removed) | The booking or draft an earlier press made is no longer as it was left | The name is the member that booking was for, who may not be the one picked now; a deleted draft shows no name. If it was changed it still stands: press **Open that booking** to check it. To make a new one, press the button again |
 | The page could not confirm whether the booking was created | The reply was lost or the server failed part-way | Check the member's bookings in another tab first. If it is not there, press the same button again on the same page, with the same choice about emailing the member: should the first press have made the booking after all, it opens and no second one is made. That protection needs the site to be open at a secure (https) address. A page you have left or reloaded cannot tell, so check again before pressing there |
+| "The price was worked out again for these guests and dates" at the top of the review | The guests, dates or lodge changed after a promo code was applied or credit was ticked, so the discount and credit no longer fitted the booking | Apply the code named in the note again, and tick **Apply credit to this booking** again, if the booking should still have them |
 | Cannot Save as Draft | The booking is retroactive or over-capacity | Confirm it instead — drafts are not allowed for those |
 | Continue refuses with "has the same name as somebody recorded as this member's own dependant" | A typed guest name exactly matches one of the member's recorded dependants | Answer the question on the guest step — book them as a member, or say it is a different person with the same name |
 | The dependant question offers no "book them as a member" button | That dependant is recorded by a parent link but is not in the member's family group, and this screen adds members from the family group | Add them to the family group under **Membership**, then start the booking again |
