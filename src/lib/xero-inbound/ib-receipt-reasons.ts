@@ -21,6 +21,13 @@ export const IB_RECEIPT_FROM_CASH_REASON = "xero_invoice_paid_cash";
 export const IB_RECEIPT_KEPT_REASON = "xero_invoice_paid_reconciliation";
 
 /**
+ * The CANCELLED event's `reason` when a bank transfer arrived with no beds left
+ * and the settle cancelled the booking. The settled-cash report finds the
+ * organisations' bookings such a settle left with no hand-back by it (ALP-1111).
+ */
+export const IB_LATE_CAPACITY_CANCEL_REASON = "Internet Banking payment reconciled after capacity was no longer available.";
+
+/**
  * The reasons a bank-transfer PRIMARY receipt carries when it holds the figure
  * the payment was BORN with, not cash read from Xero: the payment's creation
  * (`booking-create.ts`, the switch to bank transfer), the settle before #3979 or

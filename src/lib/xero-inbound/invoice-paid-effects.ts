@@ -1,9 +1,8 @@
 import { paidInvoiceReceiptDate } from "@/lib/xero-provider-dates";
-import { storedShortBookingId } from "@/lib/booking-reference";
 import { bookingWorthCents } from "@/lib/booking-payment-state";
 import { type Invoice } from "xero-node";
 import { bookingPromoEmailFields } from "@/lib/booking-promo-email-options";
-import { BookingEventType, BookingStatus, CreditType, ManualRefundTaskKind, PaymentSource, PaymentStatus, PaymentTransactionKind } from "@prisma/client";
+import { BookingEventType, BookingStatus, CreditType, PaymentSource, PaymentStatus, PaymentTransactionKind } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { prisma } from "@/lib/prisma";
 import logger from "@/lib/logger";
@@ -39,14 +38,12 @@ import { routeLateCashToPartPaymentReview } from "@/lib/part-payment-review-cove
 import { clearStaleCreditElection } from "@/lib/booking-credit-election";
 import { reportUnappliedCreditElection } from "@/lib/booking-credit-election-report";
 import { getProvisionalNonMemberChildSummary } from "@/lib/booking-split-summary";
-import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
-import { NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { syncBookingLedgerSettlements } from "@/lib/booking-ledger-settlement-sync";
 import { postCancellationLedgerLines } from "@/lib/booking-ledger-cancellation-sync";
 import { postStoredBookingConfirmationLedgerLines } from "@/lib/booking-ledger-confirmation-sync";
-import { postBookingReceipts, postHandBackObligation, postMemberCreditGrant, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { postBookingReceipts, postMemberCreditGrant, resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
 import { syncBookingLedgerCredits } from "@/lib/booking-ledger-credit-sync";
 import { internetBankingLateCashCreditDescription, sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { lockMemberCreditLedger, restoreCreditFromBooking } from "@/lib/member-credit";
@@ -60,8 +57,13 @@ import {
   decideInternetBankingReceiptFigure,
   paidInvoiceFacts,
 } from "@/lib/xero-inbound/settle-from-cash";
-import { IB_RECEIPT_KEPT_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { foldCorrectionBesideHandBack } from "@/lib/xero-inbound/organisation-hand-back-fold";
+import { IB_LATE_CAPACITY_CANCEL_REASON, IB_RECEIPT_KEPT_REASON } from "@/lib/xero-inbound/ib-receipt-reasons";
+import {
+  handBackOrganisationLateCash,
+  organisationHandBackAlert,
+  organisationHandBackEmailRefund,
+  partPaymentReviewAlertMessage,
+} from "@/lib/xero-inbound/organisation-hand-back";
 import { afterKeptSettleCommits, type KeptSettleFollowUp } from "@/lib/xero-inbound/kept-settle-correction-recount";
 import { recordKeptFloorAlertInTransaction } from "@/lib/xero-inbound/kept-settle-floor-alert";
 import {
@@ -109,6 +111,8 @@ function resolveMintableCents(
   mintableCents: number;
   mintPartial: boolean;
   cashUnverified: boolean;
+  /** No cash figure was read at all, so `mintableCents` is the assumed face. */
+  cashUnread: boolean;
   aggregateCapped: boolean;
 } {
   if (cash.knownCents <= 0 && !cash.complete) {
@@ -120,6 +124,7 @@ function resolveMintableCents(
       mintableCents: faceCents,
       mintPartial: false,
       cashUnverified: true,
+      cashUnread: true,
       aggregateCapped: false,
     };
   }
@@ -133,6 +138,7 @@ function resolveMintableCents(
     mintableCents,
     mintPartial: mintableCents < faceCents,
     cashUnverified: !cash.complete,
+    cashUnread: false,
     aggregateCapped: mintableCents < perPaymentCents,
   };
 }
@@ -669,27 +675,10 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           originalPaymentStatus === PaymentStatus.PENDING ||
           originalPaymentStatus === PaymentStatus.FAILED;
 
-        // #3369: this arm mints MEMBER CREDIT, and an organisation-owned
-        // booking has no member account to mint into. It never had a usable one
-        // either — the invented school member could not sign in, so credit
-        // minted against it was unspendable. But the CASH IS REAL: a school has
-        // paid for a booking the club has cancelled, and the club now holds
-        // money it owes back.
-        //
-        // The first cut of this stage answered that with a `logger.warn` whose
-        // comment claimed it gave the club "a visible, actionable line". It did
-        // not. No task was raised, nothing reached the stuck-state dashboard,
-        // and the caller treats this outcome as an ordinary silent one — so a
-        // school's money became a log line and a clean webhook.
-        //
-        // It now raises a `ManualRefundTask`, which is this repository's
-        // durable record of exactly this thing: money the system cannot move
-        // itself. It appears on the payments board, it carries the amount, and
-        // it stays open until somebody closes it. The admin alert beside the
-        // other three anomalies in this arm's caller says the same thing by
-        // email. The branch sits BELOW the cash quantification so the task is
-        // raised for the cents that actually arrived rather than the payment's
-        // face amount — the same figure the member arm would have credited.
+        // #3369: this arm mints MEMBER CREDIT, and an organisation-owned booking
+        // has no member account to mint into; its cash is owed back by hand
+        // instead (`handBackOrganisationLateCash`, below the quantification so
+        // the task is for the cents that arrived, as a credit would be).
         const creditMemberId = bookingOwner(settlementPayment.booking).memberId;
 
         // #1459: size the mint by the invoice's quantified CASH, never by a
@@ -739,73 +728,16 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         const actionableCents = partPaymentReviewRouted ? 0 : mintableCents;
 
         if (!creditMemberId) {
-          // The same three conditions the member arm mints under: cash really
-          // arrived, the payment never settled, and there are cents to hand
-          // back. Idempotent on the (booking, payment, kind) triple rather than
-          // on status, so a replay after an officer has CLOSED the task does
-          // not raise a second one — a webhook may be delivered any number of
-          // times, and this is money.
-          const handBackCents = actionableCents;
-          const shouldHandBack =
-            invoiceHasCashPayment && paymentNeverSettled && handBackCents > 0;
-          const alreadyRaised = shouldHandBack
-            ? await tx.manualRefundTask.findFirst({
-                where: {
-                  bookingId: settlementPayment.bookingId,
-                  paymentId: settlementPayment.id,
-                  kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-                  // #3827 (`INV-PAY-117`): an edit's refund hand-back on the
-                  // same payment is not this cancellation's.
-                  ...NOT_NON_CANCELLATION_HAND_BACK_WHERE,
-                },
-                select: { id: true },
-              })
-            : null;
-          // #3535: cash arrived, so the pending clearing note is retired here
-          // too, as in the member arm - left to run, the worker would refuse it
-          // (the invoice owes less than the note), and the alert would claim a
-          // note "was ALREADY issued" when none will be.
-          if (shouldHandBack) {
-            await retirePendingClearingNote(tx, settlementPayment.bookingId);
-          }
-          if (shouldHandBack && !alreadyRaised) {
-            const task = await tx.manualRefundTask.create({
-              data: {
-                bookingId: settlementPayment.bookingId,
-                paymentId: settlementPayment.id,
-                amountCents: handBackCents,
-                kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
-                // Fixed at creation, like every other hand-back: the figure
-                // comes from the invoice's quantified cash, not from an
-                // officer's judgement, so it is not amendable at completion.
-                raisedAmountCents: handBackCents,
-                reason: `Booking ${storedShortBookingId(settlementPayment.bookingId)} was cancelled and an Internet Banking payment arrived for it. The booking belongs to an organisation, which has no member account for the money to be held as credit, so it must be returned to the organisation by hand (#3369).`.slice(
-                  0,
-                  MANUAL_REFUND_TASK_REASON_MAX,
-                ),
-              },
-              select: { id: true },
-            });
-            // #4516 (M4d): the organisation's late cash is a hand-back debt. This delivery holds lock(1) and, by now,
-            // the Payment row, so the owner is read plainly (no Payment -> booking edge, INV-LOCK-002): this arm runs only
-            // for an organisation's booking, whose owner no member merge moves.
-            if (journal) {
-              await postHandBackObligation(tx, journal, { bookingId: settlementPayment.bookingId, taskId: task.id, amountCents: handBackCents, origin: "XERO", debtorRead: "plain" });
-            }
-            await foldCorrectionBesideHandBack(tx, { paymentId: settlementPayment.id, handBackCents });
-          }
-          logger.warn(
-            {
-              invoiceId,
-              paymentId: settlementPayment.id,
-              bookingId: settlementPayment.bookingId,
-              organisationId: settlementPayment.booking.organisationId,
-              handBackCents,
-              taskRaised: shouldHandBack && !alreadyRaised,
-              partPaymentReviewRouted,
-            },
-            "Internet Banking payment on a cancelled organisation-owned booking: no member account to credit, so a manual hand-back task carries the money instead (#3369)."
-          );
+          const organisationHandBack = await handBackOrganisationLateCash(tx, {
+            arm: "alreadyCancelled",
+            payment: settlementPayment,
+            journal,
+            invoiceId,
+            // The conditions the member arm mints under: cash really arrived, and the payment never settled.
+            owed: invoiceHasCashPayment && paymentNeverSettled,
+            mint,
+            review: reviewRouting,
+          });
           return {
             type: "alreadyCancelled" as const,
             payment: settlementPayment,
@@ -822,15 +754,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             aggregateCapped,
             laterCashCents: 0,
             zeroCashAnomaly: false,
-            // What the caller alerts on. Zero means there was nothing to hand
-            // back — a replay, an allocation-cleared invoice — and stays silent
-            // exactly as the member arm does in the same states.
-            organisationHandBackCents: shouldHandBack ? handBackCents : 0,
+            organisationHandBack,
             partPaymentReviewRouted,
             partPaymentReviewReopened,
             partPaymentReviewNoted,
-            // #3535: either note shape, not only the old refund note's field.
-            clearingNoteAlreadyIssued: await hasInvoiceClearingNote(tx, settlementPayment),
+            // The hand-back carries its own answer.
+            clearingNoteAlreadyIssued: false,
           };
         }
 
@@ -973,10 +902,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           aggregateCapped,
           laterCashCents,
           zeroCashAnomaly,
-          // #3369: the member arm never hands back to an organisation, by
-          // construction — it only runs when there IS a member. Stated rather
-          // than left to the union, so both arms return the same shape.
-          organisationHandBackCents: 0,
+          // #3369: stated rather than left to the union, so both arms return the same shape.
+          organisationHandBack: null,
           partPaymentReviewRouted,
           partPaymentReviewReopened,
           partPaymentReviewNoted,
@@ -1188,26 +1115,37 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           }
 
           const creditDescription = internetBankingLateCashCreditDescription(fresh.bookingId, { bookingCancelled: false });
-          // #3369: the same decision as the cancelled arm above — an
-          // organisation-owned booking has no member account, so there is
-          // nothing to mint into and nothing to dedupe against. The warning is
-          // what makes the money the treasurer's to return rather than a
-          // balance nobody can reach.
+          // #3369, ALP-1111: an organisation-owned booking has no member account,
+          // so its cash is owed back by hand exactly as in the cancelled arm
+          // above: no credit, and no account-credit note, which would mark the
+          // payment refunded with nobody paid.
           const lateCapacityCreditMemberId = bookingOwner(fresh.booking).memberId;
           if (!lateCapacityCreditMemberId) {
-            logger.warn(
-              {
-                invoiceId,
-                paymentId: fresh.id,
-                bookingId: fresh.bookingId,
-                organisationId: fresh.booking.organisationId,
-              },
-              "Internet Banking payment on an organisation-owned booking that failed capacity: no member account to credit, so no credit was minted. Refund the organisation directly (#3369)."
-            );
-            // Unreadable cash is minted as the whole receipt, which would leave the correction no room; no hand-back task is raised here to need it.
-            await foldCorrectionBesideHandBack(tx, { paymentId: fresh.id, handBackCents: cashUnverified ? 0 : mintableCents });
+            const organisationHandBack = await handBackOrganisationLateCash(tx, {
+              arm: "noBedsLeft",
+              payment: fresh,
+              journal,
+              invoiceId,
+              // The settle above found the booking live, so this delivery's cash is the cash to return.
+              owed: true,
+              mint,
+              review: await routeLateCashToPartPaymentReview(tx, { paymentId: fresh.id, eventInvoiceId: invoiceId, cashCents: invoiceCash.knownCents }),
+            });
+            return {
+              type: "capacityFailed" as const,
+              payment: fresh,
+              paymentWasPending,
+              credited: false,
+              creditedCents: 0,
+              creditedPartial: false,
+              invoiceExpectedCents: receiptFigure.mixedInvoiceExpectedCents ?? receiptFigure.receiptCents,
+              cashUnverified,
+              aggregateCapped,
+              creditRestoredCents,
+              organisationHandBack,
+            };
           }
-          const existingCredit = lateCapacityCreditMemberId ? await tx.memberCredit.findFirst({
+          const existingCredit = await tx.memberCredit.findFirst({
             where: {
               memberId: lateCapacityCreditMemberId,
               sourceBookingId: fresh.bookingId,
@@ -1216,8 +1154,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               description: creditDescription,
             },
             select: { id: true },
-          }) : null;
-          const mintedCredit = lateCapacityCreditMemberId && !existingCredit && mintableCents > 0 ? await tx.memberCredit.create({
+          });
+          const mintedCredit = !existingCredit && mintableCents > 0 ? await tx.memberCredit.create({
               data: {
                 memberId: lateCapacityCreditMemberId,
                 amountCents: mintableCents,
@@ -1228,7 +1166,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             }) : null;
           if (mintedCredit && journal) {
             await postMemberCreditGrant(tx, journal, {
-              rule: "R09", memberId: lateCapacityCreditMemberId!, memberCreditId: mintedCredit.id, cents: mintableCents,
+              rule: "R09", memberId: lateCapacityCreditMemberId, memberCreditId: mintedCredit.id, cents: mintableCents,
               bookingId: fresh.bookingId, reason: creditDescription,
             });
           }
@@ -1256,6 +1194,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             cashUnverified,
             aggregateCapped,
             creditRestoredCents,
+            organisationHandBack: null,
           };
         }
       }
@@ -1443,6 +1382,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       // (verified later cash exceeding the minted credit, and cash-classified
       // evidence that quantified to zero), which alert instead of parking a
       // money discrepancy silently.
+      const organisationAlert = outcome.organisationHandBack
+        ? organisationHandBackAlert("alreadyCancelled", outcome.organisationHandBack, outcome.payment.amountCents, format)
+        : null;
       if (outcome.credited) {
         result.creditedInternetBankingBookings += 1;
         if (outcome.creditedPartial) {
@@ -1512,19 +1454,14 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             "Failed to alert admins about later cash on an already-credited cancelled booking"
           )
         );
-      } else if (outcome.organisationHandBackCents > 0) {
+      } else if (organisationAlert) {
         // #3369: a school paid for a booking the club had already cancelled.
-        // There is no member account to hold the money as credit, so the arm
-        // above raised a manual hand-back task and this says so out loud — the
-        // fourth anomaly in a list of three, and for the same reason as the
-        // other three: money that moved without a member-facing outcome must
-        // never be silent.
+        // Money that moved without a member-facing outcome must never be silent.
         sendAdminPaymentFailureAlert({
           memberName: `${bookingOwner(outcome.payment.booking).member.firstName} ${bookingOwner(outcome.payment.booking).member.lastName}`.trim(),
           checkIn: outcome.payment.booking.checkIn,
           checkOut: outcome.payment.booking.checkOut,
-          amountCents: outcome.organisationHandBackCents,
-          errorMessage: `Internet Banking cash of ${formatCents(outcome.organisationHandBackCents, format)} arrived for an already-cancelled booking that belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${outcome.clearingNoteAlreadyIssued ? " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts." : ""}${outcome.cashUnverified ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero." : ""}`,
+          ...organisationAlert,
           paymentIntentId: invoiceId,
         }, format).catch((err) =>
           logger.error(
@@ -1543,7 +1480,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           checkIn: outcome.payment.booking.checkIn,
           checkOut: outcome.payment.booking.checkOut,
           amountCents: outcome.payment.amountCents,
-          errorMessage: `Xero reports the invoice of a cancelled booking as paid. When the booking was cancelled, a payment was already recorded against that invoice and a review was raised in the hand-back queue for the treasurer to settle it in Xero. While that review exists the app never credits or hands back cash for the invoice by itself, so nothing has been credited or handed back; the review now records that Xero reported the invoice paid, and with how much cash. ${outcome.partPaymentReviewReopened ? "The review had been closed, so it has been put back on the queue." : "The review is still open on the queue."} Check the invoice in Xero, settle any cash beyond what the review already covered, then close the review with a note saying what you did.`,
+          errorMessage: partPaymentReviewAlertMessage(outcome.partPaymentReviewReopened),
           paymentIntentId: invoiceId,
         }, format).catch((err) =>
           logger.error(
@@ -1572,7 +1509,9 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
     }
 
     if (outcome.type === "capacityFailed") {
-      result.creditedInternetBankingBookings += 1;
+      // An organisation is credited nothing: its cash is owed back by hand (#3369, ALP-1111).
+      const { organisationHandBack } = outcome;
+      if (!organisationHandBack) result.creditedInternetBankingBookings += 1;
       if (outcome.credited && outcome.creditedPartial) {
         result.partialCashCreditedInternetBankingBookings += 1;
       }
@@ -1581,7 +1520,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         bookingId: outcome.payment.bookingId,
         type: BookingEventType.CANCELLED,
         amountCents: outcome.payment.amountCents,
-        reason: "Internet Banking payment reconciled after capacity was no longer available.",
+        reason: IB_LATE_CAPACITY_CANCEL_REASON,
       });
       if (outcome.credited) {
         await recordBookingEvent({
@@ -1607,12 +1546,22 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       // The Xero account-credit note is now enqueued inside the reconcile
       // transaction above (atomic with the local credit), so there is no
       // post-commit fire-and-forget enqueue here.
+      const organisationAlert = organisationHandBack
+        ? organisationHandBackAlert("noBedsLeft", organisationHandBack, outcome.payment.amountCents, format)
+        : null;
+      const organisationRefund = organisationHandBack
+        ? organisationHandBackEmailRefund(organisationHandBack, outcome.invoiceExpectedCents)
+        : null;
+      const organisationRefundLine: [refundCents?: number, shortfall?: { bankCents: number; checkCents: number }] =
+        organisationRefund ? [organisationRefund.cents, organisationRefund.shortfall] : [];
       sendAdminPaymentFailureAlert({
-        memberName: `${bookingOwner(outcome.payment.booking).member.firstName} ${bookingOwner(outcome.payment.booking).member.lastName}`,
+        memberName: `${bookingOwner(outcome.payment.booking).member.firstName} ${bookingOwner(outcome.payment.booking).member.lastName}`.trim(),
         checkIn: outcome.payment.booking.checkIn,
         checkOut: outcome.payment.booking.checkOut,
-        amountCents: outcome.credited ? outcome.creditedCents : outcome.payment.amountCents,
-        errorMessage: `Internet Banking payment reconciled, but the lodge no longer had capacity. The booking was cancelled and member account credit was created.${outcome.creditRestoredCents > 0 ? ` The ${formatCents(outcome.creditRestoredCents, format)} of account credit the booking had applied was restored to the member in full.` : ""}${outcome.creditedPartial && !outcome.aggregateCapped ? ` Only ${formatCents(outcome.creditedCents, format)} of the ${formatCents(outcome.invoiceExpectedCents, format)} payment arrived as cash (mixed invoice) — the credit was sized at the cash portion; verify the allocation source on the invoice in Xero.` : ""}${outcome.aggregateCapped ? ` This invoice's cash was already partly credited to other Internet Banking payment(s) matched to the same invoice, so this booking's credit was capped at the invoice's remaining cash${outcome.credited ? ` (${formatCents(outcome.creditedCents, format)}, from a ${formatCents(outcome.invoiceExpectedCents, format)} payment)` : " (nothing remained, so no credit was created)"}; the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero.` : ""}${outcome.cashUnverified ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero." : ""}`,
+        ...(organisationAlert ?? {
+          amountCents: outcome.credited ? outcome.creditedCents : outcome.payment.amountCents,
+          errorMessage: `Internet Banking payment reconciled, but the lodge no longer had capacity. The booking was cancelled and member account credit was created.${outcome.creditRestoredCents > 0 ? ` The ${formatCents(outcome.creditRestoredCents, format)} of account credit the booking had applied was restored to the member in full.` : ""}${outcome.creditedPartial && !outcome.aggregateCapped ? ` Only ${formatCents(outcome.creditedCents, format)} of the ${formatCents(outcome.invoiceExpectedCents, format)} payment arrived as cash (mixed invoice) — the credit was sized at the cash portion; verify the allocation source on the invoice in Xero.` : ""}${outcome.aggregateCapped ? ` This invoice's cash was already partly credited to other Internet Banking payment(s) matched to the same invoice, so this booking's credit was capped at the invoice's remaining cash${outcome.credited ? ` (${formatCents(outcome.creditedCents, format)}, from a ${formatCents(outcome.invoiceExpectedCents, format)} payment)` : " (nothing remained, so no credit was created)"}; the aggregate credit across all payments on one invoice can never exceed the invoice's cash. Verify the invoice's payments in Xero.` : ""}${outcome.cashUnverified ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero." : ""}`,
+        }),
         paymentIntentId: invoiceId,
       }, format).catch((err) =>
         logger.error(
@@ -1629,14 +1578,15 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         bookingOwner(outcome.payment.booking).member.firstName,
         outcome.payment.booking.checkIn,
         outcome.payment.booking.checkOut,
-        outcome.credited ? outcome.creditedCents : outcome.payment.amountCents,
+        organisationRefund?.cents ?? (outcome.credited ? outcome.creditedCents : outcome.payment.amountCents),
         format,
-        "credit",
+        organisationRefund?.method ?? "credit",
         // #3792: the applied credit the cancel restored, as the hold release passes it.
         outcome.creditRestoredCents,
         outcome.payment.booking.lodgeId,
         // A capacity cancel is not the member's choice: restored in full, not by policy.
         "in-full",
+        ...organisationRefundLine,
       ).catch((err) =>
         logger.error(
           { err, bookingId: outcome.payment.bookingId, paymentId: outcome.payment.id },
