@@ -83,6 +83,19 @@ again straight away (ALP-1065):
 
 No alert is sent when another part of the app has already picked the email up.
 
+**Admin Email Interrupted** is locked in the same way. The app sends it when it
+stopped (a crash, deploy or restart) while it was sending an email, and will not
+send that email again by itself (ALP-1115):
+
+| The alert's title | What to do |
+| --- | --- |
+| *Email delivery not confirmed* | The recipient may already have the email. Check with them before you press **Try again** in [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure), or they could get it twice |
+| *Email delivery permanently failed*, saying the email was never sent | No copy was kept. Check the recipient has not had a newer copy, then send a fresh one |
+
+**Admin Email Failure**, also locked, has the title *Email delivery permanently
+failed* too. It says the email failed after several attempts and will not be
+retried.
+
 **Confirm pending guests now** asks whether to email the member (#5470). When
 the booking's saved card is charged, **Confirm and email member** sends the
 member one booking confirmation, whether the officer's click or Stripe's
