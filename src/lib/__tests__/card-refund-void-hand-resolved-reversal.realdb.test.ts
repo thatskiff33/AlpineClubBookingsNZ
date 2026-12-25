@@ -272,6 +272,59 @@ let f: CardRefundVoidRaceFixture;
       });
     });
 
+    describe("money the number returns under a voided note that was done with", () => {
+      /** The $30 of the example, failed and closed beside a $50 and a $20 refund: nobody made its reversal, the $50's note is voided, then the $20's. */
+      async function failedThirtyBesideTwoVoided(): Promise<string> {
+        await f.cardPayment();
+        for (const cents of [5_000, 2_000, 3_000]) {
+          await f.cardRefund(cents);
+          await f.note({ id: `${P}-n${cents / 100}`, cents });
+        }
+        const { reversal } = await f.failAndCloseRefund(3);
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal!.id }, data: { status: "FAILED", lastErrorMessage: "Xero refused the invoice", completedAt: new Date() } });
+        await f.runQueuedNotes();
+        expect(await resolve(reversal!.id, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
+        await anHourLater(reversal!.id);
+        for (const [cents, at] of [[5_000, "2026-06-29T00:00:00.000Z"], [2_000, "2026-06-30T00:00:00.000Z"]] as const) {
+          await f.inboundVoid(`${P}-n${cents / 100}`);
+          await f.prisma.$executeRaw`UPDATE "XeroObjectLink" SET "updatedAt" = ${new Date(at)} WHERE "xeroObjectId" = ${`${P}-n${cents / 100}`}`;
+        }
+        return reversal!.id;
+      }
+      const markerOf = async (note: string) => ((await f.linkOf(note)).metadata as { bankRefundVoid?: { outcome: string } }).bankRefundVoid?.outcome ?? null;
+      const askedAbout = async () => Object.fromEntries((await f.asked()).map(({ creditNoteNumber, heldCents, answeredBefore }) => [creditNoteNumber, { heldCents, before: answeredBefore?.answer ?? null }]));
+
+      it.each([
+        { title: "the $50's note waits on an answer", answered: false, asked: { n50: { heldCents: 5_000, before: null }, n20: { heldCents: 2_000, before: "none-needed" } }, made: [3_000] },
+        { title: "the $50 has had its new $40 note", answered: true, asked: { n50: { heldCents: 1_000, before: "fresh-note" }, n20: { heldCents: 2_000, before: "none-needed" } }, made: [3_000, 4_000] },
+      ] as const)('MUTATION: "None is needed" said of the $20 and marked spare, $title: it is asked about again, never raised by itself', async ({ answered, asked, made }) => {
+        const rowId = await failedThirtyBesideTwoVoided();
+        await f.answer(`${P}-n20`, NONE_NEEDED);
+        expect(await markerOf(`${P}-n20`)).toBe("spare");
+        if (answered) await f.answer(`${P}-n50`, NEW_NOTE);
+        await f.runQueuedNotes();
+
+        expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200, text: expect.stringContaining("needs an answer") });
+        expect(await askedAbout()).toEqual({ [`CN-${P}-n50`]: asked.n50, [`CN-${P}-n20`]: asked.n20 });
+        await f.enqueue(10_000);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents)).toEqual(made);
+      });
+
+      it("a spare nobody ever answered, seeded: it is asked about, and the officer is not told of an answer", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        await f.prisma.xeroObjectLink.update({ where: { id: (await f.linkOf(`${P}-n50`)).id }, data: { metadata: { status: "VOIDED", amountCents: 5_000, bankRefundVoid: { outcome: "spare", at: "2026-06-29T00:00:00.000Z" } } } });
+        await f.enqueue(8_000);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents)).toEqual([3_000, 2_000]);
+
+        expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200, text: expect.stringContaining("needs an answer") });
+        expect(await askedAbout()).toEqual({ [`CN-${P}-n50`]: { heldCents: 3_000, before: null } });
+        await raiseWhatNobodyHolds();
+        expect(f.made()).toHaveLength(2);
+      });
+    });
+
     it("a refund with no voided note of its own is raised as any missing note is: the officer is asked nothing", async () => {
       const rowId = await failedThirtyBesideVoidedFifty();
       await f.prisma.xeroObjectLink.deleteMany({ where: { localId: f.paymentId, xeroObjectId: `${P}-n50` } });

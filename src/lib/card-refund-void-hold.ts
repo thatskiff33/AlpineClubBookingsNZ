@@ -187,32 +187,33 @@ async function readVoidedNoteRecord(db: HoldStore, paymentId: string, link: Void
   return { closeId, amountCents, paymentIntentId: named("paymentIntentId"), creditsInvoiceId: named("creditsInvoiceId"), paidByBank, noteWording };
 }
 
-/** A voided card refund note whose answer left its refund to another note: it holds nothing back, so `notes` leaves it out. */
-export interface ReplacedVoidedNote {
+/** A voided card refund note that is done with: it holds nothing back, so `notes` leaves it out. */
+export interface SettledVoidedNote {
   link: VoidedLink;
   amountCents: number | null;
-  /** What the answer was about, or null when that cannot be read. */
-  answeredCents: number | null;
+  /** Of the note's money, what has a note of its own by an officer's answer: nothing on a spare, null when it cannot be read. */
+  replacedCents: number | null;
 }
 
 /**
- * The payment's voided card refund notes answered "make a new note" or "already
- * made", a close's left out. Read only where cover was taken off since
- * (`askAgainForReturnedMoney`): the answer may have been about part of the note.
+ * The payment's voided card refund notes that are done with, a close's left out:
+ * answered "make a new note" or "already made", or marked spare. Read only where
+ * cover was taken off since (`askAgainForReturnedMoney`): the answer may have been
+ * about part of the note, and what made one spare may be the cover that went.
  */
-export async function readReplacedVoidedNotes(db: HoldStore, paymentId: string): Promise<ReplacedVoidedNote[]> {
+export async function readSettledVoidedNotes(db: HoldStore, paymentId: string): Promise<SettledVoidedNote[]> {
   const links = (await db.xeroObjectLink.findMany({ where: { ...REFUND_CREDIT_NOTE_LINK_WHERE, localId: paymentId }, select: VOIDED_LINK_SELECT })) ?? [];
-  const replaced: ReplacedVoidedNote[] = [];
+  const settled: SettledVoidedNote[] = [];
   for (const link of links) {
     const marker = readBankRefundVoidMarker(link.metadata);
-    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || !marker || !REPLACED_OUTCOMES.has(marker.outcome)) continue;
+    if (!isRefundCreditNoteLinkCancelledInXero(link.metadata) || !marker || !SETTLED_OUTCOMES.has(marker.outcome)) continue;
     const { closeId, amountCents } = await readVoidedNoteRecord(db, paymentId, link);
-    if (closeId === null) replaced.push({ link, amountCents, answeredCents: heldCentsOrNull(marker.amountCents) });
+    if (closeId === null) settled.push({ link, amountCents, replacedCents: marker.outcome === "spare" ? 0 : heldCentsOrNull(marker.amountCents) });
   }
-  return replaced;
+  return settled;
 }
 
-const REPLACED_OUTCOMES: ReadonlySet<BankRefundVoidMarkerOutcome> = new Set(["fresh-note", "recorded-in-xero"]);
+const SETTLED_OUTCOMES: ReadonlySet<BankRefundVoidMarkerOutcome> = new Set(["fresh-note", "recorded-in-xero", "spare"]);
 
 /**
  * What the voided refund notes on one card payment hold back. `cardGapCents`

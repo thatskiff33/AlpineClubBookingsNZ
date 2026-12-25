@@ -26,7 +26,8 @@
  *   answer was about $20. Once an officer names the reversal invoice they made
  *   for the $30, that note covers nothing, and the other $30 of the $50 was
  *   never asked about. It is asked about, whatever the answer was, and never
- *   raised by itself.
+ *   raised by itself. The same goes for a voided note marked spare, which that
+ *   cover may be why.
  *
  * STATED LIMIT: a cap is measured from the refunded total as it stands. Two $50
  * refunds, both notes voided, with the total $50 short (#3640): answering one
@@ -40,9 +41,9 @@
  */
 import { Prisma } from "@prisma/client";
 
-import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, readBankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
+import { BANK_REFUND_VOID_MARKER_KEY, CARD_REFUND_VOID_ASKED_AGAIN_KEY, CARD_REFUND_VOID_SHARE_KEY, readBankRefundVoidMarker, type BankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { readPaymentVoids, type OutlivedNoneNeeded, type PaymentVoids } from "@/lib/card-refund-void-cover";
-import { readReplacedVoidedNotes, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
+import { readSettledVoidedNotes, type CardRefundVoidedNote } from "@/lib/card-refund-void-hold";
 import { isRefundCreditNoteLinkCancelledInXero, REFUND_CREDIT_NOTE_LINK_WHERE } from "@/lib/xero-refund-note-status";
 
 /** Take these voided notes' link rows, in id order; a busy one throws (`isPostgresLockNotAvailable`). */
@@ -138,13 +139,20 @@ export async function settleNoneNeededAfterFailure(tx: Prisma.TransactionClient,
   else await takeAnswersBack(tx, noneNeeded.map((note) => ({ note, shareCents: note.capCents })));
 }
 
+/** What the officer is told they said of a note; a trimmed "none needed" reads as a spare that keeps its amount. Null on a spare nobody answered. */
+function answerOf(marker: BankRefundVoidMarker): BankRefundVoidMarker | null {
+  if (marker.outcome !== "spare") return marker;
+  return typeof marker.amountCents === "number" ? { ...marker, outcome: "none-needed" } : null;
+}
+
 /** Take these notes' answers back, so the officer is asked again, about `shareCents` at most, and told what was said. */
 async function takeAnswersBack(tx: Prisma.TransactionClient, answered: ReadonlyArray<{ note: Pick<CardRefundVoidedNote, "link">; shareCents: number | null }>): Promise<void> {
   await lockVoidedNoteLinks(tx, answered.map(({ note }) => note));
   for (const { note: { link }, shareCents } of answered) {
     const marker = readBankRefundVoidMarker(link.metadata);
     if (!marker) continue;
-    const askedAgain = JSON.stringify({ [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: marker, ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
+    const said = answerOf(marker);
+    const askedAgain = JSON.stringify({ ...(said ? { [CARD_REFUND_VOID_ASKED_AGAIN_KEY]: said } : {}), ...(shareCents === null ? {} : { [CARD_REFUND_VOID_SHARE_KEY]: shareCents }) });
     await tx.$executeRaw`
       UPDATE "XeroObjectLink"
          SET "metadata" = ("metadata" - ${BANK_REFUND_VOID_MARKER_KEY}::text) || ${askedAgain}::jsonb
@@ -165,26 +173,23 @@ export async function settleOutlivedNoneNeeded(tx: Prisma.TransactionClient, out
 /** A voided card refund note, and how much more of its own refund it could still be asked about. */
 interface NoteWithRoom {
   link: CardRefundVoidedNote["link"];
-  /** The refund money already asked about on it. */
+  /** What it stays asked about besides: nothing where that has a note, or was no longer owed one. */
   askedCents: number;
   roomCents: number;
-  /** "A new note" or "already made": what was asked about has a note, so only the rest is asked. */
-  replaced: boolean;
 }
 
 /** An amount that cannot be read leaves room for all of it: that errs towards asking, as the hold does. */
-const roomBeyond = (amountCents: number | null, askedCents: number) => (amountCents === null ? Number.POSITIVE_INFINITY : Math.max(0, amountCents - askedCents));
+const roomBeyond = (amountCents: number | null, takenCents: number) => (amountCents === null ? Number.POSITIVE_INFINITY : Math.max(0, amountCents - takenCents));
 
-/** The payment's voided card refund notes, a close's and a spare's left out, newest void first. */
+/** The payment's voided card refund notes, a close's left out, newest void first: an older one's refund may have had the newer note. */
 async function readNotesWithRoom(tx: Prisma.TransactionClient, voids: PaymentVoids): Promise<NoteWithRoom[]> {
   const holding = voids.notes
     .filter((note) => note.paidAnotherWayTaskId === null && note.capCents !== null)
-    .map((note) => ({ link: note.link, askedCents: note.capCents!, roomCents: roomBeyond(note.amountCents, note.capCents!), replaced: false }));
-  const replaced = (await readReplacedVoidedNotes(tx, voids.payment.id)).map((note) => {
-    const answeredCents = note.answeredCents ?? note.amountCents ?? 0;
-    return { link: note.link, askedCents: answeredCents, roomCents: roomBeyond(note.amountCents, answeredCents), replaced: true };
-  });
-  return [...holding, ...replaced].filter(({ roomCents }) => roomCents > 0).sort((a, b) => b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1));
+    .map((note) => ({ link: note.link, askedCents: note.capCents!, roomCents: roomBeyond(note.amountCents, note.capCents!) }));
+  const settled = (await readSettledVoidedNotes(tx, voids.payment.id)).map(({ link, amountCents, replacedCents }) => ({ link, askedCents: 0, roomCents: roomBeyond(amountCents, replacedCents ?? amountCents ?? 0) }));
+  return [...holding, ...settled]
+    .filter(({ roomCents }) => roomCents > 0)
+    .sort((a, b) => b.link.updatedAt.getTime() - a.link.updatedAt.getTime() || (a.link.id < b.link.id ? 1 : -1));
 }
 
 /**
@@ -194,9 +199,11 @@ async function readNotesWithRoom(tx: Prisma.TransactionClient, voids: PaymentVoi
  * let none of it be raised by itself. "None needed" is taken back and asked
  * about whole; "a new note" and "already made" are taken back for the rest
  * alone, since what they were about has its note; one nobody answered, held to
- * a share, may hold that much more. What is left was under no voided note, and
- * is raised as any missing note is. The caller holds `lock(1)` and the Payment
- * row, and has written what took the cover off. Returns the cents asked about.
+ * a share, may hold that much more; and a spare, marked while the cover stood
+ * ("none needed" trimmed to nothing, say), is asked about too. What is left was
+ * under no voided note, and is raised as any missing note is. The caller holds
+ * `lock(1)` and the Payment row, and has written what took the cover off.
+ * Returns the cents asked about.
  */
 export async function askAgainForReturnedMoney(tx: Prisma.TransactionClient, paymentId: string, raisableBeforeCents: number): Promise<number> {
   const voids = await readPaymentVoids(tx, paymentId);
@@ -206,7 +213,7 @@ export async function askAgainForReturnedMoney(tx: Prisma.TransactionClient, pay
   const toAsk: Array<{ note: NoteWithRoom; shareCents: number }> = [];
   for (const note of await readNotesWithRoom(tx, voids)) {
     const cents = Math.min(note.roomCents, left);
-    if (cents > 0) toAsk.push({ note, shareCents: (note.replaced ? 0 : note.askedCents) + cents });
+    if (cents > 0) toAsk.push({ note, shareCents: note.askedCents + cents });
     left -= cents;
   }
   await lockVoidedNoteLinks(tx, toAsk.map(({ note }) => note));
