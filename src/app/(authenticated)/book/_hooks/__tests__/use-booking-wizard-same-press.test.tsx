@@ -242,15 +242,15 @@ describe("the wizard's key", () => {
 });
 
 describe("a busy 503 after an unanswered press", () => {
-  it("says so on its own, but never says nothing was saved once an earlier reply is missing", async () => {
-    stubFetch([reply({ error: BUSY }, 503), lost, reply({ error: BUSY }, 503)]);
+  it("says nothing was saved while every press has had a plain answer, and never again once a reply is missing", async () => {
+    const busy = reply({ error: BUSY }, 503);
+    const refused = reply({ error: "Not on those dates." }, 409);
+    stubFetch([busy, busy, refused, busy, lost, refused, busy]);
     const wizard = await wizardAtReview();
-    await press(wizard);
-    expect(wizard.result.current.error).toBe(BUSY);
-    await press(wizard);
-    expect(wizard.result.current.error).toBe(LOST);
-    await press(wizard);
-    expect(wizard.result.current.error).toBe(UNCONFIRMED);
+    for (const told of [BUSY, BUSY, "Not on those dates.", BUSY, LOST, "Not on those dates.", UNCONFIRMED]) {
+      await press(wizard);
+      expect(wizard.result.current.error).toBe(told);
+    }
   });
 
   it("is not trusted after a reload either: the reload may be what lost the reply", async () => {
