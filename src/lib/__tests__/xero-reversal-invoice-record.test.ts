@@ -20,6 +20,8 @@ const world = vi.hoisted(() => ({
   beforeWrite: undefined as undefined | (() => void),
   /** How many of the next reads of the row fail, once the record itself has. */
   failingLooks: 0,
+  /** How many of the trace's next reads of the row fail. */
+  failingTraces: 0,
   record: undefined as undefined | (() => void),
   audit: vi.fn(),
   alert: vi.fn(),
@@ -33,7 +35,13 @@ vi.mock("@/lib/prisma", () => {
   const write = (data: Record<string, unknown>) => Object.assign(row(), Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)));
   const db = {
     xeroSyncOperation: {
-      findUnique: async () => row(),
+      findUnique: async () => {
+        if (world.failingTraces > 0) {
+          world.failingTraces -= 1;
+          throw new Error("connection refused");
+        }
+        return row();
+      },
       findUniqueOrThrow: async ({ select }: { select: Record<string, true> }) => {
         if (world.failingLooks > 0) {
           world.failingLooks -= 1;
@@ -107,6 +115,7 @@ beforeEach(() => {
   world.links = [];
   world.beforeWrite = undefined;
   world.failingLooks = 0;
+  world.failingTraces = 0;
   world.record = undefined;
   world.audit.mockReset();
   world.alert.mockReset();
@@ -354,6 +363,17 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
       expect(alertKeys()).toEqual([...TOLD_ONCE, "xero-success-after-resolution:op-1:replaced:inv-first"]);
     });
 
+    it.each([
+      { finds: "another on record", outcome: "another-invoice", link: linkOf("inv-other"), advice: "the one on record is the one the app counts" },
+      { finds: "it on record for another refund", outcome: undefined, link: linkOf("inv-late", { localId: "pay-2", metadata: { closeTaskId: "close-2" } }), advice: "Do not void it" },
+    ])("MUTATION: tells the officers what it finds ($finds), when the report before it could not read the row and told nobody", async ({ outcome, link, advice }) => {
+      world.failingTraces = 1;
+      world.links = [link];
+      expect((await afterThePauses(failure()) as { outcome?: string }).outcome).toBe(outcome);
+      expect(alertKeys()).toEqual(TOLD_ONCE);
+      expect(alerted()).toContain(advice);
+    });
+
     it("MUTATION: fails too: still throws the code for the worker to fail its row with, the officers told once", async () => {
       world.failingLooks = 4;
       expect(await afterThePauses(failure())).toMatchObject({ code: CODE, invoiceId: "inv-late" });
@@ -361,6 +381,8 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
       expect(row()).toMatchObject({ status: "RUNNING", lastErrorCode: null });
       expect(alertKeys()).toEqual(TOLD_ONCE);
       expect(alerted()).toContain("marking it failed first if it still shows as running");
+      // It cannot know yet: another refund's invoice must not be voided on this alert's word.
+      expect(alerted()).toContain("on record for another failed refund, ask the treasurer before you void this one");
     });
   });
 });

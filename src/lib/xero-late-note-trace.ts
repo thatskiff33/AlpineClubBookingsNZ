@@ -66,9 +66,10 @@ export interface LateNoteTrace {
 /**
  * What the trace found. `same-note`: the re-read row records this very note,
  * so nothing was audited or alerted; the row is handed back for the caller to
- * judge whose record that was (#4656). `traced`: everything else.
+ * judge whose record that was (#4656). `unread`: the row could not be read, so
+ * only the log says anything (ALP-1102). `traced`: everything else.
  */
-type LateNoteTraceResult = { kind: "same-note"; row: XeroSyncOperation } | { kind: "traced" };
+type LateNoteTraceResult = { kind: "same-note"; row: XeroSyncOperation } | { kind: "traced" | "unread" };
 
 /** Log, audit and alert a late note the create did not record. Never throws. */
 export async function traceUnrecordedLateNote(note: UnrecordedLateNote, report: LateNoteTrace): Promise<LateNoteTraceResult> {
@@ -141,7 +142,7 @@ export async function traceLateXeroObject(input: LateXeroObjectTrace): Promise<L
     row = await prisma.xeroSyncOperation.findUnique({ where: { id: input.operationId } });
   } catch (error) {
     logger.error({ ...trace, err: error }, `${notRecorded}, and its operation could not be re-read: no audit row or alert; this log is its only record (${issue})`);
-    return { kind: "traced" };
+    return { kind: "unread" };
   }
   if (row && row.xeroObjectId === input.xeroObjectId && (input.stopOnSameObject?.(row) ?? true)) {
     logger.info(trace, input.sameObject);

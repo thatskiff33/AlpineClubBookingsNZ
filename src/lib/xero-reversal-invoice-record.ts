@@ -130,7 +130,8 @@ class AnotherRefundsInvoiceError extends Error {
  * Where no look could say how the row stands, the officers are told first, as
  * the database may stay away, and then the row is looked at once more. An
  * invoice that is on record after all goes on to its receipt; the worker's
- * failure would name it as unrecorded for good. Nobody is told twice.
+ * failure would name it as unrecorded for good. Nobody is told twice, and a
+ * report that could not even read the row told nobody: the look's own goes out.
  */
 export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoice): Promise<void> {
   let decided: Decision;
@@ -142,8 +143,7 @@ export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoi
     failure = error;
     let stands = await standAfterFailedRecord(invoice, failure);
     if (stands === null) {
-      await traceInvoice(invoice, "record-failed", failure instanceof AnotherRefundsInvoiceError, failure);
-      told = true;
+      told = await traceInvoice(invoice, "record-failed", failure instanceof AnotherRefundsInvoiceError, failure);
       stands = await lookAfterFailedRecord(invoice, failure).catch(() => null);
     }
     decided = stands ?? { outcome: "record-failed", replaced: null };
@@ -277,7 +277,7 @@ function nextSteps(reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record
   if (reason === "voided-invoice") {
     return `This refund's reversal invoice on record was voided in Xero, so this one may be the only one left, and the app counts neither. The app did not record it or a payment against it. Ask the treasurer what Xero needs before you void it. ${RETRY_FINISHES_IT}`;
   }
-  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, ask the treasurer first." : "";
+  const byHand = reason === "record-failed" ? " Resolve the operation by hand to do so, marking it failed first if it still shows as running. If it already has this invoice on record, do nothing. If it has another that is live in Xero, void this one; if that one was voided, ask the treasurer first. If its message names a different invoice, or says this one is on record for another failed refund, ask the treasurer before you void this one." : "";
   return `The app did not record it or a payment against it. Do not retry the operation. Open it under Xero operations and record this invoice's number, or void the invoice in Xero and say that none was made.${byHand}`;
 }
 
@@ -287,17 +287,17 @@ async function traceReplacedInvoice(invoice: CreatedReversalInvoice, replaced: s
   await traceMadeInvoice({ ...invoice, invoiceId: replaced, invoiceNumber: null }, { reason: "replaced", next, alertLater: "replaced" });
 }
 
-/** Report an invoice this run made and did not record. */
-async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", anotherRefunds: boolean, error: unknown): Promise<void> {
-  await traceMadeInvoice(invoice, { reason, next: nextSteps(reason, anotherRefunds), error });
+/** Report an invoice this run made and did not record. False when only the log has it. */
+async function traceInvoice(invoice: CreatedReversalInvoice, reason: Exclude<NotRecordedOutcome, "same-invoice"> | "record-failed", anotherRefunds: boolean, error: unknown): Promise<boolean> {
+  return traceMadeInvoice(invoice, { reason, next: nextSteps(reason, anotherRefunds), error });
 }
 
-/** Log, audit and alert the invoice, each step caught (`traceLateXeroObject`). */
-async function traceMadeInvoice(invoice: CreatedReversalInvoice, { reason, next, error, alertLater }: { reason: string; next: string; error?: unknown; alertLater?: string }): Promise<void> {
+/** Log, audit and alert the invoice, each step caught (`traceLateXeroObject`). False when the row could not be read, so only the log has it. */
+async function traceMadeInvoice(invoice: CreatedReversalInvoice, { reason, next, error, alertLater }: { reason: string; next: string; error?: unknown; alertLater?: string }): Promise<boolean> {
   const { claim: { id: operationId }, reversal, invoiceId, invoiceNumber } = invoice;
   const trace = { operationId, ...reversal, invoiceId, invoiceNumber, reason };
   logger.warn({ ...trace, ...(error === undefined ? {} : { err: error }) }, "Failed card refund's reversal invoice made in Xero and not recorded (INV-INT-029, ALP-1102)");
-  await traceLateXeroObject({
+  const traced = await traceLateXeroObject({
     operationId,
     xeroObjectId: invoiceId,
     trace,
@@ -330,4 +330,5 @@ async function traceMadeInvoice(invoice: CreatedReversalInvoice, { reason, next,
     alertWarning: "Failed card refund's reversal invoice made in Xero is not recorded on its operation (INV-INT-029, ALP-1102)",
     alertLater,
   });
+  return traced.kind !== "unread";
 }

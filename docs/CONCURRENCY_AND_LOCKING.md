@@ -11006,7 +11006,8 @@ second, since a refused connection fails at once. Three looks at most, so at mos
 two pauses, outside any transaction. If none could say how the row stands, the
 officers are told, then the row is looked at once more, by the same read and
 guarded write. An invoice on record after all goes on to its receipt, and nobody
-is told a second time. If the worker's own failure write then throws, the outbox
+is told a second time. If the first report could not read the row it told nobody,
+so what the last look finds is reported instead. If the worker's own failure write then throws, the outbox
 gets the original error, so its write keeps the code and the invoice. Either
 answer carries the `updatedAt` the officer's page showed, so one given without
 seeing that name is refused.
@@ -11064,9 +11065,9 @@ A queued retry that meets one closes CANCELLED.
   the alert, or the log if the alert fails too, says so.
 - The same, where the record had committed and only its answer was lost, or
   another run records the invoice in between: that late failure write names an
-  invoice that is on record. Retry is then off for good, and Resolve refuses the
-  invoice's number as already on record, so the app never makes its Stripe
-  receipt. The officer does not void the invoice. If Xero shows it unpaid, they
+  invoice that is on record. Retry is then off, and Resolve refuses the invoice's
+  number as already on record, so the app never makes its Stripe receipt, unless
+  that other run finishes its own. The officer does not void the invoice. If Xero shows it unpaid, they
   record its payment into the club's Stripe account there. Then they press Resolve,
   which asks for no number once the invoice is on record.
 - Three runs of one row: one names the invoice, the second records it and stops
