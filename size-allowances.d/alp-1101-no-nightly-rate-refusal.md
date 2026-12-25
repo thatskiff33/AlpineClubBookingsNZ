@@ -11,7 +11,7 @@ reason: the one line that answers a night with no rate, beside the route's other
   refusals. The refusal itself lives in `missing-nightly-rate-response.ts`.
 
 file: src/lib/booking-exception-approval.ts
-lines: 1258
+lines: 1229
 reason: the approval's own create call has to turn a missing rate into the officer's
   refusal, and that call sits here. The words live in `missing-nightly-rate.ts`.
 
