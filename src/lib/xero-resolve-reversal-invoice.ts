@@ -37,7 +37,7 @@ import { isPostgresLockNotAvailable } from "@/lib/prisma-errors";
 import { formatCents } from "@/lib/utils";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
 import {
-  CARD_REFUND_REVERSAL_INVOICE_ROLE,
+  cardRefundReversalInvoiceLink,
   readCardRefundReversalInvoicePayload,
   readReversalLinkedCloses,
   responsePayloadStating,
@@ -179,30 +179,6 @@ async function refuseInvoiceUsedElsewhere(tx: Prisma.TransactionClient, operatio
   if (used) throw new ManualBookingPaymentError(reversalInvoiceUsedElsewhereMessage(invoice.invoiceNumber), 409);
 }
 
-/** Link the invoice to its close as the worker does, so every reader of cover counts it (`liveCardRefundReversalCents`). */
-async function linkReversalInvoice(tx: Prisma.TransactionClient, operationId: string, reversal: ReversalPayload, invoice: VerifiedHandMadeReversalInvoice): Promise<void> {
-  await upsertXeroObjectLink(
-    {
-      localModel: "Payment",
-      localId: reversal.paymentId,
-      xeroObjectType: "INVOICE",
-      xeroObjectId: invoice.invoiceId,
-      xeroObjectNumber: invoice.invoiceNumber,
-      xeroObjectUrl: buildXeroInvoiceUrl(invoice.invoiceId),
-      role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
-      metadata: {
-        closeTaskId: reversal.closeTaskId,
-        amountCents: reversal.amountCents,
-        bookingId: reversal.bookingId,
-        ...(invoice.documentDate ? { documentDate: invoice.documentDate } : {}),
-        recordedByHand: true,
-        [RESOLVED_OPERATION_LINK_KEY]: operationId,
-      },
-    },
-    { store: tx },
-  );
-}
-
 /**
  * THE CLAIM: `lock(1)`, the Payment row, the reads, the row's guarded claim,
  * then the link rows, the voided notes' last and `NOWAIT` (`INV-LOCK-002`).
@@ -245,7 +221,7 @@ export async function claimResolveSayingReversal(input: {
     if (!invoice) return { askedAgainCents: 0 };
     const payment = await tx.payment.findUniqueOrThrow({ where: { id: reversal.paymentId }, select: { id: true, bookingId: true, refundedAmountCents: true } });
     const { cardNoteRaisableCents } = await readRefundCreditNoteGap(payment, tx);
-    await linkReversalInvoice(tx, operation.id, reversal, invoice);
+    await upsertXeroObjectLink(cardRefundReversalInvoiceLink(reversal, invoice, { recordedByHand: true, [RESOLVED_OPERATION_LINK_KEY]: operation.id }), { store: tx });
     return { askedAgainCents: await askAgainForReturnedMoney(tx, reversal.paymentId, cardNoteRaisableCents) };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }

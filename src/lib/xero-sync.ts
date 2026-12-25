@@ -1083,6 +1083,8 @@ export async function failXeroSyncOperation(
      * (still redacted). The status code is still read from `error`.
      */
     lastErrorMessage?: string;
+    /** ALP-1102: never over a row an officer resolved by hand, whose response holds what they said (`INV-INT-054`). */
+    keepResolvedByHand?: true;
   }
 ) {
   const operationId = claim.id;
@@ -1099,7 +1101,7 @@ export async function failXeroSyncOperation(
     retryClaim: options?.retryClaim,
     alsoKeep: options?.keepCancelled ? "CANCELLED" : undefined,
   });
-  const [operation] = await prisma.xeroSyncOperation.updateManyAndReturn({ where: { id: operationId, ...guard }, data });
+  const [operation] = await prisma.xeroSyncOperation.updateManyAndReturn({ where: { id: operationId, ...guard, ...(options?.keepResolvedByHand ? { manuallyResolvedAt: null } : {}) }, data });
   if (!operation) return refusedOutcomeWrite(prisma, claim, "FAILED", options ?? {});
 
   try {

@@ -498,6 +498,199 @@ let f: CardRefundVoidRaceFixture;
       });
     });
 
+    describe("the app's own stalled run comes back with an invoice after the officer resolved the row", () => {
+      const LATE_ID = `${P}-late`;
+      const alerts = vi.fn(async (_alert: { errorMessage: string }) => ({ deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 }));
+      const receipts = vi.fn(async (_receipt: { invoiceId: string }) => `${P}-receipt`);
+
+      beforeEach(async () => {
+        alerts.mockClear();
+        receipts.mockReset().mockResolvedValue(`${P}-receipt`);
+        const email = await import("@/lib/email");
+        vi.spyOn(email, "sendAdminXeroSyncErrorAlert").mockImplementation(alerts as never);
+        await f.prisma.alertCooldown.deleteMany({ where: { key: { endsWith: `:${LATE_ID}` } } });
+      });
+      afterEach(() => vi.restoreAllMocks());
+
+      /** The reversal's REAL worker, waiting on Xero past the stale threshold, its row then marked failed. `answers` lets Xero reply. */
+      async function stalledRun(rowId: string, reply: () => { invoiceID: string; invoiceNumber: string } = () => ({ invoiceID: LATE_ID, invoiceNumber: `INV-${LATE_ID}` })) {
+        const startedAt = new Date("2026-06-30T00:00:00.000Z");
+        await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "RUNNING", startedAt, completedAt: null, lastErrorMessage: null } });
+        let reached!: () => void;
+        const reachedXero = new Promise<void>((done) => (reached = done));
+        let answers!: () => void;
+        const answered = new Promise<void>((done) => (answers = done));
+        const { createXeroCardRefundReversalInvoice } = await import("@/lib/xero-card-refund-reversal-invoice");
+        const accountingApi = {
+          createInvoices: async () => {
+            reached();
+            await answered;
+            return { body: { invoices: [reply()] } };
+          },
+        };
+        const run = createXeroCardRefundReversalInvoice({ syncOperation: { id: rowId, startedAt } }, {
+          getAuthenticatedXeroClient: async () => ({ xero: { accountingApi }, tenantId: `tenant-${P}` }),
+          callXeroApi: (call: () => unknown) => call(),
+          findOrCreateXeroContactForInvoicedParty: async () => `contact-${P}`,
+          createXeroPaymentForInvoice: receipts,
+          getResolvedAccountMapping: async () => ({ itemCode: null, code: "210", codeExplicitlyConfigured: true }),
+          getXeroLockDates: async () => ({ periodLockDate: null, endOfYearLockDate: null }),
+          retryXeroWriteWithContactRepair: (options: { run: (input: { contactId: string }) => unknown }) => options.run({ contactId: `contact-${P}` }),
+        } as never);
+        const ended = run.then((invoiceId) => ({ invoiceId, error: null }), (error: Error) => ({ invoiceId: null, error }));
+        await Promise.race([reachedXero, ended.then(({ error }) => Promise.reject(error ?? new Error("The run ended before it reached Xero")))]);
+        return {
+          markFailed: async () => {
+            const { markStaleRunningXeroOperationFailed } = await import("@/lib/xero-stale-operations");
+            expect(await markStaleRunningXeroOperationFailed(rowId, async () => undefined, new Date("2026-06-30T12:00:00.000Z"))).toMatchObject({ outcome: "marked", returnedTo: "FAILED" });
+          },
+          comesBack: async () => {
+            answers();
+            return ended;
+          },
+        };
+      }
+
+      const lateAudits = () => f.prisma.auditLog.findMany({ where: { action: "xero.refund_reversal_invoice.late_invoice_not_recorded", targetId: f.bookingId }, select: { category: true, metadata: true } });
+      const linkedInvoices = async () => (await reversalLinks()).map(({ xeroObjectId, active }) => ({ xeroObjectId, active }));
+
+      it("MUTATION: after the officer gave another invoice's number, the late one is not linked or paid, and the officers are told Xero may hold two", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+        const resolved = await rowOf(rowId);
+
+        expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: `${P}-rev`, active: true }]);
+        expect(await rowOf(rowId)).toEqual(resolved);
+        expect(receipts).not.toHaveBeenCalled();
+        expect(await lateAudits()).toEqual([{ category: "xero", metadata: expect.objectContaining({ reason: "another-invoice", invoiceId: LATE_ID }) }]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/INV-race-1102-late for \$30\.00.*Xero may now hold two/)]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+      });
+
+      it("MUTATION: after the officer gave this very invoice's number, nothing changes and nobody is alarmed", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        expect(await resolve(rowId, thirtyMade({ id: LATE_ID }))).toMatchObject({ status: 200 });
+        const resolved = await rowOf(rowId);
+        const [link] = await reversalLinks();
+
+        expect((await run.comesBack()).error?.message).toContain("already has on record");
+        expect(await rowOf(rowId)).toEqual(resolved);
+        expect(await reversalLinks()).toEqual([link]);
+        expect(receipts).not.toHaveBeenCalled();
+        expect(alerts).not.toHaveBeenCalled();
+        expect(await lateAudits()).toEqual([]);
+      });
+
+      it('MUTATION: after "none was made", the officer is asked again with its number: nothing is raised by itself, and its number then asks about the whole $50', async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
+        await anHourLater(rowId);
+        // The $20 left over is answered on the strength of it.
+        expect(await f.answer(`${P}-n50`, NONE_NEEDED)).toMatchObject({ amountCents: 2_000 });
+
+        expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
+        expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([rowId]);
+        expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", manuallyResolvedReason: REASON, lastErrorMessage: expect.stringContaining(`INV-${LATE_ID}`) });
+        expect(await linkedInvoices()).toEqual([]);
+        expect(receipts).not.toHaveBeenCalled();
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining("record this invoice's number")]);
+        await raiseWhatNobodyHolds();
+        expect(f.made()).toHaveLength(1);
+
+        expect(await resolve(rowId, thirtyMade({ id: LATE_ID }))).toMatchObject({ status: 200 });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+        await raiseWhatNobodyHolds();
+        expect(f.made()).toHaveLength(1);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+      });
+
+      it("MUTATION: on a row resolved without saying, the late invoice is not linked by itself: the officer is still asked", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        await resolvedWithoutSaying(rowId);
+
+        await run.comesBack();
+        expect(await linkedInvoices()).toEqual([]);
+        expect(await rowOf(rowId)).toMatchObject({ manuallyResolvedReason: "Invoiced by hand", lastErrorMessage: expect.stringContaining(`INV-${LATE_ID}`) });
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
+      });
+
+      it('MUTATION: a late refusal from Xero never takes "none was made" off the row', async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId, () => { throw new Error("Xero timed out"); });
+        await run.markFailed();
+        expect(await resolve(rowId, { noReversalInvoiceMade: true })).toMatchObject({ status: 200 });
+        const resolved = await rowOf(rowId);
+
+        expect((await run.comesBack()).error?.message).toBe("Xero timed out");
+        expect(await rowOf(rowId)).toEqual(resolved);
+        const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
+        expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual([]);
+      });
+
+      it("marked failed and nobody resolved it: the late invoice is linked and its row succeeds, as before", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+
+        expect(await run.comesBack()).toEqual({ invoiceId: LATE_ID, error: null });
+        expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: LATE_ID, requestPayload: expect.objectContaining({ closeTaskId: expect.any(String), invoices: [expect.anything()] }) });
+        expect(await reversalLinks()).toEqual([expect.objectContaining({ xeroObjectId: LATE_ID, active: true, metadata: expect.objectContaining({ amountCents: 3_000, documentDate: "2026-07-01" }) })]);
+        expect(receipts).toHaveBeenCalledTimes(1);
+        expect(alerts).not.toHaveBeenCalled();
+      });
+
+      it("MUTATION: the invoice is on record before its receipt, so a row resolved while the receipt is slow is not asked about", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        receipts.mockImplementation(async () => {
+          expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+          throw new Error("Xero refused the receipt");
+        });
+
+        expect(await run.comesBack()).toEqual({ invoiceId: LATE_ID, error: null });
+        expect(await rowOf(rowId)).toMatchObject({ status: "PARTIAL", responsePayload: expect.objectContaining({ paymentError: expect.anything() }) });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+      });
+
+      it("MUTATION: the record cannot get the payment's row: the job fails naming the invoice, the officers are told, and its number is then taken", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        const transactions = await import("@/lib/payment-transactions");
+        vi.spyOn(transactions, "lockPaymentForRefundedTotal").mockRejectedValueOnce(Object.assign(new Error("Unable to start a transaction in the given time."), { code: "P2028" }));
+
+        expect((await run.comesBack()).error?.message).toContain(`Xero made reversal invoice INV-${LATE_ID}`);
+        expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", lastErrorMessage: expect.stringContaining(`INV-${LATE_ID}`) });
+        expect(await linkedInvoices()).toEqual([]);
+        expect(receipts).not.toHaveBeenCalled();
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining("Resolve the operation by hand")]);
+
+        expect(await resolve(rowId, thirtyMade({ id: LATE_ID }))).toMatchObject({ status: 200 });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+      });
+
+      it("MUTATION: the officer's number and the late invoice at the same moment: the second to reach the payment sees the first", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        const said = thirtyMade();
+        const [answered, late] = await Promise.all([resolve(rowId, said), run.comesBack()]);
+        const links = await linkedInvoices();
+        expect(links).toHaveLength(1);
+        if (answered.status === 200) expect({ links, late: late.error?.name }).toEqual({ links: [{ xeroObjectId: `${P}-rev`, active: true }], late: "ReversalInvoiceNotRecordedError" });
+        else expect({ links, late: late.invoiceId }).toEqual({ links: [{ xeroObjectId: LATE_ID, active: true }], late: LATE_ID });
+      });
+    });
+
     describe("two writers at once", () => {
       /** Wait until exactly `count` sessions are waiting on another's lock. */
       const blockedBackends = (count: number) =>

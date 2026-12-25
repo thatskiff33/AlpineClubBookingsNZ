@@ -9,6 +9,7 @@ import type { Prisma } from "@prisma/client";
 import { isCalendarDate } from "@/lib/club-time";
 import { cancelledInvoiceStatus, isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, readNumber, readString } from "@/lib/xero-json";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 
 // Anchored on the Payment; the close record is in the payload and the
 // idempotency key.
@@ -131,6 +132,28 @@ export async function readReversalLinkedCloses(
     select: { metadata: true },
   });
   return new Set(links.flatMap((link) => readString(asRecord(link.metadata)?.closeTaskId) ?? []));
+}
+
+/**
+ * The one link of a reversal invoice to its close, whether the worker made it
+ * or an officer gave its number: cover rests on it (`liveCardRefundReversalCents`).
+ */
+export function cardRefundReversalInvoiceLink(
+  reversal: Pick<QueuedCardRefundReversalInvoiceOutboxPayload, "paymentId" | "closeTaskId" | "amountCents" | "bookingId">,
+  invoice: { invoiceId: string; invoiceNumber: string | null; documentDate: string | null },
+  metadata: Record<string, unknown> = {},
+) {
+  const { paymentId, closeTaskId, amountCents, bookingId } = reversal;
+  return {
+    localModel: "Payment",
+    localId: paymentId,
+    xeroObjectType: "INVOICE",
+    xeroObjectId: invoice.invoiceId,
+    xeroObjectNumber: invoice.invoiceNumber,
+    xeroObjectUrl: buildXeroInvoiceUrl(invoice.invoiceId),
+    role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
+    metadata: { closeTaskId, amountCents, bookingId, ...(invoice.documentDate ? { documentDate: invoice.documentDate } : {}), ...metadata },
+  };
 }
 
 /** The response-payload key of an officer's statement that no reversal invoice was made in Xero. */

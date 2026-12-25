@@ -151,6 +151,7 @@ const mocks = vi.hoisted(() => {
     operationFindUnique,
     operationUpdateMany,
     failXeroSyncOperation,
+    createReversalInvoice: vi.fn(),
     createXeroCreditNote: vi.fn(),
     createXeroMembershipSubscriptionInvoice: vi.fn(),
     chargeFindUnique: vi.fn(),
@@ -189,6 +190,10 @@ vi.mock("@/lib/xero-credit-notes", () => ({
   createXeroCreditNoteForModification: vi.fn(),
 }));
 
+vi.mock("@/lib/xero-card-refund-reversal-invoice", () => ({
+  createXeroCardRefundReversalInvoice: (...args: unknown[]) => mocks.createReversalInvoice(...args),
+}));
+
 vi.mock("@/lib/xero-subscription-invoices", () => ({
   createXeroMembershipSubscriptionInvoice:
     mocks.createXeroMembershipSubscriptionInvoice,
@@ -206,6 +211,7 @@ import { XeroContactEnvironmentUnknownError } from "@/lib/xero-environment-write
 import { processQueuedXeroOutboxOperations } from "@/lib/xero-operation-outbox";
 import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
 import { RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
+import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
 
 /** Seed one PENDING row into both the store and the initial scan result. */
 function seedOperation(row: Partial<StoredOperation> & { id: string }) {
@@ -324,6 +330,25 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
 
     expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ outcome: "resolved-with-this-note" }), expect.stringContaining("already records. Nothing more to do."));
     expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining("CN-X"));
+  });
+
+  it.each([
+    { outcome: "same-invoice", level: "info" },
+    { outcome: "another-invoice", level: "warn" },
+    { outcome: "resolved-by-hand", level: "warn" },
+  ] as const)("MUTATION (ALP-1102): a reversal invoice made but not recorded ($outcome) is counted skipped, its row untouched", async ({ outcome, level }) => {
+    const reversal = { bookingId: "booking_1", paymentId: "pay_1", closeTaskId: "close_1", amountCents: 3000 };
+    seedOperation({ id: "op_reversal_1", requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", ...reversal, closedOn: "2026-06-30" } });
+    mocks.createReversalInvoice.mockRejectedValue(
+      new ReversalInvoiceNotRecordedError(outcome, { operationId: "op_reversal_1", reversal, invoiceId: "inv-x", invoiceNumber: "INV-X", documentDate: "2026-06-30", requestPayload: {} }),
+    );
+    const { default: logger } = await import("@/lib/logger");
+
+    await expect(processQueuedXeroOutboxOperations({ limit: 1 })).resolves.toMatchObject({ found: 1, failed: 0, succeeded: 0, skipped: 1 });
+
+    expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
+    expect(mocks.rows.get("op_reversal_1")?.status).toBe("RUNNING");
+    expect(logger[level]).toHaveBeenCalledWith(expect.objectContaining({ outcome }), expect.stringContaining("INV-X"));
   });
 
   // #2423 review F2. A process-global cooldown refused this operation before any

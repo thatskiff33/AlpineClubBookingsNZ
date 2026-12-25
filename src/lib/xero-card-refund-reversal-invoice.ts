@@ -38,7 +38,6 @@ import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,
   failXeroSyncOperation,
-  sanitizeForJson,
   startXeroSyncOperation,
 } from "@/lib/xero-sync";
 import { callXeroApi, getAuthenticatedXeroClient } from "@/lib/xero-api-client";
@@ -60,6 +59,7 @@ import {
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
+import { recordCreatedReversalInvoice, ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
 import { recordFailedLaterRefundReversalManifest } from "@/lib/member-money/doors";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -374,14 +374,14 @@ export async function createXeroCardRefundReversalInvoice(
       invoiceNumber = created.invoiceNumber ?? null;
       invoiceBody = response.body;
       sent = { lines: [line], taxRendering };
-      await prisma.xeroSyncOperation.update({
-        where: { id: syncOperation.id },
-        data: {
-          requestPayload: sanitizeForJson({
-            ...(asRecord(row?.requestPayload) ?? {}),
-            invoices: [buildInvoice(contactId, dated.date)],
-          }),
-        },
+      // Linked before its receipt, and only while no officer has resolved this row (`INV-INT-054`).
+      await recordCreatedReversalInvoice({
+        operationId: syncOperation.id,
+        reversal: queued,
+        invoiceId,
+        invoiceNumber,
+        documentDate: dated.date,
+        requestPayload: { ...(asRecord(row?.requestPayload) ?? {}), invoices: [buildInvoice(contactId, dated.date)] },
       });
     }
 
@@ -424,18 +424,6 @@ export async function createXeroCardRefundReversalInvoice(
       xeroObjectId: invoiceId,
       xeroObjectNumber: invoiceNumber,
       xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
-      extraLinks: [
-        {
-          localModel: "Payment",
-          localId: paymentId,
-          xeroObjectType: "INVOICE",
-          xeroObjectId: invoiceId!,
-          xeroObjectNumber: invoiceNumber,
-          xeroObjectUrl: buildXeroInvoiceUrl(invoiceId!),
-          role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
-          metadata: { closeTaskId, amountCents, bookingId, documentDate: dated.date },
-        },
-      ],
     });
     // #4525 (M13): the reversal's export manifest, in its own transaction; never throws.
     await recordFailedLaterRefundReversalManifest({
@@ -448,7 +436,8 @@ export async function createXeroCardRefundReversalInvoice(
     });
     return invoiceId;
   } catch (error) {
-    await failXeroSyncOperation(syncOperation, error);
+    if (error instanceof ReversalInvoiceNotRecordedError) throw error;
+    await failXeroSyncOperation(syncOperation, error, undefined, { keepResolvedByHand: true });
     throw error;
   }
 }
