@@ -47,15 +47,15 @@ type EarlierPress =
  * What a press asked for: the whole parsed request, with the price and credit
  * choice the page showed. The requested credit AMOUNT is left out, because the
  * first press may have spent it and a page that re-quotes then asks for less.
+ * As JSON first: the digest sorts plain objects and would read every parsed
+ * `Date` as an empty one, so two stays would look the same.
  */
 export function fingerprintOf(
   ask: Readonly<Record<string, unknown>> & { attempt?: BookingAttemptInput },
 ): string {
-  return stableDigest({
-    ...ask,
-    applyCreditCents: undefined,
-    attempt: { quotedPriceCents: ask.attempt?.quotedPriceCents, useCredit: ask.attempt?.useCredit },
-  });
+  const { quotedPriceCents, useCredit } = ask.attempt ?? {};
+  const asked = { ...ask, applyCreditCents: undefined, attempt: { quotedPriceCents, useCredit } };
+  return stableDigest(JSON.parse(JSON.stringify(asked)));
 }
 
 function howItEnded(booking: {

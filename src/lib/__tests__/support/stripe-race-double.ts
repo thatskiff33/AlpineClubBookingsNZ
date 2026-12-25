@@ -30,6 +30,22 @@ function recordRefundMade(paymentIntentId: string, refund: unknown): void {
   refundsMadeByIntent.set(paymentIntentId, made);
 }
 
+/**
+ * What a hooked `create` answered, by idempotency key, as Stripe replays it: a
+ * second mint with one key gets the first one's intent (ALP-1093). A failed
+ * call is not kept, so a case can fail one and let the retry through.
+ */
+const intentsByIdempotencyKey = new Map<string, Promise<unknown>>();
+
+function mintOnce(args: Parameters<Stripe["createPaymentIntent"]>[0], mint: NonNullable<(typeof stripeRaceHooks)["create"]>): Promise<unknown> {
+  const key = args.idempotencyKey;
+  if (!key) return mint(args);
+  const minted = intentsByIdempotencyKey.get(key) ?? mint(args);
+  intentsByIdempotencyKey.set(key, minted);
+  minted.catch(() => intentsByIdempotencyKey.delete(key));
+  return minted;
+}
+
 export const stripeRaceHooks: {
   update: null | ((id: string, amountCents: number) => Promise<unknown>);
   get: null | ((id: string) => Promise<unknown>);
@@ -72,6 +88,7 @@ export function resetStripeRaceHooks(): void {
   stripeRaceHooks.stamp = null;
   stripeRaceHooks.detach = null;
   refundsMadeByIntent.clear();
+  intentsByIdempotencyKey.clear();
 }
 
 export function stripeRaceDouble(actual: Stripe): Stripe {
@@ -84,7 +101,7 @@ export function stripeRaceDouble(actual: Stripe): Stripe {
     getPaymentIntent: ((...args: Parameters<Stripe["getPaymentIntent"]>) =>
       stripeRaceHooks.get ? stripeRaceHooks.get(args[0]) : actual.getPaymentIntent(...args)) as Stripe["getPaymentIntent"],
     createPaymentIntent: ((args: Parameters<Stripe["createPaymentIntent"]>[0]) =>
-      stripeRaceHooks.create ? stripeRaceHooks.create(args) : actual.createPaymentIntent(args)) as Stripe["createPaymentIntent"],
+      stripeRaceHooks.create ? mintOnce(args, stripeRaceHooks.create) : actual.createPaymentIntent(args)) as Stripe["createPaymentIntent"],
     findRecentPaymentIntentByMetadata: ((args: Parameters<Stripe["findRecentPaymentIntentByMetadata"]>[0]) =>
       stripeRaceHooks.findByMetadata
         ? stripeRaceHooks.findByMetadata(args)
