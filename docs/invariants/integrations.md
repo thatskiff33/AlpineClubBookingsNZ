@@ -1453,7 +1453,7 @@ was made in Xero, so an officer says so.
 - **Checked first.** `verifyHandMadeReversalInvoice`, before any transaction:
   approved or paid, a sales invoice, the booking's contact, exactly the reversed
   cents, not the booking's own, and recorded here for nothing else.
-- **Uncovered money is asked about, never raised.** In the same transaction the
+- **Uncovered money is asked about, not raised** (limits: `card-refund-void-settle.ts`). In the same transaction the
   payment's voided notes take it (`askAgainForReturnedMoney`), whatever was
   answered, each up to its own amount less what earlier answers noted
   (`cardRefundVoidSettledCents`, which never comes down). "None needed" is asked
@@ -1494,10 +1494,12 @@ record is named on its row, and no run of the app makes another.
 - **An officer ends it.** The named invoice's own number is accepted, unless it
   is another refund's. "None was made", or another number, only once Xero shows
   the named invoice voided or deleted, or it is another refund's reversal.
-  Unread in Xero is refused.
-- **Cleared** by the officer's claim, or by a run that records its invoice. That
-  run takes the FAILED row back. It reads the named invoice in Xero again before
-  its receipt; a different one is reported.
+  Unread is refused.
+- **Cleared** by the officer's claim, or by a run that records its invoice, which
+  takes the FAILED row back. A different invoice's name is reported when a
+  write takes it off.
+- **Read in Xero before every receipt**: a voided one takes none; officers are
+  told.
 - **A run whose close has another reversal on record** links nothing, reports
   its invoice and fails its row; Retry then finishes the one on record.
 

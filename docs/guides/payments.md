@@ -1105,7 +1105,9 @@ Sometimes the app's own attempt was only stuck, and its invoice arrives after yo
 answered. The app alerts the officers and does not use that invoice. If you had
 said none was made, the job asks again: record the invoice it links to. If
 you had given another invoice's number, Xero now holds two for one refund, so
-void the one the alert links to. If the one you gave was voided since, ask the
+void the one the alert links to. If an alert says its invoice was voided before
+its Stripe receipt, void any other you made in its place too: the app takes no
+other for that refund. If the one you gave was voided since, ask the
 treasurer before you void either. If the alert says the job already has another
 reversal invoice and the job shows as failed, press **Retry** to finish it: it
 makes no second invoice.
