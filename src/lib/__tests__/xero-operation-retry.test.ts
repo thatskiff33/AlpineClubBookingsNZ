@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   // `INV-PAY-101`: the settlement decision the repair leg shares with the
@@ -232,6 +232,7 @@ import {
   XeroOperationResolvedInXeroError,
   XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
+import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { RESOLVED_IN_XERO_RETRY_REASON } from "@/lib/xero-operation-resolution";
 import { SUBSCRIPTION_INVOICE_NOT_EMAILED_REASON } from "@/lib/xero-partial-invoice-retry";
 import {
@@ -1822,6 +1823,60 @@ describe("retryXeroSyncOperation", () => {
       // and nothing has been paid against this one.
       recordPayment: false,
       repairExistingLink: true,
+    });
+  });
+
+  // ALP-1119 (`INV-PAY-183`): the row a Retry ran on holds only the Xero body, so
+  // the row it was queued on is replayed. These rows share its anchor and key.
+  describe("the row an earlier Retry ran on", () => {
+    const retriedAndQueued = (localModel: "BookingModification" | "ManualRefundTask", localId: string, payload: Record<string, unknown>) => {
+      const shared = { localModel, localId, correlationKey: buildXeroSupplementaryInvoiceKey({ localModel, localId, priceDiffCents: 3000, changeFeeCents: 0 }) };
+      const retried = makeOperation({ ...shared, createdAt: new Date("2026-06-21T00:00:00.000Z"), requestPayload: { invoices: [{ total: 30 }] } });
+      const queued = makeOperation({
+        ...shared,
+        id: "op_queued",
+        queueType: "SUPPLEMENTARY_INVOICE",
+        createdAt: new Date("2026-06-20T00:00:00.000Z"),
+        requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId: "book_123", priceDiffCents: 3000, changeFeeCents: 0, bookingModificationId: "mod_123", recordPayment: true, ...payload },
+      });
+      mocks.findUniqueOperation.mockImplementation(async ({ where }: { where: { id: string } }) => (where.id === "op_queued" ? queued : retried));
+      mocks.findManyOperation.mockResolvedValue([retried, queued]);
+    };
+    beforeEach(() => mocks.findManyXeroObjectLink.mockResolvedValue([]));
+    afterEach(() => mocks.findManyOperation.mockResolvedValue([]));
+
+    it("MUTATION: a second ask replays the share the queued row holds", async () => {
+      retriedAndQueued("ManualRefundTask", "task_2", { shortfallReviewTaskId: "task_2", recordPayment: false });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(
+        expect.objectContaining({ priceDiffCents: 3000, bookingModificationId: "mod_123", shortfallReviewTaskId: "task_2", recordPayment: false }),
+      );
+    });
+
+    it("MUTATION: a change's invoice asks whether the QUEUED row was set unpaid, and names the card payment it was queued with", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_change" });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" });
+
+      expect(mocks.supplementaryReplayMayRecordPayment).toHaveBeenCalledWith({ operationId: "op_queued", bookingId: "book_123", bookingModificationId: "mod_123" });
+      expect(mocks.createXeroSupplementaryInvoice).toHaveBeenCalledWith(expect.objectContaining({ priceDiffCents: 3000, captureIntentId: "pi_change" }));
+    });
+
+    it("MUTATION: a late card charge's change invoice sends the queued row back to the outbox, not this one", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      mocks.updateManyOperation.mockResolvedValue({ count: 1 });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).resolves.toEqual({ message: "Queued the late card charge's change invoice for retry." });
+
+      expect(mocks.updateManyOperation).toHaveBeenCalledWith({
+        where: { AND: [{ status: "FAILED", manuallyResolvedAt: null }, { id: "op_queued", requestPayload: { equals: expect.anything() } }] },
+        data: expect.objectContaining({ status: "PENDING" }),
+      });
+      expect(mocks.createXeroSupplementaryInvoice).not.toHaveBeenCalled();
     });
   });
 
