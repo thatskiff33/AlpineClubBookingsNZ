@@ -98,7 +98,7 @@ export function failedRefundDebtStillPaid({
     attributeRecordedRefunds(of, (each, operation, _sliceIndex, paid) => {
       if (!closed.has(operation.id)) return;
       cents += paid;
-      if (paid > 0 && each.stripeRefundId === refund.id) byThis.set(operation.id, (byThis.get(operation.id) ?? 0) + paid);
+      if (paid > 0 && each.stripeRefundId === refund.id) byThis.set(operation.id, paid);
     });
     return { cents, byThis };
   };

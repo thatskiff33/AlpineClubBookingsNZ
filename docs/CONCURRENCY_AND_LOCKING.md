@@ -10748,7 +10748,8 @@ card refund call it, under the Payment row, and it takes link rows only, always
 `NOWAIT`, so it never waits for a writer that holds one while waiting for the
 Payment row:
 
-- `keepFailedLaterCardRefundsOwed` (#4104), without `lock(1)`, as its last step;
+- `keepFailedLaterCardRefundsOwed` (#4104), as its last step. It never waits for
+  `lock(1)`, though it may hold it from a try that succeeded (#5535);
 - `recordOrganiserChildRefundStatus` (#3653), under `lock(1)`, after the refund
   is taken back out and before its debt is reopened.
 

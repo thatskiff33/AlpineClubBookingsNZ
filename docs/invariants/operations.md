@@ -121,10 +121,10 @@ rules first written here. #2765 extended it with the measured-audience half.
 - **A writer that needs both takes Tier 2 first, then Tier 1, and never
   reconstructs the per-lodge key by hand.** Global before per-lodge, everywhere,
   so composing the two can never deadlock; several keys of one family are taken
-  in sorted key order for the same reason. The global key needs no helper and has
-  none — it is the literal `1`, written inline as `` tx.$executeRaw`SELECT
-  pg_advisory_xact_lock(1)` ``, and there is nothing about it to get wrong. The
-  per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
+  in sorted key order for the same reason. The global key is the literal `1`,
+  written inline as `` tx.$executeRaw`SELECT pg_advisory_xact_lock(1)` ``. Its one
+  helper, `tryAcquireGlobalLock` (#5535), never waits; only such a try may follow
+  a row lock. The per-lodge key is the opposite: it is minted only by `acquireLodgeCapacityLock`
   (`src/lib/lodge-capacity-lock.ts`, re-exported by `capacity.ts`), and
   `hashtextextended` is *called* in no other non-test file under `src/`, so every
   participant provably shares one key instead of an ad-hoc reconstruction that
