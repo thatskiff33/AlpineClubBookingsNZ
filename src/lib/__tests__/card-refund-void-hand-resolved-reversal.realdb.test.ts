@@ -748,6 +748,59 @@ let f: CardRefundVoidRaceFixture;
         expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/Xero may now hold two\. Check in Xero, and void this one/)]);
       });
 
+      it.each([
+        { title: "none was made", said: { noReversalInvoiceMade: true } as Said, before: false, unstated: true },
+        { title: "another invoice's number", said: null, before: false, unstated: false },
+        { title: "another invoice's number, on a row resolved before,", said: null, before: true, unstated: false },
+      ])("MUTATION: the record fails and the officer says $title while it looks at the row: it looks again, and goes by what they said", async ({ said, before, unstated }) => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        if (before) await resolvedWithoutSaying(rowId);
+        await recordFindsNoSession();
+        const { prisma } = await import("@/lib/prisma");
+        const update = prisma.xeroSyncOperation.updateMany.bind(prisma.xeroSyncOperation);
+        const answer = said ?? thirtyMade();
+        vi.spyOn(prisma.xeroSyncOperation, "updateMany").mockImplementationOnce((async (args: Parameters<typeof update>[0]) => {
+          expect(await resolve(rowId, answer)).toMatchObject({ status: 200 });
+          // The clock is frozen, so the answer's own write leaves `updatedAt` where it was.
+          if (before) await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { updatedAt: new Date("2026-07-01T00:05:00.000Z") } });
+          return update(args);
+        }) as never);
+
+        expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        const { readUnstatedReversalRowIds } = await import("@/lib/xero-card-refund-reversal-outbox");
+        expect(await readUnstatedReversalRowIds(f.prisma, f.paymentId)).toEqual(unstated ? [rowId] : []);
+        expect((await rowOf(rowId)).lastErrorMessage).toEqual(unstated ? expect.stringContaining(`INV-${LATE_ID}`) : expect.not.stringContaining(LATE_ID));
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringContaining(unstated ? "record this invoice's number" : "void this one")]);
+      });
+
+      it("MUTATION: the record fails on a row nobody has resolved: the row names the invoice before anyone is told of it", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        await recordFindsNoSession();
+        const named: Array<string | null> = [];
+        alerts.mockImplementationOnce(async () => {
+          named.push((await rowOf(rowId)).lastErrorMessage);
+          return { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 };
+        });
+        await run.comesBack();
+        expect(named).toEqual([expect.stringContaining(`INV-${LATE_ID}`)]);
+      });
+
+      it("MUTATION: the invoice on record was voided in Xero before the late one came: nobody is told to void the only one left", async () => {
+        const rowId = await failedThirtyBesideVoidedFifty();
+        const run = await stalledRun(rowId);
+        await run.markFailed();
+        expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
+        await f.prisma.xeroObjectLink.updateMany({ where: { localId: f.paymentId, xeroObjectId: `${P}-rev` }, data: { active: false } });
+
+        expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceNotRecordedError");
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: `${P}-rev`, active: false }]);
+        expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/was voided in Xero, so this one may be the only one left.*Ask the treasurer/)]);
+      });
+
       it("MUTATION: the record fails after the officer gave this very invoice's number: it is on record, no receipt is taken and nobody is alarmed", async () => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);

@@ -10859,8 +10859,10 @@ refuses. If the officer is first, the run links nothing. Where they had given a
 number, that invoice stands and the run's is reported to officers. Where they had
 said none was made, that answer is taken back in the same write, so the row is
 listed again, counted as pending, and asks for the number. If that transaction
-fails, the same is done by one write guarded on the row's `updatedAt`, with no
-other lock, and the close's links are read again after it. A run's late failure
+fails, the row is made to name the invoice, and any "none was made" taken back,
+by one write guarded on the row's `updatedAt`, with no other lock, before the
+officers are told. A write that loses to an officer's answer reads the row and
+the close's links again, three times at most. A run's late failure
 does not land on a resolved row either (`keepResolvedByHand`, in the worker's
 write and the outbox's), so it cannot erase the officer's answer. Proved in the same suite, "the app's own stalled run comes
 back with an invoice after the officer resolved the row".

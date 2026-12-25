@@ -1080,7 +1080,8 @@ Sometimes the app's own attempt was only stuck, and its invoice arrives after yo
 answered. The app alerts the officers and does not use that invoice. If you had
 said none was made, the job asks again: record the invoice the alert names. If
 you had given another invoice's number, Xero now holds two for one refund, so
-void the one the alert names.
+void the one the alert names. If the one you gave was voided since, ask the
+treasurer before you void either.
 
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which
