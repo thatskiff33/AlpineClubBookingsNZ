@@ -5292,9 +5292,9 @@ One live answer per Stripe dashboard refund.
 - **One lookup, `lookUpAttempt`**, runs before refusals, under the lodge
   lock, and before a refusal or fault leaves.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
-  never merged. The ask, stored as
-  a keyed digest, is the whole request plus the price and credit choice shown,
-  without the credit amount or the officer's warning answers. A first booking
+  never merged. The ask, stored as a keyed digest, is the whole request plus the
+  price and credit choice shown, without the credit amount or the officer's
+  warning answers. A first booking
   since cancelled, bumped, removed or changed is `BOOKING_ATTEMPT_ENDED`. Either
   tells only an officer whose booking it was.
 - **The page keeps one key until the server has answered for it**
