@@ -53,12 +53,13 @@ export async function liveDashboardAnswersOf(tx: object, paymentId: string): Pro
   return ((await dashboardAnswerDelegate(tx)?.findMany({ where: { paymentId, ...where }, select })) ?? []) as CardRefundLiveAnswerRow[];
 }
 
-/** A plan with this refund's mark off every slice that carries it. */
+/** A plan with this refund's mark off every slice that carries it, and the note of another refund that stood beside it (`ownRefundId`), which only that mark gave a meaning. */
 export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], refundId: string): RefundAllocationSlice[] {
   return plan.map((slice) => {
     if (slice.madeRefundId !== refundId) return slice;
     const rest = { ...slice };
     delete rest.madeRefundId;
+    delete rest.ownRefundId;
     return rest;
   });
 }

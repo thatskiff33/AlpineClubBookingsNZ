@@ -1382,6 +1382,28 @@ const unanswered = async (debt: Debt) => {
         expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 2 * OWED]);
       });
 
+      // Another debt of the same amount: by amount alone the app's own refund counts there, but its key says which debt it paid.
+      it.each(["undone", "failed"])("MUTATION: noted beside that refund, it still pays this debt and not another of the same amount once that refund is %s", async (end) => {
+        const { debt, owing } = await undone();
+        await undo(owing);
+        await officerAnswers(owing);
+        await recordOwn(debt);
+        const other: Debt = { ...debt, operationId: (await db.paymentRecoveryOperation.create({ data: { type: "REFUND_BOOKING_MODIFICATION", status: "FAILED", attempts: 5, bookingId: debt.id, paymentId: debt.paymentId, paymentIntentId: debt.row.stripePaymentIntentId,
+          amountCents: OWED, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }], idempotencyKey: `payment_recovery_modification_refund_${debt.id}_equal`, nextRetryAt: null, createdAt: RAISED_AT } })).id };
+        expect([await owed(owing), await owed(other)]).toEqual([0, 0]);
+        if (end === "undone") await undo(owing);
+        else await statusSync.recordRefusedCardRefund({ ...listed(debt), status: "failed" } as never);
+        const [slice] = (await row(owing.operationId)).allocationPlan as object[];
+        expect(slice).toMatchObject({ madeRefundId: `re_${debt.id}_own` });
+        expect(slice).not.toHaveProperty("ownRefundId");
+        await recordOwn(debt); // a replayed webhook moves nothing
+        expect([await owed(owing), await owed(other), await appOwes(debt)]).toEqual([0, OWED, OWED]);
+        await closeNothingLeft(owing, `re_${debt.id}_own`);
+        await closeAnotherWay(other);
+        // Two debts, $80.00 each; undone, the dashboard refund was for something else.
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, (end === "undone" ? 3 : 2) * OWED]);
+      });
+
       it("MUTATION: once it has paid the row the Undo raised, that row closes with Nothing left owed and nobody is paid again", async () => {
         const { debt, owing, sent } = await undone();
         await recordOwn(debt);

@@ -126,12 +126,12 @@ export async function planOnceMarkReleased(
   },
 ): Promise<{ plan: RefundAllocationSlice[]; paidBy: string | null }> {
   const owed = { plan: released, paidBy: null };
-  const { ownRefundId } = parseRefundAllocationPlan(operation.allocationPlan)?.[sliceIndex] ?? {};
-  if (by === "failure" && ownRefundId === undefined) return owed;
+  const ownOnly = by === "failure";
+  if (ownOnly && parseRefundAllocationPlan(operation.allocationPlan)?.[sliceIndex]?.ownRefundId === undefined) return owed;
   const cameOff = await cardRefundCameOffRowIds(tx, operation.idempotencyKey);
   if (cameOff.length === 0) return owed;
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
-  const paidBy = matchedDebtAlsoPaidBy(payment, { operationId: operation.id, stripeRefundId, ...(by === "failure" ? { ownRefundId } : {}) }, cameOff);
+  const paidBy = matchedDebtAlsoPaidBy(payment, { operationId: operation.id, stripeRefundId, ownOnly }, cameOff);
   const plan = paidBy === null ? null : markSlice(released, sliceIndex, paidBy);
   return plan ? { plan, paidBy } : owed;
 }
