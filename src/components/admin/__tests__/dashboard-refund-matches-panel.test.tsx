@@ -46,7 +46,7 @@ function match(over: Partial<DashboardRefundMatch> = {}): DashboardRefundMatch {
     sending: false,
     undoRefusal: null,
     holdsLess: false,
-    alsoPaidBy: null,
+    alsoPaidBy: null, owedElsewhereCents: 0,
     notClosable: false,
     equalDebt: false,
     ...over,
@@ -173,6 +173,20 @@ describe("the refunds matched automatically", () => {
     respond(200, {});
     fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/was undone\. Stripe refund re_own looks to have paid that card refund, so nobody needs paying\.$/)));
+  });
+
+  it.each([[false, "use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."], [true, "the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt."]])("MUTATION: where that refund had counted on another card refund, says that one is owed instead, not that nobody needs paying (cannot be closed: %s)", async (notClosable, next) => {
+    render(<DashboardRefundMatchesPanel rows={[match({ alsoPaidBy: "re_own", owedElsewhereCents: 8_000, notClosable })]} />);
+    fireEvent.click(screen.getByRole("button", UNDO));
+    const shown = screen.getByRole("dialog");
+    expect(shown).toHaveTextContent("They are then owed $80.00 on another card refund on the booking.");
+    expect(shown).toHaveTextContent("so nothing is owed on it. The app had counted that refund on another card refund on this booking, so that other one is owed instead.");
+    expect(shown).toHaveTextContent(next);
+    expect(shown).toHaveTextContent("open Record the Stripe refund on the other card refund's row under Card refunds Stripe gave up on");
+    expect(shown).not.toHaveTextContent("nobody needs paying");
+    respond(200, {});
+    fireEvent.click(dialog().getByRole("button", { name: "Undo match" }));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringMatching(/re_own looks to have paid that card refund, but .* is now owed \$80\.00 on another card refund on booking .*\.$/)));
   });
 
   it("keeping the match sends nothing", () => {

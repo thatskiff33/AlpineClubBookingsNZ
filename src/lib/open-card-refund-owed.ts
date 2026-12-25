@@ -471,6 +471,10 @@ export function cardRefundSlicesByOperation(
 /** A refund the attribution reads: recorded as made, on a transaction. */
 export const isCountedCardRefund = (refund: RecordedCardRefundRow) => refund.paymentTransactionId !== null && isRecordedRefundStatus(refund.status);
 
+/** A refund this app first recorded after a row closed paid nothing that close counted, though the row may be marked with it since (`markOwnRefundsOnMovedDebts`). */
+export const recordedAfterClose = (row: { succeededAt: Date | null }, recordedAt: Date | null) =>
+  row.succeededAt !== null && recordedAt !== null && recordedAt.getTime() > row.succeededAt.getTime();
+
 /**
  * The attribution `cardRefundSlicesByOperation` describes, run whether or not
  * any operation is open, with the cents each closed operation took from refunds
@@ -512,7 +516,7 @@ export function attributeRecordedRefunds(
       claimed.add(refund);
       slice.filledCents = Math.min(slice.amountCents, Math.max(0, refund.amountCents));
       onFill?.(refund, operation, sliceIndex, slice.filledCents);
-      if (operation.succeededAt !== null && refund.createdAt.getTime() > operation.succeededAt.getTime()) {
+      if (recordedAfterClose(operation, refund.createdAt)) {
         lateCentsByOperation.set(operation.id, (lateCentsByOperation.get(operation.id) ?? 0) + slice.filledCents);
       }
     }
@@ -532,8 +536,7 @@ export function attributeRecordedRefunds(
       onFill?.(refund, candidate.operation, candidate.slices.indexOf(slice), takenCents);
       slice.filledCents += takenCents;
       leftCents -= takenCents;
-      const { succeededAt } = candidate.operation;
-      if (succeededAt !== null && refund.createdAt.getTime() > succeededAt.getTime()) {
+      if (recordedAfterClose(candidate.operation, refund.createdAt)) {
         lateCentsByOperation.set(candidate.operation.id, (lateCentsByOperation.get(candidate.operation.id) ?? 0) + takenCents);
       }
     }

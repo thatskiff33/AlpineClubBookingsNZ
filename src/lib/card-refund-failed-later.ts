@@ -81,7 +81,8 @@ import { createAuditLog } from "@/lib/audit";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
-import { planOnceMarkReleased, recordedAfterClose, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
+import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
+import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
@@ -95,6 +96,7 @@ import {
   cardRefundSliceFilledBy,
   isOpenCardRefundOperationStatus,
   parseRefundAllocationPlan,
+  recordedAfterClose,
 } from "@/lib/open-card-refund-owed";
 import {
   isPaymentRecoveryOperationExhausted,
@@ -141,9 +143,11 @@ export type FailedLaterCardRefundDebt = {
    * debts it could have been sent for has moved to another row; `re-planned-dead`: moved on a row whose retries
    * are already spent; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
-   * paid no debt here, so a debt it was once matched to is owed on its own.
+   * paid no debt here, so a debt it was once matched to is owed on its own;
+   * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
+   * on another card refund (`operationId`), which is the one owed now.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -206,7 +210,7 @@ function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDe
 
 /** #5535: what the row says when another refund had already paid the debt the failed one was recorded against. */
 function failedLaterPaidByAnother(refundId: string, paidBy: string): string {
-  return `Stripe reported refund ${refundId} failed after accepting it. Refund ${paidBy} had already paid this card refund, so nothing is owed: close it with Nothing left owed (#5535).`;
+  return `Stripe reported refund ${refundId} failed after accepting it. Refund ${paidBy} had already paid this card refund, so nothing is owed here: close it with Nothing left owed (#5535).`;
 }
 
 /** The audit row of a refund that failed later and is not asked for again, on the transaction that decided it. */
@@ -476,12 +480,15 @@ export async function keepFailedLaterCardRefundOwed(
         nextRetryAt: row.nextRetryAt,
         allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
       },
-      data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy) },
+      data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId) },
     });
     if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
     if (paidBy !== null) {
-      await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${paidBy} had already paid the card refund it was recorded against, so nothing more is owed` });
-      return {};
+      await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${paidBy.stripeRefundId} had already paid the card refund it was recorded against, so nothing more is owed on that one` });
+      // By amount alone that refund had counted on another debt, which nobody was told is owed.
+      const [elsewhere] = paidBy.owedElsewhere;
+      if (!elsewhere) return {};
+      return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
     }
     return {
       debt: {
@@ -644,6 +651,8 @@ function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
     case "not-resent-answered":
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. An officer had recorded that it paid none of this booking's card refunds, or undone its match to one, so it is not asked for again. A card refund it was once matched to is owed, or already settled, on its own: settle that one under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States if it is listed there (if not, the app is still trying it, or it is settled), and do not pay it a second time because of this message. If this refund was made for something else the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;
+    case "owed-elsewhere":
+      return `Stripe accepted card refund ${debt.stripeRefundId} and later reported it failed. Another Stripe refund had already paid the card refund it was recorded against, so nothing is owed on that one. The app had counted that other refund on a different card refund on this booking, which is still owed ${amount}. If that one is listed under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States, pay the member another way and close it there: ${SETTLE_NOT_IN_DASHBOARD}. If it is not listed, the app is still trying it: do not pay it as well.`;
   }
 }
 

@@ -199,7 +199,9 @@ async function oweClosedMatchAgain(
     from: operation,
     amountCents: undo.amountCents,
     slices: [undo.owedSlice],
-    lastError: "Owed again after an officer undid the Stripe dashboard refund recorded as paying it (#5535). Nothing has been sent. Close it as paid another way when it is paid.",
+    lastError: undo.paidBy
+      ? `An officer undid the Stripe dashboard refund recorded as paying this. Stripe refund ${undo.paidBy.stripeRefundId} had paid it too, so nothing is owed here: close it with Nothing left owed (#5535).`
+      : "Owed again after an officer undid the Stripe dashboard refund recorded as paying it (#5535). Nothing has been sent. Close it as paid another way when it is paid.",
     raisedAt: now,
   });
 }

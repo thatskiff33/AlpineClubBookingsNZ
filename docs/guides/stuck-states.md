@@ -485,6 +485,13 @@ and still counts in **Refunds owed**:
     in your accounts: the app will not record the rest.
   - Where another Stripe refund looks to have paid the same card refund, the dialog
     names it. Nobody needs paying: close the row with **Nothing left owed**.
+  - Where the app had counted that other Stripe refund on another card refund on
+    the booking, the dialog says that one is owed instead. Close this row with
+    **Nothing left owed**, and settle the other from its own row. If the other is
+    not listed, the app is still trying it: do not pay it as well. The dialog can
+    say this of a closed card refund too: a row for it is then listed that owes
+    nothing. If Stripe later fails the matched refund itself, the officers get the
+    usual **Payment failures** email saying so.
   - Where a refund that Stripe failed later is on the payment, the dialog says the
     row will offer neither **Try the card again** nor **Paid another way**. Tell
     whoever looks after the site before you pay that debt.

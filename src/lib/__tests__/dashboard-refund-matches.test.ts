@@ -74,7 +74,7 @@ describe("the refunds matched automatically", () => {
     expect(await listDashboardRefundMatches(NOW)).toEqual([{
       answerId: "ans-1", operationId: "op-1", stripeRefundId: "re_dash", amountCents: 8_000,
       bookingId: "abcdef12ghij", bookingReference: "ABCDEF12", memberName: "Jane Example",
-      refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, alsoPaidBy: null, notClosable: false, equalDebt: false,
+      refundMadeAt: "2026-06-20T01:00:00.000Z", matchedAt: "2026-06-20T01:01:00.000Z", closed: true, sending: false, undoRefusal: null, holdsLess: false, alsoPaidBy: null, owedElsewhereCents: 0, notClosable: false, equalDebt: false,
     }]);
     expect(db.findMany.mock.calls[0][0]).toMatchObject({
       where: { source: "automatic", answered: true, undoneAt: null, paymentRecoveryOperationId: { not: null }, createdAt: { gte: new Date("2026-04-01T00:00:00.000Z") } },

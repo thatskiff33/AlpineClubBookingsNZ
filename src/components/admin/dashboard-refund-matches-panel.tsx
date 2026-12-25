@@ -32,6 +32,20 @@ import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatCents } from "@/lib/utils";
 
+/** What an officer does about the money once the match is undone: which card refund is owed, if any, and how it is settled. */
+function whatIsOwedNext(target: DashboardRefundMatch): string {
+  if (target.alsoPaidBy && target.owedElsewhereCents > 0) {
+    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nothing is owed on it. The app had counted that refund on another card refund on this booking, so that other one is owed instead. Once this one is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the other row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay that debt." : "If the other one is listed there too, use Try the card again or Paid another way on its row. If it is not listed, the app is still trying it, so do not pay it as well."}`;
+  }
+  if (target.alsoPaidBy) {
+    return `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nobody needs paying. Once its row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed.`;
+  }
+  if (!target.closed) {
+    return `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`;
+  }
+  return `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member another way, such as by bank transfer, not with a new refund in Stripe. Then close it there with Paid another way.`;
+}
+
 /**
  * #5535 (owner decision, 24 Dec 2026: "Email, plus a list with Undo"; `INV-PAY-176`): the dashboard refunds the app
  * matched to a card refund by itself (`listDashboardRefundMatches`), each with an Undo that still works once that card
@@ -73,7 +87,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
       answerId: target.answerId,
     });
     if (!ok) return;
-    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.alsoPaidBy ? `Stripe refund ${target.alsoPaidBy} looks to have paid that card refund, so nobody needs paying.` : `${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.${target.holdsLess ? " Refunds owed shows only what this payment still holds." : ""}`}`;
+    const done = `The match of Stripe refund ${target.stripeRefundId} was undone. ${target.alsoPaidBy ? `Stripe refund ${target.alsoPaidBy} looks to have paid that card refund, ${target.owedElsewhereCents > 0 ? `but ${target.memberName} is now owed ${formatCents(target.owedElsewhereCents, format)} on another card refund on booking ${target.bookingReference}.` : "so nobody needs paying."}` : `${target.memberName} is owed ${formatCents(target.amountCents, format)} again on booking ${target.bookingReference}.${target.holdsLess ? " Refunds owed shows only what this payment still holds." : ""}`}`;
     toast.success(done);
     setListNotice(done);
     setTargetId(null);
@@ -158,7 +172,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
               <DialogTitle>Undo this match?</DialogTitle>
               <DialogDescription>
                 {target
-                  ? `Stripe refund ${target.stripeRefundId} (${formatCents(target.amountCents, format)}) will no longer count as paying the card refund ${target.memberName} was owed on booking ${target.bookingReference}.${target.alsoPaidBy ? "" : ` They are then owed ${formatCents(target.amountCents, format)} again.`}`
+                  ? `Stripe refund ${target.stripeRefundId} (${formatCents(target.amountCents, format)}) will no longer count as paying the card refund ${target.memberName} was owed on booking ${target.bookingReference}.${target.alsoPaidBy ? "" : ` They are then owed ${formatCents(target.amountCents, format)} again.`}${target.owedElsewhereCents > 0 ? ` They are then owed ${formatCents(target.owedElsewhereCents, format)} on another card refund on the booking.` : ""}`
                   : null}
               </DialogDescription>
             </DialogHeader>
@@ -166,11 +180,7 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
               <p className="text-sm font-medium">{equalCardRefundWarning(formatCents(target.amountCents, format))}</p>
             ) : null}
             <p className="text-sm text-muted-foreground">
-              {target?.alsoPaidBy
-                ? `Stripe refund ${target.alsoPaidBy}, for the same amount on the same card payment, looks to have paid this card refund too, so nobody needs paying. Once its row is listed under ${DEAD_CARD_REFUNDS_TITLE}, close it there with Nothing left owed.`
-                : target?.closed === false
-                ? `Its card refund stays open, and the app sends nothing for it for now. Once it is listed under ${DEAD_CARD_REFUNDS_TITLE}, open Record the Stripe refund on its row. If no Stripe refund paid this debt, choose This refund paid none of these debts. ${target.notClosable ? "A refund that Stripe failed later is on this payment, so the row will offer neither Try the card again nor Paid another way: tell whoever looks after the site before you pay this debt." : "Then use Try the card again or Paid another way."}`
-                : `The debt will be listed under ${DEAD_CARD_REFUNDS_TITLE}. The app will not send it to the card. First check Stripe for another refund that paid it, and if there is one, record it there with Record the Stripe refund, then close the row with Nothing left owed. Otherwise pay the member another way, such as by bank transfer, not with a new refund in Stripe. Then close it there with Paid another way.`}{" "}
+              {target ? whatIsOwedNext(target) : null}{" "}
               {target?.holdsLess
                 ? "This payment no longer holds that much, so Refunds owed will show only what it still holds. Settle the amount shown on its row. If the member is owed more than that, pay the rest another way and record it in your accounts: the app will not record the rest. "
                 : null}
@@ -179,7 +189,9 @@ export function DashboardRefundMatchesPanel({ rows }: { rows: DashboardRefundMat
             <p className="text-sm text-muted-foreground">
               You can&apos;t put the match back on this list.
               {target?.alsoPaidBy
-                ? null
+                ? target.owedElsewhereCents > 0
+                  ? ` If you undo the wrong one, open Record the Stripe refund on the other card refund's row under ${DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it.`
+                  : null
                 : ` If you undo the wrong one, open Record the Stripe refund on its row under ${DEAD_CARD_REFUNDS_TITLE}, before any of it is paid back, and record that this refund paid it, then close the row with Nothing left owed.${target?.closed === false ? " Its row is listed there only once the app has stopped retrying this card refund." : ""}`}
             </p>
             <FocusedActionError id={errorId} error={action.error} attentionKey={action.attention} />

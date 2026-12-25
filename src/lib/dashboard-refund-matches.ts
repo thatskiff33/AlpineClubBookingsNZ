@@ -72,8 +72,10 @@ export interface DashboardRefundMatch {
   undoRefusal: string | null;
   /** An Undo leaves its card refund owed in full, but the payment no longer holds that much. */
   holdsLess: boolean;
-  /** Its card refund is open, and this other Stripe refund looks to have paid it, so an Undo leaves nothing owed; or null. */
+  /** This other Stripe refund looks to have paid its card refund, so an Undo leaves nothing owed on that one; or null. */
   alsoPaidBy: string | null;
+  /** With `alsoPaidBy`: what another card refund of the booking is then owed instead. */
+  owedElsewhereCents: number;
   /** Its card refund is open, and a refund Stripe failed later would stop an officer closing it after an Undo. */
   notClosable: boolean;
   /** The payment has another card refund of this amount, open or closed, that the Stripe refund may have been meant for. */
@@ -117,6 +119,7 @@ async function describeMatches(records: readonly MatchRecord[], now: Date): Prom
       undoRefusal: undo.refusal,
       holdsLess: undo.holdsLess,
       alsoPaidBy: undo.alsoPaidBy,
+      owedElsewhereCents: undo.owedElsewhereCents,
       notClosable: undo.notClosable,
       equalDebt: undo.equalDebt,
     }];
