@@ -86,9 +86,9 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
+import { freedSliceMayBePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
-import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
@@ -117,10 +117,8 @@ import {
 import {
   buildCardRefundFailedLaterRecoveryKey,
   CARD_REFUND_FAILED_LATER_REASON,
-  cardRefundStillOwedSource,
   nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
 import { formatCents } from "@/lib/utils";
@@ -297,32 +295,6 @@ type RaisedOwner = {
 };
 
 /**
- * #5535: every row raised because a refund of one of these rows failed
- * (`madeByOperationId`), and every row raised for one of those in turn. One debt
- * can have two refunds in Stripe - the app's own, whose reply was lost, and a
- * dashboard refund that answered it. When the second fails, its debt moves to a
- * row of its own, and an officer may pay THAT row by bank before the first fails
- * too. The close is then on the raised row, not on the row that made the refund.
- * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice:
- * a row an Undo raised names its maker too, but only for the version before this
- * one, and following it would hold another part of that maker's refund that fails.
- * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
- */
-function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: ReadonlyArray<string | null>): string[] {
-  const makers = new Set(makerIds);
-  const raised = new Set<string>();
-  for (let before = -1; before !== raised.size; ) {
-    before = raised.size;
-    for (const row of rows) {
-      if (cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") continue;
-      const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
-      if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
-    }
-  }
-  return [...raised];
-}
-
-/**
  * The open row that counted this refund as made, or "owed" when one already
  * owes it, or else who made it (`RaisedOwner`).
  */
@@ -412,21 +384,6 @@ async function findOwner(
 type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number };
 type Decision = { debt?: FailedLaterCardRefundDebt; readAsRefused?: true };
 
-/**
- * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already. By its amount or
- * its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on that one, or something on the
- * booking was sized, since it was recorded (`moneySizedSince`). Or, with none to pay it, a row was raised for the same debt
- * when the app's own refund failed first, and an officer may have paid that one by bank.
- */
-async function freedSliceMayBePaidAlready(
-  tx: Prisma.TransactionClient,
-  { failed, row, sliceIndex, replanned, raisedForThem, refund, failure }: { failed: FailedPayment; row: PaymentRecoveryOperation; sliceIndex: number; replanned: readonly RefundAllocationSlice[]; raisedForThem: readonly string[]; refund: FailedLaterRefundInput; failure: Failure },
-): Promise<boolean> {
-  const takes = refundTakingFreedSlice(failed, { failedRefundId: refund.id, operationId: row.id, sliceIndex, replanned });
-  if (takes) return moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt });
-  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, { paymentTransactionId: failure.paymentTransactionId, amountCents: refund.amount });
-}
-
 /** The failure of a refund an open row counted: that row owes it again, by its slice's next key, or (`raise`) it is held on a row of its own. */
 async function owedOnOpenRow(
   tx: Prisma.TransactionClient,
@@ -465,7 +422,7 @@ async function owedOnOpenRow(
   // already, the failure is owed on its own row and held. This slice keeps its mark, which reads as handed over from then.
   const undoneFrom = await undoneMatchRowIds(tx, failed.recoveryOperations, row.id);
   const raisedForThem = rowsRaisedFor(failed.recoveryOperations, [row.id, ...undoneFrom]);
-  if (await freedSliceMayBePaidAlready(tx, { failed, row, sliceIndex, replanned: owing, raisedForThem, refund, failure })) {
+  if (await freedSliceMayBePaidAlready(tx, { failed, operationId: row.id, sliceIndex, replanned: owing, raisedForThem, failure })) {
     return { raise: { madeBy: row.id, filledBy: row.id, senderIds: [], raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: "unclear", owingMore: [], recordedAt: null } };
   }
   const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";

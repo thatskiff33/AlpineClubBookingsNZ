@@ -732,7 +732,8 @@ async function resentTwice(debt: Debt) {
       /** Stripe keeps the app's refund as an older release sent it: with the row's metadata, and no key of the slice. */
       const asSent = (provider: ReturnType<typeof stripe>) => {
         if (keyed) return;
-        const { [REFUND_SLICE_KEY_METADATA]: _key, ...metadata } = provider.made[0]!.metadata!;
+        const metadata = { ...provider.made[0]!.metadata! };
+        delete metadata[REFUND_SLICE_KEY_METADATA];
         provider.made[0] = { ...provider.made[0]!, metadata };
       };
       /** What the member has by card: every refund Stripe made that has not failed. */

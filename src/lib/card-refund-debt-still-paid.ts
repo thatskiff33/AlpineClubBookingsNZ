@@ -13,8 +13,8 @@ import {
   SUPERSEDED_REFUND_OPERATION_TYPE,
   type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
-import { buildCardRefundFailedLaterRecoveryKey, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
-import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 
 /**
  * #5535 (`INV-PAY-183`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
@@ -160,4 +160,30 @@ export function equalRefundPaysNothingKnown(payment: Payment, { rowIds, debt, al
 /** Whether one of these rows was raised for the same debt, by its charge and amount: another refund that paid it failed first. */
 export function raisedForSameDebt(rows: readonly Row[], raisedIds: readonly string[], debt: Debt): boolean {
   return rows.some((row) => raisedIds.includes(row.id) && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => sameDebt(slice, debt)));
+}
+
+/**
+ * #5535: every row raised because a refund of one of these rows failed
+ * (`madeByOperationId`), and every row raised for one of those in turn. One debt
+ * can have two refunds in Stripe - the app's own, whose reply was lost, and a
+ * dashboard refund that answered it. When the second fails, its debt moves to a
+ * row of its own, and an officer may pay THAT row by bank before the first fails
+ * too. The close is then on the raised row, not on the row that made the refund.
+ * Where an Undo moved a maker's own debt is `movedDebt`'s to say, slice by slice:
+ * a row an Undo raised names its maker too, but only for the version before this
+ * one, and following it would hold another part of that maker's refund that fails.
+ * No Undo moves a debt off a raised row: a failed-later row refuses it (`closedMatchUndo`).
+ */
+export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<string | null>): string[] {
+  const makers = new Set(makerIds);
+  const raised = new Set<string>();
+  for (let before = -1; before !== raised.size; ) {
+    before = raised.size;
+    for (const row of rows) {
+      if (cardRefundStillOwedSource(row.idempotencyKey)?.kind === "undone-answer") continue;
+      const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
+      if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
+    }
+  }
+  return [...raised];
 }

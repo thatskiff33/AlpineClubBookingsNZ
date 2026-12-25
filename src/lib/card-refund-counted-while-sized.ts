@@ -1,9 +1,11 @@
 import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 
-import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
+import { raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 
 /**
  * #5535 (`INV-PAY-183`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
@@ -52,4 +54,26 @@ export async function moneySizedSince(
   // A refund made since that no row is marked with: a door that keeps no row, or a person, sent it.
   const refunds = await tx.paymentRefund.findMany({ where: { paymentId, createdAt: made }, select: { stripeRefundId: true, status: true } });
   return refunds.some((refund) => isRecordedRefundStatus(refund.status) && !named.has(refund.stripeRefundId));
+}
+
+/**
+ * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already. By its amount or
+ * its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on that one, or something on the
+ * booking was sized, since it was recorded. Or, with none to pay it, a row was raised for the same debt when the app's own
+ * refund failed first, and an officer may have paid that one by bank.
+ */
+export async function freedSliceMayBePaidAlready(
+  tx: Prisma.TransactionClient,
+  { failed, operationId, sliceIndex, replanned, raisedForThem, failure }: {
+    failed: Parameters<typeof refundTakingFreedSlice>[0];
+    operationId: string;
+    sliceIndex: number;
+    replanned: readonly RefundAllocationSlice[];
+    raisedForThem: readonly string[];
+    failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number };
+  },
+): Promise<boolean> {
+  const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, operationId, sliceIndex, replanned });
+  if (takes) return moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt });
+  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure);
 }
