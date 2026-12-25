@@ -1233,6 +1233,7 @@ describe("AID-6C finance pack: the recovery scenario catalogue (#4076)", () => {
     isOrganiserChildAppealRefundKey: "predicate over a mapped key",
     isOrganiserChildRefundKey: "predicate over mapped keys",
     isRefundRequestRefundRecoveryKey: "predicate over a mapped key",
+    isRowOfFailedCardRefund: "predicate over a mapped key (#5535: the row raised to owe this failed refund)",
     isRefundSliceKeyOfAnyGeneration: "predicate over Stripe idempotency keys (#5535: which slice sent a refund)",
     isRefusedRefundKeySuffix: "predicate over a Stripe idempotency key suffix",
     lateCaptureIntentOfApprovalRefundRecoveryKey: "parser of a mapped key",
