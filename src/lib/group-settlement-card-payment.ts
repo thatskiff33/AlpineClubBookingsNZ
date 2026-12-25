@@ -105,7 +105,7 @@ async function readCaptureCharge(
               checkIn: group.organiserBooking.checkIn,
               checkOut: group.organiserBooking.checkOut,
               amountCents: amount,
-              errorMessage: `Stripe took group settlement payment ${id}, but the app could not record it: the club's Stripe key is not allowed to read charges, so the app cannot check whether the payment was refunded. The group reads as unpaid until this is fixed. In Stripe, give the key access to create refunds, which includes reading charges, then press Resend on this payment's payment_intent.succeeded event.`,
+              errorMessage: `Stripe took group settlement payment ${id}, but the app could not record it: the club's Stripe key is not allowed to read charges, so the app cannot check whether the payment was refunded. The group reads as unpaid until this is fixed. In Stripe, give the key access to create refunds, which includes reading charges, then press Resend on this payment's payment_intent.succeeded event. If the group's beds have been released or the group was cancelled by then, this refunds the payment instead.`,
               paymentIntentId: id,
             },
             format

@@ -3404,6 +3404,24 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
     });
 
+    it("still claims the $20.00 joiner when the payment it read has only been declined since: a new $110.00 asked for", async () => {
+      const declined = {
+        ...CARD,
+        status: PaymentStatus.FAILED,
+        updatedAt: new Date(SETTLEMENT_WRITTEN.getTime() + 1000),
+      };
+      groupWithCardPayment(
+        { status: "requires_payment_method" },
+        { ...LATE_JOINER, underLock: [declined] }
+      );
+
+      await expect(settleByCard()).resolves.toMatchObject({
+        outcome: "ready",
+        amountCents: 11000,
+        paymentIntentId: "pi_settle_1",
+      });
+    });
+
     it("refuses the second of two presses once the one payment was taken and refunded: it stays refunded", async () => {
       const refunded = {
         ...CARD,
@@ -3574,7 +3592,9 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
           memberName: "Olive Organiser",
           amountCents: 9000,
           paymentIntentId: "pi_card",
-          errorMessage: expect.stringContaining("not allowed to read charges"),
+          errorMessage: expect.stringMatching(
+            /not allowed to read charges.*beds have been released or the group was cancelled by then, this refunds the payment instead/
+          ),
         }),
         CLUB_FORMAT_TEST
       );

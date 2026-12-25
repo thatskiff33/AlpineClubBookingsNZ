@@ -582,8 +582,10 @@ another payment. A payment Stripe shows refunded in full moves the settlement to
 `REFUNDED` instead of `SUCCEEDED` when its webhook arrives, so the group still
 owes, and the admins are alerted by the delivery that recorded it. A card settle
 whose group total changed before its payment was attached leaves the settlement
-`PENDING` on that payment but gives nobody the means to pay it; the next settle
-replaces it.
+`PENDING` on that payment, and that request gives no means to pay it. If an
+earlier press of the same attempt already did, and it is paid at the wrong total,
+the webhook refunds it. The next settle reuses that payment if the total matches
+it again, and otherwise replaces it.
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted
