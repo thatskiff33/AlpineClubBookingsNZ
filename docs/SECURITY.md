@@ -1451,8 +1451,8 @@ Sentry gets `[REDACTED]` for the whole line when either half still holds an emai
 address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
 JSON that is itself the value of a credential, as in `password={...}`, is hidden
-whole, and so is a bracket that is part of one, as in `password=abc[1]`. After a
-colon, JSON standing alone is a provider's reply about that name, and it stays.
+whole, and so is a bracket that is part of one and closes on the same line, as in
+`password=abc[1]`. After a colon, JSON standing alone is a provider's reply about that name, and it stays.
 
 ### Operator checklist
 

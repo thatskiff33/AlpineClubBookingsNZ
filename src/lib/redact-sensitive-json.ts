@@ -244,6 +244,8 @@ const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 const MAX_EMAIL_WORD_LENGTH = 320;
 /** How far back the name before an `=` is looked for: reading a long line twice is slow. */
 const MAX_NAME_LENGTH = 120;
+/** How far on a bracket joined on to a value may close: each is read again, and a line can hold many. */
+const MAX_JOINED_JSON_LENGTH = 1_000;
 /** The name and `=` a line ends with. Read alone: base64 can end in `=` without naming anything. */
 const NAME_AT_END = /[?&]?[^?&=#\s]+\s*=+$/;
 const STRIPE_SECRET_VALUE_PATTERN =
@@ -277,16 +279,22 @@ const TOKEN_KEY_VALUE_PATTERN = new RegExp(
 /**
  * Names after which a number costs only itself, because a reply uses them as words:
  * "Invalid token: 20261225 in reply". After a longer name, such as `newPassword`, the
- * value still decides for the whole line: see `markFor`.
+ * value still decides for the whole line: see `markFor`. No reply uses the sign-in
+ * header's name as a word.
  */
 const SENTENCE_NAME_PATTERN = new RegExp(
-  `\\b(?:${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS)}|password)$`,
+  `\\b(?:${CREDENTIAL_NAME_ALTERNATIVES}|${nameAlternatives(CREDENTIAL_KEYS.filter((name) => name !== "x_mcp_principal"))}|password)$`,
   "i"
 );
-/** What stands in for a hidden address: see `markFor`. */
-const HIDDEN_ADDRESS = "hidden@address.invalid";
+/**
+ * What stands in for a hidden address: see `markFor`. It starts and ends as no word
+ * does, or a `Bearer` joined on to it would not be read as one.
+ */
+const HIDDEN_ADDRESS = "<hidden@address.invalid>";
 /** A character of an unquoted value. */
 const VALUE_CHAR = `[^\\s,;&"'\\\\]`;
+/** An unquoted value after a scheme. A quote or backslash ends it unless a letter or digit follows. */
+const SCHEME_VALUE = `(?:${VALUE_CHAR}|["'\\\\]+(?=\\w))+`;
 /** Where another credential starts, which a rule of its own reads. */
 const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES}|authorization["'\\\\]*)\\s*[:=]|(?:Basic|Bearer)\\s)`;
 /** The same after a mark that no token holds, where a longer name may start too. */
@@ -307,7 +315,7 @@ const QUOTED_PHRASE = ['"', "'"]
  * is the whole word: it may hold an address.
  */
 const SCHEME_VALUE_PATTERN = new RegExp(
-  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))(?:${VALUE_CHAR}|["'\\\\]+(?=\\w))+?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!["'\\\\]*\\w|${VALUE_CHAR})))`,
+  `(\\b${TEXT_CREDENTIAL_NAMES}\\s*[:=]\\s*[^\\s,;&:=]*?\\b(?:Basic|Bearer)\\s+["'\\\\]*)(?:(${QUOTED_PHRASE})|(?=${VALUE_CHAR})(?!${NEXT_CREDENTIAL})${NOT_JSON}(?=(\\S+))${SCHEME_VALUE}?(?=${NEXT_CREDENTIAL}|${NEXT_NAME}|(?!["'\\\\]*\\w|${VALUE_CHAR})))`,
   "gi"
 );
 /**
@@ -324,7 +332,7 @@ const JSON_CREDENTIAL_PATTERN = new RegExp(
  */
 const schemeValuePattern = (scheme: string) =>
   new RegExp(
-    `(authorization["'\\\\]*\\s*[:=][\\s"'\\\\[]*|\\b)(${scheme}\\s+["'\\\\]*)${NOT_JSON}(${QUOTED_PHRASE}|${VALUE_CHAR}+)`,
+    `(authorization["'\\\\]*\\s*[:=][\\s"'\\\\[]*|\\b)(${scheme}\\s+["'\\\\]*)${NOT_JSON}(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
     "gi"
   );
 const BASIC_VALUE_PATTERN = schemeValuePattern("Basic");
@@ -685,11 +693,12 @@ function redactSchemeValues(
   pattern: RegExp,
   isCredential: (value: string) => boolean
 ): string {
-  return text.replace(
-    pattern,
-    (match, name: string, scheme: string, value: string) =>
-      name || isCredential(value) ? `${name}${scheme}${markFor(value)}` : match
-  );
+  return text.replace(pattern, (match, name: string, scheme: string, value: string) => {
+    if (name || isCredential(value)) return `${name}${scheme}${markFor(value)}`;
+    // `Bearer "<value> has expired"`: the first word of a quoted phrase.
+    const word = value.split(/[\s"'\\]/, 1)[0];
+    return isCredential(word) ? `${scheme}${markFor(word)}${value.slice(word.length)}` : match;
+  });
 }
 
 /** Whether the text rules, which leave `redacted` of `text`, hide `next` after it. */
@@ -721,6 +730,8 @@ function endOfJsonValue(text: string, start: number, limit: number): number {
  * `redactJsonStringCandidate` reads none of it: the JSON is hidden whole. JSON cut
  * short ends with its line, so that a stack trace after it stays. After the first
  * of those the rest are read one line at a time, or many would each read to the end.
+ * A bracket joined on to a value (`password=ab[c was refused`) may be a character of
+ * it, so one that does not close soon on its line is left to end with its word.
  */
 function redactJsonCredentials(text: string): string {
   let redacted = "";
@@ -730,16 +741,22 @@ function redactJsonCredentials(text: string): string {
   for (const match of text.matchAll(JSON_CREDENTIAL_PATTERN)) {
     if (match.index < end) continue;
     const start = match.index + match[0].length;
-    redacted += text.slice(end, start) + REDACTED_SECRET;
     if (lineEnd < start) {
       const lineBreak = text.indexOf("\n", start);
       lineEnd = lineBreak === -1 ? text.length : lineBreak;
     }
-    end = endOfJsonValue(text, start, cutShort ? lineEnd : text.length);
-    if (end === -1) {
+    const joinedOn = !/=\s*$/.test(match[0]);
+    const limit = joinedOn
+      ? Math.min(lineEnd, start + MAX_JOINED_JSON_LENGTH)
+      : cutShort ? lineEnd : text.length;
+    let jsonEnd = endOfJsonValue(text, start, limit);
+    if (jsonEnd === -1) {
+      if (joinedOn) continue;
       cutShort = true;
-      end = lineEnd;
+      jsonEnd = lineEnd;
     }
+    redacted += text.slice(end, start) + REDACTED_SECRET;
+    end = jsonEnd;
     // A space keeps what is joined on to the JSON for the other rules to read.
     // Without one in the JSON, `TOKEN_KEY_VALUE_PATTERN` hides both as one value.
     if (/[,\s;&]/.test(text.slice(start, end)) && /[^,\s;&]/.test(text.charAt(end))) {

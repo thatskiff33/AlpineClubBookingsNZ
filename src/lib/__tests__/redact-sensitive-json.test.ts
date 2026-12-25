@@ -640,6 +640,8 @@ describe("redact-sensitive-json", () => {
       ["quotes, holding a space", 'Authorization: Bearer "p@ hush", got 401', 'Authorization: Bearer "[REDACTED]", got 401'],
       ["quotes, holding a comma", "Authorization: Bearer 'p,hush' was sent", "Authorization: Bearer '[REDACTED]' was sent"],
       ["a character no token has", "Authorization: Bearer p@hush, got 401", "Authorization: Bearer [REDACTED], got 401"],
+      ["a word with a quote in it", "Authorization: Bearer p'hush was sent", "Authorization: Bearer [REDACTED] was sent"],
+      ["quotes, before other words", `Bearer "${VALUE} has expired"`, 'Bearer "[REDACTED] has expired"'],
     ])("hides a Bearer value in %s", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
       expect(redactSensitiveText(redacted)).toBe(redacted);
@@ -692,6 +694,14 @@ describe("redact-sensitive-json", () => {
     ])("hides a bracket that is part of the value: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
       expect(redactSensitiveText(line, { blankTextBeforeJson: true })).toBe(redacted);
+    });
+
+    it.each([
+      ["password=ab[c was refused because the account is locked", "password=[REDACTED] was refused because the account is locked"],
+      ['password: ab{c was refused {"Message":"Due date is required"}', 'password:[REDACTED] was refused {"Message":"Due date is required"}'],
+      ["password=ab[c failed\n    at login (src/a.ts:1)\n    at y] done", "password=[REDACTED] failed\n    at login (src/a.ts:1)\n    at y] done"],
+    ])("ends a value at its word when a bracket in it does not close: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
     });
 
     it.each([
@@ -754,9 +764,15 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line, { blankTextBeforeJson: true })).toBe(redacted);
     });
 
+    it("hides a second credential joined on to one that holds a number", () => {
+      expect(redactSensitiveText(`newPassword=0211234567:Bearer ${VALUE} was refused {"status":400}`)).toBe(
+        '[REDACTED] [REDACTED] was refused {"status":400}'
+      );
+    });
+
     it("still judges the line by an address or a number it hides", () => {
       for (const value of ["jane@example.test", "0211234567"]) {
-        for (const name of ["newPassword=", "secret: ", "password: password: ", "Authorization: Basic ", 'Authorization: Bearer "', "token: Bearer ("]) {
+        for (const name of ["newPassword=", "secret: ", "password: password: ", "x-mcp-principal=", "Authorization: Basic ", 'Authorization: Bearer "', "token: Bearer ("]) {
           expect(redactSensitiveText(`${name}${value} used by Jane`)).toBe("[REDACTED]");
           const beforeJson = redactSensitiveText(`${name}${value} was refused {"status":400}`);
           expect(beforeJson).toMatch(/\[REDACTED\]"? was refused \{"status":400\}$/);
