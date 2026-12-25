@@ -282,6 +282,13 @@ the new default so it quotes `{{amountDue}}`.
 `{{promoCode}}` names every code, comma-separated (#3828). A booking with one
 code reads exactly as before.
 
+The **Admin Email Withheld** alert, sent when a booking's **No emails** setting
+could not be read, needs both `{{withheldOutcome}}` and `{{withheldWhatToDo}}`
+in your own wording. They say whether the app sends the email again by itself
+and what to do, which differs from one email to the next, so the page does not
+save wording that leaves either out. Wording you saved for **Admin Email
+Failure** does not change this alert (ALP-1065).
+
 One of these blocks is several lines at once: **`{{ical}}`** on the Booking
 Confirmed message renders a short add-to-calendar section — a link that
 downloads the stay as a calendar file (`.ics`), plus links for Google Calendar
@@ -697,7 +704,9 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > the **No emails** switch could not be read, this alert is sent as well as
 > the existing **An email to a member could not be sent** alert, which goes to
 > a different group of officers; the existing one is not retried if it fails,
-> so this one makes sure the booking-review officers hear.
+> so this one makes sure the booking-review officers hear. (Since ALP-1065 the
+> existing alert says whether the app sends the held-back email again by itself.
+> It never does for a booking confirmation, so that one asks for a fresh copy.)
 >
 > Nothing changes for the other ways a booking is confirmed: an officer's
 > charge of a saved card, an officer's confirmation of pending guests (which

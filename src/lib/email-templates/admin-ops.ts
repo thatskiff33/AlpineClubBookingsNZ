@@ -21,6 +21,11 @@ import {
   multilineBlock,
   paragraph,
 } from "./layout";
+import {
+  CHECK_FOR_A_NEWER_COPY,
+  WITHHELD_EMAIL_WORDING,
+  type WithheldEmailNextStep,
+} from "@/lib/email/withheld-next-step";
 import { emailPalette } from "@/lib/email-theme";
 import {
   FOOD_ORDER_NO_NOTE_TEXT,
@@ -314,7 +319,7 @@ export function adminEmailDeliveryFailedTemplate(data: {
     return layout(`
       ${heading("Email Delivery Permanently Failed")}
       ${paragraph(
-        `${who} was never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. Some features send it again themselves, so check the recipient has not had a newer copy before you send a fresh one.`,
+        `${who} was never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. ${CHECK_FOR_A_NEWER_COPY}`,
       )}
     `);
   }
@@ -327,14 +332,9 @@ export function adminEmailDeliveryFailedTemplate(data: {
 }
 
 /**
- * `admin-email-failure`, as the FAIL-CLOSED path sends it: a booking's
- * "No emails" flag could not be read, so the message was withheld rather than
- * risk sending one that was meant to be held back (#2258).
- *
- * A second body under the same registry key, which is pre-existing: the key
- * has always carried two different messages. It has no `REGISTRY_KEY_RENDERERS`
- * row of its own because that map is one renderer per key; the render gate
- * still pins it, because the gate walks every exported function in this module.
+ * `admin-email-withheld`: a booking's "No emails" flag could not be read, so the
+ * message was withheld rather than risk sending one that was meant to be held
+ * back (#2258).
  *
  * Moved out of `src/lib/email/core.ts` (#2689). That module already
  * reaches this layer — `core.ts` imports `email-message-renderer`, which
@@ -346,21 +346,24 @@ export function adminEmailDeliveryFailedTemplate(data: {
  * are escaped and the body uses the shared club shell.
  */
 export function adminEmailWithheldTemplate(data: {
+  /** The email's human name (`withheldEmailDisplayName`). */
+  emailName: string;
   templateName: string;
   bookingId: string;
+  nextStep: WithheldEmailNextStep;
 }): string {
+  const { outcome, whatToDo } = WITHHELD_EMAIL_WORDING[data.nextStep];
   return layout(`
     ${heading("Email Withheld")}
-    ${paragraph(
-      "An email to a member was NOT sent and will NOT be retried automatically.",
-    )}
+    ${paragraph(outcome)}
     ${infoTable([
+      { label: "Email", value: escapeHtml(data.emailName) },
       { label: "Template", value: escapeHtml(data.templateName) },
       { label: "Booking", value: escapeHtml(data.bookingId) },
     ])}
     ${paragraph(
-      `The booking's "No emails" setting could not be read, so the system withheld the message rather than risk sending one that was meant to be held back. ` +
-        "The setting itself may well be off — check the booking, then re-send the message if it is.",
+      `The booking's "No emails" setting could not be read, so the app held the email back rather than risk sending one that was meant to be withheld. The setting itself may well be off.`,
     )}
+    ${paragraph(whatToDo)}
   `);
 }
