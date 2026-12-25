@@ -7,10 +7,11 @@
  * Each write handler parsed the reply as JSON before checking `ok`, so an HTML
  * error page from the proxy in front of the app reached the officer as a JSON
  * parse error. The list read showed the browser's own words for a dropped
- * connection and never the route's sentence. Each now throws the refusal through `apiRefusalFromResponse`: the
- * route's own sentence when it sent one, this screen's fallback otherwise, and
- * the fallback again when the request never arrives. A 403 keeps its own
- * permission sentence (pinned in lodge-config-action-attention.test.tsx).
+ * connection and never the route's sentence. Each now shows the route's own
+ * sentence for a 4xx and for the busy lodge lock's 503 (ALP-1100), this screen's
+ * fallback otherwise, and the fallback again when the request never arrives. A
+ * 403 keeps its own permission sentence (pinned in
+ * lodge-config-action-attention.test.tsx).
  */
 
 import "@testing-library/jest-dom/vitest";
@@ -33,6 +34,7 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => ({
   useAdminAreaEditAccess: () => true,
 }));
 
+import { TRANSACTION_CONTENDED_CODE, TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response";
 import ChoresPage from "../page";
 
 const LODGE = { id: "lodge-1", name: "Lodge One", slug: "lodge-one", active: true };
@@ -53,6 +55,9 @@ const CHORE = {
   frequencyDaysOfWeek: [],
   active: true,
 };
+
+const busyReply = () =>
+  Response.json({ error: TRANSACTION_CONTENDED_MESSAGE, code: TRANSACTION_CONTENDED_CODE }, { status: 503 });
 
 type Answer = () => Response | Promise<Response>;
 
@@ -85,6 +90,13 @@ async function createChore(answer: Answer) {
   return fetchMock;
 }
 
+async function editChore(answer: Answer) {
+  stubFetch((url, method) => url === "/api/admin/chores/chore-1" && method === "PUT", answer);
+  render(<ChoresPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Edit$/i }));
+  fireEvent.click(screen.getByRole("button", { name: /Update Chore/i }));
+}
+
 async function deleteChore(answer: Answer) {
   const fetchMock = stubFetch((url, method) => url === "/api/admin/chores/chore-1" && method === "DELETE", answer);
   render(<ChoresPage />);
@@ -112,6 +124,12 @@ describe("Chores: a refused save says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await createChore(answer)), fallback: "Failed to save" });
   itWordsA403Save({ submit: async (answer) => void (await createChore(answer)) });
 
+  it("says the lodge is busy and nothing was saved when an edit is contended", async () => {
+    await editChore(busyReply);
+    expect(await screen.findByText(TRANSACTION_CONTENDED_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByLabelText("Chore Name")).toHaveValue(CHORE.name);
+  });
+
   it("closes the form and reloads the list after a successful save", async () => {
     const fetchMock = await createChore(() => Response.json(CHORE, { status: 201 }));
     await waitFor(() => expect(screen.queryByLabelText("Chore Name")).not.toBeInTheDocument());
@@ -124,6 +142,11 @@ describe("Chores: a refused delete says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await deleteChore(answer)), fallback: "Failed to delete" });
   itWordsA403Save({ submit: async (answer) => void (await deleteChore(answer)) });
 
+  it("says the lodge is busy and nothing was saved", async () => {
+    await deleteChore(busyReply);
+    expect(await screen.findByText(TRANSACTION_CONTENDED_MESSAGE)).toBeInTheDocument();
+  });
+
   it("reloads the list after a successful delete", async () => {
     const fetchMock = await deleteChore(() => Response.json({ success: true }));
     await waitFor(() => expect(listCalls(fetchMock)).toHaveLength(2));
@@ -134,6 +157,11 @@ describe("Chores: a refused delete says why", () => {
 describe("Chores: a refused active toggle says why", () => {
   itShowsEveryRefusal({ submit: async (answer) => void (await toggleChore(answer)), fallback: "Failed to update" });
   itWordsA403Save({ submit: async (answer) => void (await toggleChore(answer)) });
+
+  it("says the lodge is busy and nothing was saved", async () => {
+    await toggleChore(busyReply);
+    expect(await screen.findByText(TRANSACTION_CONTENDED_MESSAGE)).toBeInTheDocument();
+  });
 
   it("reloads the list after a successful toggle", async () => {
     const fetchMock = await toggleChore(() => Response.json({ ...CHORE, active: false }));
