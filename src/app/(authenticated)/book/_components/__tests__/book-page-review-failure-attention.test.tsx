@@ -14,6 +14,7 @@ import {
   BOOKING_EXCEPTION_REQUEST_ID,
   BOOKING_WIZARD_ERROR_ID,
 } from "@/components/book/booking-wizard-types";
+import { BOOKING_ATTEMPT_DIFFERENT_CODE, differentAttemptMessage } from "@/lib/booking-create-attempt";
 
 // #4945. The review step is several screens long on a phone, and its buttons are
 // the last thing on it. A refusal used to land in a static block at the very top
@@ -243,6 +244,24 @@ describe("review-step failures land where the member is looking (#4945)", () => 
     await expectRecoveryAlertToHoldFocus(errorBox());
     // One assertive region for the wizard: the box is it.
     expect(screen.getAllByRole("alert")).toEqual([errorBox()]);
+  });
+
+  it("offers the booking an earlier press made when this one asked for something else", async () => {
+    // ALP-1093 (`INV-PAY-181`): the sentence says "open that booking", so it can.
+    const error = differentAttemptMessage("1 Aug 2026 to 3 Aug 2026");
+    await renderOnReviewStep({
+      status: 409,
+      body: { error, code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Payment" }));
+
+    await waitFor(() => expect(errorBox()).toHaveTextContent(error));
+    await expectRecoveryAlertToHoldFocus(errorBox());
+    expect(screen.getByRole("link", { name: "Open that booking" })).toHaveAttribute(
+      "href",
+      "/bookings/booking-1",
+    );
   });
 
   it("focuses the error box when the connection drops before the reply", async () => {

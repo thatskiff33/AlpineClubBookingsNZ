@@ -46,6 +46,7 @@ function work(overrides: Partial<SavedWizardWork> = {}): SavedWizardWork {
     selectedWorkPartyEventId: null,
     waitlistAlternateLodgeIds: [],
     selfSeedSettled: true,
+    attemptKey: null,
     ...overrides,
   };
 }
@@ -83,6 +84,15 @@ describe("booking wizard work storage (#4950)", () => {
     },
   );
 
+  // `INV-PAY-181`: a press after a reload has to say which press it repeats.
+  it("keeps the key of a press the server has not answered for, but nothing that is not one", () => {
+    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    saveWizardWork(work({ attemptKey }));
+    expect(loadWizardWork("member-1")).toEqual(work({ attemptKey }));
+    saveWizardWork(work({ attemptKey: "1" }));
+    expect(loadWizardWork("member-1")).toEqual(work({ attemptKey }));
+  });
+
   it("does not keep the payment method, which is payment state", () => {
     saveWizardWork({ ...work(), paymentMethod: "internet_banking" } as SavedWizardWork);
     expect(window.sessionStorage.getItem(STORAGE_KEY)).not.toContain("paymentMethod");
@@ -108,7 +118,7 @@ describe("booking wizard work storage (#4950)", () => {
     expect(loadWizardWork("member-2")).toBeNull();
     expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull();
 
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...work(), version: 2 }));
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...work(), version: 1 }));
     expect(loadWizardWork("member-1")).toBeNull();
     expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull();
 
@@ -127,7 +137,7 @@ describe("booking wizard work storage (#4950)", () => {
       expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull();
       window.sessionStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ ...work(bad), version: 1 }),
+        JSON.stringify({ ...work(bad), version: 2 }),
       );
       expect(loadWizardWork("member-1")).toBeNull();
       expect(window.sessionStorage.getItem(STORAGE_KEY)).toBeNull();
@@ -162,7 +172,8 @@ describe("reconcileRestoredWork (#4950)", () => {
     ["reversed", "2026-08-03", "2026-08-01"],
     ["empty", "2026-08-01", "2026-08-01"],
   ])("drops %s dates and what hangs off them, keeping the party", (_label, checkIn, checkOut) => {
-    const restored = reconcileRestoredWork(work({ checkIn, checkOut }), context);
+    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    const restored = reconcileRestoredWork(work({ checkIn, checkOut, attemptKey }), context);
     expect(restored).toMatchObject({
       checkIn: null,
       checkOut: null,
@@ -171,6 +182,7 @@ describe("reconcileRestoredWork (#4950)", () => {
       multiDateRangesEnabled: false,
       expectedArrivalTime: "18:00",
     });
+    expect(restored?.attemptKey).toBe(attemptKey);
     expect(restored?.guests).toEqual([
       work().guests[0],
       { firstName: "Sam", lastName: "Friend", ageTier: "CHILD", isMember: false },

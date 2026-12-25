@@ -103,6 +103,7 @@ function savedWork(overrides: Partial<SavedWizardWork> = {}): SavedWizardWork {
     selectedWorkPartyEventId: null,
     waitlistAlternateLodgeIds: [],
     selfSeedSettled: true,
+    attemptKey: null,
     ...overrides,
   };
 }
