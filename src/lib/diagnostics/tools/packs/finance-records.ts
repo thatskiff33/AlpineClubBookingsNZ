@@ -114,6 +114,7 @@ import {
   untrustedTextOrNull,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_PAYMENT_SUMMARY_TOOL_ID =
   "diagnostics.payment_diagnostic_summary";
@@ -1063,10 +1064,9 @@ const FINANCE_AUDIT_ROW_LIMIT = 18;
  * concerned; for the seven subjects above it is a payment, booking, invoice,
  * contact, allocation, task or subscription id. It is used here as a PREDICATE
  * against an id the caller already supplied — so the tool discloses which events
- * touched a record the operator is already looking at, and never enumerates. It
- * is NOT projected: the row carries the audit row's own id as its evidence
- * reference, and echoing the caller's own argument back on every row would only
- * spend the entry's byte ceiling.
+ * touched a record the operator is already looking at, and never enumerates. It is
+ * NOT projected: the row carries the audit row's own id as its evidence reference,
+ * and echoing the argument back would only spend the byte ceiling.
  *
  * `memberId` and `subjectMemberId`, the free text (`summary`, `details`), the
  * arbitrary `metadata` JSON, and `ipAddress`/`userAgent` all remain ungranted,
@@ -1136,7 +1136,7 @@ const financeAuditHistory = defineDiagnosticsTool<FinanceAuditArgs>({
   ],
   project: (row) => ({
     eventRef: recordRefOrNull(row.event_ref) ?? "",
-    action: stableCodeOrNull(row.action_code),
+    action: projectAuditActionCode(row.action_code),
     categoryCode: stableCodeOrNull(row.category_code),
     severityCode: stableCodeOrNull(row.severity_code),
     outcomeCode: stableCodeOrNull(row.outcome_code),

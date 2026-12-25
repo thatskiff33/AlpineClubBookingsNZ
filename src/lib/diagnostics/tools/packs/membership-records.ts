@@ -262,6 +262,7 @@ import {
   STORED_EVIDENCE_DISCLOSURE,
   utcInstant,
 } from "./finance-shared";
+import { projectAuditActionCode } from "./support-correlation";
 
 export const DIAGNOSTICS_MEMBER_SUMMARY_TOOL_ID =
   "diagnostics.member_diagnostic_summary";
@@ -1063,8 +1064,7 @@ type MembershipAuditArgs = z.infer<typeof membershipAuditArgsSchema>;
  * `entityId` is a PREDICATE against an id the caller already supplied, so the entry
  * discloses which events touched a record the operator is already looking at and
  * never enumerates. It is NOT projected: the row carries the audit row's own id as
- * its evidence reference, and echoing the caller's own argument back on every row
- * would only spend the byte ceiling.
+ * its evidence reference, and echoing the argument back would only spend bytes.
  *
  * `memberId` and `subjectMemberId`, the free text (`summary`, `details`), the
  * arbitrary `metadata` JSON and `ipAddress`/`userAgent` all stay ungranted, exactly as
@@ -1128,7 +1128,7 @@ const memberAuditHistory = defineDiagnosticsTool<MembershipAuditArgs>({
   ],
   project: (row) => ({
     eventRef: recordRefOrNull(row.event_ref) ?? "",
-    action: stableCodeOrNull(row.action_code),
+    action: projectAuditActionCode(row.action_code),
     categoryCode: stableCodeOrNull(row.category_code),
     severityCode: stableCodeOrNull(row.severity_code),
     outcomeCode: stableCodeOrNull(row.outcome_code),

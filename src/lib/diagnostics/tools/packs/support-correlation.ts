@@ -333,8 +333,8 @@ function projectRequestId(value: unknown): string | null {
 /**
  * A stored action code: whole when `actionCode` would take it back, the same sentinel
  * otherwise. `ACTION_CODE` IS `REQUEST_ID`, so this is that projection under its own
- * name. `audit-actor.ts` uses it too, so one event reads the same from both, and not
- * `stableCodeOrNull`, whose 48 characters are shorter than some real codes.
+ * name. `audit-actor.ts` and the three per-record histories use it too, so one event
+ * reads the same everywhere. `stableCodeOrNull` stops at 48; some real codes do not.
  */
 export function projectAuditActionCode(value: unknown): string {
   return projectRequestId(value) ?? "";
