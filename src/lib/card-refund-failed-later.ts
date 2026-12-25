@@ -100,7 +100,7 @@ import { createAuditLog } from "@/lib/audit";
 import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
-import { failedLaterAlertMessage, failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -134,7 +134,6 @@ import {
 } from "@/lib/payment-recovery-keys";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
-import { formatCents } from "@/lib/utils";
 
 /**
  * The cutoff (#4104 review, ops 8): the migration that shipped this release.
@@ -157,32 +156,6 @@ export type FailedLaterRefundInput = {
 
 /** How the ledger writer saw it fail (see the module comment). */
 export type FailedLaterKind = "transition" | "replayed";
-
-/** A decision about one failed-later refund, for the alert after commit. */
-export type FailedLaterCardRefundDebt = {
-  /**
-   * `raised-dead`: a retry that failed too; `raised-backlog`: made before the
-   * cutoff; `raised-after-paid-another-way` (#4210): the row that made it was
-   * closed "Paid another way"; `raised-debt-may-have-moved` (#5535): one of the
-   * debts it could have been sent for has moved to another row; `raised-may-be-paid`
-   * (#5535): another refund may have paid the same debt, or the booking's money was
-   * worked out while both counted; `re-planned-dead`: moved on a row whose retries
-   * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
-   * now pays the debt; `not-resent`: not the club's refund for this booking -
-   * nothing is owed here; `not-resent-answered` (#5535): one an officer said
-   * paid no debt here, so a debt it was once matched to is owed on its own;
-   * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
-   * on another card refund (`operationId`), which is the one owed now;
-   * `owed-where-counted` (#5535): by its amount it had counted on an open row
-   * (`operationId`) that did not send it, which owes that again.
-   */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
-  operationId: string | null;
-  bookingId: string;
-  paymentIntentId: string | null;
-  amountCents: number;
-  stripeRefundId: string;
-};
 
 /** What the ledger writer does next: the decisions to alert, and the refunds its caller must read as refused. */
 export type FailedLaterDecisions = { debts: FailedLaterCardRefundDebt[]; readAsRefused: string[] };
@@ -704,39 +677,4 @@ export async function keepFailedLaterCardRefundsOwed(
   const { settleNoneNeededAfterFailure } = await import("@/lib/card-refund-void-settle");
   await settleNoneNeededAfterFailure(tx, paymentId, failedCents);
   return decisions;
-}
-
-/**
- * The officers' alert, once per decision, after the commit that wrote it.
- * Never throws: the debt is already owed. Limit: no outcome is stored as an
- * alert owed, so a process that stops between the commit and this sends none.
- * For the two a row raised here does not show (`owed-elsewhere`,
- * `owed-where-counted`, #5535), the row that owes the money is then what says
- * so, and the audit log where the failed refund's own debt owes nothing.
- */
-export async function alertFailedLaterCardRefunds(debts: ReadonlyArray<FailedLaterCardRefundDebt>): Promise<void> {
-  if (debts.length === 0) return;
-  try {
-    const [{ clubFormatValues }, { alertPaymentRecoveryOfficers }] = await Promise.all([
-      import("@/lib/club-format-server"),
-      import("@/lib/payment-recovery-alert"),
-    ]);
-    const format = await clubFormatValues();
-    for (const debt of debts) {
-      await alertPaymentRecoveryOfficers(
-        {
-          bookingId: debt.bookingId,
-          operationId: debt.operationId ?? undefined,
-          amountCents: debt.amountCents,
-          paymentIntentId: debt.paymentIntentId ?? "",
-          errorMessage: failedLaterAlertMessage(debt, formatCents(debt.amountCents, format)),
-        },
-        format,
-      ).catch((err: unknown) =>
-        logger.error({ err, operationId: debt.operationId }, "Could not alert the officers to a card refund that failed later (#4104)"),
-      );
-    }
-  } catch (err) {
-    logger.error({ err }, "Could not alert the officers to card refunds that failed later (#4104)");
-  }
 }

@@ -13,14 +13,14 @@ vi.mock("@/lib/club-format-server", async () => ({
 
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
 import {
-  alertFailedLaterCardRefunds,
   FailedLaterRefundHeldError,
   keepFailedLaterCardRefundOwed,
   keepFailedLaterCardRefundsOwed,
-  type FailedLaterCardRefundDebt,
   type FailedLaterKind,
   type FailedLaterRefundInput,
 } from "@/lib/card-refund-failed-later";
+import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-alert";
+import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
   bookingModificationRefundReasonForKeyPrefix,

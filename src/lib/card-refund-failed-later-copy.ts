@@ -3,8 +3,33 @@
  * on the row that owes it again, and in the officers' alert. Pure.
  */
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
-import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
+
+/** A decision about one failed-later refund, for the alert after commit. */
+export type FailedLaterCardRefundDebt = {
+  /**
+   * `raised-dead`: a retry that failed too; `raised-backlog`: made before the
+   * cutoff; `raised-after-paid-another-way` (#4210): the row that made it was
+   * closed "Paid another way"; `raised-debt-may-have-moved` (#5535): one of the
+   * debts it could have been sent for has moved to another row; `raised-may-be-paid`
+   * (#5535): another refund may have paid the same debt, or the booking's money was
+   * worked out while both counted; `re-planned-dead`: moved on a row whose retries
+   * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
+   * now pays the debt; `not-resent`: not the club's refund for this booking -
+   * nothing is owed here; `not-resent-answered` (#5535): one an officer said
+   * paid no debt here, so a debt it was once matched to is owed on its own;
+   * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
+   * on another card refund (`operationId`), which is the one owed now;
+   * `owed-where-counted` (#5535): by its amount it had counted on an open row
+   * (`operationId`) that did not send it, which owes that again.
+   */
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
+  operationId: string | null;
+  bookingId: string;
+  paymentIntentId: string | null;
+  amountCents: number;
+  stripeRefundId: string;
+};
 
 /** Where the treasurer closes a row the app will not ask Stripe for again (#4104 review, D1). */
 const CLOSE_IT_WHERE = `close it under "${DEAD_CARD_REFUNDS_TITLE}" in Stuck States`;
