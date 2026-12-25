@@ -5331,19 +5331,17 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   dashboard. The debt is owed again only once both have failed.
 - **While the refund that closed the debt counts, the other's failure raises
   nothing**, only an audit row. Nor does it where a row already owes the debt.
-  When that one fails first, a row is raised, and the runner finds the app's own
-  and holds (`INV-PAY-147`).
-- **Which debt a refund was made for** is read from the marks: its runner
-  metadata, its slice key, `madeRefundId` and the owed figure's own attribution
+  When the one that closed it fails first, a row is raised, and the runner finds
+  the app's own and holds (`INV-PAY-147`).
+- **Which debt a refund was made for** is read from its runner metadata, slice key, `madeRefundId` and the owed figure's own attribution
   (`failedRefundDebtStillPaid`), by no second rule.
 - **Nothing is decided over a row that may be sending it**, whichever row the
   amounts counted it on (`rowSendingRefund`): it must not close on a failed refund.
 - **What is not certain is held**: a row raised dead (`raised-may-be-paid`),
   never sent, the officers told once. That is where
   - only an amount says another refund paid it, or two debts could have made it;
-  - the booking was cancelled, edited or refunded while both counted, or a change
-    may be under way (`moneySizedSince`): that used the second refund, so the
-    member can be short;
+  - the booking was cancelled, edited or refunded while both counted, or may be
+    changing now (`moneySizedSince`): that used the second refund;
   - an equal refund counts and pays nothing the app knows of (`equalRefundPaysNothingKnown`);
   - the slice a failure frees on an open row would read as paid by a refund that
     may be spent. The slice is marked, and the failure's own row owes it.
