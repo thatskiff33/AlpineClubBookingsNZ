@@ -1,0 +1,54 @@
+import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
+
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
+import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
+import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
+
+/**
+ * #5535 (`INV-PAY-176`): WHETHER ANYTHING ON THE BOOKING WAS SIZED WHILE A CARD REFUND COUNTED.
+ *
+ * A debt refunded twice leaves the member with more than it was for, and the payment holding less. A cancellation, an
+ * edit or another refund worked out in that time gives back only what was left, so it has used the second refund. If that
+ * refund then fails, the debt it was made for is still paid, but the member is short all the same. How short, the app
+ * cannot work back: that depends on what each of them would have given. So this says only that one happened since
+ * `since`, when the app first recorded the refund, and the failure is held for an officer
+ * (`card-refund-failed-later.ts`). Read under the Payment row, which everything that sizes a refund by what the payment
+ * has given back takes before it reads that.
+ *
+ * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
+ */
+export async function moneySizedSince(
+  tx: Prisma.TransactionClient,
+  { paymentId, bookingId, stripeRefundId, since }: { paymentId: string; bookingId: string; stripeRefundId: string; since: Date | null },
+): Promise<boolean> {
+  if (since === null) return true;
+  const made = { gte: since };
+  const cancellations = await tx.bookingEvent.findMany({ where: { bookingId, type: BookingEventType.CANCELLED }, select: { occurredAt: true } });
+  if (cancellations.some(({ occurredAt }) => occurredAt >= since)) return true;
+  // The event is best effort on some doors, so a cancelled booking with none is read as cancelled since.
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
+  if (booking?.status === BookingStatus.CANCELLED && cancellations.length === 0) return true;
+  if ((await tx.bookingModification.count({ where: { bookingId, createdAt: made } })) > 0) return true;
+  if ((await tx.manualRefundTask.count({ where: { bookingId, createdAt: made } })) > 0) return true;
+  if ((await tx.memberCredit.count({ where: { sourceBookingId: bookingId, createdAt: made } })) > 0) return true;
+  const rows = await tx.paymentRecoveryOperation.findMany({
+    where: { paymentId, ...CARD_REFUND_OPERATION_WHERE },
+    select: { idempotencyKey: true, status: true, allocationPlan: true, createdAt: true, succeededAt: true },
+  });
+  const named = new Set([stripeRefundId]);
+  for (const row of rows) {
+    const plan = parseRefundAllocationPlan(row.allocationPlan);
+    for (const id of madeRefundIdsOfPlan(plan)) named.add(id);
+    for (const slice of plan ?? []) for (const id of slice.ownRefundIds ?? []) named.add(id);
+    // A row raised for a failure, or that carries a debt on, sized nothing: it is an older debt.
+    const olderDebt = cardRefundFailedLaterRefundId(row.idempotencyKey) !== null || cardRefundStillOwedSource(row.idempotencyKey) !== null;
+    if (!olderDebt && row.createdAt >= since) return true;
+    // Closed since with a slice no refund is marked on: what the payment had left may have capped what it was closed for.
+    const closed = !isOpenCardRefundOperationStatus(row.status) && row.succeededAt !== null && row.succeededAt >= since;
+    if (closed && (plan === null || plan.some((slice) => slice.madeRefundId === undefined && slice.owedAgain === undefined))) return true;
+  }
+  // A refund made since that no row is marked with: a door that keeps no row, or a person, sent it.
+  const refunds = await tx.paymentRefund.findMany({ where: { paymentId, createdAt: made }, select: { stripeRefundId: true, status: true } });
+  return refunds.some((refund) => isRecordedRefundStatus(refund.status) && !named.has(refund.stripeRefundId));
+}

@@ -25,6 +25,12 @@ const PAID_ANOTHER_WAY_CHECK = `The bank transfer that close recorded may alread
 /** #5535: what an officer does with a refund that two card refunds could have sent, one of them now owed on another row. */
 const DEBT_MAY_HAVE_MOVED_CHECK = `More than one card refund on this booking could have made it, and what one of them owed was moved to a card refund of its own, so it may be owed there already and is not asked for again automatically. Check this booking's other card refunds and the bank before paying. If the member is still owed it, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${HELD_ROW_NOTHING_LEFT_OWED_ADVICE}`;
 
+/**
+ * #5535: what an officer does with a refund whose debt another refund may have paid already: only the amounts say so, or the
+ * booking's money was worked out while both counted.
+ */
+const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have paid the member what it was for, or the booking may have been cancelled, changed or refunded while both of them counted, so the app cannot tell what is still owed and it is not asked for again automatically. Add up what the member has had back, by card and by bank transfer, and compare it with what they were due back before paying. If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${HELD_ROW_NOTHING_LEFT_OWED_ADVICE}`;
+
 /** What the row says, for a person reading it; nothing parses it. */
 export function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {
   if (outcome === "raised-dead") {
@@ -38,6 +44,9 @@ export function failedLaterLastError(refundId: string, outcome: FailedLaterCardR
   }
   if (outcome === "raised-debt-may-have-moved") {
     return `Stripe reported refund ${refundId} failed. ${DEBT_MAY_HAVE_MOVED_CHECK} (#5535).`;
+  }
+  if (outcome === "raised-may-be-paid") {
+    return `Stripe reported refund ${refundId} failed. ${DEBT_MAY_BE_PAID_CHECK} (#5535).`;
   }
   // #4104 review (D7): a row whose retries are already spent is never claimed again.
   if (outcome === "re-planned-dead") {
@@ -74,6 +83,8 @@ export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount:
       return `Stripe reported a card refund of ${amount} failed after the card refund that made it, or one raised for the same debt, was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK}.`;
     case "raised-debt-may-have-moved":
       return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_HAVE_MOVED_CHECK}.`;
+    case "raised-may-be-paid":
+      return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_BE_PAID_CHECK}.`;
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. ${NO_SECOND_XERO_NOTE}`;

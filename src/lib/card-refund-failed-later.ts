@@ -78,10 +78,13 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
+import { failedRefundDebtStillPaid, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -97,6 +100,7 @@ import {
   openRowsOwingMore,
   parseRefundAllocationPlan,
   recordedAfterClose,
+  type CardRefundOwedPaymentRow,
 } from "@/lib/open-card-refund-owed";
 import {
   isPaymentRecoveryOperationExhausted,
@@ -109,6 +113,7 @@ import {
   cardRefundStillOwedSource,
   nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
+import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
 import { formatCents } from "@/lib/utils";
@@ -141,7 +146,9 @@ export type FailedLaterCardRefundDebt = {
    * `raised-dead`: a retry that failed too; `raised-backlog`: made before the
    * cutoff; `raised-after-paid-another-way` (#4210): the row that made it was
    * closed "Paid another way"; `raised-debt-may-have-moved` (#5535): one of the
-   * debts it could have been sent for has moved to another row; `re-planned-dead`: moved on a row whose retries
+   * debts it could have been sent for has moved to another row; `raised-may-be-paid`
+   * (#5535): another refund may have paid the same debt, or the booking's money was
+   * worked out while both counted; `re-planned-dead`: moved on a row whose retries
    * are already spent; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
    * paid no debt here, so a debt it was once matched to is owed on its own;
@@ -150,7 +157,7 @@ export type FailedLaterCardRefundDebt = {
    * `owed-where-counted` (#5535): its debt had moved to another row, and by its
    * amount it had counted on an open one (`operationId`), which owes that again.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -233,8 +240,11 @@ function sentByRow(row: PaymentRecoveryOperation, refund: FailedLaterRefundInput
   return carriesCardRefundOperationMetadata(row, refund.metadata);
 }
 
+/** The payment as the attribution reads it, this refund failed. */
+type FailedPayment = Omit<CardRefundOwedPaymentRow, "recoveryOperations"> & { recoveryOperations: PaymentRecoveryOperation[] };
+
 /** The open row that counted this refund as made: the slice it moves, or (`sliceIndex` null) a plan-less row that re-derives what it sends. */
-type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null };
+type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null; failed: FailedPayment };
 
 /**
  * #4166: which row made a refund no open row owes, and no closed row is marked
@@ -262,9 +272,22 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * paying row owed an undone match's debt again, the rows that debt came off
  * (`undoneFrom`), which may hold the close; and where the debt it was sent for is
  * now, if an Undo or a part close has moved it since (`movedDebt`), with the
- * open rows that owe more because it failed (`owingMore`).
+ * open rows that owe more because it failed (`owingMore`). `stillPaid`: where it
+ * has not moved, whether another refund pays it, or a row owes it, without this
+ * one (`failedRefundDebtStillPaid`). `recordedAt`: when the app first recorded it.
  */
-type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; raisedForThem: string[]; answered: boolean; undoneFrom: string[]; movedDebt: MovedDebt; owingMore: Array<{ operationId: string; cents: number }> };
+type RaisedOwner = {
+  madeBy: string | null;
+  filledBy: string | null;
+  senderIds: string[];
+  raisedForThem: string[];
+  answered: boolean;
+  undoneFrom: string[];
+  movedDebt: MovedDebt;
+  stillPaid: "paid" | "unclear" | null;
+  owingMore: Array<{ operationId: string; cents: number }>;
+  recordedAt: Date | null;
+};
 
 /**
  * #5535: every row raised because a refund of one of these rows failed
@@ -304,6 +327,8 @@ async function findOwner(
   answeredDebtIds: readonly string[],
   /** #5535: the payment's live answers as they stood before the failure, this refund's included. */
   dashboardRefundAnswers: readonly CardRefundLiveAnswerRow[],
+  /** #5535: the other refunds the same delivery reports failed. */
+  alsoFailing: ReadonlySet<string>,
 ): Promise<OpenOwner | "owed" | RaisedOwner> {
   const refundId = refund.id;
   // #4284: one order on a `createdAt` tie, the owed figure's (`CARD_REFUND_OPERATION_ORDER_BY`).
@@ -316,11 +341,6 @@ async function findOwner(
   // release reads the same rule before it reopens or clears a mark.
   if (cardRefundFailureAlreadyOwed(rows, refundId)) return "owed";
   const open = rows.filter((row) => isOpenCardRefundOperationStatus(row.status));
-  for (const row of open) {
-    const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-    const marked = plan.findIndex((slice) => slice.madeRefundId === refundId);
-    if (marked >= 0) return { row, sliceIndex: marked };
-  }
   // The payment as it stood before the failure: this refund still counted.
   const refunds = await tx.paymentRefund.findMany({
     where: { paymentId: payment.id },
@@ -328,6 +348,11 @@ async function findOwner(
     select: { stripeRefundId: true, paymentTransactionId: true, amountCents: true, status: true, createdAt: true, stripeCreatedAt: true },
   });
   const failed = { ...payment, recoveryOperations: rows, refunds, dashboardRefundAnswers };
+  for (const row of open) {
+    const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+    const marked = plan.findIndex((slice) => slice.madeRefundId === refundId);
+    if (marked >= 0) return { row, sliceIndex: marked, failed };
+  }
   const counted = cardRefundPaymentBeforeFailure(failed, refundId);
   const filled = cardRefundSliceFilledBy(counted, refundId);
   const row = filled ? open.find((each) => each.id === filled.operation.id) : undefined;
@@ -351,18 +376,118 @@ async function findOwner(
     const filledBy = answeredBy?.id ?? filled?.operation.id ?? null;
     const undoneFrom = filledBy ? await undoneMatchRowIds(tx, rows, filledBy) : [];
     const raisedForThem = rowsRaisedFor(rows, [filledBy, ...undoneFrom, ...senderIds]);
-    if (answeredBy) return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, owingMore: [] };
+    if (answeredBy) {
+      // The app's own refund for the same debt may have failed first, and be owed on a row of its own already.
+      const owedTwice = raisedForSameDebt(rows, rowsRaisedFor(rows, [answeredBy.id, ...undoneFrom]), { paymentTransactionId, amountCents: refund.amount });
+      return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: owedTwice ? "unclear" : null, owingMore: [], recordedAt };
+    }
+    const sent = { id: refundId, paymentTransactionId, amountCents: refund.amount, sliceKey: refund.metadata?.[REFUND_SLICE_KEY_METADATA], recordedAt };
     const movedDebt = await whereMovedDebtIs({
       rows,
       carriedTo,
       senderIds,
-      refund: { id: refundId, paymentTransactionId, amountCents: refund.amount, sliceKey: refund.metadata?.[REFUND_SLICE_KEY_METADATA], recordedAt },
+      refund: sent,
       filled: filled && { operationId: filled.operation.id, sliceIndex: filled.sliceIndex },
       paidAnotherWay: (operationIds) => closedPaidAnotherWay(tx, operationIds),
     });
-    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, owingMore: openRowsOwingMore(counted, failed) };
+    const stillPaid = movedDebt === null ? failedRefundDebtStillPaid({ payment: failed, senderIds, refund: sent, alsoFailing }) : null;
+    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, stillPaid, owingMore: openRowsOwingMore(counted, failed), recordedAt };
   }
-  return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null };
+  return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null, failed };
+}
+
+/** The failed refund, as each decision's audit row names it. */
+type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number };
+type Decision = { debt?: FailedLaterCardRefundDebt; readAsRefused?: true };
+
+/**
+ * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already. By its amount or
+ * its note another refund would now pay it (`refundTakingFreedSlice`), and that one is spent: it paid a debt that closed on
+ * it, or something on the booking was sized while both counted (`moneySizedSince`). Or, with none to pay it, a row was
+ * raised for the same debt when the app's own refund failed first.
+ */
+async function freedSliceMayBePaidAlready(
+  tx: Prisma.TransactionClient,
+  { failed, row, sliceIndex, replanned, raisedForThem, refund, failure }: { failed: FailedPayment; row: PaymentRecoveryOperation; sliceIndex: number; replanned: readonly RefundAllocationSlice[]; raisedForThem: readonly string[]; refund: FailedLaterRefundInput; failure: Failure },
+): Promise<boolean> {
+  const takes = refundTakingFreedSlice(failed, { failedRefundId: refund.id, operationId: row.id, sliceIndex, replanned });
+  if (takes) return takes.spent || (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.spareSince }));
+  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, { paymentTransactionId: failure.paymentTransactionId, amountCents: refund.amount });
+}
+
+/** The failure of a refund an open row counted: that row owes it again, by its slice's next key, or (`raise`) it is held on a row of its own. */
+async function owedOnOpenRow(
+  tx: Prisma.TransactionClient,
+  { owner, refund, kind, failure }: { owner: OpenOwner; refund: FailedLaterRefundInput; kind: FailedLaterKind; failure: Failure },
+): Promise<Decision | { raise: RaisedOwner }> {
+  const { row, sliceIndex, failed } = owner;
+  if (sliceIndex === null) {
+    // #4104 review (ML2): a superseded intent's plan-less row asks for what its
+    // charge still holds, which the failure just raised. Its own replay - the
+    // one writer that reads this refund back as counted - is told it failed,
+    // so the row moves its key and asks again rather than closing on it.
+    return kind === "replayed" ? { readAsRefused: true } : {};
+  }
+  const held = row.status === PaymentRecoveryOperationStatus.PROCESSING || isUntouchedPrePersistedRow(row);
+  if (held) {
+    if (kind === "replayed") return { readAsRefused: true };
+    throw new FailedLaterRefundHeldError(refund.id, row.id);
+  }
+  const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
+  const replanned = plan.map((slice, index) => {
+    if (index !== sliceIndex) return slice;
+    return {
+      paymentTransactionId: slice.paymentTransactionId,
+      amountCents: slice.amountCents,
+      stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix),
+      failedRefundIds: [...(slice.failedRefundIds ?? []), refund.id],
+      ...(slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId }),
+      // #5535: a debt an Undo raised stays that debt: its cash held on the other charges, and counted from when it was first raised.
+      ...(slice.undoneRefundId === undefined ? {} : { undoneRefundId: slice.undoneRefundId }),
+      ...(slice.owedSince === undefined ? {} : { owedSince: slice.owedSince }),
+    };
+  });
+  // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.
+  const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId: failure.paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned, by: "failure" });
+  // #5535: where the freed slice would read as paid by a refund that may be spent, or this debt is owed on a row of its own
+  // already, the failure is owed on its own row and held. This slice keeps its mark, which reads as handed over from then.
+  const undoneFrom = await undoneMatchRowIds(tx, failed.recoveryOperations, row.id);
+  const raisedForThem = rowsRaisedFor(failed.recoveryOperations, [row.id, ...undoneFrom]);
+  if (await freedSliceMayBePaidAlready(tx, { failed, row, sliceIndex, replanned: owing, raisedForThem, refund, failure })) {
+    return { raise: { madeBy: row.id, filledBy: row.id, senderIds: [], raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: "unclear", owingMore: [], recordedAt: null } };
+  }
+  const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";
+  // Compare-and-set on what the plan and the outcome were read from (#4104
+  // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
+  // this read is stale.
+  const moved = await tx.paymentRecoveryOperation.updateMany({
+    where: {
+      id: row.id,
+      status: row.status,
+      attempts: row.attempts,
+      nextRetryAt: row.nextRetryAt,
+      allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
+    },
+    data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId) },
+  });
+  if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
+  if (paidBy !== null) {
+    await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${paidBy.stripeRefundId} had already paid the card refund it was recorded against, so nothing more is owed on that one` });
+    // By amount alone that refund had counted on another debt, which nobody was told is owed.
+    const [elsewhere] = paidBy.owedElsewhere;
+    if (!elsewhere) return {};
+    return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
+  }
+  return {
+    debt: {
+      outcome,
+      operationId: row.id,
+      bookingId: row.bookingId,
+      paymentIntentId: row.paymentIntentId,
+      amountCents: plan[sliceIndex]?.amountCents ?? refund.amount,
+      stripeRefundId: refund.id,
+    },
+  };
 }
 
 /**
@@ -378,6 +503,7 @@ export async function keepFailedLaterCardRefundOwed(
     kind,
     paymentIntentId,
     cutoffSeconds,
+    alsoFailing = new Set(),
   }: {
     paymentId: string;
     paymentTransactionId: string;
@@ -386,101 +512,56 @@ export async function keepFailedLaterCardRefundOwed(
     /** The refund's intent, where the writer has it; else the charge's own. */
     paymentIntentId: string | null;
     cutoffSeconds: number | null;
+    /** #5535: the other refunds the same delivery reports failed, each decided on its own. */
+    alsoFailing?: ReadonlySet<string>;
   },
-): Promise<{ debt?: FailedLaterCardRefundDebt; readAsRefused?: true }> {
+): Promise<Decision> {
   const payment = await tx.payment.findUnique({
     where: { id: paymentId },
     select: { id: true, bookingId: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   if (!payment) return {};
-  const failure = { bookingId: payment.bookingId, stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount };
+  const failure: Failure = { bookingId: payment.bookingId, stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount };
   // A dashboard refund recorded as the answer is undone before the owner
   // search. Its mark stays, so an open debt it marked is the one re-planned
   // below; a closed debt it named owes it on a row of its own (INV-PAY-176).
   const answersBefore = await liveDashboardAnswersOf(tx, paymentId);
   const answeredDebtIds = await releaseDashboardAnswersForFailedRefunds(tx, [refund.id], { clearMark: false });
-  const owner = await findOwner(tx, payment, refund, paymentTransactionId, answeredDebtIds, answersBefore);
-  if (owner === "owed") return {};
+  const found = await findOwner(tx, payment, refund, paymentTransactionId, answeredDebtIds, answersBefore, alsoFailing);
+  if (found === "owed") return {};
 
-  if ("row" in owner) {
-    const { row, sliceIndex } = owner;
-    if (sliceIndex === null) {
-      // #4104 review (ML2): a superseded intent's plan-less row asks for what its
-      // charge still holds, which the failure just raised. Its own replay - the
-      // one writer that reads this refund back as counted - is told it failed,
-      // so the row moves its key and asks again rather than closing on it.
-      return kind === "replayed" ? { readAsRefused: true } : {};
-    }
-    const held = row.status === PaymentRecoveryOperationStatus.PROCESSING || isUntouchedPrePersistedRow(row);
-    if (held) {
-      if (kind === "replayed") return { readAsRefused: true };
-      throw new FailedLaterRefundHeldError(refund.id, row.id);
-    }
-    const plan = parseRefundAllocationPlan(row.allocationPlan) ?? [];
-    const replanned = plan.map((slice, index) => {
-      if (index !== sliceIndex) return slice;
-      return {
-        paymentTransactionId: slice.paymentTransactionId,
-        amountCents: slice.amountCents,
-        stripeKeySuffix: nextRefusedRefundKeySuffix(slice.stripeKeySuffix),
-        failedRefundIds: [...(slice.failedRefundIds ?? []), refund.id],
-        ...(slice.madeByOperationId === undefined ? {} : { madeByOperationId: slice.madeByOperationId }),
-        // #5535: a debt an Undo raised stays that debt: its cash held on the other charges, and counted from when it was first raised.
-        ...(slice.undoneRefundId === undefined ? {} : { undoneRefundId: slice.undoneRefundId }),
-        ...(slice.owedSince === undefined ? {} : { owedSince: slice.owedSince }),
-      };
-    });
-    // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.
-    const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned, by: "failure" });
-    const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";
-    // Compare-and-set on what the plan and the outcome were read from (#4104
-    // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
-    // this read is stale.
-    const moved = await tx.paymentRecoveryOperation.updateMany({
-      where: {
-        id: row.id,
-        status: row.status,
-        attempts: row.attempts,
-        nextRetryAt: row.nextRetryAt,
-        allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
-      },
-      data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId) },
-    });
-    if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
-    if (paidBy !== null) {
-      await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${paidBy.stripeRefundId} had already paid the card refund it was recorded against, so nothing more is owed on that one` });
-      // By amount alone that refund had counted on another debt, which nobody was told is owed.
-      const [elsewhere] = paidBy.owedElsewhere;
-      if (!elsewhere) return {};
-      return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
-    }
-    return {
-      debt: {
-        outcome,
-        operationId: row.id,
-        bookingId: row.bookingId,
-        paymentIntentId: row.paymentIntentId,
-        amountCents: plan[sliceIndex]?.amountCents ?? refund.amount,
-        stripeRefundId: refund.id,
-      },
-    };
-  }
+  const onOpenRow = "row" in found ? await owedOnOpenRow(tx, { owner: found, refund, kind, failure }) : { raise: found };
+  if (!("raise" in onOpenRow)) return onOpenRow;
+  const owner = onOpenRow.raise;
 
   // #5535: one an officer said paid no debt (an Undo, or "paid none of these") owes nothing by failing, whatever it
   // names: the debt it was taken for is already owed again.
   const paidNoDebt = !owner.answered && refundsPlacedByMarkOnly(answersBefore).has(refund.id);
-  if (!paidNoDebt && refund.metadata?.bookingId === payment.bookingId && owner.movedDebt === "still-owed") {
-    // #5535: owed, or settled, on the row its debt moved to, so no row is raised. An open row that had counted it by its
-    // amount owes that again by itself, and the officers are told once; with none, nobody has anything to do. The audit
-    // log keeps why, on this transaction.
+  const ours = !paidNoDebt && refund.metadata?.bookingId === payment.bookingId;
+  // #4210 (`INV-PAY-142`): a refund a "Paid another way" close may already have paid back is held first -
+  // a close on any row that may have made it (review F1: every sender, not only the one `madeBy` names,
+  // which is always one of these two), or (#5535) on a row raised for an earlier failure of their debts, on one an
+  // undone debt came off, or on the row a sender's debt has moved to since (`movedDebt`).
+  const paidAnotherWay = async () =>
+    owner.movedDebt === "paid-another-way" || (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds, ...owner.undoneFrom, ...owner.raisedForThem]));
+  let countedWhileSized = false;
+  if (ours && (owner.movedDebt === "still-owed" || (owner.stillPaid === "paid" && !(await paidAnotherWay())))) {
+    // #5535: paid by another refund, or owed (or settled) on another row, so no row is raised. An open row that had counted
+    // it by its amount owes that again by itself, and the officers are told once; with none, nobody has anything to do. The
+    // audit log keeps why, on this transaction. Unless the booking's money was worked out while it counted: then the member
+    // may be short of it all the same, and it is held for a person below.
     if (kind !== "transition") return {};
     const [owing] = owner.owingMore;
-    await auditFailedLaterNotResent(tx, {
-      ...failure,
-      why: `what it was made for had moved to another card refund on this booking, so ${owing ? "no new one is raised: the one that had counted it owes that amount again" : "nothing more is owed"}`,
-    });
-    if (!owing) return {};
-    return { debt: { outcome: "owed-where-counted", operationId: owing.operationId, bookingId: payment.bookingId, paymentIntentId, amountCents: owedElsewhereCents({ owedElsewhere: owner.owingMore }), stripeRefundId: refund.id } };
+    countedWhileSized = !owing && (await moneySizedSince(tx, { paymentId, bookingId: payment.bookingId, stripeRefundId: refund.id, since: owner.recordedAt }));
+    if (!countedWhileSized) {
+      const elsewhere = owner.movedDebt === "still-owed" ? "had moved to another card refund on this booking" : "was paid by another refund, or is owed on another card refund on this booking";
+      await auditFailedLaterNotResent(tx, {
+        ...failure,
+        why: `what it was made for ${elsewhere}, so ${owing ? "no new one is raised: the one that had counted it owes that amount again" : "nothing more is owed"}`,
+      });
+      if (!owing) return {};
+      return { debt: { outcome: "owed-where-counted", operationId: owing.operationId, bookingId: payment.bookingId, paymentIntentId, amountCents: owedElsewhereCents({ owedElsewhere: owner.owingMore }), stripeRefundId: refund.id } };
+    }
   }
   if (paidNoDebt || (!owner.answered && refund.metadata?.bookingId !== payment.bookingId)) {
     // Not the club's to re-send: made by hand in the Stripe dashboard (and
@@ -512,14 +593,12 @@ export async function keepFailedLaterCardRefundOwed(
     logger.error({ stripeRefundId: refund.id, paymentTransactionId }, "A card refund that failed later names no card payment to refund again (#4104)");
     return {};
   }
-  // #4210 (`INV-PAY-142`): a refund a "Paid another way" close may already have paid back is held first -
-  // a close on any row that may have made it (review F1: every sender, not only the one `madeBy` names,
-  // which is always one of these two), or (#5535) on a row raised for an earlier failure of their debts, on one an
-  // undone debt came off, or on the row a sender's debt has moved to since (`movedDebt`).
-  const outcome: FailedLaterCardRefundDebt["outcome"] = owner.movedDebt === "paid-another-way" || (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds, ...owner.undoneFrom, ...owner.raisedForThem]))
+  const outcome: FailedLaterCardRefundDebt["outcome"] = (await paidAnotherWay())
     ? "raised-after-paid-another-way"
     : owner.movedDebt === "unclear"
     ? "raised-debt-may-have-moved"
+    : countedWhileSized || owner.stillPaid === "unclear"
+    ? "raised-may-be-paid"
     : refund.metadata?.reason === CARD_REFUND_FAILED_LATER_REASON
       ? "raised-dead"
       : cutoffSeconds !== null && typeof refund.created === "number" && refund.created < cutoffSeconds
@@ -563,7 +642,18 @@ export async function keepFailedLaterCardRefundOwed(
   };
 }
 
-/** Each refund the ledger writer saw fail later, decided in its transaction, in the order it saw them. */
+/**
+ * #5535: the refunds in the order they are decided: as the writer saw them, but one a row is marked with after the others.
+ * Where two refunds paid one debt and both fail in one delivery, the marked one is the one that owes it. The other first
+ * finds that debt still spoken for, and any row held for it is there when the marked one is decided.
+ */
+async function markedLast<Seen extends { refund: FailedLaterRefundInput }>(tx: Prisma.TransactionClient, paymentId: string, seen: readonly Seen[]): Promise<readonly Seen[]> {
+  if (seen.length < 2) return seen;
+  const marked = refundIdsMarkedOnRows(await tx.paymentRecoveryOperation.findMany({ where: { paymentId, ...CARD_REFUND_OPERATION_WHERE }, orderBy: CARD_REFUND_OPERATION_ORDER_BY }));
+  return [...seen.filter(({ refund }) => !marked.has(refund.id)), ...seen.filter(({ refund }) => marked.has(refund.id))];
+}
+
+/** Each refund the ledger writer saw fail later, decided in its transaction, in the order `markedLast` gives. */
 export async function keepFailedLaterCardRefundsOwed(
   tx: Prisma.TransactionClient,
   {
@@ -581,9 +671,10 @@ export async function keepFailedLaterCardRefundsOwed(
   const decisions: FailedLaterDecisions = { debts: [], readAsRefused: [] };
   if (seen.length === 0) return decisions;
   const cutoffSeconds = await cardRefundFailedLaterCutoffSeconds(tx);
-  for (const { refund, kind } of seen) {
+  const failing = new Set(seen.map(({ refund }) => refund.id));
+  for (const { refund, kind } of await markedLast(tx, paymentId, seen)) {
     const paymentIntentId = stripeReferenceId(refund.payment_intent) ?? fallbackPaymentIntentId ?? null;
-    const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds });
+    const decided = await keepFailedLaterCardRefundOwed(tx, { paymentId, paymentTransactionId, refund, kind, paymentIntentId, cutoffSeconds, alsoFailing: failing });
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }

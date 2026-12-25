@@ -715,16 +715,15 @@ async function resentTwice(debt: Debt) {
       expect(await refundedCents(debt)).toBe(OWED);
     });
 
-    it("KNOWN LIMIT (ALP-1091): sends the second failure when it is recorded before any close, leaving two rows for one debt", async () => {
+    it("raises no second row when the second failure is recorded before any close, so the bank payment that closes the first settles it", async () => {
       const { debt, provider, own, raised } = await heldOnItsOwnRefund();
       await fails(debt, provider, own.id);
-      const second = await raisedFor(own.id);
-      expect(second).toMatchObject({ attempts: 0, status: "PENDING" });
-      expect(await run(second.id)).toBe("succeeded");
-      expect(provider.made).toHaveLength(2);
-      expect(await refundedCents(debt)).toBe(OWED);
-      // The debt is paid once here. The first row still reads as owing, as one debt has two rows.
+      expect((await openRows(debt)).map(({ id }) => id)).toEqual([raised.id]);
       expect(await stillOwed(debt, raised.id)).toBe(OWED);
+      // The first stays held for a person: it was stopped while the app's own refund still counted.
+      expect(await run(raised.id)).toBe("not-claimed");
+      await paidAnotherWay(raised.id);
+      expect([provider.made.length, await openRows(debt)]).toEqual([1, []]);
     });
   });
 
@@ -742,7 +741,7 @@ async function resentTwice(debt: Debt) {
       async function sendAll(debt: Debt) {
         for (let round = 0; round < 3; round += 1) for (const { id } of await openRows(debt)) await run(id);
       }
-      const owedNow = async (debt: Debt) => Promise.all((await openRows(debt)).map(({ id }) => stillOwed(debt, id)));
+      const owedNow = async (debt: Debt) => (await Promise.all((await openRows(debt)).map(({ id }) => stillOwed(debt, id)))).filter((cents) => cents > 0);
 
       /** 40.00 is owed. The app's refund is made and its reply lost; a dashboard refund answers the debt, whose row closes on it. */
       async function refundedTwice(recorded: "before" | "after") {
@@ -811,14 +810,19 @@ async function resentTwice(debt: Debt) {
         return { debt, provider, own, dashboard, edit };
       }
 
-      it("reads 40.00 as owed on the open row when the dashboard refund fails after the cancellation: 60.00 of 100.00 is back", async () => {
-        const { debt, provider, own, dashboard, edit } = await cancelledWhileBothCounted("open");
+      it.each(["open", "closed"] as const)("reads 40.00 as owed, and sends nothing, when only the dashboard refund fails after the cancellation: 60.00 of 100.00 is back, the row %s", async (row) => {
+        const { debt, provider, own, dashboard, edit } = await cancelledWhileBothCounted(row);
         await fails(debt, provider, dashboard.id);
         expect([has(provider), await refundedCents(debt)]).toEqual([6_000, 6_000]);
-        expect((await openRows(debt)).map(({ id }) => id)).toEqual([edit.id]);
-        expect(await stillOwed(debt, edit.id)).toBe(OWED);
-        await expectHeld(provider, edit.id, [own]);
-        expect(await stillOwed(debt, edit.id)).toBe(OWED);
+        const owing = await raisedFor(dashboard.id);
+        expect([await owedNow(debt), await stillOwed(debt, owing.id)]).toEqual([[OWED], OWED]);
+        // On the closed row's debt the runner finds the app's own refund; a row raised beside the open one is never claimed.
+        if (row === "closed") await expectHeld(provider, owing.id, [own]);
+        else expect(owing).toMatchObject({ attempts: 5, lastError: expect.stringContaining("may already have paid the member what it was for") });
+        await sendAll(debt);
+        expect([provider.made.length, has(provider), await owedNow(debt)]).toEqual([2, 6_000, [OWED]]);
+        expect((await openRows(debt)).map(({ id }) => id)).toEqual([owing.id]);
+        expect((await rowOf(edit.id)).status).toBe("SUCCEEDED");
       });
 
       it.each(["open", "closed"] as const)("holds 40.00 for an officer when only the app's own fails after the cancellation, the row %s", async (row) => {
@@ -941,6 +945,7 @@ async function resentTwice(debt: Debt) {
 
     it("holds the row when nothing proves which edit the failed refund paid", async () => {
       const { debt, refunds } = await twoEdits();
+      await db.paymentRecoveryOperation.updateMany({ where: { paymentId: debt.paymentId }, data: { succeededAt: new Date(Date.now() + 1000) } });
       // Made before slices carried their key, so the recorded maker is all there is.
       const failing = { ...refunds[0]!, metadata: Object.fromEntries(Object.entries(refunds[0]!.metadata!).filter(([name]) => name !== REFUND_SLICE_KEY_METADATA)) };
       const provider = stripe(debt, { elsewhere: [failing, refunds[1]!] });

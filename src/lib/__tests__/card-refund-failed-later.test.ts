@@ -101,11 +101,16 @@ function fakeTx({
     manualRefundTask: {
       count: vi.fn<(args: unknown) => Promise<number>>(async (args) => {
         if (!closedRowIds) return closes;
-        const asked = (args as { where: { occurrenceKey: { in: string[] } } }).where.occurrenceKey.in;
-        return closedRowIds.filter((id) => asked.includes(`card-refund-paid-another-way:${id}`)).length;
+        const asked = (args as { where: { occurrenceKey?: { in: string[] } } }).where.occurrenceKey?.in;
+        return closedRowIds.filter((id) => asked?.includes(`card-refund-paid-another-way:${id}`)).length;
       }),
     },
     auditLog: { create: vi.fn<(args: unknown) => Promise<object>>(async () => ({})) },
+    // #5535: nothing on the booking was sized while the refund counted (`moneySizedSince`).
+    bookingEvent: { findMany: vi.fn(async () => [] as object[]) },
+    booking: { findUnique: vi.fn(async () => ({ status: "PAID" })) },
+    bookingModification: { count: vi.fn(async () => 0) },
+    memberCredit: { count: vi.fn(async () => 0) },
     paymentRecoveryOperation: {
       findMany: vi.fn(async () => rows),
       createMany: vi.fn<(args: unknown) => Promise<{ count: number }>>(async () => ({ count: inserted })),
@@ -635,7 +640,8 @@ describe("#5535: a re-planned row an Undo raised keeps what it is owed for and s
   it("MUTATION: the undone refund and the time survive the re-plan", async () => {
     const undone = { undoneRefundId: "re_dash", owedSince: "2026-06-01T00:00:00.000Z" };
     const tx = fakeTx({ rows: [row({ id: "op-again", idempotencyKey: "card_refund_still_owed_answer-ans1", stripeKeyPrefix: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 4_000, madeRefundId: "re_1", ...undone }] })] });
-    expect(await keep(tx)).toMatchObject({ debt: { operationId: "op-again" } });
+    const answers = { findMany: vi.fn(async ({ where }: { where: { id?: unknown } }) => (where.id ? [{ id: "ans1", paymentRecoveryOperationId: "op-closed" }] : [])), updateMany: vi.fn(async () => ({ count: 1 })) };
+    expect(await keep({ ...tx, cardRefundDashboardAnswer: answers } as never)).toMatchObject({ debt: { operationId: "op-again" } });
     expect(replan(tx)?.data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 4_000, stripeKeySuffix: "refused1", failedRefundIds: ["re_1"], ...undone }]);
   });
 });
