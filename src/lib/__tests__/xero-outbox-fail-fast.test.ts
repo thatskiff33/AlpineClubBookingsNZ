@@ -340,7 +340,7 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
     const reversal = { bookingId: "booking_1", paymentId: "pay_1", closeTaskId: "close_1", amountCents: 3000 };
     seedOperation({ id: "op_reversal_1", requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", ...reversal, closedOn: "2026-06-30" } });
     mocks.createReversalInvoice.mockRejectedValue(
-      new ReversalInvoiceNotRecordedError(outcome, { operationId: "op_reversal_1", reversal, invoiceId: "inv-x", invoiceNumber: "INV-X", documentDate: "2026-06-30", requestPayload: {} }),
+      new ReversalInvoiceNotRecordedError(outcome, { claim: { id: "op_reversal_1", startedAt: new Date() }, reversal, invoiceId: "inv-x", invoiceNumber: "INV-X", documentDate: "2026-06-30", requestPayload: {} }),
     );
     const { default: logger } = await import("@/lib/logger");
 
@@ -348,7 +348,7 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
 
     expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
     expect(mocks.rows.get("op_reversal_1")?.status).toBe("RUNNING");
-    expect(logger[level]).toHaveBeenCalledWith(expect.objectContaining({ outcome }), expect.stringContaining("INV-X"));
+    expect(logger[level]).toHaveBeenCalledWith(expect.objectContaining({ outcome }), expect.stringContaining("inv-x"));
   });
 
   // #2423 review F2. A process-global cooldown refused this operation before any
