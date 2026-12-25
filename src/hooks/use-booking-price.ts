@@ -34,7 +34,7 @@ const codesOf = (promos: PromoResult[]) => promos.flatMap((promo) => (promo.code
  * a sum of cents, not a rule: taken off another party's quote it shows a wrong
  * total. So a page that changes the party, the stay or the lodge calls
  * `discardPrice`, which drops the three together. The page still holds the party
- * and the stay, so it has to make that call; both pages keep it beside the setter.
+ * and the stay, so making that call is up to the page.
  *
  * `discarded` is what a page shows to say a code has to be applied again. A code
  * leaves it when it is applied again, or when it is the only one left and another
