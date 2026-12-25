@@ -32,7 +32,6 @@ import {
   PaymentSource,
   PaymentStatus,
   type GroupBookingSettlement,
-  type Prisma,
 } from "@prisma/client";
 import { bookingOwner } from "@/lib/booking-owner";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
@@ -78,7 +77,6 @@ import logger from "@/lib/logger";
 import {
   groupSettlementChildWorthCents,
   groupSettlementTotalCents,
-  type GroupSettlementChildWorth,
   isGroupSettlementBoundToInvoice,
 } from "@/lib/group-settlement-invoice-binding";
 import { abandonGroupSettlementInvoiceInTx } from "@/lib/xero-group-settlement-void-outbox";
@@ -112,12 +110,13 @@ import {
   settlementHasRefundHistory,
 } from "@/lib/group-settlement-card-payment";
 import type { ClubFormat } from "@/lib/club-format";
-
-/** Statuses an organiser-settled child can hold before it is settled. */
-const SETTLEABLE_CHILD_STATUSES = [
-  BookingStatus.PAYMENT_PENDING,
-  BookingStatus.CONFIRMED,
-] as const;
+import {
+  CHILD_FEE_SELECT,
+  SETTLEABLE_CHILD_STATUSES,
+  loadConfirmedChildren,
+  loadSettleableChildren,
+  type SettleableChild,
+} from "@/lib/group-settlement-children";
 
 type GroupSettlementOutcome =
   | "ready"
@@ -146,14 +145,6 @@ export interface GroupSettlementIntentResult {
    */
   reference?: string;
 }
-
-interface SettleableChild extends GroupSettlementChildWorth {
-  id: string;
-  status: BookingStatus;
-}
-
-/** #3750: the fee recorded on a child's payment, read with its price. */
-const CHILD_FEE_SELECT = { select: { changeFeeCents: true } } as const;
 
 /** The settlement fields the binding and card-payment rules read, re-read under `lock(1)`. */
 const SETTLEMENT_BINDING_SELECT = {
@@ -205,41 +196,6 @@ async function requireOrganiserPaysGroup(rawCode: string, sessionUserId: string)
     throw new GroupBookingError("This group booking has been cancelled", 409);
   }
   return group;
-}
-
-/** All organiser-settled children of the group still awaiting settlement. */
-async function loadSettleableChildren(
-  organiserBookingId: string
-): Promise<SettleableChild[]> {
-  return prisma.booking.findMany({
-    where: {
-      parentBookingId: organiserBookingId,
-      organiserSettled: true,
-      deletedAt: null,
-      status: { in: [...SETTLEABLE_CHILD_STATUSES] },
-    },
-    select: { id: true, finalPriceCents: true, status: true, payment: CHILD_FEE_SELECT },
-  });
-}
-
-/** The children a payment settles as they stand under `lock(1)`: the apply's, and the card attach's re-total. */
-async function loadConfirmedChildren(tx: Prisma.TransactionClient, organiserBookingId: string) {
-  return tx.booking.findMany({
-    where: {
-      parentBookingId: organiserBookingId,
-      organiserSettled: true,
-      deletedAt: null,
-      status: BookingStatus.CONFIRMED,
-    },
-    select: {
-      id: true,
-      finalPriceCents: true,
-      payment: CHILD_FEE_SELECT,
-      checkIn: true,
-      checkOut: true,
-      lodgeId: true,
-    },
-  });
 }
 
 function refuseBelowCardMinimum(format: ClubFormat, amountCents: number): void {

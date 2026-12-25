@@ -63,11 +63,12 @@ import {
   markGroupSettlementIntentRefunded,
 } from "@/lib/group-settlement";
 import { adoptSavedCardChargeAttemptForIntent } from "@/lib/saved-card-charge-settle";
+import { alertSupersededGroupSettlementIntent, alertGroupSettlementRefundFoundInStripe } from "@/lib/group-settlement-refund-alert";
 import { GROUP_SETTLEMENT_INTENT_TYPE, appPaymentIntentRoute } from "@/lib/stripe-app-intent-metadata";
 import { recordUnmatchedAppStripePayment, recordUnrecognisedStripePayment } from "@/lib/unrecognised-stripe-payment";
 import { recordStripeDispute } from "@/lib/stripe-dispute";
 import { claimWebhookEventLease, completeWebhookEventLease, releaseWebhookEventLease } from "@/lib/webhook-claim-lease";
-import { GroupBookingStatus, PaymentStatus, PaymentTransactionKind } from "@prisma/client";
+import { PaymentStatus, PaymentTransactionKind } from "@prisma/client";
 import { isCapturedTransactionStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { keyAfterStripeRefusals, refusedRefundMessage } from "@/lib/refused-card-refund-retry";
 import { formatCents } from "@/lib/utils";
@@ -343,7 +344,7 @@ async function handlePaymentIntentSucceeded(
     ) {
       await refundSupersededGroupSettlementIntent(paymentIntent, applied.outcome, format);
     } else if (applied.outcome === "refunded" && applied.refundRecorded) {
-      await reportGroupSettlementRefundFoundInStripe(paymentIntent, format);
+      await alertGroupSettlementRefundFoundInStripe(paymentIntent, format);
     }
     return;
   }
@@ -1214,78 +1215,6 @@ async function refundSupersededGroupSettlementIntent(
     `Group settlement payment ${failureDescription}. TAC Bookings auto-refunded the charge; no bookings were settled and the organiser can retry.`,
     format
   );
-}
-
-/**
- * ALP-1113: a group's payment the apply found already refunded in Stripe, and has
- * just recorded so. The app may not have made that refund: staff may have, or a
- * delivery that stopped before it recorded its own, and nobody has been told. Run
- * only by the delivery that recorded it, so a replay is silent.
- */
-async function reportGroupSettlementRefundFoundInStripe(
-  paymentIntent: Stripe.PaymentIntent,
-  format: ClubFormat,
-) {
-  const groupBookingId = paymentIntent.metadata?.groupBookingId ?? null;
-  logAudit({
-    action: "group.settlement.refund_found_in_stripe",
-    category: "payment",
-    entityType: "GroupBooking",
-    entityId: groupBookingId ?? undefined,
-    targetId: groupBookingId ?? paymentIntent.id,
-    details: JSON.stringify({
-      paymentIntentId: paymentIntent.id,
-      amountCents: paymentIntent.amount,
-    }),
-  });
-
-  const refunded = `Group settlement payment ${paymentIntent.id} of ${formatCents(paymentIntent.amount, format)} was already refunded in Stripe`;
-  await alertSupersededGroupSettlementIntent(
-    paymentIntent,
-    groupBookingId,
-    (groupStatus) =>
-      groupStatus === GroupBookingStatus.CANCELLED
-        ? `${refunded}. The group is cancelled, so it was not counted. Check in Stripe that the refund has completed.`
-        : `${refunded}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. Any joiner still confirmed keeps their bed until then.`,
-    format
-  );
-}
-
-/** Best-effort admin alert for a group-settlement capture that settled nothing; never throws. */
-async function alertSupersededGroupSettlementIntent(
-  paymentIntent: Stripe.PaymentIntent,
-  groupBookingId: string | null,
-  message: string | ((groupStatus: GroupBookingStatus | null) => string),
-  format: ClubFormat,
-) {
-  try {
-    const group = groupBookingId
-      ? await prisma.groupBooking.findUnique({
-          where: { id: groupBookingId },
-          select: {
-            status: true,
-            organiserMember: { select: { firstName: true, lastName: true } },
-            organiserBooking: { select: { checkIn: true, checkOut: true } },
-          },
-        })
-      : null;
-
-    await sendAdminPaymentFailureAlert({
-      memberName: group
-        ? `${group.organiserMember.firstName} ${group.organiserMember.lastName}`
-        : "Unknown group organiser",
-      checkIn: group?.organiserBooking.checkIn ?? null,
-      checkOut: group?.organiserBooking.checkOut ?? null,
-      amountCents: paymentIntent.amount,
-      errorMessage: typeof message === "string" ? message : message(group?.status ?? null),
-      paymentIntentId: paymentIntent.id,
-    }, format);
-  } catch (err) {
-    logger.error(
-      { err, paymentIntentId: paymentIntent.id, groupBookingId },
-      "Failed to send admin alert for superseded group settlement PaymentIntent"
-    );
-  }
 }
 
 /**

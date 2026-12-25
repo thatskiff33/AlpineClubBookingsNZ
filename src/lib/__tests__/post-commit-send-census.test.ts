@@ -156,7 +156,7 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded.",
   },
-  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#reportGroupSettlementRefundFoundInStripe": {
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#alertGroupSettlementRefundFoundInStripe": {
     calls: 1,
     after: ["applyGroupSettlementSucceeded"],
     reason:
