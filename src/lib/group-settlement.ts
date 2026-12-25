@@ -335,7 +335,7 @@ export async function createGroupSettlementIntent(
     await releaseFailedSettleClaim({
       groupBookingId: group.id,
       claimedIds: claim.claimedIds,
-      settlementRead: group.settlement,
+      settlementAtClaim: claim.settlement,
       format,
     });
     throw err;
@@ -523,7 +523,6 @@ async function createGroupSettlementInvoice(
     amountCents: number;
     xeroInvoiceId: string | null;
     stripePaymentIntentId: string | null;
-    updatedAt: Date;
   } | null,
   format: ClubFormat
 ): Promise<GroupSettlementIntentResult> {
@@ -572,6 +571,7 @@ async function createGroupSettlementInvoice(
     children: committedChildren,
     hostingCoverageQueued,
     claimedIds,
+    settlement: settlementAtClaim,
     paidCents,
   } = await commitChildrenToConfirmed(groupBookingId, children, {
     method: "internet_banking",
@@ -670,7 +670,7 @@ async function createGroupSettlementInvoice(
     await releaseFailedSettleClaim({
       groupBookingId,
       claimedIds,
-      settlementRead: preLockSettlement,
+      settlementAtClaim,
       format,
     });
     throw err;

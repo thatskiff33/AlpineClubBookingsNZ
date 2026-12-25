@@ -71,8 +71,8 @@ function groupUnderLock(overrides: Record<string, unknown> = {}) {
   return { status: GroupBookingStatus.OPEN, organiserBookingId: "org-booking-1", settlement: READ, ...overrides };
 }
 
-const giveBack = (settlementRead: typeof READ | null = READ, claimedIds = ["child-b", "child-a"]) =>
-  releaseFailedSettleClaim({ groupBookingId: "group-1", claimedIds, settlementRead, format: CLUB_FORMAT_TEST });
+const giveBack = (settlementAtClaim: typeof READ | null = READ, claimedIds = ["child-b", "child-a"]) =>
+  releaseFailedSettleClaim({ groupBookingId: "group-1", claimedIds, settlementAtClaim, format: CLUB_FORMAT_TEST });
 
 beforeEach(() => {
   for (const mock of Object.values(mocks)) mock.mockReset();

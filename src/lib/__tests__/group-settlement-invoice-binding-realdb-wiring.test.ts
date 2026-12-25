@@ -66,6 +66,7 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("a bed is claimed again as the clean-up reaches a group with no payment");
     expect(suite).toContain("a new payment replaces %s (%s) as the clean-up reaches it, %s: the beds are kept and the new payment is not cancelled");
     expect(suite).toContain("another press is handed the live $90.00 payment as a failed one gives its beds back, %s: the beds stay with the payment");
+    expect(suite).toContain("the clean-up closes the $90.00 payment a press has read, and Stripe then fails that press");
     expect(suite).toContain("two presses fail at Stripe on a lapsed settlement with nothing on it to pay, %s: every bed is given back");
     expect(suite).toContain("a retry fails at Stripe as the clean-up reaches its joiners' second deadline, %s: they are not cancelled");
     expect(suite).toContain("the clean-up reaches a group with no settlement before a payment is recorded");

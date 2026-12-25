@@ -182,12 +182,13 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  *
  * In its own `lock(1)` transaction, and only while nobody else has started a
  * payment for them: the settlement must not be paid, and must still be the one
- * this attempt read, unless it is closed with no card payment on it, when there
- * is nothing on it to pay. Nor while its outstanding payment is for exactly the
- * joiners now confirmed: another press may have been handed that payment, which
- * writes nothing to the row. A cancelled group is the cancellation's to clean up. Never
- * throws: the settle's own failure is the answer the organiser is given, and the
- * clean-up cron releases whatever this could not.
+ * the claim saw under `lock(1)`, unless it is closed with no card payment on it,
+ * when there is nothing on it to pay. Nor while its outstanding payment is for
+ * exactly the joiners now confirmed: another press may have been handed that
+ * payment, which writes nothing to the row. A cancelled group is the
+ * cancellation's to clean up. Never throws: the settle's own failure is the
+ * answer the organiser is given, and the clean-up cron releases whatever this
+ * could not.
  *
  * A FAILED or REFUNDED settlement is written back as it is, to restart the clock
  * its joiners expire by: the organiser has just tried to pay, so the clean-up
@@ -196,12 +197,12 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
 export async function releaseFailedSettleClaim({
   groupBookingId,
   claimedIds,
-  settlementRead,
+  settlementAtClaim,
   format,
 }: {
   groupBookingId: string;
   claimedIds: string[];
-  settlementRead: CardSettlement | null;
+  settlementAtClaim: CardSettlement | null;
   format: ClubFormat;
 }): Promise<void> {
   if (claimedIds.length === 0) return;
@@ -231,12 +232,12 @@ export async function releaseFailedSettleClaim({
         // Another failed press may have restarted its clock, which is not a payment.
         const nothingToPay =
           settlement.status !== PaymentStatus.PENDING && !settlement.stripePaymentIntentId;
-        if (!nothingToPay && !onThePaymentRead(settlement, settlementRead)) return [];
+        if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) return [];
         const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
-        // One declined since this attempt read it is still open in the window that holds it.
+        // One declined since the claim is still open in the window that holds it.
         const declinedSince =
           settlement.status === PaymentStatus.FAILED &&
-          settlementRead?.status === PaymentStatus.PENDING;
+          settlementAtClaim?.status === PaymentStatus.PENDING;
         if (
           (settlement.status === PaymentStatus.PENDING || declinedSince) &&
           cardPaymentIsFor(settlement, groupSettlementTotalCents(confirmed))

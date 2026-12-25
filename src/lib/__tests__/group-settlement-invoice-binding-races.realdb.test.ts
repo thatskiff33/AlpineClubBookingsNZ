@@ -1558,6 +1558,20 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED"]);
         });
 
+        it("the clean-up closes the $90.00 payment a press has read, and Stripe then fails that press: the beds it claimed are given back", async () => {
+          await paymentToHandBack();
+          await joinedAt(CHILD_A, LONG_AGO);
+          await joinedAt(CHILD_B, LONG_AGO);
+          hoursLater(49);
+          const stripe = await import("@/lib/stripe");
+          vi.mocked(stripe.createPaymentIntent).mockRejectedValueOnce(new Error("Stripe is out of reach"));
+
+          const [, press] = await raceBehindLockOne([cleanUp, settleByCard], 2, "The clean-up and the press's claim should both queue on lock(1).");
+
+          expect(press).toEqual(stripeFailed);
+          expect(await groupMoney()).toMatchObject({ settlement: { status: "FAILED" }, children: ["PAYMENT_PENDING", "PAYMENT_PENDING"] });
+        });
+
         it.each([
           ["the first press's undo first", true],
           ["the second press's undo first", false],
