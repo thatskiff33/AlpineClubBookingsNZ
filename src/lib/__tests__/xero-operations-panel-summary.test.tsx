@@ -235,6 +235,12 @@ describe("OperationItem Mark failed (#3462)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark failed" }));
     expect(onMarkFailed).not.toHaveBeenCalled();
   });
+
+  it("MUTATION: shows the operation's whole id, which a refused retry of another one names (ALP-1119)", () => {
+    const id = "cmwholeoperationidnevershortened";
+    renderItem(makeOperation({ id }));
+    expect(screen.getByText(`Operation: ${id}`)).toBeDefined();
+  });
 });
 
 describe("the resolve dialog's text (#4250, owner decision 21 Oct 2026)", () => {

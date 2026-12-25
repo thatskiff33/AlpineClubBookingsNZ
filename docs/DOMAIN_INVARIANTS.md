@@ -373,6 +373,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-136` | An edit racing the primary invoice create is refused or measured |
 | `INV-PAY-137` | An IB organiser-paid joiner's refund goes to the organiser, on its mirror |
 | `INV-PAY-139` | A change capture nothing else records is recorded once, against its invoice |
+| `INV-PAY-183` | A supplementary invoice's retry bills what it was queued to bill |
 | `INV-PAY-140` | A superseded card change's waiting invoice follows the carrying request |
 | `INV-PAY-141` | A card refund's reversal keeps its bank-paid closes and shortfalls |
 | `INV-PAY-142` | A refund failing after a Paid another way close is held |

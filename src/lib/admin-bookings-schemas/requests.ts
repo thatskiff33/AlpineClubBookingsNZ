@@ -229,10 +229,10 @@ export const memberWholeLodgeApprovalSchema = z.object({
     .describe("Member whole-lodge requests only: the headcount to price and book. Left out, the member's own number."),
   /**
    * Manual total price in integer cents. MANDATORY fallback when no active
-   * season covers the requested dates — without it the season-rate branch has
-   * nothing to price from and the approval 409s (the member-request path has no
-   * quote/price op to fall back on, so this field is the only way through).
-   * Split across the guest rows by splitPriceAcrossGuests.
+   * season has a rate for every guest and night — without it the season-rate
+   * branch has nothing to price from and the approval 409s (the member-request
+   * path has no quote/price op to fall back on, so this field is the only way
+   * through). Split across the guest rows by splitPriceAcrossGuests.
    */
   priceOverrideCents: z
     .number()
@@ -241,7 +241,7 @@ export const memberWholeLodgeApprovalSchema = z.object({
     .max(100_000_000)
     .optional()
     .describe(
-      "Member whole-lodge requests only: the total price in integer cents, instead of season rates. Needed when no season covers the dates.",
+      "Member whole-lodge requests only: the total price in integer cents, instead of season rates. Needed when no season has a nightly rate for every guest on the dates, unless the stay is priced as a whole lodge.",
     ),
   /**
    * The officer's per-approval pricing choice (#2338). When true and a flat

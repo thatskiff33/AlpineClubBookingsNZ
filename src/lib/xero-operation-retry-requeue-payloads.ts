@@ -39,6 +39,7 @@ export type RetryableOperation = Pick<
   // Optional so row shapes selected before #1354 stay assignable; callers
   // that omit it simply fall back to payload-based delta detection.
   queueType?: XeroSyncOperation["queueType"];
+  correlationKey?: XeroSyncOperation["correlationKey"]; // ALP-1119: optional; leads a second ask's retried row back to its queued one
   lastErrorCode?: XeroSyncOperation["lastErrorCode"]; // #4688: optional; Retry's own refusal reads the stored row
   lastErrorMessage?: XeroSyncOperation["lastErrorMessage"]; // #3993: a paid-off allocation or a shortfall before create
 };

@@ -154,6 +154,11 @@ import { auth } from "@/lib/auth";
 import { logAudit } from "@/lib/audit";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import { calculateBookingPrice } from "@/lib/pricing";
+import {
+  MISSING_NIGHTLY_RATE_MESSAGE,
+  MissingNightlyRateError,
+  missingNightlyRateOfficerMessage,
+} from "@/lib/policies/missing-nightly-rate";
 import { POST } from "@/app/api/bookings/route";
 import { POST as postQuote } from "@/app/api/bookings/quote/route";
 import { POST as postPromoValidate } from "@/app/api/promo-codes/validate/route";
@@ -947,6 +952,44 @@ describe("Quote API - forMemberId", () => {
 
     await postQuote(req);
     expect(mockedGetCredit).toHaveBeenCalledWith("m1");
+  });
+
+  it.each([
+    {
+      reader: "a member",
+      user: { id: "m1", role: "MEMBER", accessRoles: [{ role: "USER" }] },
+      onBehalf: {},
+      sentence: MISSING_NIGHTLY_RATE_MESSAGE,
+    },
+    {
+      reader: "an officer booking for a member",
+      user: { id: "admin1", role: "ADMIN", accessRoles: [{ role: "ADMIN" }] },
+      onBehalf: { forMemberId: "target-m1" },
+      sentence: missingNightlyRateOfficerMessage(),
+    },
+  ])("tells $reader why a night with no rate cannot be quoted (ALP-1101)", async ({ user, onBehalf, sentence }) => {
+    mockedAuth.mockResolvedValue({ user } as never);
+    (mockedPrisma.season.findMany as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    mockedGetCredit.mockResolvedValue(0);
+    mockedCalcPrice.mockImplementationOnce(() => {
+      throw new MissingNightlyRateError("ADULT", "type-member", new Date(`${checkIn}T00:00:00.000Z`));
+    });
+
+    const res = await postQuote(
+      new NextRequest("http://localhost/api/bookings/quote", {
+        method: "POST",
+        body: JSON.stringify({
+          checkIn,
+          checkOut,
+          guests: [{ ageTier: "ADULT", isMember: true }],
+          ...onBehalf,
+        }),
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: sentence });
   });
 
   it("Low 1: denies a restricted member quoting a forbidden lodge", async () => {

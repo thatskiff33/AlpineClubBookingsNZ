@@ -1943,7 +1943,8 @@ so. That holds for an officer's review charge
 too (its change is read from the charge), and for an older capture whose change
 the app never recorded, any of whose receipts makes an invoice on the booking
 that names no card payment go unpaid (one naming its own payment is left as
-it is). A receipt for such an older capture refuses, telling the treasurer,
+it is). However many times it has failed, a **Retry** bills what the invoice was
+first queued to bill (`INV-PAY-183`), or is refused and says what to do. A receipt for such an older capture refuses, telling the treasurer,
 where a paid invoice on the booking names no card payment, or a change's
 invoice from before that record existed has a Stripe payment recorded in
 Xero: check in Xero whether that

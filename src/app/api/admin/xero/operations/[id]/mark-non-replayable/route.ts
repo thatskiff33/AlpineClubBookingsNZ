@@ -8,6 +8,7 @@ import { connectionJson } from "@/lib/mcp-connection-request";
 import { requireAdmin } from "@/lib/session-guards";
 import { getXeroOperationRetryMeta } from "@/lib/xero-operation-retry";
 import { readAppliedCreditLedgerQueueType } from "@/lib/xero-applied-credit-operation-serialization";
+import { SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON, supplementaryInvoiceIsSending } from "@/lib/xero-supplementary-invoice-retry-source";
 import { XERO_OUTBOX_APPLIED_CREDIT_CASH_RETURN_TYPE } from "@/lib/xero-cash-credit-return-payload";
 import logger from "@/lib/logger";
 import { readOwnMoneyOverpaymentPayload } from "@/lib/own-money-overpayment-payload";
@@ -71,6 +72,8 @@ export async function POST(
     // #4256: guarded on the status read, so a retry that claimed the row
     // (RUNNING) after that read is never marked under it, and no audit is written.
     const marked = await prisma.$transaction(async (tx) => {
+      // ALP-1119: a retry can send a supplementary invoice from another row, which marking this one would not stop.
+      if (await supplementaryInvoiceIsSending(tx, operation)) return "sending";
       const flagged = await tx.xeroSyncOperation.updateMany({
         where: { id, status: { in: ["FAILED", "PARTIAL"] } },
         data: {
@@ -105,6 +108,9 @@ export async function POST(
       }, tx);
       return true;
     });
+    if (marked === "sending") {
+      return NextResponse.json({ error: SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON }, { status: 409 });
+    }
     if (!marked) {
       return NextResponse.json(
         { error: "A retry is running on this operation; try again when it finishes." },

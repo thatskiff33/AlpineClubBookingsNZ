@@ -17,8 +17,9 @@ export function cancelledInvoiceStatus(invoiceStatus: unknown): string | null {
  * What an inbound read of a voided or deleted invoice records on its
  * supplementary-invoice link (#5561, `INV-PAY-180`): the status, and nothing
  * else. The link stays ACTIVE, because the writers that must not bill an edit
- * twice read an active link as "already invoiced"; only the reader that adds up
- * what the invoices bill (`supplementaryBilledCents`) leaves it out.
+ * twice read an active link as "already invoiced". Two readers leave it out: the
+ * one that adds up what the invoices bill (`supplementaryBilledCents`), and an
+ * officer's Retry, which may bill the change again (`INV-PAY-183`).
  */
 export function cancelledSupplementaryInvoiceStamp(
   role: string,

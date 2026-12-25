@@ -330,6 +330,23 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await noteFigure()).toBe(9_000);
   });
 
+  it("MUTATION ALP-1119: a retry that billed the first edit's $50 alone leaves the $90 to come, live or voided, until a retry bills it", async () => {
+    // The failed row, the failed attempt that kept only what it sent, and the fault's $50.
+    const failed = () => rows.operations.push({ ...retriedAs(FIRST, 9_000, "none"), status: "FAILED", xeroObjectId: null });
+    rows.operations = [gapQueued(9_000, { status: "FAILED" })];
+    failed();
+    rows.operations.push(retriedAs(FIRST, 5_000, "inv-fifty"));
+    rows.links = [link(FIRST, "inv-fifty")];
+    expect(await noteFigure()).toBe(9_000);
+    // Voided, the whole $90 is still owed and is what the next retry bills.
+    rows.links = [link(FIRST, "inv-fifty", "VOIDED")];
+    expect(await noteFigure()).toBe(9_000);
+    rows.operations.push(retriedAs(FIRST, 9_000, "inv-ninety"));
+    rows.links.push(link(FIRST, "inv-ninety"));
+    expect(await noteFigure()).toBe(9_000);
+    expect(await settleFigure()).toBe(9_000);
+  });
+
   it("MUTATION: once voided, it never hides the first edit's own invoice still to come", async () => {
     rows.operations = [gapQueued(9_000, { invoiceId: "inv-gap" })];
     rows.links = [link(FIRST, "inv-gap", "VOIDED")];

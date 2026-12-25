@@ -1,13 +1,17 @@
+import type { ReactNode } from "react"
 import { Alert } from "@/components/ui/alert"
 
 export function Message({
   tone,
   message,
   onDismiss,
+  children,
 }: {
   tone: "error" | "success"
   message: string
   onDismiss: () => void
+  /** Detail shown under the message, dismissed with it. */
+  children?: ReactNode
 }) {
   return (
     <Alert variant={tone === "error" ? "error" : "success"} className="mb-4">
@@ -21,6 +25,7 @@ export function Message({
           Dismiss
         </button>
       </div>
+      {children}
     </Alert>
   )
 }

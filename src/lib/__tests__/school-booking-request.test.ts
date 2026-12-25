@@ -458,6 +458,12 @@ function seasonWithRates() {
   ];
 }
 
+/** The season covers the dates but has no ADULT rate, so an adult cannot be priced. */
+function seasonWithoutAdultRate(flatWholeLodgeNightCents: number | null = null) {
+  const [season] = seasonWithFlatRate(flatWholeLodgeNightCents);
+  return [{ ...season, membershipTypeRates: season.membershipTypeRates.filter((rate) => rate.ageTier !== "ADULT") }];
+}
+
 // #2338: a season carrying BOTH the per-guest rate rows (so priceSchoolGuests,
 // which always runs, does not throw) AND the flat whole-lodge night rate. The
 // mocked prisma.season.findMany serves both the per-guest lookup and the
@@ -633,6 +639,25 @@ describe("createSchoolBookingRequest", () => {
     expect(teachers[0].email).toBe("tana@school.test");
 
     expect(mockedSendVerification).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a request with no estimate when a season has no rate for a guest (ALP-1101)", async () => {
+    mockedSeasonFindMany.mockResolvedValue(seasonWithoutAdultRate() as never);
+
+    await createSchoolBookingRequest({
+      schoolName: "New Plymouth Primary School",
+      contactFirstName: "Carol",
+      contactLastName: "Contact",
+      contactEmail: "office@school.test",
+      checkIn: CHECK_IN,
+      checkOut: CHECK_OUT,
+      teachers: [{ firstName: "Tana", lastName: "Teacher" }],
+      childCounts: { CHILD: 2 },
+      cateringPreference: "NON_CATERED" as const,
+    });
+
+    const data = mockedCreate.mock.calls[0][0].data as Record<string, unknown>;
+    expect(data.indicativePriceCents).toBeNull();
   });
 
   it("rejects a group larger than lodge capacity", async () => {
@@ -2418,6 +2443,24 @@ describe("approveSchoolBookingRequest", () => {
     ).rejects.toMatchObject({ status: 409 });
   });
 
+  it("asks for a price when a season has no rate for a guest, and takes the officer's (ALP-1101)", async () => {
+    mockedSeasonFindMany.mockResolvedValue(seasonWithoutAdultRate() as never);
+    mockedFindUnique.mockResolvedValue(schoolRequest() as never);
+
+    await expect(
+      approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" })
+    ).rejects.toMatchObject({
+      status: 409,
+      message:
+        "Cannot price this school booking: no active season has a rate for every guest and night. Set a price before approving.",
+    });
+
+    mockedFindUnique.mockResolvedValue(schoolRequest({ priceCents: 33000 }) as never);
+    await expect(
+      approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" })
+    ).resolves.toMatchObject({ type: "approved", priceCents: 33000 });
+  });
+
   it("regenerates guests, reprices, and snapshots the request when the admin varies the quantity", async () => {
     mockedFindUnique.mockResolvedValue(schoolRequest() as never);
 
@@ -2974,6 +3017,23 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
     ).rejects.toMatchObject({ status: 409 });
 
     expect(prisma.booking.create).not.toHaveBeenCalled();
+  });
+
+  it("asks for a price when a season has no rate for a guest, and takes the officer's or the flat rate (ALP-1101)", async () => {
+    mockedSeasonFindMany.mockResolvedValue(seasonWithoutAdultRate(60000) as never);
+    const approve = (override?: { priceOverrideCents?: number; priceAsWholeLodge?: boolean }) =>
+      approveMemberWholeLodgeRequest({ requestId: "req-member", adminMemberId: "admin-1", override });
+
+    await expect(approve()).rejects.toMatchObject({
+      status: 409,
+      message:
+        "Cannot price this whole-lodge booking: no active season has a rate for every guest and night. Set a price before approving.",
+    });
+    expect(prisma.booking.create).not.toHaveBeenCalled();
+
+    await expect(approve({ priceOverrideCents: 75000 })).resolves.toMatchObject({ type: "approved", priceCents: 75000 });
+    // Two nights at the season's flat $600.
+    await expect(approve({ priceAsWholeLodge: true })).resolves.toMatchObject({ type: "approved", priceCents: 120000 });
   });
 
   it("approves out-of-season dates when the officer supplies the price override", async () => {

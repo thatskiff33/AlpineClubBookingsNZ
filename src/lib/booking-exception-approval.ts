@@ -2,6 +2,7 @@ import type { AgeTier, BookingStatus } from "@prisma/client";
 import { bookingOwner, bookingOwnerEmail } from "@/lib/booking-owner";
 import type { CalendarDate } from "@/lib/club-time";
 
+import { ApiError } from "@/lib/api-error";
 import { parseDateOnly } from "@/lib/date-only";
 import { deriveStayEnvelopeFromNightKeys } from "@/lib/stay-envelope-from-nights";
 import { storedDateOnly } from "@/lib/stored-calendar-day";
@@ -41,6 +42,7 @@ import { sendBookingPolicyExceptionApprovedEmail } from "@/lib/email";
 import { BOOKABLE_AGE_TIER_VALUES } from "@/lib/age-tier-schema";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import {
   DEFAULT_BOOKING_PAYMENT_METHOD,
   type BookingPaymentMethod,
@@ -1095,6 +1097,10 @@ async function executeApprovedNewBooking(args: {
     notifyMember: true,
     guestDietarySeeding: execution.guestDietarySeeding,
     tx,
+  }).catch((error: unknown) => {
+    // Rolled back like any refusal here, and the officer reading it can set the rate.
+    if (error instanceof MissingNightlyRateError) throw new ApiError(missingNightlyRateOfficerMessage(), 400);
+    throw error;
   });
 
   if (created.type === "capacityExceeded") {
