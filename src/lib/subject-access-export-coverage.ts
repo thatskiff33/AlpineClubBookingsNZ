@@ -189,7 +189,7 @@ export const SUBJECT_ACCESS_EXPORT_COVERAGE = {
   BookingModification: "additionalRecords.BookingModification",
   EditReviewChargeRaiseClaim: SHARED,
   BookingChangeRequest: "changeRequests",
-  // ALP-1093: the bookings the subject's own presses made, for anyone.
+  // ALP-1093: when the subject's own presses made a booking, for anyone.
   BookingCreateRequest: "additionalRecords.BookingCreateRequest",
   PolicyExceptionReservationNight: SHARED,
   NewBookingPolicyExceptionRequest: "additionalRecords.NewBookingPolicyExceptionRequest",

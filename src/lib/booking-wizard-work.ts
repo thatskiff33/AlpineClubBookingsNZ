@@ -21,11 +21,11 @@ import { MEMBER_GUEST_CONSENT_PREVIEW_VALUES } from "@/lib/member-guest-consent-
  *
  * Only what the member typed or chose: the lodge, the dates, the party, the
  * notes, the step reached and the review-step choices listed in
- * {@link savedWorkSchema}, plus the key of an unanswered create press. Never anything fetched or derived — no price, quote,
- * promo result, credit balance, family list, subscription or created booking.
- * Prices are always re-quoted from the restored inputs, and the family list is
- * always re-fetched, so a family member completed on the profile shows as
- * addable on return.
+ * {@link savedWorkSchema}, plus the key of an unanswered create press. Never
+ * anything fetched or derived — no price, quote, promo result, credit balance,
+ * family list, subscription or created booking. Prices are always re-quoted from
+ * the restored inputs, and the family list is always re-fetched, so a family
+ * member completed on the profile shows as addable on return.
  *
  * The payment method is payment state, so it is not kept either (#4950's
  * acceptance criteria). The wizard withdraws an Internet Banking choice whenever

@@ -129,7 +129,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
         coveredMonths: true, amountCents: true, description: true, createdAt: true,
       },
     }),
-    // ALP-1093: the bookings this member's own presses made. The key and the
+    // ALP-1093: when this member's own presses made a booking. The key and the
     // fingerprint only match a repeat to its first press, so they are left out,
     // as is the booking's id: an officer's press books for somebody else.
     prisma.bookingCreateRequest.findMany({ where: { requestedById: memberId }, select: { createdAt: true } }),

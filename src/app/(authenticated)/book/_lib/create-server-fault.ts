@@ -25,7 +25,7 @@ export function createServerFault(
   write: BookingWrite,
   status: number,
   body: unknown,
-  otherMayBeSaved = false,
+  otherMayBeSaved: boolean,
 ): string | null {
   if (status < 500) return null;
   const unconfirmed = unconfirmedServerWriteMessage(BOOKING_WRITE_OUTCOME[write], CHECK_MY_BOOKINGS);

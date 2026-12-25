@@ -202,11 +202,6 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   spec("Locker", "allocatedTo", "allocatedToMemberId", "move"),
   spec("BedAllocation", "approvedBy", "approvedByMemberId", "move"),
   spec("BookingChangeRequest", "requestedBy", "requestedByMemberId", "move"),
-  // ALP-1093: which booking a press made (INV-PAY-181). The key is a random
-  // UUID the page minted, so two members' rows meet on the unique pair only for
-  // a hand-made request or one open page used by both accounts; the merge then
-  // rolls back whole.
-  spec("BookingCreateRequest", "requestedBy", "requestedById", "move"),
   spec("BookingChangeRequest", "reviewedBy", "reviewedByMemberId", "move"),
   // #2524: the new-booking policy-exception request twin of the two above. Same
   // shapes — a required Restrict `requestedBy` (the member owns the request and
@@ -215,6 +210,11 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   // BookingChangeRequest.
   spec("NewBookingPolicyExceptionRequest", "requestedBy", "requestedByMemberId", "move"),
   spec("NewBookingPolicyExceptionRequest", "reviewedBy", "reviewedByMemberId", "move"),
+  // ALP-1093: which booking a press made (INV-PAY-181). The key is a random
+  // UUID the page minted, so two members' rows meet on the unique pair only for
+  // a hand-made request or one open page used by both accounts; the merge then
+  // rolls back whole.
+  spec("BookingCreateRequest", "requestedBy", "requestedById", "move"),
   // #2263: who submitted an authenticated whole-lodge booking request. A
   // nullable SetNull attribution column with no member unique constraint —
   // the same shape as BookingChangeRequest.requestedByMemberId above — so it
