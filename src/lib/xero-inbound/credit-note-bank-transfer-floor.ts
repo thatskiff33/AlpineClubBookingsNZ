@@ -88,6 +88,12 @@ export async function bankTransferFloorCents(
     correctionCents?: number;
     creditNoteId: string | null;
     creditNoteNumber?: string | null;
+    /**
+     * ALP-1068: write none of the log lines below. For a reader that is not a
+     * sync from Xero (the recount of a payment's rows, and the audit over it),
+     * where a refund with no note yet is ordinary. The decision is the same.
+     */
+    quiet?: boolean;
   },
 ): Promise<{ cents: number; alert: BankTransferFloorAlert | null }> {
   const { payment, xeroDerivedCents } = input;
@@ -103,7 +109,7 @@ export async function bankTransferFloorCents(
   // A voided refund note the nightly follow-up has not handled yet explains
   // the divergence and resolves it: logged, not alerted (review, security 12).
   if (await hasVoidAwaitingFollowUp(store, payment.id)) {
-    logger.info(
+    if (!input.quiet) logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents },
       "Bank-transfer refund total kept at its detail while a voided refund note waits for the nightly follow-up (#4162 floor)",
     );
@@ -112,13 +118,13 @@ export async function bankTransferFloorCents(
   // #5289 D: a refund recorded in the app whose note is still queued for Xero: Xero is behind, not short.
   const queuedRefundNoteOperationId = await findBlockingRefundCreditNoteOperationId(payment.id, store);
   if (queuedRefundNoteOperationId) {
-    logger.info(
+    if (!input.quiet) logger.info(
       { creditNoteId: input.creditNoteId, paymentId: payment.id, floorCents, xeroDerivedRefundedTotalCents: xeroDerivedCents, queuedRefundNoteOperationId },
       "Bank-transfer refund total kept at its floor while a refund note for it waits in the Xero outbox (#5289 floor)",
     );
     return { cents: floorCents, alert: null };
   }
-  logger.warn(
+  if (!input.quiet) logger.warn(
     {
       creditNoteId: input.creditNoteId,
       paymentId: payment.id,

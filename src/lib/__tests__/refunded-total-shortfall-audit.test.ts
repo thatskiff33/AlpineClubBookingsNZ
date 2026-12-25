@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+// ALP-1068: the recount's own reading is proved in `recounted-refunded-total.realdb.test.ts`, this audit over it included.
+const recount = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/xero-inbound/recounted-refunded-total", () => ({ readRecountedRefundedTotal: recount }));
+// The live note links, read once: which payments one can reach. None by default.
+const reach = vi.hoisted(() => ({ load: vi.fn(), can: vi.fn((payment: { id: string }) => payment.id === "") }));
+vi.mock("@/lib/xero-inbound/live-note-link", () => ({ loadLiveNoteLinkReach: reach.load.mockImplementation(async () => reach.can) }));
 
 import {
   auditRefundedTotalShortfalls,
@@ -22,6 +28,9 @@ function row(overrides: Partial<RefundedTotalShortfallRow> = {}): RefundedTotalS
     accountCreditCents: 10000,
     paidAnotherWayCents: 0,
     shortfallPaybackCents: 0,
+    invoiceCorrectionCents: 0,
+    recountedCents: 0,
+    cancelledRowsCents: null,
     ...overrides,
   };
 }
@@ -138,6 +147,54 @@ describe("deriveRefundedTotalShortfall (#3640)", () => {
     ).toBeNull();
   });
 
+  it("MUTATION (ALP-1068) counts an invoice correction beside the credit a cancel gave: $300 paid, $100 corrected, $250 credited is $50 short, never #3640's", () => {
+    const cancelled = { amountCents: 30000, refundedAmountCents: 25000, cardRefundCents: 0, accountCreditCents: 25000, invoiceCorrectionCents: 10000 };
+    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: 30000, shortfallCents: 5000, attributableCents: 0, unattributedCents: 5000 });
+    // The cancel that knew of the correction credited $200, and its total holds both.
+    expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 30000, accountCreditCents: 20000 }))).toBeNull();
+  });
+
+  it("MUTATION (ALP-1068) measures a cancelled booking against its rows: the cancel's own note in Xero makes the total read whole", () => {
+    // $250 credited where $200 was right: stored $300 once the $250 note is counted beside the $100 correction.
+    const cancelled = { amountCents: 30000, refundedAmountCents: 30000, cardRefundCents: 0, accountCreditCents: 25000, invoiceCorrectionCents: 10000, cancelledRowsCents: 25000 };
+    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: 35000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
+    // At 50%: $125 credited where $100 was right, stored $225, rows $125.
+    expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 22500, accountCreditCents: 12500, cancelledRowsCents: 12500 }))).toMatchObject({ expectedFloorCents: 22500, shortfallCents: 10000 });
+    // The cancel that knew of the correction put it on the rows, beside its own $200, or its $100 at 50%.
+    expect(deriveRefundedTotalShortfall(row({ ...cancelled, accountCreditCents: 20000, cancelledRowsCents: 30000 }))).toBeNull();
+    expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 20000, accountCreditCents: 10000, cancelledRowsCents: 20000 }))).toBeNull();
+  });
+
+  it.each([25000, 28000, 30000])("MUTATION (ALP-1068) lists the whole correction a cancelled booking's rows lack however much too much was credited: %i cents where 20000 was right", (credited) => {
+    const cancelled = { amountCents: 30000, refundedAmountCents: 30000, cardRefundCents: 0, accountCreditCents: credited, invoiceCorrectionCents: 10000, cancelledRowsCents: credited };
+    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: credited + 10000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
+  });
+
+  it("(ALP-1068) lists late cash credited in full beside the correction, as neither is on a row: right, and the report's rule has to say so", () => {
+    // $300 recorded when $200 came in after the cancel, $100 corrected: the member's $200 went to account credit and wrote no row.
+    const lateCash = { amountCents: 30000, refundedAmountCents: 10000, cardRefundCents: 0, accountCreditCents: 20000, invoiceCorrectionCents: 10000, cancelledRowsCents: 0 };
+    expect(deriveRefundedTotalShortfall(row(lateCash))).toMatchObject({ shortfallCents: 30000, attributableCents: 0 });
+  });
+
+  it("MUTATION (ALP-1068) never attributes more to the old arithmetic than is short: rows above the stored total", () => {
+    expect(
+      deriveRefundedTotalShortfall(row({ refundedAmountCents: 10000, cancelledRowsCents: 14000, invoiceCorrectionCents: 100 })),
+    ).toMatchObject({ expectedFloorCents: 15100, shortfallCents: 1100, attributableCents: 1100, unattributedCents: 0 });
+  });
+
+  it("MUTATION (ALP-1068) expects at least what a recount would store: $50 handed back beside a dropped $100 correction is $100 short", () => {
+    // No disposition records the $50, so the corrections alone would put the floor at $100.
+    expect(
+      deriveRefundedTotalShortfall(row({ amountCents: 30000, refundedAmountCents: 5000, cardRefundCents: 0, accountCreditCents: 0, invoiceCorrectionCents: 10000, recountedCents: 15000 })),
+    ).toMatchObject({ expectedFloorCents: 15000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
+  });
+
+  it("MUTATION (ALP-1068) what only a correction explains is never attributed to the old arithmetic", () => {
+    expect(
+      deriveRefundedTotalShortfall(row({ refundedAmountCents: 15000, cardRefundCents: 5000, accountCreditCents: 10000, invoiceCorrectionCents: 10000, recountedCents: 25000 })),
+    ).toMatchObject({ expectedFloorCents: 25000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
+  });
+
   it("caps the floor at what was captured", () => {
     expect(
       deriveRefundedTotalShortfall(
@@ -151,7 +208,9 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
   // Only the read methods exist: a write would throw, so the audit cannot
   // write by accident. #4280: it reads inside ONE read-only snapshot, so the
   // client's `$transaction` hands the same reads to it as its transaction.
-  function fakeDb() {
+  /** A card payment, which can hold no correction beside its rows. */
+  const CARD = { source: "STRIPE", status: "PARTIALLY_REFUNDED", xeroInvoiceId: null, transactions: [] };
+  function fakeDb(more: Array<Record<string, unknown>> = []) {
     const reads = {
       // `withReadOnlySnapshot`'s `SET TRANSACTION READ ONLY`, the only statement it runs.
       $executeRaw: vi.fn(async () => 0),
@@ -168,7 +227,8 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
           { id: "pay_paw_ok", bookingId: "booking_paw_ok", amountCents: 20000, refundedAmountCents: 20000 },
           // #4488: worked example 1 - a $200 close and a $100 shortfall paid back, left at $200 by a failed late card refund.
           { id: "pay_shortfall_short", bookingId: "booking_shortfall_short", amountCents: 30000, refundedAmountCents: 20000 },
-        ]),
+          ...more,
+        ].map((payment) => ({ ...CARD, ...payment }))),
       },
       paymentRefund: {
         groupBy: vi.fn(async () => [
@@ -242,6 +302,61 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
     ]);
     expect(result.totalAttributableCents).toBe(5000);
     expect(result.totalUnattributedCents).toBe(60000);
+  });
+
+  it("MUTATION (ALP-1068) asks the recount only for a bank transfer whose receipt is captured, with the refunds its rows carry", async () => {
+    const receipt = { kind: "PRIMARY", source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", refundedAmountCents: 5000 };
+    const bank = (id: string, transactions: unknown[]) => ({
+      id, bookingId: `booking_${id}`, amountCents: 30000, refundedAmountCents: 5000, source: "INTERNET_BANKING", status: "PARTIALLY_REFUNDED", xeroInvoiceId: `invoice_${id}`, transactions,
+    });
+    reach.load.mockClear();
+    reach.can.mockImplementation((payment) => payment.id !== "pay_unreached");
+    recount.mockReset().mockImplementation(async (_db: unknown, payment: { id: string }) =>
+      payment.id === "pay_none"
+        ? { refundedAmountCents: 9000, correctionCents: 0, rowsCarryTheCorrection: false }
+        : payment.id === "pay_above" ? { refundedAmountCents: 5000, correctionCents: 10000, rowsCarryTheCorrection: true }
+        : { refundedAmountCents: 15000, correctionCents: 10000, rowsCarryTheCorrection: payment.id === "pay_cancelled" });
+
+    const result = await auditRefundedTotalShortfalls({
+      db: fakeDb([
+        bank("pay_dropped", [receipt]),
+        bank("pay_cancelled", [receipt]),
+        // Nothing counted: its total is nobody's to question here, whatever a recount would store.
+        bank("pay_none", [receipt]),
+        // No live note link reaches it: never decided.
+        bank("pay_unreached", [receipt]),
+        // Its $100 correction is on the stored $150 alone; a recount would store the rows' $50.
+        { ...bank("pay_above", [receipt]), refundedAmountCents: 15000 },
+        bank("pay_unpaid", [{ ...receipt, status: "PENDING" }]),
+        bank("pay_card_row", [{ ...receipt, source: "STRIPE" }]),
+      ]) as never,
+    });
+
+    expect(recount.mock.calls.map(([, payment, rows]) => [payment.id, rows])).toEqual([["pay_dropped", 5000], ["pay_cancelled", 5000], ["pay_none", 5000], ["pay_above", 5000]]);
+    expect(reach.load).toHaveBeenCalledTimes(1);
+    const found = result.findings.filter((finding) => finding.invoiceCorrectionCents > 0);
+    expect(found).toEqual([
+      expect.objectContaining({ paymentId: "pay_dropped", recountedCents: 15000, expectedFloorCents: 15000, attributableCents: 0, unattributedCents: 10000 }),
+      // Cancelled: its rows carry the correction, so what a recount would add to them says nothing.
+      // Measured against its rows, so its larger stored total hides nothing.
+      expect.objectContaining({ paymentId: "pay_above", cancelledRowsCents: 5000, expectedFloorCents: 10000, shortfallCents: 5000 }),
+      expect.objectContaining({ paymentId: "pay_cancelled", recountedCents: 0, cancelledRowsCents: 5000, expectedFloorCents: 10000, attributableCents: 0, unattributedCents: 5000 }),
+    ]);
+    expect(result.findings.map((finding) => finding.paymentId)).not.toContain("pay_none");
+    expect(result.aboveRecount).toEqual([
+      { paymentId: "pay_above", bookingId: "booking_pay_above", amountCents: 30000, refundedAmountCents: 15000, wouldStoreCents: 5000, invoiceCorrectionCents: 10000 },
+    ]);
+    const [attributed, other, above] = formatRefundedTotalShortfallReport(result, CLUB_FORMAT_TEST).split(/^## (?:Short for another reason|Cancelled bookings).*$/m);
+    expect(attributed).not.toContain("pay_dropped");
+    expect(attributed).toContain("1 on a cancelled booking with a stored total the next recount would lower.");
+    expect(other).toContain("booking cancelled: refunds on its payment records $50.00)");
+    expect(other).toContain("or may have been right");
+    // What an officer must take off or add before calling any of it given twice.
+    for (const step of ["not what was given twice", "if nothing had been paid at the cancel, skip steps 1 and 2: the cash that arrived is right", "owed back, before the cancel", "less any change fee", "the refund share", "then take off its fixed fee", "not below zero", "add in full any cash that arrived after the cancel", "the hand-backs step 1 took off, and any refund appeal"]) expect(other).toContain(step);
+    expect(above).toContain("pay_above  booking booking_pay_above  would fall by $100.00");
+    expect(above).toContain("cannot be told apart");
+    expect(other).toContain("invoice corrections $100.00)");
+    expect(other).toContain("a recount dropped an invoice correction counted on a paid bank transfer");
   });
 
   it("counts account credit with the one definition the cash-evidence module reads", async () => {

@@ -3570,7 +3570,10 @@ settlements plus (`INV-PAY-141`) the bank cash its card refunds' bank records
 hold - "Paid another way" closes (#4280) and completed card refund shortfalls, a
 cancel's or a capacity race's (#4488) - with the shortfall; each line shows that
 cash as `paid another way` and `card refund shortfall paid back`, and `--json`
-carries them as `paidAnotherWayCents` and `shortfallPaybackCents`. It is READ-ONLY and repairs nothing: whether and how to repair is the
+carries them as `paidAnotherWayCents` and `shortfallPaybackCents`. For a paid
+bank transfer it also counts the invoice corrections the payment's Xero links
+hold as refunded (`INV-PAY-126`, ALP-1068), shown as `invoice corrections` and
+`invoiceCorrectionCents`. It is READ-ONLY and repairs nothing: whether and how to repair is the
 owner's decision, taken on this report.
 
 ```bash
@@ -3580,16 +3583,17 @@ DATABASE_URL=<non-prod copy> pnpm run payments:audit-refunded-total --json
 
 The expected figure is a floor, not an identity: a stored total above it is
 normal (pre-ledger card refunds and folded modification credit notes have no
-row), and only a shortfall is reported. The report keeps two sections apart:
+row). A shortfall is reported in one of two sections:
 the part the old arithmetic can explain (at most the smaller of a payment's card
 refunds and its credit, and only with a card refund), and a shortfall with
 another cause - typically a credit that was never folded into the total, such as
 internet-banking cash that became credit on an already-cancelled booking, or
 a late card refund that failed after a "Paid another way" close (#4280) or a
-paid-back card refund shortfall (#4488) and took that bank cash out of the total.
+paid-back card refund shortfall (#4488) and took that bank cash out of the total,
+or an invoice correction a recount dropped (ALP-1068, below).
 Attribution to #3640 is measured against the floor without either kind of bank
-cash, so a payment whose shortfall only that cash explains shows 0 attributable
-to #3640. Only the first section is the #3640
+cash or an invoice correction, so a payment whose shortfall only those explain
+shows 0 attributable to #3640. Only the first section is the #3640
 repair question. The arithmetic and its caveats are in
 `src/lib/refunded-total-shortfall-audit.ts`.
 
@@ -3597,6 +3601,52 @@ Rolling the application back past #4280 or #4488 restores the old subtraction:
 a late card refund failing after a close, or after a shortfall was paid back,
 could again take the total below that cash. The same holds for a failure the old
 version handles during a deploy. This audit still lists any such payment.
+
+**A payment short by its invoice corrections (ALP-1068).** Before ALP-1068, an
+edit's card request, a card payment or a later refund on a paid bank transfer
+could drop an invoice correction from its refunded total. What to do depends on
+the booking:
+
+- **Not cancelled:** the payment's next recount or credit note sync puts the total
+  right. A cancel made before that would credit the correction again, so do not
+  wait where one is likely: replay the correction's `CREDITNOTE` event (Xero,
+  Inbound events, Replay), then run the audit again.
+- **Cancelled:** measured against the refunds on the payment's own records, shown
+  as `refunds on its payment records`, so it stays listed after the cancel's own
+  credit note reaches Xero. The shortfall is what those records lack, not what
+  was given twice and not what anyone owes. It has two readings, and the figures
+  alone do not say which:
+  - the cancel credited some of the correction a second time; or
+  - the cancel was right, and was made before the app had read the correction.
+
+  To tell what was right (if nothing had been paid when the booking was
+  cancelled, skip steps 1 and 2: the cash that arrived is the right figure):
+  1. Take the captured amount, less the invoice corrections, less anything handed
+     back, or already owed back, before the cancel, less any cash that arrived
+     after it, less any change fee, and no more than the booking's price.
+  2. Apply the refund share of the cancellation policy that applied, then take off
+     its fixed fee, not below zero.
+  3. Add in full any cash that arrived after the cancel: the policy takes no share
+     of that.
+
+  Compare that with what was given back at the cancel and after it, leaving out
+  account credit the booking had used and got back, the hand-backs step 1 took
+  off, and any refund appeal an officer approved. Up to that figure was right:
+  nothing is owed. Only what is above it was given twice. $300 paid and $100
+  corrected at a 100% refund makes $200 right. A $250 credit gave $50 too much and
+  a $300 credit $100 too much, yet each is listed short by $100, the correction.
+  With a $20 fixed fee, $180 was right. The app takes nothing back. Work the
+  excess out before asking anyone for money, and take it to the club's owner to
+  decide.
+
+A third section lists **cancelled bookings whose stored total the next recount
+would lower**. An earlier release cancelled a transfer already refunded in full
+without putting its correction on the payment's records. The total is right now;
+once a recount lowers it, the difference looks like money that can still be
+refunded. Do not refund it. A payment a recount has **already** lowered cannot be
+told apart from any other cancelled payment, so the report does not list it.
+
+Rolling the application back past ALP-1068 lets a recount drop corrections again.
 
 Do not run it while a migration runs. It reads every captured payment in ONE
 read-only `RepeatableRead` snapshot, held for up to 120 seconds, and on a very
