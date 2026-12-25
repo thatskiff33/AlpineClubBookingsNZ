@@ -1949,7 +1949,7 @@ describe("review finding source/schema contracts", () => {
     const sentryEdge = readRepoFile("sentry.edge.config.ts");
 
     expect(loggerSource).toMatch(/redact:|redactSensitiveJson|serializers:/);
-    // `redactSensitiveJson` plus the pass for what comes before a bracket.
+    // `redactSensitiveJson` plus a second pass over the strings it made.
     expect(sentryServer).toContain("redactTokensInJson(event.extra)");
     expect(sentryEdge).toContain("redactTokensInJson(event.extra)");
   });

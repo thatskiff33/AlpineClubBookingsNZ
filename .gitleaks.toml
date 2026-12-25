@@ -262,6 +262,10 @@ regexes = ['''^3e6f1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b$''']
 description = "The made-up idempotency key of a fixture pending conversion request in the #5204 AI app (MCP) contract test (`src/lib/__tests__/mcp-finance-money-actions.test.ts`), commit 5ff5608ac in ALP-738's history. It is a hand-typed UUID-shaped value on a mocked row that never reaches a database or a provider, and it authorises nothing. `generic-api-key` fired on the `idempotencyKey` identifier, not the value. Only this exact literal is forgiven."
 regexes = ['''^5c2d3e4f-6a7b-4c8d-9e0f-1a2b3c4d5e6f$''']
 
+[[allowlists]]
+description = "The fabricated Stripe test-key label that PR #6058 commit ace52e974d wrote into `redact-sensitive-json.test.ts` as a sample the log redactor must hide. It is the test-key prefix followed by words saying it is not a real key, typed by hand: Stripe issued it to nobody and it was never a credential. `stripe-access-token` fired on the prefix. The test now builds the value at run time, so the tree no longer carries it; the literal is forgiven only because history keeps it, and this file's header rules out fingerprints. Only this exact literal is forgiven."
+regexes = ['''^sk_test_notARealKey$''']
+
 # ---------------------------------------------------------------------------
 # Repository-owned rules
 # ---------------------------------------------------------------------------

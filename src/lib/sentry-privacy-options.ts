@@ -1,7 +1,7 @@
 import type * as Sentry from "@sentry/nextjs";
 import { BREACHED_PASSWORD_RANGE_URL } from "@/lib/breached-password-endpoint";
 import { escapeRegExp } from "@/lib/escape-regexp";
-import { redactAddressSecrets, redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
+import { redactSensitiveJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
 
 type SentryInitOptions = NonNullable<Parameters<typeof Sentry.init>[0]>;
 type SentryBreadcrumb = Parameters<NonNullable<SentryInitOptions["beforeBreadcrumb"]>>[0];
@@ -181,23 +181,19 @@ export function scrubBreachedPasswordRangeSpan(span: SentryStreamedSpan): Sentry
 /** The browser's own name, as a request header or a span attribute. */
 const USER_AGENT_KEY = /user[-_]agent/i;
 
-/**
- * `text` with every secret the log redactor knows blanked out. When the text
- * from its first bracket on is valid JSON, `redactSensitiveText` redacts only
- * the addresses in what comes before, so that gets its own full pass here. It
- * also trims the text in that case. A `[REDACTED]` is not such a bracket: a
- * breadcrumb comes through here twice.
- */
+/** What Sentry asks of the log redactor (`RedactionOptions`). */
+const SENTRY_REDACTION = { blankTextBeforeJson: true };
+
+/** `text` with every secret the log redactor knows blanked out. */
 export function redactTokensInText(text: string): string {
-  const redacted = redactSensitiveText(text);
-  const bracket = text.search(/\[(?!REDACTED\])|\{/);
-  const before = redactAddressSecrets(text.slice(0, Math.max(bracket, 0)).trimStart());
-  return before && redacted.startsWith(before)
-    ? redactSensitiveText(before) + redacted.slice(before.length)
-    : redacted;
+  return redactSensitiveText(text, SENTRY_REDACTION);
 }
 
-/** `redactSensitiveJson`, with `redactTokensInText` on every string it kept. */
+/**
+ * `redactSensitiveJson`, with `redactTokensInText` on every string it kept. That
+ * second pass judges what the first one made into text: a bigint's digits, an
+ * error's name, and the numbers in JSON that follows redacted text.
+ */
 export function redactTokensInJson(value: unknown): unknown {
   const redactStrings = (node: unknown): unknown => {
     if (typeof node === "string") return redactTokensInText(node);
@@ -205,7 +201,7 @@ export function redactTokensInJson(value: unknown): unknown {
     if (node === null || typeof node !== "object") return node;
     return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, redactStrings(item)]));
   };
-  return redactStrings(redactSensitiveJson(value));
+  return redactStrings(redactSensitiveJson(value, SENTRY_REDACTION));
 }
 
 /**
