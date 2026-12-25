@@ -3829,8 +3829,10 @@ the restart's read of it can be stale by a moment; the only effect is an
 extended window for an email then withheld). A lapsed offer counts as never
 told when its offer email's row is not told, whatever else remains (a
 `FAILED` row at that moment, unless it may already have arrived
-(`UNCONFIRMED` at the ceiling, ALP-1124), or a bounce reported for that email
-after `SENT`), or, with
+(`UNCONFIRMED` at the ceiling, ALP-1124; this includes one an officer's Try
+again had requeued and nothing had sent again, because the lapse retires it to
+the ceiling first and the first copy may still have arrived), or a bounce
+reported for that email after `SENT`), or, with
 no row, when its notice still stands or passed its cut-off unsent; an offer
 made before #5433, which wrote neither, counts as told. Such a lapse sends no
 "offer expired" email; the revert, the re-offer pass and its rotation are

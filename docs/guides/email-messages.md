@@ -548,7 +548,9 @@ you want both reworded; editing only one leaves the other on its built-in text.
 > Offer Expired** email for it: they were never told about the offer. An offer
 > email that may already have arrived (the app stopped while sending it) counts
 > as told: the member gets the **Waitlist Offer Expired** email and the officers
-> get no **Waitlist email not sent** alert for that offer (ALP-1124). A failed
+> get no **Waitlist email not sent** alert for that offer (ALP-1124). That is
+> also so when an officer has pressed **Try again** and the offer lapses before
+> the email is sent again: the first copy may still have arrived. A failed
 > offer email still waiting to be retried when the offer ends is not retried:
 > it would state a deadline that has passed. Their booking goes back on the waitlist as with any lapsed
 > offer: they keep their place, but for that place everyone else waiting for
