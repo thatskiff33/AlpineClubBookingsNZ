@@ -2394,6 +2394,20 @@ total less the member's own applied credit, and alert on their own. For an
 organisation's booking both raise one hand-back task instead of a credit
 (`handBackOrganisationLateCash`, ALP-1111).
 
+A later transfer on that cancelled booking's invoice, a member's or an
+organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
+`oweLaterCashAfterCancel`):
+
+```text
+payment settled, an earlier transfer credited or handed back as late, no part-payment review
+  PAID event, invoice cash read in full, more than was credited or handed back
+  -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
+     + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
+     + ledger REFUND_OBLIGATION, and an alert after commit
+  same cash total again -> nothing, whatever that task's status
+  cash not read in full, or no more than was handled -> nothing
+```
+
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and
 `reconcilePaymentAggregates` keeps it. Against a receipt recorded at the stored
@@ -2921,15 +2935,21 @@ OPEN -> DISMISSED   (#3643, owner decision 28 Sep 2026: the ONLY close of a
                      `ManualRefundTask_completed_amount_present`): the payment is
                      settled in Xero, not here. The dismissal quiets the Xero
                      repair tool's manual-review finding for the booking, and a
-                     reopen re-arms it. See `INV-PAY-107`.)
+                     reopen re-arms it. It takes `pg_advisory_xact_lock(1)`
+                     and is refused (409) when the cash noted on the review is
+                     not what the officer's screen showed (ALP-1117). See
+                     `INV-PAY-107` and `INV-PAY-108`.)
 DISMISSED -> OPEN   (#3643, orchestrator decision 3: the inbound Xero sync,
                      when a PAID event arrives for a payment with a
                      part-payment review. It moves no money: it writes onto the
                      review when it learned the invoice was paid and the
-                     invoice's cash, once, and reopens it, status-fenced under
-                     `pg_advisory_xact_lock(1)` and audited as a reopen with no
-                     actor. An OPEN review gets the same note and stays OPEN. An
-                     email is attempted, best-effort; the note is the record.
+                     invoice's cash, and reopens it, fenced on the status and the
+                     note it read under `pg_advisory_xact_lock(1)` and audited
+                     as a reopen with no actor. Once per cash total: a replay
+                     changes nothing, a larger total read in full notes and
+                     reopens again (ALP-1117). An OPEN review gets the
+                     same note and stays OPEN. An email is attempted,
+                     best-effort; the note is the record.
                      See `INV-PAY-108`.)
 ```
 
