@@ -203,7 +203,7 @@ example) is tried again a day later, not every run.
 through.** Choosing Internet Banking for the group first checks the group's card
 payment with Stripe. If it is still processing, the organiser is asked to wait.
 If it has already been taken, no invoice is sent: it settles the group, or is
-refunded if the price of a place it paid for has changed since. Someone who
+refunded if the bill it paid has changed since. Someone who
 joined after the card payment was started then pays for their own place. If
 Stripe cannot be reached, nothing is invoiced and they are asked to try again. A
 card payment that was started but never paid is dropped, and the invoice is sent.

@@ -946,7 +946,6 @@ describe("createGroupSettlementIntent", () => {
       message: PAYMENT_PROCESSING_MESSAGE,
     });
     expect(mocks.getPaymentIntent).toHaveBeenCalledWith("pi_old_total", {
-      timeoutMs: 10_000,
       expand: ["latest_charge"],
     });
     expect(mocks.transaction).not.toHaveBeenCalled();

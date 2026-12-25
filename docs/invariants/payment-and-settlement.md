@@ -2239,11 +2239,13 @@ same rule for one booking).
   - `succeeded`: reconciled through the card path's apply, whatever the total
     now is, and never invoiced: it settles the bill it paid, or is refunded;
   - unreadable: a 503 saying nothing was invoiced. One Stripe says this account
-    does not hold is not unreadable, and is replaced;
+    does not hold is not unreadable, and is replaced; its message is the only
+    signal, so an unnamed wrong-account key reads the same;
   - anything else is unpaid or cancelled: the invoice replaces it, and the
     intent is cancelled after commit;
   - refund history: never read (#1883), and a capture Stripe shows refunded in
-    full counts as that on both paths, marked here or not.
+    full counts as that on both settle paths, marked here or not. One refunded
+    in part is still a capture. The webhook's own apply does not ask.
 - **Both writes re-check under `lock(1)`** (`cardPaymentSettledBeforeInvoice`):
   the child commit before it claims a bed, and the settle before it writes the
   settlement or queues the invoice. A payment applied since: "already settled",

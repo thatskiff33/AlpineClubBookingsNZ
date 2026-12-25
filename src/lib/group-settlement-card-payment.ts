@@ -17,8 +17,8 @@ import { isStripeResourceAbsentHere } from "@/lib/stripe-errors";
 
 type SettlementIntent = Awaited<ReturnType<typeof getPaymentIntent>>;
 
-/** The charge is expanded for its refunded amount; an organiser is waiting, so the read is bounded. */
-const SETTLEMENT_INTENT_READ = { timeoutMs: 10_000, expand: ["latest_charge"] };
+/** The charge says whether the capture went back (`captureFullyRefunded`). */
+const SETTLEMENT_INTENT_READ = { expand: ["latest_charge"] };
 
 /**
  * #1883: a refunded Stripe intent reports `succeeded` forever, so the intent of
@@ -52,6 +52,8 @@ function refuseProcessingSettlementIntent(intent: { status: string }): void {
  * The same rule read from Stripe, for a capture handed back in full before the
  * settlement was marked: refunded by staff in Stripe after the webhook's own
  * refund failed, or by a webhook that stopped between its refund and the mark.
+ * One refunded in part still counts as a capture: the club holds the rest, and
+ * the full bill is never invoiced on top of it.
  */
 function captureFullyRefunded(intent: SettlementIntent): boolean {
   const charge = intent.latest_charge;
@@ -84,7 +86,8 @@ export async function readSettlementCardIntent(
  * refuses with a sentence of its own. A payment this Stripe account says it does
  * not hold (`isStripeResourceAbsentHere`: the club changed accounts, say) is an
  * answer, not a failed read: it can take no money here, and refusing on it would
- * refuse every later attempt too.
+ * refuse every later attempt too. Stripe's message is the only signal: a key
+ * for the wrong account it does not name as such reads as absent.
  */
 export async function readSettlementCardIntentBeforeInvoice(
   settlement: Parameters<typeof readSettlementCardIntent>[0]
