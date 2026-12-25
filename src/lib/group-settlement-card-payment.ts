@@ -6,6 +6,9 @@
  * asks it whether the capture was handed back.
  */
 import { PaymentStatus } from "@prisma/client";
+import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
+import type { ClubFormat } from "@/lib/club-format";
+import { sendAdminPaymentFailureAlert } from "@/lib/email";
 import { GroupBookingError } from "@/lib/group-booking";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import logger from "@/lib/logger";
@@ -14,7 +17,7 @@ import {
   PAYMENT_PROCESSING_MESSAGE,
 } from "@/lib/payment-recovery-contract";
 import { getPaymentIntent } from "@/lib/stripe";
-import { isStripeResourceAbsentHere } from "@/lib/stripe-errors";
+import { isStripePermissionError, isStripeResourceAbsentHere } from "@/lib/stripe-errors";
 
 type SettlementIntent = Awaited<ReturnType<typeof getPaymentIntent>>;
 
@@ -68,6 +71,51 @@ function captureFullyRefunded(intent: Pick<SettlementIntent, "latest_charge">): 
   return charge !== null && typeof charge === "object" && charge.refunded;
 }
 
+/** Whose group it is, and when, as an admin alert about its payment says it. */
+type GroupOnAlert = {
+  organiserMember: { firstName: string; lastName: string };
+  organiserBooking: { checkIn: Date; checkOut: Date };
+};
+
+/**
+ * The webhook's own read of a capture's charge. Stripe refusing it for want of a
+ * permission (`isStripePermissionError`) is alerted once per payment, because no
+ * redelivery clears it. Every failure is thrown on.
+ */
+async function readCaptureCharge(
+  { id, amount }: Pick<SettlementIntent, "id" | "amount">,
+  group: GroupOnAlert,
+  format: ClubFormat
+): Promise<SettlementIntent> {
+  try {
+    return await getPaymentIntent(id, {
+      expand: ["latest_charge"],
+      timeoutMs: WEBHOOK_CHARGE_READ_TIMEOUT_MS,
+    });
+  } catch (err) {
+    if (isStripePermissionError(err)) {
+      await sendAdminAlertOnceEver({
+        key: `group-settlement-charge-unreadable:${id}`,
+        label: "group settlement charge access alert",
+        context: { paymentIntentId: id },
+        send: () =>
+          sendAdminPaymentFailureAlert(
+            {
+              memberName: `${group.organiserMember.firstName} ${group.organiserMember.lastName}`,
+              checkIn: group.organiserBooking.checkIn,
+              checkOut: group.organiserBooking.checkOut,
+              amountCents: amount,
+              errorMessage: `Stripe took group settlement payment ${id}, but the app could not record it: the club's Stripe key is not allowed to read charges, so the app cannot check whether the payment was refunded. The group reads as unpaid until this is fixed. In Stripe, give the key access to create refunds, which includes reading charges, then press Resend on this payment's payment_intent.succeeded event.`,
+              paymentIntentId: id,
+            },
+            format
+          ),
+      });
+    }
+    throw err;
+  }
+}
+
 /**
  * ALP-1113: `captureFullyRefunded` for the apply, asked before a capture
  * settles anyone. One is handed back with nothing recorded here when, say, the
@@ -77,19 +125,20 @@ function captureFullyRefunded(intent: Pick<SettlementIntent, "latest_charge">): 
  * The webhook's event names the charge without its state, so Stripe is asked;
  * the settle paths hand over an intent whose charge `readSettlementCardIntent`
  * has just read. A read that fails throws: the event is sent again, and nobody
- * is marked paid on money that may have gone back.
+ * is marked paid on money that may have gone back. One Stripe refuses for want of
+ * a permission fails the same way on every delivery, so the admins are told.
  */
 export async function settlementCaptureHandedBack(
-  intent: Pick<SettlementIntent, "id"> & Partial<Pick<SettlementIntent, "latest_charge">>
+  intent: Pick<SettlementIntent, "id" | "amount"> &
+    Partial<Pick<SettlementIntent, "latest_charge">>,
+  group: GroupOnAlert,
+  format: ClubFormat
 ): Promise<boolean> {
   const { id, latest_charge: charge } = intent;
   const handedBack = captureFullyRefunded(
     charge !== null && typeof charge === "object"
       ? { latest_charge: charge }
-      : await getPaymentIntent(id, {
-          expand: ["latest_charge"],
-          timeoutMs: WEBHOOK_CHARGE_READ_TIMEOUT_MS,
-        })
+      : await readCaptureCharge(intent, group, format)
   );
   if (handedBack) {
     logger.warn(
@@ -218,15 +267,45 @@ export function settlementAttempt(
 }
 
 /**
+ * ALP-1113: whether the settlement row re-read under `lock(1)` is still on the
+ * payment this attempt read. An intent on it must be the one read. With none, the
+ * attempt must be the same: an invoice raised and dropped since leaves no intent
+ * either, but may have cancelled the very one this attempt was given.
+ */
+function onThePaymentRead(current: CardSettlement, read: CardSettlement | null): boolean {
+  return current.stripePaymentIntentId
+    ? current.stripePaymentIntentId === read?.stripePaymentIntentId
+    : settlementAttempt(current) === settlementAttempt(read);
+}
+
+function refusePaymentChangedElsewhere(): never {
+  refusePaymentStartedElsewhere(
+    "The payment for this group was changed in another window, so no card payment was started."
+  );
+}
+
+/**
+ * ALP-1113: what the card's child commit re-checks once it has claimed a joiner's
+ * bed. A settlement on a payment this attempt did not read (`onThePaymentRead`)
+ * refuses, and the throw rolls the claim back: kept, it would raise the group's
+ * total past the other window's payment, which would then settle nobody. A press
+ * that claims nobody has nothing to roll back, and is the attach's to judge.
+ */
+export function refuseClaimBesideUnreadPayment(
+  current: CardSettlement | null,
+  read: CardSettlement | null
+): void {
+  if (current && !onThePaymentRead(current, read)) refusePaymentChangedElsewhere();
+}
+
+/**
  * ALP-1113: what the card attach re-checks on the settlement row it re-read
  * under `lock(1)`, before it points the settlement at the new intent.
  *
  * - The organiser's payment was applied since the row was read: returns `true`,
  *   and the caller writes nothing.
- * - The settlement has moved to a payment this attempt did not read: refused.
- *   That is another tab's card payment nobody has asked Stripe about, or, with
- *   no intent on the row, an invoice raised and dropped since, which may have
- *   cancelled the very intent this attempt was given.
+ * - The settlement has moved to a payment this attempt did not read
+ *   (`onThePaymentRead`): refused, because nobody has asked Stripe about it.
  *
  * The new intent already attached passes: another press of the same attempt got
  * there first, with the same key and so the same intent. Unless that payment has
@@ -240,16 +319,23 @@ export function groupPaidBeforeCardAttach(
 ): boolean {
   if (!current) return false;
   if (organiserHasPaidSettlement(current)) return true;
-  const newIntentRefunded =
-    current.stripePaymentIntentId === newIntentId && settlementHasRefundHistory(current);
-  const onAPaymentKnownHere = current.stripePaymentIntentId
-    ? !newIntentRefunded &&
-      [read?.stripePaymentIntentId, newIntentId].includes(current.stripePaymentIntentId)
-    : settlementAttempt(current) === settlementAttempt(read);
-  if (!onAPaymentKnownHere) {
-    refusePaymentStartedElsewhere(
-      "The payment for this group was changed in another window, so no card payment was started."
-    );
-  }
+  const mayAttach =
+    current.stripePaymentIntentId === newIntentId
+      ? !settlementHasRefundHistory(current)
+      : onThePaymentRead(current, read);
+  if (!mayAttach) refusePaymentChangedElsewhere();
   return false;
+}
+
+/**
+ * ALP-1113: the group's total moved between a card settle's claim and its attach,
+ * so its payment, now on the settlement, is for the wrong amount. The organiser is
+ * not given it to pay. The next press asks for one at the new total.
+ */
+export function refuseCardPaymentForChangedTotal(): never {
+  throw new GroupBookingError(
+    "This group's bookings changed while the card payment was being started, so it can't be paid. Reload this page, then choose how to pay again.",
+    409,
+    { code: "GROUP_SETTLEMENT_TOTAL_CHANGED" }
+  );
 }

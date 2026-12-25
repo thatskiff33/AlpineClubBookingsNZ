@@ -84,6 +84,7 @@ export async function sendAdminAlertOnceEver(args: OnceEverAlertArgs): Promise<b
  * - superseded-additional-refund.ts
  * - internet-banking-payment-cron.ts
  * - xero-waiting-invoice-reaper.ts
+ * - group-settlement-card-payment.ts
  * - group-settlement-invoice-alerts.ts
  * - group-late-joiner.ts
  * - late-capture-refund-hold.ts
