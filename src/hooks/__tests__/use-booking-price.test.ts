@@ -7,6 +7,7 @@ import { useBookingPrice } from "../use-booking-price";
 
 const promo = (code: string): PromoResult => ({
   code,
+  description: null,
   type: "FIXED_AMOUNT",
   discountCents: 5_000,
   promoAdjustmentCents: -5_000,
