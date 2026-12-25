@@ -45,6 +45,7 @@ import {
 } from "@/lib/booking-policy-exceptions";
 // Leaf module (no Prisma, no email): the generic public sentence lives beside
 // the detailed formatter it deliberately replaces on these two surfaces.
+import { MISSING_NIGHTLY_RATE_MESSAGE, nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { PUBLIC_GROUP_JOIN_MINIMUM_STAY_MESSAGE } from "@/lib/policies/minimum-stay";
 import { PUBLIC_GROUP_JOIN_ADULT_MEMBER_HOSTING_MESSAGE } from "@/lib/policies/adult-member-hosting";
 import { prisma } from "@/lib/prisma";
@@ -1683,7 +1684,12 @@ export async function verifyAndCreateNonMemberJoin(
     guests: toGuestPricingInputs(guests),
     seasons: toSeasonRateData(seasons),
     groupDiscount: toGroupDiscountConfig(gds),
-  });
+  }).catch(nullWhenNightlyRateMissing);
+  if (!price) {
+    // Before the claim below, so the link still works once the club sets the rate.
+    logger.warn({ joinId: join.id, groupLodgeId }, "Group join verification refused: no nightly rate");
+    return { outcome: "not_joinable", message: MISSING_NIGHTLY_RATE_MESSAGE };
+  }
   const priceCents = price.totalPriceCents;
 
   // Non-login member: store the precomputed unusable bcrypt hash so the row satisfies the

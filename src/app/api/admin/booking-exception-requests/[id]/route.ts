@@ -9,6 +9,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { getClientIp } from "@/lib/rate-limit";
 import { requireAdmin } from "@/lib/session-guards";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { decisionSchema } from "@/lib/booking-exception-decision-request";
 import {
@@ -637,6 +638,13 @@ export async function PATCH(
         { status: error.status },
       );
     }
+    // Same rollback: the request is untouched, and the officer can set the rate.
+    const unpriced = missingNightlyRateResponse(
+      error,
+      "Booking-policy exception approval refused: no nightly rate",
+      { forOfficer: true, context: { requestId: id, source }, body: { id, status: "REQUESTED", keptPending: true } },
+    );
+    if (unpriced) return unpriced;
     const contended = transactionContendedResponse(
       error,
       "Booking-policy exception approval contended for the lock(1) budget",

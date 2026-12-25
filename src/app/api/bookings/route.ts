@@ -16,6 +16,7 @@ import { BookingStatus } from "@prisma/client";
 import { getLodgeCapacity } from "@/lib/lodge-capacity";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { ApiError } from "@/lib/api-error";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { getMemberCreditBalance } from "@/lib/member-credit";
 import { findUnpaidMemberGuests } from "@/lib/booking-member-guest-subscriptions";
@@ -1505,6 +1506,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
           { status: err.status },
         );
       }
+      const unpriced = missingNightlyRateResponse(err, "Draft booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
+      if (unpriced) return unpriced;
       const contended = bookingCreateContendedResponse(
         err,
         "Draft booking create contended; nothing was saved",
@@ -1672,6 +1675,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
           { status: waitlistErr.status },
         );
       }
+      const unpriced = missingNightlyRateResponse(waitlistErr, "Waitlisted booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
+      if (unpriced) return unpriced;
       const contended = bookingCreateContendedResponse(
         waitlistErr,
         "Waitlisted booking create contended; nothing was saved",
@@ -1759,6 +1764,8 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
         { status: err.status },
       );
     }
+    const unpriced = missingNightlyRateResponse(err, "Booking create refused: no nightly rate; nothing was saved", { forOfficer: isAuthorizedOnBehalf });
+    if (unpriced) return unpriced;
     const contended = bookingCreateContendedResponse(
       err,
       "Booking create contended; nothing was saved",

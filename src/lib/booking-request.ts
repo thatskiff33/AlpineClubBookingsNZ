@@ -93,6 +93,7 @@ import {
   priceBookingGuests,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
+import { nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { resolveGuestRateMembershipTypes } from "@/lib/membership-type-policy";
 import { clubFinancialYearEndMonth, clubSeasonOfStoredDate } from "@/lib/financial-year-server";
 import {
@@ -558,7 +559,7 @@ export async function updateBookingRequestSettings(input: {
 
 /**
  * Price a guest list at the public non-member rates for the given range.
- * Returns null when no active season covers the dates (no rate available).
+ * Returns null when no active season has a rate for every guest and night.
  * Prices against the requested lodge's seasons; a null lodgeId means the
  * club's default lodge (BookingRequest.lodgeId null semantics).
  */
@@ -593,14 +594,16 @@ export async function calculateIndicativeNonMemberPriceCents(input: {
       isMember: false,
     })),
   });
-  const price = priceBookingGuests({
-    checkIn: input.checkIn,
-    checkOut: input.checkOut,
-    guests: ratedGuests,
-    seasons: toSeasonRateData(seasons),
-  });
-
-  return price.totalPriceCents;
+  try {
+    return priceBookingGuests({
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+      guests: ratedGuests,
+      seasons: toSeasonRateData(seasons),
+    }).totalPriceCents;
+  } catch (err) {
+    return nullWhenNightlyRateMissing(err);
+  }
 }
 
 // ---------------------------------------------------------------------------

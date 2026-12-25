@@ -24,7 +24,7 @@ import {
 } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
 import { MembershipTypeBookingPolicyError } from "@/lib/membership-type-policy";
-import { MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
+import { MissingNightlyRateError, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 import {
   addDaysDateOnly,
   formatDateOnly,
@@ -88,7 +88,7 @@ function toApiError(
   }
   if (error instanceof MissingNightlyRateError) {
     return new ApiError(
-      "This booking cannot be copied to those dates, because a guest has no nightly rate for one of the nights. Check that a season covers the dates and has a rate for every guest.",
+      missingNightlyRateOfficerMessage("This booking cannot be copied to those dates"),
       400,
     );
   }

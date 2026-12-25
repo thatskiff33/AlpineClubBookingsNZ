@@ -33,6 +33,7 @@ import {
 } from "@/lib/booking-payment-methods";
 import { loadEffectiveModuleFlags } from "@/lib/module-settings";
 import logger from "@/lib/logger";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { transactionContendedResponse } from "@/lib/transaction-contended-response";
 import { authorizationRoleFromAccessRoles } from "@/lib/access-roles";
 
@@ -188,6 +189,9 @@ export async function POST(
     if (err instanceof BookingPromoError) {
       return NextResponse.json({ error: err.message }, { status: 400 });
     }
+    // The join prices and saves inside that one transaction, so nothing was saved.
+    const unpriced = missingNightlyRateResponse(err, "Group booking join refused: no nightly rate; nothing was saved", { forOfficer: false });
+    if (unpriced) return unpriced;
     logger.error({ err }, "Unexpected error joining group booking");
     return NextResponse.json(
       { error: "Unable to join the group booking right now" },

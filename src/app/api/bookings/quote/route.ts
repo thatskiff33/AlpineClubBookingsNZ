@@ -26,6 +26,7 @@ import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
 import { applyRateLimit, rateLimiters } from "@/lib/rate-limit";
 import { parseJsonRequestBody } from "@/lib/api-json";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import {
   assertLinkedBookingMembersCanBeBooked,
   BookingGuestValidationError,
@@ -460,6 +461,8 @@ export async function POST(request: NextRequest) {
         { status: err.status },
       );
     }
+    const unpriced = missingNightlyRateResponse(err, "Booking quote refused: no nightly rate", { forOfficer: isAuthorizedOnBehalf });
+    if (unpriced) return unpriced;
     // #1888 — unexpected (non-typed) errors must not leak their message to
     // the client; the raw error stays in the log only.
     logger.error({ err }, "Booking quote failed");
