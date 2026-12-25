@@ -343,8 +343,8 @@ async function enqueueSupplementaryInvoiceForAnchor(
     if (existingLink) {
       // `short-sent`, not `covers-total`, and the caller acts on the difference.
       // The invoice has been SENT, so what it bills is whatever the payload said
-      // when the worker picked it up - a figure this row no longer holds, because
-      // the handler replaced this anchor's payload with the Xero invoice body. An
+      // when the worker picked it up. That row still holds the figure (the handler
+      // adds the Xero invoice body beside it), but this read does not look at it. An
       // edit-review share only reaches here after failing to restate, which on
       // that path means the ask went out before this share was settled; treating
       // that as covered would be the silent drop the whole round removed.

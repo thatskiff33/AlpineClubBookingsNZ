@@ -3704,7 +3704,10 @@ records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
 body to replay as exhausted, and a non-production copy's withheld email as held
-back, needing nothing.
+back, needing nothing. An email that may already have arrived (`UNCONFIRMED` at
+the retry ceiling, `INV-INT-043`) shows as `unconfirmed`: told, but with
+`needsOperatorAction: true`, because an officer must check with the member
+before pressing Try again (ALP-1124).
 A booking carrying the per-booking "No emails" switch (#2258) is excluded from
 waitlist candidacy, so no NEW offer is made to a member who would not be told.
 The exclusion is not retroactive: a switch turned on while an offer is already
@@ -3825,8 +3828,11 @@ that has just moved on (the "No emails" switch is set without lock(1) too, so
 the restart's read of it can be stale by a moment; the only effect is an
 extended window for an email then withheld). A lapsed offer counts as never
 told when its offer email's row is not told, whatever else remains (a
-`FAILED` row at that moment, or a bounce reported for that email after
-`SENT`), or, with
+`FAILED` row at that moment, unless it may already have arrived
+(`UNCONFIRMED` at the ceiling, ALP-1124; this includes one an officer's Try
+again had requeued and nothing had sent again, because the lapse retires it to
+the ceiling first and the first copy may still have arrived), or a bounce
+reported for that email after `SENT`), or, with
 no row, when its notice still stands or passed its cut-off unsent; an offer
 made before #5433, which wrote neither, counts as told. Such a lapse sends no
 "offer expired" email; the revert, the re-offer pass and its rotation are
@@ -5903,7 +5909,9 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   refund-payment failure completes PARTIAL first. The outbox's busy and
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
-  claimed the row after the officer's read -> 409, nothing written, no audit
+  claimed the row after the officer's read -> 409, nothing written, no audit.
+  A supplementary invoice whose key is PENDING or RUNNING on another row is
+  refused the same way, as the mark would not stop that send (INV-PAY-183)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or
@@ -5923,6 +5931,12 @@ retry of an outbox-run row (group invoice and its VOIDs, kept late capture,
   none (#3971)
   the organiser adjustment, the applied-credit allocation and deallocation and
   a late capture's released change invoice also go back on the SAME row
+  (a retried change invoice: the row it was first queued on)
+a change's supplementary invoice, or a second ask (INV-PAY-183) -> the queued
+  row stays FAILED and each Retry sends on a NEW row (SUCCEEDED, PARTIAL or
+  FAILED) under the queued row's correlation key and amounts; the newest FAILED
+  row of the key is the one offered. Refused (409, no write) where that could
+  bill part of the money or bill it twice
   stalled RUNNING -> Reset stale running -> FAILED -> Retry -> PENDING, then
   the stalled run fails late (#4673, INV-INT-029): refused, the row stays
   PENDING with no error, the stalled run counts it skipped, and the queued run

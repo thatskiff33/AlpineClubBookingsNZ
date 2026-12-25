@@ -44,9 +44,9 @@ import {
   gapPaymentOverlapsCreditRelease,
   gapUnsentAlertDetail,
   recordCreditReleasePayments,
-  skipPartialGapRepairPayment,
   unpaidGapPayloadIfOverlapping,
 } from "@/lib/credit-release-xero-payment";
+import { skipPartialGapRepairPayment } from "@/lib/xero-partial-gap-repair-payment";
 import {
   CREDIT_RELEASE_ASK_REASON,
 } from "@/lib/credit-release-ask-keys";
@@ -749,6 +749,48 @@ describe("#4494 fix round: the unpaid payload a gap invoice is sent with", () =>
       mocks.prisma.paymentTransaction.findMany.mockResolvedValue([]);
       await expect(skipPartialGapRepairPayment(decided, claim)).resolves.toEqual(
         expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
+      );
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    // ALP-1119: an officer's Retry raises the invoice on a new row; what it pays for stays on the row that was queued.
+    const retried = { id: "op-retried", localModel: "BookingModification", requestPayload: { invoices: [{}] } };
+    const retriedClaim = { id: "op-retried", startedAt: NOW };
+
+    it("MUTATION ALP-1119: decides on the queued row's request and writes the decision there, never on the retried row", async () => {
+      outbox.gapRows = [{ ...partial, status: "FAILED" }];
+      mocks.prisma.xeroSyncOperation.findUnique.mockResolvedValue({ ...partial, status: "FAILED" });
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: operation, recordPayment: true })).resolves.toEqual(
+        expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
+      );
+      expect(mocks.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledTimes(1);
+      expect(mocks.prisma.xeroSyncOperation.updateMany).toHaveBeenCalledWith({
+        where: { id: operation.id, status: "FAILED" },
+        data: { requestPayload: expect.objectContaining({ primaryInvoiceGap: true, recordPayment: false }) },
+      });
+    });
+
+    it("MUTATION ALP-1119: records no payment where the queued request, a combined invoice's or not, records none", async () => {
+      const unpaidOwn = { id: "op-queued", requestPayload: { bookingId: "bk-12345678", recordPayment: false } };
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: unpaidOwn, recordPayment: false })).resolves.toEqual({
+        paymentOutcome: { payment: null, paymentSkipped: true, paymentSkipReason: expect.stringContaining("records no card payment") },
+        message: expect.stringContaining("Closed without recording a payment."),
+      });
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION ALP-1119: records no payment where another queued row sharing the key was set unpaid, though this one was not", async () => {
+      await expect(skipPartialGapRepairPayment(retried, retriedClaim, { row: operation, recordPayment: false })).resolves.toEqual(
+        expect.objectContaining({ paymentOutcome: expect.objectContaining({ payment: null, paymentSkipped: true }) }),
+      );
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION ALP-1119: records no payment for a change's own invoice once a request sharing its key was set unpaid", async () => {
+      const ownRow = { id: "op-own", localModel: "BookingModification", requestPayload: { bookingId: "bk-12345678", recordPayment: true } };
+      await expect(skipPartialGapRepairPayment(ownRow, { id: ownRow.id, startedAt: NOW }, { row: ownRow, recordPayment: true })).resolves.toBeNull();
+      await expect(skipPartialGapRepairPayment(ownRow, { id: ownRow.id, startedAt: NOW }, { row: ownRow, recordPayment: false })).resolves.toEqual(
+        expect.objectContaining({ message: expect.stringContaining("records no card payment") }),
       );
       expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     });

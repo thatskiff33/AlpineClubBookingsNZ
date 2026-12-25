@@ -407,7 +407,7 @@ export async function resolveSchoolGuestOverride(input: {
 
 /**
  * Price the school guest list at non-member rates, with the GroupDiscountSetting
- * discount where eligible; null when no active season covers the dates.
+ * discount where eligible; null when a guest-night has no active season's rate.
  */
 async function priceSchoolGuests(input: {
   checkIn: Date;
@@ -867,7 +867,7 @@ export async function approveSchoolBookingRequest(input: {
     guestPriceCents = splitPriceAcrossGuests(totalPriceCents, guests.length);
   } else {
     throw new BookingRequestError(
-      "Cannot price this school booking: no active season covers the requested dates. Set a price before approving.",
+      "Cannot price this school booking: no active season has a rate for every guest and night. Set a price before approving.",
       409
     );
   }
@@ -2224,7 +2224,7 @@ export async function approveMemberWholeLodgeRequest(input: {
 
     Handled here rather than by widening the guard because everything between the
     guard and the transaction prices the stay, and a booking approved on a manual
-    price override in a season-less window would throw "cannot price this
+    price override, on dates the club has not priced, would throw "cannot price this
     whole-lodge booking" on the way to its own replay.
 
     No lock is needed: a conversion is write-once (convertedBookingId and
@@ -2323,7 +2323,7 @@ export async function approveMemberWholeLodgeRequest(input: {
   // Owner decision OD-A: the placeholder guests are unnamed and unlinked, so
   // they price at NON-MEMBER rates — the same engine, rate class and group
   // discount the school path uses. `priceSchoolGuests` returns null when no
-  // active season covers the dates.
+  // active season has a rate for every guest and night.
   const price = await priceSchoolGuests({
     checkIn: request.checkIn,
     checkOut: request.checkOut,
@@ -2376,7 +2376,7 @@ export async function approveMemberWholeLodgeRequest(input: {
     guestPriceCents = splitPriceAcrossGuests(totalPriceCents, guests.length);
   } else {
     throw new BookingRequestError(
-      "Cannot price this whole-lodge booking: no active season covers the requested dates. Set a price before approving.",
+      "Cannot price this whole-lodge booking: no active season has a rate for every guest and night. Set a price before approving.",
       409
     );
   }

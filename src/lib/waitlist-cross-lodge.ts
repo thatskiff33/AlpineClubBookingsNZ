@@ -32,6 +32,7 @@ import { DuplicateStayConflictError } from "@/lib/booking-create-types";
 import { getNonMemberHoldDays } from "@/lib/cancellation";
 import { resolveSubscriptionLockoutMode } from "@/lib/member-subscription-eligibility";
 import { formatMissingPaidUpAdultWaitlistRefusal } from "@/lib/policies/subscription-lockout-pricing";
+import { MISSING_NIGHTLY_RATE_MESSAGE, MissingNightlyRateError } from "@/lib/policies/missing-nightly-rate";
 import { formatAdultMemberHostingWaitlistRefusal } from "@/lib/policies/adult-member-hosting";
 import { AdultMemberHostingRequiredError, buildAdultMemberHostingRefusalBody } from "@/lib/adult-member-hosting-refusal";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
@@ -799,6 +800,11 @@ export async function confirmCrossLodgeWaitlistOffer(
         code: refusal.code,
         adultMemberHostingRefusal: refusal,
       };
+    }
+    if (err instanceof MissingNightlyRateError) {
+      // A rate removed since Phase 1 quoted the stay. Rolled back, offer intact.
+      logger.warn({ err, bookingId, offeredLodgeId }, "Cross-lodge waitlist confirm refused: no nightly rate");
+      return { success: false, error: MISSING_NIGHTLY_RATE_MESSAGE };
     }
     logger.error(
       { err, bookingId, offeredLodgeId },

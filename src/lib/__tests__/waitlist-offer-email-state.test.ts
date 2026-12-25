@@ -31,9 +31,10 @@ import {
 const NOW = new Date("2026-07-01T00:00:00.000Z");
 // Exactly the replay window ago: no longer in flight (round 4, item 6).
 const STALE = new Date(NOW.getTime() - replayInFlightWindowMs());
-/** A row's bodies, and a last attempt just now unless a case says otherwise. */
+/** A row's bodies, no handover recorded and a last attempt just now, unless a case says otherwise. */
 const body = (replayable: boolean, lastAttemptAt: Date = NOW) => ({
   lastAttemptAt,
+  handoverState: null,
   htmlBody: null,
   bookingRetryHtmlBody: replayable ? "<p>the offer</p>" : null,
 });
@@ -56,9 +57,9 @@ describe("offerEmailRowState", () => {
     ["FAILED, replayable", { status: EmailLogStatus.FAILED, attempts: 1, ...body(true) }, "retrying", false],
     ["FAILED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(true) }, "undeliverable", false],
     // #5298: a first attempt a crash stranded mid-send reads as it did while QUEUED, since it may have arrived.
-    ["a stranded send flagged UNCONFIRMED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, handoverState: EmailHandoverState.UNCONFIRMED, ...body(false) }, "sent", true],
-    ["that row once an officer's Try again requeued it", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, handoverState: EmailHandoverState.UNCONFIRMED, ...body(true) }, "retrying", false],
-    ["a stranded send that never reached the mail server and kept no body", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, handoverState: EmailHandoverState.PENDING, ...body(false) }, "undeliverable", false],
+    ["a stranded send flagged UNCONFIRMED at the ceiling", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(false), handoverState: EmailHandoverState.UNCONFIRMED }, "sent", true],
+    ["that row once an officer's Try again requeued it", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS - 1, ...body(true), handoverState: EmailHandoverState.UNCONFIRMED }, "retrying", false],
+    ["a stranded send that never reached the mail server and kept no body", { status: EmailLogStatus.FAILED, attempts: EMAIL_RETRY_MAX_ATTEMPTS, ...body(false), handoverState: EmailHandoverState.PENDING }, "undeliverable", false],
     ["FAILED with no body (an environment fault's copy of a sensitive template)", { status: EmailLogStatus.FAILED, attempts: 1, ...body(false) }, "undeliverable", false],
     ["FAILED with its body after a fail-closed No-emails read (the retry cron's)", { status: EmailLogStatus.FAILED, attempts: 1, ...body(true) }, "retrying", false],
     ["BOUNCED (a suppressed address, or a bounce after SENT)", { status: EmailLogStatus.BOUNCED, attempts: 1, ...body(true) }, "undeliverable", false],

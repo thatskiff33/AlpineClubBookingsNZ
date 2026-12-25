@@ -39,7 +39,7 @@ import { FAILURE_FILTER_LABELS, FailedViewNotice } from "./failed-view-notice"
 import { xeroSectionId } from "./types"
 import { useAutoLoadOncePerOpening } from "./use-auto-load-once-per-opening"
 import { xeroListQuery } from "./xero-list-query"
-import type { XeroOperation } from "./types"
+import type { SkippedOperation, XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
 import { useResolveOperation } from "./use-resolve-operation"
@@ -64,7 +64,7 @@ export function OperationsPanel({
   connected: boolean
   open: boolean
   onToggle: ToggleSection
-  onMessage: (message: string) => void
+  onMessage: (message: string, skipped?: SkippedOperation[]) => void
   onRefreshDiagnostics: () => void
   refreshToken: number
 }) {
@@ -293,8 +293,8 @@ export function OperationsPanel({
     clearActionError()
     onMessage("")
     try {
-      const data = await postJson<{ message?: string }>("/api/admin/xero/operations/retry-all", undefined, "Failed to queue failed Xero operations")
-      onMessage(data.message || "Queued failed Xero operations for retry.")
+      const data = await postJson<{ message?: string; skippedOperations?: SkippedOperation[] }>("/api/admin/xero/operations/retry-all", undefined, "Failed to queue failed Xero operations")
+      onMessage(data.message || "Queued failed Xero operations for retry.", data.skippedOperations)
       await fetchOperations()
       onRefreshDiagnostics()
     } catch (err) {
@@ -388,7 +388,7 @@ export function OperationsPanel({
           <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={() => void resetStaleRunning()} disabled={resettingStale}>
             {resettingStale ? "Resetting..." : "Reset stale running"}
           </ViewOnlyActionButton>
-          <Button variant="outline" size="sm" onClick={() => void fetchOperations({ pressed: true })} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={() => { onMessage(""); void fetchOperations({ pressed: true }) }} disabled={loading}>
             {loading ? "Refreshing..." : "Refresh"}
           </Button>
         </>
@@ -564,6 +564,8 @@ export function OperationItem({
         <span className="text-xs text-muted-foreground">{clubTime.instantDateTime(requireInstant(operation.createdAt))}</span>
       </div>
       <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
+        {/* In full: a refused retry names the other operation by its whole id. */}
+        <span className="select-text break-all">Operation: {operation.id}</span>
         <span>Direction: {operation.direction}</span>
         <span>Attempt: {operation.attemptCount}</span>
         {operation.localModel ? (
