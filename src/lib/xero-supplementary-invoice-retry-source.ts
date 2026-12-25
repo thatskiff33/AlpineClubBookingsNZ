@@ -82,11 +82,9 @@ const AMOUNT_LOST_REASON =
 const CARD_ALREADY_TAKEN =
   "If the member has already paid this charge by card and has not been refunded, do not ask them to pay it again. Check Xero for that payment, and Xero Operations for a card payment receipt still on its way. Unless a receipt is on its way, record only the part Xero does not show, each part against the invoice that bills it.";
 const withCard = (reason: string) => `${reason} ${CARD_ALREADY_TAKEN}`;
-/** The card sentences, unless every request concerned that survives records no payment. */
-const withCardUnlessUnpaid = (reason: string, requests: Array<SupplementaryRetrySource | null>) => {
-  const surviving = requests.filter((request) => request !== null);
-  return surviving.length > 0 && surviving.every((request) => !request.recordPayment) ? reason : withCard(reason);
-};
+/** The card sentences, unless every request concerned survives and records no payment. */
+const withCardUnlessUnpaid = (reason: string, requests: Array<SupplementaryRetrySource | null>) =>
+  requests.every((request) => request !== null && !request.recordPayment) ? reason : withCard(reason);
 export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
   "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
 export const SECOND_ASK_AMOUNTS_LOST_REASON =

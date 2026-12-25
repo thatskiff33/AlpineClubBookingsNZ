@@ -777,8 +777,10 @@ its own transaction and under no key, whether a row sharing the correlation key
 is PENDING or RUNNING (`supplementaryInvoiceIsSending`), and answers 409: the mark
 would not stop that send. A WAITING_PAYMENT row does not refuse it. Where a Retry
 puts another row back to PENDING (a late capture's change invoice), it reads the
-clicked row's `replayable` again just before that write. A mark landing between
-that read and the write is still lost (ALP-1125).
+clicked row's `replayable` again just before that write. A mark is still lost
+(ALP-1125) where its own read runs before the sending row is PENDING or RUNNING
+and it commits after the retry last read `replayable`: an instant for that late
+capture, and for any other retry the Xero lookups before its new row is written.
 The modification credit-note repair reads its plan's allocation links only
 under the claim, allocates the rest (each allocation's own row and link, as
 before), each only after `holdsXeroOperationClaim` reads the claim still held

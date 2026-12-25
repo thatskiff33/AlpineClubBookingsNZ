@@ -71,11 +71,16 @@ export default function XeroPage() {
     useXeroOrgShortCode(connected)
   const refreshDiagnostics = () => setDiagnosticsRefreshToken((value) => value + 1)
   const refreshOperations = () => setOperationsRefreshToken((value) => value + 1)
-  // Every action clears the message first, and the skipped list goes with it.
+  // An action that reports here clears the message first, and the skipped list goes with it.
   const publishMessage = (message: string, skipped: SkippedOperation[] = []) => {
     setOperationMessage(message)
     setSkippedOperations(skipped)
     if (message) setUsageRefreshToken((value) => value + 1)
+  }
+  // The contact and membership syncs report in a panel of their own, so starting one clears the message here.
+  const startSyncing = (sync: string | null) => {
+    if (sync) publishMessage("")
+    setSyncing(sync)
   }
 
   // A `?section=` link (Stuck States, #5234) opens that section and scrolls to
@@ -195,7 +200,7 @@ export default function XeroPage() {
             onToggle={setSectionState}
             clubName={club.name}
             syncing={syncing}
-            setSyncing={setSyncing}
+            setSyncing={startSyncing}
             setSyncResult={setSyncResult}
             onMessage={publishMessage}
             onRefreshOperations={refreshOperations}
@@ -221,7 +226,7 @@ export default function XeroPage() {
             open={sectionOpen.membershipSync}
             onToggle={setSectionState}
             syncing={syncing}
-            setSyncing={setSyncing}
+            setSyncing={startSyncing}
             setSyncResult={setSyncResult}
             onRefreshDiagnostics={refreshDiagnostics}
             refreshToken={diagnosticsRefreshToken}

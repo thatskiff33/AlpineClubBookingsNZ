@@ -1837,7 +1837,7 @@ release).
   body, so amounts, captures and `recordPayment` come from the queued row sharing
   its anchor and correlation key (`planSupplementaryInvoiceRetry`), the PARTIAL
   repair's too. If any row sharing the key was set unpaid, no payment is recorded.
-- **Refused, with the reason**, when pressed and again when it runs:
+- **Refused** when pressed and again when it runs:
   - another create for the change, or any change a gap invoice bills, is
     waiting or running;
   - one was marked made by hand since this one was queued;
@@ -1846,7 +1846,8 @@ release).
   - the same key already reached Xero (SUCCEEDED or PARTIAL);
   - the queued request was withdrawn or marked non-replayable;
   - another request for the change bills strictly more and was not withdrawn: the
-    largest decides, whatever became of it and whichever is newer;
+    largest decides, whatever became of it;
+  - no queued request of its own survives, and another failed one does;
   - its amounts are lost, and the key is not the change's own figures.
 - **Rebuilt from the change** only where no queued row survives and the key is the
   change's own figures.

@@ -21,22 +21,26 @@ vi.mock("@/hooks/use-admin-area-edit-access", async (importOriginal) => {
 });
 vi.mock("../_components/webhook-health-panel", () => ({ WebhookHealthPanel: () => null }));
 
-// Only the operations panel is under test; the rest stay quiet.
+// Only the operations panel is under test; the two syncs only say that one started, and the rest stay quiet.
 vi.mock("../_components/panels", async () => {
   const link = (await vi.importActual("../_components/go-to-xero-button")) as typeof import("../_components/go-to-xero-button");
   const operations = (await vi.importActual("../_components/operations-panel")) as typeof import("../_components/operations-panel");
   const stub = () => null;
+  const sync = (name: string) =>
+    function SyncStub({ setSyncing }: { setSyncing: (sync: string | null) => void }) {
+      return <button onClick={() => setSyncing(name)}>Start {name}</button>;
+    };
   return {
     GoToXeroButton: link.GoToXeroButton,
     xeroLinkState: link.xeroLinkState,
     OperationsPanel: operations.OperationsPanel,
     ConnectionStatusPanel: stub,
     XeroTaxOverridePauseCard: stub,
-    ContactSyncPanel: stub,
+    ContactSyncPanel: sync("contacts"),
     ErasedMemberContactsPanel: stub,
     HealthAndDiagnosticsPanels: stub,
     InboundEventsPanel: stub,
-    MembershipSyncPanel: stub,
+    MembershipSyncPanel: sync("memberships"),
     MissingContactsPanel: stub,
     SyncResultsPanel: stub,
     StripePostingsCard: stub,
@@ -81,7 +85,7 @@ it("MUTATION: lists each skipped operation, by its whole id and reason, in the m
   expect(message.getByRole("listitem")).toHaveTextContent(`${SKIPPED_ID}: ${REASON}`);
 });
 
-it.each(["Refresh", "Reset stale running", "Dismiss"])("MUTATION: the next action (%s) clears the list", async (action) => {
+it.each(["Refresh", "Reset stale running", "Dismiss", "Start contacts", "Start memberships"])("MUTATION: the next action (%s) clears the list", async (action) => {
   await retryAll();
   mocks.postJson.mockResolvedValueOnce({ message: "Done." });
   await press(action);

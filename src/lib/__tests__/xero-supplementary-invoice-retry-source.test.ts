@@ -407,6 +407,12 @@ describe("a card payment already taken", () => {
     await expect(refusal(attempt("legacy", FIRST, 5_000))).resolves.toContain(CARD);
   });
 
+  it("MUTATION: named where this request records no payment and the other one's request does not survive", async () => {
+    const reason = refusal((attempt("by-hand", FIRST, 9_000, { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") }), retried(unpaid)));
+    await expect(reason).resolves.toContain("already marked as made by hand in Xero (operation by-hand)");
+    await expect(reason).resolves.toContain(CARD);
+  });
+
   it("MUTATION: always named where the request was withdrawn or its amount is lost, never on a second ask's lost amounts", async () => {
     queued("queued-fifty", FIRST, 5_000, { status: "SKIPPED" }, unpaid);
     await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain(CARD);

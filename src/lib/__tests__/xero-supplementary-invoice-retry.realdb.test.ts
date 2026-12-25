@@ -370,7 +370,7 @@ let sequence = 0;
         expect(invoicesCents()).toEqual([9_000]);
       });
 
-      it("MUTATION: an equal $90.00 under another price and fee split does not stop either", async () => {
+      it("MUTATION: an equal $90.00 under another price and fee split does not stop the other", async () => {
         const { anchor, firstRow, secondRow } = await twoRequests(9_000, 9_000, { feeCents: 1_000 });
         await failTheSend(secondRow);
         const keys = (await attemptsOn(anchor)).map((row) => row.correlationKey);
