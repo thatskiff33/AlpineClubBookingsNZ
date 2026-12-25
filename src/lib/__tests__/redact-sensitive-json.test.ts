@@ -429,9 +429,15 @@ describe("redact-sensitive-json", () => {
       ["a key holding an address", '/pay/[REDACTED] {"a":{"jane@example.test":1}}', '/pay/[REDACTED] {"a":{"[REDACTED]":1}}'],
       ["a secret in a key", `/pay/[REDACTED] {"Bearer ${TOKEN}":1}`, '/pay/[REDACTED] {"Bearer [REDACTED]":1}'],
       ["a number in JSON inside the JSON", '/pay/[REDACTED] {"m":"{\\"n\\":64211234567,\\"at\\":1}"}', '/pay/[REDACTED] {"m":"{\\"n\\":\\"[REDACTED]\\",\\"at\\":1}"}'],
+      ["a secret in a key that names a credential", '/pay/[REDACTED] {"password 0211234567":"x"}', '/pay/[REDACTED] {"password [REDACTED]":"[REDACTED]"}'],
       ["the JSON a credential names", '/pay/[REDACTED] token=["x"]', '/pay/[REDACTED] token="[REDACTED]"'],
     ])("hides %s in a line that was redacted before", (_what, line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("keeps JSON a credential names in a line that was not redacted before", () => {
+      const line = 'token: {"Message":"Due date is required"}';
+      expect(redactSensitiveText(line)).toBe(line);
     });
 
     it("leaves the numbers outside such a line alone", () => {

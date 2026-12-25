@@ -418,8 +418,9 @@ type RedactionOptions = {
   /**
    * An email address or phone-like number in the text before JSON blanks all of
    * that text, not only the word holding it. For Sentry: the words around an
-   * address can name its owner. A stored failure message keeps its sentence,
-   * which is what tells an officer why Xero refused.
+   * address can name its owner. A line that was redacted before goes whole, JSON
+   * included, when either part holds one. A stored failure message keeps its
+   * sentence, which is what tells an officer why Xero refused.
    */
   blankTextBeforeJson?: boolean;
 };
@@ -531,11 +532,10 @@ function redactJsonStringCandidate(
     // `token=["x"]`: the text rules hide the start of what a credential names.
     if (ctx.readAsText && redactSecretsInText(`${before}x`) !== `${text}x`) {
       json = JSON.stringify(REDACTED_SECRET);
-      ctx.hiddenAsText += 1;
     }
     if (!ctx.blankTextBeforeJson) return kept + json;
 
-    if (ctx.hiddenAsText !== hiddenSoFar) return REDACTED_SECRET;
+    if (ctx.readAsText && ctx.hiddenAsText !== hiddenSoFar) return REDACTED_SECRET;
     if (kept === text) return text + json;
     return ctx.readAsText ? REDACTED_SECRET : REDACTED_SECRET + json;
   } catch {

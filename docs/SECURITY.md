@@ -1429,7 +1429,10 @@ act differently on the text before the JSON. In the log and in stored messages,
 only the word holding it is replaced: an officer reads a stored Xero failure for
 the sentence around it. Sentry gets none of the text before the JSON when it
 holds one, since the words around an address can name its owner. In a line that was
-redacted before, phone-like numbers and secrets in keys go from the JSON too.
+redacted before, phone-like numbers and secrets in keys go from the JSON too, and
+Sentry gets `[REDACTED]` for the whole line. So a bearer token before JSON that
+holds a millisecond timestamp costs Sentry that line, because each event is
+redacted twice.
 
 ### Operator checklist
 

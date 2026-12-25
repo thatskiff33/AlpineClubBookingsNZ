@@ -415,6 +415,20 @@ describe("no span carries an emailed link's token (INV-AUTH-017)", () => {
     expect(redactTokensInText('/pay/[REDACTED] jane@example.test {"a":1}')).toBe("[REDACTED]");
   });
 
+  it("sends nothing of a redacted line whose JSON names a person in a key", () => {
+    expect(redactTokensInJson(`/pay/${TOKEN} for Jane Doe {"jane@example.test":1}`)).toBe("[REDACTED]");
+  });
+
+  it("sends the rest of a line when only a line inside it, or its last value, is hidden", () => {
+    const inner = JSON.stringify(`Bearer ${TOKEN} failed {"at":1782864000000}`);
+    expect(redactTokensInJson(`Sync failed {"m":${inner},"Message":"Due date is required"}`)).toBe(
+      'Sync failed {"m":"[REDACTED]","Message":"Due date is required"}',
+    );
+    expect(redactTokensInJson(`GET /pay/${TOKEN} failed, token: ["x"]`)).toBe(
+      'GET /pay/[REDACTED] failed, token: "[REDACTED]"',
+    );
+  });
+
   it("redactTokensInJson judges what the first pass turned into text", () => {
     const error = new Error("failed");
     error.name = `Bearer ${TOKEN}`;
