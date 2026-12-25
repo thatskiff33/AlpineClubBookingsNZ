@@ -39,10 +39,11 @@
  * - **The open row that alone can have sent it** (`INV-PAY-183`, `openSliceMadeFor`),
  *   whichever row the amounts counted it on: moved to its next key in the same way, so a
  *   door still finishing cannot close it on the failed refund. Where another refund had
- *   answered that debt and still pays it, nothing is owed on it and only the audit log says
- *   so. An open row that had counted the failed one owes that again by itself, and the
- *   officers are told of that one too (`owed-where-counted`): both are named, since of two
- *   equal debts the amounts cannot say which one the refund still standing paid.
+ *   answered that debt and still pays it, and no other open row had counted the failed one,
+ *   nothing is owed on it and only the audit log says so. An open row that had counted the
+ *   failed one owes that again by itself, and the officers are told of that one too
+ *   (`owed-where-counted`): both are named, since of two equal debts the amounts cannot say
+ *   which one the refund still standing paid.
  * - **Otherwise** a new row, for exactly that refund's amount on its own charge,
  *   under a key Stripe has never seen. A closed row is never reopened: nothing
  *   ties its other slices to the refunds that made them.
