@@ -8,9 +8,9 @@
   payment was changed in another window, the organiser is asked to reload and
   choose how to pay again, and the first window's payment still works. If the
   group's bookings change while a card payment is being started, nobody is given
-  a payment for the wrong total. A group whose old card payment belongs to a Stripe
-  account the club no longer uses can be paid by card again instead of failing
-  every time. Going from card to invoice and back to card always starts a payment
+  a payment for the wrong total. A group whose old card payment belongs to a
+  Stripe account the club no longer uses can be paid by card again instead of
+  failing every time. Going from card to invoice and back to card always starts a payment
   that works. A payment the club has already refunded in full in Stripe never
   marks the group as paid, and the admins are told about it. They are also told,
   once for each payment, when the club's Stripe key is not allowed to read the

@@ -752,10 +752,10 @@ Minimum production categories:
   Confirm the key can create refunds. In Stripe's permission reference
   (<https://docs.stripe.com/stripe-apps/reference/permissions>) that access
   includes reading charges. A key that cannot read them also stops every group
-  card payment being recorded (`INV-PAY-181`). Before a succeeded payment settles a group, the app reads its
-  charge to see whether it was refunded: when Stripe's webhook reports the
-  payment, when the organiser's page checks it as they come back from paying,
-  and when the group is settled again. Without the access the money is taken but
+  card payment being recorded (`INV-PAY-181`). Before a succeeded payment
+  settles a group, the app reads its charge to see whether it was refunded: when
+  Stripe's webhook reports the payment, when the organiser's page checks it as
+  they come back from paying, and when the group is settled again. Without the access the money is taken but
   the group stays unpaid: the webhook delivery fails, settling by card ends in
   an error, and settling by bank transfer in a 503 with no invoice. Background
   Jobs does not show any of these; admins with the **Payment failures**
