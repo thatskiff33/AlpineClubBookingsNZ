@@ -105,13 +105,6 @@ export const REGISTRY_KEYS_WITHOUT_A_TEMPLATE_FUNCTION = new Set<string>([
  * Registry template key -> the exported function that renders it, grouped by
  * the sender module (`src/lib/email/<family>.ts`) the pair was read from.
  *
- * `admin-email-failure` maps to `adminEmailDeliveryFailedTemplate`, the retry
- * cron's wording, because that is the shape the registry's default body
- * describes. The same key also carries `adminEmailWithheldTemplate` on the
- * fail-closed path — one key, two bodies, which predates #2689. This map holds
- * one renderer per key, so the second is covered by the module-export sweep
- * instead, which walks every exported function whether a key names it or not.
- *
  * `two-factor-code` is listed because a sender uses it as a `templateName`,
  * even though `email-message-audit-defaults.ts` carries no entry for it; the
  * gate iterates registry definitions, so the extra row is inert here.
@@ -119,6 +112,7 @@ export const REGISTRY_KEYS_WITHOUT_A_TEMPLATE_FUNCTION = new Set<string>([
 export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   // (admin API routes and notices)
   "admin-email-failure": "adminEmailDeliveryFailedTemplate",
+  "admin-email-withheld": "adminEmailWithheldTemplate",
   "bulk-communication": "bulkCommunicationTemplate",
   "notice-published": "noticePublishedTemplate",
   "refund-request-approved": "refundRequestApprovedTemplate",

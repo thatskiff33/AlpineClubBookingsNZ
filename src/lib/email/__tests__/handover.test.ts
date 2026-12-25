@@ -93,7 +93,7 @@ describe("senderEmailRow", () => {
     const row = senderEmailRow("log-1", { deferred: false });
     mocks.updateMany.mockResolvedValueOnce({ count: 0 });
 
-    await expect(row.write({ status: "FAILED" }, "a failed send")).resolves.toBe(false);
+    await expect(row.write({ status: "FAILED" }, "a failed send")).resolves.toBe("taken");
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "log-1", status: "QUEUED", handoverState: "PENDING", attempts: 1 },
       data: { status: "FAILED" },
@@ -104,7 +104,7 @@ describe("senderEmailRow", () => {
     const row = senderEmailRow("log-1", { deferred: false });
     await expect(row.claimHandover("booking-modified")).resolves.toBe(true);
 
-    await row.write({ status: "SENT" }, "a sent email");
+    await expect(row.write({ status: "SENT" }, "a sent email")).resolves.toBe("written");
     expect(mocks.updateMany).toHaveBeenLastCalledWith({
       where: { id: "log-1", status: "QUEUED", handoverState: "STARTED", lastAttemptAt: NOW },
       data: { status: "SENT" },
@@ -116,14 +116,14 @@ describe("senderEmailRow", () => {
     await expect(senderEmailRow("log-1", { deferred: false }).claimHandover("t")).resolves.toBe(false);
     await expect(senderEmailRow("log-2", { deferred: false }).claimHandover("t")).resolves.toBe(false);
     mocks.updateMany.mockRejectedValueOnce(new Error("database unavailable"));
-    await expect(senderEmailRow("log-3", { deferred: false }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe(false);
+    await expect(senderEmailRow("log-3", { deferred: false }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe("failed");
   });
 
   // #5616: once its back-off passes the retry job may claim a deferred row, so
   // a sender still at its gates must not write over it.
   it("writes a deferred row only while the retry job has not claimed it: FAILED at its first attempt with its body", async () => {
     mocks.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(senderEmailRow("log-1", { deferred: true }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe(false);
+    await expect(senderEmailRow("log-1", { deferred: true }).write({ status: "BOUNCED" }, "a suppressed email")).resolves.toBe("taken");
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "log-1", status: "FAILED", attempts: 1, ...RETAINS_REPLAYABLE_EMAIL_BODY },
       data: { status: "BOUNCED" },
