@@ -45,9 +45,9 @@ import {
 } from "@/lib/booking-policy-exceptions";
 // Leaf module (no Prisma, no email): the generic public sentence lives beside
 // the detailed formatter it deliberately replaces on these two surfaces.
-import { MISSING_NIGHTLY_RATE_MESSAGE, nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { PUBLIC_GROUP_JOIN_MINIMUM_STAY_MESSAGE } from "@/lib/policies/minimum-stay";
 import { PUBLIC_GROUP_JOIN_ADULT_MEMBER_HOSTING_MESSAGE } from "@/lib/policies/adult-member-hosting";
+import { MISSING_NIGHTLY_RATE_MESSAGE, nullWhenNightlyRateMissing } from "@/lib/policies/missing-nightly-rate";
 import { prisma } from "@/lib/prisma";
 import {
   organiserPaysForNewJoiner,
