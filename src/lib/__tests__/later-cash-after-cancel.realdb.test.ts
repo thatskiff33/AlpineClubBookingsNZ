@@ -16,6 +16,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { raiseQueuedNote } from "./support/fake-xero-note-worker";
+import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
 import { ORGANISATION_LATE_CASH_REASON_V0_15, organisationLateCash } from "./support/organisation-late-cash";
 
@@ -337,6 +339,102 @@ async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt
       expect(await tasksNow()).toEqual([]);
       expect(await creditsNow()).toEqual([]);
       expect(alertsNow()).toEqual([]);
+    });
+  });
+
+  describe("what the outbox worker sends Xero when the hand-backs are marked paid", () => {
+    const noteOf = (taskId: string) => `${PREFIX}-note-${taskId}`;
+
+    /** Xero's event for a note, through the real inbound sync: raised, or voided since. */
+    const noteRead = (noteId: string, cents: number, status: "AUTHORISED" | "VOIDED" = "AUTHORISED") =>
+      syncFakeXeroCreditNote({
+        creditNoteID: noteId, creditNoteNumber: `CN-${noteId}`, status, total: cents / 100, appliedAmount: 0, remainingCredit: status === "VOIDED" ? 0 : cents / 100,
+        updatedDateUTC: new Date(status === "VOIDED" ? "2026-06-30T13:00:00.000Z" : "2026-06-30T12:00:00.000Z"), allocations: [], payments: [],
+      });
+
+    /** A task marked paid by the REAL closer, and its note raised by the REAL worker and read back: what Xero was asked for. */
+    async function paidBack(taskId: string, answer?: { bankRefundVoidAnswer: { answer: "fresh-note" } }): Promise<number[]> {
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      await resolveManualRefundTask(
+        { taskId, resolution: "completed", note: null, actingMemberId: OFFICER_ID, confirmedAmountCents: null, direction: null, recordedNightPrices: null, ...answer },
+        CLUB_FORMAT_TEST,
+      );
+      const { id } = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "REFUND_CREDIT_NOTE", OR: ["handBackTaskId", "paidAnotherWayTaskId"].map((key) => ({ requestPayload: { path: [key], equals: taskId } })) }, select: { id: true } });
+      const sent = await raiseQueuedNote(id, noteOf(taskId));
+      for (const cents of sent) await noteRead(noteOf(taskId), cents);
+      return sent;
+    }
+
+    /** What the app says Xero's refund notes are short of the money paid back. */
+    async function xeroShortCents() {
+      const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+      return (await readRefundCreditNoteGap(payment)).uncoveredCents;
+    }
+
+    const CASES = [
+      { deliveries: [12_000, 30_000], owed: [18_000] },
+      { deliveries: [20_000, 30_000], owed: [10_000] },
+      { deliveries: [12_000, 20_000, 35_000], owed: [8_000, 15_000] },
+    ];
+    const ORDERS = CASES.flatMap((one) => [false, true].flatMap((creditNoteFirst) => (one.owed.length > 1 ? [false, true] : [false]).map((reversed) => ({ ...one, creditNoteFirst, reversed }))));
+
+    it.each(ORDERS)("MUTATION NOTE SENT, a member: transfers to $deliveries send notes of $owed (credit's note first: $creditNoteFirst, closed in reverse: $reversed)", async ({ deliveries, owed, creditNoteFirst, reversed }) => {
+      await cancelledUnpaid("MEMBER");
+      await deliverCash(deliveries[0]);
+      if (creditNoteFirst) await fixture.accountCreditNoteLands(deliveries[0]);
+      for (const cents of deliveries.slice(1)) await deliverCash(cents);
+      const tasks = await tasksNow();
+      expect(tasks.map((task) => task.amountCents)).toEqual(owed);
+      for (const task of reversed ? tasks.toReversed() : tasks) expect(await paidBack(task.id)).toEqual([task.amountCents]);
+      expect(await xeroShortCents()).toBe(0);
+      // The same report again owes nothing and queues no further note.
+      const notes = await queuedNotes();
+      await deliverCash(deliveries.at(-1)!);
+      expect(await tasksNow()).toHaveLength(owed.length);
+      expect(await queuedNotes()).toHaveLength(notes.length);
+    });
+
+    it("an organisation's two hand-backs send notes of 120 and 180 dollars, the first as the payment's own refund note", async () => {
+      await cancelledUnpaid("ORGANISATION");
+      await deliverCash(12_000);
+      await deliverCash(30_000);
+      const [first, second] = await tasksNow();
+      expect(await paidBack(first.id)).toEqual([12_000]);
+      expect(await paidBack(second.id)).toEqual([18_000]);
+      expect(await xeroShortCents()).toBe(0);
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { xeroRefundCreditNoteId: true } })).toEqual({ xeroRefundCreditNoteId: noteOf(first.id) });
+    });
+
+    it.each([false, true])("MUTATION NOTE VOIDED, a member (credit's note first: %s): the nightly undo asks for the 180 dollars once, leaves the credit alone, and the fresh note is for 180", async (creditNoteFirst) => {
+      await cancelledUnpaid("MEMBER");
+      await deliverCash(12_000);
+      if (creditNoteFirst) await fixture.accountCreditNoteLands(12_000);
+      await deliverCash(30_000);
+      const [later] = await tasksNow();
+      expect(await paidBack(later.id)).toEqual([18_000]);
+      await noteRead(noteOf(later.id), 18_000, "VOIDED");
+      const link = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, xeroObjectId: noteOf(later.id), role: "REFUND_CREDIT_NOTE" }, select: { id: true } });
+      const { followUpVoidedBankRefundNote } = await import("@/lib/bank-refund-void-follow-up");
+      if (!creditNoteFirst) {
+        // Any note still queued on the payment holds the undo back to the next night.
+        expect(await followUpVoidedBankRefundNote(link.id)).toMatchObject({ outcome: "deferred" });
+        await fixture.accountCreditNoteLands(12_000);
+      }
+      expect(await followUpVoidedBankRefundNote(link.id)).toMatchObject({ outcome: "undone" });
+      const open = async () => (await tasksNow()).filter((task) => task.status === "OPEN");
+      const [followUp, ...others] = await open();
+      expect(others).toEqual([]);
+      expect(followUp).toMatchObject({ amountCents: 18_000 });
+      // The undo counts the bank refunds alone; the credit counts again with the next note read (below).
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0 });
+      expect(await creditsNow()).toEqual([12_000]);
+      // The same report again is no new money: the follow-up already asks for it.
+      await deliverCash(30_000);
+      expect((await open()).map((task) => task.id)).toEqual([followUp.id]);
+      expect(await paidBack(followUp.id, { bankRefundVoidAnswer: { answer: "fresh-note" } })).toEqual([18_000]);
+      expect(await xeroShortCents()).toBe(0);
+      expect(await paymentFigures()).toEqual({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
     });
   });
 

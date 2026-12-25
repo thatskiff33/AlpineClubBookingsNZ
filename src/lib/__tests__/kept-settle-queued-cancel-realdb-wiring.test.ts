@@ -84,7 +84,7 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/later-cash-after-cancel.realdb.test.ts"), "utf8");
     expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
     expect(suite).toContain('from "./support/organisation-late-cash"');
-    for (const name of ["SECOND TRANSFER", "DELIVERED AGAIN", "TWO AT ONCE", "ANOTHER TASK", "FIRST TASK CLOSED", "TASK FROM AN OLDER RELEASE", "CLOSED,", "KEPT RECEIPT", "PAID BEFORE THE CANCEL", "DISMISSED FIRST", "CASH FIRST", "STALE SCREEN", "OLDER SERVER", "MORE CASH", "UNREAD, already cancelled", "UNREAD, no beds left"]) {
+    for (const name of ["SECOND TRANSFER", "DELIVERED AGAIN", "TWO AT ONCE", "ANOTHER TASK", "FIRST TASK CLOSED", "TASK FROM AN OLDER RELEASE", "CLOSED,", "NOTE SENT", "NOTE VOIDED", "KEPT RECEIPT", "PAID BEFORE THE CANCEL", "DISMISSED FIRST", "CASH FIRST", "STALE SCREEN", "OLDER SERVER", "MORE CASH", "UNREAD, already cancelled", "UNREAD, no beds left"]) {
       expect(suite).toContain(`MUTATION ${name}`);
     }
   });
