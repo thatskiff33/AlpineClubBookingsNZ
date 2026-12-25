@@ -212,7 +212,7 @@ async function recordOrStandDown(invoice: CreatedReversalInvoice): Promise<NotRe
       await upsertXeroObjectLink(cardRefundReversalInvoiceLink(reversal, invoice), { store: tx });
       return "recorded";
     }
-    await tx.xeroSyncOperation.update({ where: { id: claim.id }, data: namingTheInvoice(responsePayload, invoice) });
+    await tx.xeroSyncOperation.update({ where: { id: claim.id }, data: { ...namingTheInvoice(responsePayload, invoice) } });
     return "resolved-by-hand";
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }

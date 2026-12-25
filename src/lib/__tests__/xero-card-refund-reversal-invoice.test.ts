@@ -46,7 +46,14 @@ vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-basel
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 // ALP-1102: its transaction is proven on real PostgreSQL (`card-refund-void-hand-resolved-reversal.realdb.test.ts`).
 vi.mock("@/lib/xero-reversal-invoice-record", () => ({
-  ReversalInvoiceNotRecordedError: class ReversalInvoiceNotRecordedError extends Error {},
+  ReversalInvoiceNotRecordedError: class ReversalInvoiceNotRecordedError extends Error {
+    constructor(readonly outcome: string) {
+      super(outcome);
+    }
+    get closeHasAnother() {
+      return this.outcome === "another-invoice" || this.outcome === "voided-invoice";
+    }
+  },
   recordCreatedReversalInvoice: (...args: unknown[]) => mocks.record(...args),
 }));
 // #4525 (M13): the recorder never throws (its own suite proves it); here, only what the sender hands it.
@@ -153,7 +160,7 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
       }),
     );
     expect(mocks.record).toHaveBeenCalledWith({
-      operationId: "op-1",
+      claim: xeroClaim("op-1"),
       reversal: PAYLOAD,
       invoiceId: "inv-1",
       invoiceNumber: "INV-1",
@@ -281,6 +288,27 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     expect(mocks.createPayment).not.toHaveBeenCalled();
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.recordManifest).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a run whose close has another reversal fails its own row, saying Retry finishes it; one already on record or answered is left alone (ALP-1102)", async () => {
+    for (const outcome of ["another-invoice", "voided-invoice"] as const) {
+      const lost = new ReversalInvoiceNotRecordedError(outcome, {} as never);
+      mocks.record.mockRejectedValue(lost);
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(lost);
+      expect(mocks.fail).toHaveBeenLastCalledWith(xeroClaim("op-1"), lost, undefined, { keepResolvedByHand: true, lastErrorMessage: expect.stringContaining("Press Retry to finish this job") });
+    }
+    // "voided" would read as Xero refusing the invoice.
+    const said = (mocks.fail.mock.lastCall![3] as { lastErrorMessage: string }).lastErrorMessage;
+    expect(said).not.toMatch(/void/i);
+    expect(said).toContain("no second invoice");
+
+    mocks.fail.mockClear();
+    for (const outcome of ["same-invoice", "resolved-by-hand"] as const) {
+      mocks.record.mockRejectedValue(new ReversalInvoiceNotRecordedError(outcome, {} as never));
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toMatchObject({ outcome });
+    }
+    expect(mocks.fail).not.toHaveBeenCalled();
+    expect(mocks.createPayment).not.toHaveBeenCalled();
   });
 
   it("records the reversal's export manifest after completing: the sent line on a send, the stored request on a replay, nothing when voided", async () => {

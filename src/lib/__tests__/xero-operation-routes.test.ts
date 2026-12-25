@@ -178,6 +178,10 @@ import { XeroOperationRetryError } from "@/lib/xero-operation-retry";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { servedAdminPathname } from "@/lib/admin-hubs";
 
+/** The rows naming a document Xero made that the app could not record, whose code a reset keeps (#4688, ALP-1102). */
+const UNRECORDED_DOCUMENT_CODES = ["REFUND_NOTE_UNRECORDED", "REVERSAL_INVOICE_UNRECORDED"];
+const isUnrecordedDocumentFilter = (filter: unknown) => typeof filter === "object" && filter !== null && "in" in filter;
+
 describe("Xero operation admin retry routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1021,9 +1025,9 @@ describe("Xero operation admin retry routes", () => {
   );
 
   it("resets stale running operations without erasing provider-created recovery proof", async () => {
-    // None of the three is a PARTIAL repair (#4256) or holds an unrecorded refund note (#4688), so those writes match nothing.
+    // None of the three is a PARTIAL repair (#4256) or names an unrecorded document (#4688, ALP-1102), so those writes match nothing.
     mocks.xeroOperationUpdateMany.mockImplementation(async ({ where }: { where: { lastErrorCode?: unknown } }) => ({
-      count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" || where.lastErrorCode === "REFUND_NOTE_UNRECORDED" ? 0 : 3,
+      count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" || isUnrecordedDocumentFilter(where.lastErrorCode) ? 0 : 3,
     }));
 
     const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
@@ -1059,11 +1063,11 @@ describe("Xero operation admin retry routes", () => {
     );
     expect(failedWrite.where.OR).toEqual([
       { lastErrorCode: null },
-      { lastErrorCode: { notIn: ["PARTIAL_REPAIR_RUNNING", "REFUND_NOTE_UNRECORDED"] } },
+      { lastErrorCode: { notIn: ["PARTIAL_REPAIR_RUNNING", ...UNRECORDED_DOCUMENT_CODES] } },
     ]);
-    // #4688: a row holding an unrecorded refund note goes to FAILED keeping its code, the payment's fence.
+    // #4688, ALP-1102: a row naming an unrecorded refund note or reversal invoice goes to FAILED keeping its code.
     expect(unrecordedWrite).toMatchObject({
-      where: { status: "RUNNING", lastErrorCode: "REFUND_NOTE_UNRECORDED" },
+      where: { status: "RUNNING", lastErrorCode: { in: UNRECORDED_DOCUMENT_CODES } },
       data: { status: "FAILED" },
     });
     expect(unrecordedWrite.data).not.toHaveProperty("lastErrorCode");
@@ -1112,7 +1116,7 @@ describe("Xero operation admin retry routes", () => {
 
   it("MUTATION: words the bulk reset's audit and answer from both counts when a stuck repair went back to PARTIAL (#4256)", async () => {
     mocks.xeroOperationUpdateMany.mockImplementation(async ({ where }: { where: { lastErrorCode?: unknown } }) => ({
-      count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" ? 1 : where.lastErrorCode === "REFUND_NOTE_UNRECORDED" ? 0 : 2,
+      count: where.lastErrorCode === "PARTIAL_REPAIR_RUNNING" ? 1 : isUnrecordedDocumentFilter(where.lastErrorCode) ? 0 : 2,
     }));
 
     const response = await resetStaleRunning(new Request("http://localhost/api/admin/xero/operations/reset-stale-running", { method: "POST" }));
@@ -1167,8 +1171,8 @@ describe("Xero operation admin retry routes", () => {
           status: "RUNNING",
           // The real threshold: the helper reads its own module's filter.
           startedAt: { equals: stuckSince, lt: new Date("2026-06-30T23:45:00.000Z") },
-          // #4688: never over a stamp that landed after the read (an unrecorded refund note).
-          OR: [{ lastErrorCode: null }, { lastErrorCode: { notIn: ["REFUND_NOTE_UNRECORDED"] } }],
+          // #4688, ALP-1102: never over a stamp that landed after the read (an unrecorded document).
+          OR: [{ lastErrorCode: null }, { lastErrorCode: { notIn: UNRECORDED_DOCUMENT_CODES } }],
         },
         data: {
           status: "FAILED",
@@ -1232,8 +1236,8 @@ describe("Xero operation admin retry routes", () => {
           id: "op_stuck",
           status: "RUNNING",
           startedAt: { equals: stuckSince, lt: new Date("2026-06-30T23:45:00.000Z") },
-          // #4688: never over a stamp that landed after the read (an unrecorded refund note).
-          OR: [{ lastErrorCode: null }, { lastErrorCode: { notIn: ["REFUND_NOTE_UNRECORDED"] } }],
+          // #4688, ALP-1102: never over a stamp that landed after the read (an unrecorded document).
+          OR: [{ lastErrorCode: null }, { lastErrorCode: { notIn: UNRECORDED_DOCUMENT_CODES } }],
         },
         data: expect.objectContaining({
           status: "FAILED",
@@ -1244,9 +1248,11 @@ describe("Xero operation admin retry routes", () => {
     });
 
     // #4688: Mark failed never lifts the fence an unrecorded refund note puts on its payment.
-    it("MUTATION: fails a row holding an unrecorded refund note KEEPING its code, carrying the note's message (#4688)", async () => {
-      const unrecordedMessage = "Xero made refund credit note CN-1 (Xero id cn-1), but ... Do not retry: resolve this operation by hand with this note's number.";
-      mocks.xeroOperationFindUnique.mockResolvedValue({ ...stuckRow, entityType: "CREDIT_NOTE", lastErrorCode: "REFUND_NOTE_UNRECORDED", lastErrorMessage: unrecordedMessage });
+    it.each([
+      ["refund note", "CREDIT_NOTE", "REFUND_NOTE_UNRECORDED", "Xero made refund credit note CN-1 (Xero id cn-1), but ... Do not retry: resolve this operation by hand with this note's number."],
+      ["reversal invoice (ALP-1102)", "INVOICE", "REVERSAL_INVOICE_UNRECORDED", "Xero made this refund's reversal invoice (Xero id inv-1), but ... Do not retry."],
+    ])("MUTATION: fails a row naming an unrecorded %s KEEPING its code and carrying its message (#4688)", async (_name, entityType, code, unrecordedMessage) => {
+      mocks.xeroOperationFindUnique.mockResolvedValue({ ...stuckRow, entityType, lastErrorCode: code, lastErrorMessage: unrecordedMessage });
       mocks.xeroOperationUpdateMany.mockResolvedValue({ count: 1 });
 
       const response = await markFailedOperation(markRequest(), params);
@@ -1258,7 +1264,7 @@ describe("Xero operation admin retry routes", () => {
           id: "op_stuck",
           status: "RUNNING",
           startedAt: { equals: stuckSince, lt: new Date("2026-06-30T23:45:00.000Z") },
-          lastErrorCode: "REFUND_NOTE_UNRECORDED",
+          lastErrorCode: { in: UNRECORDED_DOCUMENT_CODES },
         },
         data: {
           status: "FAILED",
