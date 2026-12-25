@@ -1,20 +1,28 @@
 import { readLoadedObject } from "@/hooks/loaded-reply";
 import { writeForAudience, type RefusalAudience, type WriteWording } from "@/hooks/refused-write";
-import { MEMBER_BOOKING_CHANGE_FORBIDDEN, MEMBER_CANCEL_PREVIEW_FORBIDDEN } from "@/lib/member-refusal-copy";
+import {
+  MEMBER_BOOKING_CHANGE_FORBIDDEN,
+  MEMBER_CANCEL_PREVIEW_FORBIDDEN,
+  MEMBER_REQUEST_FORBIDDEN,
+} from "@/lib/member-refusal-copy";
 
 /**
  * How the booking page's own controls word a refused or unanswered request
  * (#5347): the ones an officer acting for the member uses as well as the member.
  * The page decides which of the two is reading (`refusalAudience` in
- * `_lib/booking-detail-viewer.ts`).
+ * `_lib/booking-detail-viewer.ts`). The switch to Internet Banking is offered to
+ * the owner only, so it is always worded for a member.
  *
  * A 4xx keeps the route's sentence, and every one is sent before the booking is
- * changed. (A cancel's 409 can follow an unpaid card payment being called off at
- * Stripe, which leaves the booking as it was.) Any other 5xx is unconfirmed.
- * Cancelling commits in steps (card refunds and linked bookings follow the
- * cancel itself), so its last catch can follow a cancelled booking, and its busy
- * 503 asks for the status to be checked rather than saying nothing changed; that
- * sentence is kept, as is the draft confirm's, which says nothing was saved.
+ * changed. (A cancel's or a switch's 409 can follow an unpaid card payment being
+ * called off at Stripe, which leaves the booking as it was.) Any other 5xx is
+ * unconfirmed. Cancelling commits in steps (card refunds and linked bookings
+ * follow the cancel itself), so its last catch can follow a cancelled booking,
+ * and its busy 503 asks for the status to be checked rather than saying nothing
+ * changed; that sentence is kept, as is the switch's, and the draft confirm's and
+ * the deletes', which say nothing was saved. An appeal or change request is
+ * recorded before the alerts that follow it, and a second one is refused only
+ * while the first is waiting, so neither says that sending again is safe.
  */
 const BOOKING_WRITES = {
   notes: {
@@ -42,10 +50,51 @@ const BOOKING_WRITES = {
     // Confirming somebody else's draft needs the Full Admin role, not Bookings edit.
     fullAdmin: true,
   },
+  // Deleting and appealing for somebody else need Full Admin too.
+  deleteDraft: {
+    failed: "Failed to delete booking",
+    outcome: "this draft was deleted",
+    check: "Reload the page before trying again. If the booking can no longer be found, it was deleted.",
+    contended: true,
+    fullAdmin: true,
+  },
+  deleteCancelled: {
+    failed: "Failed to delete booking",
+    outcome: "this booking was deleted",
+    check: "Copy your reason, then reload the page before trying again. A deleted booking says so at the top.",
+    contended: true,
+    fullAdmin: true,
+  },
+  refundAppeal: {
+    failed: "Failed to submit the refund appeal",
+    outcome: "the refund appeal was sent",
+    check: "Copy what you typed, then reload the page and look for the appeal in this section before sending it again.",
+    fullAdmin: true,
+  },
+  switchToInternetBanking: {
+    failed: "Unable to switch to internet banking right now.",
+    outcome: "this booking was switched to internet banking",
+    check:
+      "Reload the page and check how this booking is to be paid before trying again or paying, because the switch may already have gone through and an invoice may be on its way.",
+    contended: true,
+  },
+  changeRequest: {
+    failed: "Failed to submit request",
+    outcome: "the request was sent",
+    check: "Copy your note, then reload the page and look for the request under Change Requests before sending it again.",
+  },
 } satisfies Record<string, WriteWording>;
 
-export const bookingWrite = (audience: RefusalAudience, write: keyof typeof BOOKING_WRITES): WriteWording =>
-  writeForAudience(audience, BOOKING_WRITES[write], MEMBER_BOOKING_CHANGE_FORBIDDEN);
+type BookingWrite = keyof typeof BOOKING_WRITES;
+
+/** What a member is told instead where the write asks for something and changes no booking. */
+const MEMBER_FORBIDDEN: Partial<Record<BookingWrite, string>> = {
+  refundAppeal: MEMBER_REQUEST_FORBIDDEN,
+  changeRequest: MEMBER_REQUEST_FORBIDDEN,
+};
+
+export const bookingWrite = (audience: RefusalAudience, write: BookingWrite): WriteWording =>
+  writeForAudience(audience, BOOKING_WRITES[write], MEMBER_FORBIDDEN[write] ?? MEMBER_BOOKING_CHANGE_FORBIDDEN);
 
 export const CANCEL_PREVIEW_FAILED = "Failed to load cancellation details";
 

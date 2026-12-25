@@ -214,6 +214,7 @@ export async function buildBookingDetailEditorData({
     viewerRole: viewerAuthorizationRole,
     // #3451: ownership, for the own-dependant question's voice.
     viewerIsBookingOwner: bookingOwner(booking).memberId === session.user.id,
+    refusalAudience: viewer.refusalAudience,
     totalPriceCents: booking.totalPriceCents,
     discountCents: booking.discountCents,
     promoAdjustmentCents: booking.promoAdjustmentCents,
