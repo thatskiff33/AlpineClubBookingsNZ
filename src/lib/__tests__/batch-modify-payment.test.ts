@@ -18,6 +18,28 @@ vi.mock("@/lib/lodge-capacity-lock", async (importOriginal) => ({
   assertLodgeCapacityLockHeld: vi.fn(),
 }));
 
+// ALP-1099: the member-guest notifier, loaded lazily after the edit is saved. A
+// getter, so a case can make the load itself fail; the match is wrapped so a case
+// can owe a notice.
+const mockMemberGuestNotifierLoads = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/member-guest-consent-notifications", () => ({
+  get sendMemberGuestAddNotifications() {
+    mockMemberGuestNotifierLoads();
+    return vi.fn();
+  },
+  get sendMemberGuestWithdrawnNotifications() {
+    mockMemberGuestNotifierLoads();
+    return vi.fn();
+  },
+}));
+vi.mock("@/lib/member-guest-add-policy", async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import("@/lib/member-guest-add-policy");
+  return {
+    ...actual,
+    matchMemberGuestNotificationRows: vi.fn(actual.matchMemberGuestNotificationRows),
+  };
+});
+
 const mockPlanStripeRefundAllocation = vi.hoisted(() => vi.fn());
 import { NextRequest } from "next/server";
 import { z } from "zod";
@@ -3607,6 +3629,71 @@ describe("PUT /api/bookings/[id]/modify", () => {
     expect(data.details).toEqual({
       body: ["Request body must be valid JSON"],
     });
+  });
+
+  /*
+    ALP-1099: the edit is saved before either notice, so a notifier that cannot be
+    loaded must not answer "failed", nor skip the refund and the audit entry.
+    Mutation: load it in the service, ahead of a `try`, and this goes red.
+  */
+  it("answers 200, refunds and audits when the member-guest notifier cannot be loaded", async () => {
+    const booking = makeBooking();
+    booking.guests = reconcilingNightRows(booking, [
+      ...booking.guests,
+      {
+        id: "g2",
+        bookingId: "bk1",
+        firstName: "Mia",
+        lastName: "Member",
+        ageTier: "ADULT",
+        isMember: true,
+        memberId: "m2",
+        priceCents: 5000,
+        // Asked and not yet answered, so taking them off owes them a notice.
+        consentStatus: "PENDING",
+      } as (typeof booking.guests)[number],
+    ]);
+    booking.totalPriceCents = 10000;
+    booking.finalPriceCents = 10000;
+    booking.payment!.amountCents = 10000;
+    const tx = makeTx(booking);
+    mockTransaction.mockImplementation((fn: (innerTx: typeof tx) => unknown) => fn(tx));
+    const { matchMemberGuestNotificationRows } = await import("@/lib/member-guest-add-policy");
+    vi.mocked(matchMemberGuestNotificationRows).mockReturnValueOnce([
+      { bookingGuestId: "g3", targetMemberId: "m3", notification: "ADDED_NOTICE" },
+    ]);
+    mockMemberGuestNotifierLoads.mockImplementation(() => {
+      throw new Error("module could not be loaded");
+    });
+    const { PUT } = await import("@/app/api/bookings/[id]/modify/route");
+
+    try {
+      const response = await PUT(
+        new NextRequest("http://localhost/api/bookings/bk1/modify", {
+          method: "PUT",
+          body: JSON.stringify({ removeGuestIds: ["g2"], settlementMethod: "card" }),
+        }),
+        { params: Promise.resolve({ id: "bk1" }) },
+      );
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).refundAmountCents).toBe(5000);
+    } finally {
+      mockMemberGuestNotifierLoads.mockReset();
+    }
+
+    expect(tx.bookingGuest.delete).toHaveBeenCalledWith({ where: { id: "g2" } });
+    expect(mockRefundPaymentTransactions).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 5000 }),
+    );
+    const { logAudit } = await import("@/lib/audit");
+    expect(logAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "booking.modify.batch" }),
+    );
+    const { default: logger } = await import("@/lib/logger");
+    const line = { err: expect.any(Error), bookingId: "bk1" };
+    expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest add notifications");
+    expect(logger.error).toHaveBeenCalledWith(line, "Failed to dispatch member-guest withdrawal notifications");
   });
 
   it("leaves the refund recovery it wrote before commit owed when the Stripe refund call fails (#818, #4992)", async () => {

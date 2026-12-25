@@ -48,8 +48,8 @@ import { getAppBaseUrl } from "@/lib/app-url";
  *     the member has already paid for.
  *  3. EACH SEND IS ISOLATED. One recipient's failure must not stop the next
  *     recipient, the next row, or the booking — so every send is individually
- *     try/caught and logged, and this function never rejects. Same discipline as
- *     `cron-pre-arrival-reminders.ts`.
+ *     try/caught and logged, as in `cron-pre-arrival-reminders.ts`. A read before
+ *     them can still reject; `booking-guest-notices.ts`, the caller, logs that.
  *
  * SEND-ONCE HONESTY. MG2 adds NO column recording "a request email was sent", so
  * this is best-effort at-most-once: exactly like today's booking-confirmation
@@ -80,9 +80,9 @@ export interface MemberGuestAddNotificationResult {
 /**
  * Send the add notifications for one committed booking write.
  *
- * Call this AFTER the transaction commits. Never rejects: a mail failure is
- * logged and reported in the result, so the caller can `void` it (or await it and
- * log the counts) without wrapping it in a second try/catch.
+ * Runs AFTER the transaction commits, through `booking-guest-notices.ts`. A mail
+ * failure is logged and reported in the result; a failed read can reject, and that
+ * module logs it.
  */
 export async function sendMemberGuestAddNotifications(params: {
   bookingId: string;
@@ -545,8 +545,8 @@ export interface MemberGuestWithdrawnNotificationResult {
  * only for the delegate wording — is read from the `Member` record rather than
  * from the vanished guest row.
  *
- * Never rejects, for the same reason the add dispatcher does not: it runs after
- * a committed booking write, and a mail failure must not surface as one.
+ * Fails as the add dispatcher does, and is called the same way: it runs after a
+ * committed booking write, and no failure here may surface as one.
  */
 export async function sendMemberGuestWithdrawnNotifications(params: {
   bookingId: string;

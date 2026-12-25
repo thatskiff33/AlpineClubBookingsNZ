@@ -425,7 +425,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-114` | An organiser child's refund: one recorded Stripe refund from the combined payment |
 | `INV-PAY-123` | An organiser-card child's appeal refunds from the combined payment |
 | `INV-PAY-105` | Group settlements stay bound to their emailed invoice until paid or voided |
-| `INV-PAY-181` | A group invoice never replaces an unread, processing or taken card payment |
+| `INV-PAY-181` | Settling a group never replaces an unread, processing or taken card payment |
 | `INV-PAY-109` | Joiners a paid organiser bill does not cover pay for themselves |
 
 ## Member-Guest Consent

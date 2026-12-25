@@ -462,6 +462,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/google-oauth.ts::auditGoogleLink#0": {"category":"forwarded:buildStructuredAuditLogCreateArgs(event)","sink":"auditLog.create","action":"(forwarded)","reviewed":["2581-forwarded-category","2581-wrapper","2695-forwarded-disclosure"]},
   "src/lib/group-cancel.ts::recordLegacyGroupChildRefundRecovered#0": {"category":"booking","sink":"logAudit","action":"booking.payment.refund_recovered"},
   "src/lib/group-cancel.ts::settleGroupBookingOnOrganiserCancel#0": {"category":"booking","sink":"logAudit","action":"booking.cancel"},
+  "src/lib/group-settlement-refund-alert.ts::alertGroupSettlementRefundFoundInStripe#0": {"category":"payment","sink":"logAudit","action":"group.settlement.refund_found_in_stripe"},
   "src/lib/hut-leader-assignment-audit.ts::recordHutLeaderAssignmentAudit#0": {"category":"lodge","sink":"createAuditLog","action":"(dynamic) `lodge.hut-leader-assignment.${input.event}`"},
   "src/lib/induction-baseline.ts::runInductionBaseline#0": {"category":"lodge","sink":"auditLog.create","action":"MEMBER_INDUCTION_LEGACY_BASELINE_APPLIED"},
   "src/lib/induction.ts::addSignOff#0": {"category":"lodge","sink":"logAudit","action":"(dynamic) result.completed ? \"MEMBER_INDUCTION_COMPLETED\" : \"MEMBER_INDUCTION_SIGNED_OFF\""},

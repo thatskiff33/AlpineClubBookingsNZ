@@ -24,6 +24,7 @@ import {
   type BookingRequest,
 } from "@prisma/client";
 import { assertNoBookingMemberNightConflicts } from "@/lib/booking-member-night-conflicts";
+import { noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import { computeMemberGuestBoundary } from "@/lib/booking-guests";
 import { sendAdminOwnerSubstitutionAlert } from "@/lib/email";
 import {
@@ -582,9 +583,8 @@ export async function collectNotifiedMemberGuestIds(
  * nobody — the booking's owner is a non-login contact the reader has never dealt
  * with, so naming them would introduce a stranger.
  *
- * Lazily imported so a club with the module off never pulls the mailer through
- * these paths, and try/caught because the hold is already released by the time
- * this runs: a mail failure must not turn into a failed cancellation.
+ * The hold is already released by the time this runs, so a notice that fails must
+ * not turn into a failed cancellation; `booking-guest-notices.ts` sees to that.
  */
 export async function notifyMemberGuestsHoldReleased(params: {
   bookingId: string;
@@ -592,22 +592,14 @@ export async function notifyMemberGuestsHoldReleased(params: {
   /** Extra fields for the failure log — the request id, typically. */
   logContext?: Record<string, unknown>;
 }): Promise<void> {
-  if (params.targetMemberIds.length === 0) return;
-  const { sendMemberGuestWithdrawnNotifications } = await import(
-    "@/lib/member-guest-consent-notifications"
-  );
-  try {
-    await sendMemberGuestWithdrawnNotifications({
-      bookingId: params.bookingId,
-      targetMemberIds: params.targetMemberIds,
-      context: "BOOKING_REQUEST_REPLACED",
-    });
-  } catch (err) {
-    logger.error(
-      { err, bookingId: params.bookingId, ...(params.logContext ?? {}) },
-      "Failed to dispatch member-guest withdrawal notifications for a released hold"
-    );
-  }
+  await noticeMemberGuestsWithdrawn({
+    bookingId: params.bookingId,
+    targetMemberIds: params.targetMemberIds,
+    context: "BOOKING_REQUEST_REPLACED",
+    failureLogMessage:
+      "Failed to dispatch member-guest withdrawal notifications for a released hold",
+    logContext: params.logContext,
+  });
 }
 
 /**
