@@ -2402,14 +2402,14 @@ The file list is `scripts/ci/realdb-files.mjs`: every `*.realdb.test.*` file
 under `src/` minus `scripts/ci/realdb-quarantine.txt`, which names a suite that
 is red for a known reason, or cannot share the process, with its issue or PR,
 and minus that script's `OWN_JOB_FILES`, which names each file that a required
-job of its own runs, with the job. `--shard <i>/<n>` prints one shard's share: the sorted list dealt round-robin,
-so every file on the list runs in exactly one shard. Add a realdb file and it
-joins a shard with no edit. `realdb-ci-coverage-census.test.ts` fails when a
-file is not in exactly one of a shard, the quarantine and `OWN_JOB_FILES`; when
-an own-job entry's job does not run its file, does not check that it ran, or is
-not required by `verify`; when a suite the race protocol imports is in no
-shard; when the job stops setting
-`RUN_CONCURRENCY_RACE_TESTS=1`, when any job `needs:` it or it gains a
+job of its own runs, with the job. `--shard <i>/<n>` prints one shard's share:
+the sorted list dealt round-robin, so every file on the list runs in exactly one
+shard. Add a realdb file and it joins a shard with no edit.
+`realdb-ci-coverage-census.test.ts` fails when a file is not in exactly one of a
+shard, the quarantine and `OWN_JOB_FILES`; when an own-job entry's job does not
+run its file, does not check that it ran, or is not required by `verify`; when a
+suite the race protocol imports is in no shard; when the `realdb-all` job stops
+setting `RUN_CONCURRENCY_RACE_TESTS=1`, when any job `needs:` it or it gains a
 job-level `if:` or `needs:`, or when anything but `verify`'s poll names it. Each
 shard points `DATA_MIGRATION_VERIFICATION_DATABASE_URL` at its race service
 (those three suites create scratch databases of their own), and its last step,
