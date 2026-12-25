@@ -3778,7 +3778,7 @@ an older such `QUEUED` row (a replay whose `SENT` write failed after the
 provider accepted it, or that died mid-send) counts as told, the same limit as
 a first attempt, and so does such a row once the stranded-email sweep has
 flagged it `UNCONFIRMED` at the retry ceiling (#5298, `INV-INT-043`), until an
-officer's Try again requeues it; any other `FAILED` row or a `BOUNCED`
+officer's Try again requeues it, and again if that try fails (ALP-1121); any other `FAILED` row or a `BOUNCED`
 one is undeliverable; no row is never sent. Both the first attempt
 and the sweep read the row again after their send, because a send can return
 without reaching the member: a suppressed address is recorded `BOUNCED`, and
@@ -4769,6 +4769,12 @@ SES still blocks the address. One read from the club's bounce mailbox (#5517,
 nothing. A slow re-send that overlaps an officer's Try again can still reach the
 member twice, and the queue warns the officer of that before Try again.
 
+A Try again on an `UNCONFIRMED` row that fails puts the row back as it was: `FAILED` at
+the ceiling and `UNCONFIRMED`, with the new attempt's error (ALP-1121). The claim wrote
+`STARTED` over that state, so the job restores it from the row as it read it, and the
+claim is guarded on `handoverState` as well, so that reading is never out of date. One
+interrupted again is left `QUEUED`, and the next sweep flags it `UNCONFIRMED` as before.
+
 Three templates are asked whether they are still wanted before this job sends them
 (`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`
 (#5568), and `booking-change-payment-request`, the payment request of a booking
@@ -4819,13 +4825,14 @@ Both ceiling outcomes alert officers through the exhausted-retry alert's sender
 of the two it is and what to do (`INTERRUPTED_EMAIL_WORDING`, ALP-1115). It is not
 `admin-email-failure`, sent when the retries run out: a club's saved wording for
 that one says the email failed and will not be retried, but an `UNCONFIRMED` one
-may have arrived. A club's own wording for `admin-email-interrupted` must keep the
+may have arrived. For the same reason a failed Try again on an `UNCONFIRMED` row
+raises `admin-email-interrupted` again (ALP-1121). A club's own wording for `admin-email-interrupted` must keep the
 title token in its subject and the recipient, template and two sentence tokens in
 its body. Neither alert, nor `admin-email-withheld` below, keeps a body or raises
 an alert about itself. The review queue marks an `UNCONFIRMED` row "May already
 have been delivered"; its **Try again** warns that the member may receive it twice.
-Pinned by `delivery-failed-alert.test.ts`, `handover.test.ts` and
-`stranded-queued-email.realdb.test.ts`.
+Pinned by `delivery-failed-alert.test.ts`, `handover.test.ts`,
+`cron-email-retry.test.ts` and `stranded-queued-email.realdb.test.ts`.
 
 A booking email whose "No emails" switch cannot be read is held back: its row goes
 to `FAILED` at attempts 1, with the body if one was kept. With a body, the retry job

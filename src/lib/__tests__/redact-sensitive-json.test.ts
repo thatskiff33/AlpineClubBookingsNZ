@@ -463,8 +463,8 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(text)).toBe(text);
     });
 
-    // The address patterns take time with the square of a word's length, so a
-    // word too long to be an address is never given to them.
+    // A word too long to be an address is hidden for its at sign alone: nothing
+    // asks what stands around the sign.
     it("hides a word too long to be an address unread when it holds an @", () => {
       const long = "x".repeat(400);
       expect(redactSensitiveText(`at ${long}@y {"a":1}`)).toBe('at [REDACTED] {"a":1}');

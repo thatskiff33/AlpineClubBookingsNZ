@@ -2,8 +2,8 @@
  * Retire a `FAILED` email row so the email retry cron never replays it: its
  * attempts raised to the ceiling, its bodies dropped unless the caller says
  * otherwise, and `errorMessage` saying why. Guarded on the row exactly as the
- * caller read it (status, attempts, bodies), the same guard as the cron's own
- * pre-send claim (`emailRetryClaimWhere`): if the cron claims the row first,
+ * caller read it (status, attempts, bodies), which the cron's own pre-send
+ * claim also matches on (`emailRetryClaimWhere`): if the cron claims the row first,
  * this matches nothing; if this goes first, the cron's claim matches nothing.
  * One write for every retirement (`INV-SSOT`): the cron's booking emails it
  * cannot check (`cron-email-retry.ts`, #2258 and #2362) and an email no longer

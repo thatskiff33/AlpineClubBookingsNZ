@@ -106,8 +106,9 @@ export async function owedMemberEmailOutcome({ emailLogId, label, log, alertOffi
  * alerted on: telling officers it "will not be sent automatically" would be
  * false. The hard ceiling (`OWED_NOTICE_HARD_CEILING_MULTIPLE`) still clears
  * it, and once the cron gives up the row reads undeliverable and the alert
- * goes. A template whose body is never kept (`booking-confirmed`) is never
- * `retrying`. Never throws.
+ * goes, unless the first copy may have arrived: that row reads as told
+ * (`isUnconfirmedDeliveryAwaitingOfficer`). A template whose body is never kept
+ * (`booking-confirmed`) is never `retrying`. Never throws.
  */
 export async function owedMemberEmailPastCutoff({ emailLogId, label, log, alertOfficers }: OwedMemberEmail): Promise<OwedNoticeOutcome> {
   try {
