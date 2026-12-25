@@ -1346,7 +1346,7 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   inbound reconcile creates the member credit and enqueues the offsetting
   account-credit note, both at the minted amount, and retires the
   still-PENDING invoice-clearing refund note, all in ONE
-  transaction, then alerts once.
+  transaction, alerting once.
 - **Cash arriving AFTER a mint, or after an organisation's hand-back, never
   credits automatically, and is owed once** (ALP-1117,
   `oweLaterCashAfterCancel`). When the invoice's cash reads in full, what it
@@ -2333,9 +2333,9 @@ total at apply).
   `INV-PAY-072`; the refund legs and the anchor `INV-PAY-065`; the retired
   fence and constraints `INV-PAY-066`; reopening, `INV-PAY-099`.
 - **Late cash on an ORGANISATION-owned booking, already cancelled or cancelled by
-  that settle for want of beds, raises one hand-back task and an admin alert,
+  that settle for want of beds, raises one hand-back task and an alert,
   never account credit** (#3369, ALP-1111, `handBackOrganisationLateCash`).
-  A later transfer raises its own: `INV-PAY-025`.
+  Later cash: `INV-PAY-025`.
 
 ## INV-PAY-067
 
