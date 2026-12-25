@@ -4116,7 +4116,9 @@ account-credit note. Once that note is in Xero the payment reads as refunded, so
 no screen offers the money back. The report's last section lists these bookings
 (`organisationLateCash` in the JSON), with what was reported, the note, and
 whether a hand-back task names the payment. It stays listed after you put it
-right, because the list is of what the app wrote, not of what is owed.
+right, because the list is of what the app wrote, not of what is owed. Use a
+backup taken after the old version stopped: it can settle one more transfer
+while the new version is being switched in.
 
 For each booking:
 
@@ -4124,9 +4126,16 @@ For each booking:
    the club has already paid any of it back.
 2. If money is still owed, pay it to the organisation by bank transfer. The app
    has no record to close for it.
-3. Record that bank payment in Xero as a refund of the account-credit note the
-   report names, so Xero holds one note for the cash. If the note is still
-   queued, wait until it is in Xero. If none was queued, raise one by hand.
+3. Settle the account-credit note, so Xero ends with one note for the cash:
+   - **In Xero:** record the bank payment against it, for what was owed only.
+     The old version sized the note at the whole payment when Xero did not say
+     how much arrived, so it can be more: remove what is left over in Xero.
+   - **Not in Xero yet:** find its row under **Xero Operations** in the admin
+     area. Wait for a waiting one, or retry a failed one once its cause is
+     fixed, then record the payment as above. Never raise a second note by hand
+     while that row can still run. If it was cancelled or can never run, raise one
+     by hand for what was owed, then mark the row resolved.
+   - **None was queued:** raise one in Xero by hand for what was owed.
 
 Nobody owes the club anything because a booking is listed. The rules are in
 `src/lib/organisation-late-cash-audit.ts`.

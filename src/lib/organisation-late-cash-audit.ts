@@ -11,12 +11,14 @@
  *
  * An organisation's cancelled booking is listed when the app queued that note
  * for its payment - written in the settle's own transaction - or recorded the
- * credit beside that cancellation. No settle since writes either, so a booking
- * put right since stays listed: the list says where to look, not what is owed.
+ * credit beside that cancellation, and no member credit exists for the
+ * cancellation: a booking moved to an organisation after its member was credited
+ * is not one of these. No settle since writes either record, so a booking put
+ * right since stays listed: the list says where to look, not what is owed.
  *
  * REPORT ONLY - IT NEVER WRITES, NEVER REPAIRS AND CALLS NO PROVIDER.
  */
-import { BookingEventType, BookingStatus, ManualRefundTaskKind, PaymentSource } from "@prisma/client";
+import { BookingEventType, BookingStatus, CreditType, ManualRefundTaskKind, PaymentSource } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
@@ -51,7 +53,7 @@ export async function auditOrganisationLateCash(
   const payments = await db.payment.findMany({
     where: {
       source: PaymentSource.INTERNET_BANKING,
-      booking: { organisationId: { not: null }, status: BookingStatus.CANCELLED },
+      booking: { organisationId: { not: null }, status: BookingStatus.CANCELLED, creditsFromCancellation: { none: { type: CreditType.CANCELLATION_REFUND } } },
       OR: [
         { id: { in: operations.flatMap((operation) => operation.localId ?? []) } },
         { booking: { AND: [{ events }, { events: { some: { type: BookingEventType.CREDITED } } }] } },
@@ -96,7 +98,7 @@ export async function auditOrganisationLateCash(
 }
 
 const WHAT_TO_DO =
-  "No account holds this money. For each booking, check Xero and the bank statement for how much arrived and whether the club has paid it back since. Pay back what is still owed by bank transfer, and record that payment in Xero against the account-credit note named here (once it is in Xero, or one raised by hand where none was queued), so Xero holds one note for the cash. Do not ask anyone for money from this list.";
+  "No account holds this money. Settle each booking by the steps under \"Organisations' transfers once reported as credited (ALP-1111)\" in docs/MAINTENANCE.md. Do not ask anyone for money from this list.";
 
 export function formatOrganisationLateCashReport(rows: readonly OrganisationLateCashRow[], format: ClubFormat): string {
   const money = (cents: number) => formatCents(cents, format);

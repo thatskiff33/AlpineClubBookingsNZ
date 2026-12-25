@@ -1049,12 +1049,12 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             );
           }
           // #2265 (#2319 door 2). This booking is being cancelled and its cash
-          // turned into account credit, so no consumer will ever read its
+          // credited or owed back, so no consumer will ever read its
           // stored election again (both require PAYMENT_PENDING). Clear it here
           // too, for the same reason the PAID arm does: no terminal booking
           // carries a stale election. Nothing is lost — the election never
-          // moved money, and the cash the member did send is minted as credit
-          // just below.
+          // moved money, and the cash that did arrive is credited, or owed
+          // back to an organisation, just below.
           await clearStaleCreditElection(tx, locked.booking);
           const cancelled = await tx.booking.updateMany({
             where: {
@@ -1085,7 +1085,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
           const creditRestoredCents = creditLedgerMemberId
             ? await restoreCreditFromBooking(creditLedgerMemberId, fresh.bookingId, tx, undefined, undefined, journal ?? undefined)
             : 0;
-          // #3611: the cash goes back as credit, so nothing is kept; a booking
+          // #3611: the cash goes back, as credit or by hand, so nothing is kept; a booking
           // already confirmed on the ledger (a mark-paid since reversed) has its
           // stay taken back, under the lock(1) this transaction took first.
           await postCancellationLedgerLines({ store: tx, journal: journal!, bookingId: fresh.bookingId, lodgeId: locked.booking.lodgeId, keptCents: 0, site: "xero-inbound:late-capacity-cancel" });
@@ -1552,8 +1552,6 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
       const organisationRefund = organisationHandBack
         ? organisationHandBackEmailRefund(organisationHandBack, outcome.invoiceExpectedCents)
         : null;
-      const organisationRefundLine: [refundCents?: number, shortfall?: { bankCents: number; checkCents: number }] =
-        organisationRefund ? [organisationRefund.cents, organisationRefund.shortfall] : [];
       sendAdminPaymentFailureAlert({
         memberName: `${bookingOwner(outcome.payment.booking).member.firstName} ${bookingOwner(outcome.payment.booking).member.lastName}`.trim(),
         checkIn: outcome.payment.booking.checkIn,
@@ -1586,7 +1584,6 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
         outcome.payment.booking.lodgeId,
         // A capacity cancel is not the member's choice: restored in full, not by policy.
         "in-full",
-        ...organisationRefundLine,
       ).catch((err) =>
         logger.error(
           { err, bookingId: outcome.payment.bookingId, paymentId: outcome.payment.id },

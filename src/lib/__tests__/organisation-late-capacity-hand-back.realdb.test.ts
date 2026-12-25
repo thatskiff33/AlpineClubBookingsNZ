@@ -33,6 +33,10 @@ const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
 
 const PREFIX = "race-1111";
+/** The email's refund line when no figure is settled: it names none and promises nothing. */
+const CLUB_TO_CHECK = "The club will check your bank transfer for this booking and will be in touch about any refund.";
+/** The end of the caution a figure Xero did not give in full carries, so nothing of it was cut off. */
+const RAISED_IN_ERROR_ADVICE = 'dismiss the task as "Raised in error", pay back what did arrive and raise its credit note in Xero by hand.';
 const fixture = keptBankSettleFixture(PREFIX);
 const { MEMBER_ID, LODGE_ID, BOOKING_ID, PAYMENT_ID, OTHER_BOOKING_ID, OTHER_PAYMENT_ID, CHECK_IN, CHECK_OUT, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
@@ -202,6 +206,10 @@ async function chargedOnTheJournal(): Promise<void> {
     });
     await arrives(arm, () => deliverCash(30_000));
     expect(await tasksNow()).toMatchObject([{ id: `${PREFIX}-closed`, status: "COMPLETED" }]);
+    expect(alertsNow()).toHaveLength(1);
+    expect(alertsNow()[0].errorMessage).toContain("A refund task had already been raised for this payment, so no other was");
+    expect(alertsNow()[0].errorMessage).not.toContain("a manual refund task has been raised");
+    expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
   });
 
   it("PART PAYMENT: $120 of the $300 in cash raises a $120 task, and the email names $120", async () => {
@@ -235,12 +243,12 @@ async function chargedOnTheJournal(): Promise<void> {
       },
     });
     await arrives(arm, () => expect(deliverCash(30_000, [OTHER_PAYMENT_ID])).rejects.toMatchObject({ code: "P2002" }));
-    expect((await tasksNow()).reduce((sum, task) => sum + (task.amountCents ?? 0), 0)).toBeLessThanOrEqual(30_000);
+    expect(await tasksNow()).toMatchObject([{ bookingId: BOOKING_ID, amountCents: 30_000, status: "OPEN" }]);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { status: true } })).toEqual({ status: "PENDING" });
   });
 
   describe("a counted $100 correction beside the cash", () => {
-    it.each(ARMS)("CORRECTED, CASH READ, %s: $300 that arrived is owed back whole, and the payment ends at $300", async (arm) => {
+    it.each(ARMS)("CORRECTED, CASH READ, %s: 300 dollars that arrived is owed back whole, and the payment ends at 300 dollars", async (arm) => {
       await correctedCashArrives(arm, 30_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 30_000 }]);
       await closeHandBackTask(30_000);
@@ -248,21 +256,43 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(await queuedNotes()).toEqual([{ queueType: "REFUND_CREDIT_NOTE", cents: 30_000 }]);
     });
 
-    it.each(ARMS)("MUTATION CORRECTED, CASH UNREADABLE, %s: the task leaves out the $100, asks for the bank statement, and closing it does not send the $100 back twice", async (arm) => {
+    it.each(ARMS)("MUTATION CORRECTED, CASH UNREADABLE, %s: the task leaves out the 100 dollars, asks for the bank statement, and closing it does not send the 100 dollars back twice", async (arm) => {
       await correctedCashArrives(arm, null);
       const tasks = await tasksNow();
       expect(tasks).toMatchObject([{ amountCents: 20_000, raisedAmountCents: 20_000 }]);
-      expect(tasks[0].reason).toContain("bank statement");
-      expect(tasks[0].reason).toMatch(/\(#3369\)\.?$/);
-      expect(alertsNow()[0].errorMessage).toContain("bank statement");
+      for (const words of [tasks[0].reason, alertsNow()[0].errorMessage]) {
+        expect(words).toContain("Xero did not say how much arrived");
+        expect(words?.endsWith(RAISED_IN_ERROR_ADVICE)).toBe(true);
+      }
       await closeHandBackTask(20_000);
       expect(await paymentFigures()).toEqual({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
       expect(await queuedNotes()).toEqual([{ queueType: "REFUND_CREDIT_NOTE", cents: 20_000 }]);
     });
 
-    it("CASH UNREADABLE, THE EMAIL: the organisation is told the club will be in touch, not that the figure is settled", async () => {
+    it("MUTATION CASH UNREADABLE, THE EMAIL: the organisation is told the club will check, and no figure", async () => {
       await correctedCashArrives("NO BEDS LEFT", null);
-      expect(await emailedRefundLines()).toEqual(["The club will be in touch about the $200.00 refund."]);
+      expect(await emailedRefundLines()).toEqual([CLUB_TO_CHECK]);
+    });
+
+    it.each(ARMS)("MUTATION CASH PARTLY READ, %s: the 120 dollars Xero gives is owed back, and the task and the alert say it is not the whole story", async (arm) => {
+      await correctedCashArrives(arm, { cents: 12_000, besideUnreadable: true });
+      const tasks = await tasksNow();
+      expect(tasks).toMatchObject([{ amountCents: 12_000 }]);
+      for (const words of [tasks[0].reason, alertsNow()[0].errorMessage]) {
+        expect(words).toContain("Xero did not say in full how much arrived");
+        expect(words?.endsWith(RAISED_IN_ERROR_ADVICE)).toBe(true);
+      }
+      expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
+    });
+
+    it.each(ARMS)("MUTATION TWO DELIVERIES AT ONCE, %s: one task is raised, and the 100 dollars is written to the rows once", async (arm) => {
+      await organisationUnpaid({ status: arm === "NO BEDS LEFT" ? "PAYMENT_PENDING" : "CANCELLED" });
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 2_500, internetBankingHoldSlots: false } });
+      await arrives(arm, () => Promise.all([deliverCash(20_000), deliverCash(20_000)]));
+      expect(await tasksNow()).toMatchObject([{ amountCents: 20_000, status: "OPEN" }]);
+      expect(await prisma.paymentTransaction.aggregate({ where: { paymentId: PAYMENT_ID }, _sum: { refundedAmountCents: true } })).toEqual({ _sum: { refundedAmountCents: 10_000 } });
+      expect(alertsNow()).toHaveLength(1);
+      expect(cancelledEmail).toHaveBeenCalledTimes(arm === "NO BEDS LEFT" ? 1 : 0);
     });
   });
 
@@ -275,6 +305,7 @@ async function chargedOnTheJournal(): Promise<void> {
     expect(await tasksNow()).toEqual([]);
     expect(alertsNow()).toHaveLength(1);
     expect(alertsNow()[0].errorMessage).toContain("No refund task was raised");
+    expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
     expect(await queuedNotes()).toEqual([]);
     expect(await eventTypes()).not.toContain("CREDITED");
   });
@@ -311,10 +342,11 @@ async function chargedOnTheJournal(): Promise<void> {
       expect(await creditRows()).toBe(0);
       expect(alertsNow()).toHaveLength(1);
       expect(alertsNow()[0].errorMessage).toContain("review");
+      expect(await emailedRefundLines()).toEqual(arm === "NO BEDS LEFT" ? [CLUB_TO_CHECK] : []);
     });
   });
 
-  it("MUTATION REPORT: lists a transfer once reported as credited, and neither one handed back since nor a member's", async () => {
+  it("MUTATION REPORT: lists a transfer once reported as credited, and neither one handed back since, a member's, nor one whose member was credited", async () => {
     const { auditOrganisationLateCash } = await import("@/lib/organisation-late-cash-audit");
     const listed = async () => (await auditOrganisationLateCash(prisma)).filter((row) => row.bookingId === BOOKING_ID);
     await organisationBooked("NO BEDS LEFT");
@@ -337,6 +369,12 @@ async function chargedOnTheJournal(): Promise<void> {
 
     await prisma.xeroObjectLink.create({ data: { localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "CREDIT_NOTE", xeroObjectId: `${PREFIX}-credit-note`, role: "ACCOUNT_CREDIT_NOTE" } });
     expect(await listed()).toMatchObject([{ creditNote: { state: "inXero", xeroCreditNoteId: `${PREFIX}-credit-note` } }]);
+
+    // The member who had the booking then was credited for its cancellation, and it has moved to an organisation since.
+    const credit = await prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: 30_000, type: "CANCELLATION_REFUND", description: "race-1111 credit", sourceBookingId: BOOKING_ID } });
+    expect(await listed()).toEqual([]);
+    await prisma.memberCredit.delete({ where: { id: credit.id } });
+    expect(await listed()).toHaveLength(1);
 
     await prisma.booking.update({ where: { id: BOOKING_ID }, data: { memberId: MEMBER_ID, organisationId: null } });
     expect(await listed()).toEqual([]);

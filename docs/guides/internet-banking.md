@@ -78,11 +78,12 @@ booking that is already cancelled, or that has to be cancelled because the lodge
 has no beds left, a member gets the money as account credit. An organisation has
 no account, so the app puts one hand-back task in **Money to settle** on the
 admin payments page and emails admins. Pay the organisation back by bank
-transfer, then mark the task paid back. If Xero did not say how much arrived, the
-task and the email say so: check the bank statement first, and if a different
-amount arrived, dismiss the task with a note and settle it in Xero. When it was
+transfer, then mark the task paid back. If Xero did not say in full how much
+arrived, the task and the email say so: check the bank statement first. If a
+different amount arrived, dismiss the task as **Raised in error** with a note,
+pay back what did arrive, and raise its credit note in Xero by hand. When it was
 the lodge that had no beds left, the organisation is emailed that its booking is
-cancelled and that the club will be in touch about the refund.
+cancelled and that the club will be in touch.
 
 **The booking records what the invoice collected** (#3979). When Xero shows a
 booking's invoice paid, the app records the money the invoice actually took, so

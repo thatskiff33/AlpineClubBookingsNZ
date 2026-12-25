@@ -11,8 +11,11 @@ import { expect, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
 
-/** What Xero says of one invoice's cash: cents, or `null` for a payment it lists whose amount cannot be read. */
-export type ReportedCash = number | null;
+/**
+ * What Xero says of one invoice's cash: cents, `null` for a payment it lists
+ * whose amount cannot be read, or cents beside a second such payment.
+ */
+export type ReportedCash = number | null | { cents: number; besideUnreadable: true };
 
 type PaymentWrite = Parameters<PrismaClient["payment"]["update"]>[0]["data"];
 
@@ -41,13 +44,18 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
   /** Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the same delivery. */
   async function deliverCash(cash: ReportedCash, alsoFor: string[] = []) {
     const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
+    const cents = typeof cash === "object" ? (cash?.cents ?? null) : cash;
+    const listed = (paymentID: string, amount: number | string) => ({ paymentID, amount, status: "AUTHORISED" });
     const invoice = {
       invoiceID: INVOICE_ID,
       invoiceNumber: "INV-4449",
       status: "PAID",
       total: 300,
-      ...(cash === null ? {} : { amountPaid: cash / 100 }),
-      payments: [{ paymentID: `${prefix}-late-cash`, amount: cash === null ? "unreadable" : cash / 100, status: "AUTHORISED" }],
+      ...(typeof cash === "number" ? { amountPaid: cash / 100 } : {}),
+      payments: [
+        ...(cents === null ? [] : [listed(`${prefix}-late-cash`, cents / 100)]),
+        ...(typeof cash === "number" ? [] : [listed(`${prefix}-unread-cash`, "unreadable")]),
+      ],
       creditNotes: [],
     } as unknown as Invoice;
     return syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);

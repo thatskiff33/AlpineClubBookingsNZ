@@ -16,13 +16,16 @@
  * When Xero says a payment arrived but no amount can be read, the settle assumes
  * the whole receipt; a counted invoice correction is inside that figure and in
  * Xero already, so it is taken off, and closing the task cannot send it back
- * twice. The task then says nobody has read the figure and what to check first.
+ * twice. The task then says nobody has read the figure and what to check first,
+ * as it does when only part of the cash could be read.
  */
 import { ManualRefundTaskKind, type Prisma } from "@prisma/client";
 import { storedShortBookingId } from "@/lib/booking-reference";
+import type { BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import { hasInvoiceClearingNote, retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
 import logger from "@/lib/logger";
+import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
@@ -33,17 +36,22 @@ import { foldCorrectionBesideHandBack, refundedCentsNoRowShows } from "@/lib/xer
 /** Which settle owes the money back: cash after the cancel, or cash that finds no beds left and cancels. */
 export type OrganisationHandBackArm = "alreadyCancelled" | "noBedsLeft";
 
+/** `read`: Xero's figure. `partlyRead`: part of it could not be read. `assumed`: none of it could. */
+type FigureRead = "read" | "partlyRead" | "assumed";
+
 export type OrganisationHandBack =
   /** Nothing is owed on this delivery: a replay, or old money. Silent. */
   | { outcome: "notOwed" }
   /** A part-payment review names the payment, so the treasurer decides the cash (#3643). */
   | { outcome: "review"; cents: number; reopened: boolean; noted: boolean }
-  /** `task`: a hand-back task carries `cents`. `nothing`: no cents were left to hand back, which the officers are told. */
+  /**
+   * `task`: this delivery raised a hand-back task for `cents`. `earlierTask`: the payment had one already, open or
+   * closed, so no other is raised. `nothing`: no cents were left to hand back. The officers are told each.
+   */
   | {
-      outcome: "task" | "nothing";
+      outcome: "task" | "earlierTask" | "nothing";
       cents: number;
-      /** `read`: Xero's figure. `atLeast`: part of it could not be read. `assumed`: none of it could. */
-      figure: "read" | "atLeast" | "assumed";
+      figure: FigureRead;
       aggregateCapped: boolean;
       clearingNoteAlreadyIssued: boolean;
     };
@@ -54,15 +62,18 @@ const CANCELLATION_HAND_BACK_WHERE = {
   ...NOT_NON_CANCELLATION_HAND_BACK_WHERE,
 } satisfies Prisma.ManualRefundTaskWhereInput;
 
-function taskReason(arm: OrganisationHandBackArm, bookingId: string, assumed: boolean): string {
-  const what =
-    arm === "alreadyCancelled"
-      ? "was cancelled and an Internet Banking payment arrived for it"
-      : "was cancelled because its Internet Banking payment arrived when the lodge had no beds left";
-  const check = assumed
-    ? " Xero did not say how much arrived, so the amount here is the invoice's, less credit already in Xero. Check the bank statement before paying or closing this; if a different amount arrived, dismiss it with a note."
-    : "";
-  return `Booking ${storedShortBookingId(bookingId)} ${what}.${check} The booking belongs to an organisation, which has no member account for the money to be held as credit, so it must be returned to the organisation by hand (#3369).`.slice(
+/** What an officer checks before trusting a figure Xero did not give in full: the task and the alert say it alike. */
+const CHECK_THE_FIGURE = ` Check the bank statement before paying or closing the task. If a different amount arrived, dismiss the task as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}", pay back what did arrive and raise its credit note in Xero by hand.`;
+
+const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
+  read: "",
+  partlyRead: ` Xero did not say in full how much arrived, so nobody has confirmed the amount.${CHECK_THE_FIGURE}`,
+  assumed: ` Xero did not say how much arrived: the amount is the payment's, less corrections recorded in Xero.${CHECK_THE_FIGURE}`,
+};
+
+function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
+  const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled because its bank transfer arrived when the lodge had no beds left";
+  return `Booking ${storedShortBookingId(bookingId)} ${what}. It belongs to an organisation, which has no account to hold credit, so return the money by hand (#3369).${FIGURE_CAUTION[figure]}`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );
@@ -90,6 +101,7 @@ export async function handBackOrganisationLateCash(
   if (!owed) return { outcome: "notOwed" };
 
   const cents = mint.cashUnread ? Math.max(0, mint.mintableCents - (await refundedCentsNoRowShows(tx, payment.id))) : mint.mintableCents;
+  const figure: FigureRead = mint.cashUnread ? "assumed" : mint.cashUnverified ? "partlyRead" : "read";
   const owesTask = !review.routed && cents > 0;
   // Idempotent on the (booking, payment, kind) triple rather than on status, so a delivery after an officer has
   // CLOSED the task does not raise a second one: a webhook may be delivered any number of times, and this is money.
@@ -113,7 +125,7 @@ export async function handBackOrganisationLateCash(
         kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
         // Fixed at creation, like every other hand-back: not amendable at completion.
         raisedAmountCents: cents,
-        reason: taskReason(arm, payment.bookingId, mint.cashUnread),
+        reason: taskReason(arm, payment.bookingId, figure),
       },
       select: { id: true },
     });
@@ -144,9 +156,9 @@ export async function handBackOrganisationLateCash(
   );
   if (review.routed) return { outcome: "review", cents, reopened: review.reopened, noted: review.noted };
   return {
-    outcome: owesTask ? "task" : "nothing",
+    outcome: !owesTask ? "nothing" : alreadyRaised ? "earlierTask" : "task",
     cents,
-    figure: mint.cashUnread ? "assumed" : mint.cashUnverified ? "atLeast" : "read",
+    figure,
     aggregateCapped: mint.aggregateCapped,
     // #3535: either note shape, not only the old refund note's field.
     clearingNoteAlreadyIssued: await hasInvoiceClearingNote(tx, payment),
@@ -173,45 +185,44 @@ export function organisationHandBackAlert(
       ? { amountCents: paymentCents, errorMessage: `${cancelledHere}${partPaymentReviewAlertMessage(handBack.reopened)}` }
       : null;
   }
-  const clearingNote = handBack.clearingNoteAlreadyIssued
-    ? " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts."
-    : "";
+  // With nothing owed no waiting clearing note was retired, so it may not be in Xero yet.
+  const clearingNote = !handBack.clearingNoteAlreadyIssued ? "" : handBack.outcome === "nothing"
+    ? " An invoice-clearing credit note is also recorded for this invoice, sent or waiting to be sent, so look for it in Xero."
+    : " An invoice-clearing credit note was ALREADY issued for this invoice, so also check Xero for duplicate settlement artifacts.";
   if (handBack.outcome === "nothing") {
     const why = handBack.aggregateCapped
-      ? "this invoice's cash is already owed back or credited for other booking(s) on the same invoice"
+      ? "this invoice's cash is already credited for other booking(s) on the same invoice"
       : handBack.figure === "assumed"
-        ? "Xero did not say how much arrived, and credit already in Xero covers the invoice's whole figure"
+        ? "Xero did not say how much arrived, and corrections recorded in Xero cover the whole payment"
         : "Xero's own figures for the invoice's cash come to zero";
     return {
       amountCents: paymentCents,
       errorMessage: `${cancelledHere}Xero reports the invoice of a cancelled booking that belongs to an ORGANISATION as paid. No refund task was raised, because ${why}. Nothing is held as account credit. Check the invoice in Xero and the bank statement, and refund the organisation directly if cash arrived for this booking.${clearingNote}`,
     };
   }
+  if (handBack.outcome === "earlierTask") {
+    return {
+      amountCents: paymentCents,
+      errorMessage: `${cancelledHere}Internet Banking cash arrived for a cancelled booking that belongs to an ORGANISATION. A refund task had already been raised for this payment, so no other was, and nothing is held as account credit. That task may be closed: check it, the invoice in Xero and the bank statement, and refund the organisation directly if more is owed.${clearingNote}`,
+    };
+  }
   const amount = formatCents(handBack.cents, format);
-  const unread =
-    handBack.figure === "assumed"
-      ? ` Xero did not say how much arrived: ${amount} is the invoice's figure less credit already in Xero, and nobody has read it. Check the bank statement before paying or closing the task; if a different amount arrived, dismiss the task with a note and settle it in Xero.`
-      : handBack.figure === "atLeast"
-        ? " Cash amounts could not be fully verified from the Xero payload — confirm the figures against the invoice in Xero."
-        : "";
   return {
     amountCents: handBack.cents,
-    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already owed back or credited for other booking(s) on the same invoice, so the task is for what was left." : ""}${clearingNote}${unread}`,
+    errorMessage: `${cancelledHere}Internet Banking cash of ${amount} arrived for ${arm === "noBedsLeft" ? "this booking, which" : "an already-cancelled booking that"} belongs to an ORGANISATION. An organisation has no member account, so the money is NOT held as account credit — a manual refund task has been raised on the payments board for that amount and stays open until somebody returns the money and closes it. Verify the invoice in Xero, then refund the organisation directly.${handBack.aggregateCapped ? " Part of this invoice's cash is already credited for other booking(s) on the same invoice, so the task is for what was left." : ""}${clearingNote}${FIGURE_CAUTION[handBack.figure]}`,
   };
 }
 
 /**
  * The refund line of the organisation's cancellation email: never a credit, and
- * a figure stated as its refund only when Xero's cash was read. Otherwise the
- * club "will be in touch", as for a card refund's part still to check.
+ * a figure only when a task was raised for cash Xero read in full. Otherwise it
+ * names none: the club checks, and may owe nothing.
  */
 export function organisationHandBackEmailRefund(
   handBack: OrganisationHandBack,
   expectedCents: number,
-): { cents: number; method: "manual" | "card"; shortfall: { bankCents: number; checkCents: number } } {
-  if (handBack.outcome === "task" && handBack.figure === "read") {
-    return { cents: handBack.cents, method: "manual", shortfall: { bankCents: 0, checkCents: 0 } };
-  }
-  const cents = handBack.outcome === "task" ? handBack.cents : expectedCents;
-  return { cents, method: "card", shortfall: { bankCents: 0, checkCents: cents } };
+): { cents: number; method: Extract<BookingCancelledRefundMethod, "manual" | "club_to_check"> } {
+  return handBack.outcome === "task" && handBack.figure === "read"
+    ? { cents: handBack.cents, method: "manual" }
+    : { cents: expectedCents, method: "club_to_check" };
 }

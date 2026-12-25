@@ -188,8 +188,10 @@ export type OwnCardRefundMethod = "card" | "card_pending";
  * (`OwnCardRefundMethod`). #4911 (`INV-PAY-154`): "disputed" is a card payment
  * the cardholder is disputing with their bank, or has won back, so the refund
  * is with the treasurer: no card refund and no account credit were issued.
+ * ALP-1111: "club_to_check" is a bank transfer whose amount nobody has read or
+ * settled yet, so no figure is named and no refund promised.
  */
-export type BookingCancelledRefundMethod = OwnCardRefundMethod | "credit" | "manual" | "disputed" | OrganiserRefundMethod;
+export type BookingCancelledRefundMethod = OwnCardRefundMethod | "credit" | "manual" | "disputed" | "club_to_check" | OrganiserRefundMethod;
 
 /**
  * #4097 (`INV-PAY-129`): the parts of an own-card cancel's refund its card
@@ -255,6 +257,8 @@ export function bookingCancelledRefundSentence(
       return `You paid for this booking in cash or by bank transfer, so there is no card payment to reverse. The club will arrange your refund of ${amount} directly and will be in touch.`;
     case "disputed":
       return disputedRefundSentence(amount);
+    case "club_to_check":
+      return "The club will check your bank transfer for this booking and will be in touch about any refund.";
     case "organiser_card":
       return organiserCardRefundSentence(amount);
     case "organiser_card_pending":

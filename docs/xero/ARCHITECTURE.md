@@ -2768,8 +2768,9 @@ fits beside the cash to be handed back, so recording the hand-back is never
 refused because of it. When Xero says cash arrived but not how much, the task is
 for the receipt less the corrections already in Xero: $200 where a $300 invoice
 was corrected by $100. The task and the alert say nobody has read that figure and
-ask for the bank statement to be checked before anyone pays or closes it; if a
-different amount arrived, the task is dismissed with a note.
+ask for the bank statement to be checked before anyone pays or closes it, as they
+do when only part of the cash could be read; if a different amount arrived, the
+task is dismissed as raised in error and the credit note is raised by hand.
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is

@@ -933,7 +933,11 @@ Two consequences worth knowing before you edit one:
   it says the club will repay the organiser directly. So does a joiner
   cancelling their own place on a group the organiser paid for by Internet
   Banking: the refund goes back to the organiser by bank transfer, never to the
-  joiner as account credit (#3949). `{{refundAmount}}` is always this booking's own
+  joiner as account credit (#3949). When an organisation's bank transfer arrives
+  too late and its amount is still to be checked, it says the club will check the
+  transfer and be in touch about any refund, with no figure (ALP-1111); use it
+  rather than `{{refundAmount}}`, which would still name the payment's amount.
+  `{{refundAmount}}` is always this booking's own
   refund, so it can read $0.00 while the sentence names the organiser's refund.
   Keep it on a line of its own.
 - **Credit used elsewhere has its own payment request.** When account credit applied
