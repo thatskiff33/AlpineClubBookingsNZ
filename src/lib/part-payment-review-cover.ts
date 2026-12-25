@@ -20,11 +20,19 @@
  * cash in cents. A DISMISSED review is put back on the queue; an OPEN one stays
  * open. The email the caller sends is best-effort; this note is the record.
  *
- * ONCE PER REVIEW. The note is written only while it is empty, under
- * `pg_advisory_xact_lock(1)` (held by the arm, and taken by the officer's
- * reopen too), with the emptiness in the status-fenced `updateMany`'s `where`,
- * so a replayed or re-polled event adds nothing. In practice the arm is not
- * even reached again: its first run flips the payment to SUCCEEDED.
+ * ONCE PER CASH TOTAL. The note is written while it is empty, and again when a
+ * later event reads the invoice's cash in full at more than the note says
+ * (ALP-1117: a second transfer): the review then carries the new total, and goes
+ * back on the queue if it was closed. A replayed or re-polled event brings no
+ * more than the note already says, so it adds nothing.
+ *
+ * NEVER LOST TO A DISMISSAL (ALP-1117). The arm holds `pg_advisory_xact_lock(1)`,
+ * and an officer's dismissal of a review and their reopen of one both take it
+ * first (`manual-refund-task-resolution.ts`, `manual-refund-task-reopen.ts`), so
+ * they cannot commit between this read and this write. A server running the code
+ * before ALP-1117 dismisses without it. So the update names the status and the
+ * note it read, and one that matches nothing reads the review again and decides
+ * again; it never answers that the cash was routed while no row says so.
  *
  * The review is found by its marker (`partPaymentReviewPaymentId`), never by
  * `paymentId`, which a review leaves NULL on purpose (migration
@@ -42,20 +50,32 @@ export type PartPaymentReviewRouting =
       taskId: string;
       /** A DISMISSED review was put back on the queue by this event. */
       reopened: boolean;
-      /** This event wrote the note; false on a replay that found one. */
+      /** This event wrote the note, or raised its cash; false on a replay. */
       noted: boolean;
     };
 
-export async function routeLateCashToPartPaymentReview(
-  tx: Prisma.TransactionClient,
-  input: {
-    paymentId: string;
-    /** The invoice this PAID event is for, for the audit entry. */
-    eventInvoiceId: string;
-    /** The invoice's cash at this read, as the arm quantified it. */
-    cashCents: number;
-  },
-): Promise<PartPaymentReviewRouting> {
+/** Reads of the review before the settle gives up: nothing was written, and a stored event is retried. */
+const NOTE_ATTEMPTS = 3;
+
+type LateCashEvent = {
+  paymentId: string;
+  /** The invoice this PAID event is for, for the audit entry. */
+  eventInvoiceId: string;
+  /** The invoice's cash at this read, as the arm quantified it, and whether Xero gave all of it. */
+  cash: { knownCents: number; complete: boolean };
+};
+
+export async function routeLateCashToPartPaymentReview(tx: Prisma.TransactionClient, input: LateCashEvent): Promise<PartPaymentReviewRouting> {
+  for (let attempt = 1; attempt <= NOTE_ATTEMPTS; attempt += 1) {
+    const routing = await noteLateCashOnReview(tx, input);
+    if (routing !== "changed") return routing;
+  }
+  throw new Error(`The part-payment review for payment ${input.paymentId} kept changing while its invoice's cash was being noted; nothing was written; a stored event is retried`);
+}
+
+/** One read and one guarded write. `changed`: the review moved in between, so nothing was written. */
+async function noteLateCashOnReview(tx: Prisma.TransactionClient, input: LateCashEvent): Promise<PartPaymentReviewRouting | "changed"> {
+  const cashCents = input.cash.knownCents;
   const review = await tx.manualRefundTask.findUnique({
     where: { partPaymentReviewPaymentId: input.paymentId },
     select: {
@@ -69,17 +89,20 @@ export async function routeLateCashToPartPaymentReview(
       completedByMemberId: true,
       note: true,
       partPaymentReviewXeroPaidAt: true,
+      partPaymentReviewXeroPaidCents: true,
       booking: { select: { memberId: true } },
     },
   });
   if (!review) return { routed: false };
-  if (review.partPaymentReviewXeroPaidAt !== null) {
+  const alreadyNoted = review.partPaymentReviewXeroPaidAt !== null;
+  const moreCash = input.cash.complete && cashCents > (review.partPaymentReviewXeroPaidCents ?? 0);
+  if (alreadyNoted && !moreCash) {
     return { routed: true, taskId: review.id, reopened: false, noted: false };
   }
 
   const note = {
     partPaymentReviewXeroPaidAt: new Date(),
-    partPaymentReviewXeroPaidCents: input.cashCents,
+    partPaymentReviewXeroPaidCents: cashCents,
   };
   const reopen = review.status === ManualRefundTaskStatus.DISMISSED;
   // The dismissing officer's own note is left as they wrote it; the reopen's
@@ -88,7 +111,7 @@ export async function routeLateCashToPartPaymentReview(
     where: {
       id: review.id,
       status: review.status,
-      partPaymentReviewXeroPaidAt: null,
+      partPaymentReviewXeroPaidAt: review.partPaymentReviewXeroPaidAt,
     },
     data: reopen
       ? {
@@ -99,8 +122,8 @@ export async function routeLateCashToPartPaymentReview(
         }
       : note,
   });
-  const noted = claimed.count > 0;
-  if (noted && reopen) {
+  if (claimed.count === 0) return "changed";
+  if (reopen) {
     await recordManualRefundTaskReopenAudit({
       task: review,
       subjectMemberId: bookingOwner(review.booking).memberId,
@@ -111,10 +134,10 @@ export async function routeLateCashToPartPaymentReview(
       extraMetadata: {
         partPaymentReviewPaymentId: input.paymentId,
         xeroInvoiceId: input.eventInvoiceId,
-        xeroPaidCents: input.cashCents,
+        xeroPaidCents: cashCents,
       },
       store: tx,
     });
   }
-  return { routed: true, taskId: review.id, reopened: noted && reopen, noted };
+  return { routed: true, taskId: review.id, reopened: reopen, noted: true };
 }

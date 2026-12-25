@@ -34,6 +34,7 @@ const SITES: Record<string, Entry> = {
   "src/lib/cancel-card-refund-shortfall.ts|raiseCardShortfallPart|createMany|1": { class: "posts R05", reason: "a card refund shortfall's bank part or part to check" },
   "src/lib/edit-refund-hand-back.ts|raiseEditRefundHandBackIfOwed|createMany|1": { class: "posts R05", reason: "an edit's refund paid back by hand" },
   "src/lib/edit-refund-hand-back.ts|raiseRefundRequestHandBack|createMany|1": { class: "posts R05", reason: "an approved refund request's bank part, its concession against goodwill" },
+  "src/lib/xero-inbound/later-cash-hand-back.ts|oweLaterCashAfterCancel|create|1": { class: "posts R05", reason: "a further bank transfer on a cancelled booking's invoice, past what was already credited or owed back (ALP-1117)" },
   "src/lib/xero-inbound/organisation-hand-back.ts|handBackOrganisationLateCash|create|1": { class: "posts R05", reason: "an organisation's late cash on a booking already cancelled, or cancelled by it with no beds left (ALP-1111)" },
   "src/lib/card-refund-paid-another-way.ts|closeCardRefundPaidAnotherWay|create|1": {
     class: "recorded by another step", calls: "closePaidAnotherWayRest",
@@ -77,8 +78,8 @@ describe("#5185 task-creation-site census: every ManualRefundTask raise is class
     const found = census();
     expect([...found.keys()].sort()).toEqual(Object.keys(SITES).sort());
     expect([...found.keys()].filter((key) => key.includes("|raw-sql|"))).toEqual([]);
-    // Sixteen calls under src/ (#5185's re-count): each key's last part is how many its function makes.
-    expect(Object.keys(SITES).filter((key) => key.startsWith("src/")).reduce((sum, key) => sum + Number(key.split("|").at(-1)), 0)).toBe(16);
+    // Seventeen calls under src/ (#5185's re-count, and ALP-1117's later transfer): each key's last part is how many its function makes.
+    expect(Object.keys(SITES).filter((key) => key.startsWith("src/")).reduce((sum, key) => sum + Number(key.split("|").at(-1)), 0)).toBe(17);
     for (const entry of Object.values(SITES)) expect(entry.reason.length).toBeGreaterThan(20);
   }, CENSUS_TIMEOUT_MS);
 

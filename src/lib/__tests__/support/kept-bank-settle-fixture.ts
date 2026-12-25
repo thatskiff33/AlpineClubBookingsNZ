@@ -61,6 +61,7 @@ export function keptBankSettleFixture(prefix: string) {
   const OLD_CORRECTION = { noteId: `${prefix}-old-correction`, modificationId: `${prefix}-modification-old` };
   // The Xero note of the account credit a cancel gives back.
   const ACCOUNT_NOTE_ID = `${prefix}-account-note`;
+  const HAND_BACK_NOTE_ID = `${prefix}-hand-back-note`;
   // #5561: a later price rise, billed on its own supplementary invoice.
   const RISE_MODIFICATION_ID = `${prefix}-modification-rise`;
   // #5561: another booking, on whose invoice part of a split correction sits.
@@ -110,7 +111,7 @@ export function keptBankSettleFixture(prefix: string) {
       where: {
         OR: [
           { localId: { in: [...paymentIds, ...bookingIds, ...modificationIds] } },
-          { xeroObjectId: { in: [INVOICE_ID, OLD_INVOICE_ID, CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID] } },
+          { xeroObjectId: { in: [INVOICE_ID, OLD_INVOICE_ID, CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID, HAND_BACK_NOTE_ID] } },
         ],
       },
     });
@@ -120,7 +121,7 @@ export function keptBankSettleFixture(prefix: string) {
         OR: [
           { entityId: { in: [...bookingIds, ...paymentIds] } },
           { targetId: { in: bookingIds } },
-          ...[CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID].map((noteId) => ({ metadata: { path: ["creditNoteId"], equals: noteId } })),
+          ...[CORRECTION.noteId, REFUND.noteId, OLD_CORRECTION.noteId, ACCOUNT_NOTE_ID, HAND_BACK_NOTE_ID].map((noteId) => ({ metadata: { path: ["creditNoteId"], equals: noteId } })),
         ],
       },
     });
@@ -582,19 +583,19 @@ export function keptBankSettleFixture(prefix: string) {
     }
   }
 
-  /** The Xero note of a cancel's account credit: created and recorded by the app, then read back by the inbound sync. */
-  async function accountCreditNoteLands(cents: number): Promise<void> {
-    const operation = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "ACCOUNT_CREDIT_NOTE" } });
+  /** A payment's queued Xero note: created and recorded by the app, then read back by the inbound sync. */
+  async function queuedNoteLands(role: "ACCOUNT_CREDIT_NOTE" | "REFUND_CREDIT_NOTE", noteId: string, cents: number): Promise<void> {
+    const operation = await prisma.xeroSyncOperation.findFirstOrThrow({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: role } });
     const startedAt = new Date("2026-06-30T13:00:00.000Z");
     await prisma.xeroSyncOperation.update({ where: { id: operation.id }, data: { status: "RUNNING", startedAt } });
     const xeroSync = await import("@/lib/xero-sync");
-    const note = { xeroObjectType: "CREDIT_NOTE", xeroObjectId: ACCOUNT_NOTE_ID, xeroObjectNumber: `CN-${ACCOUNT_NOTE_ID}` };
+    const note = { xeroObjectType: "CREDIT_NOTE", xeroObjectId: noteId, xeroObjectNumber: `CN-${noteId}` };
     await xeroSync.completeXeroSyncOperation(
       { id: operation.id, startedAt },
-      { responsePayload: { creditNote: { creditNoteID: ACCOUNT_NOTE_ID } }, ...note, extraLinks: [{ localModel: "Payment", localId: PAYMENT_ID, ...note, role: "ACCOUNT_CREDIT_NOTE" }] },
+      { responsePayload: { creditNote: { creditNoteID: noteId } }, ...note, extraLinks: [{ localModel: "Payment", localId: PAYMENT_ID, ...note, role }] },
     );
     await syncFakeXeroCreditNote({
-      creditNoteID: ACCOUNT_NOTE_ID,
+      creditNoteID: noteId,
       creditNoteNumber: note.xeroObjectNumber,
       status: "AUTHORISED",
       total: cents / 100,
@@ -605,6 +606,11 @@ export function keptBankSettleFixture(prefix: string) {
       payments: [],
     });
   }
+
+  /** The note of a cancel's account credit. */
+  const accountCreditNoteLands = (cents: number) => queuedNoteLands("ACCOUNT_CREDIT_NOTE", ACCOUNT_NOTE_ID, cents);
+  /** The note a hand-back's close queues. */
+  const handBackNoteLands = (cents: number) => queuedNoteLands("REFUND_CREDIT_NOTE", HAND_BACK_NOTE_ID, cents);
 
   async function paymentFigures() {
     return prisma.payment.findUniqueOrThrow({
@@ -619,6 +625,6 @@ export function keptBankSettleFixture(prefix: string) {
     bookInvoicedAndCutTo, queueModificationNote, allocationLink, syncNote, removeAllocation, voidNote, noteLinkWhere, settleKept,
     readCorrectionQueuedOnCancelLocks, correctionCounts, cancelCredits, expectCancelCredits, expectHalfPolicyCancelCredits, excessMarkers,
     keptWithCorrection, syncSplitNote, keptWithSplitCorrection, until, untilQueuedBehind, holdLocks, holdReceiptRow, parkLaterRepairs,
-    changeQueuedBehindSettle, accountCreditNoteLands, paymentFigures,
+    changeQueuedBehindSettle, accountCreditNoteLands, handBackNoteLands, paymentFigures,
   };
 }

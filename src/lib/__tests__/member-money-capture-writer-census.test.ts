@@ -64,6 +64,7 @@ const REVIEWED: Record<string, string> = {
   "src/lib/xero-inbound/invoice-paid-effects.ts|syncInternetBankingPaymentsForPaidInvoice|create|PaymentStatus.SUCCEEDED|1": "R07: posts on normal completion only; collects just the rows this delivery received, and only when it paid",
   "src/lib/xero-inbound/invoice-paid-effects.ts|syncInternetBankingPaymentsForPaidInvoice|updateMany|PaymentStatus.SUCCEEDED,computed|1": "R07: posts on normal completion only; collects just the rows this delivery received, and only when it paid",
   "src/lib/xero-inbound/invoice-paid-effects.ts|syncInternetBankingPaymentsForPaidInvoice|updateMany|dynamic-or-no-status|1": "R07: posts on normal completion only; collects just the rows this delivery received, and only when it paid",
+  "src/lib/xero-inbound/later-cash-hand-back.ts|oweLaterCashAfterCancel|create|PaymentStatus.SUCCEEDED|1": "R07: a later transfer's receipt on a cancelled booking (ALP-1117); the settle that calls it posts the row through its own receipt hook and never collects it",
 };
 
 describe("M4b capture-writer census", () => {
