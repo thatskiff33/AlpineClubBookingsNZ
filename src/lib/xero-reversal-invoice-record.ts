@@ -297,7 +297,7 @@ async function traceMadeInvoice(invoice: CreatedReversalInvoice, { reason, next,
   const { claim: { id: operationId }, reversal, invoiceId, invoiceNumber } = invoice;
   const trace = { operationId, ...reversal, invoiceId, invoiceNumber, reason };
   logger.warn({ ...trace, ...(error === undefined ? {} : { err: error }) }, "Failed card refund's reversal invoice made in Xero and not recorded (INV-INT-029, ALP-1102)");
-  const traced = await traceLateXeroObject({
+  return (await traceLateXeroObject({
     operationId,
     xeroObjectId: invoiceId,
     trace,
@@ -329,6 +329,5 @@ async function traceMadeInvoice(invoice: CreatedReversalInvoice, { reason, next,
       `${reason === "record-failed" ? `The app could not record ${describeUnrecordedObject(late)}, made in Xero for a failed card refund.` : `On this Xero operation, ${stalledAttemptCameBack(late)}`} Open it in Xero: ${buildXeroInvoiceUrl(invoiceId)}. ${next}`,
     alertWarning: "Failed card refund's reversal invoice made in Xero is not recorded on its operation (INV-INT-029, ALP-1102)",
     alertLater,
-  });
-  return traced.kind !== "unread";
+  })).kind !== "unread";
 }
