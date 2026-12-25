@@ -538,14 +538,17 @@ Where such a match can't be undone, first decide what the Stripe refund was for.
 
 - **The other card refund:** don't pay this one. The two need one more payment
   between them. Check Stripe and the bank for it, not counting the matched refund.
-  - If you find it, pay nothing. If the other card refund is still listed as owed,
-    tell whoever looks after the site.
-  - If you don't, and the other is listed as still owed, do what its row says.
-  - If you don't, and it isn't listed, pay nothing yet. The app may still be sending
-    it: tell whoever looks after the site.
+  - If you find it, pay nothing and tell whoever looks after the site. The app may
+    still list the other card refund as owed, or send it.
+  - If you don't, and the other is listed as still owed, settle it from its row. If
+    the row shows less than the full amount, or can't be settled there, pay nothing
+    yet and tell whoever looks after the site.
+  - If you don't, and it isn't listed as still owed, pay nothing yet. The app may
+    still be sending it: tell whoever looks after the site.
 - **Something else altogether:** check for a payment of this card refund. Don't
-  count the matched refund, or a payment of the other card refund. If there is none,
-  pay the member another way, not in Stripe, and record it in your accounts.
+  count the matched refund, or a payment of the other card refund. If there is one,
+  pay nothing. If there is none, pay the member another way, not in Stripe, and
+  record it in your accounts.
 
 #### When a match can't be undone
 

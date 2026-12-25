@@ -40,10 +40,10 @@ export function dashboardRefundRefusedAdvice(stripeRefundId: string): string {
 function equalCardRefundRefusedAdvice(stripeRefundId: string, amount: string): string {
   return [
     `This booking has another ${amount} card refund. If Stripe refund ${stripeRefundId} was meant for that one, do not pay this one: the two need one more ${amount} payment between them.`,
-    `Check Stripe and the bank for it, not counting Stripe refund ${stripeRefundId}. If you find it, pay nothing.`,
-    `If you don't, and the other card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} as still owed, do what its row says.`,
-    "If it is not listed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site.",
-    `If Stripe refund ${stripeRefundId} was for something else altogether, check for a payment of this card refund, not counting Stripe refund ${stripeRefundId} or a payment of the other one.`,
+    `Check Stripe and the bank for it, not counting Stripe refund ${stripeRefundId}. If you find it, pay nothing and tell whoever looks after the site: the app may still list the other card refund as owed, or send it.`,
+    `If you don't, and the other card refund is listed under ${DEAD_CARD_REFUNDS_TITLE} as still owed, settle it from its row. If the row shows less than ${amount}, or can't be settled there, pay nothing yet and tell whoever looks after the site.`,
+    "If it is not listed as still owed, pay nothing yet: the app may still be sending it, so tell whoever looks after the site.",
+    `If Stripe refund ${stripeRefundId} was for something else altogether, check for a payment of this card refund, not counting Stripe refund ${stripeRefundId} or a payment of the other one. If there is one, pay nothing.`,
     `If there is none, pay the member ${amount} another way, not in Stripe, and record it in your accounts, because the app will not record it.`,
   ].join(" ");
 }
