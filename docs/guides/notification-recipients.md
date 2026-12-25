@@ -100,9 +100,10 @@ operational email.
 
 ### Always-on alerts
 
-Twelve alerts are sent outside this grid. They have no checkbox anywhere and cannot
+Thirteen alerts are sent outside this grid. They have no checkbox anywhere and cannot
 be muted — not here, and not in [Delivery Rules](notification-rules.md), because
-their templates (`admin-email-failure`, `admin-email-withheld`, `admin-late-capture-auto-refund`,
+their templates (`admin-email-failure`, `admin-email-withheld`, `admin-email-interrupted`,
+`admin-late-capture-auto-refund`,
 `admin-late-capture-hand-back-conflict`, `admin-late-capture-refunded-outside-app`,
 `admin-unrecognised-stripe-payment`, `admin-unmatched-app-stripe-payment`,
 `admin-stripe-dispute`, `admin-second-instrument-settlement-conflict`,
@@ -112,7 +113,8 @@ their templates (`admin-email-failure`, `admin-email-withheld`, `admin-late-capt
 | Alert | Goes to | Sent when |
 | --- | --- | --- |
 | *An email to a member could not be sent* | Every admin whose role can **edit** Support & System | The system could not read a booking's "No emails" setting, so it held back a booking email rather than risk sending one that was meant to be withheld. The alert says whether the app sends the email again by itself. Do what it says before you send anything, or the recipient could get it twice (ALP-1065) |
-| *Email delivery permanently failed* / *Email delivery not confirmed* | Every admin whose role can **edit** Support & System | A member email has used up its automatic retries and will not be retried, or the app stopped while sending it (#5298): *not confirmed* means the recipient may already have it, so check before **Try again** in [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure) |
+| *Email delivery permanently failed* | Every admin whose role can **edit** Support & System | A member email has used up its automatic retries and will not be retried. See [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure) |
+| *Email delivery not confirmed* / *Email delivery permanently failed*, saying the email was never sent | Every admin whose role can **edit** Support & System | The app stopped while it was sending an email, and will not send it again by itself (#5298). *Not confirmed* means the recipient may already have it, so check before **Try again** in [Email Deliverability](email-deliverability.md#deal-with-an-exhausted-email-failure). *Never sent* means no copy was kept, so check the recipient has not had a newer one before you send a fresh one. Wording saved for the alert above does not change this one (ALP-1115) |
 | *Payment refunded automatically — booking already deleted / already cancelled* | Every admin whose role can **edit** Finance | A member's payment landed after the booking had already been cancelled, so the charge was returned to them automatically. This happens for a booking's own payment and for a payment for a change to it, and the mail says which. Nothing failed and nothing is owed — the mail exists so the money movement is not invisible, and it names whether the booking was also deleted, in which case remaking it means charging the member again |
 | *Automatic refund withheld — already paid back by hand* / *Payment may have been refunded TWICE — reconcile* | Every admin whose role can **edit** Finance | Somebody had already marked a hand-back task for that payment as paid back, which records the refund in the ledger. The automatic refund was withheld so the member is not paid twice — or, if the hand-back was recorded at the exact moment the refund was going out, it went as well and the two have to be reconciled. This is the one mail that may be telling you money left the club twice, which is why it cannot be switched off either |
 | *Late payment refunded outside the app - check Xero* | Every admin whose role can **edit** Finance | A card payment that arrived after its booking was cancelled was refunded somewhere other than the app - in the Stripe dashboard, for example (#4170). The app has no record of that refund and raised no Xero credit note, because Xero never received the payment. Sent once per payment, and again by the nightly check if a send failed; money left the club with no record the app wrote, which is why it cannot be switched off |
@@ -124,17 +126,18 @@ their templates (`admin-email-failure`, `admin-email-withheld`, `admin-late-capt
 | *Booking may have been paid twice — check by hand* | Every admin whose role can **edit** Finance | A card payment arrived on a booking that was already paid while another payment on it still held money, and the app had no usable record of which payment settled the booking (paid before it kept one, or the recorded payment no longer holds money), so it kept the card payment and refunded nothing (#4211); or, on a booking paid with credit, at a zero total or by a group organiser, a card payment the app had never recorded arrived with no other payment holding money (#4285). At most once a day per payment while the payment repeats; a #4285 alert that could not be sent is retried until it is |
 | *Card payment on a replaced payment — not applied* | Every admin whose role can **edit** Finance | A card payment was taken on a payment that a later change to the booking had replaced, and it reached the booking's settlement, which refused it (#4300). The club's superseded-payment refund returns it (or holds it for a treasurer on a cancelled booking), and the booking was not marked paid with it, so on a live booking it still owes. Rare, because the payment pages and Stripe's notification divert such a payment first; at most once a day per payment while it repeats |
 
-The first two name the intended recipient's email address and the template that
-failed, so they are operational detail rather than routine notification. The refund
+The first three name the template of the email that did not get through, with its
+booking (the first) or the intended recipient's email address (the other two), so
+they are operational detail rather than routine notification. The refund
 notice is money moving without anybody deciding it, which is why a club cannot
 switch it off; it is the same event the **"Refunded automatically — nothing to pay
-back"** card on [Payments](payments.md) records. The fourth is the same money seen
+back"** card on [Payments](payments.md) records. The fifth is the same money seen
 from the other side — a refund deliberately not sent, or one sent twice — and
-produces no card row at all, so the mail is the whole notice. The fifth is money
+produces no card row at all, so the mail is the whole notice. The sixth is money
 that left by a route the app did not take, so neither a card row nor a Xero note
 follows it. The only way to change
 who receives one of these is to change who holds the access it is sent to — Support &
-System edit for the first two, Finance edit for the three refund notices, which for
+System edit for the first three, Finance edit for the three refund notices, which for
 the built-in roles means the Full Admins and the Treasurer.
 
 If a club has nobody holding the area at all, the alert is not dropped: the refund
@@ -167,7 +170,7 @@ Which means, out of the box:
 | Scope | Every **active** admin user who can sign in appears — Full Admins, scoped officers and custom roles alike. Deactivating an admin, or turning off their login, removes them from the grid and from every alert |
 | Upstream | [Delivery Rules](notification-rules.md) can mute a template club-wide; that wins over anything ticked here |
 | Save granularity | Only changed admins are PUT; unchanged cards are left untouched, and if one admin's save is refused the others still save |
-| Outside the grid | Two locked email-failure alerts go to Support & System editors, and the automatic-refund notice goes to Finance editors, regardless of anything ticked here — see *Always-on alerts* above |
+| Outside the grid | Three locked email-failure alerts go to Support & System editors, and the automatic-refund notice goes to Finance editors, regardless of anything ticked here — see *Always-on alerts* above |
 
 ## Troubleshooting
 
@@ -181,7 +184,7 @@ Which means, out of the box:
 | Save failed with a permission error | The write route rejected a support-view session | Ask a full admin to make the change |
 | One admin's card would not save but the rest did | That admin's save was refused on its own — usually a stale page whose role has since changed | Reload the page and redo just that card |
 | The page opens but no admin cards are listed | Your role has Support & System view but no Membership view, so the roster is withheld | Ask a full admin to widen your access role, or to make the change for you |
-| Someone still gets email-failure or automatic-refund alerts with every box unticked | Those alerts are locked and follow area edit access — Support & System for the email-failure pair, Finance for the automatic-refund notice | Remove that area's edit access from their role, or accept them — see *Always-on alerts* |
+| Someone still gets email-failure or automatic-refund alerts with every box unticked | Those alerts are locked and follow area edit access — Support & System for the three email-failure alerts, Finance for the automatic-refund notice | Remove that area's edit access from their role, or accept them — see *Always-on alerts* |
 
 ## Related links
 

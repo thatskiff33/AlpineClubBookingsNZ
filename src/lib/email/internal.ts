@@ -259,6 +259,7 @@ export const NON_RETRYABLE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
   "hosting-coverage-lost",
   "admin-email-failure",
   "admin-email-withheld",
+  "admin-email-interrupted",
 ]);
 
 /**

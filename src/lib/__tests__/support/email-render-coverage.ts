@@ -113,6 +113,7 @@ export const REGISTRY_KEY_RENDERERS: Record<string, string> = {
   // (admin API routes and notices)
   "admin-email-failure": "adminEmailDeliveryFailedTemplate",
   "admin-email-withheld": "adminEmailWithheldTemplate",
+  "admin-email-interrupted": "adminEmailInterruptedTemplate",
   "bulk-communication": "bulkCommunicationTemplate",
   "notice-published": "noticePublishedTemplate",
   "refund-request-approved": "refundRequestApprovedTemplate",
