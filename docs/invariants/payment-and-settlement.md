@@ -2226,6 +2226,35 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   `organiser-group-booking-card.test.tsx` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 
+## INV-PAY-182
+
+**Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (the
+same rule for one booking).
+
+- **A group's combined invoice is never raised on a card payment nobody has
+  asked Stripe about** (ALP-1108). The Internet Banking settle reads the
+  settlement's intent first, outside any transaction, through the helpers the
+  card path uses (`group-settlement-card-payment.ts`):
+  - `processing`: the card path's `PAYMENT_PROCESSING` 409;
+  - `succeeded`: reconciled as the card path does, whatever the total now is,
+    and never invoiced;
+  - unreadable: a 503 saying nothing was invoiced;
+  - anything else is unpaid or cancelled: the invoice replaces it, and the
+    intent is cancelled after commit;
+  - refund history: never read (#1883).
+- **Both writes re-check under `lock(1)`** (`cardPaymentSettledBeforeInvoice`):
+  the child commit before it claims a bed, and the settle before it writes the
+  settlement or queues the invoice. A payment applied since: "already settled",
+  nothing written. An intent other than the one read: a 409.
+- **What is left to the webhook's refund:** the intent that was read starting
+  to process, or being captured and not yet applied, after the read. The
+  database cannot show either. Once the invoice has taken the settlement over,
+  the capture settles nothing; the webhook refunds it and alerts the admins. A
+  capture applied after the commit claimed a late joiner no longer matches the
+  total and is refunded too.
+- Pinned by `group-settlement.test.ts` and
+  `group-settlement-invoice-binding-races.realdb.test.ts`.
+
 ## INV-PAY-109
 
 **Related: `INV-PAY-105`** (the bound invoice) and **`INV-PAY-031`** (children
