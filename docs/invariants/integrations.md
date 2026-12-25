@@ -1486,8 +1486,8 @@ record is named on its row, and no run of the app makes another.
   which says recorded. Texts give the Xero id and link, never the number: the
   redactor blanks a text holding eight digits together.
 - **It is written at once.** An unresolved row becomes FAILED in the same
-  guarded write, and loses another run's claim, so no later outcome short of a
-  success lands over it.
+  guarded write, and loses another run's claim, so no later outcome lands over
+  it unless that run records its invoice first.
 - **Not run again.** Retry, Requeue and Retry all refuse it, in
   `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
   and the stale reset keep the code.
@@ -1495,7 +1495,9 @@ record is named on its row, and no run of the app makes another.
   is another refund's. "None was made", or another number, only once Xero shows
   the named invoice voided or deleted, or it is another refund's reversal.
   Unread in Xero is refused.
-- **Cleared** by the officer's claim, or by a run that records its invoice.
+- **Cleared** by the officer's claim, or by a run that records its invoice. That
+  run takes the FAILED row back. It reads the named invoice in Xero again before
+  its receipt; a different one is reported.
 - **A run whose close has another reversal on record** links nothing, reports
   its invoice and fails its row; Retry then finishes the one on record.
 

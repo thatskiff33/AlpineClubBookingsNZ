@@ -10906,12 +10906,24 @@ back, by one write guarded on the row's `updatedAt`, with no other lock, before
 the officers are told. On a row nobody resolved the same write sets it FAILED and
 completed, so officers can answer at once, and clears `startedAt` when another
 run holds the row: that run's later failure, part-success or give-back then
-matches nothing (`outcomeWriteGuard`), and only its recorded success, which clears
-the name, can land. A write that loses to an officer's answer reads the row and
+matches nothing (`outcomeWriteGuard`), unless that run records its invoice first. A write that loses to an officer's answer reads the row and
 the close's links again at once. A look that fails does so after a pause of one
 second, since a refused connection fails at once. Three looks at most, so at most
 two pauses, outside any transaction. Either answer carries the `updatedAt` the
 officer's page showed, so one given without seeing that name is refused.
+
+**A run that records its invoice clears any name on the row,** read again under
+that write's lock, since a look takes no other. If the row was FAILED, the same
+transaction stamps it with the recording run's `startedAt`. That run's failed
+receipt then lands as PARTIAL, for Retry to finish, and the late failure of the
+run that wrote the name matches nothing, so the name does not come back. What was
+named decides the rest, after the commit:
+
+- this invoice: the row had told the officers they may void it, and Xero sends no
+  later change for a void made before the link. The run reads it from Xero once
+  more (`rereadRecordedReversalInvoice`), and takes no receipt if it is voided;
+- a different one: Xero had forgotten the key and made a second. The officers are
+  told of the first, unless it is another failed refund's reversal.
 
 **A run that finds another reversal on record** for its close links nothing and
 then ends its own row as FAILED, saying that Retry finishes it. That write, and
@@ -10934,9 +10946,14 @@ A queued retry that meets one closes CANCELLED.
   same key, which returns the same invoice while Xero still honours it.
 - The database away for every look: no code is stored, unless the worker's own
   failure write lands just after (its error carries the code and the name).
-  Otherwise Retry stays open on that row.
-- Another run's record that commits after this run named an invoice clears the
-  name: with the same key it is the same invoice, now on record.
+  Otherwise Retry stays open on that row. If an officer had resolved the row, a
+  "none was made" stands though Xero holds the invoice, because the worker's own
+  write keeps off a resolved row: only the alert, or the log if the alert fails
+  too, says so. If another run records the invoice in between, the worker's own
+  write can still put the name back on the row.
+- A record that commits but whose answer is lost does not know which invoice it
+  cleared from the row. Its own is read from Xero again to be safe; a different
+  one is not reported.
 
 Proved in the same suite, "the app's own stalled run comes back with an invoice
 after the officer resolved the row" and the tests of the unrecorded name.
