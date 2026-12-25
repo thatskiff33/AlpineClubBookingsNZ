@@ -1,6 +1,6 @@
 /**
  * What a group settlement's existing card payment says about settling it again
- * (`INV-PAY-182`, #3635, ALP-1108). Split from `group-settlement.ts`, whose
+ * (`INV-PAY-181`, #3635, ALP-1108). Split from `group-settlement.ts`, whose
  * card and bank-transfer paths both ask it: the Stripe read before any lock,
  * and the re-check each bank-transfer write makes under `lock(1)`.
  */

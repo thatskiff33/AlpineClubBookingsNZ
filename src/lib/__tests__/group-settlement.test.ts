@@ -2809,7 +2809,7 @@ describe("a captured card intent the settlement no longer uses (#3642)", () => {
   });
 });
 
-// ALP-1108 (INV-PAY-182): a settlement may still have a card payment on it when
+// ALP-1108 (INV-PAY-181): a settlement may still have a card payment on it when
 // the organiser asks to pay by bank transfer. That payment is read in Stripe
 // first, and what it says is re-checked under the lock by each write.
 describe("a bank-transfer settle over an existing card payment (ALP-1108)", () => {

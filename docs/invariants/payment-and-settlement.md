@@ -2226,7 +2226,7 @@ Internet Banking path) and **`INV-PAY-103`** (the one card-refund writer).
   `organiser-group-booking-card.test.tsx` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 
-## INV-PAY-182
+## INV-PAY-181
 
 **Related: `INV-PAY-105`** (the invoice binding) and **`INV-PAY-102`** (the
 same rule for one booking).
