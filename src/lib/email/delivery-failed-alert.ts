@@ -60,8 +60,8 @@ async function composeAlert(email: UndeliveredEmail): Promise<{
 /**
  * Tell every officer that an email will not reach its recipient without them:
  * its retries ran out, or (#5298, INV-INT-043) a send interrupted by a crash
- * was found stranded, or was tried again and failed. One writer for all, so the audience, the locked
- * templates and the never-throw rule cannot drift apart.
+ * was found stranded, or was tried again and failed. One writer for all, so the
+ * audience, the locked templates and the never-throw rule cannot drift apart.
  *
  * Never throws: it is called from a cron loop that must carry on. Skipped for
  * these alerts' own templates, so a failing alert cannot raise another.

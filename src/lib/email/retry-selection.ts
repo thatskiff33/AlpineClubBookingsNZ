@@ -27,8 +27,9 @@ export const HANDED_OVER = { status: "QUEUED", handoverState: "STARTED" } as con
 
 /**
  * A `FAILED` row exactly as a caller read it: its attempts and both bodies.
- * The guard on the email retry job's pre-send claim (F33, #1885), on every
- * write that job makes before its claim (#5569), and on a retirement
+ * The guard on the email retry job's pre-send claim (F33, #1885), which adds
+ * `handoverState` (ALP-1121), on every write that job makes before its claim
+ * (#5569), and on a retirement
  * (`retireReplayableEmailRow`). A row another run claimed, or whose body
  * `releaseUnreceivedAlertCopies` dropped (#4669), matches nothing, so of two
  * writers that read the same row only the first one's write lands.

@@ -1098,10 +1098,10 @@ resent automatically (#5298).
 - **Known limits.** Only a log line records a lost copy the sender hands to the job if
   that write fails or the sweep claimed the row first. Late replay SENTs store no
   mail-server id; their bounces match no row. Release depends on the owner retrying: a
-  past-cutoff marker beyond its hard ceiling clears unsent. `owedOfficerAlertOutcome` alerts (bump, waitlist, hold-ended
-  cancellation, saved-card-unusable) may arrive twice after a crash under their
-  at-least-once contract. Classifying them as owner-retried would lose alerts when every
-  hand-over fails without a crash.
+  past-cutoff marker beyond its hard ceiling clears unsent. `owedOfficerAlertOutcome`
+  alerts (bump, waitlist, hold-ended cancellation, saved-card-unusable) may arrive twice
+  after a crash under their at-least-once contract. Classifying them as owner-retried
+  would lose alerts when every hand-over fails without a crash.
 
 Pinned by `handover.test.ts`, `durable-email-idempotency.test.ts`,
 `cron-email-retry.test.ts`,
