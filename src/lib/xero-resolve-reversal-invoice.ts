@@ -253,7 +253,7 @@ export async function claimResolveSayingReversal(input: {
         responsePayload: responsePayloadStating(row.responsePayload, invoice ? null : { noneMadeAt: now }),
         // What the row said of an unrecorded invoice is answered; any other error stays as its history.
         ...(namedId !== null || row.lastErrorCode === XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE ? { lastErrorCode: null, lastErrorMessage: null } : {}),
-        // Never on a PARTIAL row: the inbound sync reads one's invoice as the booking's own (`recoverBookingScopedLinksFromOutboundOperations`).
+        // Only on a FAILED row: a PARTIAL one's object is for its own run to record. The link below records this invoice either way.
         ...(invoice && row.status === "FAILED"
           ? { xeroObjectType: "INVOICE", xeroObjectId: invoice.invoiceId, xeroObjectNumber: invoice.invoiceNumber, xeroObjectUrl: stripXeroOrgShortCode(buildXeroInvoiceUrl(invoice.invoiceId)) }
           : {}),

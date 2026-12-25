@@ -74,6 +74,7 @@ import {
   enqueueCardRefundReversalInvoiceOperation,
 } from "@/lib/xero-card-refund-reversal-invoice";
 import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
+import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 const CLOSED_ON = "2026-07-01";
 const PAYLOAD = {
@@ -340,6 +341,19 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     }
     expect(mocks.fail).not.toHaveBeenCalled();
     expect(mocks.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a failure it cannot write leaves the outbox the error that names an unrecorded invoice; any other error gives way to the write's own (ALP-1102)", async () => {
+    const down = new Error("Can't reach database server");
+    mocks.fail.mockRejectedValue(down);
+    const unrecorded = new ReversalInvoiceRecordFailedError("inv-1", false);
+    // The outbox passes over a run that lost to another reversal: thrown on, its row would stay RUNNING with nobody to fail it.
+    const lostToAnother = new ReversalInvoiceNotRecordedError("another-invoice", {} as never);
+    for (const [error, thrown] of [[unrecorded, unrecorded], [lostToAnother, down], [new Error("Xero timed out"), down]]) {
+      mocks.record.mockRejectedValue(error);
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(thrown);
+    }
+    expect(mocks.fail).toHaveBeenCalledTimes(3);
   });
 
   it("records the reversal's export manifest after completing: the sent line on a send, the stored request on a replay, nothing when voided", async () => {

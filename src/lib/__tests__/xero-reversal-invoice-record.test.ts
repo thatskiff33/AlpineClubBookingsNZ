@@ -307,18 +307,61 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
     }
   });
 
-  it("still throws the code for the worker to fail its row with, and still tells the officers, when every look fails", async () => {
-    vi.useFakeTimers();
-    try {
+  describe("and once more, when none of those looks could say how the row stands", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
       world.failingLooks = 3;
-      const settled = failure();
+      return () => void vi.useRealTimers();
+    });
+    /** What the row is by the last look, set as the officers are told: a look before that never sees it. */
+    const byTheLastLook = (change: () => void) => world.alert.mockImplementation(change);
+    const afterThePauses = async <T>(settled: Promise<T>) => {
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(await settled).toMatchObject({ code: CODE, invoiceId: "inv-late" });
+      return settled;
+    };
+    const TOLD_ONCE = ["xero-success-after-resolution:op-1:inv-late"];
+
+    it("MUTATION: finds the invoice on record: the run goes on to its receipt, and the row is not named", async () => {
+      byTheLastLook(() => links().push(linkOf("inv-late")));
+      expect(await afterThePauses(failure())).toBeNull();
       expect(row()).toMatchObject({ status: "RUNNING", lastErrorCode: null });
+      expect(namedReversalInvoiceId(row().responsePayload)).toBeNull();
+      expect(alertKeys()).toEqual(TOLD_ONCE);
+    });
+
+    it.each([
+      { outcome: "same-invoice", link: linkOf("inv-late"), resolved: true, code: null },
+      { outcome: "another-invoice", link: linkOf("inv-other"), resolved: true, code: null },
+      { outcome: "voided-invoice", link: linkOf("inv-other", { active: false }), resolved: false, code: null },
+      { outcome: "resolved-by-hand", link: null, resolved: true, code: CODE },
+    ])("MUTATION: finds it settled meanwhile ($outcome), and tells nobody twice", async ({ outcome, link, resolved, code }) => {
+      byTheLastLook(() => {
+        if (link) links().push(link);
+        if (resolved) Object.assign(row(), { status: "FAILED", manuallyResolvedAt: RESOLVED_AT });
+      });
+      const error = await afterThePauses(failure());
+      expect(error).toBeInstanceOf(ReversalInvoiceNotRecordedError);
+      expect(error).toMatchObject({ outcome });
+      expect(row().lastErrorCode).toBe(code);
+      expect(alertKeys()).toEqual(TOLD_ONCE);
+    });
+
+    it("MUTATION: finds nothing on record: names the invoice on the row, and still tells of one it named before", async () => {
+      row().responsePayload = responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" });
+      expect(await afterThePauses(failure())).toBeInstanceOf(ReversalInvoiceRecordFailedError);
+      expect(row()).toMatchObject({ status: "FAILED", startedAt: TEST_XERO_CLAIMED_AT, lastErrorCode: CODE });
+      expect(namedReversalInvoiceId(row().responsePayload)).toBe("inv-late");
+      expect(alertKeys()).toEqual([...TOLD_ONCE, "xero-success-after-resolution:op-1:replaced:inv-first"]);
+    });
+
+    it("MUTATION: fails too: still throws the code for the worker to fail its row with, the officers told once", async () => {
+      world.failingLooks = 4;
+      expect(await afterThePauses(failure())).toMatchObject({ code: CODE, invoiceId: "inv-late" });
+      expect(world.failingLooks).toBe(0);
+      expect(row()).toMatchObject({ status: "RUNNING", lastErrorCode: null });
+      expect(alertKeys()).toEqual(TOLD_ONCE);
       expect(alerted()).toContain("marking it failed first if it still shows as running");
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 });
 

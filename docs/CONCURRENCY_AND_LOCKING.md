@@ -11003,8 +11003,13 @@ run holds the row: that run's later failure, part-success or give-back then
 matches nothing (`outcomeWriteGuard`), unless that run records its invoice first. A write that loses to an officer's answer reads the row and
 the close's links again at once. A look that fails does so after a pause of one
 second, since a refused connection fails at once. Three looks at most, so at most
-two pauses, outside any transaction. Either answer carries the `updatedAt` the
-officer's page showed, so one given without seeing that name is refused.
+two pauses, outside any transaction. If none could say how the row stands, the
+officers are told, then the row is looked at once more, by the same read and
+guarded write. An invoice on record after all goes on to its receipt, and nobody
+is told a second time. If the worker's own failure write then throws, the outbox
+gets the original error, so its write keeps the code and the invoice. Either
+answer carries the `updatedAt` the officer's page showed, so one given without
+seeing that name is refused.
 
 **A run that records its invoice clears any name on the row,** read again under
 that write's lock, since a look takes no other. If the row was FAILED, the same
@@ -11051,13 +11056,19 @@ A queued retry that meets one closes CANCELLED.
 - A crash after Xero answers and before the record: nothing says the invoice
   exists, and the row stays RUNNING until it is reset. A Retry then sends the
   same key, which returns the same invoice while Xero still honours it.
-- The database away for every look: no code is stored, unless the worker's own
-  failure write lands just after (its error carries the code and the name).
-  Otherwise Retry stays open on that row. If an officer had resolved the row, a
-  "none was made" stands though Xero holds the invoice, because the worker's own
-  write keeps off a resolved row: only the alert, or the log if the alert fails
-  too, says so. If another run records the invoice in between, the worker's own
-  write can still put the name back on the row.
+- The database away for every look, the last one after the alert too: no code is
+  stored, unless the worker's own failure write, or the outbox's, lands just after
+  (their error carries the code and the name). Otherwise Retry stays open on that
+  row. If an officer had resolved the row, a "none was made" stands though Xero
+  holds the invoice, because the worker's own write keeps off a resolved row: only
+  the alert, or the log if the alert fails too, says so.
+- The same, where the record had committed and only its answer was lost, or
+  another run records the invoice in between: that late failure write names an
+  invoice that is on record. Retry is then off for good, and Resolve refuses the
+  invoice's number as already on record, so the app never makes its Stripe
+  receipt. The officer does not void the invoice. If Xero shows it unpaid, they
+  record its payment into the club's Stripe account there. Then they press Resolve,
+  which asks for no number once the invoice is on record.
 - Three runs of one row: one names the invoice, the second records it and stops
   before its receipt, and the third's receipt fails. The third's part-success is
   refused, and its audit row says the app did not record the invoice on the

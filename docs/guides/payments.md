@@ -1060,8 +1060,10 @@ Operations**. Fix what the error names and retry it if you can. Otherwise choose
 - **I made the invoice in Xero.** Type its number as Xero shows it (for example
   `INV-0123`). It must be an approved or paid sales invoice, for the booking's
   Xero contact and exactly the amount the box shows, and not recorded here for
-  anything else. Also record it as paid into the club's Stripe account in Xero;
-  the app does not check that part. If you made one invoice for two failed
+  anything else. It must also be in the same currency as the booking's invoice:
+  the app compares the amount only, and does not check the currency. Also record
+  it as paid into the club's Stripe account in Xero; the app does not check that
+  part either. If you made one invoice for two failed
   refunds, its amount matches neither job: void it in Xero and make one invoice
   for each.
 - **No invoice was made.** Look in Xero first, on the member's contact: the app
@@ -1105,12 +1107,12 @@ Sometimes the app's own attempt was only stuck, and its invoice arrives after yo
 answered. The app alerts the officers and does not use that invoice. If you had
 said none was made, the job asks again: record the invoice it links to. If
 you had given another invoice's number, Xero now holds two for one refund, so
-void the one the alert links to. If an alert says its invoice was voided before
-its Stripe receipt, void any other you made in its place too: the app takes no
-other for that refund. If the one you gave was voided since, ask the
+void the one the alert links to. If the one you gave was voided since, ask the
 treasurer before you void either. If the alert says the job already has another
 reversal invoice and the job shows as failed, press **Retry** to finish it: it
-makes no second invoice.
+makes no second invoice. If an alert says its invoice was voided before its
+Stripe receipt, void any other you made in its place too: the app takes no other
+for that refund.
 
 If the app cannot read the job's refund amount, Resolve says so before you type
 anything, and Retry refuses it too. Use **Mark non-replayable** on it, which

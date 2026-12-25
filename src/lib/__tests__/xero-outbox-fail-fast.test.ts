@@ -211,7 +211,9 @@ import { XeroContactEnvironmentUnknownError } from "@/lib/xero-environment-write
 import { processQueuedXeroOutboxOperations } from "@/lib/xero-operation-outbox";
 import { NOT_A_XERO_REPAIR_CLAIM } from "@/lib/xero-operation-outcome-guard";
 import { RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
+import { namedReversalInvoiceId } from "@/lib/xero-card-refund-reversal-outbox";
 import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
+import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 /** Seed one PENDING row into both the store and the initial scan result. */
 function seedOperation(row: Partial<StoredOperation> & { id: string }) {
@@ -349,6 +351,21 @@ describe("outbox processor fail-fast for all queue types (#1354)", () => {
     expect(mocks.failXeroSyncOperation).not.toHaveBeenCalled();
     expect(mocks.rows.get("op_reversal_1")?.status).toBe("RUNNING");
     expect(logger[level]).toHaveBeenCalledWith(expect.objectContaining({ outcome }), expect.stringContaining("inv-x"));
+  });
+
+  it("MUTATION (ALP-1102): fails a reversal's row under the code of the invoice the app did not record, keeping the invoice's id", async () => {
+    const reversal = { bookingId: "booking_1", paymentId: "pay_1", closeTaskId: "close_1", amountCents: 3000 };
+    seedOperation({ id: "op_reversal_1", requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", ...reversal, closedOn: "2026-06-30" } });
+    const unrecorded = new ReversalInvoiceRecordFailedError("inv-x", false);
+    mocks.createReversalInvoice.mockRejectedValue(unrecorded);
+
+    await expect(processQueuedXeroOutboxOperations({ limit: 1 })).resolves.toMatchObject({ found: 1, failed: 1, succeeded: 0, skipped: 0 });
+
+    const [claim, error, response, options] = mocks.failXeroSyncOperation.mock.lastCall as unknown[];
+    expect(claim).toMatchObject({ id: "op_reversal_1" });
+    expect(error).toBe(unrecorded);
+    expect(namedReversalInvoiceId(response)).toBe("inv-x");
+    expect(options).toMatchObject({ keepResolvedByHand: true });
   });
 
   // #2423 review F2. A process-global cooldown refused this operation before any

@@ -44,9 +44,9 @@ export function readUnrecordedReversalInvoiceMessage(message: string): { link: s
 /** What a Retry does once the close has a reversal invoice on record. */
 export const RETRY_MAKES_NO_SECOND_INVOICE = "it makes no second invoice.";
 
-/** Why Retry, Requeue and Retry all refuse the row: with the same key Xero returns the same invoice, and once it forgets the key it makes a second. */
+/** Why Retry, Requeue and Retry all refuse the row: with the same key Xero returns the same invoice, and once it forgets the key it makes a second. Neutral on whose the invoice is: the error message says that. */
 export const UNRECORDED_REVERSAL_INVOICE_RETRY_REASON =
-  "Xero made this operation's reversal invoice, but the app could not record it. Do not retry: a retry could make a second one. Resolve this operation by hand instead (its error message links to the invoice).";
+  "Xero gave this operation an invoice that the app has not recorded against it. Do not retry. Follow the steps in its error message.";
 
 /** The row itself names an unrecorded reversal invoice and nobody has resolved it: the one reading Retry goes by. */
 export function holdsUnrecordedReversalInvoice(row: { lastErrorCode?: string | null; manuallyResolvedAt: Date | null }): boolean {

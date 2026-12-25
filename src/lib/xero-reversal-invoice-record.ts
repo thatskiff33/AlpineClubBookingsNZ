@@ -126,20 +126,32 @@ class AnotherRefundsInvoiceError extends Error {
  * is traced too, and throws {@link ReversalInvoiceRecordFailedError}, whose
  * message tells the officer to resolve the row with the number: a Retry could
  * make a second invoice.
+ *
+ * Where no look could say how the row stands, the officers are told first, as
+ * the database may stay away, and then the row is looked at once more. An
+ * invoice that is on record after all goes on to its receipt; the worker's
+ * failure would name it as unrecorded for good. Nobody is told twice.
  */
 export async function recordCreatedReversalInvoice(invoice: CreatedReversalInvoice): Promise<void> {
   let decided: Decision;
   let failure: unknown;
+  let told = false;
   try {
     decided = await recordOrStandDown(invoice);
   } catch (error) {
     failure = error;
-    decided = await standAfterFailedRecord(invoice, failure);
+    let stands = await standAfterFailedRecord(invoice, failure);
+    if (stands === null) {
+      await traceInvoice(invoice, "record-failed", failure instanceof AnotherRefundsInvoiceError, failure);
+      told = true;
+      stands = await lookAfterFailedRecord(invoice, failure).catch(() => null);
+    }
+    decided = stands ?? { outcome: "record-failed", replaced: null };
   }
   const { outcome, replaced, anotherRefunds = failure instanceof AnotherRefundsInvoiceError } = decided;
   if (replaced !== null) await traceReplacedInvoice(invoice, replaced);
   if (outcome === "recorded") return;
-  if (outcome !== "same-invoice") await traceInvoice(invoice, outcome, anotherRefunds, failure);
+  if (outcome !== "same-invoice" && !told) await traceInvoice(invoice, outcome, anotherRefunds, failure);
   if (outcome === "record-failed") throw new ReversalInvoiceRecordFailedError(invoice.invoiceId, anotherRefunds, { cause: failure });
   throw new ReversalInvoiceNotRecordedError(outcome, invoice);
 }
@@ -160,10 +172,10 @@ const FAILED_LOOK_PAUSE_MS = 1_000;
  * later failure, part-success or give-back of that run lands over the name.
  * One write guarded on the row as it was read, with no other lock; a row
  * changed meanwhile is read again. Never
- * throws: a database that stays away leaves the alert to say what to check, or
- * only the log if it is still away then (`traceLateXeroObject`).
+ * throws: null when no look could say, which leaves the alert to say what to
+ * check, or only the log if the database is still away then (`traceLateXeroObject`).
  */
-async function standAfterFailedRecord(invoice: CreatedReversalInvoice, failure: unknown): Promise<Decision> {
+async function standAfterFailedRecord(invoice: CreatedReversalInvoice, failure: unknown): Promise<Decision | null> {
   for (let attempt = 1; attempt <= STAND_ATTEMPTS; attempt += 1) {
     try {
       const decided = await lookAfterFailedRecord(invoice, failure);
@@ -172,7 +184,7 @@ async function standAfterFailedRecord(invoice: CreatedReversalInvoice, failure: 
       if (attempt < STAND_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, FAILED_LOOK_PAUSE_MS));
     }
   }
-  return { outcome: "record-failed", replaced: null };
+  return null;
 }
 
 /** One look, and its write. Null when the row changed in between. */

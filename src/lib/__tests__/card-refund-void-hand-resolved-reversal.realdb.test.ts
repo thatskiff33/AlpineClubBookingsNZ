@@ -547,7 +547,7 @@ let f: CardRefundVoidRaceFixture;
       expect(await readPendingCardRefundReversalCents(f.prisma, f.paymentId)).toBe(3_000);
     });
 
-    it("MUTATION: a partly done row is never given the invoice as its own object, which the inbound sync would read as the booking's bill", async () => {
+    it("MUTATION: a partly done row is never given the invoice as its own object, which is for its run to record: the link records it", async () => {
       const rowId = await failedThirtyBesideVoidedFifty();
       await f.prisma.xeroSyncOperation.update({ where: { id: rowId }, data: { status: "PARTIAL" } });
       expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 200 });
@@ -964,7 +964,7 @@ let f: CardRefundVoidRaceFixture;
         await recordFindsNoSession();
         const { prisma } = await import("@/lib/prisma");
         const look = vi.spyOn(prisma.xeroSyncOperation, "findUniqueOrThrow");
-        for (let looks = 0; looks < 3; looks += 1) look.mockRejectedValueOnce(new Error("Can't reach database server"));
+        for (let looks = 0; looks < 4; looks += 1) look.mockRejectedValueOnce(new Error("Can't reach database server"));
 
         expect((await run.comesBack()).error?.message).toContain(NAMED);
         expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(/another that is live in Xero, void this one; if that one was voided, ask the treasurer/)]);

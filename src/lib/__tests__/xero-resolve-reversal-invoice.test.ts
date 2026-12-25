@@ -258,7 +258,7 @@ describe("recording the answer (ALP-1102)", () => {
     expect(world.reconcile).toHaveBeenCalledWith("inv-hand", expect.anything());
   });
 
-  it("never puts the invoice on a part-finished row, whose invoice the inbound sync reads as the booking's own", async () => {
+  it("never puts the invoice on a part-finished row, whose own object is for its run to record: the link records it", async () => {
     row().status = "PARTIAL";
     expect(await number()).not.toMatchObject({ message: expect.stringContaining("now needs an answer") });
     expect(links()).toHaveLength(1);

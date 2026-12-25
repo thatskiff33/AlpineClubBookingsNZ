@@ -63,7 +63,7 @@ import {
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
 import { recordCreatedReversalInvoice, ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
-import { RETRY_MAKES_NO_SECOND_INVOICE } from "@/lib/xero-unrecorded-reversal-invoice";
+import { RETRY_MAKES_NO_SECOND_INVOICE, ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 import { recordFailedLaterRefundReversalManifest } from "@/lib/member-money/doors";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -437,10 +437,17 @@ export async function createXeroCardRefundReversalInvoice(
     // resolved, whose close has another reversal, is left for this run to end.
     const notRecorded = error instanceof ReversalInvoiceNotRecordedError ? error : null;
     if (notRecorded && !notRecorded.closeHasAnother) throw error;
-    await failXeroSyncOperation(syncOperation, error, failedReversalResponse(error), {
-      keepResolvedByHand: true,
-      lastErrorMessage: notRecorded ? ANOTHER_REVERSAL_ON_RECORD_MESSAGE : undefined,
-    });
+    try {
+      await failXeroSyncOperation(syncOperation, error, failedReversalResponse(error), {
+        keepResolvedByHand: true,
+        lastErrorMessage: notRecorded ? ANOTHER_REVERSAL_ON_RECORD_MESSAGE : undefined,
+      });
+    } catch (failError) {
+      // The outbox writes what it is thrown: this error's code and invoice, not this failure's, which would erase them and open Retry again.
+      // Any other keeps the failure: the outbox skips a run that lost to another reversal, and its row would stay RUNNING.
+      if (!(error instanceof ReversalInvoiceRecordFailedError)) throw failError;
+      logger.error({ err: failError, operationId: syncOperation.id, invoiceId: error.invoiceId }, "Could not fail the operation of a reversal invoice the app did not record; the outbox writes it instead (ALP-1102)");
+    }
     throw error;
   }
 }
