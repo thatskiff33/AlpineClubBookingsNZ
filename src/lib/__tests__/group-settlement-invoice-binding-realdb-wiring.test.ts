@@ -37,6 +37,7 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("the same, once the claim has added a joiner");
     expect(suite).toContain("the capture arrives after the invoice");
     expect(suite).toContain("another tab starts a new card payment %s: refused with $0.00 invoiced");
+    expect(suite).toContain("another tab starts a $90.00 card payment once the claim has added a joiner");
     expect(suite).toContain("pg_advisory_xact_lock(1)");
   });
 });

@@ -102,6 +102,7 @@ import {
   cardPaymentSettledBeforeInvoice,
   readSettlementCardIntent,
   readSettlementCardIntentBeforeInvoice,
+  settlementHasRefundHistory,
 } from "@/lib/group-settlement-card-payment";
 import type { ClubFormat } from "@/lib/club-format";
 
@@ -1092,10 +1093,7 @@ async function settleConfirmedChildrenAndNotify(
     // #1883 — a refund can land between the caller's status read and this
     // lock (markGroupSettlementIntentRefunded takes the SAME global lock, so the
     // two serialize). Refunded money must never settle the children.
-    if (
-      current?.status === PaymentStatus.REFUNDED ||
-      current?.status === PaymentStatus.PARTIALLY_REFUNDED
-    ) {
+    if (settlementHasRefundHistory(current)) {
       return "refunded" as const;
     }
 
@@ -1501,10 +1499,7 @@ export async function applyGroupSettlementSucceeded(
   // settlement is marked REFUNDED/PARTIALLY_REFUNDED the same intent must
   // never be re-admitted as settlement. The children stay unsettled; the
   // organiser owes a fresh payment via a new intent.
-  if (
-    settlement.status === PaymentStatus.REFUNDED ||
-    settlement.status === PaymentStatus.PARTIALLY_REFUNDED
-  ) {
+  if (settlementHasRefundHistory(settlement)) {
     logger.warn(
       {
         paymentIntentId: paymentIntent.id,

@@ -946,6 +946,40 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         });
         expect(cancelled).not.toHaveBeenCalled();
       });
+
+      it("another tab starts a $90.00 card payment once the claim has added a joiner: refused with $0.00 invoiced, and settling again invoices all three for $110.00", async () => {
+        await cardPaymentStillOpen({ lateJoiner: true });
+        const otherTabQueued = () =>
+          prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+            await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { stripePaymentIntentId: "pi_race_3642_other_tab" } });
+          });
+
+        const settled = await raceBehindLockOne(
+          [settleByBankTransfer, otherTabQueued],
+          2,
+          "The settle's claim and the other tab's attach should both queue on lock(1).",
+        );
+
+        // The claim committed before the refusal: the joiner holds a bed on no
+        // bill yet, so the organiser is told to settle again, not to finish the
+        // $90.00 payment, which no longer covers the group.
+        expect(settled[0]).toMatchObject({
+          status: "rejected",
+          reason: expect.objectContaining({
+            code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+            message: expect.stringContaining("choose how to pay again"),
+          }),
+        });
+        expect(await groupMoney()).toMatchObject({ invoicesQueued: 0, children: ["CONFIRMED", "CONFIRMED", "CONFIRMED"] });
+
+        await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "invoice_sent", amountCents: 11_000 });
+        expect(await groupMoney()).toEqual({
+          settlement: { source: "INTERNET_BANKING", status: "PENDING", amountCents: 11_000, stripePaymentIntentId: null },
+          invoicesQueued: 1,
+          children: ["CONFIRMED", "CONFIRMED", "CONFIRMED"],
+        });
+      });
     });
   },
 );

@@ -194,17 +194,19 @@ arrives, the group is never released by the app, even if Xero shows the invoice
 unpaid or no longer has it: it is kept, and the treasurer gets one email, because the organiser may
 already have paid by bank transfer (#3635).
 
-**An organiser cannot be invoiced over a card payment that is still going
-through.** Choosing Internet Banking for the group first checks the group's card
-payment with Stripe. If it is still processing, the organiser is asked to wait.
-If it has already been taken, it settles the group and no invoice is sent. If
-Stripe cannot be reached, nothing is invoiced and they are asked to try again. A
-card payment that was started but never paid is dropped, and the invoice is sent.
-
 The email goes to admins with the **payment failure** notification switched on.
 A send that fails is retried on the next run, including the email for a hold
 already released; one that reaches nobody (every address suppressed, for
 example) is tried again a day later, not every run.
+
+**An organiser cannot be invoiced over a card payment that is still going
+through.** Choosing Internet Banking for the group first checks the group's card
+payment with Stripe. If it is still processing, the organiser is asked to wait.
+If it has already been taken, no invoice is sent: it settles the group, or is
+refunded if the price of a place it paid for has changed since. Someone who
+joined after the card payment was started then pays for their own place. If
+Stripe cannot be reached, nothing is invoiced and they are asked to try again. A
+card payment that was started but never paid is dropped, and the invoice is sent.
 
 **When the organiser cancels a group they paid for.** Each joiner's refund is
 recorded in the app's ledger, and the club repays the organiser by bank

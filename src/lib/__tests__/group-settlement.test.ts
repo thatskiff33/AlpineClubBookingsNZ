@@ -945,7 +945,10 @@ describe("createGroupSettlementIntent", () => {
       code: PAYMENT_PROCESSING_CODE,
       message: PAYMENT_PROCESSING_MESSAGE,
     });
-    expect(mocks.getPaymentIntent).toHaveBeenCalledWith("pi_old_total");
+    expect(mocks.getPaymentIntent).toHaveBeenCalledWith("pi_old_total", {
+      timeoutMs: 10_000,
+      expand: ["latest_charge"],
+    });
     expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
     expect(mocks.findOrCreateCustomer).not.toHaveBeenCalled();
@@ -2807,7 +2810,7 @@ describe("a captured card intent the settlement no longer uses (#3642)", () => {
   });
 });
 
-// ALP-1108 (INV-PAY-105): a settlement may still have a card payment on it when
+// ALP-1108 (INV-PAY-182): a settlement may still have a card payment on it when
 // the organiser asks to pay by bank transfer. That payment is read in Stripe
 // first, and what it says is re-checked under the lock by each write.
 describe("a bank-transfer settle over an existing card payment (ALP-1108)", () => {
@@ -2845,7 +2848,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
    * request, then under the lock (the last one repeats).
    */
   function groupWithCardPayment(
-    intent: { status: string; amount?: number } | Error,
+    intent: { status: string; amount?: number; latest_charge?: { refunded: boolean } } | Error,
     { joined = [], underLock = [CARD] }: {
       joined?: Array<{ id: string; cents: number }>;
       underLock?: Array<SettlementRow | null>;
@@ -3023,6 +3026,61 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
     });
 
     expect(mocks.getPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  // The webhook's refund can fail, leaving staff to refund in Stripe, or stop
+  // before it marks the settlement: only Stripe then knows the money went back.
+  it("invoices a group whose card payment was handed back in Stripe with nothing recorded here: $90.00 charged and refunded, $90.00 invoiced", async () => {
+    groupWithCardPayment({ status: "succeeded", latest_charge: { refunded: true } });
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({
+      outcome: "invoice_sent",
+      amountCents: 9000,
+    });
+
+    // Nobody's booking is paid out of money that went back.
+    expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+    expect(mocks.enqueueSettlementInvoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a fresh card payment over one handed back in Stripe: $90.00 refunded, a new $90.00 asked for", async () => {
+    groupWithCardPayment({ status: "succeeded", latest_charge: { refunded: true } });
+
+    await expect(
+      createGroupSettlementIntent("ABCD2345", ORGANISER, "stripe")
+    ).resolves.toMatchObject({ outcome: "ready", amountCents: 9000 });
+
+    expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+    expect(mocks.createPaymentIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountCents: 9000,
+        idempotencyKey: `groupsettle_${GROUP_ID}_9000_pi_card`,
+      })
+    );
+  });
+
+  it.each([
+    ["does not hold: $0.00 charged, $90.00 invoiced", "No such payment_intent: 'pi_card'", true],
+    [
+      "holds in the other mode, a wrong key: $0.00 invoiced",
+      "No such payment_intent: 'pi_card'; a similar object exists in live mode, but a test mode key was used to make this request.",
+      false,
+    ],
+  ])("answers for a card payment this Stripe account %s", async (_label, message, invoiced) => {
+    groupWithCardPayment(Object.assign(new Error(message), { code: "resource_missing" }));
+
+    if (invoiced) {
+      await expect(settleByBankTransfer()).resolves.toMatchObject({
+        outcome: "invoice_sent",
+        amountCents: 9000,
+      });
+    } else {
+      await expect(settleByBankTransfer()).rejects.toMatchObject({
+        status: 503,
+        code: "GROUP_SETTLEMENT_CARD_PAYMENT_UNVERIFIED",
+      });
+      expectNothingInvoicedOrClaimed();
+    }
   });
 
   // What each write re-checks: the settlement read under lock(1), first by the

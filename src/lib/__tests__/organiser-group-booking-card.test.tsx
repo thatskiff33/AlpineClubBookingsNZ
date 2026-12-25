@@ -684,7 +684,10 @@ describe("OrganiserGroupBookingCard Stripe redirect return", () => {
     render(<OrganiserGroupBookingCard bookingId="booking-1" canOpenGroup={false} group={group()} />, {
       reactStrictMode: true,
     });
-    expect(await screen.findByText(/Everyone in your group is confirmed/)).toBeDefined();
+    // The joiner list on the page predates the payment, so it is not claimed
+    // that everyone in the group is paid for.
+    expect(await screen.findByText(/Everyone you paid for is confirmed/)).toBeDefined();
+    expect(screen.queryByText(/Everyone in your group is confirmed/)).toBeNull();
     expect(settleCalls(fetchMock)).toHaveLength(1);
     expect(JSON.parse((settleCalls(fetchMock)[0][1] as { body: string }).body).paymentMethod).toBe("stripe");
     expect(window.location.search).toBe("");
