@@ -1,0 +1,190 @@
+/**
+ * ALP-1126: giving back the beds a card settle claimed when its payment never
+ * got started. Races against other writers are proved on PostgreSQL in
+ * `group-settlement-invoice-binding-races.realdb.test.ts`.
+ */
+import { BookingStatus, GroupBookingStatus, PaymentStatus } from "@prisma/client";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  transaction: vi.fn(),
+  executeRaw: vi.fn(),
+  groupFindUnique: vi.fn(),
+  bookingFindMany: vi.fn(),
+  bookingUpdateMany: vi.fn(),
+  acquireLodgeCapacityLock: vi.fn(),
+  reconcileBedAllocations: vi.fn(),
+  enqueueHostingCoverage: vi.fn(),
+  settleHostingCoverage: vi.fn(),
+  processWaitlistForDates: vi.fn(),
+  logError: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));
+vi.mock("@/lib/capacity", () => ({ acquireLodgeCapacityLock: mocks.acquireLodgeCapacityLock }));
+vi.mock("@/lib/bed-allocation-lifecycle", () => ({
+  reconcileBedAllocationsForBookingWithLodgeLockHeld: mocks.reconcileBedAllocations,
+}));
+vi.mock("@/lib/adult-member-hosting-review", () => ({
+  enqueueOwnHostingCoverageReevaluation: mocks.enqueueHostingCoverage,
+}));
+vi.mock("@/lib/adult-member-hosting-coverage-drain", () => ({
+  settleHostingCoverageAfterCommit: mocks.settleHostingCoverage,
+}));
+vi.mock("@/lib/waitlist", () => ({ processWaitlistForDates: mocks.processWaitlistForDates }));
+vi.mock("@/lib/stripe", () => ({ cancelPaymentIntentIfCancellable: vi.fn(), getPaymentIntent: vi.fn() }));
+vi.mock("@/lib/logger", () => ({ default: { error: mocks.logError, info: vi.fn(), warn: vi.fn() } }));
+
+import { releaseFailedCardClaim } from "@/lib/group-settlement-release";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+
+const READ = {
+  status: PaymentStatus.PENDING as PaymentStatus,
+  stripePaymentIntentId: "pi_read" as string | null,
+  updatedAt: new Date("2026-06-30T00:00:00.000Z"),
+};
+const tx = {
+  $executeRaw: mocks.executeRaw,
+  groupBooking: { findUnique: mocks.groupFindUnique },
+  booking: { findMany: mocks.bookingFindMany, updateMany: mocks.bookingUpdateMany },
+};
+
+function claimedChild(id: string, lodgeId = "lodge-a") {
+  return {
+    id,
+    lodgeId,
+    checkIn: new Date("2026-07-10"),
+    checkOut: new Date("2026-07-12"),
+    finalPriceCents: 2000,
+    payment: null,
+    member: { id: `member-of-${id}`, email: `${id}@example.com`, firstName: "Jo" },
+    organisation: null,
+  };
+}
+
+function groupUnderLock(overrides: Record<string, unknown> = {}) {
+  return { status: GroupBookingStatus.OPEN, organiserBookingId: "org-booking-1", settlement: READ, ...overrides };
+}
+
+const giveBack = (settlementRead: typeof READ | null = READ, claimedIds = ["child-b", "child-a"]) =>
+  releaseFailedCardClaim({ groupBookingId: "group-1", claimedIds, settlementRead, format: CLUB_FORMAT_TEST });
+
+beforeEach(() => {
+  for (const mock of Object.values(mocks)) mock.mockReset();
+  mocks.transaction.mockImplementation(async (run: (client: typeof tx) => unknown) => run(tx));
+  mocks.groupFindUnique.mockResolvedValue(groupUnderLock());
+  mocks.bookingFindMany.mockResolvedValue([claimedChild("child-b", "lodge-b"), claimedChild("child-a")]);
+  mocks.bookingUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.processWaitlistForDates.mockResolvedValue(undefined);
+});
+
+describe("releaseFailedCardClaim", () => {
+  it("reverts the beds it is given under lock(1) then the sorted lodge locks, and offers them to each lodge's waitlist", async () => {
+    await giveBack();
+
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.groupFindUnique.mock.invocationCallOrder[0]
+    );
+    expect(mocks.acquireLodgeCapacityLock.mock.calls).toEqual([
+      [tx, "lodge-a"],
+      [tx, "lodge-b"],
+    ]);
+    // Only what this press claimed: another press's joiner is not its to give back.
+    for (const [args] of mocks.bookingFindMany.mock.calls) {
+      expect(args.where).toEqual({
+        AND: [{ id: { in: ["child-b", "child-a"] } }],
+        parentBookingId: "org-booking-1",
+        organiserSettled: true,
+        deletedAt: null,
+        status: BookingStatus.CONFIRMED,
+      });
+    }
+    expect(mocks.bookingUpdateMany.mock.calls.map(([args]) => args)).toEqual(
+      ["child-b", "child-a"].map((id) => ({
+        where: { id, status: BookingStatus.CONFIRMED },
+        data: { status: BookingStatus.PAYMENT_PENDING },
+      }))
+    );
+    expect(mocks.reconcileBedAllocations).toHaveBeenCalledTimes(2);
+    expect(mocks.enqueueHostingCoverage).toHaveBeenCalledTimes(2);
+    expect(mocks.settleHostingCoverage).toHaveBeenCalledTimes(1);
+    expect(mocks.processWaitlistForDates.mock.calls.map(([args]) => args.lodgeId)).toEqual(["lodge-b", "lodge-a"]);
+  });
+
+  it("opens no transaction for a press that claimed nobody", async () => {
+    await giveBack(READ, []);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the payment it read has only been declined since", { settlement: { ...READ, status: PaymentStatus.FAILED } }, READ],
+    ["there is still no settlement at all", { settlement: null }, null],
+  ])("gives them back when %s", async (_label, group, read) => {
+    mocks.groupFindUnique.mockResolvedValue(groupUnderLock(group));
+
+    await giveBack(read);
+
+    expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["the group has gone", null, READ],
+    ["the group was cancelled", groupUnderLock({ status: GroupBookingStatus.CANCELLED }), READ],
+    ["the group was paid for", groupUnderLock({ settlement: { ...READ, status: PaymentStatus.SUCCEEDED } }), READ],
+    [
+      "the group was paid for, with some refunded",
+      groupUnderLock({ settlement: { ...READ, status: PaymentStatus.PARTIALLY_REFUNDED } }),
+      READ,
+    ],
+    [
+      "another window has started a payment",
+      groupUnderLock({ settlement: { ...READ, stripePaymentIntentId: "pi_other" } }),
+      READ,
+    ],
+    ["another window has started the first payment", groupUnderLock(), null],
+  ])("releases nobody when %s", async (_label, group, read) => {
+    mocks.groupFindUnique.mockResolvedValue(group);
+
+    await giveBack(read);
+
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.settleHostingCoverage).not.toHaveBeenCalled();
+    expect(mocks.processWaitlistForDates).not.toHaveBeenCalled();
+    expect(mocks.logError).not.toHaveBeenCalled();
+  });
+
+  it("does nothing more for a joiner who was no longer confirmed when it came to revert them", async () => {
+    mocks.bookingUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    await giveBack();
+
+    expect(mocks.reconcileBedAllocations).toHaveBeenCalledTimes(1);
+    expect(mocks.processWaitlistForDates).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the transaction fails", () => mocks.transaction.mockRejectedValue(new Error("deadlock"))],
+    [
+      "a joiner moved to a lodge it has not locked",
+      () =>
+        mocks.bookingFindMany
+          .mockResolvedValueOnce([{ lodgeId: "lodge-a" }])
+          .mockResolvedValueOnce([claimedChild("child-b", "lodge-b")]),
+    ],
+  ])("never throws when %s: it is logged and left to the clean-up", async (_label, arrange) => {
+    arrange();
+
+    await expect(giveBack()).resolves.toBeUndefined();
+
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.logError).toHaveBeenCalledTimes(1);
+  });
+
+  it("still finishes when the waitlist cannot be offered the beds", async () => {
+    mocks.processWaitlistForDates.mockRejectedValue(new Error("waitlist down"));
+
+    await expect(giveBack()).resolves.toBeUndefined();
+    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledTimes(2));
+  });
+});
