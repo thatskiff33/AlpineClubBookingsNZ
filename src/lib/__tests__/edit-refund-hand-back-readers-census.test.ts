@@ -4,7 +4,10 @@
  * occurrence key, so a reader that selects a CANCELLATION's hand-backs by kind
  * alone would count one (the repair tool's late-cash evidence, the organisation hand-back's
  * duplicate check). Every production read that filters on that kind must also
- * spread `NOT_NON_CANCELLATION_HAND_BACK_WHERE`, the one spelling of the exclusion.
+ * spread `NOT_NON_CANCELLATION_HAND_BACK_WHERE`, the one spelling of the exclusion,
+ * or use `CANCELLATION_HAND_BACK_WHERE`, which holds the kind and the exclusion
+ * together (ALP-1111). Using it excuses nothing: a read that also names the kind
+ * itself must still spread the exclusion.
  *
  * A reader OF the edit hand-backs (`openNonCancellationHandBackCents`) spreads the
  * positive `NON_CANCELLATION_HAND_BACK_WHERE` instead, so it names no kind here.
@@ -14,6 +17,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { CANCELLATION_HAND_BACK_WHERE, NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 
 import { balancedBrackets } from "./support/balanced-brackets";
 import { blankLiterals } from "./support/strip-comments";
@@ -55,22 +60,49 @@ function readCalls(source: string): string[] {
   return calls;
 }
 
+const EXCLUSION = "...NOT_NON_CANCELLATION_HAND_BACK_WHERE";
+/** The shared filter by its own name: `\b` leaves out the `NOT_NON_` and `NON_` constants that end the same way. */
+const SHARED_FILTER = /\bCANCELLATION_HAND_BACK_WHERE\b/;
+
+const readsByKind = (call: string) => call.includes("CANCELLED_BOOKING_HAND_BACK");
+const forgetsTheExclusion = (call: string) => readsByKind(call) && !call.includes(EXCLUSION);
+
 describe("INV-PAY-117: a cancellation hand-back reader excludes an edit's refund hand-back", { timeout: CENSUS_TIMEOUT_MS }, () => {
   const offenders: string[] = [];
-  let readersByKind = 0;
+  const sharedFilterReaders = new Set<string>();
   for (const file of sourceFiles(path.join(ROOT, "src"))) {
     const source = readFileSync(file, "utf8");
     for (const call of readCalls(source)) {
-      if (!call.includes("CANCELLED_BOOKING_HAND_BACK")) continue;
-      readersByKind += 1;
-      if (!call.includes("...NOT_NON_CANCELLATION_HAND_BACK_WHERE")) {
-        offenders.push(`${path.relative(ROOT, file)}: ${call.slice(0, 80)}`);
-      }
+      if (SHARED_FILTER.test(blankLiterals(call))) sharedFilterReaders.add(path.relative(ROOT, file));
+      if (forgetsTheExclusion(call)) offenders.push(`${path.relative(ROOT, file)}: ${call.slice(0, 80)}`);
     }
   }
 
   it("finds the readers it polices (a census that matches nothing proves nothing)", () => {
-    expect(readersByKind).toBeGreaterThanOrEqual(2);
+    expect([...sharedFilterReaders]).toEqual(
+      expect.arrayContaining([
+        "src/lib/card-refund-cap-overflow.ts",
+        "src/lib/organisation-late-cash-audit.ts",
+        "src/lib/xero-booking-repair-load.ts",
+        "src/lib/xero-inbound/organisation-hand-back.ts",
+      ]),
+    );
+  });
+
+  it("the shared filter those readers use is the kind AND the exclusion", () => {
+    expect(CANCELLATION_HAND_BACK_WHERE).toEqual({ kind: "CANCELLED_BOOKING_HAND_BACK", ...NOT_NON_CANCELLATION_HAND_BACK_WHERE });
+    expect(CANCELLATION_HAND_BACK_WHERE.OR).toHaveLength(2);
+  });
+
+  it("catches a read by the bare kind in either shape, the shared filter beside it or not", () => {
+    const bare = '{ kind: "CANCELLED_BOOKING_HAND_BACK" }';
+    for (const source of [
+      `tx.manualRefundTask.findFirst({ where: ${bare} })`,
+      `select: { manualRefundTasks: { where: ${bare} } }`,
+      `db.manualRefundTask.count({ where: { OR: [CANCELLATION_HAND_BACK_WHERE, ${bare}] } })`,
+    ]) {
+      expect(readCalls(source).map(forgetsTheExclusion), source).toEqual([true]);
+    }
   });
 
   it("reaches nested relation reads too (#3829): the ledger census loads its tasks through one", () => {
@@ -78,7 +110,7 @@ describe("INV-PAY-117: a cancellation hand-back reader excludes an edit's refund
     expect(readCalls(store).some((call) => call.startsWith("manualRefundTasks:"))).toBe(true);
   });
 
-  it("every one spreads the exclusion", () => {
-    expect(offenders, "INV-PAY-117: spread NOT_NON_CANCELLATION_HAND_BACK_WHERE beside the kind").toEqual([]);
+  it("every read that names the kind spreads the exclusion", () => {
+    expect(offenders, "INV-PAY-117: use CANCELLATION_HAND_BACK_WHERE, or spread NOT_NON_CANCELLATION_HAND_BACK_WHERE beside the kind").toEqual([]);
   });
 });

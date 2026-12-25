@@ -1,8 +1,12 @@
 import { type APIRequestContext, type BrowserContext, expect, test } from "./helpers/accessibility";
 
-import { proveRecentAuth, storageStatePath } from "./helpers/auth";
-import { E2E_ADMIN, WAITLIST_FULL_WINDOW } from "./helpers/fixtures";
-import { personas } from "./helpers/personas";
+import { loginPersona, proveRecentAuth, storageStatePath } from "./helpers/auth";
+import {
+  E2E_ADMIN,
+  EXCEPTION_APPROVAL_REQUESTERS,
+  WAITLIST_FULL_WINDOW,
+} from "./helpers/fixtures";
+import { type Persona, personaForAttempt } from "./helpers/personas";
 import {
   cancelMemberBookingsOnDate,
   cancelOpenExceptionRequests,
@@ -29,13 +33,21 @@ import { oneNightCheckOut, stayWindowForAttempt } from "./helpers/stay-dates";
  * pending-versus-approved, the guarded version claim) instead of form clicking.
  * One UI assertion still opens the officer queue, because "the queue shows the
  * request age and the frozen evidence" is itself an acceptance criterion.
+ *
+ * THE REQUEST BUDGET (ALP-1106). A member may send five exception requests in 24
+ * hours and each test here sends one, so a third attempt signed in as the first
+ * two attempts' member would be refused its second send with a 429. Each attempt
+ * therefore signs in as its own `EXCEPTION_APPROVAL_REQUESTERS` member, whom no
+ * other spec uses.
  */
 
 test.describe.configure({ mode: "serial" });
 
 const POLICY_NAME = "E2E policy-exception minimum stay";
-const MEMBER_NAME = `${personas.booker.firstName} ${personas.booker.lastName}`;
 
+/** This attempt's member; see THE REQUEST BUDGET above. */
+let requester: Persona;
+let requesterName: string;
 let adminContext: BrowserContext;
 let memberContext: BrowserContext;
 let admin: APIRequestContext;
@@ -110,8 +122,8 @@ async function submitOneNightRequest(
       checkOut,
       guests: [
         {
-          firstName: personas.booker.firstName,
-          lastName: personas.booker.lastName,
+          firstName: requester.firstName,
+          lastName: requester.lastName,
           ageTier: "ADULT",
           isMember: true,
           memberId,
@@ -122,15 +134,18 @@ async function submitOneNightRequest(
   });
 }
 
-test.beforeAll(async ({ browser }) => {
+test.beforeAll(async ({ browser }, testInfo) => {
+  requester = personaForAttempt(EXCEPTION_APPROVAL_REQUESTERS, testInfo.retry);
+  requesterName = `${requester.firstName} ${requester.lastName}`;
   adminContext = await browser.newContext({
     storageState: storageStatePath(E2E_ADMIN.email),
   });
-  memberContext = await browser.newContext({
-    storageState: storageStatePath(personas.booker.email),
-  });
+  memberContext = await browser.newContext();
+  const memberLogin = await memberContext.newPage();
+  await loginPersona(memberLogin, requester.email);
+  await memberLogin.close();
   admin = adminContext.request;
-  memberId = await memberIdFor(admin, personas.booker.email);
+  memberId = await memberIdFor(admin, requester.email);
 
   // Idempotent setup (#2302): a retry re-runs the whole serial group against the
   // database the failed attempt left behind, so clear this spec's own leftovers
@@ -182,7 +197,7 @@ test("a refused one-night stay becomes a request an officer approves — and the
 
   // A retry must start from the same place: clear any booking a failed attempt
   // left on this window before asking for it again.
-  await cancelMemberBookingsOnDate(admin, { memberName: MEMBER_NAME, checkIn });
+  await cancelMemberBookingsOnDate(admin, { memberName: requesterName, checkIn });
 
   // 1. The member asks. The proposal is frozen server-side; the client's claimed
   //    violations are never trusted.
@@ -273,7 +288,7 @@ test("a refused one-night stay becomes a request an officer approves — and the
   // 7. The booking really exists, owned by the member who asked, on the night
   //    they asked for — and clearing it proves it was there.
   const cleared = await cancelMemberBookingsOnDate(admin, {
-    memberName: MEMBER_NAME,
+    memberName: requesterName,
     checkIn,
   });
   expect(
@@ -334,7 +349,7 @@ test("a NO_HOLD request the lodge can no longer fit stays PENDING, never approve
   expect(stillQueued?.conflictCount).toBeGreaterThan(0);
   // Nothing was created: no booking exists for the member on that night.
   const strayBookings = await cancelMemberBookingsOnDate(admin, {
-    memberName: MEMBER_NAME,
+    memberName: requesterName,
     checkIn,
   });
   expect(

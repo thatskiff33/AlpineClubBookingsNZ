@@ -442,8 +442,10 @@ const DECLARED_FILES: Record<string, string> = {
     "the same, when a card is saved for later",
   "src/lib/reissued-ask-mint.ts":
     "an additional ask's mint resolves the owner's Stripe customer one way for the recovery replay and the door's re-issue (#3954 round 7, moved here from payment-recovery.ts)",
-  "src/lib/xero-inbound/invoice-paid-effects.ts":
-    "an Internet Banking over-payment on a school's booking has no member ledger to credit, and names the organisation in the warning that tells an officer to refund it directly",
+  "src/lib/organisation-late-cash-audit.ts":
+    "the read-only list of schools' late bank transfers once reported as account credit, which only an organisation's booking could be (ALP-1111)",
+  "src/lib/xero-inbound/organisation-hand-back.ts":
+    "a school's bank transfer that arrives too late for its booking has no member ledger to credit, and the log line beside its hand-back task names the organisation (#3369, moved here from invoice-paid-effects.ts by ALP-1111)",
   "src/app/api/admin/bookings/search/route.ts":
     "a school's booking is found by the SCHOOL's name, which is what an officer was already typing when the invented member carried it",
   "src/lib/admin-bookings-service.ts":

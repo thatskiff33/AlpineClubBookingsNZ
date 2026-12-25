@@ -314,6 +314,16 @@ export const EXCEPTION_REQUESTERS = [
   { email: demoEmail("etta-waiver"), firstName: "Etta", lastName: "Waiver" },
 ] as const;
 
+// The same arrangement for e2e/policy-exception-approval.spec.ts (ALP-1106), as
+// its own list because the spec above spends its members' whole allowance. That
+// spec sends two requests an attempt, so two failed attempts and a third come to
+// six. Again no other spec signs in as them, and the surname sorts last.
+export const EXCEPTION_APPROVAL_REQUESTERS = [
+  { email: demoEmail("iris-wright"), firstName: "Iris", lastName: "Wright" },
+  { email: demoEmail("ivan-wright"), firstName: "Ivan", lastName: "Wright" },
+  { email: demoEmail("isla-wright"), firstName: "Isla", lastName: "Wright" },
+] as const;
+
 // --- Waitlist fixtures (e2e/waitlist.spec.ts) ----------------------------
 // Monday–Wednesday windows ~9–11 weeks out (issue #2117: relative so they never
 // expire), in the winter season, that no other spec touches. Monday-aligned so

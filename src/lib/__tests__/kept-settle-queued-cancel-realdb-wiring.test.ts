@@ -62,6 +62,22 @@ describe("the kept settle's queued-cancel real-database proof stays wired into C
     expect(suite).toContain("VOID FIRST, THEN THE ASK:");
   });
 
+  it("imports the organisation's late transfer proof too, through the real settle and the real closer (ALP-1111)", () => {
+    const harness = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/concurrency-lock-races.realdb.test.ts"), "utf8");
+    expect(harness).toContain('import "./organisation-late-capacity-hand-back.realdb.test";');
+    const suite = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/organisation-late-capacity-hand-back.realdb.test.ts"), "utf8");
+    expect(suite).toContain('process.env.RUN_CONCURRENCY_RACE_TESTS === "1"');
+    expect(suite).toContain('from "./support/organisation-late-cash"');
+    for (const name of ["NO BEDS LEFT", "CLOSED", "TASK ALREADY CLOSED", "CORRECTED, CASH UNREADABLE", "REVIEW $review", "REVIEW, CORRECTED", "REPORT", "CASH UNREADABLE, THE EMAIL", "CASH PARTLY READ", "TWO DELIVERIES AT ONCE"]) {
+      expect(suite).toContain(`MUTATION ${name}`);
+    }
+    expect(suite).toContain("DELIVERED AGAIN:");
+    expect(suite).toContain("A MEMBER'S BOOKING is unchanged:");
+    const support = readFileSync(resolve(REPO_ROOT, "src/lib/__tests__/support/organisation-late-cash.ts"), "utf8");
+    expect(support).toContain("syncInternetBankingPaymentsForPaidInvoice(");
+    expect(support).toContain("resolveManualRefundTask(");
+  });
+
   it.each([
     ["voided-modification-note-recount", "reconcileXeroCreditNote"],
     ["bank-transfer-floor-corrections", "syncInternetBankingPaymentsForPaidInvoice"],
