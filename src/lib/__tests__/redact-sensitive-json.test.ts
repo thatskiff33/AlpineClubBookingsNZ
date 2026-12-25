@@ -474,6 +474,90 @@ describe("redact-sensitive-json", () => {
     });
   });
 
+  describe("JSON that is itself the value of a credential (ALP-1104)", () => {
+    it.each([
+      ['password={"v":"x"}', 'password="[REDACTED]"'],
+      ['login failed, token=["x"]', 'login failed, token="[REDACTED]"'],
+      ['API_KEY = ["x"]', 'API_KEY = "[REDACTED]"'],
+      [`${"word ".repeat(99)}password=["x"]`, `${"word ".repeat(99)}password="[REDACTED]"`],
+      ['/callback?code=["x"]', '/callback?code=[REDACTED]"[REDACTED]"'],
+    ])("hides it after an equals sign the first time: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    // An ordinary failure ends in the same words, and the reply says what went wrong.
+    it.each([
+      'Unexpected token: {"Message":"Due date is required"}',
+      'Invalid client_secret: {"Message":"Due date is required"}',
+      '401 Bearer {"Message":"Due date is required"}',
+      'Xero rejected the contact: "email": ["is not valid"]',
+      'status=["PAID"] count={"n":1}',
+    ])("keeps a reply after words that only read like one: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+  });
+
+  describe("a Basic authorisation value (ALP-1104)", () => {
+    // Built at run time so no secret-shaped literal sits in the file (.gitleaks.toml).
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    const VALUE = base64(["club-user", "not-a-real-one"].join(":"));
+
+    it.each([
+      ["the header", `Authorization: Basic ${VALUE}`, "Authorization: Basic [REDACTED]"],
+      ["lower case", `authorization: basic ${VALUE}`, "authorization: basic [REDACTED]"],
+      ["upper case", `AUTHORIZATION: BASIC ${VALUE}`, "AUTHORIZATION: BASIC [REDACTED]"],
+      ["a quoted value", `Authorization: "Basic ${VALUE}"`, 'Authorization:"[REDACTED]"'],
+      ["a value quoted by itself", `Authorization: Basic "${VALUE}"`, 'Authorization: Basic "[REDACTED]"'],
+      ["a proxy's header", `Proxy-Authorization=Basic ${VALUE}`, "Proxy-Authorization=Basic [REDACTED]"],
+      ["a single-quoted key", `{ 'Authorization': 'Basic ${VALUE}' }`, "{ 'Authorization': 'Basic [REDACTED]' }"],
+      ["an escaped key", `sent \\"authorization\\":\\"Basic ${VALUE}\\"`, 'sent \\"authorization\\":\\"Basic [REDACTED]\\"'],
+      ["the value without the header", `sent Basic ${VALUE}, got 401`, "sent Basic [REDACTED], got 401"],
+      ["a value cut short", `sent Basic ${VALUE.slice(0, 21)}`, "sent Basic [REDACTED]"],
+      ["a header whose value is not encoded", "Authorization: Basic membership", "Authorization: Basic [REDACTED]"],
+      ["such a value under a quoted key", "{ 'authorization': [ 'Basic membership' ] }", "{ 'authorization': [ 'Basic [REDACTED]' ] }"],
+      ["a credential's name and Basic", `token: Basic ${VALUE}`, "token:[REDACTED]"],
+      ["a credential's name and Bearer", `token: Bearer ${VALUE}`, "token:[REDACTED]"],
+      ["a credential's name and the word twice", `token: Bearer Bearer ${VALUE}`, "token:[REDACTED] Bearer [REDACTED]"],
+      ["each of several", `Basic ${VALUE} Basic ${VALUE}`, "Basic [REDACTED] Basic [REDACTED]"],
+    ])("hides %s", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(redacted)).toBe(redacted);
+      expect(redactSensitiveText(`${line} {"status":401}`)).toBe(`${redacted} {"status":401}`);
+    });
+
+    it("hides the header as a JSON key", () => {
+      expect(redactSensitiveText(`{"Authorization":"Basic ${VALUE}"}`)).toBe('{"Authorization":"[REDACTED]"}');
+      expect(redactSensitiveText(`cut {"Authorization":"Basic ${VALUE}"`)).toBe('cut {"Authorization":"[REDACTED]"');
+      expect(redactSensitiveJson({ name: "authorization", raw: ["authorization", `Basic ${VALUE}`] })).toEqual({
+        name: "authorization",
+        raw: ["authorization", "Basic [REDACTED]"],
+      });
+    });
+
+    // `Oil`, `fjord` and `Azores` decode to text holding a colon.
+    it.each([
+      "Basic membership is due",
+      "BASIC ACCESS",
+      "Basic Oil heating, Basic fjord tour, basic Azores trip",
+      "HTTP Basic access authentication failed",
+      "Basic: see the basic/standard rates",
+      "Basic 2026/27 membership, basic A4 form",
+      "authorization failed for Basic membership",
+      "The basic authorization: none",
+    ])("leaves an ordinary phrase alone: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it.each(["authorization ", "authorization: ", "Basic ", "Basic", " ", "a", "token: Bearer ", VALUE])(
+      "reads a long line of %j without stalling",
+      (part) => {
+        const started = process.hrtime.bigint();
+        redactSensitiveText(`${part.repeat(Math.ceil(40_000 / part.length))} {"a":1}`);
+        expect(realElapsedMs(started)).toBeLessThan(4_000);
+      },
+    );
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw

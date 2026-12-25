@@ -1409,9 +1409,12 @@ a display preview's grant. `TOKEN_QUERY_KEYS` (`src/lib/token-bearing-url.ts`) i
 the application's one list. Caddy repeats it, and the same test fails when either
 side has a key the other lacks. Nothing on disk says which query parameter is a
 credential, so a new one is added to both by hand. Inside a login address, where
-the query is URL-encoded, everything after the credential is redacted too.
-One case is missed: an OAuth `code` or `state` that comes first in a query
-recorded without its `?`, because on their own both are ordinary words.
+the query is URL-encoded, everything after the credential is redacted too. Sentry
+also records a query on its own, without the `?`, and that is read as a query too.
+
+An `Authorization` value is hidden whether its scheme is `Bearer` or `Basic`.
+Without that name in front, a word after "Basic" goes only when it decodes to a
+user name and password, so "Basic membership" stays readable.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
@@ -1434,6 +1437,8 @@ redacted before, phone-like numbers and secrets in keys go from the JSON too, an
 Sentry gets `[REDACTED]` for the whole line when either half still holds an email
 address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
+JSON that is itself the value of a credential, as in `password={...}`, is hidden
+whole.
 
 ### Operator checklist
 
