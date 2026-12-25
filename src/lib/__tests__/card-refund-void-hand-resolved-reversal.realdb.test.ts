@@ -1096,6 +1096,17 @@ let f: CardRefundVoidRaceFixture;
           return retryXeroSyncOperation(rowId, CLUB_FORMAT_TEST);
         }
 
+        /** What the Retry all route says it did not queue. The database is shared, so its list is narrowed to this row, and only if the row is on it. */
+        async function retryAllSkips(rowId: string) {
+          const failures = await import("@/lib/xero-admin-failures");
+          const overview = await failures.getFailedXeroOperationOverview({ limit: 1_000 });
+          vi.spyOn(failures, "getFailedXeroOperationOverview").mockResolvedValueOnce({ ...overview, activeOperations: overview.activeOperations.filter(({ id }) => id === rowId) });
+          vi.spyOn(await import("@/lib/audit"), "logAudit").mockImplementationOnce(() => undefined);
+          const { POST } = await import("@/app/api/admin/xero/operations/retry-all/route");
+          const response = await POST(new Request("http://localhost/api/admin/xero/operations/retry-all", { method: "POST" }));
+          return ((await response.json()) as { skippedOperations?: Array<{ id: string; reason: string }> }).skippedOperations;
+        }
+
         it.each([{ saidNone: false }, { saidNone: true }])("MUTATION: marked failed first, and 'none was made' said $saidNone: the panel says Xero made it, links to it and says not to retry", async ({ saidNone }) => {
           const rowId = await namedRow({ saidNone });
           expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", ...UNRECORDED, manuallyResolvedAt: saidNone ? expect.any(Date) : null });
@@ -1137,6 +1148,8 @@ let f: CardRefundVoidRaceFixture;
 
           await expect(retry(rowId)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Do not retry") });
           await expect(enqueueXeroSyncOperationRetry(rowId)).rejects.toThrow("Do not retry");
+          const { UNRECORDED_REVERSAL_INVOICE_RETRY_REASON } = await import("@/lib/xero-unrecorded-reversal-invoice");
+          expect(await retryAllSkips(rowId)).toEqual([{ id: rowId, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON }]);
           const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
           expect(await processQueuedXeroOperationRetries(undefined, CLUB_FORMAT_TEST)).toMatchObject({ found: 1, skipped: 1, failed: 0, succeeded: 0 });
           expect(await rowOf(queueOperationId)).toMatchObject({ status: "CANCELLED", lastErrorMessage: null, responsePayload: expect.objectContaining({ skipped: "unrecorded-reversal-invoice" }) });

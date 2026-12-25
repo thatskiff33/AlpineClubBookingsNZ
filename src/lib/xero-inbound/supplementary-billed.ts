@@ -7,6 +7,7 @@ import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-pay
 import { findPrimaryInvoiceGapInvoice, readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   resolvedSupplementaryInvoiceOperationsWhere,
+  SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
   supplementaryInvoiceStillComingWhere,
 } from "@/lib/xero-supplementary-invoice-statuses";
 
@@ -63,9 +64,7 @@ export async function supplementaryBilledCents(
   // Not narrowed to queued rows: an officer's Retry raises the invoice from a row of its own, with no queue type.
   const creates = await tx.xeroSyncOperation.findMany({
     where: {
-      direction: "OUTBOUND",
-      entityType: "INVOICE",
-      operationType: "CREATE",
+      ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
       status: { not: "CANCELLED" },
       localModel: "BookingModification",
       localId: { in: modifications.map((modification) => modification.id) },

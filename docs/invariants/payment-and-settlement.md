@@ -1756,7 +1756,8 @@ refunded total it corrects).
 
 ## INV-PAY-136
 
-**Related: `INV-PAY-119`** (worth, and what the primary invoice bills).
+**Related: `INV-PAY-119`** (worth, and what the primary invoice bills),
+**`INV-PAY-183`** (its retry).
 
 - **An edit racing the primary invoice create is refused, or measured and
   billed or handed on** (#3980; owner, 21 Oct 2026).
@@ -1825,6 +1826,40 @@ release).
 - Pinned by the `additional-capture-xero-receipt`,
   `additional-capture-recorder` and `xero-booking-repair` unit tests and the
   `additional-capture-receipt*` realdb suites.
+
+## INV-PAY-183
+
+**Related: `INV-PAY-136`** (gap invoice), **`INV-PAY-139`** (one recorder).
+
+- **Every retry of a supplementary invoice bills what it was queued to bill**,
+  however often it failed (ALP-1119).
+- **One reader.** A Retry's new row holds only the Xero body, so amounts,
+  captures and `recordPayment` come from the queued row sharing its anchor and
+  correlation key (`planSupplementaryInvoiceRetry`), the PARTIAL repair's too. If
+  any row sharing the key was set unpaid, no payment is recorded.
+- **Refused** when pressed and again when run:
+  - another create for the change, or any change a gap invoice bills, is
+    waiting or running;
+  - one was marked made by hand since this was queued;
+  - a live invoice is linked to any of those changes (voided is not live, except
+    a late capture's);
+  - the same key reached Xero (SUCCEEDED or PARTIAL);
+  - the queued request was withdrawn or marked non-replayable;
+  - another request for the change bills strictly more and was not withdrawn: the
+    largest decides;
+  - no queued request of its own survives, and another failed one does.
+- **Rebuilt from the change** only where no queued row survives and the key matches
+  its figures; otherwise refused.
+- **A lost reply** is retried under the first attempt's Xero key.
+- **Limits.** A gap invoice queued before it named its changes is checked on its
+  anchor only. An unmarked invoice raised by hand is not seen. A larger request
+  whose queued amount is no longer stored is not seen. No lock spans the send
+  (ALP-1125): a share settled during a retry can be billed twice, as the enqueue
+  reads neither a retry's row nor a failed one; and overlapping retries can send two
+  failed requests for the same total split differently between price and fee.
+  During a deploy, the old version's Retry follows the old rules.
+- Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
+  `xero-supplementary-invoice-retry.realdb.test.ts`.
 
 ## INV-PAY-140
 

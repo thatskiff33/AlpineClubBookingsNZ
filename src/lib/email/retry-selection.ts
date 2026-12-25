@@ -68,7 +68,7 @@ export const STRANDED_QUEUED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export function isUnconfirmedDeliveryAwaitingOfficer(row: {
   attempts: number;
-  handoverState?: EmailHandoverState | null;
+  handoverState: EmailHandoverState | null;
 }): boolean {
   return row.handoverState === "UNCONFIRMED" && row.attempts >= EMAIL_RETRY_MAX_ATTEMPTS;
 }

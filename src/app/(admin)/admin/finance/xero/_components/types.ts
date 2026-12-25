@@ -519,3 +519,6 @@ export type CreditItemMappingKey = Extract<
 >
 
 export type { XeroAccount, XeroItem }
+
+/** An operation Retry Active Failed did not queue, and why. The list is absent where nothing had failed. */
+export type SkippedOperation = { id: string; reason: string }

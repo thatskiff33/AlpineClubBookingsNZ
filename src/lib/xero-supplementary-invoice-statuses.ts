@@ -18,14 +18,23 @@ import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 export const OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES = XERO_ACTIVE_OPERATION_STATUSES;
 
 /**
+ * ALP-1119 (`INV-PAY-183`): every attempt at a supplementary invoice, the row
+ * an officer's Retry sends on included, which carries no `queueType`. Read it
+ * with an anchor of a supplementary invoice; on its own it is any invoice create.
+ */
+export const SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE = {
+  direction: "OUTBOUND",
+  entityType: "INVOICE",
+  operationType: "CREATE",
+} as const satisfies Prisma.XeroSyncOperationWhereInput;
+
+/**
  * A supplementary-invoice create, any anchor and status: the outbox columns
  * every supplementary-invoice read starts from, matched on the immutable
  * `queueType` column. #3403 review: named once rather than copied per module.
  */
 export const SUPPLEMENTARY_INVOICE_CREATE_WHERE = {
-  direction: "OUTBOUND",
-  entityType: "INVOICE",
-  operationType: "CREATE",
+  ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
   queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
 } as const satisfies Prisma.XeroSyncOperationWhereInput;
 
@@ -101,7 +110,8 @@ export function outstandingSupplementaryInvoiceOperationsWhere(anchor: {
  * way, which is what `chooseEditReviewChargeRoute` needs to know before it
  * offers a later share of the same edit the card. NOT closed here: neither the
  * restate nor the enqueue reads FAILED, so a later share's invoice is a NEW
- * row, and requeuing the failed one beside it bills the edit twice (#4274).
+ * row beside the failed one (#4274). A Retry of the failed one is refused while
+ * the newer one stands (`INV-PAY-183`), so the edit is not billed twice.
  *
  * Round 5: OR an operator's retry of an invoice create on this anchor that has
  * not been cancelled (a `REQUEUE` row, which carries its original's anchor and
@@ -192,10 +202,8 @@ export function waitingSupplementaryInvoiceOperationsWhere(
   bookingModificationId: string,
 ): Prisma.XeroSyncOperationWhereInput {
   return {
+    ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
     status: "WAITING_PAYMENT",
-    direction: "OUTBOUND",
-    entityType: "INVOICE",
-    operationType: "CREATE",
     localModel: "BookingModification",
     requestPayload: {
       path: ["bookingModificationId"],
@@ -232,10 +240,8 @@ export function restatableSupplementaryInvoiceOperationsWhere({
   localId: string;
 }): Prisma.XeroSyncOperationWhereInput {
   return {
+    ...SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE,
     status: { in: [...RESTATABLE_SUPPLEMENTARY_INVOICE_STATUSES] },
-    direction: "OUTBOUND",
-    entityType: "INVOICE",
-    operationType: "CREATE",
     localModel,
     localId,
     requestPayload: {
@@ -256,10 +262,9 @@ export function restatableSupplementaryInvoiceOperationsWhere({
  * bills the earlier figure" is the difference between a settled share that is
  * billed and one the club has to collect by hand. Deciding that HERE, where the
  * link check, the queued check and the restate all happen under one lock, is the
- * only place it can be decided at all - the caller can no longer tell afterwards,
- * because `createXeroSupplementaryInvoice` replaces THIS anchor's payload with
- * the Xero invoice body at dispatch. (A second ask's payload survives, but that
- * is a different row on a different anchor, never the one read here.)
+ * only place it can be decided at all. The queued figures do survive a send
+ * (`createXeroSupplementaryInvoice` adds the Xero invoice body beside them), but
+ * once the lock is let go they no longer say whether THIS ask was in them.
  *
  *   * `covers-total` - the ask bills at least the requested net, because this
  *     call queued it, raised it, or found it already asking for that much.

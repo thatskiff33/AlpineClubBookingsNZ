@@ -139,6 +139,9 @@ const CASES = {
   placeholderAtOffer: caseIds("plh", 34 + 31),
   suppressedAtSweep: caseIds("sps", 37 + 31),
   movedOnRetired: caseIds("mvr", 40 + 31),
+  lapseUnconfirmed: caseIds("unc", 43 + 31),
+  lapseTryAgainQueued: caseIds("uct", 46 + 31),
+  lapseNeverHandedOver: caseIds("nho", 49 + 31),
 };
 
 /** A case's owner's address: a walk-in placeholder for the one case about it (round 2, item 2). */
@@ -598,7 +601,7 @@ let harnessRole: { restore: () => void } | undefined;
     });
 
     /** An offer email's row, as the email core or the retry cron would leave it. */
-    async function offerEmailRow(ids: CaseIds, offeredAt: Date, status: "FAILED" | "BOUNCED", attempts: number) {
+    async function offerEmailRow(ids: CaseIds, offeredAt: Date, status: "FAILED" | "BOUNCED", attempts: number, handoverState: "PENDING" | "UNCONFIRMED" | null = null) {
       await prisma.emailLog.create({
         data: {
           id: offerEmailId(ids, offeredAt),
@@ -607,6 +610,7 @@ let harnessRole: { restore: () => void } | undefined;
           templateName: "waitlist-offer",
           status,
           attempts,
+          handoverState,
           bookingId: ids.bookingId,
           bookingRetryHtmlBody: "<p>the offer</p>",
         },
@@ -658,6 +662,37 @@ let harnessRole: { restore: () => void } | undefined;
       expect((await rows(ids)).expiredEmails).toEqual([]);
       expect(await unsentAlertsFor(ids)).toBe(1);
       expect(await offerEmailRowAfter(ids, offeredAt)).toEqual({ status: "FAILED", attempts: EMAIL_RETRY_MAX_ATTEMPTS, htmlBody: null, bookingRetryHtmlBody: null });
+    });
+
+    it.each([
+      ["the stranded-email sweep flagged it", "lapseUnconfirmed", EMAIL_RETRY_MAX_ATTEMPTS],
+      ["an officer pressed Try again and the offer lapsed before the retry ran", "lapseTryAgainQueued", EMAIL_RETRY_MAX_ATTEMPTS - 1],
+    ] as const)("counts a lapsed offer whose email may already have arrived as told, when %s: the offer-expired email goes and the officers get no \"not sent\" alert (ALP-1124)", async (_label, key, attempts) => {
+      const ids = CASES[key];
+      const offeredAt = new Date(Date.now() - WINDOW_MS - 2 * HOUR);
+      await commitOfferThenStop(ids, offeredAt);
+      await offerEmailRow(ids, offeredAt, "FAILED", attempts, "UNCONFIRMED");
+      await prisma.owedNotice.deleteMany({ where: { subjectId: ids.bookingId } });
+
+      await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);
+
+      expect((await readBooking(ids)).status).toBe("WAITLISTED");
+      expect((await rows(ids)).expiredEmails).toEqual([{ id: expect.stringMatching(new RegExp(`^email:waitlist-offer-expired:${ids.bookingId}:\\d+$`)) }]);
+      expect(await unsentAlertsFor(ids)).toBe(0);
+    });
+
+    it("still counts a lapsed offer whose email never reached the mail server as never told (ALP-1124)", async () => {
+      const ids = CASES.lapseNeverHandedOver;
+      const offeredAt = new Date(Date.now() - WINDOW_MS - 2 * HOUR);
+      await commitOfferThenStop(ids, offeredAt);
+      await offerEmailRow(ids, offeredAt, "FAILED", EMAIL_RETRY_MAX_ATTEMPTS, "PENDING");
+      await prisma.owedNotice.deleteMany({ where: { subjectId: ids.bookingId } });
+
+      await waitlist.expireStaleOffers(CLUB_FORMAT_TEST);
+
+      expect((await readBooking(ids)).status).toBe("WAITLISTED");
+      expect((await rows(ids)).expiredEmails).toEqual([]);
+      expect(await unsentAlertsFor(ids)).toBe(1);
     });
 
     it("retires a replayable FAILED offer email when the sweep finds the offer over, and sends and restarts nothing (round 2, item 4)", async () => {

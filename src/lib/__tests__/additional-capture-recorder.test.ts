@@ -29,6 +29,7 @@ import {
 } from "@/lib/additional-capture-recorder";
 import { intentsRecordedByPrimaryCash } from "@/lib/xero-primary-invoice-fee-at-link";
 import { primaryInvoiceGapPayload, readGapBilledChangeIds, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { matchesWhere } from "./support/prisma-where";
 
 describe("intentsRecordedByPrimaryCash (F)", () => {
   const captures = [
@@ -714,10 +715,18 @@ describe("gapPaymentMayBeInXero (#4494 fix round)", () => {
     manuallyResolvedAt: null,
     localModel: "BookingModification",
     localId: "mod_gap",
+    correlationKey: "key_gap",
     ...over,
   });
-  const store = { xeroObjectLink: { findFirst: vi.fn() } };
-  beforeEach(() => store.xeroObjectLink.findFirst.mockReset().mockResolvedValue(null));
+  let attempts: ReturnType<typeof row>[] = [];
+  const store = {
+    xeroObjectLink: { findFirst: vi.fn() },
+    xeroSyncOperation: { findMany: async ({ where }: { where: Record<string, unknown> }) => attempts.filter((attempt) => matchesWhere(attempt, where)) },
+  };
+  beforeEach(() => {
+    attempts = [];
+    store.xeroObjectLink.findFirst.mockReset().mockResolvedValue(null);
+  });
   const ask = (over: Record<string, unknown>) => gapPaymentMayBeInXero(row(over) as never, store as never);
 
   it("is yes for a row that sent, went PARTIAL or was resolved by hand", async () => {
@@ -741,6 +750,21 @@ describe("gapPaymentMayBeInXero (#4494 fix round)", () => {
     await expect(ask({ responsePayload: { message: "Account code 200 has been archived" } })).resolves.toBe(false);
     await expect(ask({ status: "PENDING" })).resolves.toBe(false);
     await expect(ask({ status: "RUNNING", localModel: null })).resolves.toBe(false);
+  });
+
+  // ALP-1119: an officer's Retry sends the invoice on a new row sharing the anchor and the key.
+  const attempt = (over: Record<string, unknown>) => row({ direction: "OUTBOUND", entityType: "INVOICE", operationType: "CREATE", requestPayload: null, ...over });
+
+  it("MUTATION ALP-1119: is yes once a retry of the row, on its own row, may have reached Xero", async () => {
+    attempts = [attempt({ requestPayload: { invoices: [{ type: "ACCREC" }] } })];
+    await expect(ask({})).resolves.toBe(true);
+    attempts = [attempt({ status: "PARTIAL" })];
+    await expect(ask({})).resolves.toBe(true);
+  });
+
+  it("ALP-1119: another invoice of the change, and an attempt that never reached Xero, say nothing of it", async () => {
+    attempts = [attempt({ status: "PARTIAL", correlationKey: "key_other" }), attempt({ status: "PARTIAL", localId: "mod_other" }), attempt({ entityType: "PAYMENT", status: "SUCCEEDED" }), attempt({})];
+    await expect(ask({})).resolves.toBe(false);
   });
 });
 
