@@ -192,7 +192,7 @@ async function cardChargeOwedBack() {
   await prisma.paymentRecoveryOperation.create({
     data: {
       type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentIntentId, amountCents: 5_000,
-      allocationPlan: [{ paymentTransactionId: charge.id, amountCents: 5_000 }], idempotencyKey: "race-1068-owed-refund",
+      allocationPlan: [{ paymentTransactionId: charge.id, amountCents: 5_000 }], idempotencyKey: `${paymentIntentId}_refund`,
     },
   });
   return { charge };
