@@ -206,6 +206,26 @@ describe("PromoCodeList", () => {
     });
   });
 
+  it("applies nothing once the booker has left the step the answer was for", async () => {
+    let answer: (validation: PromoListValidation) => void = () => {};
+    const onChange = vi.fn();
+    const { unmount } = render(
+      <PromoCodeList
+        applied={[]}
+        onChange={onChange}
+        validate={() => new Promise((resolve) => (answer = resolve))}
+        multiPromoCodes={false}
+        ownCodes={[{ code: "MINE", detail: "10% off" }]}
+        guestGroups={[]}
+        guestLabel={() => ""}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply MINE — 10% off" }));
+    unmount();
+    await act(async () => answer({ ok: true, applied: [result("MINE", -1000)] }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("applies nothing until the booker chooses", () => {
     render(<Harness />);
     expect(screen.queryByRole("list", { name: /in the order they apply/ })).not.toBeInTheDocument();
