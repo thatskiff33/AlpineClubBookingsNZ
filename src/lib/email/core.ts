@@ -4,6 +4,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { recordEmailAttempt } from "./attempt-log";
 import { senderEmailRow } from "./handover";
+import { WITHHELD_EMAIL_WORDING, withheldEmailNextStep } from "./withheld-next-step";
 import { tagOutgoingEmail } from "./provider-message-id";
 import {
   formatEmailFromAddressWithSettings,
@@ -24,6 +25,7 @@ import {
 import { suppressedEmailErrorMessage } from "./suppressed-email-message";
 import {
   resolveBookingEmailGate,
+  withheldEmailDisplayName,
   type EmailBookingContext,
 } from "@/lib/booking-email-suppression";
 import { canReceiveEmail } from "@/lib/placeholder-contact-email";
@@ -149,23 +151,25 @@ function sanitizeEmailSubject(subject: string) {
 // #2258 FAIL-CLOSED ALERT.
 //
 // A deliberate withhold is visible: it lands in the booking's withheld list.
-// A fail-CLOSED withhold is not. It writes a FAILED EmailLog row so the retry
-// cron can re-evaluate it — but for the sensitive, body-less templates
-// (SENSITIVE_EMAIL_LOG_TEMPLATES, which includes booking-confirmed) the cron's
-// query requires a retained htmlBody, so it never sees the row; attempts stays
-// at 1, so it never reaches the >=3 exhausted-retry review queue either. The
-// member is silently owed an email nobody knows about. Tell an operator.
+// A fail-CLOSED withhold is not. It writes a FAILED EmailLog row, which the
+// retry cron re-evaluates when the row kept a body. For the sensitive,
+// body-less templates (SENSITIVE_EMAIL_LOG_TEMPLATES, which includes
+// booking-confirmed) the cron never sees the row, and attempts stays at 1, so
+// it never reaches the >=3 exhausted-retry review queue either: the member is
+// silently owed an email nobody knows about. Tell an operator, and tell them
+// which of those it is (`withheldEmailNextStep`), so nobody re-sends an email
+// the app sends itself. Nothing is said when another job already has the row.
 //
-// Sent as `admin-email-failure`, the locked system template already used for
-// "this email will not be delivered and will not be retried", to every active
-// admin — the same direct shape cron-email-retry uses for it. Deliberately NOT
-// routed through sendToAdmins/a notification preference: this template is in
+// Sent as `admin-email-withheld`, to every active admin. Its own template, not
+// `admin-email-failure`: a club's saved wording for that one says the email "will
+// not be retried", and would replace this alert's. Deliberately NOT routed
+// through sendToAdmins/a notification preference: this template is in
 // LOCKED_DELIVERY_TEMPLATE_NAMES precisely because an admin must not be able to
 // mute it, and a preference key would let them.
 //
 // Imported dynamically because admin-alerts-shared imports this module.
-// Throttled per booking+template so a database outage — where EVERY send fails
-// closed — cannot turn one fault into an alert storm.
+// Throttled per booking+template+next step so a database outage — where EVERY
+// send fails closed — cannot turn one fault into an alert storm.
 const FAIL_CLOSED_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 // Global ceiling as well as the per-key one: a partial database fault silences
 // MANY bookings at once, and the per-key throttle alone lets N bookings x M
@@ -183,12 +187,13 @@ export function __resetFailClosedAlertThrottle() {
   failClosedAlertWindowCount = 0;
 }
 
-async function alertAdminsOfFailClosedWithhold(params: {
+async function alertAdminsOfFailClosedWithhold(params: Parameters<typeof withheldEmailNextStep>[0] & {
   bookingId: string;
-  templateName: string;
-  recipient: string;
 }) {
-  const key = `${params.bookingId}:${params.templateName}`;
+  const nextStep = withheldEmailNextStep(params);
+  if (!nextStep) return;
+  // The step is part of the key: "leave it" must not hide a later "re-send it".
+  const key = `${params.bookingId}:${params.templateName}:${nextStep}`;
   const now = Date.now();
   const last = failClosedAlertSentAt.get(key);
   if (last != null && now - last < FAIL_CLOSED_ALERT_COOLDOWN_MS) return;
@@ -207,23 +212,26 @@ async function alertAdminsOfFailClosedWithhold(params: {
 
   const { getAdminEmails } = await import("./admin-alerts-shared");
   const admins = await getAdminEmails();
+  const emailName = withheldEmailDisplayName(params.templateName);
+  const { outcome, whatToDo } = WITHHELD_EMAIL_WORDING[nextStep];
   const html = await renderEmailHtml(() => adminEmailWithheldTemplate({
+    emailName,
     templateName: params.templateName,
     bookingId: params.bookingId,
+    nextStep,
   }));
   for (const admin of admins) {
     await sendEmail({
       to: admin,
       subject: "An email to a member could not be sent",
       html,
-      templateName: "admin-email-failure",
+      templateName: "admin-email-withheld",
       templateData: {
+        emailName,
         originalTemplateName: params.templateName,
         bookingId: params.bookingId,
-        originalRecipient: params.recipient,
-        // Required by the admin-email-failure registry template. This alert is
-        // raised on the FIRST fail-closed withhold, so the count is 1.
-        attemptCount: 1,
+        withheldOutcome: outcome,
+        withheldWhatToDo: whatToDo,
       },
       // Admin audience: unsuppressible by design, and this alert exists
       // precisely because a booking-scoped send could not be evaluated.
@@ -415,7 +423,7 @@ export async function sendEmail<
     const errorMessage = withheld
       ? 'Withheld: this booking has the "No emails" switch turned on'
       : 'Withheld: the booking\'s "No emails" switch could not be read, so the send failed closed';
-    await row?.write(
+    const rowWrite = await row?.write(
       {
         // A deliberate withhold is terminal and must never be replayed, so
         // it gets its own status and its body is dropped. An unreadable
@@ -441,12 +449,10 @@ export async function sendEmail<
     );
 
     if (!withheld) {
-      // Fire-and-forget: the alert must never turn a withheld send into a
-      // thrown error for the caller, and most callers do not await this at all.
+      // The alert must never turn a withheld send into a throw for the caller.
       await alertAdminsOfFailClosedWithhold({
-        bookingId: bookingGate.bookingId,
-        templateName,
-        recipient: emailLogRecipient,
+        bookingId: bookingGate.bookingId, templateName,
+        keepsCopy: persistHtmlBody, rowWrite,
       }).catch((alertErr) =>
         logger.error(
           { err: alertErr, bookingId: bookingGate.bookingId, templateName },
