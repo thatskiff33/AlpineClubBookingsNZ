@@ -418,9 +418,9 @@ type RedactionOptions = {
   /**
    * An email address or phone-like number in the text before JSON blanks all of
    * that text, not only the word holding it. For Sentry: the words around an
-   * address can name its owner. A line that was redacted before goes whole, JSON
-   * included, when either part holds one. A stored failure message keeps its
-   * sentence, which is what tells an officer why Xero refused.
+   * address can name its owner. A line that was redacted before goes whole when
+   * that text holds one, or its JSON a phone-like number or a secret in a key. A
+   * stored failure message keeps its sentence: it says why Xero refused.
    */
   blankTextBeforeJson?: boolean;
 };
