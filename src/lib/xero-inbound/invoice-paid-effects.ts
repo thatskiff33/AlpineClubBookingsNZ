@@ -792,7 +792,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
             if (journal) {
               await postHandBackObligation(tx, journal, { bookingId: settlementPayment.bookingId, taskId: task.id, amountCents: handBackCents, origin: "XERO", debtorRead: "plain" });
             }
-            await foldCorrectionBesideHandBack(tx, { paymentId: settlementPayment.id, receiptRowId: newlyReceived[0], handBackCents });
+            await foldCorrectionBesideHandBack(tx, { paymentId: settlementPayment.id, handBackCents });
           }
           logger.warn(
             {
@@ -1204,6 +1204,7 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               },
               "Internet Banking payment on an organisation-owned booking that failed capacity: no member account to credit, so no credit was minted. Refund the organisation directly (#3369)."
             );
+            await foldCorrectionBesideHandBack(tx, { paymentId: fresh.id, handBackCents: mintableCents });
           }
           const existingCredit = lateCapacityCreditMemberId ? await tx.memberCredit.findFirst({
             where: {

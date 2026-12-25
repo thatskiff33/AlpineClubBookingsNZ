@@ -3613,17 +3613,29 @@ the booking:
   Inbound events, Replay), then run the audit again.
 - **Cancelled:** measured against the refunds on the payment's own records, shown
   as `refunds on its payment records`, so it stays listed after the cancel's own
-  credit note reaches Xero. It has two readings, and the figures alone do not say
-  which:
-  - the cancel credited the correction a second time, by up to the shortfall; or
+  credit note reaches Xero. The shortfall is what those records lack, not what
+  was given twice and not what anyone owes. It has two readings, and the figures
+  alone do not say which:
+  - the cancel credited some of the correction a second time; or
   - the cancel was right, and was made before the app had read the correction.
 
-  To tell, take the captured amount, less the invoice corrections, less anything
-  handed back before the cancel. Apply the refund share of the cancellation
-  policy that applied. Credit equal to that was right: nothing is owed. Credit
-  above it was given twice. $300 paid and $100 corrected at a 100% refund makes
-  $200 right and $250 wrong by $50. The app takes nothing back; take an excess to
-  the club's owner to decide.
+  To tell what was right:
+  1. Take the captured amount, less the invoice corrections, less anything handed
+     back before the cancel, less any cash that arrived after it, less any change
+     fee, and no more than the booking's price.
+  2. Apply the refund share of the cancellation policy that applied, then take off
+     its fixed fee.
+  3. Add in full any cash that arrived after the cancel: the policy takes no share
+     of that.
+
+  Compare that with what was given back at the cancel and after it, leaving out
+  account credit the booking had used and got back. Up to that figure was right:
+  nothing is owed. Only what is above it was given twice. $300 paid and $100
+  corrected at a 100% refund makes $200 right. A $250 credit gave $50 too much and
+  a $300 credit $100 too much, yet each is listed short by $100, the correction.
+  With a $20 fixed fee, $180 was right. The app takes nothing back. Work the
+  excess out before asking anyone for money, and take it to the club's owner to
+  decide.
 
 A third section lists **cancelled bookings whose stored total the next recount
 would lower**. An earlier release cancelled a transfer already refunded in full

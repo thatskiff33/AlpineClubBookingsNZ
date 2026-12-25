@@ -3,9 +3,9 @@ lines: 1961
 reason: The recount of a payment's rows now asks whether a paid bank transfer has an invoice correction no row carries. The question, the reads and the decision are in two other modules; what grows here is the one call and the comment saying why it is there. The call has to sit inside the recount, between the payment amount it caps at and the status it feeds, so moving it out would mean moving the recount and its 17 callers.
 
 file: src/lib/xero-inbound/invoice-paid-effects.ts
-lines: 1994
-reason: One import and one call. The fold is its own module; the call has to be beside the hand-back task it goes with, in the settle's own transaction.
+lines: 1995
+reason: One import and two calls. The fold is its own module; each call has to be in the settle's own transaction, one beside the hand-back task it goes with and one where the settle has just cancelled an organisation's booking for want of beds.
 
 function: src/lib/xero-inbound/invoice-paid-effects.ts#syncInternetBankingPaymentsForPaidInvoice
-lines: 1625
-reason: The one call above, in the arm that raises the hand-back task.
+lines: 1626
+reason: The two calls above, each in the arm that leaves an organisation's cash to be handed back.

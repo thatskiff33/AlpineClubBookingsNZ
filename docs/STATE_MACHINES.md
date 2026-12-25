@@ -2391,11 +2391,11 @@ hand-back or an undone refund note therefore changes the total by its own amount
 only. Once the booking is CANCELLED it adds nothing beside the rows, because the
 correction is on them by then (`foldMirrorRefundIntoLedger`): the paid cancel, a
 group cancel's child refund, the cancel of a transfer already refunded in full,
-and cash settled for an organisation's booking already cancelled each put it
-there. The total is still never below what the links count in all: $300 of notes
-on $250 of rows stores $300. No other status does that, COMPLETED and BUMPED
-included (`ROWS_CARRY_THE_CORRECTION`, which a new booking status must be added
-to).
+and cash settled for an organisation's booking, already cancelled or cancelled
+by that settle for want of beds, each put it there. The total is still never
+below what the links count in all: $300 of notes on $250 of rows stores $300. No
+other status does that, COMPLETED and BUMPED included
+(`ROWS_CARRY_THE_CORRECTION`, which a new booking status must be added to).
 The repair writes through a claim on the row it read (status, totals and
 `updatedAt`, which the settle touches at every transition), re-runs once from
 scratch when it loses that claim, and never un-refunds a payment whose PRIMARY

@@ -6680,8 +6680,9 @@ the pre-#4217 code). Now:
   a transaction that leaves, or finds, the booking `CANCELLED`, under `lock(1)`
   and the `Payment` row it already holds: the paid cancel, the group cancel's
   child refund, the cancel of a bank transfer already refunded in full, and cash
-  settled for an organisation's booking already cancelled
-  (`foldCorrectionBesideHandBack`). The third folds after its status claim is
+  settled for an organisation's booking, either already cancelled or cancelled by
+  that settle because its beds are gone (`foldCorrectionBesideHandBack` for
+  both). The third folds after its status claim is
   won, because a lost claim returns without rolling back, and before it retires
   the card ask, whose recount already reads the booking as cancelled.
 - `upsertPaymentIntentTransaction`, `writeRaisedAdditionalRequestAmount`,

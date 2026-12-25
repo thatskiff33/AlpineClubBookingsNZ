@@ -157,12 +157,23 @@ describe("deriveRefundedTotalShortfall (#3640)", () => {
   it("MUTATION (ALP-1068) measures a cancelled booking against its rows: the cancel's own note in Xero makes the total read whole", () => {
     // $250 credited where $200 was right: stored $300 once the $250 note is counted beside the $100 correction.
     const cancelled = { amountCents: 30000, refundedAmountCents: 30000, cardRefundCents: 0, accountCreditCents: 25000, invoiceCorrectionCents: 10000, cancelledRowsCents: 25000 };
-    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: 30000, shortfallCents: 5000, attributableCents: 0, unattributedCents: 5000 });
+    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: 35000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
     // At 50%: $125 credited where $100 was right, stored $225, rows $125.
     expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 22500, accountCreditCents: 12500, cancelledRowsCents: 12500 }))).toMatchObject({ expectedFloorCents: 22500, shortfallCents: 10000 });
     // The cancel that knew of the correction put it on the rows, beside its own $200, or its $100 at 50%.
     expect(deriveRefundedTotalShortfall(row({ ...cancelled, accountCreditCents: 20000, cancelledRowsCents: 30000 }))).toBeNull();
     expect(deriveRefundedTotalShortfall(row({ ...cancelled, refundedAmountCents: 20000, accountCreditCents: 10000, cancelledRowsCents: 20000 }))).toBeNull();
+  });
+
+  it.each([25000, 28000, 30000])("MUTATION (ALP-1068) lists the $100 correction a cancelled booking's rows lack however much too much was credited: %i cents where $200 was right", (credited) => {
+    const cancelled = { amountCents: 30000, refundedAmountCents: 30000, cardRefundCents: 0, accountCreditCents: credited, invoiceCorrectionCents: 10000, cancelledRowsCents: credited };
+    expect(deriveRefundedTotalShortfall(row(cancelled))).toMatchObject({ expectedFloorCents: credited + 10000, shortfallCents: 10000, attributableCents: 0, unattributedCents: 10000 });
+  });
+
+  it("(ALP-1068) lists late cash credited in full beside the correction, as neither is on a row: right, and the report's rule has to say so", () => {
+    // $300 recorded when $200 came in after the cancel, $100 corrected: the member's $200 went to account credit and wrote no row.
+    const lateCash = { amountCents: 30000, refundedAmountCents: 10000, cardRefundCents: 0, accountCreditCents: 20000, invoiceCorrectionCents: 10000, cancelledRowsCents: 0 };
+    expect(deriveRefundedTotalShortfall(row(lateCash))).toMatchObject({ shortfallCents: 30000, attributableCents: 0 });
   });
 
   it("MUTATION (ALP-1068) never attributes more to the old arithmetic than is short: rows above the stored total", () => {
@@ -340,6 +351,8 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
     expect(attributed).toContain("1 on a cancelled booking with a stored total the next recount would lower.");
     expect(other).toContain("booking cancelled: refunds on its payment records $50.00)");
     expect(other).toContain("or may have been right");
+    // What an officer must take off or add before calling any of it given twice.
+    for (const step of ["not what was given twice", "less any change fee", "the refund share", "then take off its fixed fee", "add in full any cash that arrived after the cancel"]) expect(other).toContain(step);
     expect(above).toContain("pay_above  booking booking_pay_above  would fall by $100.00");
     expect(above).toContain("cannot be told apart");
     expect(other).toContain("invoice corrections $100.00)");

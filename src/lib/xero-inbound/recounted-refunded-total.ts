@@ -47,22 +47,25 @@ type RecountedPayment = {
  * CANCELLED: from then on nothing is added beside the rows, because a fold
  * (`foldMirrorRefundIntoLedger`) has put on them what was only on
  * `Payment.refundedAmountCents`, and adding it again would count it twice.
- * Four writers fold, each in the transaction that leaves, or finds, the booking
+ * Five writers fold, each in the transaction that leaves, or finds, the booking
  * CANCELLED, from which nothing returns:
  * - the paid cancel, before it refunds;
  * - the group cancel's child refund, likewise;
  * - the cancel of a bank transfer already refunded in full, which the paid
  *   cancel refuses (`cancelUncapturedPaidBooking`);
  * - cash settled for an organisation's booking already cancelled, beside the
- *   hand-back task it raises (`foldCorrectionBesideHandBack`).
+ *   hand-back task it raises (`foldCorrectionBesideHandBack`);
+ * - cash settled for an organisation's booking whose beds are gone, which that
+ *   settle cancels (the same function).
  *
- * CANCELLED does not PROVE a fold. What the links count in all is still the
- * least the total can be, so the difference shows only when a refund is then
- * written to a row before its own note is in Xero. No fold runs for a
- * correction first counted after the cancel, nor when cash settled for a
- * member's cancelled booking counts one (that cash becomes account credit and
- * writes no row), nor for one an older release cancelled refunded in full. The
- * refund's note, once in Xero, raises the total to what it should be.
+ * CANCELLED does not PROVE a fold. No fold runs for a correction first counted
+ * after the cancel, nor when cash settled for a member's booking counts one, the
+ * booking cancelled already or by that settle for want of beds (that cash
+ * becomes account credit and writes no row), nor for one an older release
+ * cancelled refunded in full. What the links count in all is still the least the
+ * total can be. So a refund on a row, written before or after the correction was
+ * counted, leaves the total low by at most the correction until that refund's
+ * own note is in Xero, which raises it to what it should be.
  *
  * No other status has a fold, so there, however the booking got there, the
  * correction is still beside the rows:

@@ -15,8 +15,9 @@
  *                        + "Paid another way" bank cash + card refund shortfalls paid back
  *                        + invoice corrections counted on a paid bank transfer)
  *   shortfall      = expected floor - stored refunded total   (reported when > 0)
- *                    (a cancelled booking with a counted correction: less the sum of
- *                    the rows' refunds instead, see below)
+ *
+ * (a cancelled booking with a counted correction: the corrections are added after
+ * that cap, and the sum of the rows' refunds is taken off instead, see below)
  *
  * - Counted card refunds: the payment's `PaymentRefund` rows in a counted status
  *   (`isRecordedRefundStatus`), the same rows the mirror's own writer counts.
@@ -42,8 +43,13 @@
  *   is in Xero the links count that note beside the correction, and the total
  *   reads whole however much was credited ($300 paid, $100 corrected, $250
  *   credited where $200 was right: stored $300, rows $250). The rows say what the
- *   cancel knew. So it can also list a cancel that was RIGHT, one made before its
- *   correction was read (rows $200, floor $300); the report says how to tell.
+ *   cancel knew. Its shortfall is what those rows lack: the correction, $100
+ *   whether $250, $280 or $300 was credited, and any cash credited after the
+ *   cancel, which is on no row either. It is NOT what was given twice, so the
+ *   floor is not capped at the captured amount, which hid the worst of them. It
+ *   can also list a cancel that was RIGHT, one made before its correction was
+ *   read (rows $200, floor $300), or late cash rightly credited in full; the
+ *   report says how to tell.
  *
  * `aboveRecount` is a second list, apart from the shortfalls: CANCELLED payments
  * whose stored total is ABOVE what a recount would store. A bank transfer
@@ -54,9 +60,9 @@
  *
  * It is a FLOOR, not an identity: the mirror also carries value no row records
  * (pre-ledger card refunds, #1491's folded modification credit notes), so a
- * stored total ABOVE the floor is normal and never reported as a shortfall. A shortfall is a
- * payment whose refundable headroom is overstated by that amount - the money a
- * later cancel or refund could pay out a second time.
+ * stored total ABOVE the floor is normal and never reported as a shortfall. Where
+ * the booking is not cancelled, a shortfall is refundable headroom overstated by
+ * that amount: the money a later cancel or refund could pay out a second time.
  *
  * ATTRIBUTION. The old `max` could lose money only where a card refund met a
  * credit, and at most the smaller of the two. So only
@@ -124,6 +130,7 @@ export interface RefundedTotalShortfallRow extends CardRefundBankCash {
 
 export interface RefundedTotalShortfallFinding extends RefundedTotalShortfallRow {
   expectedFloorCents: number;
+  /** What the total lacks; on a cancelled booking with a counted correction, what its rows lack, not what was given twice. */
   shortfallCents: number;
   /** The part the old refund arithmetic can account for (see ATTRIBUTION). */
   attributableCents: number;
@@ -152,8 +159,11 @@ export interface RefundedTotalShortfallAuditResult {
 export function deriveRefundedTotalShortfall(
   row: RefundedTotalShortfallRow
 ): RefundedTotalShortfallFinding | null {
+  const withCorrectionsCents = expectedRefundedFloorCents({ ...row, bankCash: row }) + row.invoiceCorrectionCents;
+  // A cancelled booking's floor is not capped at the captured amount: the more the cancel over-credited, the more the
+  // cap hid ($300 credited where $200 was right read as nothing short).
   const expectedFloorCents = Math.max(
-    Math.min(row.amountCents, expectedRefundedFloorCents({ ...row, bankCash: row }) + row.invoiceCorrectionCents),
+    row.cancelledRowsCents === null ? Math.min(row.amountCents, withCorrectionsCents) : withCorrectionsCents,
     row.recountedCents
   );
   const shortfallCents = expectedFloorCents - (row.cancelledRowsCents ?? row.refundedAmountCents);
@@ -345,10 +355,16 @@ export function formatRefundedTotalShortfallReport(
       "    invoice corrections on its line. On a booking not cancelled, its next recount or credit note",
       "    sync puts it back, unless the booking is cancelled first;",
       "  - (ALP-1068) on a cancelled booking with invoice corrections, the cancel may have credited the",
-      "    correction again, or may have been right: made before the correction was read. To tell, take",
-      "    the captured amount, less the invoice corrections, less anything handed back before the",
-      "    cancel, and apply the refund share of the cancellation policy that applied. Credit equal to",
-      "    that was right and nothing is owed; anything above it was credited twice;",
+      "    correction again, or may have been right: made before the correction was read. The amount",
+      "    short is what the payment records lack, not what was given twice. To tell what was right:",
+      "    1. take the captured amount, less the invoice corrections, less anything handed back before",
+      "       the cancel, less any cash that arrived after it, less any change fee, and no more than the",
+      "       booking's price;",
+      "    2. apply the refund share of the cancellation policy that applied, then take off its fixed fee;",
+      "    3. add in full any cash that arrived after the cancel: the policy takes no share of that.",
+      "    Compare it with what was given back at the cancel and after it, leaving out account credit the",
+      "    booking had used and got back. Up to that figure was right and nothing is owed. Only what is",
+      "    above it was given twice: work it out before asking anyone for money;",
       "  - a #3640 loss that a later close's or shortfall's cash masked: it counts here, not above;",
       "  - on a payment with several charges, a close and a counted card refund that paid the same",
       "    charge (the member paid twice): see Stuck States' \"paid twice\" list. A late card refund",
@@ -379,7 +395,9 @@ export function formatRefundedTotalShortfallReport(
   if (result.findings.length > 0) {
     lines.push(
       "",
-      "Each shortfall is refundable headroom that may not really be there. Nothing here is repaired; a person decides."
+      "A shortfall on a booking that is not cancelled is refundable headroom that may not really be there. On a cancelled",
+      "one with invoice corrections it is what its payment records lack, not money anyone owes. Nothing here is repaired;",
+      "a person decides."
     );
   }
   return lines.join("\n");

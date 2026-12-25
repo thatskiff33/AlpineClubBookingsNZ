@@ -152,18 +152,26 @@ async function paymentAs(payment: Parameters<PrismaClient["payment"]["update"]>[
 
 const cancelNow = () => bookingCancel.cancelBooking(BOOKING_ID, MEMBER_ID, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card");
 
-/** An organisation's booking, cancelled unpaid with its $100 correction in Xero: no cancel is left to fold what a late settle counts. */
-async function organisationCancelledUnpaid(): Promise<void> {
+/** An organisation's unpaid booking with its $100 correction in Xero. */
+async function organisationUnpaid(booking: { status: "CANCELLED" | "PAYMENT_PENDING" }): Promise<void> {
   await bookInvoicedAndCutTo(20_000);
   await queueModificationNote(CORRECTION, 10_000, { noteWording: "invoice-correction" });
   await syncNote(CORRECTION, 10_000);
   await prisma.organisation.upsert({ where: { id: ORGANISATION_ID }, create: { id: ORGANISATION_ID, name: "Race 1068 School" }, update: {} });
-  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID, status: "CANCELLED" } });
+  await prisma.booking.update({ where: { id: BOOKING_ID }, data: { memberId: null, organisationId: ORGANISATION_ID, ...booking } });
 }
 
+/** That booking cancelled: no cancel is left to fold what a late settle counts. */
+const organisationCancelledUnpaid = () => organisationUnpaid({ status: "CANCELLED" });
+
 /** `cashCents` arrives for it and is settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
-async function lateCash(cashCents: number): Promise<void> {
-  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { refundedAmountCents: 2_500 } });
+async function lateCash(cashCents: number, stored: Parameters<PrismaClient["payment"]["update"]>[0]["data"] = { refundedAmountCents: 2_500 }): Promise<void> {
+  await prisma.payment.update({ where: { id: PAYMENT_ID }, data: stored });
+  await deliverCash(cashCents);
+}
+
+/** Xero's report of that cash, first or again. */
+async function deliverCash(cashCents: number): Promise<void> {
   const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
   const invoice = {
     invoiceID: INVOICE_ID, invoiceNumber: "INV-4449", status: "PAID", amountPaid: cashCents / 100, total: 300,
@@ -171,6 +179,26 @@ async function lateCash(cashCents: number): Promise<void> {
   } as unknown as Invoice;
   await syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID], CLUB_FORMAT_TEST);
 }
+
+const rowsNow = async () =>
+  prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: { id: "asc" }, select: { id: true, amountCents: true, refundedAmountCents: true, status: true } });
+
+/** An older $50 card charge whose refund an open recovery row still has to send. */
+async function cardChargeOwedBack() {
+  const paymentIntentId = "pi_race_1068_owed";
+  const charge = await prisma.paymentTransaction.create({
+    data: { paymentId: PAYMENT_ID, kind: "ADDITIONAL", source: "STRIPE", stripePaymentIntentId: paymentIntentId, amountCents: 5_000, status: "SUCCEEDED", reason: "race_1068_owed", createdAt: new Date("2026-06-01T00:00:00.000Z") },
+  });
+  await prisma.paymentRecoveryOperation.create({
+    data: {
+      type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentIntentId, amountCents: 5_000,
+      allocationPlan: [{ paymentTransactionId: charge.id, amountCents: 5_000 }], idempotencyKey: "race-1068-owed-refund",
+    },
+  });
+  return { charge };
+}
+
+const chargeRefundedCents = async (id: string) => (await prisma.paymentTransaction.findUniqueOrThrow({ where: { id }, select: { refundedAmountCents: true } })).refundedAmountCents;
 
 /** The one hand-back task the late cash raised, closed as paid by the REAL closer. */
 async function closeHandBackTask(cents: number): Promise<void> {
@@ -399,7 +427,11 @@ async function closeHandBackTask(cents: number): Promise<void> {
       expect(await excessMarkers()).toMatchObject([{ amountCents: 5_000 }]);
     });
 
-    it("MUTATION VOID HELD OPEN, THEN THE ASK: an ask that queues on the Payment row while the void's status write is uncommitted reads the link it leaves, and stores $0", async () => {
+    // One case each: a second waiter on the row would queue behind the first, not behind the void.
+    it.each([
+      { name: "THE ASK: an ask", write: () => askFifty() },
+      { name: "A RECOUNT: a recount alone", write: () => recount() },
+    ])("MUTATION VOID HELD OPEN, THEN $name that queues on the Payment row while the void's status write is uncommitted reads the link it leaves, and stores $$0", async ({ write }) => {
       await keptThenRaised();
       const retire = await import("@/lib/xero-inbound/retire-unlisted-credit-note-allocations");
       const { decideBankTransferRefundedTotal } = retire;
@@ -417,22 +449,22 @@ async function closeHandBackTask(cents: number): Promise<void> {
       });
       const repairs = await parkLaterRepairs("status write");
       const voiding = voidNote(CORRECTION, 10_000);
-      let asking: Promise<unknown> | null = null;
+      let writing: Promise<unknown> | null = null;
       try {
         await until(() => voidPid > 0);
-        asking = askFifty();
+        writing = write();
         await untilQueuedBehind(voidPid);
         // Queued before the void is in: the committed links still count the correction.
         expect(await fixture.correctionCounts()).toBe(true);
         expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 10_000 });
         commit();
-        await asking;
+        await writing;
         expect(await fixture.correctionCounts()).toBe(false);
         expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 0, status: "SUCCEEDED" });
       } finally {
         commit();
         repairs.release();
-        await asking?.catch(() => undefined);
+        await writing?.catch(() => undefined);
         await voiding;
         repairs.restore();
         held.mockRestore();
@@ -570,6 +602,87 @@ async function closeHandBackTask(cents: number): Promise<void> {
       await recount();
       expect(await paymentFigures()).toMatchObject({ refundedAmountCents: total });
     });
+
+    it("MUTATION LATE CASH, STORED ALREADY: $100 on an unpaid transfer already marked failed, then $50: $150 in all once handed back, and after a recount", async () => {
+      await organisationCancelledUnpaid();
+      await lateCash(5_000, { refundedAmountCents: 10_000, status: "FAILED" });
+      expect(await rowsRefundedCents()).toBe(10_000);
+      await closeHandBackTask(5_000);
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 15_000 });
+      await recount();
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 15_000 });
+    });
+
+    // Receipts of $100 and $200: no one of them holds the last two hand-backs.
+    it.each(
+      [20_000, 25_000, 30_000].flatMap((cash) => (["older", "newer"] as const).map((small) => ({ cash, small }))),
+    )("MUTATION LATE CASH, TWO RECEIPTS: $cash cents over two receipts, the smaller one the $small, is handed back in full", async ({ cash, small }) => {
+      await organisationCancelledUnpaid();
+      await prisma.paymentTransaction.update({ where: { id: PRIMARY_ID }, data: { amountCents: 20_000, createdAt: new Date("2026-06-15T00:00:00.000Z") } });
+      await prisma.paymentTransaction.create({
+        data: {
+          id: "race-1068-second-receipt", paymentId: PAYMENT_ID, kind: "PRIMARY", source: "INTERNET_BANKING", amountCents: 10_000, status: "PENDING", reference: "BOOKING-RACE4449",
+          reason: "internet_banking_booking_payment", xeroInvoiceId: INVOICE_ID, xeroInvoiceNumber: "INV-4449", createdAt: new Date(small === "older" ? "2026-06-01T00:00:00.000Z" : "2026-06-20T00:00:00.000Z"),
+        },
+      });
+      await lateCash(cash);
+      expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
+      expect(await rowsRefundedCents()).toBe(Math.min(10_000, 30_000 - cash));
+      await closeHandBackTask(cash);
+      expect(await rowsRefundedCents()).toBe(30_000);
+      await recount();
+      expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
+    });
+
+    it("LATE CASH, DELIVERED AGAIN: the same report before and after the task is closed changes nothing", async () => {
+      await organisationCancelledUnpaid();
+      await lateCash(5_000);
+      const settled = [await paymentFigures(), await rowsNow()];
+      await deliverCash(5_000);
+      expect([await paymentFigures(), await rowsNow()]).toEqual(settled);
+      await closeHandBackTask(5_000);
+      const closed = [await paymentFigures(), await rowsNow()];
+      await deliverCash(5_000);
+      expect([await paymentFigures(), await rowsNow()]).toEqual(closed);
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(1);
+      await recount();
+      expect(await paymentFigures()).toMatchObject({ refundedAmountCents: 15_000 });
+    });
+
+    it("MUTATION LATE CASH, CARD REFUND OWED: a card charge whose own refund is still to be sent takes none of the correction, and the cash is handed back", async () => {
+      await organisationCancelledUnpaid();
+      const { charge } = await cardChargeOwedBack();
+      await lateCash(20_000);
+      expect(await rowsRefundedCents()).toBe(10_000);
+      expect(await chargeRefundedCents(charge.id)).toBe(0);
+      await closeHandBackTask(20_000);
+      expect(await chargeRefundedCents(charge.id)).toBe(0);
+      expect(await rowsRefundedCents()).toBe(30_000);
+    });
+
+    it("MUTATION NO BEDS LEFT: the settle cancels the organisation's booking and folds the correction, so $200 handed back leaves nothing to appeal for", async () => {
+      await organisationUnpaid({ status: "PAYMENT_PENDING" });
+      const capacity = await import("@/lib/capacity");
+      const full = vi.spyOn(capacity, "checkCapacityForGuestRanges").mockResolvedValue({ available: false, minAvailable: 0, nightDetails: [] });
+      try {
+        await lateCash(20_000, { refundedAmountCents: 2_500, internetBankingHoldSlots: false });
+      } finally {
+        full.mockRestore();
+      }
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      expect(await rowsRefundedCents()).toBe(10_000);
+      expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
+      // No task is raised here, so the officer's record of the hand-back is written as its writers write it.
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(0);
+      const settled = await rowsNow();
+      await deliverCash(20_000);
+      expect(await rowsNow()).toEqual(settled);
+      await handBack(20_000);
+      expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
+      await recount();
+      expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
+      expect(await appealCeilingCents()).toBe(0);
+    });
   });
 
   describe("payments an older release left wrong", () => {
@@ -591,15 +704,18 @@ async function closeHandBackTask(cents: number): Promise<void> {
     });
 
     it.each([
-      { policy: "100%", credited: 25_000, cancel: expectCancelCredits, short: 5_000 },
-      { policy: "50%", credited: 12_500, cancel: expectHalfPolicyCancelCredits, short: 10_000 },
-    ])("MUTATION AUDIT, CANCELLED: a $policy cancel over a dropped correction is still listed after a recount and once the credit's own note is in Xero", async ({ credited, cancel, short }) => {
+      { policy: "100%", price: 25_000, credited: 25_000, cancel: expectCancelCredits },
+      { policy: "100%", price: 28_000, credited: 28_000, cancel: expectCancelCredits },
+      { policy: "100%", price: 30_000, credited: 30_000, cancel: expectCancelCredits },
+      { policy: "50%", price: 25_000, credited: 12_500, cancel: expectHalfPolicyCancelCredits },
+    ])("MUTATION AUDIT, CANCELLED: a $policy cancel over a dropped correction, crediting $credited cents, is listed $100 short, still after a recount and once the credit's own note is in Xero", async ({ price, credited, cancel }) => {
       await keptThenRaised();
+      await priceNow(price);
       await droppedByAnOldRecount();
       await cancel(credited);
       const listed = [{
-        invoiceCorrectionCents: 10_000, recountedCents: 0, cancelledRowsCents: credited, accountCreditCents: credited, expectedFloorCents: credited + 10_000 > 30_000 ? 30_000 : credited + 10_000,
-        shortfallCents: short, attributableCents: 0, unattributedCents: short,
+        invoiceCorrectionCents: 10_000, recountedCents: 0, cancelledRowsCents: credited, accountCreditCents: credited, expectedFloorCents: credited + 10_000,
+        shortfallCents: 10_000, attributableCents: 0, unattributedCents: 10_000,
       }];
       expect(await audited()).toMatchObject(listed);
       await recount();
@@ -656,13 +772,16 @@ async function closeHandBackTask(cents: number): Promise<void> {
       expect(await both(payment)).toEqual([false, false]);
     });
 
-    it("AUDIT, CANCELLED RIGHT: a cancel that counted the correction once is not listed", async () => {
+    it.each([
+      { policy: "100%", credited: 20_000, cancel: expectCancelCredits },
+      { policy: "50%", credited: 10_000, cancel: expectHalfPolicyCancelCredits },
+    ])("AUDIT, CANCELLED RIGHT: a $policy cancel that counted the correction once is not listed", async ({ credited, cancel }) => {
       await keptThenRaised();
       await askFifty();
-      await expectHalfPolicyCancelCredits(10_000);
+      await cancel(credited);
       expect(await audited()).toEqual([]);
       expect(await audited("aboveRecount")).toEqual([]);
-      await accountCreditNoteLands(10_000);
+      await accountCreditNoteLands(credited);
       expect(await audited()).toEqual([]);
       expect(await audited("aboveRecount")).toEqual([]);
     });

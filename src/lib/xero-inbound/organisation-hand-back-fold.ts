@@ -1,29 +1,54 @@
-import type { Prisma } from "@prisma/client";
+import { PaymentStatus, type Prisma } from "@prisma/client";
+import { readHandBackAllocationHeldBack } from "@/lib/card-plan-held-back";
 import { writeMirrorRefundIntoLedger } from "@/lib/mirror-refund-fold-write";
-import { readSupersededCaptureHeldBack } from "@/lib/superseded-capture-hold-back";
+import { CAPTURED_TRANSACTION_STATUS_LIST } from "@/lib/payment-transaction-status";
 
 /**
- * ALP-1068 (`INV-PAY-126`): cash that arrives for an organisation's booking
- * already CANCELLED can be settled at the stored figure with an invoice
- * correction counted, and no cancel is left to fold it onto the rows. The task
- * raised beside this call pays the cash back, and closing it writes those cents
- * to a row, where a recount of a cancelled booking would take the correction to
- * be already. So the correction is folded here, as a cancel folds it.
+ * ALP-1068 (`INV-PAY-126`): an organisation's cash is handed back by hand, and
+ * recording that writes it to the rows, where a recount of a CANCELLED booking
+ * takes a counted invoice correction to be already. Two settles leave or find
+ * such a booking CANCELLED with no cancel to fold the correction: cash that
+ * arrives after the cancel, and cash that arrives when the beds are gone. So it
+ * is folded here, as a cancel folds it.
  *
- * `handBackCents` are kept free on the receipt, so closing the task never fails
- * for want of room. On a receipt handed back in full nothing is left to fold,
- * and the rows' own total is the payment.
+ * What is folded is the smaller of what no row shows (the stored total less the
+ * rows' refunds) and the room left on the captured rows once `handBackCents`
+ * and the cash already held for something else are kept free. That is the room
+ * the hand-back's own close asks for, read the same way
+ * (`readHandBackAllocationHeldBack`, then every captured row together), so the
+ * close never fails because of the fold. Handed back in full, nothing is left
+ * to fold and the rows' own total is the payment.
  *
- * Runs in the settle's transaction, which holds `lock(1)` and the Payment row
- * and has written the receipt and the payment's columns; no lock of its own.
+ * Decided on those figures, not on the payment's status: a transfer cancelled
+ * unpaid can reach here with its correction stored already. The caller must not
+ * call it twice for one receipt, as the hand-back may have been closed between.
+ *
+ * Runs in the settle's transaction, which holds `lock(1)` (asserted by that
+ * read) and the Payment row and has written the receipts and the payment's
+ * columns; no lock of its own.
  */
 export async function foldCorrectionBesideHandBack(
   tx: Prisma.TransactionClient,
-  { paymentId, receiptRowId, handBackCents }: { paymentId: string; receiptRowId: string | undefined; handBackCents: number },
+  { paymentId, handBackCents }: { paymentId: string; handBackCents: number },
 ): Promise<void> {
-  if (!receiptRowId) return;
-  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: { id: true, status: true, refundedAmountCents: true } });
-  const { byTransaction } = await readSupersededCaptureHeldBack(tx, paymentId);
-  const heldBackByTransaction = new Map(byTransaction).set(receiptRowId, (byTransaction.get(receiptRowId) ?? 0) + handBackCents);
-  await writeMirrorRefundIntoLedger(tx, payment, heldBackByTransaction);
+  const { refundedAmountCents, transactions } = await tx.payment.findUniqueOrThrow({
+    where: { id: paymentId },
+    select: {
+      refundedAmountCents: true,
+      transactions: { where: { status: { in: [...CAPTURED_TRANSACTION_STATUS_LIST] } }, select: { id: true, amountCents: true, refundedAmountCents: true } },
+    },
+  });
+  const rowsRefundedCents = transactions.reduce((sum, row) => sum + row.refundedAmountCents, 0);
+  if (refundedAmountCents <= rowsRefundedCents) return;
+  const { byTransaction } = await readHandBackAllocationHeldBack(tx, paymentId, true);
+  const roomCents = transactions.reduce((sum, row) => sum + Math.max(0, row.amountCents - row.refundedAmountCents - (byTransaction.get(row.id) ?? 0)), 0);
+  const foldCents = Math.min(refundedAmountCents - rowsRefundedCents, roomCents - handBackCents);
+  if (foldCents <= 0) return;
+  // The shared walk, asked for exactly these cents: what it is handed is a payment partly refunded by the rows and
+  // the fold, so its own rule of which payments fold stays as the paid and group cancels rely on it.
+  await writeMirrorRefundIntoLedger(
+    tx,
+    { id: paymentId, status: PaymentStatus.PARTIALLY_REFUNDED, refundedAmountCents: rowsRefundedCents + foldCents },
+    byTransaction,
+  );
 }

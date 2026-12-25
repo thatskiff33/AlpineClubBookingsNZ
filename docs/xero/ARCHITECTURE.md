@@ -2747,7 +2747,7 @@ note's own sync does all three.
 
 **Once the booking is cancelled** no correction is added beside the rows, because
 it is on them by then. The total is the rows, or what the links count in all
-where that is higher: $300 of notes on $250 of rows is $300. Four writers put it
+where that is higher: $300 of notes on $250 of rows is $300. Five writers put it
 on the rows, each in the transaction that leaves, or finds, the booking
 cancelled:
 
@@ -2756,14 +2756,23 @@ cancelled:
 - the cancel of a transfer already refunded in full, which gives nothing back
   but would otherwise let the total fall and offer the correction for refund;
 - cash settled for an organisation's booking already cancelled, beside the
-  hand-back task it raises.
+  hand-back task it raises;
+- cash settled for an organisation's booking whose beds are gone, which that
+  settle cancels.
+
+The last two put on the rows only what fits beside the cash to be handed back, so
+recording the hand-back is never refused because of it.
 
 **Limits.** Three corrections are never put on the rows: one first counted after
-the cancel, one counted when cash is settled for a member's cancelled booking
-(that cash becomes account credit and writes no row), and one on a transfer
-refunded in full that an earlier release cancelled. Nothing shows unless a refund
-is later written to a row; the total then reads low until that refund's own note
-is in Xero. A correction voided in Xero after it went onto the rows stays there.
+the cancel, one counted when cash is settled for a member's booking that is
+cancelled, before or by that settle (the cash becomes account credit and writes
+no row), and one on a transfer refunded in full that an earlier release
+cancelled. A refund on a row, written before or after the correction was counted,
+then leaves the total low by at most the correction until that refund's own note
+is in Xero. A cancel that rightly credited $200 of $300 before a $100 correction
+was read shows $200 refunded, with $100 still offered, from the moment it
+commits. Approve no refund appeal on the booking until the note is there. A
+correction voided in Xero after it went onto the rows stays there.
 
 Payments an earlier release left short are put right by their next recount or
 note sync, unless the booking was cancelled first:
