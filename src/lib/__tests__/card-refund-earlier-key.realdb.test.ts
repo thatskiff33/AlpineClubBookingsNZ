@@ -784,6 +784,61 @@ async function resentTwice(debt: Debt) {
         }
       });
 
+      describe("the row closed on the app's own refund, and the dashboard one recorded afterwards on no debt", () => {
+        async function closedOnTheAppsOwn() {
+          const debt = await owedCardRefund(journal);
+          const provider = stripe(debt, { lostReplies: 1 });
+          expect(await run(debt.operationId)).toBe("failed");
+          expect(await run(debt.operationId)).toBe("succeeded");
+          asSent(provider);
+          const own = provider.made[0]!;
+          const dashboard = listed(debt, "dashboard", { created: refundCreatedSeconds + 5 });
+          provider.elsewhere.push(dashboard);
+          await webhook(debt, [own, dashboard]);
+          expect([provider.made.length, has(provider), await refundedCents(debt), await openRows(debt)]).toEqual([1, 2 * OWED, 2 * OWED, []]);
+          return { debt, provider, own, dashboard };
+        }
+
+        it("holds 40.00 for an officer, and sends nothing, when only the app's own fails: 40.00 of 40.00 is back", async () => {
+          const { debt, provider, own } = await closedOnTheAppsOwn();
+          await fails(debt, provider, own.id);
+          const held = await raisedFor(own.id);
+          expect(held).toMatchObject({ attempts: 5, lastError: expect.stringContaining("may already have paid the member what it was for") });
+          await sendAll(debt);
+          expect([provider.made.length, has(provider), await refundedCents(debt), await owedNow(debt)]).toEqual([1, OWED, OWED, [OWED]]);
+        });
+
+        it("owes nothing when only the dashboard one fails: 40.00 of 40.00 is back", async () => {
+          const { debt, provider, dashboard } = await closedOnTheAppsOwn();
+          await fails(debt, provider, dashboard.id);
+          await sendAll(debt);
+          expect([provider.made.length, has(provider), await openRows(debt)]).toEqual([1, OWED, []]);
+        });
+
+        it.each([
+          ["the app's own first", false, (own: string, dashboard: string) => [[own], [dashboard]]],
+          ["the dashboard's first", true, (own: string, dashboard: string) => [[dashboard], [own]]],
+          ["both in one delivery", true, (own: string, dashboard: string) => [[own, dashboard]]],
+        ] as const)("owes 40.00 once when both fail: %s, sent: %s", async (_order, sent, order) => {
+          const { debt, provider, own, dashboard } = await closedOnTheAppsOwn();
+          for (const ids of order(own.id, dashboard.id)) await failsTogether(debt, provider, ids);
+          expect([has(provider), await owedNow(debt)]).toEqual([0, [OWED]]);
+          await sendAll(debt);
+          expect([has(provider), await owedNow(debt)]).toEqual(sent ? [OWED, []] : [0, [OWED]]);
+        });
+
+        it("sends 40.00 again when an officer has said the dashboard one paid none of the debts here", async () => {
+          const { debt, provider, own, dashboard } = await closedOnTheAppsOwn();
+          await db.cardRefundDashboardAnswer.create({
+            data: { paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, stripeRefundId: dashboard.id, amountCents: OWED, answered: true, source: "officer", answeredByMemberId: names.officerId },
+          });
+          await fails(debt, provider, own.id);
+          await sendAll(debt);
+          // What it was for is the officer's to say, so the 40.00 of the app's own is owed beside it.
+          expect([provider.made.length, has(provider), await openRows(debt)]).toEqual([2, 2 * OWED, []]);
+        });
+      });
+
       /**
        * 100.00 paid, and an edit owes 40.00. The app's refund and a dashboard one both go through, the dashboard one marked on
        * the row. A cancellation then refunds the 20.00 left, so both have been spent on it.
@@ -852,6 +907,105 @@ async function resentTwice(debt: Debt) {
         // At most the 80.00 is sent, and what is not sent still reads as owed.
         expect(has(provider) + (await owedNow(debt)).reduce((sum, cents) => sum + cents, 0)).toBe(CHARGED);
       });
+    });
+  });
+
+  /**
+   * The same 40.00 debt through random orders of events: runs, lost replies, a dashboard refund, webhooks, failures in one
+   * delivery or two, a bank payment by an officer, and a cancellation of the whole booking. Stripe refuses to refund more
+   * than it was paid. Whatever the order, the app sends nothing that takes the member past what they are due, and what
+   * they are short of is on an open row.
+   */
+  describe.each([1, 2, 3, 4, 5, 6, 7, 8] as const)("random orders of events, seed %i", (seed) => {
+    it.each([["outside the journal", false], ["in the journal", true]] as const)("sends no debt twice and loses none, %s", async (_where, journal) => {
+      await db.cancellationPolicy.updateMany({ where: { lodgeId: names.lodgeId }, data: { refundPercentage: 100 } });
+      for (let round = 0; round < 6; round += 1) {
+        let state = (seed * 7_919 + round * 104_729 + (journal ? 1 : 0)) >>> 0;
+        const below = (limit: number) => {
+          state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+          return Math.floor((state / 2 ** 32) * limit);
+        };
+        const debt = await paidByCard(journal, 1_500);
+        await db.booking.update({ where: { id: debt.id }, data: { status: "PAID" } });
+        await owedEdit(debt, "edit", 0, journal ? CHARGED : undefined);
+        const keyed = below(3) > 0;
+        const made: Stripe.Refund[] = [];
+        const byKey = new Map<string, string>();
+        const steps: string[] = [];
+        const overpaid: string[] = [];
+        let due = OWED;
+        let bank = 0;
+        let cancelled = false;
+        const has = () => bank + made.reduce((cents, refund) => cents + (refund.status === "failed" ? 0 : refund.amount), 0);
+        const seconds = () => Math.floor(Date.now() / 1000);
+        stripeRaceHooks.refund = async (args) => {
+          const key = args.idempotencyKey ?? "";
+          const known = made.find((each) => each.id === byKey.get(key));
+          if (known) return known;
+          const byCard = has() - bank;
+          if (byCard + args.amountCents > CHARGED) throw new Error("Refund amount is greater than unrefunded amount on charge");
+          // The runner takes a throw here for Stripe's, so it is kept for the end.
+          if (has() + args.amountCents > due) overpaid.push(`${has()} + ${args.amountCents} of ${due}: ${steps.join(", ")}`);
+          const { [REFUND_SLICE_KEY_METADATA]: _key, ...unkeyed } = (args.metadata ?? {}) as Stripe.Metadata;
+          const refund = listed(debt, `r${made.length + 1}`, { amount: args.amountCents, metadata: keyed ? (args.metadata as Stripe.Metadata) : unkeyed, created: seconds() });
+          made.push(refund);
+          byKey.set(key, refund.id);
+          if (made.length === 1 || below(4) === 0) throw new Error("socket hang up");
+          return refund;
+        };
+        stripeRaceHooks.listRefunds = vi.fn(async () => [...made]);
+        const runAll = async () => { for (const { id } of await openRows(debt)) await run(id); };
+        const record = () => (made.length ? webhook(debt, [...made]) : Promise.resolve());
+        const fail = async (ids: string[]) => {
+          made.forEach((refund, at) => { if (ids.includes(refund.id)) made[at] = { ...refund, status: "failed" }; });
+          const deliver = () => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...made] });
+          // A row still waiting for its first run refuses the delivery, and Stripe makes it again.
+          await deliver().catch(async (error: Error) => {
+            if (error.name !== "FailedLaterRefundHeldError") throw error;
+            await runAll();
+            await deliver();
+          });
+        };
+        const step = async (name: string, act: () => Promise<unknown>) => {
+          steps.push(name);
+          vi.setSystemTime(new Date(Date.now() + 60_000));
+          await act();
+        };
+        await step("run", runAll);
+        for (let event = 0; event < 7; event += 1) {
+          const standing = made.filter((refund) => refund.status !== "failed");
+          const pick = below(8);
+          if (pick <= 1) await step("run", runAll);
+          else if (pick === 2) await step("webhook", record);
+          else if (pick === 3 && !made.some(({ id }) => id.endsWith("dashboard")) && has() - bank + OWED <= CHARGED) {
+            made.push(listed(debt, "dashboard", { created: seconds() }));
+            await step("dashboard", record);
+          } else if ((pick === 4 || pick === 5) && standing.length > 0) {
+            const refund = standing[below(standing.length)]!;
+            await step(`fails ${refund.id.split("_").at(-1)}`, () => fail([refund.id]));
+          } else if (pick === 6 && standing.length > 1) await step("fail together", () => fail(standing.slice(0, 2).map(({ id }) => id)));
+          else if (pick === 7 && !cancelled) {
+            cancelled = true;
+            due = CHARGED;
+            await step("cancel", () => cancel.cancelBooking(debt.id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card"));
+          } else if (pick === 3 && bank === 0 && due - has() >= OWED) {
+            const [held] = (await anotherWay.listDeadCardRefunds()).filter(({ bookingId, owedCents }) => bookingId === debt.id && owedCents === OWED);
+            if (held) await step("bank", async () => { await paidAnotherWay(held.operationId); bank += OWED; });
+          }
+        }
+        await step("webhook", record);
+        for (let again = 0; again < 3; again += 1) await step("run", runAll);
+        const owedOnRows = (await Promise.all((await openRows(debt)).map(({ id }) => stillOwed(debt, id)))).reduce((sum, cents) => sum + cents, 0);
+        // A dashboard refund that was the answer to no debt here is no row's when it fails: the officers are told, and pay it by bank.
+        const told = await db.auditLog.count({ where: { action: "booking-payment.card-refund.failed-later-not-resent", entityId: `re_${debt.id}_dashboard`, summary: { contains: "did not make it for this booking" } } });
+        const owed = owedOnRows + (told > 0 && cancelled ? OWED : 0);
+        const what = `${keyed ? "keyed" : "unkeyed"}: ${steps.join(", ")}`;
+        const short = Math.max(0, due - has());
+        expect(overpaid).toEqual([]);
+        expect(owed, `short ${short}: ${what}`).toBeGreaterThanOrEqual(short);
+        // With no cancellation there is one debt, so it is owed once, never more.
+        if (!cancelled) expect(owed, `owed twice: ${what}`).toBeLessThanOrEqual(OWED);
+      }
     });
   });
 

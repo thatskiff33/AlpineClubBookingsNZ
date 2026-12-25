@@ -1,5 +1,7 @@
 import type { PaymentRecoveryOperation } from "@prisma/client";
 
+import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
+import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import {
   attributeRecordedRefunds,
@@ -20,7 +22,7 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  *
  * Stripe can make the app's own refund and lose its reply. An officer refunds the same amount in the Stripe dashboard,
  * and the debt closes on that one. The debt has then been paid twice, and it is owed again only once both have failed.
- * These two readings say who else pays, or already owes, the debt a failed refund was made for, by the marks on the rows
+ * These readings say who else pays, or already owes, the debt a failed refund was made for, by the marks on the rows
  * and the attribution the owed figure runs. Pure: the failed-later writer (`card-refund-failed-later.ts`) decides.
  */
 type Row = PaymentRecoveryOperation;
@@ -30,6 +32,9 @@ type Debt = { paymentTransactionId: string; amountCents: number };
 const isOpen = (row: { status: string }) => isOpenCardRefundOperationStatus(row.status);
 const sameDebt = (a: Debt, b: Debt) => a.paymentTransactionId === b.paymentTransactionId && a.amountCents === b.amountCents;
 const at = (operationId: string, sliceIndex: number) => `${operationId}/${sliceIndex}`;
+
+/** Whether Stripe made it no earlier than the row was raised, whenever the row closed. */
+const madeSinceRaised = (row: Row, refund: Payment["refunds"][number]) => operationWindowTakes({ createdAt: row.createdAt, status: "PENDING", succeededAt: null }, refund);
 
 /** The refund that fills each slice, by the owed figure's attribution. */
 function refundBySlice(payment: Payment): Map<string, string> {
@@ -70,7 +75,7 @@ export function failedRefundDebtStillPaid({
   const rows = payment.recoveryOperations;
   const made = payment.refunds.find((each) => each.stripeRefundId === refund.id);
   // Two edits' refunds can carry the same metadata: a row raised after Stripe made this one did not send it.
-  const raisedBefore = (row: Row) => made === undefined || operationWindowTakes({ createdAt: row.createdAt, status: "PENDING", succeededAt: null }, made);
+  const raisedBefore = (row: Row) => made === undefined || madeSinceRaised(row, made);
   const fits = rows
     .filter((row) => senderIds.includes(row.id) && raisedBefore(row))
     .flatMap((row): Array<{ row: Row; slice: RefundAllocationSlice | null; sliceIndex: number; keyed: boolean }> => {
@@ -134,6 +139,25 @@ export function refundTakingFreedSlice(
   const was = paid as { status: string; succeededAt: Date | null } | null;
   if (was !== null && isOpen(was)) return null;
   return { stripeRefundId: takes, spent: was !== null && !recordedAfterClose(was, refund.createdAt), spareSince: refund.createdAt };
+}
+
+/**
+ * The mirror of a debt closed on a dashboard refund: it closed on the app's own, whose reply was lost, and an officer had
+ * refunded the same amount in the dashboard, which is marked on no row. Whether a refund of this charge and amount that still
+ * counts, made since one of these rows was raised, pays nothing the app knows of. It may have paid this debt, or have been
+ * for something else, so an officer checks. One an officer said paid none of the debts here is not one of them.
+ */
+export function equalRefundPaysNothingKnown(payment: Payment, { rowIds, debt, alsoFailing }: { rowIds: readonly string[]; debt: Debt; alsoFailing: ReadonlySet<string> }): boolean {
+  const raised = payment.recoveryOperations.filter((row) => rowIds.includes(row.id));
+  const placed = new Set([...refundBySlice(payment).values(), ...refundIdsMarkedOnRows(payment.recoveryOperations), ...refundsPlacedByMarkOnly(payment.dashboardRefundAnswers ?? []), ...alsoFailing]);
+  return payment.refunds.some(
+    (refund) =>
+      isCountedCardRefund(refund) &&
+      !placed.has(refund.stripeRefundId) &&
+      refund.paymentTransactionId === debt.paymentTransactionId &&
+      refund.amountCents === debt.amountCents &&
+      raised.some((row) => madeSinceRaised(row, refund)),
+  );
 }
 
 /** Whether one of these rows was raised for the same debt, by its charge and amount: another refund that paid it failed first. */

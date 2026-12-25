@@ -45,6 +45,14 @@
  *   owes or owed the debt itself, so nothing new is raised (the audit log says
  *   why); a bank transfer on it, or two debts that could each have made the
  *   refund, is HELD for a person as below.
+ * - **A debt refunded twice** (#5535, `card-refund-debt-still-paid.ts`): the
+ *   app's own refund, whose reply was lost, and a dashboard refund that answered
+ *   it. It is owed once both have failed, on one row. While one of them counts,
+ *   or a row already owes the debt, the other's failure raises nothing. HELD as
+ *   below where only the amounts say another refund paid it, or where the
+ *   booking was cancelled, edited or refunded while both counted
+ *   (`card-refund-counted-while-sized.ts`): that used the second refund, so the
+ *   member may be short of it.
  *
  * NEVER RE-SENT AUTOMATICALLY, raised dead (attempts spent) for the treasurer's
  * "Paid another way" (#3372) and alerted: a retry that failed later too (a card
@@ -80,7 +88,7 @@ import {
 import { createAuditLog } from "@/lib/audit";
 import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
-import { failedRefundDebtStillPaid, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
@@ -376,10 +384,14 @@ async function findOwner(
     const filledBy = answeredBy?.id ?? filled?.operation.id ?? null;
     const undoneFrom = filledBy ? await undoneMatchRowIds(tx, rows, filledBy) : [];
     const raisedForThem = rowsRaisedFor(rows, [filledBy, ...undoneFrom, ...senderIds]);
+    // Asked for the app's own refund only: where a dashboard one fails, the runner finds the app's in Stripe's list before it
+    // sends, and names it for the officer (`earlierKeyRefundsToHold`).
+    const equalStands = (rowIds: string[]) =>
+      refund.metadata?.bookingId === payment.bookingId && equalRefundPaysNothingKnown(failed, { rowIds, debt: { paymentTransactionId, amountCents: refund.amount }, alsoFailing });
     if (answeredBy) {
       // The app's own refund for the same debt may have failed first, and be owed on a row of its own already.
       const owedTwice = raisedForSameDebt(rows, rowsRaisedFor(rows, [answeredBy.id, ...undoneFrom]), { paymentTransactionId, amountCents: refund.amount });
-      return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: owedTwice ? "unclear" : null, owingMore: [], recordedAt };
+      return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: owedTwice || equalStands([answeredBy.id, ...undoneFrom]) ? "unclear" : null, owingMore: [], recordedAt };
     }
     const sent = { id: refundId, paymentTransactionId, amountCents: refund.amount, sliceKey: refund.metadata?.[REFUND_SLICE_KEY_METADATA], recordedAt };
     const movedDebt = await whereMovedDebtIs({
@@ -391,7 +403,8 @@ async function findOwner(
       paidAnotherWay: (operationIds) => closedPaidAnotherWay(tx, operationIds),
     });
     const stillPaid = movedDebt === null ? failedRefundDebtStillPaid({ payment: failed, senderIds, refund: sent, alsoFailing }) : null;
-    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, stillPaid, owingMore: openRowsOwingMore(counted, failed), recordedAt };
+    const owedUnlessSpare = movedDebt === null && stillPaid === null && equalStands([...senderIds, ...(filledBy ? [filledBy] : []), ...undoneFrom]) ? "unclear" : stillPaid;
+    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, stillPaid: owedUnlessSpare, owingMore: openRowsOwingMore(counted, failed), recordedAt };
   }
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null, failed };
 }
