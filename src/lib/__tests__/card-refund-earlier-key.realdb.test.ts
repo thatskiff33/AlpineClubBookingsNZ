@@ -961,7 +961,8 @@ async function resentTwice(debt: Debt) {
           if (byCard + args.amountCents > CHARGED) throw new Error("Refund amount is greater than unrefunded amount on charge");
           // The runner takes a throw here for Stripe's, so it is kept for the end.
           if (has() + args.amountCents > due) overpaid.push(`${has()} + ${args.amountCents} of ${due}: ${steps.join(", ")}`);
-          const { [REFUND_SLICE_KEY_METADATA]: _key, ...unkeyed } = (args.metadata ?? {}) as Stripe.Metadata;
+          const unkeyed = { ...(args.metadata as Stripe.Metadata) };
+          delete unkeyed[REFUND_SLICE_KEY_METADATA];
           const refund = listed(debt, `r${made.length + 1}`, { amount: args.amountCents, metadata: keyed ? (args.metadata as Stripe.Metadata) : unkeyed, created: seconds() });
           made.push(refund);
           byKey.set(key, refund.id);
