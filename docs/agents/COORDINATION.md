@@ -126,7 +126,8 @@ permanent limit (#3905). The owner may set a higher or lower level for a period,
 an issue or a host, weighing independence, machine capacity, test load and review
 capacity; record that decision on the issue it covers.
 
-- **Two** substantial managed implementation tasks at once.
+- **Two** substantial managed implementation tasks at once. Sekreton tasks
+  follow Sekreton's own settings instead.
 - **One more UX task** only when its behaviour, schema and components are
   independent of both, and review capacity remains.
 - **One writer per shared financial invariant**, at any level.
@@ -277,6 +278,6 @@ one, and say so in your comment.
 
 ## Session hygiene (Claude Code)
 
-`/context` must list `CLAUDE.md` and `AGENTS.md`. Use `/usage` before a sizeable
-lane, `/clear` at a checkpoint, `/mcp` to drop connectors the task does not need
-and `/hooks` when a session misbehaves.
+`/context` must list `CLAUDE.md` and `AGENTS.md`. Use `/clear` at a checkpoint,
+`/mcp` to drop connectors the task does not need and `/hooks` when a session
+misbehaves.

@@ -2,7 +2,7 @@
 
 **Audience: agent.**
 
-Last reviewed **12 Nov 2026**. Owner decisions: #4429, #4452 and #4898; the parallel level comes from #4404.
+Last reviewed **12 Nov 2026**. Owner decisions: #4429, #4452, #4898 and the pop-up answers of 25 Dec 2026.
 
 This page is for any agent (Claude Code, Codex, or a fresh session) acting as the
 orchestrator for the Sekreton lane on `thatskiff33/AlpineClubBookingsNZ`.
@@ -44,34 +44,32 @@ below, and the log says which reason applies.
 ## Owner decisions in force
 
 Read each one at source. #4429 replaces the owner-decisions part of #4404's 26 Oct
-record. Only #4404's parallel level still applies.
+record.
 
-- Up to **3** Sekreton implementation tasks at once, on units that don't overlap.
-  One writer per shared financial invariant. One heavy local job (typecheck, full
-  suite, E2E, build) at a time on the host.
+- Sekreton's own settings limit how many tasks run; no number is kept here (owner,
+  25 Dec 2026). Units running together don't overlap. One writer per shared
+  financial invariant. One heavy local job (typecheck, full suite, E2E, build) at a
+  time on the host.
 - Owner decisions are batched into two review windows a day (06:00 and 21:00 NZ).
   Everything else proceeds without the owner.
-- AGENTS.md's 25% weekly usage reserve does not apply to this orchestrator (its
-  "bar Sekreton's orchestrator" carve-out, #4429). An unreadable allowance is
-  never a reason to stop starting units. Only a limit actually hit stops a pass
-  ("Hard limits").
 - A claim with no `LANE-SYNC:` or push for 72 hours is released automatically
   (owner decision, 28 Oct 2026, #4452). Run `pnpm run lanes:stale` on every pass
   and post the `RELEASE:` comments it lists.
 - No bug is parked: "every formerly parked Xero and payment bug is released"
   (owner, 11 Nov 2026, #4898).
-- "One orchestrator drives the Sekreton project, the cloud session. The local lane
-  stops starting or merging Sekreton tasks" (owner, 11 Nov 2026, #4898, #4480).
+- The cloud session and a session on the owner's computer may both start and merge
+  Sekreton tasks (owner, 25 Dec 2026, replacing the 11 Nov 2026 cloud-only rule in
+  #4898 and #4480). The `CLAIM:` check in "One pass" keeps them off the same unit.
 
 ## Where it runs
 
-**The claude.ai cloud session is the one orchestrator** (#4898, above). Routines fire
+**The claude.ai cloud session runs the scheduled passes** (#4898). Routines fire
 into it at :07 and :37, plus the digest. Each Routine's prompt names this page and says
 to run "One pass" exactly as written; it never lists its own focus issues, since
 priorities belong on this page and in the issues. Its handoff and log are signed
 `LANE-SYNC:` comments on #4450.
 
-Another host runs this loop only if the owner moves the orchestrator there. The
+Another host runs this scheduled loop only if the owner moves it there. The
 original runner: systemd user timers on the owner's WSL host, outside
 the repository so no tracked file holds credentials, each running `claude -p` under
 `flock` (passes at :07 and :37, the digest at 05:45 and 20:45). Its `state/` folder
@@ -108,7 +106,7 @@ events.
    and "Completion and Merge" steps 1–6, exactly as written there. The local checks
    in the gap table above are the ones Sekreton's sandbox can't run. After the merge,
    close the Sekreton task.
-5. **Fill slots.** Keep 3 units running whenever eligible work exists.
+5. **Fill slots.** While Sekreton has a free slot (`get_queue`), start eligible work.
    - **Order:**
      1. MERGE-READY, FINISH-PR, BLOCKED-now-unblocked;
      2. then fresh builds in this priority: #4451 group 1, the #4450 waves in order,
@@ -138,7 +136,7 @@ events.
    Act on a direct `thatskiff33` comment as the decision, record it in the issue body
    in the same sitting, and remove `needs-decision`.
 7. **Idle check, then log.** Before ending, count the units in flight.
-   - **Fewer than 3:** the log names every open issue that wasn't started, with its
+   - **A slot is free:** the log names every open issue that wasn't started, with its
      "Skip only for" reason. "Nothing changed" is not a reason.
    - **Log entry:** one line per action in `state/log.md`, or a signed `LANE-SYNC:`
      on #4450 in a cloud session. Keep it short; don't pad it.
@@ -151,7 +149,7 @@ An open issue is not started this pass only when one of these is true:
 - another lane holds a live claim (under 72 hours);
 - a recorded predecessor hasn't merged;
 - it would make a second writer on a money invariant already in flight;
-- 3 units are already running.
+- Sekreton has no free slot.
 
 "Not on the focus list", "waiting for go-ahead" and "usage unreadable" are not
 reasons.

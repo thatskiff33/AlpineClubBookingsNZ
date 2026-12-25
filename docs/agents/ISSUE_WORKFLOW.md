@@ -93,7 +93,7 @@ for example `codex/issue-812-payment-recovery-idempotency`.
 
 Do not bundle unrelated fixes or refactors (`AGENTS.md` → "Change
 discipline"): a defect the PR introduces or that blocks it is fixed in the PR;
-a pre-existing defect found nearby is filed as a new issue.
+a pre-existing defect found nearby is filed separately, as that section says.
 
 Open the PR from `.github/pull_request_template.md`, copying headings and labels
 verbatim with values on the label's line.
@@ -233,8 +233,8 @@ maintainer's pull requests merge into this repository's `main`.
   corrected if you still see A as right" is answered before the thread is
   treated as settled. It does not expire by being ignored.
 - **A reviewer's "follow-up, not a change to this decision" still has to be
-  filed.** `AGENTS.md` requires every follow-up named anywhere to exist as a
-  filed issue before its PR merges, and that binds a suggestion in a review
+  filed.** `AGENTS.md` requires every follow-up named anywhere to be filed
+  before its PR merges, and that binds a suggestion in a review
   comment as much as one you wrote yourself. Somebody offering a good idea
   modestly is the most likely to be dropped.
 - **Reply using the public handle.** A GitHub handle is a public identity and
@@ -280,7 +280,7 @@ sitting**: the decision at the top, the option list struck through, a link to th
 deciding comment. The body is what people read, so the body must carry the
 answer. An agent that records a decision and leaves the body presenting a
 settled question as open **has not finished the job**, in the same way that a
-follow-up left as comment prose instead of a filed issue is not filed.
+follow-up left as comment prose is not filed.
 
 This applies to a decision the owner made in chat, in a popup, or in a comment;
 to an orchestrator decision taken under delegated authority; and to a decision
@@ -403,7 +403,7 @@ finding is fixed and CI is green. It is the only post-PR evidence comment:
 - a PR touching money modules: `Money coverage ratchet: green` or `red`, why;
 - confirmation that no production credentials, production data, live providers
   or live webhooks were used;
-- residual risks (none open) and carry-forward issues, filed and linked. Once it
+- residual risks (none open) and carry-forwards, filed and linked. Once it
   is complete and clean, the PR merges under the `AGENTS.md` "Completion and
   Merge" merge gate (#3959); no owner Approve is needed, and `.github/CODEOWNERS`
   gates nothing. Name any open owner decision that holds it instead.
