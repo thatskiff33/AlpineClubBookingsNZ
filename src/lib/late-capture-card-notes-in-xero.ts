@@ -8,7 +8,7 @@
  */
 import type { Prisma } from "@prisma/client";
 import { CARD_REFUND_VOID_ANSWERS, type CardRefundVoidAnswer } from "@/lib/bank-refund-void-follow-up-copy";
-import { readBankRefundVoidMarker, readRefundNoteLinkRecordedCents, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
+import { readBankRefundVoidMarker, readRefundNoteLinkRecordedCents, readCardRefundVoidSettledCents, readCardRefundVoidShareCents } from "@/lib/bank-refund-void-marker";
 import { prisma } from "@/lib/prisma";
 import { lateCaptureIntentOfCardRefundOperation } from "@/lib/late-capture-paid-another-way";
 import { paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
@@ -155,12 +155,13 @@ function lateCaptureCardNoteRowsWhere(paymentId: string): Prisma.XeroSyncOperati
  *
  * #6010 (`INV-ADDPAY-069`): what an officer answered of a voided note is
  * settled, so it is not one to check first, nor is an unanswered send of the
- * same retry group; only what the note held beyond the answer still is. The
- * part answered "none needed" is told apart (`noneNeededCents`), since nothing
- * is recorded by hand for it.
+ * same retry group; only what the note held beyond the answer still is, and
+ * (ALP-1102) beyond what earlier answers, taken back since, gave a note of its
+ * own. The part answered "none needed" is told apart (`noneNeededCents`), since
+ * nothing is recorded by hand for it.
  */
 export async function readLateCaptureCardNotesInXero(paymentId: string, paymentIntentId: string, db: CardNoteStore = prisma) {
-  const { inXeroByNote, voidedByNote, voidedNoteIds, answers } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
+  const { inXeroByNote, voidedByNote, voidedNoteIds, answers, settledByNote } = await readLateCaptureCardNoteLinks(paymentId, paymentIntentId, db);
   const notes = await readLateCaptureCardNotes(paymentId, paymentIntentId, { withRetries: true }, db);
   const groupOf = refundNoteRetryGroups(notes);
   const notedGroups = new Set<string>();
@@ -193,7 +194,7 @@ export async function readLateCaptureCardNotesInXero(paymentId: string, paymentI
   const voidedByGroup = new Map<string, number>();
   const countedNoteIds = new Set<string>();
   let noneNeededCents = 0;
-  const unansweredCents = (noteId: string, cents: number) => Math.max(0, cents - (answers.get(noteId)?.answeredCents ?? 0));
+  const unansweredCents = (noteId: string, cents: number) => Math.max(0, cents - (settledByNote.get(noteId) ?? 0) - (answers.get(noteId)?.answeredCents ?? 0));
   const countNoneNeeded = (noteId: string) => {
     const answer = answers.get(noteId);
     if (answer?.outcome === "none-needed") noneNeededCents += answer.answeredCents;
@@ -334,5 +335,6 @@ async function readLateCaptureCardNoteLinks(paymentId: string, paymentIntentId: 
     const recordedCents = readRefundNoteLinkRecordedCents(link.metadata);
     if (recordedCents !== null) byNote?.set(link.xeroObjectId, recordedCents);
   }
-  return { inXeroByNote, voidedByNote, voidedNoteIds: voided, answers: voidedNoteAnswersOf(links, voided) };
+  const settledByNote = new Map(links.filter((link) => voided.has(link.xeroObjectId)).map((link) => [link.xeroObjectId, readCardRefundVoidSettledCents(link.metadata)]));
+  return { inXeroByNote, voidedByNote, voidedNoteIds: voided, answers: voidedNoteAnswersOf(links, voided), settledByNote };
 }

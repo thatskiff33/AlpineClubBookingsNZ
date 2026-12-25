@@ -273,6 +273,125 @@ let f: CardRefundVoidRaceFixture;
       });
     });
 
+    describe("a second failed refund's reversal numbered after the first: the voided note is never asked for more than its own refund", () => {
+      const A = `${P}-n50`;
+
+      /**
+       * A $50 (noted), B $30 and C $15 (each failed after its note, closed by bank, Xero refusing each reversal), and D $15, which
+       * their notes cover, so it has none. A's note is voided: $20 of it is uncovered. Returns B's and C's reversal rows.
+       */
+      async function twoFailedBesideVoidedFifty(): Promise<{ b: string; c: string }> {
+        await f.cardPayment();
+        for (const [id, cents] of [["n50", 5_000], ["n30", 3_000], ["n15", 1_500]] as const) {
+          await f.cardRefund(cents);
+          await f.note({ id: `${P}-${id}`, cents });
+        }
+        const refusedReversalOf = async (nth: number) => {
+          const { reversal } = await f.failAndCloseRefund(nth);
+          await f.prisma.xeroSyncOperation.update({ where: { id: reversal!.id }, data: { status: "FAILED", lastErrorMessage: "Xero refused the invoice", completedAt: new Date() } });
+          return reversal!.id;
+        };
+        const b = await refusedReversalOf(2);
+        const c = await refusedReversalOf(3);
+        await f.cardRefund(1_500);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents).sort((x, y) => x - y)).toEqual([1_500, 3_000]);
+        await f.inboundVoid(A);
+        return { b, c };
+      }
+      const numberOfB = () => thirtyMade();
+      const numberOfC = (): Said => ({ reversalInvoiceNumber: f.invoiceMadeInXero({ id: `${P}-rev15`, cents: 1_500 }) });
+      const asking = async () => (await f.asked()).map(({ creditNoteNumber, heldCents }) => ({ creditNoteNumber, heldCents }));
+      const saying = (answer: FixtureAnswer["answer"], cents: number): FixtureAnswer =>
+        answer === "recorded-in-xero" ? { answer, creditNoteNumber: f.noteMadeInXero(`${P}-hand-${cents}`, cents) } : answer === "fresh-note" ? NEW_NOTE : NONE_NEEDED;
+      const metadataOfA = async () => (await f.linkOf(A)).metadata as Record<string, unknown>;
+      const raiseTheRest = async () => {
+        await f.enqueue(11_000);
+        await f.runQueuedNotes();
+      };
+
+      it("MUTATION: $20 noted and $30 asked is the whole $50: C's number leaves A at $30, and D's $15 is raised as any missing note is", async () => {
+        const { b, c } = await twoFailedBesideVoidedFifty();
+        expect(await asking()).toEqual([{ creditNoteNumber: `CN-${A}`, heldCents: 2_000 }]);
+        await f.answer(A, NEW_NOTE);
+        await f.runQueuedNotes();
+
+        expect(await resolve(b, numberOfB())).toMatchObject({ status: 200, text: expect.stringContaining("needs an answer") });
+        expect(await asking()).toEqual([{ creditNoteNumber: `CN-${A}`, heldCents: 3_000 }]);
+        const { text } = await resolve(c, numberOfC());
+        expect(text).not.toContain("needs an answer");
+        expect(await asking()).toEqual([{ creditNoteNumber: `CN-${A}`, heldCents: 3_000 }]);
+        expect(await f.gap()).toMatchObject({ uncoveredCents: 4_500, awaitingOfficerCents: 3_000, cardNoteRaisableCents: 1_500 });
+
+        await raiseTheRest();
+        await f.answer(A, NEW_NOTE);
+        await f.runQueuedNotes();
+        expect(f.made().map(({ cents }) => cents).slice(2)).toEqual([2_000, 1_500, 3_000]);
+        expect(await xeroCents()).toBe(11_000);
+      });
+
+      it.each([
+        { first: "fresh-note", again: 3_000, second: "fresh-note", settled: 2_000, endsWith: 11_000 },
+        { first: "recorded-in-xero", again: 3_000, second: "fresh-note", settled: 2_000, endsWith: 11_000 },
+        { first: "fresh-note", again: 3_000, second: "recorded-in-xero", settled: 2_000, endsWith: 11_000 },
+        { first: "fresh-note", again: 3_000, second: "none-needed", settled: 2_000, endsWith: 8_000 },
+        { first: "recorded-in-xero", again: 3_000, second: "none-needed", settled: 2_000, endsWith: 8_000 },
+        // "None is needed" is not a note: its $20 is asked about again with the rest.
+        { first: "none-needed", again: 5_000, second: "fresh-note", settled: 0, endsWith: 11_000 },
+      ] as const)("MUTATION: $first said first, then $second of $again cents: a third return finds no room on the note", async ({ first, again, second, settled, endsWith }) => {
+        const { b, c } = await twoFailedBesideVoidedFifty();
+        // "None is needed" is refused while B's or C's reversal could still be made, so it is as an older release recorded it.
+        if (first === "none-needed") await answeredNoneNeededAt(2_000);
+        else await f.answer(A, saying(first, 2_000));
+        await f.runQueuedNotes();
+        expect(await resolve(b, numberOfB())).toMatchObject({ status: 200 });
+        expect(await asking()).toEqual([{ creditNoteNumber: `CN-${A}`, heldCents: again }]);
+        expect(await metadataOfA()).toMatchObject({ amountCents: 5_000, status: "VOIDED", cardRefundVoidAskedAgain: expect.objectContaining({ outcome: first }), ...(settled ? { cardRefundVoidSettledCents: settled } : {}) });
+
+        if (second === "none-needed") await answeredNoneNeededAt(again);
+        else await f.answer(A, saying(second, again));
+        await f.runQueuedNotes();
+        const answered = await metadataOfA();
+        const { text } = await resolve(c, numberOfC());
+        expect(text).not.toContain("needs an answer");
+        expect(await asking()).toEqual([]);
+        expect(await metadataOfA()).toEqual(answered);
+        await raiseTheRest();
+        expect(f.made().at(-1)).toMatchObject({ cents: 1_500 });
+        expect(await xeroCents()).toBe(endsWith);
+      });
+
+      it("MUTATION: a note answered twice and asked a third time adds both notes up, and keeps what the link says of the void", async () => {
+        const { b, c } = await twoFailedBesideVoidedFifty();
+        // The $50's note was for $65 in Xero, so a third return still finds $15 of room.
+        await f.prisma.$executeRaw`UPDATE "XeroObjectLink" SET "metadata" = "metadata" || '{"amountCents": 6500}'::jsonb WHERE "xeroObjectId" = ${A}`;
+        await f.answer(A, NEW_NOTE);
+        await f.runQueuedNotes();
+        await resolve(b, numberOfB());
+        await f.answer(A, NEW_NOTE);
+        await f.runQueuedNotes();
+        expect(await resolve(c, numberOfC())).toMatchObject({ status: 200, text: expect.stringContaining("needs an answer") });
+        expect(await metadataOfA()).toMatchObject({ amountCents: 6_500, status: "VOIDED", cardRefundVoidSettledCents: 5_000, cardRefundVoidShareCents: 1_500 });
+        expect(await asking()).toEqual([{ creditNoteNumber: `CN-${A}`, heldCents: 1_500 }]);
+      });
+
+      it("MUTATION: an answer that recorded no amount adds nothing, and never costs the link its metadata", async () => {
+        const { b } = await twoFailedBesideVoidedFifty();
+        const link = await f.linkOf(A);
+        const marker = { outcome: "none-needed", at: "2026-06-30T00:00:00.000Z", memberId: f.memberId, note: NONE_REASON };
+        for (const [outcome, key] of [["fresh-note", 0], ["none-needed", undefined]] as const) {
+          await f.prisma.xeroObjectLink.update({ where: { id: link.id }, data: { metadata: { ...(link.metadata as object), bankRefundVoid: { ...marker, outcome } } } });
+          const { settleOutlivedNoneNeeded } = await import("@/lib/card-refund-void-settle");
+          const outlived = { note: { link: await f.linkOf(A) }, shareCents: 1_000, askAgain: true } as never;
+          await f.prisma.$transaction((tx) => settleOutlivedNoneNeeded(tx, [outlived]));
+          const metadata = await metadataOfA();
+          expect(metadata).toMatchObject({ amountCents: 5_000, status: "VOIDED", cardRefundVoidShareCents: 1_000 });
+          expect(metadata.cardRefundVoidSettledCents).toBe(key);
+        }
+        expect(b).toEqual(expect.any(String));
+      });
+    });
+
     describe("money the number returns under a voided note that was done with", () => {
       /** The $30 of the example, failed and closed beside a $50 and a $20 refund: nobody made its reversal, the $50's note is voided, then the $20's. */
       async function failedThirtyBesideTwoVoided(): Promise<string> {

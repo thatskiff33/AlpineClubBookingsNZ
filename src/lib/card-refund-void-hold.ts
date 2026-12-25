@@ -28,7 +28,8 @@
  * still so where a failed refund took the answer back. "A new note" or "already
  * made" caps every other unanswered note of the pool at what it held then
  * (`readCardRefundVoidShareCents`). So one answer never decides another's money
- * or a later refund's (`card-refund-void-settle.ts`).
+ * or a later refund's (`card-refund-void-settle.ts`). What earlier answers gave
+ * a note of its own comes off the amount for good (`unsettledCardRefundVoidCents`).
  *
  * "PAID ANOTHER WAY" CLOSES. A close's note answers its own record and nothing
  * else (`readPaidAnotherWayCloseShare`): the create row names the close, or the
@@ -44,7 +45,7 @@ import type { Prisma } from "@prisma/client";
 
 import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { readPaidAnotherWayCloseShare, readPaidAnotherWayUncoveredCents } from "@/lib/card-refund-paid-another-way-cash";
-import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, VOIDED_LINK_SELECT, type BankRefundVoidMarkerOutcome, type VoidedLink } from "@/lib/bank-refund-void-marker";
+import { heldCentsOrNull, readBankRefundVoidMarker, readCardRefundVoidAnswerTakenBack, readCardRefundVoidShareCents, unsettledCardRefundVoidCents, VOIDED_LINK_SELECT, type BankRefundVoidMarkerOutcome, type VoidedLink } from "@/lib/bank-refund-void-marker";
 import { asRecord, readString } from "@/lib/xero-json";
 import { readRefundNoteWording, type RefundMethod, type RefundNoteWording } from "@/lib/xero-refund-method";
 import {
@@ -61,7 +62,7 @@ export interface CardRefundVoidedNote {
   link: VoidedLink;
   /** The note's recorded amount, or null when it cannot be read. */
   amountCents: number | null;
-  /** The most the note can hold: its amount, or what an earlier answer left it (see WHAT AN ANSWER LEAVES); null when neither can be read. */
+  /** The most the note can hold: its amount less what earlier answers settled, or what one left it (see WHAT AN ANSWER LEAVES); null when neither can be read. */
   capCents: number | null;
   /** Refund money waiting on an officer's answer about this note. */
   awaitingOfficerCents: number;
@@ -250,7 +251,7 @@ export async function readCardRefundVoidHold(db: HoldStore, paymentId: string, c
     const { amountCents } = note;
     read.set(link.id, note);
     const pool = pools.get(closeId) ?? [];
-    const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? amountCents;
+    const capCents = (marker ? heldCentsOrNull(marker.amountCents) : readCardRefundVoidShareCents(link.metadata)) ?? unsettledCardRefundVoidCents(amountCents, link.metadata);
     pool.push({ link, capCents, noneNeeded: marker !== null });
     pools.set(closeId, pool);
   }
