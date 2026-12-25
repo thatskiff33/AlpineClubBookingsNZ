@@ -1204,7 +1204,8 @@ export async function syncInternetBankingPaymentsForPaidInvoice(
               },
               "Internet Banking payment on an organisation-owned booking that failed capacity: no member account to credit, so no credit was minted. Refund the organisation directly (#3369)."
             );
-            await foldCorrectionBesideHandBack(tx, { paymentId: fresh.id, handBackCents: mintableCents });
+            // Unreadable cash is minted as the whole receipt, which would leave the correction no room; no hand-back task is raised here to need it.
+            await foldCorrectionBesideHandBack(tx, { paymentId: fresh.id, handBackCents: cashUnverified ? 0 : mintableCents });
           }
           const existingCredit = lateCapacityCreditMemberId ? await tx.memberCredit.findFirst({
             where: {

@@ -165,17 +165,18 @@ async function organisationUnpaid(booking: { status: "CANCELLED" | "PAYMENT_PEND
 const organisationCancelledUnpaid = () => organisationUnpaid({ status: "CANCELLED" });
 
 /** `cashCents` arrives for it and is settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
-async function lateCash(cashCents: number, stored: Parameters<PrismaClient["payment"]["update"]>[0]["data"] = { refundedAmountCents: 2_500 }): Promise<void> {
+async function lateCash(cashCents: number | null, stored: Parameters<PrismaClient["payment"]["update"]>[0]["data"] = { refundedAmountCents: 2_500 }): Promise<void> {
   await prisma.payment.update({ where: { id: PAYMENT_ID }, data: stored });
   await deliverCash(cashCents);
 }
 
-/** Xero's report of that cash, first or again. */
-async function deliverCash(cashCents: number): Promise<void> {
+/** Xero's report of that cash, first or again. `null` is a payment Xero lists whose amount cannot be read. */
+async function deliverCash(cashCents: number | null): Promise<void> {
   const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
   const invoice = {
-    invoiceID: INVOICE_ID, invoiceNumber: "INV-4449", status: "PAID", amountPaid: cashCents / 100, total: 300,
-    payments: [{ paymentID: "race-1068-late-cash", amount: cashCents / 100, status: "AUTHORISED" }], creditNotes: [],
+    invoiceID: INVOICE_ID, invoiceNumber: "INV-4449", status: "PAID", total: 300,
+    ...(cashCents === null ? {} : { amountPaid: cashCents / 100 }),
+    payments: [{ paymentID: "race-1068-late-cash", amount: cashCents === null ? "unreadable" : cashCents / 100, status: "AUTHORISED" }], creditNotes: [],
   } as unknown as Invoice;
   await syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID], CLUB_FORMAT_TEST);
 }
@@ -677,6 +678,26 @@ async function closeHandBackTask(cents: number): Promise<void> {
       const settled = await rowsNow();
       await deliverCash(20_000);
       expect(await rowsNow()).toEqual(settled);
+      await handBack(20_000);
+      expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
+      await recount();
+      expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
+      expect(await appealCeilingCents()).toBe(0);
+    });
+
+    it("MUTATION NO BEDS LEFT, CASH UNREADABLE: no task needs the room, so the correction is folded and $200 handed back leaves nothing to appeal for", async () => {
+      await organisationUnpaid({ status: "PAYMENT_PENDING" });
+      const capacity = await import("@/lib/capacity");
+      const full = vi.spyOn(capacity, "checkCapacityForGuestRanges").mockResolvedValue({ available: false, minAvailable: 0, nightDetails: [] });
+      try {
+        await lateCash(null, { refundedAmountCents: 2_500, internetBankingHoldSlots: false });
+      } finally {
+        full.mockRestore();
+      }
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      expect(await prisma.manualRefundTask.count({ where: { bookingId: BOOKING_ID } })).toBe(0);
+      expect(await rowsRefundedCents()).toBe(10_000);
+      expect(await paymentFigures()).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
       await handBack(20_000);
       expect(await paymentFigures()).toEqual(REFUNDED_WHOLE);
       await recount();

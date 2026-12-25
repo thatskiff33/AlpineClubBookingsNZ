@@ -352,7 +352,7 @@ describe("auditRefundedTotalShortfalls (#3640) - read only", () => {
     expect(other).toContain("booking cancelled: refunds on its payment records $50.00)");
     expect(other).toContain("or may have been right");
     // What an officer must take off or add before calling any of it given twice.
-    for (const step of ["not what was given twice", "less any change fee", "the refund share", "then take off its fixed fee", "add in full any cash that arrived after the cancel"]) expect(other).toContain(step);
+    for (const step of ["not what was given twice", "if nothing had been paid at the cancel, skip steps 1 and 2: the cash that arrived is right", "owed back, before the cancel", "less any change fee", "the refund share", "then take off its fixed fee", "not below zero", "add in full any cash that arrived after the cancel", "the hand-backs step 1 took off, and any refund appeal"]) expect(other).toContain(step);
     expect(above).toContain("pay_above  booking booking_pay_above  would fall by $100.00");
     expect(above).toContain("cannot be told apart");
     expect(other).toContain("invoice corrections $100.00)");

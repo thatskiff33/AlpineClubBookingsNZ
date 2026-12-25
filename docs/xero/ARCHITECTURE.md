@@ -2761,18 +2761,22 @@ cancelled:
   settle cancels.
 
 The last two put on the rows only what fits beside the cash to be handed back, so
-recording the hand-back is never refused because of it.
+recording the hand-back is never refused because of it. If the last cannot read how
+much cash arrived it keeps no room for it, since it raises no hand-back task.
 
-**Limits.** Three corrections are never put on the rows: one first counted after
-the cancel, one counted when cash is settled for a member's booking that is
+**Limits.** Four corrections are never put on the rows: one first counted after
+the cancel; one counted when cash is settled for a member's booking that is
 cancelled, before or by that settle (the cash becomes account credit and writes
-no row), and one on a transfer refunded in full that an earlier release
-cancelled. A refund on a row, written before or after the correction was counted,
-then leaves the total low by at most the correction until that refund's own note
-is in Xero. A cancel that rightly credited $200 of $300 before a $100 correction
-was read shows $200 refunded, with $100 still offered, from the moment it
-commits. Approve no refund appeal on the booking until the note is there. A
-correction voided in Xero after it went onto the rows stays there.
+no row); one counted when cash is settled for a cancelled organisation's booking
+whose payment has a part-payment review, open or closed (the cash goes to that
+review, so no hand-back task is raised); and one on a transfer refunded in full
+that an earlier release cancelled. A refund on a row, written before or after
+the correction was counted, then leaves the total low by at most the correction
+until that refund's own note is in Xero. A cancel that rightly credited $200 of
+$300 before a $100 correction was read shows $200 refunded, with $100 still
+offered, from the moment it commits. Approve no refund appeal on the booking
+until the note is there. A correction voided in Xero after it went onto the rows
+stays there.
 
 Payments an earlier release left short are put right by their next recount or
 note sync, unless the booking was cancelled first:

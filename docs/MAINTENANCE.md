@@ -3619,17 +3619,19 @@ the booking:
   - the cancel credited some of the correction a second time; or
   - the cancel was right, and was made before the app had read the correction.
 
-  To tell what was right:
+  To tell what was right (if nothing had been paid when the booking was
+  cancelled, skip steps 1 and 2: the cash that arrived is the right figure):
   1. Take the captured amount, less the invoice corrections, less anything handed
-     back before the cancel, less any cash that arrived after it, less any change
-     fee, and no more than the booking's price.
+     back, or already owed back, before the cancel, less any cash that arrived
+     after it, less any change fee, and no more than the booking's price.
   2. Apply the refund share of the cancellation policy that applied, then take off
-     its fixed fee.
+     its fixed fee, not below zero.
   3. Add in full any cash that arrived after the cancel: the policy takes no share
      of that.
 
   Compare that with what was given back at the cancel and after it, leaving out
-  account credit the booking had used and got back. Up to that figure was right:
+  account credit the booking had used and got back, the hand-backs step 1 took
+  off, and any refund appeal an officer approved. Up to that figure was right:
   nothing is owed. Only what is above it was given twice. $300 paid and $100
   corrected at a 100% refund makes $200 right. A $250 credit gave $50 too much and
   a $300 credit $100 too much, yet each is listed short by $100, the correction.

@@ -61,7 +61,9 @@ type RecountedPayment = {
  * CANCELLED does not PROVE a fold. No fold runs for a correction first counted
  * after the cancel, nor when cash settled for a member's booking counts one, the
  * booking cancelled already or by that settle for want of beds (that cash
- * becomes account credit and writes no row), nor for one an older release
+ * becomes account credit and writes no row), nor when cash settled for a
+ * cancelled organisation's booking goes to the payment's part-payment review,
+ * open or closed (no hand-back task is raised), nor for one an older release
  * cancelled refunded in full. What the links count in all is still the least the
  * total can be. So a refund on a row, written before or after the correction was
  * counted, leaves the total low by at most the correction until that refund's
