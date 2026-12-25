@@ -143,7 +143,7 @@ async function lookAfterFailedRecord(invoice: CreatedReversalInvoice): Promise<N
   if (onRecord === "this-invoice") return resolved ? "same-invoice" : "recorded";
   if (onRecord !== "none") return onRecord;
   const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice);
-  const named = await prisma.xeroSyncOperation.updateMany({ where: { id: invoice.operationId, manuallyResolvedAt: row.manuallyResolvedAt, updatedAt: row.updatedAt }, data: { lastErrorMessage, ...(resolved ? { responsePayload } : {}) } });
+  const named = await prisma.xeroSyncOperation.updateMany({ where: { id: invoice.operationId, manuallyResolvedAt: row.manuallyResolvedAt, updatedAt: row.updatedAt }, data: { lastErrorMessage, responsePayload: resolved ? responsePayload : undefined } });
   if (named.count !== 1) return null;
   return resolved ? "resolved-by-hand" : "record-failed";
 }
@@ -164,7 +164,8 @@ async function recordOrStandDown(invoice: CreatedReversalInvoice): Promise<NotRe
       return "recorded";
     }
     const row = await tx.xeroSyncOperation.findUniqueOrThrow({ where: { id: operationId }, select: { responsePayload: true } });
-    await tx.xeroSyncOperation.update({ where: { id: operationId }, data: askedForItsNumber(row.responsePayload, invoice) });
+    const { responsePayload, lastErrorMessage } = askedForItsNumber(row.responsePayload, invoice);
+    await tx.xeroSyncOperation.update({ where: { id: operationId }, data: { responsePayload, lastErrorMessage } });
     return "resolved-by-hand";
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
