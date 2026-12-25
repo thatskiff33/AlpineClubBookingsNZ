@@ -6,6 +6,7 @@ import {
   redactSentSegmentNames,
   redactTokensInHeaders,
   redactTokensInJson,
+  redactTokensInQuery,
   redactTokensInText,
   scrubBreachedPasswordRangeDeep,
   SENTRY_PRIVACY_INIT_OPTIONS,
@@ -37,7 +38,7 @@ Sentry.init({
     }
 
     if (event.request?.query_string) {
-      event.request.query_string = redactTokensInJson(
+      event.request.query_string = redactTokensInQuery(
         redactSensitiveQueryParams(event.request.query_string)
       ) as typeof event.request.query_string;
     }

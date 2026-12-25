@@ -474,6 +474,158 @@ describe("redact-sensitive-json", () => {
     });
   });
 
+  describe("JSON that is itself the value of a credential (ALP-1104)", () => {
+    it.each([
+      ['password={"v":"x"}', 'password="[REDACTED]"'],
+      ['login failed, token=["x"]', 'login failed, token="[REDACTED]"'],
+      ['API_KEY = ["x"]', 'API_KEY = "[REDACTED]"'],
+      [`${"word ".repeat(99)}password=["x"]`, `${"word ".repeat(99)}password="[REDACTED]"`],
+      ['/callback?code=["x"]', '/callback?code=[REDACTED]"[REDACTED]"'],
+    ])("hides it after an equals sign the first time: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    // The JSON stops short of the line's end, or is not the first bracket on it.
+    it.each([
+      ['password={"v":"x","w":"hush"} was refused', "password=[REDACTED] was refused"],
+      ['[xero] password={"v":"x","w":"hush"}', "[xero] password=[REDACTED]"],
+      ['[xero] token = ["x", "hush"], then {"n":1}', '[xero] token=[REDACTED], then {"n":1}'],
+      ['[xero] token=["}]", "hu\\"sh"]; done', "[xero] token=[REDACTED]; done"],
+      ['[xero] token=["x"]hush; done', "[xero] token=[REDACTED]; done"],
+      ['[xero] token=["x","hush"]password = hush', "[xero] token=[REDACTED] password=[REDACTED]"],
+      ['cut password={"v":"x","w":{"a":"hu', "cut password=[REDACTED]"],
+      ['cut password={"v":"x","w":"hu\n    at sync (sync.ts:1)', "cut password=[REDACTED]\n    at sync (sync.ts:1)"],
+      ['password={\n  "v": "x",\n  "w": "hush"\n} was refused', "password=[REDACTED] was refused"],
+      ['sent password="{\\"v\\":\\"x, hush\\"}" twice', "sent password=[REDACTED] twice"],
+      ['password={"v":"x","w":"jane@example.test"} for Jane', "[REDACTED]"],
+      ["[xero] idToken=[object Object] is wrong", "[xero] idToken=[REDACTED] is wrong"],
+    ])("hides all of it in a line that is not JSON to its end: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(redacted)).toBe(redacted);
+    });
+
+    // An ordinary failure ends in the same words, and the reply says what went wrong.
+    it.each([
+      'Unexpected token: {"Message":"Due date is required"}',
+      'Invalid client_secret: {"Message":"Due date is required"}',
+      '401 Bearer {"Message":"Due date is required"}',
+      'Xero rejected the contact: "email": ["is not valid"]',
+      'status=["PAID"] count={"n":1}',
+      '[xero] status=["PAID", "DUE"] count={"n":1} was refused',
+    ])("keeps a reply after words that only read like one: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+  });
+
+  describe("a Basic authorisation value (ALP-1104)", () => {
+    // Built at run time so no secret-shaped literal sits in the file (.gitleaks.toml).
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    const VALUE = base64(["club-user", "not-a-real-one"].join(":"));
+
+    it.each([
+      ["the header", `Authorization: Basic ${VALUE}`, "Authorization: Basic [REDACTED]"],
+      ["lower case", `authorization: basic ${VALUE}`, "authorization: basic [REDACTED]"],
+      ["upper case", `AUTHORIZATION: BASIC ${VALUE}`, "AUTHORIZATION: BASIC [REDACTED]"],
+      ["a quoted value", `Authorization: "Basic ${VALUE}"`, 'Authorization:"[REDACTED]"'],
+      ["a value quoted by itself", `Authorization: Basic "${VALUE}"`, 'Authorization: Basic "[REDACTED]"'],
+      ["a proxy's header", `Proxy-Authorization=Basic ${VALUE}`, "Proxy-Authorization=Basic [REDACTED]"],
+      ["a single-quoted key", `{ 'Authorization': 'Basic ${VALUE}' }`, "{ 'Authorization': 'Basic [REDACTED]' }"],
+      ["an escaped key", `sent \\"authorization\\":\\"Basic ${VALUE}\\"`, 'sent \\"authorization\\":\\"Basic [REDACTED]\\"'],
+      ["the value without the header", `sent Basic ${VALUE}, got 401`, "sent Basic [REDACTED], got 401"],
+      ["a value cut short", `sent Basic ${VALUE.slice(0, 21)}`, "sent Basic [REDACTED]"],
+      ["a header whose value is not encoded", "Authorization: Basic membership", "Authorization: Basic [REDACTED]"],
+      ["such a value under a quoted key", "{ 'authorization': [ 'Basic membership' ] }", "{ 'authorization': [ 'Basic [REDACTED]' ] }"],
+      ["a credential's name and Basic", `token: Basic ${VALUE}`, "token:[REDACTED] [REDACTED]"],
+      ["a credential's name and Bearer", `token: Bearer ${VALUE}`, "token:[REDACTED] [REDACTED]"],
+      ["a credential's name and the word twice", `token: Bearer Bearer ${VALUE}`, "token:[REDACTED] Bearer [REDACTED]"],
+      ["each of several", `Basic ${VALUE} Basic ${VALUE}`, "Basic [REDACTED] Basic [REDACTED]"],
+    ])("hides %s", (_what, line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(redacted)).toBe(redacted);
+      expect(redactSensitiveText(`${line} {"status":401}`)).toBe(`${redacted} {"status":401}`);
+    });
+
+    // Base64 often ends in `=`, which is not the `=` between a name and its value.
+    it.each(["pw", "pw2"])("keeps the reply after a value that ends in an equals sign: %s", (password) => {
+      const padded = base64(["user", password].join(":"));
+      expect(padded).toMatch(/=$/);
+      for (const start of ["Authorization: Basic ", "sent Basic ", "sent Bearer ", "token="]) {
+        const redacted = redactSensitiveText(`${start}${padded} {"Message":"Due date is required"}`);
+        expect(redacted).not.toContain(padded);
+        expect(redacted).toMatch(/ \{"Message":"Due date is required"\}$/);
+      }
+    });
+
+    it("hides a value that a quote or bracket touches after a credential's name", () => {
+      for (const scheme of ["Basic", "Bearer"]) {
+        for (const line of [`"token: ${scheme} ${VALUE}"`, `(password: ${scheme} ${VALUE})`, `token: ${scheme} "${VALUE}"`]) {
+          expect(redactSensitiveText(line)).not.toContain(VALUE);
+        }
+      }
+    });
+
+    it.each([
+      "Unexpected token: bearer access_token = hush",
+      "password: Basic token = hush",
+      "password: Basic (token= hush",
+      "token: Basic authorization:Bearer hush",
+      "token: Bearer x-Bearer hush",
+    ])("still hides a second credential after the word: %s", (line) => {
+      expect(redactSensitiveText(line)).not.toContain("hush");
+    });
+
+    it("still judges the line by an address or a number given as the value", () => {
+      expect(redactSensitiveText("Authorization: Basic jane@example.test:pw used by Jane")).toBe("[REDACTED]");
+      expect(redactSensitiveText("login token: Bearer 6421123456 for Jane")).toBe("[REDACTED]");
+    });
+
+    it("hides the header as a JSON key", () => {
+      expect(redactSensitiveText(`{"Authorization":"Basic ${VALUE}"}`)).toBe('{"Authorization":"[REDACTED]"}');
+      expect(redactSensitiveText(`cut {"Authorization":"Basic ${VALUE}"`)).toBe('cut {"Authorization":"[REDACTED]"');
+      expect(redactSensitiveJson({ name: "authorization", raw: ["authorization", `Basic ${VALUE}`] })).toEqual({
+        name: "authorization",
+        raw: ["authorization", "Basic [REDACTED]"],
+      });
+    });
+
+    // `Oil`, `fjord` and `Azores` decode to text holding a colon.
+    it.each([
+      "Basic membership is due",
+      "BASIC ACCESS",
+      "Basic Oil heating, Basic fjord tour, basic Azores trip",
+      "HTTP Basic access authentication failed",
+      "Basic: see the basic/standard rates",
+      "Basic 2026/27 membership, basic A4 form",
+      "authorization failed for Basic membership",
+      "The basic authorization: none",
+    ])("leaves an ordinary phrase alone: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it("reads a long value that holds an at sign, before JSON, without stalling", () => {
+      const started = process.hrtime.bigint();
+      for (const name of ["Authorization: Basic", "token: Bearer", 'password: Basic "']) {
+        redactSensitiveText(`${name} ${"a".repeat(100_000)}@ {"a":1}`);
+      }
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
+    });
+
+    it.each(["password=[\n", "password=[\\\n"])("reads many lines of %j without stalling", (line) => {
+      const started = process.hrtime.bigint();
+      redactSensitiveText(line.repeat(40_000));
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
+    });
+
+    it.each(["authorization ", "authorization: ", "Basic ", "Basic", " ", "a", "token: Bearer ", "token: Bearer x", "password=[", "password={} ", VALUE])(
+      "reads a long line of %j without stalling",
+      (part) => {
+        const started = process.hrtime.bigint();
+        redactSensitiveText(`${part.repeat(Math.ceil(40_000 / part.length))} {"a":1}`);
+        expect(realElapsedMs(started)).toBeLessThan(4_000);
+      },
+    );
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw

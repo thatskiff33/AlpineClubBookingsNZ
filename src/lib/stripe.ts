@@ -348,15 +348,13 @@ export async function getPaymentIntent(
    * stripe-node's ~80s default and its retries apply) rather than let a Stripe
    * brown-out stall the cron behind it. Omitted, the request is unchanged.
    */
-  options?: { timeoutMs: number; expand?: string[] }
+  options?: { timeoutMs?: number; expand?: string[] }
 ): Promise<Stripe.PaymentIntent> {
   const stripe = await getStripe();
   if (!options) return stripe.paymentIntents.retrieve(paymentIntentId);
-  return stripe.paymentIntents.retrieve(
-    paymentIntentId,
-    options.expand ? { expand: options.expand } : {},
-    boundedStripeRequest(options.timeoutMs)
-  );
+  const params = options.expand ? { expand: options.expand } : {};
+  if (options.timeoutMs === undefined) return stripe.paymentIntents.retrieve(paymentIntentId, params);
+  return stripe.paymentIntents.retrieve(paymentIntentId, params, boundedStripeRequest(options.timeoutMs));
 }
 
 /**
