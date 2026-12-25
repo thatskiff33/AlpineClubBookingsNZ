@@ -384,6 +384,23 @@ export type RecordedByPrimaryOrGap =
   | { kind: "gap-invoice"; operationId: string; gapSend?: GapSendState }
   | { kind: "part"; cents: number; gapSend?: GapSendState };
 
+type GapAttempt = {
+  status: string;
+  requestPayload: Prisma.JsonValue | null;
+  xeroObjectId: string | null;
+  responsePayload: Prisma.JsonValue | null;
+  lastErrorCode: string | null;
+  manuallyResolvedAt: Date | null;
+};
+
+/** Whether one row's own evidence says its attempt may have reached Xero ({@link gapPaymentMayBeInXero}). Pure. */
+function attemptMayHaveReachedXero(row: GapAttempt): boolean {
+  if (row.status === "SUCCEEDED" || row.status === "PARTIAL" || row.manuallyResolvedAt) return true;
+  if (row.xeroObjectId || row.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE) return true;
+  if (responseNamesXeroInvoice(row.responsePayload) || asRecord(asRecord(row.responsePayload)?.payment)) return true;
+  return asRecord(row.requestPayload)?.invoices !== undefined;
+}
+
 /**
  * #4494 fix round: WHETHER A GAP INVOICE'S OWN STRIPE PAYMENT CAN BE IN XERO.
  * Yes for a row that SUCCEEDED, went PARTIAL (a payment call that errored may
@@ -396,25 +413,30 @@ export type RecordedByPrimaryOrGap =
  * one) - so a payment that landed before its completion failed still counts.
  * No only for a row that provably never reached Xero. The one rule the sweep's
  * hold and every send-time rewrite of a gap row use.
+ *
+ * ALP-1119: an officer's Retry sends the invoice on a NEW row sharing the gap
+ * row's anchor and correlation key, so the same evidence is asked of those.
  */
 export async function gapPaymentMayBeInXero(
-  row: {
-    status: string;
-    requestPayload: Prisma.JsonValue | null;
-    xeroObjectId: string | null;
-    responsePayload: Prisma.JsonValue | null;
-    lastErrorCode: string | null;
-    manuallyResolvedAt: Date | null;
-    localModel: string | null;
-    localId: string | null;
-  },
-  store: Pick<Prisma.TransactionClient, "xeroObjectLink"> = prisma,
+  row: GapAttempt & { localModel: string | null; localId: string | null; correlationKey: string | null },
+  store: Pick<Prisma.TransactionClient, "xeroObjectLink" | "xeroSyncOperation"> = prisma,
 ): Promise<boolean> {
-  if (row.status === "SUCCEEDED" || row.status === "PARTIAL" || row.manuallyResolvedAt) return true;
-  if (row.xeroObjectId || row.lastErrorCode === XERO_ORPHANED_STALE_RUNNING_ERROR_CODE) return true;
-  if (responseNamesXeroInvoice(row.responsePayload) || asRecord(asRecord(row.responsePayload)?.payment)) return true;
-  if (asRecord(row.requestPayload)?.invoices !== undefined) return true;
+  if (attemptMayHaveReachedXero(row)) return true;
   if (!row.localModel || !row.localId) return false;
+  if (row.correlationKey) {
+    const attempts = await store.xeroSyncOperation.findMany({
+      where: {
+        direction: "OUTBOUND",
+        entityType: "INVOICE",
+        operationType: "CREATE",
+        localModel: row.localModel,
+        localId: row.localId,
+        correlationKey: row.correlationKey,
+      },
+      select: GAP_SEND_STATE_SELECT,
+    });
+    if (attempts.some(attemptMayHaveReachedXero)) return true;
+  }
   const link = await store.xeroObjectLink.findFirst({
     where: {
       localModel: row.localModel,
@@ -459,6 +481,7 @@ export const GAP_SEND_STATE_SELECT = {
   manuallyResolvedAt: true,
   localModel: true,
   localId: true,
+  correlationKey: true,
 } as const;
 
 export async function readRecordedByPrimaryOrGap(

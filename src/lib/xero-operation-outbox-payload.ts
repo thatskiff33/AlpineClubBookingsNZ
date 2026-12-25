@@ -112,7 +112,7 @@ export function readAccountCreditNoteCredit(payload: Record<string, unknown>): {
   return memberCreditId ? { memberCreditId } : {};
 }
 
-interface QueuedSupplementaryInvoiceOutboxPayload {
+export interface QueuedSupplementaryInvoiceOutboxPayload {
   queueType: typeof XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE;
   bookingId: string;
   priceDiffCents: number;
