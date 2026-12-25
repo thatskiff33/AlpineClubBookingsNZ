@@ -114,6 +114,7 @@ import {
   type XeroLockDateFacts,
 } from "@/lib/xero-period-lock-guard";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
+import { noticeMemberGuestRowsAdded, noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -2108,60 +2109,26 @@ export async function modifyBookingBatch({
     await settleHostingCoverageAfterCommit({ bookingId });
 
     // AFTER the commit, and before the settlement work below, so a cross-family
-    // guest is asked as promptly as the booking-modified email is sent. Awaited: an
-    // unsent consent request leaves a bed held (D-4) for a member nobody asked.
-    if (result.memberGuestNotificationRows.length > 0) {
-      // Loaded lazily on purpose: the sender pulls in the whole email/template
-      // graph, and only a booking that actually added a cross-family member guest
-      // needs it. A club with the module off never loads the mailer through this
-      // path at all.
-      const { sendMemberGuestAddNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      // Belt and braces around a function that is documented never to reject: the
-      // booking is ALREADY COMMITTED at this point, so an unexpected throw here
-      // would hand the member an error for a booking that exists and was paid for.
-      // A notification problem is logged, never surfaced as a booking failure.
-      try {
-        await sendMemberGuestAddNotifications({
-          bookingId,
-          rows: result.memberGuestNotificationRows,
-          actor: memberGuestActor,
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId },
-          "Failed to dispatch member-guest add notifications",
-        );
-      }
-    }
+    // guest is asked as promptly as the booking-modified email is sent. The edit is
+    // saved, so no notice may fail the reply or stop the settlement, and
+    // `booking-guest-notices.ts` sees to that.
+    await noticeMemberGuestRowsAdded({
+      bookingId,
+      rows: result.memberGuestNotificationRows,
+      actor: memberGuestActor,
+    });
 
-    // MG4 (#2309): and the other direction, on the same rules — after the commit,
-    // lazily imported, never allowed to fail an already-committed edit.
-    if (result.withdrawnMemberGuests.length > 0) {
-      const { sendMemberGuestWithdrawnNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      try {
-        // Grouped by context so each reader gets the sentence that matches what
-        // actually happened to them, rather than one message covering both.
-        for (const context of ["REQUEST_CANCELLED", "TAKEN_OFF"] as const) {
-          const targetMemberIds = result.withdrawnMemberGuests
-            .filter((entry) => entry.context === context)
-            .map((entry) => entry.targetMemberId);
-          if (targetMemberIds.length === 0) continue;
-          await sendMemberGuestWithdrawnNotifications({
-            bookingId,
-            targetMemberIds,
-            context,
-          });
-        }
-      } catch (err) {
-        logger.error(
-          { err, bookingId },
-          "Failed to dispatch member-guest withdrawal notifications",
-        );
-      }
+    // MG4 (#2309): and the other direction, on the same rules. Grouped by context
+    // so each reader gets the sentence that matches what actually happened to
+    // them, rather than one message covering both.
+    for (const context of ["REQUEST_CANCELLED", "TAKEN_OFF"] as const) {
+      await noticeMemberGuestsWithdrawn({
+        bookingId,
+        targetMemberIds: result.withdrawnMemberGuests
+          .filter((entry) => entry.context === context)
+          .map((entry) => entry.targetMemberId),
+        context,
+      });
     }
 
     await drainSupersededPrimaryIntents({

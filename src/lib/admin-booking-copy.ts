@@ -7,7 +7,7 @@ import {
   createDraftBooking,
   type BookingGuestInput as DraftBookingGuestInput,
 } from "@/lib/booking-create";
-import { noticeMemberGuestsAdded } from "@/lib/booking-create-notices";
+import { noticeMemberGuestsAdded } from "@/lib/booking-guest-notices";
 import { BookingLodgeError } from "@/lib/booking-create-types";
 import {
   assertLinkedBookingMembersCanBeBooked,

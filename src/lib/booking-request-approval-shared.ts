@@ -11,9 +11,9 @@
  * two pipelines is merged here.
  */
 import type { BookingRequest } from "@prisma/client";
+import { noticeMemberGuestRowsAdded, noticeMemberGuestsWithdrawn } from "@/lib/booking-guest-notices";
 import type { MemberGuestAddNotificationRow } from "@/lib/member-guest-add-policy";
 import type { MemberGuestAddActor } from "@/lib/member-guest-consent";
-import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -22,7 +22,8 @@ import { prisma } from "@/lib/prisma";
  * advisory locks. Two directions, because an approval can do both at once: a
  * swap adds one member guest and drops another, and telling only the newcomer
  * would leave the person who was dropped believing they still have a bed.
- * Never fatal; each pipeline keeps its own failure log text.
+ * Never fatal, and neither notice stops the other; each pipeline keeps its own
+ * failure log text, and the line's `notice` field says which one was not sent.
  */
 export async function notifyMemberGuestsAfterApproval(params: {
   conversion: {
@@ -35,36 +36,20 @@ export async function notifyMemberGuestsAfterApproval(params: {
   failureLogMessage: string;
 }): Promise<void> {
   const { conversion, actor, bookingRequestId, failureLogMessage } = params;
-  if (
-    conversion.memberGuestNotificationRows.length > 0 ||
-    conversion.displacedMemberGuestIds.length > 0
-  ) {
-    const {
-      sendMemberGuestAddNotifications,
-      sendMemberGuestWithdrawnNotifications,
-    } = await import("@/lib/member-guest-consent-notifications");
-    try {
-      if (conversion.memberGuestNotificationRows.length > 0) {
-        await sendMemberGuestAddNotifications({
-          bookingId: conversion.bookingId,
-          rows: conversion.memberGuestNotificationRows,
-          actor,
-        });
-      }
-      if (conversion.displacedMemberGuestIds.length > 0) {
-        await sendMemberGuestWithdrawnNotifications({
-          bookingId: conversion.bookingId,
-          targetMemberIds: conversion.displacedMemberGuestIds,
-          context: "BOOKING_REQUEST_REPLACED",
-        });
-      }
-    } catch (err) {
-      logger.error(
-        { err, bookingId: conversion.bookingId, bookingRequestId },
-        failureLogMessage,
-      );
-    }
-  }
+  await noticeMemberGuestRowsAdded({
+    bookingId: conversion.bookingId,
+    rows: conversion.memberGuestNotificationRows,
+    actor,
+    failureLogMessage,
+    logContext: { bookingRequestId, notice: "added" },
+  });
+  await noticeMemberGuestsWithdrawn({
+    bookingId: conversion.bookingId,
+    targetMemberIds: conversion.displacedMemberGuestIds,
+    context: "BOOKING_REQUEST_REPLACED",
+    failureLogMessage,
+    logContext: { bookingRequestId, notice: "withdrawn" },
+  });
 }
 
 /**

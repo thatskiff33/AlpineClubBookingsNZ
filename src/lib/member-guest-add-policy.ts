@@ -316,8 +316,8 @@ export interface MemberGuestAddNotificationRow {
  * WHY THIS LIVES HERE AND NOT WITH THE DISPATCHER. It is pure, and it is called
  * from INSIDE the transaction (that is the only place the created rows are in
  * hand), whereas the dispatcher pulls in the whole email/template graph. Keeping
- * the two apart lets every persisting call site import this statically and load
- * the sender with a dynamic import only when a notification is actually owed —
+ * the two apart lets every persisting call site import this statically, while
+ * `booking-guest-notices.ts` loads the sender only when a notification is owed —
  * so a club with the module off, or any ordinary family booking, never loads the
  * mailer at all.
  */

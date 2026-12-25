@@ -89,6 +89,7 @@ import {
   normalizeBookingGuestInputs,
   resolveLinkedBookingMembersWithBoundary,
 } from "@/lib/booking-guests";
+import { noticeFamilyMembersAdded, noticeMemberGuestRowsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   matchMemberGuestNotificationRows,
@@ -1160,12 +1161,6 @@ export async function POST(
           createdGuests: createdGuests,
           entriesByMemberId: memberGuestEntries,
         }),
-        // #2284 (S2): every member id this add created a guest row for, carried
-        // out of the transaction so the family-scope FYI can be sent after the
-        // commit. The dispatcher decides which are family scope.
-        familyAddMemberIds: createdGuests
-          .map((guest) => guest.memberId)
-          .filter((memberId): memberId is string => Boolean(memberId)),
       };
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 
@@ -1174,56 +1169,19 @@ export async function POST(
     // opens incidents and resolves ones the add has just fixed.
     await settleHostingCoverageAfterCommit({ bookingId });
 
-    // AFTER the commit, and awaited rather than fire-and-forget: an unsent consent
-    // request leaves a PENDING row holding a bed (D-4) that nobody was ever asked
-    // about, and a `void` promise is what a serverless freeze after the response
-    // drops.
-    if (result.memberGuestNotificationRows.length > 0) {
-      // Loaded lazily: the sender pulls in the whole email/template graph, and
-      // only a booking that actually added a cross-family member guest needs it.
-      const { sendMemberGuestAddNotifications } = await import(
-        "@/lib/member-guest-consent-notifications"
-      );
-      // Belt and braces around a function documented never to reject: the booking
-      // is ALREADY COMMITTED here, so an unexpected throw would hand the member an
-      // error for a booking that exists. A notification problem is logged, never
-      // surfaced as a booking failure.
-      try {
-        await sendMemberGuestAddNotifications({
-          bookingId,
-          rows: result.memberGuestNotificationRows,
-          actor: memberGuestActor,
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId },
-          "Failed to dispatch member-guest add notifications",
-        );
-      }
-    }
-
-    // #2284 (S2): tell FAMILY co-members (or the adults acting for them) that
-    // this add put them on the booking. Runs regardless of the memberGuests
-    // module and filters to family scope itself, so it never doubles the
-    // member-guest dispatch above.
-    if (result.familyAddMemberIds.length > 0) {
-      const { sendFamilyMemberBookingAddNotifications } = await import(
-        "@/lib/family-booking-add-notifications"
-      );
-      try {
-        await sendFamilyMemberBookingAddNotifications({
-          bookingId,
-          bookerMemberId: bookingOwner(result.booking).memberId,
-          actorMemberId: session.user.id,
-          addedMemberIds: result.familyAddMemberIds,
-        });
-      } catch (err) {
-        logger.error(
-          { err, bookingId },
-          "Failed to dispatch family booking-add notifications",
-        );
-      }
-    }
+    // AFTER the commit: the add is saved, so neither notice may fail the reply or
+    // stop the settlement below, and `booking-guest-notices.ts` sees to that.
+    await noticeMemberGuestRowsAdded({
+      bookingId,
+      rows: result.memberGuestNotificationRows,
+      actor: memberGuestActor,
+    });
+    await noticeFamilyMembersAdded({
+      bookingId,
+      bookerMemberId: bookingOwner(result.booking).memberId,
+      actorMemberId: session.user.id,
+      addedGuests: result.addedGuests,
+    });
 
     // Create additional PaymentIntent for price increases (outside transaction
     // to avoid holding the advisory lock). Shared settlement helper (#1096):
