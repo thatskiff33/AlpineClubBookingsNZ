@@ -7576,6 +7576,16 @@ check, the reaper's pre-release check, the VOID worker's pre-read) runs outside
 any transaction. No lock key, order or site is added; the realdb proof is
 `group-settlement-invoice-binding-races.realdb.test.ts`.
 
+A bank-transfer settle over an existing card payment (`INV-PAY-181`, ALP-1108)
+reads the intent in Stripe before either transaction, then has both re-check the
+settlement row under `lock(1)`: the child-commit transaction before it takes a
+lodge lock or claims a bed, and the settle transaction before it retires,
+writes or queues anything. A payment applied since the read ends the request as
+already settled with nothing written; a different intent refuses it. The
+counterpart writers are the card apply and the card attach, both already on
+`lock(1)`. A capture not yet applied is invisible to the row, so it stays with
+the webhook's superseded-capture refund. No lock key, order or site is added.
+
 A joiner's payer is decided under the same `lock(1)` (`INV-PAY-109`, #3672):
 the booking create re-reads the group's settlement before writing an
 organiser-settled child, and the paid apply switches every organiser-settled

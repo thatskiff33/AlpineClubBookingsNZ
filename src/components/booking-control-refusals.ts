@@ -1,8 +1,11 @@
 import { readLoadedObject } from "@/hooks/loaded-reply";
 import { writeForAudience, type RefusalAudience, type WriteWording } from "@/hooks/refused-write";
+import { ApiRefusalError, jsonObjectOrNull } from "@/lib/api-error-message";
+import type { ChangeRequestEstimate } from "@/lib/booking-change-request-guests";
 import {
   MEMBER_BOOKING_CHANGE_FORBIDDEN,
   MEMBER_CANCEL_PREVIEW_FORBIDDEN,
+  MEMBER_CHANGE_ESTIMATE_FORBIDDEN,
   MEMBER_REQUEST_FORBIDDEN,
 } from "@/lib/member-refusal-copy";
 
@@ -11,7 +14,8 @@ import {
  * (#5347): the ones an officer acting for the member uses as well as the member.
  * The page decides which of the two is reading (`refusalAudience` in
  * `_lib/booking-detail-viewer.ts`). The switch to Internet Banking is offered to
- * the owner only, so it is always worded for a member.
+ * the owner only, so it is always worded for a member; the promo correction on a
+ * finished stay is offered to an officer only, so it is always worded for one.
  *
  * A 4xx keeps the route's sentence, and every one is sent before the booking is
  * changed. (A cancel's or a switch's 409 can follow an unpaid card payment being
@@ -83,6 +87,11 @@ const BOOKING_WRITES = {
     outcome: "the request was sent",
     check: "Copy your note, then reload the page and look for the request under Change Requests before sending it again.",
   },
+  promoCorrection: {
+    failed: "Failed to send the promo correction request",
+    outcome: "the promo correction request was sent",
+    check: "Look for it on the Changes tab of Booking Requests before sending it again.",
+  },
 } satisfies Record<string, WriteWording>;
 
 type BookingWrite = keyof typeof BOOKING_WRITES;
@@ -109,3 +118,23 @@ export const readCancelPreview = (response: Response, audience: RefusalAudience)
     CANCEL_PREVIEW_FAILED,
     audience === "admin" ? ADMIN_CANCEL_PREVIEW_FORBIDDEN : MEMBER_CANCEL_PREVIEW_FORBIDDEN,
   );
+
+export const CHANGE_ESTIMATE_FAILED = "Could not work out the price";
+
+/** The estimate is a read, but only Bookings edit opens it for somebody else's booking. */
+export const ADMIN_CHANGE_ESTIMATE_FORBIDDEN =
+  "Your admin role cannot work out the price for this booking. Bookings edit access is required. Refresh the page to see the latest permissions.";
+
+/** What `POST /api/bookings/[id]/change-requests/quote` answered, or a throw of the refusal to show. */
+export async function readChangeRequestEstimate(
+  response: Response,
+  audience: RefusalAudience,
+): Promise<ChangeRequestEstimate> {
+  const { estimate } = await readLoadedObject(
+    response,
+    CHANGE_ESTIMATE_FAILED,
+    audience === "admin" ? ADMIN_CHANGE_ESTIMATE_FORBIDDEN : MEMBER_CHANGE_ESTIMATE_FORBIDDEN,
+  );
+  if (jsonObjectOrNull(estimate) === null) throw new ApiRefusalError(CHANGE_ESTIMATE_FAILED);
+  return estimate as ChangeRequestEstimate;
+}

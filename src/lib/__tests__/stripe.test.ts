@@ -427,6 +427,15 @@ describe("Stripe library", () => {
       expect(mockPaymentIntentsRetrieve).toHaveBeenCalledWith("pi_test_123");
       expect(result.id).toBe("pi_test_123");
     });
+
+    it("expands what it is asked to without bounding the request, so the client's own retries apply (ALP-1108)", async () => {
+      mockPaymentIntentsRetrieve.mockResolvedValue({ id: "pi_test_123", status: "succeeded" });
+
+      await getPaymentIntent("pi_test_123", { expand: ["latest_charge"] });
+      expect(mockPaymentIntentsRetrieve).toHaveBeenCalledExactlyOnceWith("pi_test_123", {
+        expand: ["latest_charge"],
+      });
+    });
   });
 
   describe("cancelPaymentIntentIfCancellable", () => {

@@ -5,13 +5,18 @@
  * whoever is reading it, the member or an officer acting for them, and the switch
  * to Internet Banking for the owner, who alone is offered it (#5347). The appeal
  * and the switch are about money, so a lost reply sends the reader to look before
- * asking twice.
+ * asking twice. The price estimate beside the change request is a read, so a lost
+ * one only says there is no price.
  */
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@/lib/__tests__/support/club-time-render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BookingEditor, type BookingEditorData } from "@/components/booking-editor";
+import {
+  ADMIN_CHANGE_ESTIMATE_FORBIDDEN,
+  CHANGE_ESTIMATE_FAILED,
+} from "@/components/booking-control-refusals";
 import { DeleteBookingButton } from "@/components/delete-booking-button";
 import { RefundAppealButton } from "@/components/refund-appeal-button";
 import { SwitchToInternetBankingButton } from "@/components/switch-to-internet-banking-button";
@@ -19,7 +24,11 @@ import type { RefusalAudience } from "@/hooks/refused-write";
 import { ADMIN_FULL_ADMIN_FORBIDDEN_SAVE_SENTENCE } from "@/hooks/use-admin-area-edit-access";
 import { bareForbiddenReply, htmlErrorPage } from "@/lib/__tests__/support/failed-write-cases";
 import { itWordsASharedWrite } from "@/lib/__tests__/support/shared-write-cases";
-import { MEMBER_BOOKING_CHANGE_FORBIDDEN, MEMBER_REQUEST_FORBIDDEN } from "@/lib/member-refusal-copy";
+import {
+  MEMBER_BOOKING_CHANGE_FORBIDDEN,
+  MEMBER_CHANGE_ESTIMATE_FORBIDDEN,
+  MEMBER_REQUEST_FORBIDDEN,
+} from "@/lib/member-refusal-copy";
 import {
   TRANSACTION_CONTENDED_MESSAGE,
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
@@ -253,8 +262,9 @@ const BOOKING = {
   editPolicy: { mode: "in-progress", today: "2026-08-15", editableFrom: "2026-08-16", checkInEditable: false },
 } as unknown as BookingEditorData;
 
-async function requestChange(audience: RefusalAudience | undefined, answer: Answer) {
-  answerWith(`POST ${CHANGE_REQUESTS_URL}`, answer, {
+/** The page in edit mode with a change only an admin can make, so the request card is showing. */
+async function openRequestCard(audience: RefusalAudience | undefined, write: string, answer: Answer) {
+  answerWith(write, answer, {
     "/api/members/family": () => Response.json({ familyMembers: [], partnerSharingCandidates: [] }),
     "/api/age-tier-settings": () => Response.json({ settings: [] }),
     "/modify-quote": () => Response.json({ error: "This booking is locked" }, { status: 400 }),
@@ -263,6 +273,10 @@ async function requestChange(audience: RefusalAudience | undefined, answer: Answ
   fireEvent.click(screen.getByRole("button", { name: "Edit Booking" }));
   fireEvent.change(screen.getByLabelText("Check-out"), { target: { value: "2026-08-19" } });
   await screen.findByText("This booking is locked");
+}
+
+async function requestChange(audience: RefusalAudience | undefined, answer: Answer) {
+  await openRequestCard(audience, `POST ${CHANGE_REQUESTS_URL}`, answer);
   fireEvent.change(screen.getByLabelText(/Note for the booking officer/), { target: { value: "One more night" } });
   fireEvent.click(screen.getByRole("button", { name: "Request Admin Review" }));
 }
@@ -292,4 +306,42 @@ describe("asking an admin for a change", () => {
     expect(await screen.findByText("Request sent to admins")).toBeInTheDocument();
     expect(screen.getByLabelText(/Note for the booking officer/)).toHaveValue("");
   });
+});
+
+const ESTIMATE_URL = `${CHANGE_REQUESTS_URL}/quote`;
+
+async function estimatePrice(audience: RefusalAudience | undefined, answer: Answer) {
+  await openRequestCard(audience, `POST ${ESTIMATE_URL}`, answer);
+  fireEvent.change(screen.getByLabelText("First name"), { target: { value: "Ari" } });
+  fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "Example" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add guest" }));
+}
+
+describe.each([
+  ["admin", ADMIN_CHANGE_ESTIMATE_FORBIDDEN],
+  ["member", MEMBER_CHANGE_ESTIMATE_FORBIDDEN],
+] as const)("the price estimate beside the request, read by the %s", (audience, forbidden) => {
+  it.each<[string, Answer, string]>([
+    ["a worded 403", () => Response.json({ error: "Password change required" }, { status: 403 }), "Password change required"],
+    ["a bare 403", bareForbiddenReply, forbidden],
+    ["a worded 400", () => Response.json({ error: "Those nights are full" }, { status: 400 }), "Those nights are full"],
+    ["a 500 that carries internal text", () => Response.json({ error: "connect ECONNREFUSED 10.0.0.4" }, { status: 500 }), CHANGE_ESTIMATE_FAILED],
+    ["a 200 that is not JSON", () => htmlErrorPage(200), CHANGE_ESTIMATE_FAILED],
+    ["a 200 with no estimate in it", () => Response.json({}), CHANGE_ESTIMATE_FAILED],
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch")), CHANGE_ESTIMATE_FAILED],
+  ])("words %s", async (_label, answer, sentence) => {
+    await estimatePrice(audience, answer);
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(sentTo(ESTIMATE_URL)).toHaveLength(1);
+    // A price that cannot be shown does not stop the request.
+    expect(screen.getByRole("button", { name: "Request Admin Review" })).toBeEnabled();
+    if (audience === "member") expect(screen.queryByText(/admin role/i)).not.toBeInTheDocument();
+  });
+});
+
+it("never mentions an admin role in a refused estimate when the page did not say who is reading", async () => {
+  await estimatePrice(undefined, bareForbiddenReply);
+
+  expect(await screen.findByText(MEMBER_CHANGE_ESTIMATE_FORBIDDEN)).toBeInTheDocument();
 });
