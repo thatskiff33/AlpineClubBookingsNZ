@@ -1,16 +1,52 @@
+/**
+ * Keys that name one credential. A key anywhere and a name in a sentence are both
+ * read from these two lists. `_` stands for `_`, `-` or nothing, and case never
+ * matters.
+ */
+export const CREDENTIAL_KEYS = [
+  // The AI app connection's internal sign-in header, `x-mcp-principal`
+  // (ALP-653). It stands in for the cookie on a loopback call.
+  "x_mcp_principal",
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "api_key",
+  "stripe_token",
+] as const;
+
+/**
+ * Parts of a key that make it a credential wherever they stand in it (#2683
+ * review). These were the most surprising gap in the list: the exact key
+ * "password" never matched `passwordHash`, and `totpSecret` matched nothing at
+ * all, so the LOG redactor was strictly weaker than the audit writer — the
+ * opposite of what any reader would assume, and reachable (any route body
+ * carrying a `passwordHash` key reaches Sentry as `event.request.data`).
+ * Fragments, matching `audit.ts`'s `includes("password")` / `includes("secret")`,
+ * so a hash, a confirmation field or a TOTP seed cannot be missed on a spelling.
+ * The named one-off tokens have no shared fragment; `token` itself is NOT a
+ * fragment because it would also blank `tokenCount`/`tokensUsed`, which are
+ * operational metrics rather than credentials.
+ */
+export const CREDENTIAL_KEY_FRAGMENTS = [
+  "password",
+  "secret",
+  "reset_token",
+  "verification_token",
+  "nomination_token",
+  "session_token",
+  "auth_token",
+] as const;
+
+/** Names from the lists above as `normalizeJsonKey` leaves a key. */
+export const normalizedNames = (names: readonly string[]) =>
+  names.map((name) => name.replaceAll("_", ""));
+
 /** Exact normalized keys redacted from logs and stored diagnostic payloads. */
 export const SENSITIVE_JSON_KEYS = new Set([
+  ...normalizedNames(CREDENTIAL_KEYS),
   "authorization",
   "cookie",
   "setcookie",
-  // The AI app connection's internal sign-in header, `x-mcp-principal`
-  // (ALP-653). It stands in for the cookie on a loopback call.
-  "xmcpprincipal",
-  "accesstoken",
-  "refreshtoken",
-  "idtoken",
-  "apikey",
-  "stripetoken",
   "email",
   "phone",
   "phonenumber",
