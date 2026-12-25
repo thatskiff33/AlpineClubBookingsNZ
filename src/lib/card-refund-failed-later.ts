@@ -421,7 +421,7 @@ async function owedOnOpenRow(
   // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.
   const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId: failure.paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned, by: "failure" });
   // #5535: where the freed slice would read as paid by a refund that may be spent, or this debt is owed on a row of its own
-  // already, the failure is owed on its own row and held. This slice keeps its mark, which reads as handed over from then.
+  // already, the failure is owed on its own row and held. This slice keeps, or is given, its mark: handed over from then.
   const undoneFrom = await undoneMatchRowIds(tx, failed.recoveryOperations, row.id);
   const raisedForThem = rowsRaisedFor(failed.recoveryOperations, [row.id, ...undoneFrom]);
   const paidAlready = await freedSlicePaidAlready(tx, { failed, operationId: row.id, sliceIndex, replanned: owing, raisedForThem, failure });

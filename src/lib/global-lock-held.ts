@@ -7,9 +7,10 @@ import { decodeRawRows } from "@/lib/raw-sql-rows";
 /**
  * Whether the current transaction holds the global booking/money key
  * (`pg_advisory_xact_lock(1)`, Tier 2, `INV-LOCK-001`). This check takes no
- * lock (`tryAcquireGlobalLock` below does, without waiting): a writer whose correctness depends on the key being held by its caller asks
- * here and refuses to proceed without it, so the precondition is enforced
- * rather than documented. A shared hold of key `1` does not count.
+ * lock (`tryAcquireGlobalLock` below does, without waiting): a writer whose
+ * correctness depends on the key being held by its caller asks here and refuses
+ * to proceed without it, so the precondition is enforced rather than
+ * documented. A shared hold of key `1` does not count.
  */
 
 export class GlobalLockNotHeldError extends Error {
