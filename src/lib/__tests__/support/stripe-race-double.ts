@@ -32,18 +32,20 @@ function recordRefundMade(paymentIntentId: string, refund: unknown): void {
 
 /**
  * What a hooked `create` answered, by idempotency key, as Stripe replays it: a
- * second mint with one key gets the first one's intent (ALP-1093). A failed
- * call is not kept, so a case can fail one and let the retry through.
+ * second mint with one key gets the first one's intent (ALP-1093). Only an
+ * answer that arrived is kept: a failed call may be retried, and a mint may run
+ * inside another with the same key (#3954).
  */
-const intentsByIdempotencyKey = new Map<string, Promise<unknown>>();
+const intentsByIdempotencyKey = new Map<string, unknown>();
 
-function mintOnce(args: Parameters<Stripe["createPaymentIntent"]>[0], mint: NonNullable<(typeof stripeRaceHooks)["create"]>): Promise<unknown> {
+async function mintOnce(args: Parameters<Stripe["createPaymentIntent"]>[0], mint: NonNullable<(typeof stripeRaceHooks)["create"]>): Promise<unknown> {
   const key = args.idempotencyKey;
   if (!key) return mint(args);
-  const minted = intentsByIdempotencyKey.get(key) ?? mint(args);
-  intentsByIdempotencyKey.set(key, minted);
-  minted.catch(() => intentsByIdempotencyKey.delete(key));
-  return minted;
+  if (!intentsByIdempotencyKey.has(key)) {
+    const minted = await mint(args);
+    if (!intentsByIdempotencyKey.has(key)) intentsByIdempotencyKey.set(key, minted);
+  }
+  return intentsByIdempotencyKey.get(key);
 }
 
 export const stripeRaceHooks: {
