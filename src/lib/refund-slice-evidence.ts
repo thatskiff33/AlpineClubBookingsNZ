@@ -25,3 +25,8 @@ export function refundRequestStripeMetadata({ metadata, idempotencyKey, stampRef
 export function madeRefundIdsOfPlan(plan: ReadonlyArray<{ madeRefundId?: string }> | null): string[] {
   return (plan ?? []).flatMap((slice) => (slice.madeRefundId ? [slice.madeRefundId] : []));
 }
+
+/** `INV-SSOT`: whether two card debts, or a debt and a refund, are of one charge and one amount. */
+export function sameCardDebt(a: { paymentTransactionId: string | null; amountCents: number }, b: { paymentTransactionId: string | null; amountCents: number }): boolean {
+  return a.paymentTransactionId === b.paymentTransactionId && a.amountCents === b.amountCents;
+}

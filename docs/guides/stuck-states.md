@@ -246,22 +246,27 @@ pay the member another way and close:
 
 **One card refund paid twice, and one of the two fails** (#5535). Stripe can make
 the app's refund while its reply is lost, and an officer then refunds the same
-amount in the Stripe dashboard. The member has been paid twice. If one of those
-refunds fails later, the member still has the other, so the app asks for nothing
-and lists nothing: the [audit log](audit-log.md) says why, under **Payment**. If
-both fail, the money is owed once and asked for once.
+amount in the Stripe dashboard. The member has been paid twice. If the app's own
+refund then fails, the member still has the dashboard one, so the app asks for
+nothing and lists nothing: the [audit log](audit-log.md) says why, under
+**Payment**. If the dashboard one fails, the app looks for its own before it sends
+anything, finds it, and lists the refund here for you to check: the member has the
+money, so do not pay it. If both fail, the money is owed once and asked for once.
 
 The app cannot always tell. It holds the refund here, sends nothing and emails the
 officers when only the amounts match, or when the booking was cancelled, changed
-or refunded while both refunds still counted. In that second case the app gave back
+or refunded while both refunds still counted. It does the same when any booking was
+being changed at the moment the failure arrived. When the booking was cancelled,
+changed or refunded, the app gave back
 less because the second refund counted, so the member can be short even though the
 first debt is paid. For example: a member paid $100.00, a change to the booking
 owed them $40.00, and both refunds of it went through. A cancellation then gave
 back the last $20.00. If one $40.00 refund fails, the member has $60.00 of their
 $100.00.
 
-Add up everything the member has had back, by card and by bank transfer, and
-compare it with what they were due back:
+Add up everything the member has had back, by card and by bank transfer, and what
+this booking's other card refunds are still to send. Compare it with what they were
+due back:
 
 - **They are short:** pay them only what is missing and use **Paid another way**,
   if the row offers it.

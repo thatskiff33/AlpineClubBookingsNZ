@@ -75,6 +75,14 @@ describe("whether the debt a failed refund was made for is still paid without it
     expect(still(payment([row()], [failed("re_own", 31), refund("re_dash", 6)]), { recordedAt: at(31) })).toBe("unclear");
   });
 
+  it("MUTATION: a closed row two refunds paid is counted in cents: one that takes the smaller part's place does not pay the larger", () => {
+    // A superseded charge's row, closed on 70.00 (the one that fails) and 30.00: another 10.00 pays nothing of the 70.00 but its own 10.00.
+    const superseded = row({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1", amountCents: 10_000 });
+    const of = (...more: Payment["refunds"]) => payment([superseded], [refund("re_own", 5, { status: "failed", amountCents: 7_000 }), refund("re_30", 6, { amountCents: 3_000 }), ...more]);
+    expect(still(of(), { amountCents: 7_000 })).toBeNull();
+    expect(still(of(refund("re_10", 7, { amountCents: 1_000 })), { amountCents: 7_000 })).toBe("unclear");
+  });
+
   it("MUTATION: two debts could each have made it, and one is not paid: a person's, unless its key says which", () => {
     const paid = row({ allocationPlan: [slice("re_dash")] });
     const other = row({ id: "op-edit-2", idempotencyKey: "payment_recovery_modification_refund_mod-2", createdAt: at(1), succeededAt: at(4) });
@@ -155,44 +163,67 @@ it("MUTATION: a row raised for the same debt is told by its charge and amount", 
 
 describe("whether the booking's money was worked out while the refund counted", () => {
   const SINCE = at(10);
-  type Reads = { cancelled?: Date[]; status?: string; edits?: number; tasks?: number; credits?: number; rows?: PaymentRecoveryOperation[]; refunds?: Array<{ stripeRefundId: string; status: string }> };
-  const sized = ({ cancelled = [], status = "PAID", edits = 0, tasks = 0, credits = 0, rows = [], refunds = [] }: Reads, since: Date | null = SINCE) => {
+  type Made = { createdAt: Date; completedAt?: Date };
+  type Reads = { free?: boolean; cancelled?: Date[]; reversed?: Date[]; status?: string; edits?: Made[]; tasks?: Made[]; credits?: Made[]; rows?: PaymentRecoveryOperation[]; refunds?: Array<Made & { stripeRefundId: string; status: string }> };
+  /** Each read answers by the dates it asks for, so one that stops asking for them fails here. */
+  type Dates = Partial<Record<keyof Made, { gte: Date }>>;
+  const fits = (each: Made, where: Dates) => (["createdAt", "completedAt"] as const).every((key) => where[key] === undefined || (each[key] !== undefined && each[key] >= where[key].gte));
+  const asked = <T extends Made>(all: T[], where: Dates & { OR?: Dates[] }) => all.filter((each) => fits(each, where) && (where.OR === undefined || where.OR.some((either) => fits(each, either))));
+  const counts = (all: Made[]) => ({ count: async ({ where }: { where: Dates }) => asked(all, where).length });
+  const sized = ({ free = true, cancelled = [], reversed = [], status = "PAID", edits = [], tasks = [], credits = [], rows = [], refunds = [] }: Reads, since: Date | null = SINCE) => {
     const tx = {
-      bookingEvent: { findMany: vi.fn(async () => cancelled.map((occurredAt) => ({ occurredAt }))) },
-      booking: { findUnique: vi.fn(async () => ({ status })) },
-      bookingModification: { count: vi.fn(async () => edits) },
-      manualRefundTask: { count: vi.fn(async () => tasks) },
-      memberCredit: { count: vi.fn(async () => credits) },
-      paymentRecoveryOperation: { findMany: vi.fn(async () => rows) },
-      paymentRefund: { findMany: vi.fn(async () => refunds) },
+      $queryRaw: async () => [{ acquired: free }],
+      bookingEvent: { findMany: async ({ where }: { where: object }) => [...cancelled, ...("NOT" in where || "OR" in where || "AND" in where ? [] : reversed)].map((occurredAt) => ({ occurredAt })) },
+      booking: { findUnique: async () => ({ status }) },
+      bookingModification: counts(edits),
+      manualRefundTask: counts(tasks),
+      memberCredit: counts(credits),
+      paymentRecoveryOperation: { findMany: async () => rows },
+      paymentRefund: { findMany: async ({ where }: { where: Dates }) => asked(refunds, where) },
     };
     return moneySizedSince(tx as unknown as Prisma.TransactionClient, { paymentId: "pay-1", bookingId: "b-1", stripeRefundId: "re_own", since });
   };
   const debt = (over: Partial<PaymentRecoveryOperation> = {}) => row({ allocationPlan: [slice("re_dash")], ...over });
 
   it("is no when nothing but the debt's own rows and refunds is there", async () => {
-    expect(await sized({ rows: [debt(), raisedFor("re_dash"), raisedFor("re_x", { idempotencyKey: "card_refund_still_owed_rec1" })], refunds: [{ stripeRefundId: "re_own", status: "succeeded" }, { stripeRefundId: "re_dash", status: "succeeded" }] })).toBe(false);
+    expect(await sized({ rows: [debt(), raisedFor("re_dash"), raisedFor("re_x", { idempotencyKey: "card_refund_still_owed_rec1" })], refunds: [{ stripeRefundId: "re_own", status: "succeeded", createdAt: at(10) }, { stripeRefundId: "re_dash", status: "succeeded", createdAt: at(11) }] })).toBe(false);
     expect(await sized({ cancelled: [at(5)], status: "CANCELLED" })).toBe(false); // cancelled before it was recorded
+  });
+
+  it("MUTATION: is no for what was worked out before the refund was recorded, or a reversed cash payment", async () => {
+    const before = { createdAt: at(9) };
+    expect(await sized({ edits: [before], tasks: [{ ...before, completedAt: at(9) }, before], credits: [before], refunds: [{ ...before, stripeRefundId: "re_other", status: "succeeded" }] })).toBe(false);
+    expect(await sized({ reversed: [at(11)] })).toBe(false);
   });
 
   it.each<[string, Reads]>([
     ["a cancellation since", { cancelled: [at(11)], status: "CANCELLED" }],
     ["a cancelled booking with no event to date it", { status: "CANCELLED" }],
-    ["an edit since", { edits: 1 }],
-    ["money handed to a person since", { tasks: 1 }],
-    ["account credit given since", { credits: 1 }],
+    ["a booking change part way through", { free: false }],
+    ["an edit since", { edits: [{ createdAt: SINCE }] }],
+    ["money handed to a person since", { tasks: [{ createdAt: SINCE }] }],
+    ["money handed to a person before, and settled since", { tasks: [{ createdAt: at(9), completedAt: SINCE }] }],
+    ["account credit given since", { credits: [{ createdAt: SINCE }] }],
+    ["a cancellation's card refund still open with no plan", { rows: [open({ allocationPlan: null })] }],
+    ["an open card refund planned for less than it owed", { rows: [open({ allocationPlan: [slice("re_dash")], amountCents: OWED + 1 })] }],
+    ["a card refund planned for less than it owed and closed since", { rows: [debt({ amountCents: OWED + 1 })] }],
     ["another card refund raised since", { rows: [debt(), row({ id: "op-new", createdAt: at(12), allocationPlan: [slice("re_new")] })] }],
     ["a card refund closed since on no named refund", { rows: [row()] }],
     ["a card refund an older release closed with no time", { rows: [row({ succeededAt: null })] }],
     ["a superseded charge's refund closed since", { rows: [row({ allocationPlan: null })] }],
-    ["a refund made since that no row names", { rows: [debt()], refunds: [{ stripeRefundId: "re_other", status: "succeeded" }] }],
+    ["a refund made since that no row names", { rows: [debt()], refunds: [{ stripeRefundId: "re_other", status: "succeeded", createdAt: SINCE }] }],
   ])("MUTATION: is yes after %s", async (_what, reads) => {
     expect(await sized(reads)).toBe(true);
   });
 
+  it("MUTATION: is no for a card refund planned for less than it owed that closed before, or one raised for a failure", async () => {
+    expect(await sized({ rows: [debt({ amountCents: OWED + 1, succeededAt: at(9) })] })).toBe(false);
+    expect(await sized({ rows: [raisedFor("re_dash", { amountCents: OWED + 1 })] })).toBe(false);
+  });
+
   it("is yes when the app does not know when it recorded the refund, and no for a refund that failed or that a row counts as its own", async () => {
     expect(await sized({}, null)).toBe(true);
-    expect(await sized({ rows: [debt()], refunds: [{ stripeRefundId: "re_other", status: "failed" }] })).toBe(false);
-    expect(await sized({ rows: [debt({ allocationPlan: [slice("re_dash", { ownRefundIds: ["re_other"] })] as unknown as Prisma.JsonValue })], refunds: [{ stripeRefundId: "re_other", status: "succeeded" }] })).toBe(false);
+    expect(await sized({ rows: [debt()], refunds: [{ stripeRefundId: "re_other", status: "failed", createdAt: SINCE }] })).toBe(false);
+    expect(await sized({ rows: [debt({ allocationPlan: [slice("re_dash", { ownRefundIds: ["re_other"] })] as unknown as Prisma.JsonValue })], refunds: [{ stripeRefundId: "re_other", status: "succeeded", createdAt: SINCE }] })).toBe(false);
   });
 });

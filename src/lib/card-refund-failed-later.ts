@@ -86,12 +86,13 @@ import {
 } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
-import { freedSliceMayBePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
+import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
+import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { planOnceMarkReleased, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
@@ -154,7 +155,8 @@ export type FailedLaterCardRefundDebt = {
    * debts it could have been sent for has moved to another row; `raised-may-be-paid`
    * (#5535): another refund may have paid the same debt, or the booking's money was
    * worked out while both counted; `re-planned-dead`: moved on a row whose retries
-   * are already spent; `not-resent`: not the club's refund for this booking -
+   * are already spent; `re-planned-may-be-paid` (#5535): that, where another refund
+   * now pays the debt; `not-resent`: not the club's refund for this booking -
    * nothing is owed here; `not-resent-answered` (#5535): one an officer said
    * paid no debt here, so a debt it was once matched to is owed on its own;
    * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
@@ -162,7 +164,7 @@ export type FailedLaterCardRefundDebt = {
    * `owed-where-counted` (#5535): its debt had moved to another row, and by its
    * amount it had counted on an open one (`operationId`), which owes that again.
    */
-  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
+  outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
   operationId: string | null;
   bookingId: string;
   paymentIntentId: string | null;
@@ -422,10 +424,15 @@ async function owedOnOpenRow(
   // already, the failure is owed on its own row and held. This slice keeps its mark, which reads as handed over from then.
   const undoneFrom = await undoneMatchRowIds(tx, failed.recoveryOperations, row.id);
   const raisedForThem = rowsRaisedFor(failed.recoveryOperations, [row.id, ...undoneFrom]);
-  if (await freedSliceMayBePaidAlready(tx, { failed, operationId: row.id, sliceIndex, replanned: owing, raisedForThem, failure })) {
+  const paidAlready = await freedSlicePaidAlready(tx, { failed, operationId: row.id, sliceIndex, replanned: owing, raisedForThem, failure });
+  if (paidAlready === "unclear") {
+    // Counted by its amount, the slice has no mark yet: without one both rows would owe the debt.
+    const marked = plan[sliceIndex]?.madeRefundId === refund.id ? null : markSlice(plan, sliceIndex, refund.id);
+    if (marked && !(await writeAnsweredPlan(tx, row, marked))) throw new FailedLaterRefundHeldError(refund.id, row.id);
     return { raise: { madeBy: row.id, filledBy: row.id, senderIds: [], raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: "unclear", owingMore: [], recordedAt: null } };
   }
-  const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";
+  // With tries left the runner finds the refund that pays it, before it sends. With none, a person is told to look for it.
+  const outcome = !isPaymentRecoveryOperationExhausted(row) ? "re-planned" : paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.

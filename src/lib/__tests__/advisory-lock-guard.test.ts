@@ -117,6 +117,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "#5535: the failed-later card refund writer, under the Payment row, asks whether a booking change is part way through before it calls a debt still paid (`moneySizedSince`). An edit sizes its money under this key before it holds the Payment row, or without ever taking it, so that row alone would hide the edit. NEVER WAITS: a miss holds the refund for an officer, so asking after a row lock joins no wait-for cycle; a hit keeps the next edit out until this commits, and it then reads the refund as failed.",
+  },
+  {
     site: "reverseOneRow#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#5005 child B: reversing an imported free stay claims its import row under the keys a manual-payment reversal takes (global, then the lodge capacity key), so a concurrent edit, cancel or second reversal of the booking is excluded while it re-checks \"untouched\". A paid stay reverses through reverseManualBookingPayment's own site; the cancel that follows is cancelBooking's.",
   },

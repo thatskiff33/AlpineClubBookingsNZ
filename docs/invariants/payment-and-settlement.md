@@ -5326,8 +5326,10 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - **A card debt refunded twice is owed at most once** (#5535). Stripe makes the
   app's own refund and its reply is lost; an officer refunds the same amount in
   the dashboard. The debt is owed again only once both have failed.
-- **While one of the two counts, the other's failure raises nothing**, only an
-  audit row. Nor does it where a row already owes the debt.
+- **While the refund that closed the debt counts, the other's failure raises
+  nothing**, only an audit row. Nor does it where a row already owes the debt.
+  When the one that closed it fails first, a row is raised, and the runner finds
+  the app's own and holds (`INV-PAY-147`).
 - **Which debt a refund was made for** is read from the marks: its runner
   metadata, its slice key, `madeRefundId` and the owed figure's own attribution
   (`failedRefundDebtStillPaid`), by no second rule.
@@ -5335,19 +5337,15 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   never sent, the officers told once. That is where
   - only an amount says another refund paid the debt, or two debts could each
     have made the refund;
-  - the booking was cancelled, edited or refunded while both counted
-    (`moneySizedSince`). That used the second refund, so the member can be short
-    although the debt is paid;
-  - the app's own refund fails while an equal one from the dashboard counts and
-    pays nothing the app knows of (`equalRefundPaysNothingKnown`);
+  - the booking was cancelled, edited or refunded while both counted, or a change
+    may be under way (`moneySizedSince`). That used the second refund, so the
+    member can be short although the debt is paid;
+  - an equal refund counts and pays nothing the app knows of (`equalRefundPaysNothingKnown`);
   - the slice a failure frees on an open row would read as paid by a refund that
-    may be spent. The slice keeps its mark, and the failure's own row owes it.
-- **"Paid another way" comes first**: `INV-PAY-142`'s hold is asked before any of
-  this.
-- **Refunds one delivery reports failed are decided together**, each knowing the
-  others failed.
-- **Limit:** a held row reads as owed in full, even where the member has the
-  money.
+    may be spent. The slice is marked, and the failure's own row owes it.
+- **"Paid another way" comes first**: `INV-PAY-142`.
+- **Refunds one delivery reports failed are decided together.**
+- **Limit:** a held row reads as owed in full, even where the member has it.
 - Pinned by `card-refund-debt-still-paid.test.ts`,
   `card-refund-failed-later.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.

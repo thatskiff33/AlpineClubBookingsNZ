@@ -135,7 +135,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [nothing left owed (#4368)](#settling-a-dead-card-refund-without-money-nothing-left-owed-and-try-the-card-again-4368) ·
 [refused refund re-plan (#4083)](#a-refused-card-refunds-re-plan-fenced-writes-no-advisory-key-4083-4096-4103-4144) ·
 [recovery preflight (#4359)](#charge-backed-refund-recovery-preflight-4359) ·
-[refund failed later (#4104)](#a-card-refund-that-failed-later-the-payment-row-lock-no-advisory-key-4104) ·
+[refund failed later (#4104)](#a-card-refund-that-failed-later-the-payment-row-lock-and-a-try-of-lock1-4104) ·
 [primary invoice link (#3980)](#an-edit-against-the-primary-invoices-link-the-payment-row-lock-no-advisory-key-3980) ·
 [combined group invoice manifest (#4525)](#the-combined-group-invoices-export-manifest-no-lock-the-unique-keys-4525) ·
 [a Stripe dispute's record (#4911)](#a-stripe-disputes-record-4911) ·
@@ -525,7 +525,8 @@ on their caller’s locks (`INV-LOCK-003`). The global check lives in
 All three ask one probe, `isAdvisoryKeyHeldBySession`
 (`advisory-key-held.ts`); only those three modules import it. The lodge and
 member-credit checks pass the same key expression their acquire uses. The
-global check passes the literal key 1, and that module does not acquire a lock
+global check passes the literal key 1 and acquires nothing; the one acquire in
+that module is `tryAcquireGlobalLock` (#5535), which never waits
 (`INV-LOCK-002`, `INV-SSOT-001`).
 Only this session's granted, exclusive hold in this database counts, so another
 connection's hold, a shared hold, or a different key is refused. These checks
@@ -1358,7 +1359,7 @@ are the literal `1`.
 
 | Lock | Key | Helper / where | Tier | Serialises |
 | --- | --- | --- | --- | --- |
-| **Global booking / money** | `1` (literal) | inline `tx.$executeRaw` | 2 | Booking-status + money side effects that must exclude across the whole booking regardless of lodge: cancel, capture/settle, hold-release, group-settlement reaper/settle/refund/organiser-cancel, refunds, credit restore; plus bed-allocation inventory/placement/move/range/auto/approval/removal writers that must serialize with lifecycle prune; and, since #2698, the hut-leader ACCEPT path only — a custodian bed hold the officer has explicitly accepted narrowing an existing whole-lodge hold, which must exclude that hold's release (`INV-CAP-038`). Gated on the acceptance AND on a bed being involved, so a bedless write cannot take the club-wide key by asserting a flag. The hut-leader routes are otherwise not in this cohort: the detect-and-refuse path writes nothing and takes the per-lodge key alone. Member merge is the one bed-allocation writer that deliberately does NOT take this key — see "Merge joins the bed-allocation cohort" (#2595). |
+| **Global booking / money** | `1` (literal) | inline `tx.$executeRaw` and, fail-fast, `tryAcquireGlobalLock` (`global-lock-held.ts`) | 2 | Booking-status + money side effects that must exclude across the whole booking regardless of lodge: cancel, capture/settle, hold-release, group-settlement reaper/settle/refund/organiser-cancel, refunds, credit restore; plus bed-allocation inventory/placement/move/range/auto/approval/removal writers that must serialize with lifecycle prune; and, since #2698, the hut-leader ACCEPT path only — a custodian bed hold the officer has explicitly accepted narrowing an existing whole-lodge hold, which must exclude that hold's release (`INV-CAP-038`). Gated on the acceptance AND on a bed being involved, so a bedless write cannot take the club-wide key by asserting a flag. The hut-leader routes are otherwise not in this cohort: the detect-and-refuse path writes nothing and takes the per-lodge key alone. Member merge is the one bed-allocation writer that deliberately does NOT take this key — see "Merge joins the bed-allocation cohort" (#2595). |
 | **Per-lodge capacity** | `hashtextextended(<lodgeId>, 0)` | `acquireLodgeCapacityLock(tx, lodgeId)` and, fail-fast, `tryAcquireLodgeCapacityLock` (`lodge-capacity-lock.ts`; the blocking form is re-exported by `capacity.ts`) | 1 | Capacity claims/checks and bed-allocation mutations for one lodge; booking admission versus lodge deactivation; hut-leader overlap, optional bed-hold writes and assignment DELETE (#2698: removing a custodian hold widens every overlapping whole-lodge hold's represented set); roster eligibility snapshots; and direct or config-transfer chore-template changes, which serialize active-template validation for that lodge. |
 | **Per-member night footprint** | `hashtext("booking-member-night"), hashtext(<memberId>)` | `lockBookingMemberNights(tx, guests)` (`booking-member-night-conflicts.ts`) | cross-lodge | Serialises the person-night guard ACROSS lodges (see below). |
 | **Per-trip hosting coverage** | `hashtext("hosting-coverage-group"), hashtext(<GroupBooking.id>)` | `lockHostingCoverageGroup` / `lockHostingCoverageGroups`, with `tryLockHostingCoverageGroup(s)` tried first (`adult-member-hosting-coverage-lock.ts`) | cross-account | Serialises `SAME_GROUP_TRIP` coverage (#3039, epic #2943). The owner key cannot do this job: it is `Booking.memberId`, the DEPENDENT's own account, while every Group Trip source belongs to somebody else — so two writers changing two bookings in one trip hold two DIFFERENT owner keys and are not serialised at all. Not the lodge key either: one lodge holds many unrelated trips. Taken immediately BEFORE the sorted owner keys, because the trip's membership is what decides which owners the reconciliation fan-out will name. Several trips are taken in sorted order, and EVERY acquisition is tried with `pg_try_advisory_xact_lock` before the blocking form — one transaction can discover two trip keys (a booking in one trip whose same-owner dependent sits in another), so sorting within a call cannot order keys discovered in two, and a conflict rolls the whole outer transaction back with the stable `HOSTING_COVERAGE_PARTICIPANT_RETRY` 409 rather than waiting inside a booking transaction. Taken only where the lodge has `SAME_GROUP_TRIP` enabled AND the booking is in a trip. |
@@ -9537,7 +9538,7 @@ refund PRs #4495, #4490, #4437, #4424, #4419, #4327, #4341, #4307, #4228 and
 contracts remain intact. The preflight shares the existing webhook note router
 rather than creating a competing note rule.
 
-## A card refund that failed later: the Payment row lock, no advisory key (#4104)
+## A card refund that failed later: the Payment row lock, and a try of lock(1) (#4104)
 
 A refund Stripe accepted (`pending`) and failed later (`INV-PAY-128`) is kept
 owed inside the one writer of a charge's refund rows,
@@ -9607,10 +9608,17 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   under the lock. Whether the booking's money was worked out while both refunds
   counted (`moneySizedSince`) is read after that, on the writer's client: the
   booking's status and `CANCELLED` events, its edits, hand-back tasks and credits,
-  and the payment's card refund rows and refunds. Plain reads, no lock and no new
-  order. A writer that sizes a refund by what the payment has given back takes the
-  Payment row before it reads that, so it either committed first and is seen, or
-  waits and then reads the refund as failed. One delivery that reports several
+  and the payment's card refund rows and refunds. A cancellation, an approved
+  refund request and an edit's review take the Payment row before they read what
+  the payment has given back, so each either committed first and is seen, or waits
+  and then reads the refund as failed. An edit reads that under `lock(1)`, before
+  the Payment row or without ever taking it (`refundableCashForModification`). So
+  this asks for `lock(1)` first, without waiting (`tryAcquireGlobalLock`), and only
+  where it would otherwise call the debt paid. Not obtained, an edit may be part
+  way through: the refund is held for an officer. Obtained, none is, and the next
+  one waits for this commit and reads the refund as failed. The cost is that any
+  other holder of `lock(1)` at that moment, on any booking, holds this refund too.
+  One delivery that reports several
   refunds failed decides them in one transaction, each knowing the others failed.
   Two deliveries queue on the Payment row, and the second reads the
   row the first raised, so in either order one debt has at most one row that is
@@ -9629,7 +9637,11 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
 own: a failed-later row still unsettled refuses the completion (409), as the
 cancel's own row would.
 
-No advisory key: it moves no booking status or capacity, and every other writer
+It waits for no advisory key. `lock(1)` comes before the Payment row in the order,
+so it is only tried (#5535, `INV-LOCK-002`): a try that never waits joins no
+wait-for cycle. Everything taken after it (its own rows, then the voided notes'
+links, `NOWAIT`) follows both keys in the order. It moves no booking status or
+capacity, and every other writer
 of that row takes the Payment row before it - "Paid another way" (`lock(1)`,
 then the Payment row, then its claim) - or touches only the row (the runner's
 claim and re-plan), so Payment row -> operation row is no cycle. A reader that

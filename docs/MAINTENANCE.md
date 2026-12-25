@@ -3312,9 +3312,10 @@ procedure B refuses a row that owes anything. Close it with **Nothing left owed*
 where Stuck States offers it. Otherwise leave it there, never **Paid another
 way**: it stays in Refunds owed until ALP-1139 ships.
 
-A row held under #5535 offers no **Paid another way** at all once any refund on
-the payment has failed later, whether that one has since been sent or not
-(`paidAnotherWayRefusal`), and waiting will not bring it back; the row says so.
+A row held under #5535 that was not itself raised for a failed refund offers no
+**Paid another way** at all once any refund on the payment has failed later,
+whether that one has since been sent or not (`paidAnotherWayRefusal`), and waiting
+will not bring it back; the row says so.
 The officer works out what the member is still short, pays only that by bank
 transfer if it is anything, writes it in **Comments** on the member's record, and
 tells you. Count what has gone back in Stripe **and by bank transfer**, including

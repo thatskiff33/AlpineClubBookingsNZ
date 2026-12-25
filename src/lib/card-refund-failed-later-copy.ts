@@ -29,7 +29,7 @@ const DEBT_MAY_HAVE_MOVED_CHECK = `More than one card refund on this booking cou
  * #5535: what an officer does with a refund whose debt another refund may have paid already: only the amounts say so, or the
  * booking's money was worked out while both counted.
  */
-const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have paid the member what it was for, or the booking may have been cancelled, changed or refunded while both of them counted, so the app cannot tell what is still owed and it is not asked for again automatically. Add up what the member has had back, by card and by bank transfer, and compare it with what they were due back before paying. If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${HELD_ROW_NOTHING_LEFT_OWED_ADVICE}`;
+const DEBT_MAY_BE_PAID_CHECK = `Another refund on this booking may already have paid the member what it was for, or the booking may have been cancelled, changed or refunded while both of them counted, so the app cannot tell what is still owed and it is not asked for again automatically. Add up what the member has had back, by card and by bank transfer, and what this booking's other card refunds are still to send, and compare it with what they were due back before paying. If they are still short, pay them another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}. ${HELD_ROW_NOTHING_LEFT_OWED_ADVICE}`;
 
 /** What the row says, for a person reading it; nothing parses it. */
 export function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDebt["outcome"]): string {
@@ -45,7 +45,7 @@ export function failedLaterLastError(refundId: string, outcome: FailedLaterCardR
   if (outcome === "raised-debt-may-have-moved") {
     return `Stripe reported refund ${refundId} failed. ${DEBT_MAY_HAVE_MOVED_CHECK} (#5535).`;
   }
-  if (outcome === "raised-may-be-paid") {
+  if (outcome === "raised-may-be-paid" || outcome === "re-planned-may-be-paid") {
     return `Stripe reported refund ${refundId} failed. ${DEBT_MAY_BE_PAID_CHECK} (#5535).`;
   }
   // #4104 review (D7): a row whose retries are already spent is never claimed again.
@@ -84,6 +84,7 @@ export function failedLaterAlertMessage(debt: FailedLaterCardRefundDebt, amount:
     case "raised-debt-may-have-moved":
       return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_HAVE_MOVED_CHECK}.`;
     case "raised-may-be-paid":
+    case "re-planned-may-be-paid":
       return `Stripe reported a card refund of ${amount} failed. ${DEBT_MAY_BE_PAID_CHECK}.`;
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.

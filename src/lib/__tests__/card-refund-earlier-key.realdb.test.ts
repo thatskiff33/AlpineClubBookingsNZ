@@ -769,6 +769,47 @@ async function resentTwice(debt: Debt) {
         expect([provider.made.length, has(provider), await refundedCents(debt)]).toEqual([1, OWED, OWED]);
       });
 
+      it("FORCED ORDER: holds 40.00, and never waits, when the app's own fails while a booking change that has sized its money is not yet committed", async () => {
+        const { debt, provider, own } = await refundedTwice("before");
+        const [sized, commit] = [gate(), gate()];
+        // An edit reads what the payment has left under `lock(1)` alone, and may never take the Payment row.
+        const edit = holder.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+          await tx.payment.findUniqueOrThrow({ where: { id: debt.paymentId }, select: { refundedAmountCents: true } });
+          await tx.bookingModification.create({ data: { bookingId: debt.id, memberId: names.officerId, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -CHARGED } });
+          sized.open();
+          await commit.opened;
+        }, { timeout: 30_000 });
+        await Promise.race([sized.opened, edit]);
+        // Were it to wait, the edit would hold it past the case's own time limit.
+        await fails(debt, provider, own.id);
+        commit.open();
+        await edit;
+        expect(await raisedFor(own.id)).toMatchObject({ attempts: 5, lastError: expect.stringContaining("may already have paid the member what it was for") });
+        await sendAll(debt);
+        expect([provider.made.length, has(provider), await owedNow(debt)]).toEqual([1, OWED, [OWED]]);
+      });
+
+      it.each([
+        ["an edit", "bookingModification"],
+        ["account credit", "memberCredit"],
+        ["money handed to a person", "manualRefundTask"],
+        ["a refund no row names", "paymentRefund"],
+      ] as const)("holds 40.00 when the app's own fails after %s worked out while both counted, and owes nothing after one from before them", async (_what, model) => {
+        for (const since of [true, false]) {
+          const { debt, provider, own } = await refundedTwice("before");
+          const createdAt = new Date(since ? Date.now() + 1_000 : RAISED_AT);
+          const amountCents = 1_000;
+          if (model === "bookingModification") await db.bookingModification.create({ data: { bookingId: debt.id, memberId: names.officerId, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -amountCents, createdAt } });
+          if (model === "memberCredit") await db.memberCredit.create({ data: { memberId: names.memberId, type: "BOOKING_MODIFICATION_REFUND", amountCents, description: "Synthetic credit", sourceBookingId: debt.id, createdAt } });
+          if (model === "manualRefundTask") await db.manualRefundTask.create({ data: { bookingId: debt.id, kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: `${debt.id}-review`, amountCents, reason: "Synthetic hand-back", createdAt } });
+          if (model === "paymentRefund") await db.paymentRefund.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, stripeRefundId: `re_${debt.id}_other`, amountCents, currency: "nzd", status: "succeeded", createdAt } });
+          await fails(debt, provider, own.id);
+          await sendAll(debt);
+          expect([provider.made.length, has(provider), await owedNow(debt)], `since: ${since}`).toEqual([1, OWED, since ? [OWED] : []]);
+        }
+      });
+
       it.each([
         ["the app's own first", (own: string, dashboard: string) => [[own], [dashboard]]],
         ["the dashboard's first", (own: string, dashboard: string) => [[dashboard], [own]]],
@@ -904,6 +945,9 @@ async function resentTwice(debt: Debt) {
         for (const ids of order(own.id, dashboard.id)) await failsTogether(debt, provider, ids);
         expect([has(provider), await refundedCents(debt)]).toEqual([2_000, 2_000]);
         expect(await owedNow(debt)).toEqual([OWED, OWED]);
+        // The app may still send the other 40.00, so what a held row says to add up names that too.
+        const held = await db.paymentRecoveryOperation.findMany({ where: { bookingId: debt.id, status: { not: "SUCCEEDED" }, attempts: 5 }, select: { lastError: true } });
+        for (const { lastError } of held) expect(lastError).toContain("what this booking's other card refunds are still to send");
         await sendAll(debt);
         // At most the 80.00 is sent, and what is not sent still reads as owed.
         expect(has(provider) + (await owedNow(debt)).reduce((sum, cents) => sum + cents, 0)).toBe(CHARGED);

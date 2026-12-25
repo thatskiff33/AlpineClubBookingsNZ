@@ -15,6 +15,7 @@ import {
 } from "@/lib/open-card-refund-owed";
 import { buildCardRefundFailedLaterRecoveryKey, cardRefundStillOwedSource, isRefundSliceKeyOfAnyGeneration } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
+import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
  * #5535 (`INV-PAY-183`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
@@ -29,7 +30,6 @@ type Payment = Omit<CardRefundOwedPaymentRow, "recoveryOperations"> & { recovery
 type Debt = { paymentTransactionId: string; amountCents: number };
 
 const isOpen = (row: { status: string }) => isOpenCardRefundOperationStatus(row.status);
-const sameDebt = (a: Debt, b: Debt) => a.paymentTransactionId === b.paymentTransactionId && a.amountCents === b.amountCents;
 const at = (operationId: string, sliceIndex: number) => `${operationId}/${sliceIndex}`;
 
 /** Whether Stripe made it no earlier than the row was raised, whenever the row closed. */
@@ -83,19 +83,29 @@ export function failedRefundDebtStillPaid({
       if (plan === null) return row.type === SUPERSEDED_REFUND_OPERATION_TYPE && row.paymentTransactionId === refund.paymentTransactionId ? [{ row, slice: null, sliceIndex: 0, keyed: false }] : [];
       const { senderKeyPrefix } = recoveryRowSlices(row);
       return plan.flatMap((slice, sliceIndex) =>
-        sameDebt(slice, refund) ? [{ row, slice, sliceIndex, keyed: refund.sliceKey !== undefined && isRefundSliceKeyOfAnyGeneration(refund.sliceKey, senderKeyPrefix, slice) }] : [],
+        sameCardDebt(slice, refund) ? [{ row, slice, sliceIndex, keyed: refund.sliceKey !== undefined && isRefundSliceKeyOfAnyGeneration(refund.sliceKey, senderKeyPrefix, slice) }] : [],
       );
     });
   if (fits.length === 0) return null;
   const keyed = fits.filter((fit) => fit.keyed);
 
-  const was = refundBySlice(cardRefundPaymentBeforeFailure(payment, refund.id) as Payment);
   const now = refundBySlice(payment);
-  const closedPaid = (filled: ReadonlyMap<string, string>) =>
-    rows.filter((row) => !isOpen(row)).reduce((count, row) => count + (parseRefundAllocationPlan(row.allocationPlan) ?? [null]).filter((_slice, index) => filled.has(at(row.id, index))).length, 0);
+  /** What refunds pay on the closed rows, and what this one pays on each. A superseded charge's row can take several. */
+  const closed = new Map(rows.filter((row) => !isOpen(row)).map((row) => [row.id, row]));
+  const paidOnClosed = (of: Payment) => {
+    let cents = 0;
+    const byThis = new Map<string, number>();
+    attributeRecordedRefunds(of, (each, operation, _sliceIndex, paid) => {
+      if (!closed.has(operation.id)) return;
+      cents += paid;
+      if (paid > 0 && each.stripeRefundId === refund.id) byThis.set(operation.id, (byThis.get(operation.id) ?? 0) + paid);
+    });
+    return { cents, byThis };
+  };
   // It had counted on a row that closed on it. That debt is owed again, unless a refund that had paid nothing takes its place.
-  const countedOn = rows.find((row) => !isOpen(row) && !recordedAfterClose(row, refund.recordedAt) && (parseRefundAllocationPlan(row.allocationPlan) ?? [null]).some((_slice, index) => was.get(at(row.id, index)) === refund.id));
-  if (countedOn) return closedPaid(now) < closedPaid(was) ? null : "unclear";
+  const was = paidOnClosed(cardRefundPaymentBeforeFailure(payment, refund.id) as Payment);
+  const counted = [...was.byThis].filter(([id]) => !recordedAfterClose(closed.get(id)!, refund.recordedAt)).reduce((cents, [, paid]) => cents + paid, 0);
+  if (counted > 0) return was.cents - paidOnClosed(payment).cents >= counted ? null : "unclear";
 
   const counts = new Set(payment.refunds.filter(isCountedCardRefund).map((each) => each.stripeRefundId));
   const standing = (row: Row, slice: RefundAllocationSlice | null, sliceIndex: number, through: readonly string[]): Standing => {
@@ -151,15 +161,14 @@ export function equalRefundPaysNothingKnown(payment: Payment, { rowIds, debt, al
     (refund) =>
       isCountedCardRefund(refund) &&
       !placed.has(refund.stripeRefundId) &&
-      refund.paymentTransactionId === debt.paymentTransactionId &&
-      refund.amountCents === debt.amountCents &&
+      sameCardDebt(refund, debt) &&
       raised.some((row) => madeSinceRaised(row, refund)),
   );
 }
 
 /** Whether one of these rows was raised for the same debt, by its charge and amount: another refund that paid it failed first. */
 export function raisedForSameDebt(rows: readonly Row[], raisedIds: readonly string[], debt: Debt): boolean {
-  return rows.some((row) => raisedIds.includes(row.id) && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => sameDebt(slice, debt)));
+  return rows.some((row) => raisedIds.includes(row.id) && (parseRefundAllocationPlan(row.allocationPlan) ?? []).some((slice) => sameCardDebt(slice, debt)));
 }
 
 /**

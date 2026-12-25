@@ -12,6 +12,7 @@ import { cardRefundPaidAnotherWayClosesWhere, paymentRecoveryOperationIdOfPaidAn
 import { attributeRecordedRefunds, CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, isOwnUnstampedCardRefund, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
  * #5535 (`INV-PAY-176`): WHERE THE DEBT OF A FAILED REFUND IS NOW, when its sender no longer holds it.
@@ -39,7 +40,7 @@ function movedTo<Row extends Moved>(carriedTo: ReadonlyMap<string, Row[]>, row: 
   const queue = next.filter((each) => {
     const by = cardRefundStillOwedSource(each.idempotencyKey)?.kind;
     if (!slice.owedAgain) return afterClose && by === "part-close";
-    return by === "undone-answer" && recoveryRowSlices(each).slices.some(({ slice: owing }) => sameDebt(owing, slice));
+    return by === "undone-answer" && recoveryRowSlices(each).slices.some(({ slice: owing }) => sameCardDebt(owing, slice));
   });
   const chain = new Map<string, Row>();
   for (let each = queue.shift(); each; each = queue.shift()) {
@@ -49,9 +50,6 @@ function movedTo<Row extends Moved>(carriedTo: ReadonlyMap<string, Row[]>, row: 
   }
   return chain;
 }
-
-const sameDebt = (a: RefundAllocationSlice, b: { paymentTransactionId: string; amountCents: number }) =>
-  a.paymentTransactionId === b.paymentTransactionId && a.amountCents === b.amountCents;
 
 export async function whereMovedDebtIs(
   {
@@ -79,7 +77,7 @@ export async function whereMovedDebtIs(
   const fits = rows
     .filter((row) => senderIds.includes(row.id))
     .flatMap((row) => recoveryRowSlices(row).slices.map(({ slice, attemptKey }) => ({ row, slice, attemptKey })))
-    .filter(({ slice }) => sameDebt(slice, refund));
+    .filter(({ slice }) => sameCardDebt(slice, refund));
   const keyed = fits.filter(({ attemptKey }) => attemptKey === refund.sliceKey);
   const candidates = keyed.length > 0 ? keyed : fits;
   if (candidates.length === 0) return null;
@@ -176,7 +174,7 @@ export async function markOwnRefundsOnMovedDebts(
     if (slices.some(({ slice }) => slice.madeRefundId === stripeRefundId || slice.ownRefundIds?.includes(stripeRefundId))) continue;
     const debt = { paymentTransactionId, amountCents };
     const { sliceKey, metadata } = ours.get(stripeRefundId) ?? {};
-    const fits = slices.filter(({ row, slice, attemptKey }) => sameDebt(slice, debt) && (sliceKey === undefined ? isOwnUnstampedCardRefund(row, metadata) : attemptKey === sliceKey));
+    const fits = slices.filter(({ row, slice, attemptKey }) => sameCardDebt(slice, debt) && (sliceKey === undefined ? isOwnUnstampedCardRefund(row, metadata) : attemptKey === sliceKey));
     if (!fits.some(({ slice }) => slice.owedAgain)) continue;
     const carriedTo = await cardRefundCarriedTo(tx, rows);
     // Every slice it could have been sent for is this one debt: the first that held it, and rows it moved to since.
@@ -184,7 +182,7 @@ export async function markOwnRefundsOnMovedDebts(
       .filter(({ slice }) => slice.owedAgain)
       .map((from) => ({ from, to: movedTo(carriedTo, from.row, from.slice, null) }))
       .find(({ from, to }) => fits.every((each) => each === from || to.has(each.row.id)))?.to;
-    const held = slices.filter(({ row, slice }) => chain?.has(row.id) && !slice.owedAgain && sameDebt(slice, debt));
+    const held = slices.filter(({ row, slice }) => chain?.has(row.id) && !slice.owedAgain && sameCardDebt(slice, debt));
     const open = held.filter(({ row }) => isOpenCardRefundOperationStatus(row.status));
     const paidByBank = await tx.manualRefundTask.findMany({ where: cardRefundPaidAnotherWayClosesWhere(held.map(({ row }) => row.id)), select: { kind: true, occurrenceKey: true } });
     const bankClosed = new Set(paidByBank.map(paymentRecoveryOperationIdOfPaidAnotherWay));

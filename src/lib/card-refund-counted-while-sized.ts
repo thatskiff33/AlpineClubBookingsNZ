@@ -1,6 +1,8 @@
 import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 
 import { raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { tryAcquireGlobalLock } from "@/lib/global-lock-held";
+import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
@@ -15,8 +17,13 @@ import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
  * refund then fails, the debt it was made for is still paid, but the member is short all the same. How short, the app
  * cannot work back: that depends on what each of them would have given. So this says only that one happened since
  * `since`, when the app first recorded the refund, and the failure is held for an officer
- * (`card-refund-failed-later.ts`). Read under the Payment row, which everything that sizes a refund by what the payment
- * has given back takes before it reads that.
+ * (`card-refund-failed-later.ts`).
+ *
+ * Whatever sizes a refund by what the payment has given back must be seen here, or wait and then read this refund as
+ * failed. A cancellation, an approved refund request and an edit's review take the Payment row, which the caller holds,
+ * before they read that. An edit reads it under `lock(1)` alone and takes the Payment row later or never
+ * (`refundableCashForModification`), so this takes that key as well, without waiting: held elsewhere, an edit of this
+ * booking may be part way through, and the answer is yes.
  *
  * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
  */
@@ -24,19 +31,20 @@ export async function moneySizedSince(
   tx: Prisma.TransactionClient,
   { paymentId, bookingId, stripeRefundId, since }: { paymentId: string; bookingId: string; stripeRefundId: string; since: Date | null },
 ): Promise<boolean> {
-  if (since === null) return true;
+  if (since === null || !(await tryAcquireGlobalLock(tx))) return true;
   const made = { gte: since };
-  const cancellations = await tx.bookingEvent.findMany({ where: { bookingId, type: BookingEventType.CANCELLED }, select: { occurredAt: true } });
+  const cancellations = await tx.bookingEvent.findMany({ where: { bookingId, type: BookingEventType.CANCELLED, ...NOT_A_SETTLEMENT_MARKER_WHERE }, select: { occurredAt: true } });
   if (cancellations.some(({ occurredAt }) => occurredAt >= since)) return true;
   // The event is best effort on some doors, so a cancelled booking with none is read as cancelled since.
   const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true } });
   if (booking?.status === BookingStatus.CANCELLED && cancellations.length === 0) return true;
   if ((await tx.bookingModification.count({ where: { bookingId, createdAt: made } })) > 0) return true;
-  if ((await tx.manualRefundTask.count({ where: { bookingId, createdAt: made } })) > 0) return true;
+  // One raised before can be settled since for less, on what the payment then had left.
+  if ((await tx.manualRefundTask.count({ where: { bookingId, OR: [{ createdAt: made }, { completedAt: made }] } })) > 0) return true;
   if ((await tx.memberCredit.count({ where: { sourceBookingId: bookingId, createdAt: made } })) > 0) return true;
   const rows = await tx.paymentRecoveryOperation.findMany({
     where: { paymentId, ...CARD_REFUND_OPERATION_WHERE },
-    select: { idempotencyKey: true, status: true, allocationPlan: true, createdAt: true, succeededAt: true },
+    select: { idempotencyKey: true, status: true, amountCents: true, allocationPlan: true, createdAt: true, succeededAt: true },
   });
   const named = new Set([stripeRefundId]);
   for (const row of rows) {
@@ -46,10 +54,14 @@ export async function moneySizedSince(
     // A row raised for a failure, or that carries a debt on, sized nothing: it is an older debt.
     const olderDebt = cardRefundFailedLaterRefundId(row.idempotencyKey) !== null || cardRefundStillOwedSource(row.idempotencyKey) !== null;
     if (!olderDebt && row.createdAt >= since) return true;
+    const open = isOpenCardRefundOperationStatus(row.status);
+    const closedSince = !open && (row.succeededAt === null || row.succeededAt >= since);
+    // Raised with no plan, it asks for what the runner finds the payment has left, and may be doing so now, or was planned for less than it owed.
+    const plannedCents = plan?.reduce((cents, slice) => cents + slice.amountCents, 0) ?? 0;
+    if (!olderDebt && (open || closedSince) && plannedCents < row.amountCents) return true;
     // Closed since with a slice no refund is marked on: this refund may have paid it, or what the payment had left may have
     // capped what it was closed for. An old row can carry no close time.
-    const closed = !isOpenCardRefundOperationStatus(row.status) && (row.succeededAt === null || row.succeededAt >= since);
-    if (closed && (plan === null || plan.some((slice) => slice.madeRefundId === undefined && slice.owedAgain === undefined))) return true;
+    if (closedSince && (plan === null || plan.some((slice) => slice.madeRefundId === undefined && slice.owedAgain === undefined))) return true;
   }
   // A refund made since that no row is marked with: a door that keeps no row, or a person, sent it.
   const refunds = await tx.paymentRefund.findMany({ where: { paymentId, createdAt: made }, select: { stripeRefundId: true, status: true } });
@@ -57,12 +69,15 @@ export async function moneySizedSince(
 }
 
 /**
- * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already. By its amount or
- * its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on that one, or something on the
- * booking was sized, since it was recorded. Or, with none to pay it, a row was raised for the same debt when the app's own
- * refund failed first, and an officer may have paid that one by bank.
+ * #5535: whether an open row's slice, freed of the refund that has just failed, may have been paid already.
+ *
+ * - `"unclear"`: by its amount or its note another refund would now pay it (`refundTakingFreedSlice`), and a debt closed on
+ *   that one, or something on the booking was sized, since it was recorded. Or, with none to pay it, a row was raised for the
+ *   same debt when the app's own refund failed first, and an officer may have paid that one by bank.
+ * - `"paid"`: another refund now pays it, and nothing has used that one since.
+ * - null: nothing does, so it is owed.
  */
-export async function freedSliceMayBePaidAlready(
+export async function freedSlicePaidAlready(
   tx: Prisma.TransactionClient,
   { failed, operationId, sliceIndex, replanned, raisedForThem, failure }: {
     failed: Parameters<typeof refundTakingFreedSlice>[0];
@@ -72,8 +87,8 @@ export async function freedSliceMayBePaidAlready(
     raisedForThem: readonly string[];
     failure: { stripeRefundId: string; paymentId: string; bookingId: string; paymentTransactionId: string; amountCents: number };
   },
-): Promise<boolean> {
+): Promise<"paid" | "unclear" | null> {
   const takes = refundTakingFreedSlice(failed, { failedRefundId: failure.stripeRefundId, operationId, sliceIndex, replanned });
-  if (takes) return moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt });
-  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure);
+  if (takes) return (await moneySizedSince(tx, { paymentId: failure.paymentId, bookingId: failure.bookingId, stripeRefundId: takes.stripeRefundId, since: takes.recordedAt })) ? "unclear" : "paid";
+  return raisedForSameDebt(failed.recoveryOperations, raisedForThem, failure) ? "unclear" : null;
 }

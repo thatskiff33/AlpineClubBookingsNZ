@@ -15,6 +15,7 @@ import { attributeRecordedRefunds, isCountedCardRefund, isOpenCardRefundOperatio
 import { getNetCollectedCashParts, refundsOwedOfCashParts } from "@/lib/payment-net-collected";
 import { ALSO_PAID_TWICE_NOTE } from "@/lib/dashboard-refund-match-note";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
+import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 export const CLOSED_MATCH_NOT_UNDOABLE =
   "This card refund has closed, and it is not one the app can owe to the member again.";
@@ -99,7 +100,7 @@ export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { o
   const matched = payment.recoveryOperations.find((row) => row.id === match.operationId);
   const debt = matched && plannedSlices(matched).find((slice) => slice.madeRefundId === match.stripeRefundId);
   if (!matched || !debt || !isOwedCardRefundOperation(matched)) return null; // a whole-group refund is several bookings' debt
-  const sameDebt = (each: { paymentTransactionId: string | null; amountCents: number }) => each.paymentTransactionId === debt.paymentTransactionId && each.amountCents === debt.amountCents;
+  const sameDebt = (each: { paymentTransactionId: string | null; amountCents: number }) => sameCardDebt(each, debt);
   const answered = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
   const free = (refund: DeadCardRefundPayment["refunds"][number]) => isCountedCardRefund(refund) && sameDebt(refund) && !answered.has(refund.stripeRefundId);
   const marked = new Set(payment.recoveryOperations.flatMap((row) => plannedSlices(row).flatMap((slice) => slice.madeRefundId ?? [])));
