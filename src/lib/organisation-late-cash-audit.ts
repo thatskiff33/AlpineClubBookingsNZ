@@ -20,6 +20,7 @@
  */
 import { BookingEventType, BookingStatus, CreditType, ManualRefundTaskKind, PaymentSource } from "@prisma/client";
 import type { ClubFormat } from "@/lib/club-format";
+import { NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
 import { prisma } from "@/lib/prisma";
 import { formatCents } from "@/lib/utils";
 import { ACCOUNT_CREDIT_NOTE_ROLE } from "@/lib/xero-booking-credit-note-link-roles";
@@ -36,7 +37,7 @@ export interface OrganisationLateCashRow {
   reportedCreditCents: number | null;
   /** The account-credit note: in Xero, queued with the outbox's status, or never queued. */
   creditNote: { state: "inXero"; xeroCreditNoteId: string } | { state: "queued"; status: string } | { state: "none" };
-  /** A hand-back task names the payment, so an officer may have settled it already. */
+  /** A cancellation's hand-back task names the payment, so an officer may have settled it already; never an edit's or a refund request's. */
   handBackTask: boolean;
 }
 
@@ -70,7 +71,7 @@ export async function auditOrganisationLateCash(
           events: { where: { type: BookingEventType.CREDITED }, select: { amountCents: true }, orderBy: [{ occurredAt: "asc" }, { id: "asc" }], take: 1 },
         },
       },
-      manualRefundTasks: { where: { kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK }, select: { id: true }, take: 1 },
+      manualRefundTasks: { where: { kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK, ...NOT_NON_CANCELLATION_HAND_BACK_WHERE }, select: { id: true }, take: 1 },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });

@@ -359,6 +359,15 @@ async function chargedOnTheJournal(): Promise<void> {
     const row = { paymentId: PAYMENT_ID, bookingId: BOOKING_ID, xeroInvoiceNumber: "INV-4449", paymentAmountCents: 30_000, refundedAmountCents: 0, reportedCreditCents: 30_000, creditNote: { state: "none" }, handBackTask: false };
     expect(await listed()).toEqual([row]);
 
+    // A task for an edit's refund on the same payment says nothing about the late cash; a cancellation's does.
+    const { editRefundHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+    const task = { bookingId: BOOKING_ID, paymentId: PAYMENT_ID, kind: "CANCELLED_BOOKING_HAND_BACK", amountCents: 5_000, raisedAmountCents: 5_000, reason: "race-1111 task" } as const;
+    await prisma.manualRefundTask.create({ data: { ...task, occurrenceKey: editRefundHandBackOccurrenceKey(`${PREFIX}-edit`) } });
+    expect(await listed()).toEqual([row]);
+    await prisma.manualRefundTask.create({ data: task });
+    expect(await listed()).toEqual([{ ...row, handBackTask: true }]);
+    await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
+
     // Its events are best effort after the commit; the queued note was written with the cancel.
     await prisma.bookingEvent.delete({ where: { id: credited.id } });
     await prisma.$transaction(async (tx) => {
