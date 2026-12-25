@@ -36,7 +36,9 @@
  * fence ends; one that commits first means no email is asked for at all.
  *
  * ALP-1108: a bank-transfer settle over a card payment that moves after Stripe
- * was read. Each case says what the organiser is charged and invoiced.
+ * was read. ALP-1113: the same for a card settle, and the key each new card
+ * payment is asked for under. Each case says what the organiser is charged and
+ * invoiced.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,7 +68,7 @@ const CHECK_OUT = new Date("2027-08-03T00:00:00.000Z");
 /** #4710: the invoice a stalled CREATE bound before its email failed. */
 const BOUND_INVOICE = "race-3642-bound-invoice";
 
-/** ALP-1108: the card payment a bank-transfer settle would replace. */
+/** ALP-1108, ALP-1113: the card payment a new settle would replace. */
 const CARD_INTENT = "pi_race_3642_card";
 
 const LOCK_POLL_TIMEOUT_MS = 20_000;
@@ -808,43 +810,44 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       expect(settlement.xeroInvoiceId).toBeNull();
     });
 
+    /**
+     * A and B, $45.00 each, on an open $90.00 card payment Stripe reports as
+     * waiting on the cardholder, its charge not refunded; C joined later for
+     * $20.00 unless told not to.
+     */
+    async function cardPaymentStillOpen({ lateJoiner }: { lateJoiner: boolean }) {
+      await child(CHILD_A, "CONFIRMED", 4_500);
+      await child(CHILD_B, "CONFIRMED", 4_500);
+      if (lateJoiner) await child(CHILD_C, "PAYMENT_PENDING", 2_000);
+      await prisma.groupBookingSettlement.create({
+        data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT },
+      });
+      const stripe = await import("@/lib/stripe");
+      vi.spyOn(stripe, "getPaymentIntent").mockResolvedValue({ id: CARD_INTENT, status: "requires_action", amount: 9_000, latest_charge: { refunded: false } } as never);
+      return vi.spyOn(stripe, "cancelPaymentIntentIfCancellable").mockResolvedValue(undefined as never);
+    }
+    const settleByBankTransfer = () => createGroupSettlementIntent(JOIN_CODE, ORGANISER_ID, "internet_banking");
+    /** The webhook's door for the captured $90.00; anything but "settled" is refunded there. */
+    const captureApplied = () => applyGroupSettlementSucceeded({ id: CARD_INTENT, amount: 9_000 }, CLUB_FORMAT_TEST);
+
+    async function groupMoney() {
+      const [settlement, invoicesQueued, children] = await Promise.all([
+        prisma.groupBookingSettlement.findUniqueOrThrow({
+          where: { id: SETTLEMENT_ID },
+          select: { source: true, status: true, amountCents: true, stripePaymentIntentId: true },
+        }),
+        prisma.xeroSyncOperation.count({ where: { localId: SETTLEMENT_ID, operationType: "CREATE" } }),
+        prisma.booking.findMany({
+          where: { id: { in: [CHILD_A, CHILD_B, CHILD_C] } },
+          orderBy: { id: "asc" },
+          select: { status: true, organiserSettled: true },
+        }),
+      ]);
+      return { settlement, invoicesQueued, children: children.map((row) => `${row.status}${row.organiserSettled ? "" : " (own bill)"}`) };
+    }
+    const settledByCard = { source: "STRIPE", status: "SUCCEEDED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT };
+
     describe("ALP-1108: a bank-transfer settle over a card payment that moves after Stripe was read", () => {
-      /**
-       * A and B, $45.00 each, on an open $90.00 card payment Stripe reports as
-       * waiting on the cardholder; C joined later for $20.00 unless told not to.
-       */
-      async function cardPaymentStillOpen({ lateJoiner }: { lateJoiner: boolean }) {
-        await child(CHILD_A, "CONFIRMED", 4_500);
-        await child(CHILD_B, "CONFIRMED", 4_500);
-        if (lateJoiner) await child(CHILD_C, "PAYMENT_PENDING", 2_000);
-        await prisma.groupBookingSettlement.create({
-          data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT },
-        });
-        const stripe = await import("@/lib/stripe");
-        vi.spyOn(stripe, "getPaymentIntent").mockResolvedValue({ id: CARD_INTENT, status: "requires_action", amount: 9_000 } as never);
-        return vi.spyOn(stripe, "cancelPaymentIntentIfCancellable").mockResolvedValue(undefined as never);
-      }
-      const settleByBankTransfer = () => createGroupSettlementIntent(JOIN_CODE, ORGANISER_ID, "internet_banking");
-      /** The webhook's door for the captured $90.00; anything but "settled" is refunded there. */
-      const captureApplied = () => applyGroupSettlementSucceeded({ id: CARD_INTENT, amount: 9_000 }, CLUB_FORMAT_TEST);
-
-      async function groupMoney() {
-        const [settlement, invoicesQueued, children] = await Promise.all([
-          prisma.groupBookingSettlement.findUniqueOrThrow({
-            where: { id: SETTLEMENT_ID },
-            select: { source: true, status: true, amountCents: true, stripePaymentIntentId: true },
-          }),
-          prisma.xeroSyncOperation.count({ where: { localId: SETTLEMENT_ID, operationType: "CREATE" } }),
-          prisma.booking.findMany({
-            where: { id: { in: [CHILD_A, CHILD_B, CHILD_C] } },
-            orderBy: { id: "asc" },
-            select: { status: true, organiserSettled: true },
-          }),
-        ]);
-        return { settlement, invoicesQueued, children: children.map((row) => `${row.status}${row.organiserSettled ? "" : " (own bill)"}`) };
-      }
-      const settledByCard = { source: "STRIPE", status: "SUCCEEDED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT };
-
       it("the capture is applied before the claim: $90.00 charged, $0.00 invoiced, and the joiner it released is not claimed", async () => {
         await cardPaymentStillOpen({ lateJoiner: true });
 
@@ -978,6 +981,158 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           settlement: { source: "INTERNET_BANKING", status: "PENDING", amountCents: 11_000, stripePaymentIntentId: null },
           invoicesQueued: 1,
           children: ["CONFIRMED", "CONFIRMED", "CONFIRMED"],
+        });
+      });
+    });
+
+    describe("ALP-1113: a card settle over a card payment that moves after Stripe was read", () => {
+      const NEW_INTENT = "pi_race_3642_new";
+      const settleByCard = () => createGroupSettlementIntent(JOIN_CODE, ORGANISER_ID, "stripe");
+
+      /**
+       * Stripe's side of a new card payment, with its idempotency: a key it has
+       * seen is answered with the payment made for it, and only a new key makes
+       * another. `keys` holds every key asked for, `made` every payment made.
+       */
+      async function stripeMakesCardPayments() {
+        const stripe = await import("@/lib/stripe");
+        const keys: string[] = [];
+        const made = new Map<string, { id: string; client_secret: string }>();
+        vi.spyOn(stripe, "findOrCreateCustomer").mockResolvedValue({ id: "cus_race_3642" } as never);
+        vi.spyOn(stripe, "createPaymentIntent").mockImplementation((async ({ idempotencyKey }: { idempotencyKey: string }) => {
+          keys.push(idempotencyKey);
+          const seen = made.get(idempotencyKey);
+          if (seen) return seen;
+          const id = made.size === 0 ? NEW_INTENT : `${NEW_INTENT}_${made.size + 1}`;
+          const intent = { id, client_secret: ["secret", id].join("_") };
+          made.set(idempotencyKey, intent);
+          return intent;
+        }) as never);
+        return { keys, made };
+      }
+
+      it("the capture is applied before the claim: $90.00 charged once, no second payment started, and the joiner it released is not claimed", async () => {
+        await cardPaymentStillOpen({ lateJoiner: true });
+        const { keys } = await stripeMakesCardPayments();
+
+        const settled = await raceBehindLockOne(
+          [captureApplied, settleByCard],
+          2,
+          "The capture's apply and the settle's claim should both queue on lock(1).",
+        );
+
+        expect(settled).toEqual([
+          { status: "fulfilled", value: expect.objectContaining({ outcome: "settled" }) },
+          { status: "fulfilled", value: { outcome: "already_settled", amountCents: 9_000, childCount: 0 } },
+        ]);
+        expect(keys).toEqual([]);
+        expect(await groupMoney()).toEqual({
+          settlement: settledByCard,
+          invoicesQueued: 0,
+          children: ["PAID", "PAID", "PAYMENT_PENDING (own bill)"],
+        });
+      });
+
+      it("the capture is applied between the claim and the attach: $90.00 charged once, the paid settlement is kept and the new payment is cancelled", async () => {
+        const cancelled = await cardPaymentStillOpen({ lateJoiner: false });
+        // The old payment is in another currency, so the settle starts a new one for the same total.
+        const stripe = await import("@/lib/stripe");
+        vi.mocked(stripe.getPaymentIntent).mockResolvedValue({
+          id: CARD_INTENT, status: "requires_action", amount: 9_000, currency: "aud", client_secret: "old", latest_charge: { refunded: false },
+        } as never);
+        const { keys } = await stripeMakesCardPayments();
+
+        // Lock order: the settle's claim, the queued apply, the settle's attach.
+        const settled = await raceBehindLockOne(
+          [settleByCard, captureApplied],
+          2,
+          "The settle's claim and the capture's apply should both queue on lock(1).",
+        );
+
+        expect(settled).toEqual([
+          { status: "fulfilled", value: { outcome: "already_settled", amountCents: 9_000, childCount: 0 } },
+          { status: "fulfilled", value: expect.objectContaining({ outcome: "settled" }) },
+        ]);
+        expect(keys).toHaveLength(1);
+        expect(cancelled.mock.calls).toEqual([[NEW_INTENT]]);
+        expect(await groupMoney()).toEqual({ settlement: settledByCard, invoicesQueued: 0, children: ["PAID", "PAID"] });
+      });
+
+      it("two presses of one attempt ask under one key: one $110.00 payment, attached for both", async () => {
+        const cancelled = await cardPaymentStillOpen({ lateJoiner: true });
+        const { keys, made } = await stripeMakesCardPayments();
+
+        const settled = await raceBehindLockOne(
+          [settleByCard, settleByCard],
+          2,
+          "Both presses' claims should queue on lock(1).",
+        );
+
+        const ready = { status: "fulfilled", value: expect.objectContaining({ outcome: "ready", amountCents: 11_000, paymentIntentId: NEW_INTENT }) };
+        expect(settled).toEqual([ready, ready]);
+        expect(keys).toHaveLength(2);
+        expect(made.size).toBe(1);
+        expect(new Set(cancelled.mock.calls.flat())).toEqual(new Set([CARD_INTENT]));
+        expect(await groupMoney()).toEqual({
+          settlement: { source: "STRIPE", status: "PENDING", amountCents: 11_000, stripePaymentIntentId: NEW_INTENT },
+          invoicesQueued: 0,
+          children: ["CONFIRMED", "CONFIRMED", "CONFIRMED"],
+        });
+      });
+
+      it("another tab attaches a different payment between the claim and the attach: refused, the other payment is kept and the new one is cancelled", async () => {
+        const cancelled = await cardPaymentStillOpen({ lateJoiner: true });
+        await stripeMakesCardPayments();
+        const otherTabQueued = () =>
+          prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+            await tx.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { stripePaymentIntentId: "pi_race_3642_other_tab" } });
+          });
+
+        const settled = await raceBehindLockOne(
+          [settleByCard, otherTabQueued],
+          2,
+          "The settle's claim and the other tab's attach should both queue on lock(1).",
+        );
+
+        expect(settled[0]).toMatchObject({
+          status: "rejected",
+          reason: expect.objectContaining({
+            code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+            message: expect.stringContaining("choose how to pay again"),
+          }),
+        });
+        expect(cancelled.mock.calls).toEqual([[NEW_INTENT]]);
+        expect((await groupMoney()).settlement).toEqual({
+          source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: "pi_race_3642_other_tab",
+        });
+      });
+
+      it("card, bank transfer, the invoice released, card again for the same $90.00: a key of its own, so a live payment and not the cancelled one", async () => {
+        await child(CHILD_A, "CONFIRMED", 4_500);
+        await child(CHILD_B, "CONFIRMED", 4_500);
+        const stripe = await import("@/lib/stripe");
+        const cancelled = vi.spyOn(stripe, "cancelPaymentIntentIfCancellable").mockResolvedValue(undefined as never);
+        vi.spyOn(stripe, "getPaymentIntent").mockImplementation((async (id: string) => ({ id, status: "requires_payment_method", amount: 9_000 })) as never);
+        const { keys, made } = await stripeMakesCardPayments();
+        const hoursLater = (hours: number) => vi.setSystemTime(new Date(Date.parse(FROZEN_TEST_CLOCK_BASE_ISO) + hours * 3_600_000));
+
+        await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", paymentIntentId: NEW_INTENT });
+        // The first card payment created the row under an id of its own; the fixtures clean up by this one.
+        await prisma.groupBookingSettlement.update({ where: { groupBookingId: GROUP_ID }, data: { id: SETTLEMENT_ID } });
+        hoursLater(1);
+        await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "invoice_sent", amountCents: 9_000 });
+        expect(cancelled).toHaveBeenCalledWith(NEW_INTENT);
+        hoursLater(72);
+        await reapStaleGroupSettlements(new Date());
+        expect((await groupMoney()).settlement).toMatchObject({ status: "FAILED", stripePaymentIntentId: null });
+
+        await expect(settleByCard()).resolves.toMatchObject({ outcome: "ready", paymentIntentId: `${NEW_INTENT}_2` });
+
+        expect(new Set(keys).size).toBe(2);
+        expect(made.size).toBe(2);
+        expect((await groupMoney()).settlement).toEqual({
+          source: "STRIPE", status: "PENDING", amountCents: 9_000, stripePaymentIntentId: `${NEW_INTENT}_2`,
         });
       });
     });
