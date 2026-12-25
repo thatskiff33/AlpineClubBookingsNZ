@@ -363,6 +363,9 @@ describe("getBookingProviderMismatches", () => {
       "waitlist-offer-email-failed",
     ]);
     expect(mismatches[0].href).toBe(adminHref("waitlist"));
+    // ALP-1124: it need not have failed, and the card says so.
+    expect(mismatches[0].label).toBe("Waitlist offer email needs checking");
+    expect(mismatches[0].description).toContain("may already have arrived");
   });
 
   it("stays quiet for a waitlist offer whose email was delivered", async () => {

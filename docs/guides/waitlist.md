@@ -40,7 +40,8 @@ which by definition that booking is not. See
 
 2. The **Source** column explains each entry — for example "Position #2 waiting
    for capacity" or "Offer expires {date}" — and flags an offer email that is
-   missing or undeliverable, with a link to review email deliverability.
+   missing, undeliverable, or may already have arrived, with a link to review
+   email deliverability.
 
 3. **What the position means.** It is the entry's place in its own lodge's queue
    right now, worked out each time the page loads, so it moves up as soon as
@@ -170,7 +171,8 @@ The waitlist is a work queue, not a settings page. Its controls:
 
 Status chips include **Waitlisted** and **Waitlist Offered**; a warning line
 appears when the booking still needs admin review. Offer-email badges show
-whether the offer email was sent, queued, retrying, or undeliverable.
+whether the offer email was sent, queued, retrying, or undeliverable, or may
+already have arrived (see [Troubleshooting](#troubleshooting)).
 
 ### Entries with "No emails" turned on
 
@@ -205,6 +207,7 @@ Force-confirming any of these skips the email choice, as described above.
 | Waitlist is missing from the admin menu | The `waitlist` module is off | Enable it under **Admin → Club settings → Modules** — see [`CONFIGURATION.md`](../../CONFIGURATION.md#module-controls-and-admin-modules) |
 | **Force Confirm** is disabled | Your admin role is view-only for bookings | Ask a full admin for bookings edit access |
 | "Offer email log missing" / "undeliverable" badge | The waitlist offer email did not send | Click **Review email recovery** to open the email deliverability page (`/admin/system/email-deliverability`) and re-send |
+| "Offer email may already have arrived" badge | The app stopped while it was sending the offer email, so nobody can say whether it was delivered. It is not sent again by itself | Ask the member whether they have it before the offer runs out. If they do, choose **Archive** on [Email Deliverability](email-deliverability.md); the badge stays until the offer is accepted or ends. If they do not, choose **Try again** there. Trying again without asking could send it to them twice |
 | "Offer email held back (not the live site)" badge | This copy is not the club's live site, so it records emails and never sends them | Nothing to do: on the live site the email goes |
 | Confirming warns about overbooking | The lodge is full for those nights | Use **Confirm Anyway (Overbook)** only when you intend to overbook; it is audited |
 | "Unpaid finished stay created" after confirming | The confirmed stay is in the past and unpaid | Chase it from the **Unpaid Finished Stays** queue on the [Bookings](bookings.md) list |

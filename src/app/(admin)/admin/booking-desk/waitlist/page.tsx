@@ -6,7 +6,9 @@ import { replaceOwnSearch } from "@/hooks/own-address";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { formatCents } from "@/lib/utils";
+import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
 import { EMAIL_RETRY_MAX_ATTEMPTS } from "@/lib/email/retry-selection";
+import type { WaitlistOfferEmailDelivery } from "@/lib/waitlist-offer-email-visibility";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -67,27 +69,6 @@ const FORCE_CONFIRM_UNCONFIRMED = unverifiedWriteMessage(
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 
-interface OfferEmailDelivery {
-  status: "QUEUED" | "SENT" | "FAILED" | "BOUNCED" | "SKIPPED_NO_EMAILS" | "SKIPPED_NON_PRODUCTION" | "MISSING";
-  emailLogId: string | null;
-  attempts: number | null;
-  lastAttemptAt: string | null;
-  errorMessage: string | null;
-  retryState:
-    | "delivered"
-    | "queued"
-    | "retrying"
-    | "exhausted"
-    | "undeliverable"
-    // #2258: withheld on purpose by the booking's "No emails" switch.
-    | "suppressed"
-    // #2258: silenced AND still holding a live offer — an operator must act.
-    | "suppressed_live_offer"
-    | "withheld_non_production" // #5433: held back, this is not the live site
-    | "missing";
-  needsOperatorAction: boolean;
-}
-
 interface WaitlistEntry {
   id: string;
   memberName: string;
@@ -111,7 +92,7 @@ interface WaitlistEntry {
   noEmails: boolean;
   finalPriceCents: number;
   createdAt: string;
-  offerEmailDelivery: OfferEmailDelivery | null;
+  offerEmailDelivery: WaitlistOfferEmailDelivery | null;
 }
 
 interface ForceConfirmReport {
@@ -196,7 +177,7 @@ function getWaitlistActionContext(clubTime: BoundClubTime, entry: WaitlistEntry)
   return "Waiting for capacity";
 }
 
-function getOfferEmailSummary(delivery: OfferEmailDelivery) {
+function getOfferEmailSummary(delivery: WaitlistOfferEmailDelivery) {
   switch (delivery.retryState) {
     case "delivered":
       return "Offer email sent";
@@ -214,13 +195,20 @@ function getOfferEmailSummary(delivery: OfferEmailDelivery) {
       return "Offer live but emails are off — member not told";
     case "withheld_non_production":
       return "Offer email held back (not the live site)";
+    case "unconfirmed":
+      return "Offer email may already have arrived";
     case "missing":
       return "Offer email log missing";
   }
 }
 
-const withheldOfferNextStep = (delivery: OfferEmailDelivery) => delivery.status === "MISSING" ? "Open the booking — turning emails back on lets a still-owed offer email go; otherwise contact the member directly or retract the offer" : "Open the booking — turning emails back on will not send the withheld offer email; contact the member directly or retract the offer";
-function getOfferEmailBadgeClass(delivery: OfferEmailDelivery) {
+const withheldOfferNextStep = (delivery: WaitlistOfferEmailDelivery) => delivery.status === "MISSING" ? "Open the booking — turning emails back on lets a still-owed offer email go; otherwise contact the member directly or retract the offer" : "Open the booking — turning emails back on will not send the withheld offer email; contact the member directly or retract the offer";
+function getOfferEmailBadgeClass(delivery: WaitlistOfferEmailDelivery) {
+  // ALP-1124: an officer must check, but it is not known to have failed.
+  if (delivery.retryState === "unconfirmed") {
+    return "bg-warning-muted text-warning";
+  }
+
   if (delivery.needsOperatorAction) {
     return "bg-danger-muted text-danger";
   }
@@ -238,13 +226,19 @@ function getOfferEmailBadgeClass(delivery: OfferEmailDelivery) {
   return "bg-success-muted text-success";
 }
 
-function formatOfferEmailDetail(clubTime: BoundClubTime, delivery: OfferEmailDelivery) {
+function formatOfferEmailDetail(clubTime: BoundClubTime, delivery: WaitlistOfferEmailDelivery) {
   if (delivery.retryState === "delivered" && delivery.lastAttemptAt) {
     return `Last delivery ${formatDateTime(clubTime, delivery.lastAttemptAt)}`;
   }
 
   if (delivery.retryState === "queued" && delivery.lastAttemptAt) {
     return `Queued ${formatDateTime(clubTime, delivery.lastAttemptAt)}`;
+  }
+
+  // ALP-1124: the alert's own advice, not the row's error, which after a failed
+  // Try again is that attempt's.
+  if (delivery.retryState === "unconfirmed") {
+    return INTERRUPTED_EMAIL_WORDING.unconfirmed.whatToDo;
   }
 
   if (delivery.errorMessage) {
