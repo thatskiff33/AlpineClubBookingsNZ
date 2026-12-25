@@ -1262,6 +1262,10 @@ async function resentTwice(debt: Debt) {
             await webhook(debt, made);
             await dead(second.id); // tried before, so no worker or door is on it
             await firstFails();
+            // A door still finishing closes only the plan it sent, so it cannot close the row that sent it on the failed refund.
+            // An older release's refund has no slice key, so where two debts share its metadata the one it counted on is moved.
+            const moved = keyed || prefix !== "modify_dates_refund_" ? first : second;
+            expect((await rowOf(moved.id)).allocationPlan).toMatchObject([{ stripeKeySuffix: "refused1", failedRefundIds: [made[0]!.id] }]);
           } else if (moment === "and the app's next run is the first to see it") {
             await webhook(debt, made);
             made[0] = { ...made[0]!, status: "failed" };

@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { moneySizedSince } from "@/lib/card-refund-counted-while-sized";
-import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
+import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import type { CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 
@@ -104,6 +104,17 @@ describe("whether the debt a failed refund was made for is still paid without it
     expect(still(payment([superseded], [failed("re_own", 5)]))).toBe("paid");
     expect(still(payment([{ ...superseded, paymentTransactionId: "txn-2" } as PaymentRecoveryOperation], [failed("re_own", 5)]))).toBeNull();
   });
+});
+
+it("MUTATION: an open row's unmarked slice owes the failure where it alone can have been sent", () => {
+  const from = (rows: PaymentRecoveryOperation[], sliceKey?: string) =>
+    openSliceMadeFor(payment(rows, [failed("re_own", 5)]), rows.map(({ id }) => id), { id: "re_own", ...DEBT, sliceKey });
+  const twin = open({ id: "op-twin", idempotencyKey: "payment_recovery_modification_refund_mod-2", stripeKeyPrefix: "modify_dates_refund_mod-2" });
+  expect(from([open()])).toMatchObject({ row: { id: "op-edit" }, sliceIndex: 0 });
+  expect(from([open(), twin])).toBeNull(); // either can have sent it
+  expect(from([open(), twin], `modify_dates_refund_mod-2_${DEBT.paymentTransactionId}_${OWED}`)).toMatchObject({ row: { id: "op-twin" } });
+  expect(from([row()])).toBeNull(); // closed
+  expect(from([open({ allocationPlan: [slice("re_dash")] })])).toBeNull(); // marked with another
 });
 
 describe("the refund that would pay an open row's slice once the one marked on it has failed", () => {

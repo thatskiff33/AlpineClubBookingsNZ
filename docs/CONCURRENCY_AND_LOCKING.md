@@ -9602,9 +9602,11 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   so it cannot close on a refund that has failed. That includes the row's own
   run, when it is the first to read the failure in Stripe's list: its door, or a
   run that took its claim over, may be about to close it. The run fails and sends
-  nothing, and the next report, from Stripe or the read-back, is recorded between
-  its runs. If its tries are spent first, the row waits on Stuck States and the
-  report is recorded there. One refusal rolls back everything its delivery reported,
+  nothing, and the next report is recorded between its runs: Stripe's, or the
+  read-back's, which asks only about refunds not yet recorded as succeeded. If its
+  tries are spent first, the row waits on Stuck States. Between its runs, the open
+  row that alone can have sent the refund is the one re-planned
+  (`openSliceMadeFor`), so a door still finishing cannot close it on that refund. One refusal rolls back everything its delivery reported,
   the other refunds and their totals too, and the next one records them together.
   Where an Undo raised the row, the same write
   marks it with the app's own refund that had paid the debt before it moved

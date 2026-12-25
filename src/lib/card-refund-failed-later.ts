@@ -91,7 +91,7 @@ import {
 import { createAuditLog } from "@/lib/audit";
 import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
-import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, raisedForSameDebt, rowSendingRefund, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
+import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
 import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
@@ -301,7 +301,7 @@ type RaisedOwner = {
 };
 
 /**
- * The open row that counted this refund as made, or "owed" when one already
+ * The open row that counted this refund as made, or was the only one to send it, or "owed" when one already
  * owes it, or else who made it (`RaisedOwner`).
  */
 async function findOwner(
@@ -344,6 +344,7 @@ async function findOwner(
     const marked = plan.findIndex((slice) => slice.madeRefundId === refundId);
     if (marked >= 0) return { row, sliceIndex: marked, failed };
   }
+  const sentFrom = openSliceMadeFor(failed, senderIds, { ...debt, id: refundId, sliceKey });
   const counted = cardRefundPaymentBeforeFailure(failed, refundId);
   const filled = cardRefundSliceFilledBy(counted, refundId);
   const row = filled ? open.find((each) => each.id === filled.operation.id) : undefined;
@@ -383,9 +384,11 @@ async function findOwner(
       paidAnotherWay: (operationIds) => closedPaidAnotherWay(tx, operationIds),
     });
     const stillPaid = movedDebt === null ? failedRefundDebtStillPaid({ payment: failed, senderIds, refund: sent, alsoFailing }) : null;
+    if (stillPaid === "paid" && sentFrom) return { ...sentFrom, failed };
     const owedUnlessSpare = movedDebt === null && stillPaid === null && equalStands([...senderIds, ...(filledBy ? [filledBy] : []), ...undoneFrom]) ? "unclear" : stillPaid;
     return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false, undoneFrom, movedDebt, stillPaid: owedUnlessSpare, owingMore: openRowsOwingMore(counted, failed), recordedAt };
   }
+  if (sentFrom) return { ...sentFrom, failed };
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null, failed };
 }
 
@@ -394,10 +397,10 @@ type Failure = { bookingId: string; stripeRefundId: string; paymentId: string; p
 type Decision = { debt?: FailedLaterCardRefundDebt; readAsRefused?: true };
 
 /**
- * Nothing is decided over a row someone may be writing: a `transition` is refused, and Stripe or the cron's read-back reports
- * it again. So it is when the row's own run is the first to see the failure, in Stripe's list: its door or another run may be
- * about to close the row on that refund, so this run sends nothing and the next report decides. A refund read back to its
- * sender is read as refused, and that sender moves its own slice.
+ * Nothing is decided over a row someone may be writing: a `transition` is refused, and Stripe, or the cron's read-back of one
+ * not yet recorded as succeeded, reports it again. So it is when the row's own run is the first to see the failure, in
+ * Stripe's list: its door or another run may be about to close the row on that refund, so this run sends nothing and the next
+ * report decides. A refund read back to its sender is read as refused, and that sender moves its own slice.
  */
 function heldByRow(row: PaymentRecoveryOperation, refund: FailedLaterRefundInput, kind: FailedLaterKind): Decision {
   if (kind === "replayed") return { readAsRefused: true };
