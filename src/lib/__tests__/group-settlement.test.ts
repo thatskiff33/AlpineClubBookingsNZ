@@ -2806,3 +2806,291 @@ describe("a captured card intent the settlement no longer uses (#3642)", () => {
     expect(mocks.paymentUpsert).not.toHaveBeenCalled();
   });
 });
+
+// ALP-1108 (INV-PAY-105): a settlement may still have a card payment on it when
+// the organiser asks to pay by bank transfer. That payment is read in Stripe
+// first, and what it says is re-checked under the lock by each write.
+describe("a bank-transfer settle over an existing card payment (ALP-1108)", () => {
+  /** A $90.00 card attempt on `pi_card`, not yet paid as far as this app knows. */
+  const CARD = {
+    id: "settle-1",
+    status: PaymentStatus.PENDING,
+    source: PaymentSource.STRIPE,
+    amountCents: 9000,
+    xeroInvoiceId: null,
+    stripePaymentIntentId: "pi_card",
+    stripeCustomerId: "cus_123",
+    groupBookingId: GROUP_ID,
+    groupBooking: {
+      organiserBookingId: ORG_BOOKING,
+      status: GroupBookingStatus.OPEN,
+      organiserMember: {
+        id: ORGANISER,
+        email: "org@example.com",
+        firstName: "Olive",
+        lastName: "Organiser",
+      },
+      organiserBooking: { checkIn: new Date("2026-07-01"), checkOut: new Date("2026-07-03") },
+    },
+  };
+  type SettlementRow = Omit<Partial<typeof CARD>, "status" | "source" | "stripePaymentIntentId"> & {
+    status: PaymentStatus;
+    source: PaymentSource;
+    stripePaymentIntentId: string | null;
+  };
+
+  /**
+   * Two joiners at $45.00 the card attempt already committed, plus any who
+   * joined since. The settlement row is `rows` in the order it is read: by the
+   * request, then under the lock (the last one repeats).
+   */
+  function groupWithCardPayment(
+    intent: { status: string; amount?: number } | Error,
+    { joined = [], underLock = [CARD] }: {
+      joined?: Array<{ id: string; cents: number }>;
+      underLock?: Array<SettlementRow | null>;
+    } = {},
+  ) {
+    const rows = [
+      { id: "child-1", finalPriceCents: 4500, status: BookingStatus.CONFIRMED },
+      { id: "child-2", finalPriceCents: 4500, status: BookingStatus.CONFIRMED },
+      ...joined.map((j) => ({
+        id: j.id,
+        finalPriceCents: j.cents,
+        status: BookingStatus.PAYMENT_PENDING,
+      })),
+    ].map((row) => ({
+      ...row,
+      lodgeId: "lodge-1",
+      checkIn: new Date("2026-07-01"),
+      checkOut: new Date("2026-07-03"),
+      guests: [],
+    }));
+    mocks.groupBookingFindUnique.mockResolvedValue(
+      organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: CARD })
+    );
+    // The apply path asks for CONFIRMED children only; every other read is by
+    // id or by the settleable statuses.
+    mocks.bookingFindMany.mockImplementation(
+      async ({ where }: { where: { status?: unknown } }) =>
+        where.status === BookingStatus.CONFIRMED
+          ? rows.filter((row) => row.status === BookingStatus.CONFIRMED)
+          : rows
+    );
+    mocks.bookingFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+      rows.find((row) => row.id === where.id)
+    );
+    mocks.checkCapacity.mockResolvedValue({ available: true, nightDetails: [] });
+    if (intent instanceof Error) mocks.getPaymentIntent.mockRejectedValue(intent);
+    else {
+      mocks.getPaymentIntent.mockResolvedValue({
+        id: "pi_card",
+        amount: 9000,
+        client_secret: "cs_card",
+        currency: "nzd",
+        ...intent,
+      });
+    }
+    mocks.settlementFindUnique.mockResolvedValue(underLock[underLock.length - 1]);
+    for (const row of underLock.slice(0, -1)) mocks.settlementFindUnique.mockResolvedValueOnce(row);
+  }
+
+  const settleByBankTransfer = () =>
+    createGroupSettlementIntent("ABCD2345", ORGANISER, "internet_banking");
+
+  function expectNothingInvoicedOrClaimed() {
+    expect(mocks.enqueueSettlementInvoice).not.toHaveBeenCalled();
+    expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+    expect(mocks.bookingUpdateMany).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: BookingStatus.CONFIRMED }),
+      })
+    );
+    expect(mocks.cancelPaymentIntent).not.toHaveBeenCalled();
+  }
+
+  it("refuses while Stripe is still processing the card payment: $90.00 on its way by card, $0.00 invoiced", async () => {
+    groupWithCardPayment({ status: "processing" });
+
+    await expect(settleByBankTransfer()).rejects.toMatchObject({
+      status: 409,
+      code: PAYMENT_PROCESSING_CODE,
+      message: PAYMENT_PROCESSING_MESSAGE,
+    });
+
+    expectNothingInvoicedOrClaimed();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("settles the group on a card payment Stripe has already taken: $90.00 charged, $0.00 invoiced", async () => {
+    groupWithCardPayment({ status: "succeeded" });
+
+    await expect(settleByBankTransfer()).resolves.toEqual({
+      outcome: "already_settled",
+      amountCents: 9000,
+      childCount: 2,
+    });
+
+    expectNothingInvoicedOrClaimed();
+    // Each joiner's booking is paid at $45.00, out of the one $90.00 payment.
+    expect(mocks.paymentUpsert).toHaveBeenCalledTimes(2);
+    expect(mocks.paymentUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ amountCents: 4500 }) })
+    );
+  });
+
+  it("settles that payment even when someone has joined since: $90.00 charged, $0.00 invoiced, the $20.00 joiner's bed not claimed", async () => {
+    groupWithCardPayment({ status: "succeeded" }, { joined: [{ id: "child-3", cents: 2000 }] });
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({
+      outcome: "already_settled",
+      amountCents: 9000,
+    });
+
+    expectNothingInvoicedOrClaimed();
+    expect(mocks.paymentUpsert).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a taken payment the bill cannot use, and invoices nothing beside it: $90.00 charged for the webhook to refund, $0.00 invoiced", async () => {
+    groupWithCardPayment({ status: "succeeded" });
+    // A joiner's booking went from $45.00 to $50.00 while the payment was open.
+    mocks.bookingFindMany.mockResolvedValue([
+      { id: "child-1", lodgeId: "lodge-1", finalPriceCents: 4500, status: BookingStatus.CONFIRMED },
+      { id: "child-2", lodgeId: "lodge-1", finalPriceCents: 5000, status: BookingStatus.CONFIRMED },
+    ]);
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({ outcome: "amount_mismatch" });
+
+    expectNothingInvoicedOrClaimed();
+    expect(mocks.paymentUpsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an abandoned", "requires_payment_method"],
+    ["an unconfirmed", "requires_confirmation"],
+    ["a bank-challenged", "requires_action"],
+    ["a cancelled", "canceled"],
+  ])("invoices the group over %s card payment: $0.00 charged, $90.00 invoiced", async (_label, status) => {
+    groupWithCardPayment({ status });
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({
+      outcome: "invoice_sent",
+      amountCents: 9000,
+    });
+
+    expect(mocks.settlementUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: {
+          source: PaymentSource.INTERNET_BANKING,
+          stripePaymentIntentId: null,
+          amountCents: 9000,
+          status: PaymentStatus.PENDING,
+        },
+      })
+    );
+    expect(mocks.enqueueSettlementInvoice).toHaveBeenCalledTimes(1);
+    expect(mocks.cancelPaymentIntent).toHaveBeenCalledWith("pi_card");
+    // Stripe is asked before any transaction opens, never inside one.
+    expect(mocks.getPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.transaction.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("refuses when Stripe cannot be asked: $0.00 invoiced, and it says so", async () => {
+    groupWithCardPayment(new Error("connect ETIMEDOUT"));
+
+    await expect(settleByBankTransfer()).rejects.toMatchObject({
+      status: 503,
+      code: "GROUP_SETTLEMENT_CARD_PAYMENT_UNVERIFIED",
+      message:
+        "We couldn't check your group's card payment just now, so nothing was invoiced. Please try again in a few minutes.",
+    });
+
+    expectNothingInvoicedOrClaimed();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("invoices a group whose card payment was refunded, without asking Stripe about it: $90.00 charged and refunded, $90.00 invoiced", async () => {
+    const refunded = { ...CARD, status: PaymentStatus.REFUNDED };
+    groupWithCardPayment({ status: "succeeded" }, { underLock: [refunded] });
+    mocks.groupBookingFindUnique.mockResolvedValue(
+      organiserPaysGroup({ status: GroupBookingStatus.OPEN, settlement: refunded })
+    );
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({
+      outcome: "invoice_sent",
+      amountCents: 9000,
+    });
+
+    expect(mocks.getPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  // What each write re-checks: the settlement read under lock(1), first by the
+  // transaction that claims the beds, then by the one that raises the invoice.
+  const PAID = { ...CARD, status: PaymentStatus.SUCCEEDED };
+  const ANOTHER_CARD = { ...CARD, stripePaymentIntentId: "pi_other_tab" };
+
+  it("claims nothing when the card payment was applied before the beds were claimed: $90.00 charged, $0.00 invoiced", async () => {
+    // The payment settled two joiners and released the third to pay their own
+    // $20.00, but the third is still in the list this request read.
+    groupWithCardPayment(
+      { status: "requires_action" },
+      { joined: [{ id: "child-3", cents: 2000 }], underLock: [PAID] }
+    );
+
+    await expect(settleByBankTransfer()).resolves.toEqual({
+      outcome: "already_settled",
+      amountCents: 9000,
+      childCount: 0,
+    });
+
+    expectNothingInvoicedOrClaimed();
+    expect(mocks.checkCapacity).not.toHaveBeenCalled();
+  });
+
+  it("never overwrites a card payment applied between the claim and the invoice: $90.00 charged, $0.00 invoiced", async () => {
+    groupWithCardPayment({ status: "requires_action" }, { underLock: [CARD, PAID] });
+
+    await expect(settleByBankTransfer()).resolves.toEqual({
+      outcome: "already_settled",
+      amountCents: 9000,
+      childCount: 0,
+    });
+
+    expectNothingInvoicedOrClaimed();
+  });
+
+  it.each([
+    ["before the beds are claimed", [ANOTHER_CARD]],
+    ["between the claim and the invoice", [CARD, ANOTHER_CARD]],
+  ])("refuses a card payment started in another tab %s, which nobody has asked Stripe about: $0.00 invoiced", async (_label, underLock) => {
+    groupWithCardPayment({ status: "requires_payment_method" }, { underLock });
+
+    await expect(settleByBankTransfer()).rejects.toMatchObject({
+      status: 409,
+      code: "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED",
+    });
+
+    expectNothingInvoicedOrClaimed();
+  });
+
+  it("answers with the one invoice when another bank-transfer request got there first: $0.00 charged, $90.00 invoiced once", async () => {
+    const invoiced = {
+      ...CARD,
+      source: PaymentSource.INTERNET_BANKING,
+      stripePaymentIntentId: null,
+    };
+    groupWithCardPayment({ status: "requires_payment_method" }, { underLock: [invoiced] });
+
+    await expect(settleByBankTransfer()).resolves.toMatchObject({
+      outcome: "invoice_sent",
+      amountCents: 9000,
+    });
+
+    expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+    expect(mocks.enqueueSettlementInvoice).toHaveBeenCalledExactlyOnceWith("settle-1", {
+      newAttempt: false,
+      store: txClient,
+    });
+  });
+});

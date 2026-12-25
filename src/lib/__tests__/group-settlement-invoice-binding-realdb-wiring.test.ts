@@ -31,6 +31,12 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("#4710: stall, reset, Retry, then a late PARTIAL whose email failed");
     expect(suite).toContain("#4708 round 2 (a): the queued run closes SUCCEEDED on the bound invoice first");
     expect(suite).toContain("#4708 round 2 (b): the queued run holds the row RUNNING behind lock(1)");
+    // ALP-1108: a bank-transfer settle over a card payment that moves.
+    expect(suite).toContain("the capture is applied before the claim: $90.00 charged, $0.00 invoiced");
+    expect(suite).toContain("the capture is applied between the claim and the invoice: $90.00 charged, $0.00 invoiced");
+    expect(suite).toContain("the same, once the claim has added a joiner");
+    expect(suite).toContain("the capture arrives after the invoice");
+    expect(suite).toContain("another tab starts a new card payment before the claim");
     expect(suite).toContain("pg_advisory_xact_lock(1)");
   });
 });
