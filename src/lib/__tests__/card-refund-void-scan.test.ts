@@ -150,7 +150,7 @@ describe("the voided card refund notes an officer is asked about (#6010)", () =>
     expect(await readCardRefundVoidsToAnswer()).toEqual({
       items: [{
         linkId: "newer", paymentId: "pay-1", bookingId: "booking-of-pay-1", bookingReference: expect.any(String), creditNoteNumber: "CN-newer",
-        heldCents: 5_000, noteAmountCents: 5_000, foundVoidedAt: NOW.toISOString(), retiredNotFoundInXero: false,
+        heldCents: 5_000, noteAmountCents: 5_000, foundVoidedAt: NOW.toISOString(), retiredNotFoundInXero: false, paidByBank: false, paidInCash: false, noneNeededBefore: null,
       }],
       unreadPaymentIds: [],
     });
@@ -238,6 +238,7 @@ describe("the nightly spare marking (#6010)", () => {
     links[0]!.active = false;
     mocks.pendingReversal.mockResolvedValue(1);
     expect(await markSpareCardRefundVoids(NOW)).toBe(0);
+    expect(mocks.pendingReversal).toHaveBeenLastCalledWith(expect.anything(), "pay-1", { leaveOutResolvedByHand: true });
     mocks.pendingReversal.mockResolvedValue(0);
     expect(await markSpareCardRefundVoids(NOW)).toBe(1);
   });

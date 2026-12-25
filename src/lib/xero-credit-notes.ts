@@ -26,11 +26,7 @@ import {
   XERO_OUTBOX_ACCOUNT_CREDIT_NOTE_TYPE,
   XERO_OUTBOX_MODIFICATION_ACCOUNT_CREDIT_NOTE_TYPE,
 } from "@/lib/xero-operation-outbox-payload";
-import {
-  findKeptLateCaptureInvoiceIdForPayment,
-  findLateCapturePaymentIntents,
-  readLateCaptureXeroReceipt,
-} from "@/lib/late-capture-xero-receipt";
+import { resolveRefundNoteCreditedInvoice } from "@/lib/refund-note-credited-invoice";
 import {
   readResolvedRefundCreditNoteCoverage,
   sumRefundCreditNoteCoverageCents,
@@ -40,14 +36,13 @@ import { PaymentSource } from "@prisma/client";
 import { prisma } from "./prisma";
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
-import { sizeCardRefundNote } from "@/lib/card-refund-note-size";
+import { sizeCardRefundNote, sizeCloseRefundNote } from "@/lib/card-refund-note-size";
 import {
   CardRefundNoteHeldError,
   paymentIdsWithVoidedNote,
-  readUnheldCloseGap,
   SKIPPED_AWAITING_OFFICER_KEY,
 } from "@/lib/card-refund-void-hold";
-import { paidAnotherWayCloseNoteRowsWhere, readPaidAnotherWayCloseShare } from "@/lib/card-refund-paid-another-way-cash";
+import { paidAnotherWayCloseNoteRowsWhere } from "@/lib/card-refund-paid-another-way-cash";
 import { cardRefundNoteKey } from "@/lib/card-refund-own-note-share";
 import { readCardRefundNoteRoom } from "@/lib/late-capture-note-room";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
@@ -215,56 +210,33 @@ export async function createXeroCreditNote(
   if (!payment) throw new Error(`Payment not found: ${paymentId}`);
   const queuedOperation = options?.syncOperation ?? null;
   const queuedOperationId = queuedOperation?.id ?? null;
-  // #3635 (`INV-PAY-110`, round-3 R5): a note for a LATE CAPTURE names that
-  // capture's own receipt - its kept invoice, or its change's supplementary
-  // invoice - and never `payment.xeroInvoiceId`, which for a late capture is
-  // the pre-cancel invoice the cancel already cleared. With no receipt the app
-  // recorded (none, or one an officer recorded and resolved by hand) no note is
+  // #3635 (`INV-PAY-110`, round-3 R5): with no receipt the app recorded for a late
+  // capture (none, or one an officer recorded and resolved by hand) no note is
   // raised: the row completes as skipped, and the repair tool tells an officer
   // to record the refund by hand. A released invoice not yet in Xero is a
   // transient failure, retried like any other.
-  const lateCaptureIntent =
-    options?.paymentIntentId &&
-    (await findLateCapturePaymentIntents([options.paymentIntentId])).has(options.paymentIntentId)
-      ? options.paymentIntentId
-      : null;
-  let originalInvoiceId: string | null;
-  if (lateCaptureIntent) {
-    const receipt = await readLateCaptureXeroReceipt(lateCaptureIntent);
-    if (receipt.kind !== "recorded") {
-      logger.warn(
-        { paymentId, paymentIntentId: lateCaptureIntent, receipt: receipt.kind },
-        "Late-capture refund credit note not raised: the app never recorded this capture's receipt in Xero"
-      );
-      if (queuedOperation) {
-        await completeXeroSyncOperation(queuedOperation, {
-          responsePayload: {
-            skipped: LATE_CAPTURE_REFUND_NOTE_SKIPPED,
-            receipt: receipt.kind,
-            paymentIntentId: lateCaptureIntent,
-          },
-        });
-      }
-      return "";
+  const { receipt, invoiceId: originalInvoiceId } = await resolveRefundNoteCreditedInvoice(payment, options ?? {});
+  const lateCaptureIntent = receipt ? (options?.paymentIntentId ?? null) : null;
+  if (receipt && receipt.kind !== "recorded") {
+    logger.warn(
+      { paymentId, paymentIntentId: lateCaptureIntent, receipt: receipt.kind },
+      "Late-capture refund credit note not raised: the app never recorded this capture's receipt in Xero"
+    );
+    if (queuedOperation) {
+      await completeXeroSyncOperation(queuedOperation, {
+        responsePayload: {
+          skipped: LATE_CAPTURE_REFUND_NOTE_SKIPPED,
+          receipt: receipt.kind,
+          paymentIntentId: lateCaptureIntent,
+        },
+      });
     }
-    if (!receipt.invoiceId) {
-      throw new Error(
-        `The receipt of late capture ${lateCaptureIntent} has not reached Xero yet, so its refund credit note waits for it`
-      );
-    }
-    originalInvoiceId = receipt.invoiceId;
-  } else {
-    // A note for the payment as a whole: a kept capture's own invoice first,
-    // since the payment's own may be the cleared pre-cancel one. The note is
-    // unallocated either way (it settles by its own refund payment), so the id
-    // records which document it answers.
-    // #3924 round 7: a caller that named the invoice it credits is taken at
-    // its word - a paid-another-way close of a late capture's refund names
-    // that capture's receipt, which the payment-wide default could miss.
-    originalInvoiceId =
-      options?.creditsInvoiceId ??
-      (await findKeptLateCaptureInvoiceIdForPayment(paymentId)) ??
-      payment.xeroInvoiceId;
+    return "";
+  }
+  if (receipt && !originalInvoiceId) {
+    throw new Error(
+      `The receipt of late capture ${lateCaptureIntent} has not reached Xero yet, so its refund credit note waits for it`
+    );
   }
   if (!originalInvoiceId) {
     throw new Error(`No Xero invoice linked to payment: ${paymentId}`);
@@ -410,16 +382,14 @@ export async function createXeroCreditNote(
       // OWN notes cover (`readPaidAnotherWayCloseShare`), the figure the
       // enqueue used - never by the payment-wide gap, which other refunds'
       // notes can shrink or empty.
-      const share = await readPaidAnotherWayCloseShare(prisma, paymentId, paidAnotherWayTaskId);
+      // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back.
+      const share = await sizeCloseRefundNote(paymentId, paidAnotherWayTaskId);
       if (!share) {
         throw new Error(
           `Refusing to create a Xero refund credit note for payment ${paymentId}: its bank record ${paidAnotherWayTaskId} (a paid-another-way close, a shortfall, a re-confirmed refund or a completed hand-back) is not on this payment`
         );
       }
-      // #6010 (`INV-ADDPAY-069`): less what the close's own voided note holds back, read after its cover.
-      ({ unheldCents: uncoveredCents, heldMessage } = await readUnheldCloseGap(prisma, paymentId, paidAnotherWayTaskId, share.uncoveredCents));
-      closeCoveredCents = share.coveredCents;
-      evidenceLog = { paidAnotherWayTaskId, closeAmountCents: share.amountCents, closeCoveredCents: share.coveredCents };
+      ({ unheldCents: uncoveredCents, heldMessage, closeCoveredCents, evidenceLog } = share);
     } else if (cardRefundId !== null) {
       // #4312 (`INV-ADDPAY-047`): a card refund's own note answers that refund alone, as a close's does its record; #5343: within a late capture's receipt.
       const share = await readCardRefundNoteRoom(prisma, paymentId, cardRefundId, lateCaptureIntent);

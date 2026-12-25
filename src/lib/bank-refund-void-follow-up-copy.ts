@@ -69,6 +69,9 @@ export const BANK_REFUND_VOID_NOTES_ENDED = `was ${bankRefundVoidNoteKind(false)
 /** The Stuck States list of #4162's unmatched notes, either kind: its heading and its list's accessible name. */
 export const BANK_REFUND_VOIDS_TITLE = "Voided or retired bank refund notes to answer";
 
+/** The Stuck States list of card refunds that failed for good, as its panel and the refusal that sends an officer to it name it. */
+export const DEAD_CARD_REFUNDS_TITLE = "Card refunds Stripe gave up on";
+
 /** #6010 (`INV-ADDPAY-069`): the Stuck States list of card refunds whose note was voided or retired: its heading and accessible name. */
 export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to answer";
 
@@ -136,17 +139,22 @@ export function handMadeNoteAlreadyRecordedMessage(creditNoteNumber: string): st
 
 /**
  * #5233 (`INV-PAY-172`, PR #5648 review): THE refusal of a hand-made note whose link on this payment an operator
- * retired because Xero did not hold it, worded for each door that records one: the #4162 answer (`answer`) and
- * "Resolve by hand" (`resolve`). Xero never voided it, and the one refund must not get a second note, so it says
+ * retired because Xero did not hold it, worded for each door that records one: the #4162 answer (`answer`), a voided
+ * card note's (#6010, `card-answer`) and "Resolve by hand" (`resolve`). Xero never voided it, and the one refund must not get a second note, so it says
  * neither. Names the note by number, never its id.
  */
-export function handMadeNoteRetiredMessage(creditNoteNumber: string, door: "answer" | "resolve"): string {
-  const keep =
-    door === "answer"
-      ? "Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open"
-      : "Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved";
-  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${keep} and ${RETIRED_NOTE_ASK_MAINTAINER}.`;
+export function handMadeNoteRetiredMessage(creditNoteNumber: string, door: HandMadeNoteDoor): string {
+  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${KEEP_RETIRED_NOTE[door]} and ${RETIRED_NOTE_ASK_MAINTAINER}.`;
 }
+
+/** Where an officer types the number of a credit note they made in Xero. */
+export type HandMadeNoteDoor = "answer" | "card-answer" | "resolve";
+
+const KEEP_RETIRED_NOTE: Record<HandMadeNoteDoor, string> = {
+  answer: "Do not make a new credit note in Xero or choose a fresh one for this refund: a second note would record the one refund twice. Leave this item open",
+  "card-answer": "Do not have a new credit note made for this refund, here or in Xero: a second note would record the one refund twice. Leave this credit note on the list",
+  resolve: "Do not make a new credit note in Xero for this refund: a second note would record the one refund twice. Leave this job unresolved",
+};
 
 /** The one question the refund list asks of a follow-up. Takes formatted parts. */
 export function bankRefundVoidQuestion(parts: {
@@ -255,3 +263,71 @@ export function offeredHandMadeNoteNumber(raw: string | undefined): string | und
 
 /** The refusal of a typed note number with a space at either end: a pasted number often carries one the officer cannot see. */
 export const HAND_MADE_NOTE_NUMBER_EDGE_SPACE_MESSAGE = "The credit note number starts or ends with a space. Remove it and try again.";
+
+/**
+ * #6010 (owner decision, 24 Dec 2026, `INV-ADDPAY-069`): the three answers
+ * about a card refund whose Xero credit note was voided or retired. None of
+ * them asks whether the member was paid: Stripe proves that.
+ */
+export const CARD_REFUND_VOID_ANSWERS = ["fresh-note", "recorded-in-xero", "none-needed"] as const;
+export type CardRefundVoidAnswer = (typeof CARD_REFUND_VOID_ANSWERS)[number];
+
+/** The answers a note takes: never a new note for a retired one, since the one refund would then have two (#5233, #5678). */
+export function cardRefundVoidAnswersFor(retiredNotFoundInXero: boolean): readonly CardRefundVoidAnswer[] {
+  return retiredNotFoundInXero ? CARD_REFUND_VOID_ANSWERS.filter((answer) => answer !== "fresh-note") : CARD_REFUND_VOID_ANSWERS;
+}
+
+export const CARD_REFUND_VOID_ALREADY_MADE_LABEL = "I've already made one";
+
+/** Each answer as the dialog offers it. `amount` is formatted. */
+export function cardRefundVoidAnswerCopy(parts: { amount: string; retiredNotFoundInXero: boolean }): Record<CardRefundVoidAnswer, { label: string; help: string }> {
+  return {
+    "fresh-note": { label: "Make a new credit note", help: `Queues one new note for ${parts.amount}, dated today.` },
+    "recorded-in-xero": {
+      label: CARD_REFUND_VOID_ALREADY_MADE_LABEL,
+      help: `${parts.retiredNotFoundInXero ? "A different note. " : ""}It must be for exactly ${parts.amount}. The app checks its number, contact and amount in Xero.`,
+    },
+    "none-needed": {
+      label: "None is needed",
+      help: `Only if Xero should hold no credit note for this refund. If someone has made one, choose "${CARD_REFUND_VOID_ALREADY_MADE_LABEL}". Give a reason. The app asks again if another voided note covers the same refund, or if a card refund on this payment later fails.`,
+    },
+  };
+}
+
+/** The dialog's one question. A retired note's asks what Xero has, never whether to raise another. */
+export function cardRefundVoidQuestion(parts: { amount: string; retiredNotFoundInXero: boolean }): string {
+  return parts.retiredNotFoundInXero ? `Does Xero have a credit note for this ${parts.amount}?` : `Does Xero need a credit note for this ${parts.amount}?`;
+}
+
+/** The line under it: how the refund went back, never to whom (a joiner's goes to the organiser's card), that no answer sends money, and that it is final. */
+export function cardRefundVoidQuestionContext(parts: { bookingReference: string; paidByBank: boolean; paidInCash: boolean; retiredNotFoundInXero: boolean }): string {
+  const wentBack = parts.paidInCash ? "was paid back in cash" : parts.paidByBank ? "went back by bank transfer" : "went back to the card that paid";
+  const refunded = `The refund ${wentBack}; nothing here sends money. You can answer once, and the answer cannot be changed here.`;
+  if (!parts.retiredNotFoundInXero) return `Booking ${parts.bookingReference}. ${refunded}`;
+  return `Booking ${parts.bookingReference}. ${refunded} ${RETIRED_NOTE_NO_NEW_NOTE} If Xero has a different credit note for it, choose "${CARD_REFUND_VOID_ALREADY_MADE_LABEL}".`;
+}
+
+/** Said of a note asked about twice: money an officer said needs none may come back, because a refund on the payment failed or its Xero receipt was voided; or a note made for it since leaves a later refund waiting. */
+export function cardRefundVoidAskedAgainMessage(reason: string | null): string {
+  return `An officer said before that no credit note was needed${reason ? ` ("${reason}")` : ""}. Since then a card refund on this payment failed, its Xero receipt was voided, or a credit note was made for it, so the money waiting may be for a later refund. Check the payment's refunds and credit notes, then answer again.`;
+}
+
+/** The dialog's line when the amount moves while it is open. */
+export const CARD_REFUND_VOID_AMOUNT_MOVED = "The refund waiting on this credit note changed while this was open. Check the new amount and choose again.";
+
+/** Said once a refresh closes the open dialog: another officer answered, or this one's answer was saved and its reply lost. */
+export function cardRefundVoidDialogClosedMessage(parts: { bookingReference: string; retiredNotFoundInXero: boolean }): string {
+  return `The ${bankRefundVoidNoteKind(parts.retiredNotFoundInXero)} refund note on booking ${parts.bookingReference} no longer needs an answer, so its dialog was closed. If you had just pressed Record the answer, the audit log shows which answer was saved.`;
+}
+
+/** What the officer is told once an answer is recorded. */
+export function cardRefundVoidAnsweredMessage(parts: { answer: CardRefundVoidAnswer; amount: string; creditNoteNumber?: string | null }): string {
+  switch (parts.answer) {
+    case "fresh-note":
+      return `One new credit note for ${parts.amount} is queued for Xero, dated today.`;
+    case "recorded-in-xero":
+      return `Credit note ${parts.creditNoteNumber ?? "you made"} is recorded for this ${parts.amount} refund, and the app now tracks it.`;
+    case "none-needed":
+      return `Recorded: no credit note is needed for this ${parts.amount}.`;
+  }
+}

@@ -21,7 +21,7 @@ function db(task: { reviewContext: unknown }, noteRows: number) {
   return {
     manualRefundTask: { findMany: vi.fn(async () => [row]), findFirst: vi.fn(async () => row) },
     xeroSyncOperation: { count: vi.fn(async () => noteRows) },
-    xeroObjectLink: {},
+    xeroObjectLink: { findMany: vi.fn(async () => []) },
     paymentRecoveryOperation: {},
   } as never;
 }
@@ -48,7 +48,7 @@ describe("a cancellation hand-back noted on its own record, as the note pipeline
     return {
       manualRefundTask: { findMany, findFirst: vi.fn(async () => row) },
       xeroSyncOperation: { count: vi.fn(async () => noteRows) },
-      xeroObjectLink: {},
+      xeroObjectLink: { findMany: vi.fn(async () => []) },
       paymentRecoveryOperation: {},
     } as never;
   }
@@ -177,7 +177,7 @@ describe("#5267: an old whole-group card refund's per-joiner close records, as t
     return {
       manualRefundTask: { findMany: vi.fn(async () => [row]), findFirst: vi.fn(async () => row) },
       xeroSyncOperation: { count: vi.fn(async () => 0) },
-      xeroObjectLink: {},
+      xeroObjectLink: { findMany: vi.fn(async () => []) },
       paymentRecoveryOperation: {},
     } as never;
   }

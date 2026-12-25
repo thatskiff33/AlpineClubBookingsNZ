@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Disposable, loopback-only PostgreSQL proof for #4324, #3403, #4930, #4069, #5239, #5298, #5297, #5391, #4910, #5419, #5517, #5204, #5268, #5290, #5470, #5466, #5562, #5346, #5527, #5628, #5553, #5343, #5707, #5721, #5478, #5473, #5355, #5069, #4520, #3911, #3879, #5310, #4997, #5568, #5535 and #6010 in Sekreton.
+# Starts a disposable, loopback-only PostgreSQL, migrates it, and runs the real-database suites listed in `files` below;
+# it fails if any of them was skipped. Each suite is named beside what it proves.
 set -euo pipefail
 
 # The cluster start lives in one sourced helper (INV-SSOT); it sets pg_dir,
@@ -28,6 +29,8 @@ files=(
   # #6010: a card refund's voided note held for an officer, the spare marking, and a void landing while another note runs.
   src/lib/__tests__/card-refund-void-hold.realdb.test.ts
   src/lib/__tests__/card-refund-void-queued-note.realdb.test.ts
+  # #6010: the officer's answer about it, once only and for that refund alone.
+  src/lib/__tests__/card-refund-void-answer.realdb.test.ts
   src/lib/__tests__/resolved-voided-refund-note-coverage.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts
@@ -133,6 +136,8 @@ files=(
   src/lib/__tests__/late-capture-card-refund-note-cap.realdb.test.ts
   # #5535: a dashboard refund's answer, its Undo and a later failure in the member-money journal.
   src/lib/__tests__/card-refund-dashboard-answer-journal.realdb.test.ts
+  # #5535: a re-send after a dashboard refund fails is held on the app's own refund made under an earlier key.
+  src/lib/__tests__/card-refund-earlier-key.realdb.test.ts
   # #5473: the journal's GST on supplementary invoices and edit credit notes, over the Xero fake.
   src/test/providers/xero-slice-document-journal-tax.realdb.test.ts
   src/lib/__tests__/xero-tax-override-safeguard.realdb.test.ts

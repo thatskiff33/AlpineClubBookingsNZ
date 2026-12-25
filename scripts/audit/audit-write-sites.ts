@@ -420,6 +420,7 @@ export const AUDIT_WRITE_SITES: Readonly<Record<string, AuditWriteSiteLedgerEntr
   "src/lib/card-refund-paid-another-way.ts::closeCardRefundPaidAnotherWay.result#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.paid-another-way"},
   "src/lib/card-refund-paid-twice.ts::resolveCardRefundPaidTwice#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.paid-twice-resolved"},
   "src/lib/card-refund-reservation-operator.ts::releaseCardRefundReservationByOperator#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.reservation-released-by-operator"},
+  "src/lib/card-refund-void-answer.ts::answerVoidedCardRefundNote.answered#0": {"category":"payment","sink":"createAuditLog","action":"booking-payment.card-refund.void-answered"},
   "src/lib/club-format-write.ts::writeClubFormat#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_FORMAT_UPDATED"},
   "src/lib/club-tax-settings-write.ts::deleteClubTaxPeriod#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_TAX_PERIOD_DELETED"},
   "src/lib/club-tax-settings-write.ts::saveClubTaxPeriod#0": {"category":"admin","sink":"auditLog.create","action":"CLUB_TAX_PERIOD_SAVED"},

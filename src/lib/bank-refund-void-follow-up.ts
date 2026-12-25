@@ -179,7 +179,9 @@ function itemOf(note: ClassifiedVoidedNote, outcome: BankRefundVoidJobOutcome, d
  * module comment), and re-read under it: a link that is no longer a voided
  * refund note, or already carries a marker, is left alone - except one with
  * the outcome `replaces` names (#6010: a card void answered "none needed" that
- * the payment's other notes have since covered becomes a spare).
+ * the payment's other notes have since covered becomes a spare). The link's
+ * `updatedAt` stays: it is when the app found the note voided, which an answer
+ * taken back (`settleNoneNeededAfterFailure`) is listed by again.
  */
 export async function writeBankRefundVoidMarker(
   tx: Prisma.TransactionClient,
@@ -188,14 +190,14 @@ export async function writeBankRefundVoidMarker(
   options?: { replaces: BankRefundVoidMarkerOutcome },
 ): Promise<boolean> {
   await tx.$executeRaw`SELECT 1 FROM "XeroObjectLink" WHERE "id" = ${linkId} FOR UPDATE NOWAIT`;
-  const link = await tx.xeroObjectLink.findUnique({ where: { id: linkId }, select: { metadata: true } });
+  const link = await tx.xeroObjectLink.findUnique({ where: { id: linkId }, select: { metadata: true, updatedAt: true } });
   const metadata = asRecord(link?.metadata);
   if (!link || !metadata) return false;
   const present = metadata[BANK_REFUND_VOID_MARKER_KEY] !== undefined;
   if (present && (!options || readBankRefundVoidMarker(metadata)?.outcome !== options.replaces)) return false;
   await tx.xeroObjectLink.update({
     where: { id: linkId },
-    data: { metadata: { ...metadata, [BANK_REFUND_VOID_MARKER_KEY]: { ...marker } } as Prisma.InputJsonObject },
+    data: { metadata: { ...metadata, [BANK_REFUND_VOID_MARKER_KEY]: { ...marker } } as Prisma.InputJsonObject, updatedAt: link.updatedAt },
   });
   return true;
 }
@@ -209,7 +211,7 @@ function followUpReason(bookingId: string, creditNoteNumber: string | null, reti
 }
 
 /** The opening of an audit summary about the note, which names it by number and never by its Xero id. */
-function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
+export function voidedNoteSentence(link: { xeroObjectNumber: string | null; metadata: unknown }, bookingId: string): string {
   const name = link.xeroObjectNumber ? `The refund credit note ${link.xeroObjectNumber}` : "A refund credit note with no number";
   return `${name} on booking ${formatBookingReference(bookingId)} ${bankRefundVoidNoteEnded(retiredNotFoundInXero(link))}`;
 }

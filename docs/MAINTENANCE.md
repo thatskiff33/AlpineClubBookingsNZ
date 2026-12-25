@@ -2575,7 +2575,9 @@ Its JSON gives `posted`, `closed` (each booking's closes and their legs),
 on past it and exits 1), `failed` (the booking any other error, such as a
 timeout, stopped the run at; everything before it is committed and printed, and
 it exits 1) and the findings left after it. A row with
-`repairable: false` is never repaired: report it as a defect. Open
+`repairable: false` is never repaired: report it as a defect. One cause is
+known, a payment whose own card refund was counted toward another debt (#5535,
+[A card refund held after a Stripe check](#a-card-refund-held-after-a-stripe-check-4359)). Open
 reservations, dashboard answers that disagree and unbalanced refund debts give
 exit status 2. A failed payment gives 1, whatever is listed.
 No provider call; nothing is matched by amount or time.
@@ -3292,7 +3294,9 @@ holds a counted dashboard refund on its charge made since the debt arose
 (`INV-PAY-145`). A superseded payment's refund with no stored plan also stops
 when another door's refund on its charge since the row was raised would size
 what it sends (#4858): were that refund to fail later, the member could be paid
-twice. The officer alert and the payment audit entry say which, and why the
+twice. The third reason is a refund the app made itself, its reply lost, that may
+already have paid this debt or been counted toward another one (#5535,
+`INV-PAY-147`). The officer alert and the payment audit entry say which, and why the
 member may be paid twice. The row is exhausted in the existing recovery queue,
 with no new refund sent; it is not automatically closed or matched to that
 refund. Its owed figure keeps the existing attribution rule.
@@ -3301,8 +3305,36 @@ Check the booking, the recorded refunds and Stripe before moving more money.
 If money remains owed, settle it with **Paid another way** in
 [Stuck States](guides/stuck-states.md), rather than another Stripe dashboard
 refund. If nothing remains owed, a developer closes the held row with
-[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched). A
-row held under #4858 whose named refund has since failed stays on that list
+[procedure B of the written repair](#procedure-b-nothing-is-owed-and-no-stripe-refund-is-matched).
+That does not work for a row held under #5535 whose member has been paid in
+full: the row was raised again on its own, so it still reads as owing, and
+procedure B refuses a row that owes anything. Close it with **Nothing left owed**
+where Stuck States offers it. Otherwise leave it there, never **Paid another
+way**: it stays in Refunds owed until ALP-1091 ships.
+
+A row held under #5535 offers no **Paid another way** at all once any refund on
+the payment has failed later, whether that one has since been sent or not
+(`paidAnotherWayRefusal`), and waiting will not bring it back; the row says so.
+The officer works out what the member is still short, pays only that by bank
+transfer if it is anything, writes it in **Comments** on the member's record, and
+tells you. Count what has gone back in Stripe **and by bank transfer**, including
+a transfer made for another row on the list: counting Stripe alone can pay the
+member twice. The row stays on Stuck States until a later release can close it,
+and it must not be paid a second time because it is still listed. Limit: until
+then that bank payment is on no row, journal entry or Xero note.
+
+Handle a row that reads as owing nothing while the member is short the same way,
+after a cancellation took the rest of the charge and a counted refund then
+failed: it must not be closed with **Nothing left owed**.
+
+In the member-money journal the app's own refund stays on the debt whose key it
+carries, although the rows count it toward another. Once the first debt is closed
+with **Paid another way**, the census lists the payment as
+`REFUND_PAYABLE_UNBALANCED`: one debt over by that refund, the other open by the
+same cents. The payment's totals and what the member was paid are right, and no
+repair is offered for it.
+
+A row held under #4858 whose named refund has since failed stays on that list
 without **Paid another way** until the failed refund has gone back to the card.
 The row says why (#4492).
 A preflight read or recording failure uses normal backoff and sends nothing;

@@ -48,7 +48,8 @@
  * paid it back by hand. #4210 (`INV-PAY-142`; owner, #4361 decision 4): HELD,
  * the same way, when a row that may have made the refund - any whose runner
  * metadata it carries, or whose slice it fills - was closed "Paid another
- * way" (`closedPaidAnotherWay`): the bank transfer that close recorded may
+ * way" (`closedPaidAnotherWay`), or a row raised for an earlier failure of the
+ * same debt was (`rowsRaisedFor`, #5535): the bank transfer that close recorded may
  * already have paid this money back, so an officer checks it and settles
  * anything still owed with "Paid another way". A slice of an open row is
  * re-planned whenever its refund was made: that row is still being worked,
@@ -56,7 +57,9 @@
  * recorded in the audit log (#4104 review, CL3): a refund whose Stripe
  * metadata names no booking of this payment (made by hand in the Stripe
  * dashboard, or a legacy group refund), unless an answer said it paid a debt
- * now closed (INV-PAY-176): that debt made it, and it is raised as above.
+ * now closed (INV-PAY-176), or a closed row is marked with it - "Nothing left
+ * owed" marks the refund it closed on (#5535): that debt was paid by it, and it
+ * is raised as above.
  *
  * The officers are alerted once per decision, after the commit that made it
  * (`alertFailedLaterCardRefunds`).
@@ -93,6 +96,7 @@ import {
   CARD_REFUND_FAILED_LATER_REASON,
   nextRefusedRefundKeySuffix,
 } from "@/lib/payment-recovery-keys";
+import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
 import { stripeReferenceId, type StripeReference } from "@/lib/stripe-references";
 import { formatCents } from "@/lib/utils";
 
@@ -173,7 +177,7 @@ function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDe
     return `Stripe reported refund ${refundId} failed; it was made before this release could notice that, so it is not asked for again automatically. Check whether the member was paid back, then ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD} (#4104).`;
   }
   if (outcome === "raised-after-paid-another-way") {
-    return `Stripe reported refund ${refundId} failed after the card refund that made it was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK} (#4210).`;
+    return `Stripe reported refund ${refundId} failed after the card refund that made it, or one raised for the same debt, was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK} (#4210).`;
   }
   // #4104 review (D7): a row whose retries are already spent is never claimed again.
   if (outcome === "re-planned-dead") {
@@ -227,7 +231,8 @@ function sentByRow(row: PaymentRecoveryOperation, refund: FailedLaterRefundInput
 type OpenOwner = { row: PaymentRecoveryOperation; sliceIndex: number | null };
 
 /**
- * #4166: which row made a refund no open row owes, for the row raised to owe
+ * #4166: which row made a refund no open row owes, and no closed row is marked
+ * with (that row comes first, `findOwner`), for the row raised to owe
  * it (`madeByOperationId`): the one row on the payment whose runner metadata it
  * carries exactly (`sentByRow`) - by what was sent, not by amount, so a refund
  * of the same amount on the same charge from another door is never taken for
@@ -244,9 +249,33 @@ function madeByRow(senderIds: ReadonlyArray<string>, filled: { operation: { id: 
  * records (`madeBy`), the row whose slice it fills (`filledBy`) and (#4210
  * review, F1) every row whose runner metadata it carries (`senderIds`) - two
  * edits of one reason send the same, and neither may fill a slice for a refund
- * made before it was raised, so `madeBy` alone can name none of them.
+ * made before it was raised, so `madeBy` alone can name none of them. `answered`:
+ * a closed row's mark or an undone answer names the debt it paid, so it is owed
+ * again whatever its metadata names. `raisedForThem`: the rows raised to owe an
+ * earlier failure of any of those rows' debts (`rowsRaisedFor`).
  */
-type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; answered: boolean };
+type RaisedOwner = { madeBy: string | null; filledBy: string | null; senderIds: string[]; raisedForThem: string[]; answered: boolean };
+
+/**
+ * #5535: every row raised because a refund of one of these rows failed
+ * (`madeByOperationId`), and every row raised for one of those in turn. One debt
+ * can have two refunds in Stripe - the app's own, whose reply was lost, and a
+ * dashboard refund that answered it. When the second fails, its debt moves to a
+ * row of its own, and an officer may pay THAT row by bank before the first fails
+ * too. The close is then on the raised row, not on the row that made the refund.
+ */
+function rowsRaisedFor(rows: ReadonlyArray<PaymentRecoveryOperation>, makerIds: ReadonlyArray<string | null>): string[] {
+  const makers = new Set(makerIds);
+  const raised = new Set<string>();
+  for (let before = -1; before !== raised.size; ) {
+    before = raised.size;
+    for (const row of rows) {
+      const madeBy = (parseRefundAllocationPlan(row.allocationPlan) ?? []).flatMap((slice) => slice.madeByOperationId ?? []);
+      if (madeBy.some((id) => makers.has(id) || raised.has(id))) raised.add(row.id);
+    }
+  }
+  return [...raised];
+}
 
 /**
  * The open row that counted this refund as made, or "owed" when one already
@@ -288,11 +317,18 @@ async function findOwner(
   // by itself, and reads its own replay as refused (#4104 review, ML2).
   if (!filled || !row || !sentByRow(row, refund)) {
     const senderIds = rows.filter((each) => sentByRow(each, refund)).map((each) => each.id);
-    // INV-PAY-176: a dashboard refund an undone answer said paid a debt now
-    // closed was made for that debt, whatever its metadata says.
-    const answeredBy = rows.find((each) => answeredDebtIds.includes(each.id) && !isOpenCardRefundOperationStatus(each.status));
-    if (answeredBy) return { madeBy: answeredBy.id, filledBy: answeredBy.id, senderIds, answered: true };
-    return { madeBy: madeByRow(senderIds, filled), filledBy: filled?.operation.id ?? null, senderIds, answered: false };
+    // A closed row marked with the refund counted it as its own payment, so
+    // that row's debt is the one it paid, whoever sent it (#5535). INV-PAY-176:
+    // so is the debt now closed that an undone answer said a dashboard refund paid.
+    const answeredBy = rows.find(
+      (each) =>
+        !isOpenCardRefundOperationStatus(each.status) &&
+        (answeredDebtIds.includes(each.id) || madeRefundIdsOfPlan(parseRefundAllocationPlan(each.allocationPlan)).includes(refundId)),
+    );
+    const filledBy = answeredBy?.id ?? filled?.operation.id ?? null;
+    const raisedForThem = rowsRaisedFor(rows, [filledBy, ...senderIds]);
+    if (answeredBy) return { madeBy: answeredBy.id, filledBy, senderIds, raisedForThem, answered: true };
+    return { madeBy: madeByRow(senderIds, filled), filledBy, senderIds, raisedForThem, answered: false };
   }
   return { row, sliceIndex: parseRefundAllocationPlan(row.allocationPlan) ? filled.sliceIndex : null };
 }
@@ -426,8 +462,8 @@ export async function keepFailedLaterCardRefundOwed(
   }
   // #4210 (`INV-PAY-142`): a refund a "Paid another way" close may already have paid back is held first -
   // a close on any row that may have made it (review F1: every sender, not only the one `madeBy` names,
-  // which is always one of these two).
-  const outcome: FailedLaterCardRefundDebt["outcome"] = (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds]))
+  // which is always one of these two), or (#5535) on a row raised for an earlier failure of their debts.
+  const outcome: FailedLaterCardRefundDebt["outcome"] = (await closedPaidAnotherWay(tx, [owner.filledBy, ...owner.senderIds, ...owner.raisedForThem]))
     ? "raised-after-paid-another-way"
     : refund.metadata?.reason === CARD_REFUND_FAILED_LATER_REASON
       ? "raised-dead"
@@ -496,6 +532,12 @@ export async function keepFailedLaterCardRefundsOwed(
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
+  // #6010 (`INV-ADDPAY-069`): a refund answered "no credit note is needed" may be the one that failed, and that answer
+  // must not hold back a later refund. A `replayed` one was settled when it first failed. A dynamic import: the hold's
+  // readers reach back to `payment-transactions.ts`.
+  const failedCents = seen.reduce((sum, { refund, kind }) => sum + (kind === "transition" ? refund.amount : 0), 0);
+  const { settleNoneNeededAfterFailure } = await import("@/lib/card-refund-void-settle");
+  await settleNoneNeededAfterFailure(tx, paymentId, failedCents);
   return decisions;
 }
 
@@ -511,7 +553,7 @@ function alertMessage(debt: FailedLaterCardRefundDebt, amount: string): string {
     case "raised-backlog":
       return `Stripe reported a card refund of ${amount} failed. It was made before this release could notice such failures, so it is not asked for again automatically: check whether the member has already been paid back, and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD}.`;
     case "raised-after-paid-another-way":
-      return `Stripe reported a card refund of ${amount} failed after the card refund that made it was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK}.`;
+      return `Stripe reported a card refund of ${amount} failed after the card refund that made it, or one raised for the same debt, was closed "Paid another way". ${PAID_ANOTHER_WAY_CHECK}.`;
     case "not-resent":
       // #4104 review (D2): which refund, and how to settle it - nothing here owes it.
       return `Stripe reported card refund ${debt.stripeRefundId} of ${amount} on this booking failed after accepting it. The app did not make it for this booking (a refund made in the Stripe dashboard, or a group refund), so it is not asked for again and is not listed under Refunds owed. Find it in the Stripe dashboard: if the member is still owed, pay them another way and record it; never make a new refund in the Stripe dashboard. Raise no refund note for it in Xero: the card refund credit note raised while Stripe counted it, if there is one, already records it, and a second note would credit the member twice. If they are no longer owed, the Xero reconciliation report lists that note as refund coverage above the refunded total, for you to correct in Xero.`;
