@@ -18,6 +18,51 @@ import { PromoCodeChips, type PromoChipOption } from "@/components/promo-code-ch
 import { DUPLICATE_PROMO_CODE_MESSAGE, normalizePromoCodeInput } from "@/lib/promo-code-list-rules";
 import { formatSignedCents } from "@/lib/utils";
 
+type ValidatePromoCodes = (
+  entries: PromoCodeListEntry[],
+  appliesTo: ReadonlyMap<string, string>,
+) => Promise<PromoListValidation>;
+
+/** Asks the page to price a list of codes, and holds whether it is busy and why it was refused. */
+function usePriceCheck(validate: ValidatePromoCodes, codes: PromoResult[]) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const focusReturn = useActionFocusReturn();
+  const onScreen = useRef(true);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
+
+  function appliesToMap(extra?: { code: string; appliesTo?: string }) {
+    const map = new Map<string, string>();
+    for (const promo of codes) if (promo.appliesTo) map.set(promo.code!, promo.appliesTo);
+    if (extra?.appliesTo) map.set(extra.code, extra.appliesTo);
+    return map;
+  }
+
+  /**
+   * Null when the booker left this step before the answer came: it prices the
+   * party and stay they left, which may have changed since, so nothing is applied.
+   */
+  async function run(entries: PromoCodeListEntry[], extra?: { code: string; appliesTo?: string }) {
+    focusReturn.capture();
+    setBusy(true);
+    setError("");
+    try {
+      const outcome = await validate(entries, appliesToMap(extra));
+      return onScreen.current ? outcome : null;
+    } finally {
+      setBusy(false);
+      focusReturn.release();
+    }
+  }
+
+  return { run, busy, error, setError };
+}
+
 /**
  * The promo codes on one booking, in the booker's order (#3492, epic #3813 C4).
  *
@@ -57,10 +102,7 @@ export function PromoCodeList({
 }: {
   applied: PromoResult[];
   onChange: (next: PromoResult[]) => void;
-  validate: (
-    entries: PromoCodeListEntry[],
-    appliesTo: ReadonlyMap<string, string>,
-  ) => Promise<PromoListValidation>;
+  validate: ValidatePromoCodes;
   multiPromoCodes: boolean;
   ownCodes: PromoChipOption[];
   guestGroups: GuestPromoChipGroup[];
@@ -73,9 +115,6 @@ export function PromoCodeList({
 }) {
   const format = useClubFormat();
   const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const focusReturn = useActionFocusReturn();
   const [announcement, setAnnouncement] = useState("");
   const [selection, setSelection] = useState<{
     code: string;
@@ -89,16 +128,10 @@ export function PromoCodeList({
   const removeButtons = useRef(new Map<string, HTMLButtonElement | null>());
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const onScreen = useRef(true);
-  useEffect(() => {
-    onScreen.current = true;
-    return () => {
-      onScreen.current = false;
-    };
-  }, []);
 
   const codes = applied.filter((promo) => promo.code && !promo.workPartyEvent);
   const otherDiscounts = applied.filter((promo) => !promo.code || promo.workPartyEvent);
+  const { run, busy, error, setError } = usePriceCheck(validate, codes);
   const appliedSet = new Set(codes.map((promo) => promo.code!));
   const canAddMore = !disabled && (multiPromoCodes || codes.length === 0);
   const reorderable = multiPromoCodes && codes.length > 1;
@@ -121,30 +154,6 @@ export function PromoCodeList({
     target?.focus();
     setFocusAfterChange(null);
   }, [focusAfterChange]);
-
-  function appliesToMap(extra?: { code: string; appliesTo?: string }) {
-    const map = new Map<string, string>();
-    for (const promo of codes) if (promo.appliesTo) map.set(promo.code!, promo.appliesTo);
-    if (extra?.appliesTo) map.set(extra.code, extra.appliesTo);
-    return map;
-  }
-
-  /**
-   * Null when the booker left this step before the answer came: it prices the
-   * party and stay they left, which may have changed since, so nothing is applied.
-   */
-  async function run(entries: PromoCodeListEntry[], extra?: { code: string; appliesTo?: string }) {
-    focusReturn.capture();
-    setBusy(true);
-    setError("");
-    try {
-      const outcome = await validate(entries, appliesToMap(extra));
-      return onScreen.current ? outcome : null;
-    } finally {
-      setBusy(false);
-      focusReturn.release();
-    }
-  }
 
   async function addCode(rawCode: string, appliesTo?: string, promoGuestIndexes?: number[]) {
     const next = normalizePromoCodeInput(rawCode);
