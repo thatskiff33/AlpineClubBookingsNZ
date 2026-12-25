@@ -116,6 +116,10 @@ No test ran past 80% of its own limit, so no file's own limit needed raising.
     the sandbox under its 4 GiB limit, so the reporter wrote no report and
     this run has no hook times. Finishing needs a machine with more free memory
     than the roughly 5 GB this growth rate points to.
+  - *Since ALP-1096 (25 Dec 2026):* that growth was finished suites' Prisma
+    clients, which are now released. A full run in an 8 GB sandbox ends with
+    about 0.5 GB of heap and passes with a 1,500 MiB limit, so this file can be
+    measured like any other the next time the table is re-measured.
   - *Observations, not recorded timings:* no per-test or per-hook file was
     retained from these attempts. Tests seen during the runs included 10.0 s (own limit 90 s,
     `adult-member-hosting-queue-merge`), 9.1 s (own 30 s,

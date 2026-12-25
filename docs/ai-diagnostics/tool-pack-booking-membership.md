@@ -1591,7 +1591,9 @@ layers.
    re-validated against a known shape on the way out and replaced by
    `(unparseable)` when it does not conform — record identifiers, stable codes,
    code lists, server labels, provider references, ISO instants and calendar days
-   each have their own validator. The sentinel deliberately contains characters
+   each have their own validator. An audit action code uses the correlation entries'
+   validator, which returns up to 128 characters whole, because real ones run past
+   the 48 a stable code is allowed. The sentinel deliberately contains characters
    every validator refuses, so no stored value can collide with it and no model can
    turn round and search on it. The genuinely free-text values — a person's name, a
    family-group name, a lodge name, a room or bed label — are **stripped and

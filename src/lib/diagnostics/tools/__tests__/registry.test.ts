@@ -177,8 +177,6 @@ const WIDEST_PROJECTED_LODGE_LABEL = "L".repeat(24);
  * projection answers with its short sentinel, so the ceiling would be measured on that.
  */
 const WIDEST_ACTION_CODE = "a".repeat(DIAGNOSTICS_CORRELATION_CODE_MAX_CHARS);
-/** Likewise for the per-record histories, whose `stableCodeOrNull` stops at 48. */
-const WIDEST_STABLE_CODE = "a".repeat(48);
 /**
  * Open-ended, so measured at the substrate's own field cap: an email address is
  * member-typed text that RFC 5321 allows to reach 254, and gate 8 caps the projected
@@ -394,7 +392,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   ),
   [DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: "clz0000000abcdefghijklmno",
-    action_code: WIDEST_STABLE_CODE,
+    action_code: WIDEST_ACTION_CODE,
     category_code: "payment",
     severity_code: "important",
     outcome_code: "success",
@@ -640,7 +638,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_STABLE_CODE,
+    action_code: WIDEST_ACTION_CODE,
     category_code: "booking_request",
     severity_code: "important",
     outcome_code: "success",
@@ -720,7 +718,7 @@ const EXAMPLE_RAW_ROWS: Record<string, Record<string, unknown>> = {
   },
   [DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID]: {
     event_ref: WIDEST_RECORD_ID,
-    action_code: WIDEST_STABLE_CODE,
+    action_code: WIDEST_ACTION_CODE,
     category_code: "communication",
     severity_code: "important",
     outcome_code: "success",

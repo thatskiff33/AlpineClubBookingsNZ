@@ -19,6 +19,7 @@ import {
 } from "@/lib/member-parent-partner-exclusivity";
 import { acquireMemberPartnerLinkLocks } from "@/lib/member-partner-lock";
 import { collectPrismaErrorText } from "@/lib/prisma-errors";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -276,9 +277,9 @@ async function assertExactlyOneRelationship(
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({
+        return releaseOnDisconnect(new SeparatePrismaClient({
           adapter: createPrismaPgAdapter(url.toString()),
-        });
+        }));
       };
       clientA = createClient(CLIENT_A_NAME);
       clientB = createClient(CLIENT_B_NAME);

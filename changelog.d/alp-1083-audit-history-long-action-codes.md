@@ -1,0 +1,2 @@
+- **AI Diagnostics can now name every payment event in a booking's history** (Sekreton ALP-1083).
+  When you asked what had happened to a booking's payments, some events with a long internal code came back as "(unparseable)", so the assistant could not say what they were or look them up. They included a late payment that may have been refunded twice, and one that was refunded outside the app. Their codes now come back in full, and the booking and member histories follow the same rule. Nothing to do after upgrading.

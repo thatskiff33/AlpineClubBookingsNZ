@@ -1423,6 +1423,18 @@ event and breadcrumb (`redactTokensInText`, `redactTokensInJson`), and the share
 the root span's name again, on the sent spans and in the envelope's header, so
 `redactSentSegmentNames` redacts both as each envelope leaves.
 
+Text that ends in JSON gets the same rules on both halves. The two rules that
+otherwise blank a whole value, for an email address and for a phone-like number,
+act differently on the text before the JSON. In the log and in stored messages,
+only the word holding it is replaced: an officer reads a stored Xero failure for
+the sentence around it. Sentry gets none of the text before the JSON when it
+holds one, since the words around an address can name its owner, and none of the
+line when that text holds a token or password as well. In a line that was
+redacted before, phone-like numbers and secrets in keys go from the JSON too, and
+Sentry gets `[REDACTED]` for the whole line when either half still holds an email
+address or a phone-like number. So a bearer token before JSON that holds a
+millisecond timestamp costs Sentry that line, because each event is redacted twice.
+
 ### Operator checklist
 
 When reviewing observability dashboards or proxy access logs that are

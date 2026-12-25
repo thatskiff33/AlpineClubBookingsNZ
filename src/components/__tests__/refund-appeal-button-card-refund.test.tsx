@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 async function openForm(cardRefundOwedCents?: number) {
-  render(<RefundAppealButton bookingId="booking-1" maxRefundableCents={7500} cardRefundOwedCents={cardRefundOwedCents} />);
+  render(<RefundAppealButton audience="member" bookingId="booking-1" maxRefundableCents={7500} cardRefundOwedCents={cardRefundOwedCents} />);
   fireEvent.click(await screen.findByRole("button", { name: "Request Refund Appeal" }));
 }
 

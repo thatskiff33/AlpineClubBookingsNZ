@@ -37,6 +37,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { releaseBookingJournalForTeardown } from "./support/booking-financial-history-teardown";
+import { releaseOnDisconnect } from "./support/release-on-disconnect";
 import { currentXeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE } from "@/lib/xero-card-refund-reversal-outbox";
 
@@ -189,7 +190,7 @@ const LOCK_POLL_TIMEOUT_MS = 5_000;
         const url = new URL(RACE_DB_URL);
         url.searchParams.set("connection_limit", "1");
         url.searchParams.set("application_name", applicationName);
-        return new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) });
+        return releaseOnDisconnect(new SeparatePrismaClient({ adapter: createPrismaPgAdapter(url.toString()) }));
       };
       lockHolderClient = separate("race-3372-paw-webhook");
       observerClient = separate("race-3372-paw-observer");

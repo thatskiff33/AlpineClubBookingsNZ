@@ -7,7 +7,7 @@
  * here is the pack's own half: areas, the argument, the statement's shape, the caps, and
  * how a state and a name are paired.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   AUDIT_CORRELATION_DOMAIN_AREAS,
@@ -18,11 +18,18 @@ import { SYSTEM_AUDIT_ACTOR_PREFIX } from "@/lib/audit-system-actor";
 
 import { AUDIT_WRITE_SITES } from "../../../../../../scripts/audit/audit-write-sites";
 import type { DiagnosticsSelectOnlyToolEntry } from "../../define";
+import { findDiagnosticsTool } from "../../registry";
 import {
   DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS,
   DIAGNOSTICS_EVENT_ACTOR_TOOLS,
 } from "../audit-actor";
+import { DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID } from "../booking-records";
+import { DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID } from "../finance-records";
+import { DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID } from "../membership-records";
 import { DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS } from "../support-correlation";
+
+// The history entries' modules reach the Prisma client; nothing here queries it.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const DOMAINS = Object.keys(
   DIAGNOSTICS_EVENT_ACTOR_TOOL_IDS,
@@ -162,22 +169,41 @@ describe("event-actor entries (ALP-946)", () => {
     });
   });
 
+  /** Every action code this release writes as a literal, long and short. */
+  const LITERAL_ACTION_CODES = Object.values(AUDIT_WRITE_SITES)
+    .map((site) => site.action)
+    .filter((action) => /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(action));
+
   it("returns every literal action code this release writes, whole and reusable", () => {
     // The code is what the operator reads beside the name, and what `actionCode` takes
     // back. A shorter bound than the correlation entries' blanked 23 of them.
-    const codes = Object.values(AUDIT_WRITE_SITES)
-      .map((site) => site.action)
-      .filter((action) => /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(action));
-    expect(codes.length).toBeGreaterThan(300);
-    expect(codes.filter((code) => code.length > 48).length).toBeGreaterThan(0);
+    expect(LITERAL_ACTION_CODES.length).toBeGreaterThan(300);
+    expect(
+      LITERAL_ACTION_CODES.filter((code) => code.length > 48).length,
+    ).toBeGreaterThan(0);
     const [correlation] = DIAGNOSTICS_SUPPORT_CORRELATION_TOOLS;
-    for (const code of codes) {
+    for (const code of LITERAL_ACTION_CODES) {
       expect(
         actorTool("finance").project(row({ action_code: code })).action,
       ).toBe(code);
       expect(correlation.project({ action_code: code }).action).toBe(code);
       expect(correlation.parseArgs({ actionCode: code }).ok, code).toBe(true);
     }
+  });
+
+  it.each([
+    DIAGNOSTICS_BOOKING_AUDIT_HISTORY_TOOL_ID,
+    DIAGNOSTICS_FINANCE_AUDIT_HISTORY_TOOL_ID,
+    DIAGNOSTICS_MEMBER_AUDIT_HISTORY_TOOL_ID,
+  ])("%s returns every one of those codes whole too (ALP-1083)", (toolId) => {
+    // The history is where the operator first meets the event, so a code blanked here
+    // could be neither explained nor looked up in the correlation entries.
+    const history = findDiagnosticsTool(toolId);
+    expect(
+      LITERAL_ACTION_CODES.filter(
+        (code) => history?.project(row({ action_code: code })).action !== code,
+      ),
+    ).toEqual([]);
   });
 
   it.each([

@@ -9,9 +9,37 @@ import { choreUpdateBodySchema } from "@/lib/admin-lodge-schemas/chores-work-par
 import { ADMIN_CHORE_CONNECTION_SHAPE } from "@/lib/connection-shapes/lodge-chores-work-parties"
 import { ADMIN_LODGE_DONE_CONNECTION_SHAPE } from "@/lib/connection-shapes/lodge-hut-leaders"
 import { connectionJson } from "@/lib/mcp-connection-request"
+import logger from "@/lib/logger"
+import {
+  isPrismaForeignKeyConstraintError,
+  isPrismaRecordNotFoundError,
+} from "@/lib/prisma-errors"
+import { transactionContendedResponse } from "@/lib/transaction-contended-response"
 
 // The body schema lives in admin-lodge-schemas/chores-work-parties.ts so the
 // AI app action `update_chore_template` offers the same fields (ALP-722).
+
+const CHORE_ON_ROSTER_MESSAGE =
+  "This chore is on at least one roster, so it cannot be deleted. Deactivate it instead to keep it off new rosters."
+
+function choreNotFoundResponse() {
+  return NextResponse.json({ error: "Chore not found" }, { status: 404 })
+}
+
+/**
+ * The answer to a chore write that threw. Only a chore that is really gone is a
+ * 404: a busy lodge lock is the shared retryable 503, and any other fault is a
+ * logged 500, because an AI app reads a 4xx as "nothing was changed" (ALP-1100).
+ */
+function choreWriteFaultResponse(error: unknown, choreId: string, verb: "update" | "delete") {
+  if (isPrismaRecordNotFoundError(error)) return choreNotFoundResponse()
+  const contended = transactionContendedResponse(error, `Chore template ${verb} contended for the lodge lock`, {
+    context: { choreId },
+  })
+  if (contended) return contended
+  logger.error({ err: error, choreId }, `Failed to ${verb} chore template`)
+  return NextResponse.json({ error: `Failed to ${verb} chore` }, { status: 500 })
+}
 
 export async function PUT(
   req: NextRequest,
@@ -45,13 +73,11 @@ export async function PUT(
     )
   }
 
-  const lockTarget = await prisma.choreTemplate.findUnique({ where: { id } })
-  if (!lockTarget) {
-    return NextResponse.json({ error: "Chore not found" }, { status: 404 })
-  }
-  const effectiveLodgeId = lockTarget.lodgeId ?? (await getDefaultLodgeId(prisma))
   let result
   try {
+    const lockTarget = await prisma.choreTemplate.findUnique({ where: { id } })
+    if (!lockTarget) return choreNotFoundResponse()
+    const effectiveLodgeId = lockTarget.lodgeId ?? (await getDefaultLodgeId(prisma))
     result = await prisma.$transaction(async (tx) => {
       // Save/Confirm/email all hold this lodge tier while validating active
       // templates. Serialize the template update with that read so an active
@@ -62,10 +88,10 @@ export async function PUT(
       const chore = await tx.choreTemplate.update({ where: { id }, data })
       return { before, chore }
     })
-  } catch {
-    return NextResponse.json({ error: "Chore not found" }, { status: 404 })
+  } catch (error) {
+    return choreWriteFaultResponse(error, id, "update")
   }
-  if (!result) return NextResponse.json({ error: "Chore not found" }, { status: 404 })
+  if (!result) return choreNotFoundResponse()
   const { before, chore } = result
 
   // Audit with the acting admin as actor so the bootstrap-import six-signal
@@ -111,13 +137,11 @@ export async function DELETE(
   if (!guard.ok) return guard.response;
   const { id } = await params
 
-  const lockTarget = await prisma.choreTemplate.findUnique({ where: { id } })
-  if (!lockTarget) {
-    return NextResponse.json({ error: "Chore not found" }, { status: 404 })
-  }
-  const effectiveLodgeId = lockTarget.lodgeId ?? (await getDefaultLodgeId(prisma))
   let before
   try {
+    const lockTarget = await prisma.choreTemplate.findUnique({ where: { id } })
+    if (!lockTarget) return choreNotFoundResponse()
+    const effectiveLodgeId = lockTarget.lodgeId ?? (await getDefaultLodgeId(prisma))
     before = await prisma.$transaction(async (tx) => {
       await acquireLodgeCapacityLock(tx, effectiveLodgeId)
       const current = await tx.choreTemplate.findUnique({ where: { id } })
@@ -125,10 +149,15 @@ export async function DELETE(
       await tx.choreTemplate.delete({ where: { id } })
       return current
     })
-  } catch {
-    return NextResponse.json({ error: "Chore not found" }, { status: 404 })
+  } catch (error) {
+    // `ChoreAssignment.choreTemplate` is the only foreign key onto a chore, and
+    // it is Restrict, so this refusal can only mean it is on a roster.
+    if (isPrismaForeignKeyConstraintError(error)) {
+      return NextResponse.json({ error: CHORE_ON_ROSTER_MESSAGE }, { status: 409 })
+    }
+    return choreWriteFaultResponse(error, id, "delete")
   }
-  if (!before) return NextResponse.json({ error: "Chore not found" }, { status: 404 })
+  if (!before) return choreNotFoundResponse()
 
   await createAuditLog({
     action: "CHORE_TEMPLATE_DELETED",
