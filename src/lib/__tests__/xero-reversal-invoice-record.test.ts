@@ -114,16 +114,46 @@ beforeEach(() => {
 describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
   it("links it and says nothing more of an invoice the row named before", async () => {
     Object.assign(row(), { lastErrorCode: CODE, lastErrorMessage: "Do not retry.", responsePayload: responsePayloadStating({ kept: 1 }, { unrecordedInvoiceId: "inv-late" }) });
-    await run();
+    expect(await run()).toEqual({ rowNamedIt: true });
     expect(links()).toMatchObject([{ xeroObjectId: "inv-late", metadata: { closeTaskId: "close-1", amountCents: 3_000 } }]);
     expect(row()).toMatchObject({ status: "RUNNING", lastErrorCode: null, lastErrorMessage: null, responsePayload: { kept: 1 }, requestPayload: { sent: true } });
     expect(namedReversalInvoiceId(row().responsePayload)).toBeNull();
     expect(world.alert).not.toHaveBeenCalled();
   });
 
+  it("MUTATION: takes a row the naming run failed for its own, so its receipt's failure lands and the late failure of the other run does not", async () => {
+    Object.assign(row(), { status: "FAILED", startedAt: null, lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-late" }) });
+    await run();
+    expect(row()).toMatchObject({ status: "FAILED", startedAt: TEST_XERO_CLAIMED_AT, lastErrorCode: null });
+  });
+
+  it("MUTATION: leaves the claim of a run that still holds the row alone", async () => {
+    const theirs = new Date("2026-07-01T00:10:00.000Z");
+    Object.assign(row(), { startedAt: theirs, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-late" }) });
+    await run();
+    expect(row()).toMatchObject({ status: "RUNNING", startedAt: theirs });
+  });
+
+  it("MUTATION: tells the officers of a different invoice the row named, which it names no longer", async () => {
+    Object.assign(row(), { lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
+    expect(await run()).toEqual({ rowNamedIt: false });
+    expect(links()).toMatchObject([{ xeroObjectId: "inv-late" }]);
+    expect(namedReversalInvoiceId(row().responsePayload)).toBeNull();
+    expect(alerted()).toContain("inv-first");
+    expect(alerted()).toContain("void this one");
+    expect(alerted()).not.toContain("inv-late");
+  });
+
+  it("MUTATION: says nothing of a different invoice that reverses another failed refund", async () => {
+    Object.assign(row(), { lastErrorCode: CODE, responsePayload: responsePayloadStating(null, { unrecordedInvoiceId: "inv-first" }) });
+    world.links = [linkOf("inv-first", { localId: "pay-2", metadata: { closeTaskId: "close-2" } })];
+    expect(await run()).toEqual({ rowNamedIt: false });
+    expect(world.alert).not.toHaveBeenCalled();
+  });
+
   it("is content when an earlier run linked this very invoice", async () => {
     world.links = [linkOf("inv-late")];
-    await run();
+    expect(await run()).toEqual({ rowNamedIt: false });
     expect(links()).toHaveLength(1);
     expect(world.alert).not.toHaveBeenCalled();
   });
@@ -194,9 +224,9 @@ describe("the look at the row after a record that failed (ALP-1102)", () => {
     expect(row()).toMatchObject({ status: "PARTIAL", completedAt: null, lastErrorCode: CODE });
   });
 
-  it("finds a commit whose answer was lost: recorded, and nobody told", async () => {
+  it("finds a commit whose answer was lost: recorded, nobody told, and read again in case the row had named it", async () => {
     world.links = [linkOf("inv-late")];
-    await run();
+    expect(await run()).toEqual({ rowNamedIt: true });
     expect(row().status).toBe("RUNNING");
     expect(world.alert).not.toHaveBeenCalled();
   });

@@ -34,6 +34,12 @@
  * with a new note, or one already made, caps the other at $0, and once the
  * total is put right the app raises the other $50 with nobody asked.
  *
+ * STATED LIMIT: the settled cents are what an officer answered about, not what
+ * the note was sent for. A new note is trimmed to what the payment still needs
+ * when it is sent, so if another refund fails while it is queued, a $30 answer
+ * may make a $20 note. If that $10 comes back later, the app raises it with
+ * nobody asked. The payment's total in Xero is right either way.
+ *
  * All run under the caller's Payment row and take link rows last, `NOWAIT`: a
  * busy one throws, and the caller's whole transaction rolls back. All write
  * only their own keys and leave the link's `updatedAt` alone, which is when the

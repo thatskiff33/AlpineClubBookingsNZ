@@ -36,6 +36,9 @@ export const XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE = "REFUND_NOTE_UNRECORDED";
  */
 export const XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE = "REVERSAL_INVOICE_UNRECORDED";
 
+/** Every code of a document Xero made and the app could not record: a stale reset and Mark failed keep it, and Retry refuses its row. */
+export const XERO_UNRECORDED_DOCUMENT_ERROR_CODES = [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE] as const;
+
 /**
  * #4692 review (`INV-INT-035`): the code a refund-note create carries while it
  * waits in PENDING behind that fence (`XeroRefundCreditNoteUnrecordedError`),

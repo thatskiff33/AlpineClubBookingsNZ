@@ -3,8 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { WEBHOOK_PROCESSING_LEASE_MINUTES } from "@/lib/webhook-processing-lease";
 import {
   XERO_ORPHANED_STALE_RUNNING_ERROR_CODE,
-  XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE,
-  XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE,
+  XERO_UNRECORDED_DOCUMENT_ERROR_CODES,
 } from "@/lib/xero-operation-error-codes";
 
 // #4278: re-exported so existing importers keep one name; the definition is in the client-safe module.
@@ -137,7 +136,7 @@ function carriedStaleRunningCause(row: {
 }
 
 /** The rows naming a document Xero made that the app could not record: a refund note (#4688), or a failed refund's reversal invoice (ALP-1102, `INV-INT-055`). */
-const UNRECORDED_DOCUMENT_CODES: readonly string[] = [XERO_REFUND_NOTE_UNRECORDED_ERROR_CODE, XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE];
+const UNRECORDED_DOCUMENT_CODES: readonly string[] = XERO_UNRECORDED_DOCUMENT_ERROR_CODES;
 
 type StaleResetWriter = Pick<Prisma.TransactionClient, "xeroSyncOperation">;
 

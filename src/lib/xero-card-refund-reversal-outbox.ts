@@ -204,6 +204,11 @@ export function failedReversalResponse(error: unknown): Prisma.InputJsonObject |
   return error instanceof ReversalInvoiceRecordFailedError ? responsePayloadStating({ error }, { unrecordedInvoiceId: error.invoiceId }) : undefined;
 }
 
+/** The links one close holds under a reversal role: its invoice, or that invoice's Stripe receipt (`INV-SSOT-001`). */
+export function reversalLinksOfCloseWhere(paymentId: string, closeTaskId: string, role: string) {
+  return { localModel: "Payment", localId: paymentId, role, metadata: { path: ["closeTaskId"], equals: closeTaskId } } satisfies Prisma.XeroObjectLinkWhereInput;
+}
+
 /** Whether the invoice is on record as the reversal of some failed refund, on any payment: live, voided or deleted. */
 export async function isRecordedReversalInvoice(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, invoiceId: string): Promise<boolean> {
   return (await db.xeroObjectLink.findFirst({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: CARD_REFUND_REVERSAL_INVOICE_ROLE }, select: { id: true } })) !== null;

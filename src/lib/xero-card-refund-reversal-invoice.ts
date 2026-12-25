@@ -57,10 +57,12 @@ import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   CARD_REFUND_REVERSAL_PAYMENT_ROLE,
   failedReversalResponse,
+  reversalLinksOfCloseWhere,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { readQueuedOutboxPayload } from "@/lib/xero-operation-outbox-payload";
 import { recordCreatedReversalInvoice, ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
+import { RETRY_MAKES_NO_SECOND_INVOICE } from "@/lib/xero-unrecorded-reversal-invoice";
 import { recordFailedLaterRefundReversalManifest } from "@/lib/member-money/doors";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 
@@ -120,14 +122,7 @@ export async function enqueueCardRefundReversalInvoiceOperation(params: {
     return { queueOperationId: existing.id, message: "The Stripe reversal invoice for this close is already queued or sent." };
   }
   const voided = await db.xeroObjectLink.findFirst({
-    where: {
-      localModel: "Payment",
-      localId: params.paymentId,
-      xeroObjectType: "INVOICE",
-      role: CARD_REFUND_REVERSAL_INVOICE_ROLE,
-      active: false,
-      metadata: { path: ["closeTaskId"], equals: params.closeTaskId },
-    },
+    where: { ...reversalLinksOfCloseWhere(params.paymentId, params.closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE), active: false },
     select: { id: true },
   });
   if (voided) {
@@ -182,12 +177,7 @@ const PROVIDERS: ReversalProviders = {
 async function reversalLink(paymentId: string, closeTaskId: string, role: string) {
   const { prisma } = await import("@/lib/prisma");
   return prisma.xeroObjectLink.findFirst({
-    where: {
-      localModel: "Payment",
-      localId: paymentId,
-      role,
-      metadata: { path: ["closeTaskId"], equals: closeTaskId },
-    },
+    where: reversalLinksOfCloseWhere(paymentId, closeTaskId, role),
     orderBy: [{ active: "desc" }, { createdAt: "desc" }],
     select: { xeroObjectId: true, xeroObjectNumber: true, active: true, metadata: true },
   });
@@ -251,7 +241,7 @@ async function chooseDocumentDate(
 
 /** What a run that lost to another reversal leaves on its row. Never "voided": the panel would say Xero refused the job. */
 const ANOTHER_REVERSAL_ON_RECORD_MESSAGE =
-  "This refund's reversal invoice is already on record. Press Retry to finish this job: it makes no second invoice.";
+  `This refund's reversal invoice is already on record. Press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`;
 
 /**
  * Send one reversal. The outbox has already claimed the row. Xero is called
@@ -275,19 +265,22 @@ export async function createXeroCardRefundReversalInvoice(
   const { bookingId, paymentId, closeTaskId, amountCents, closedOn } = queued;
   const reference = cardRefundReversalReference(bookingId, closedOn);
 
+  /** Its invoice is on record and voided in Xero: nothing is raised again, or paid. */
+  const endVoided = async () => {
+    await completeXeroSyncOperation(syncOperation, {
+      status: "SUCCEEDED",
+      responsePayload: {
+        skipped: true,
+        reason: "The Stripe reversal invoice was voided or deleted in Xero, so it is not raised again.",
+        closeTaskId,
+      },
+    });
+    return null;
+  };
+
   try {
     const invoiceLink = await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE);
-    if (invoiceLink && !invoiceLink.active) {
-      await completeXeroSyncOperation(syncOperation, {
-        status: "SUCCEEDED",
-        responsePayload: {
-          skipped: true,
-          reason: "The Stripe reversal invoice was voided or deleted in Xero, so it is not raised again.",
-          closeTaskId,
-        },
-      });
-      return null;
-    }
+    if (invoiceLink && !invoiceLink.active) return await endVoided();
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -380,7 +373,7 @@ export async function createXeroCardRefundReversalInvoice(
       invoiceBody = response.body;
       sent = { lines: [line], taxRendering };
       // Linked before its receipt, and only while no officer has resolved this row (`INV-INT-054`).
-      await recordCreatedReversalInvoice({
+      const { rowNamedIt } = await recordCreatedReversalInvoice({
         claim: syncOperation,
         reversal: queued,
         invoiceId,
@@ -388,6 +381,12 @@ export async function createXeroCardRefundReversalInvoice(
         documentDate: dated.date,
         requestPayload: { ...(asRecord(row?.requestPayload) ?? {}), invoices: [buildInvoice(contactId, dated.date)] },
       });
+      if (rowNamedIt) {
+        // The row told the officers they may void it (`INV-INT-055`), and Xero sends no later change for a void made before the link.
+        const { rereadRecordedReversalInvoice } = await import("@/lib/xero-reversal-invoice-reread");
+        await rereadRecordedReversalInvoice(invoiceId);
+        if ((await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE))?.active === false) return await endVoided();
+      }
     }
 
     let paymentRecordId: string | null = null;

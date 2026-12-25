@@ -1180,20 +1180,76 @@ let f: CardRefundVoidRaceFixture;
           expect(await rowOf(rowId)).toEqual(named);
         });
 
-        it("MUTATION: the second run records the invoice and its receipt fails: the row names nothing, and can be retried", async () => {
-          const { rowId, second } = await namedUnderASecondRun();
+        /** Another run's REAL record of the invoice Xero answered it with, for the same close. */
+        async function recordedBy(claim: { id: string; startedAt: Date | null }, invoiceId = LATE_ID) {
           const { recordCreatedReversalInvoice } = await import("@/lib/xero-reversal-invoice-record");
-          const { completeXeroSyncOperation } = await import("@/lib/xero-sync");
-          const { closeTaskId } = (await rowOf(rowId)).requestPayload as { closeTaskId: string };
-          await recordCreatedReversalInvoice({
-            claim: second, reversal: { bookingId: f.bookingId, paymentId: f.paymentId, closeTaskId, amountCents: 3_000 },
-            invoiceId: LATE_ID, invoiceNumber: LATE_NUMBER, documentDate: "2026-07-01", requestPayload: (await rowOf(rowId)).requestPayload as Record<string, unknown>,
+          const requestPayload = (await rowOf(claim.id)).requestPayload as Record<string, unknown> & { closeTaskId: string };
+          return recordCreatedReversalInvoice({
+            claim, reversal: { bookingId: f.bookingId, paymentId: f.paymentId, closeTaskId: requestPayload.closeTaskId, amountCents: 3_000 },
+            invoiceId, invoiceNumber: LATE_NUMBER, documentDate: "2026-07-01", requestPayload,
           });
-          expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", ...NOTHING_NAMED });
-          await completeXeroSyncOperation(second, { status: "PARTIAL", responsePayload: { paymentError: "Xero refused the receipt" } });
+        }
+
+        /** The run whose record landed then fails to take the receipt. */
+        async function receiptFails(claim: { id: string; startedAt: Date | null }) {
+          const { completeXeroSyncOperation } = await import("@/lib/xero-sync");
+          await completeXeroSyncOperation(claim, { status: "PARTIAL", responsePayload: { paymentError: "Xero refused the receipt" }, xeroObjectType: "INVOICE", xeroObjectId: LATE_ID });
+        }
+
+        it("MUTATION: the second run records the invoice and its receipt fails: the row is that run's again, partly done, and Retry finishes it", async () => {
+          const { rowId, second } = await namedUnderASecondRun();
+          alerts.mockClear();
+          await recordedBy(second);
+          expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", startedAt: second.startedAt, ...NOTHING_NAMED });
+          await receiptFails(second);
+          expect(await rowOf(rowId)).toMatchObject({ status: "PARTIAL", xeroObjectId: LATE_ID, lastErrorCode: null });
+          expect(alerts).not.toHaveBeenCalled();
           expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
           await retry(rowId);
           expect(await rowOf(rowId)).toMatchObject({ status: "PENDING" });
+        });
+
+        it("MUTATION: an earlier run records the invoice while this one is telling the officers: this one's own failure never puts the name back", async () => {
+          const rowId = await failedThirtyBesideVoidedFifty();
+          const run = await stalledRun(rowId);
+          const earlier = { id: rowId, startedAt: new Date("2026-06-29T00:00:00.000Z") };
+          await recordFindsNoSession();
+          alerts.mockImplementationOnce(async () => {
+            await recordedBy(earlier);
+            return { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0 };
+          });
+          expect((await run.comesBack()).error?.name).toBe("ReversalInvoiceRecordFailedError");
+          expect(await rowOf(rowId)).toMatchObject({ status: "FAILED", ...NOTHING_NAMED });
+          await receiptFails(earlier);
+          await retry(rowId);
+          expect(await rowOf(rowId)).toMatchObject({ status: "PENDING" });
+        });
+
+        it("MUTATION: a run that records a different invoice reports the one the row named, unless that one reverses another refund", async () => {
+          const { rowId, second } = await namedUnderASecondRun();
+          await f.prisma.alertCooldown.deleteMany({ where: { key: { endsWith: `:${LATE_ID}` } } });
+          alerts.mockClear();
+          await recordedBy(second, `${P}-other`);
+          expect(await rowOf(rowId)).toMatchObject(NOTHING_NAMED);
+          expect(await linkedInvoices()).toEqual([{ xeroObjectId: `${P}-other`, active: true }]);
+          expect(alerts.mock.calls.map(([{ errorMessage }]) => errorMessage)).toEqual([expect.stringMatching(new RegExp(`${NAMED}|${LATE_ID}`))]);
+          expect((await lateAudits()).map(({ metadata }) => metadata)).toContainEqual(expect.objectContaining({ invoiceId: LATE_ID, reason: "another-invoice" }));
+        });
+
+        it("MUTATION: the named invoice was voided in Xero, as the row says to do, before the second run recorded it: it counts as nothing and is not paid", async () => {
+          const rowId = await failedThirtyBesideVoidedFifty();
+          const first = await stalledRun(rowId);
+          await first.markFailed();
+          const second = await stalledRun(rowId);
+          await recordFindsNoSession();
+          await first.comesBack();
+          expect(await rowOf(rowId)).toMatchObject(UNRECORDED);
+          f.invoiceMadeInXero({ id: LATE_ID, number: LATE_NUMBER, cents: 3_000, status: "VOIDED" });
+          expect(await f.withFakeXero(() => second.comesBack())).toEqual({ invoiceId: null, error: null });
+          expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: false }]);
+          expect(receipts).not.toHaveBeenCalled();
+          expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", lastErrorCode: null, xeroObjectId: null });
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_000 })]);
         });
 
         it("MUTATION: the invoice's own number is taken as any other, and the row then names nothing", async () => {

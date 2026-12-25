@@ -90,6 +90,7 @@ import { queuedReviewTaskId } from "@/lib/xero-review-task-key";
 import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 import { XERO_PARTIAL_REPAIR_RUNNING_CODE, XERO_REFUND_NOTE_REPAIR_RUNNING_CODE } from "@/lib/xero-stale-operations";
 import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import type { XERO_UNRECORDED_DOCUMENT_ERROR_CODES } from "@/lib/xero-operation-error-codes";
 
 export const PARTIAL_REPAIR_CLAIM_LOST_MESSAGE =
   "The payment was sent to Xero, but this operation was reset while it ran. Retry it once to close it.";
@@ -386,12 +387,17 @@ export class XeroOperationUnrecordedReversalError extends XeroOperationRetryErro
   }
 }
 
-/** Why a row whose document Xero made and the app could not record is not retried: its refund note (#4688, `INV-INT-035`) or its reversal invoice (`INV-INT-055`). */
+/** Why each document Xero made and the app could not record is not retried, and which rows hold one. Keyed on every such code, so another does not compile without its answer. */
+const UNRECORDED_DOCUMENT_RETRY = {
+  REFUND_NOTE_UNRECORDED: { heldBy: holdsUnrecordedRefundNote, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON },
+  REVERSAL_INVOICE_UNRECORDED: { heldBy: holdsUnrecordedReversalInvoice, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON },
+} satisfies Record<(typeof XERO_UNRECORDED_DOCUMENT_ERROR_CODES)[number], { heldBy: (row: RetryableOperation) => boolean; reason: string }>;
+
 function unrecordedDocumentRetryReason(operation: RetryableOperation): string | null {
-  if (holdsUnrecordedRefundNote(operation)) return UNRECORDED_REFUND_NOTE_RETRY_REASON;
-  return holdsUnrecordedReversalInvoice(operation) ? UNRECORDED_REVERSAL_INVOICE_RETRY_REASON : null;
+  return Object.values(UNRECORDED_DOCUMENT_RETRY).find(({ heldBy }) => heldBy(operation))?.reason ?? null;
 }
 
+/** Only the reversal's queued retry closes as skipped. A refund note's goes on closing FAILED, as it did before ALP-1102 (#4688). */
 function unsupportedRetryError(operation: RetryableOperation, reason: string | null | undefined): XeroOperationRetryError {
   if (holdsUnrecordedReversalInvoice(operation)) return new XeroOperationUnrecordedReversalError();
   return new XeroOperationRetryError(reason ?? "This Xero operation cannot be retried.");

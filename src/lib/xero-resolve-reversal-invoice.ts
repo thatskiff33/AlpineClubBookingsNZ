@@ -54,9 +54,7 @@ import {
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
-import { notifyXeroSyncError } from "@/lib/xero-error-alert";
 import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
-import { reconcileXeroInvoice } from "@/lib/xero-inbound/invoice";
 import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
 import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
@@ -82,8 +80,8 @@ import {
   reversalInvoiceRecordedMessage,
   reversalInvoiceUsedElsewhereMessage,
 } from "@/lib/xero-resolve-reversal-copy";
+import { rereadRecordedReversalInvoice } from "@/lib/xero-reversal-invoice-reread";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
-import { nameReversalInvoice } from "@/lib/xero-unrecorded-reversal-invoice";
 
 type ReversalPayload = QueuedCardRefundReversalInvoiceOutboxPayload;
 
@@ -270,20 +268,6 @@ export async function claimResolveSayingReversal(input: {
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
 
-/** Read the recorded invoice once more, so a void that landed since the check retires its link at once (`retiredCardRefundReversalLink`). */
-async function reconcileAfterRecording(invoice: VerifiedHandMadeReversalInvoice, format: ClubFormat): Promise<void> {
-  try {
-    await reconcileXeroInvoice(invoice.invoiceId, format);
-  } catch (error) {
-    logger.error({ err: error, invoiceId: invoice.invoiceId }, "Could not re-read a hand-made reversal invoice after recording it (ALP-1102)");
-    await notifyXeroSyncError({
-      errorType: "refund-ledger-divergence",
-      operation: `xero-resolve-hand-made-reversal:${invoice.invoiceId}`,
-      errorMessage: `Xero invoice ${nameReversalInvoice(invoice.invoiceId)} was recorded as a failed card refund's reversal, but the app could not read it again afterwards. Check it is still approved or paid in Xero.`,
-    }).catch(() => undefined);
-  }
-}
-
 export type ReversalResolveResult = { refused: ResolveRefusal } | { message: string; metadata: Record<string, unknown> };
 
 const refused = (status: number, message: string): ReversalResolveResult => ({ refused: { status, message } });
@@ -352,7 +336,7 @@ export async function resolveReversalInvoice(input: {
     const { askedAgainCents } = await claimResolveSayingReversal({ operation, reversal, invoice, named, readAt: input.readAt, reason: input.reason, resolvedById: input.resolvedById });
     const about = { paymentId: reversal.paymentId, paidAnotherWayTaskId: reversal.closeTaskId, reversalAmountCents: reversal.amountCents };
     if (!invoice) return { message: RESOLVE_REVERSAL_SAID_NONE_MESSAGE, metadata: { ...about, noReversalInvoiceMade: true } };
-    await reconcileAfterRecording(invoice, format);
+    await rereadRecordedReversalInvoice(invoice.invoiceId);
     return {
       message: reversalInvoiceRecordedMessage({ invoiceNumber: invoice.invoiceNumber, askAgain: askedAgainCents > 0 }),
       metadata: { ...about, reversalInvoiceId: invoice.invoiceId, reversalInvoiceNumber: invoice.invoiceNumber, askedAgainCents },

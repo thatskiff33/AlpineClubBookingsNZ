@@ -5,8 +5,9 @@ their own (`xero-unrecorded-reversal-invoice.ts`). What is left below is Retry's
 own refusal of such a row. No function grew.
 
 file: src/lib/xero-operation-retry.ts
-lines: 2031
+lines: 2037
 reason: Retry reads the row's reason, its error class and its requeue guard in
-  one place, and each must see the reversal's code too. The error class extends
+  one place, and each must see the reversal's code too. The reasons are a table
+  keyed on every unrecorded-document code, so another cannot be missed. The error class extends
   one defined in this file, so moving it out would make the two files import
   each other.

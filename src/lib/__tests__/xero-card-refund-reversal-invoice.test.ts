@@ -9,6 +9,7 @@ import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 const mocks = vi.hoisted(() => ({
   operationFindUnique: vi.fn(),
   record: vi.fn(),
+  reread: vi.fn(),
   linkFindFirst: vi.fn(),
   linkFindMany: vi.fn(),
   operationFindMany: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock("@/lib/xero-reversal-invoice-record", () => ({
   },
   recordCreatedReversalInvoice: (...args: unknown[]) => mocks.record(...args),
 }));
+vi.mock("@/lib/xero-reversal-invoice-reread", () => ({ rereadRecordedReversalInvoice: (...args: unknown[]) => mocks.reread(...args) }));
 // #4525 (M13): the recorder never throws (its own suite proves it); here, only what the sender hands it.
 vi.mock("@/lib/member-money/doors", () => ({
   recordFailedLaterRefundReversalManifest: (...args: unknown[]) => mocks.recordManifest(...args),
@@ -103,7 +105,8 @@ const providers = () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.operationFindUnique.mockResolvedValue({ requestPayload: PAYLOAD });
-  mocks.record.mockResolvedValue(undefined);
+  mocks.record.mockResolvedValue({ rowNamedIt: false });
+  mocks.reread.mockResolvedValue(undefined);
   mocks.linkFindFirst.mockResolvedValue(null);
   mocks.linkFindMany.mockResolvedValue([]);
   mocks.operationFindMany.mockResolvedValue([]);
@@ -272,6 +275,31 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
       expect.objectContaining({ status: "PARTIAL", xeroObjectId: "inv-1" }),
     );
     expect(mocks.fail).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an invoice its row had told the officers they may void is read in Xero again, and takes no receipt once voided (ALP-1102, `INV-INT-055`)", async () => {
+    const send = () => createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never);
+    const link = { xeroObjectId: "inv-1", xeroObjectNumber: "INV-1", active: true, metadata: { closeTaskId: "close-1" } };
+    await send();
+    expect(mocks.reread).not.toHaveBeenCalled();
+    expect(mocks.createPayment).toHaveBeenCalledTimes(1);
+
+    // Not on record when the run starts; voided in Xero, by the time it is read again.
+    mocks.record.mockResolvedValue({ rowNamedIt: true });
+    mocks.createPayment.mockClear();
+    mocks.complete.mockClear();
+    mocks.reread.mockImplementation(async () => void mocks.linkFindFirst.mockResolvedValue({ ...link, active: false }));
+    expect(await send()).toBeNull();
+    expect(mocks.reread).toHaveBeenCalledWith("inv-1");
+    expect(mocks.createPayment).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledWith(xeroClaim("op-1"), expect.objectContaining({ status: "SUCCEEDED", responsePayload: expect.objectContaining({ skipped: true }) }));
+    expect(mocks.fail).not.toHaveBeenCalled();
+
+    // Still live in Xero: paid as any other.
+    mocks.linkFindFirst.mockReset().mockResolvedValueOnce(null).mockImplementation(async ({ where }: { where: { role: string } }) => (where.role === "CARD_REFUND_REVERSAL_INVOICE" ? link : null));
+    mocks.reread.mockResolvedValue(undefined);
+    await send();
+    expect(mocks.createPayment).toHaveBeenCalledTimes(1);
   });
 
   it("MUTATION: an invoice it could not record is not paid or completed; its row is failed only when the record itself failed", async () => {
