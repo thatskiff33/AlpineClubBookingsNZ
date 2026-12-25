@@ -621,18 +621,18 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
  *
  * KEEP THIS TABLE SMALL. A subject token is a poor place for content, so the bar is
  * the one this entry meets: the mail is sent in more than one direction from ONE
- * template, and a subject asserting the wrong direction would be read as a
- * statement about money. Anything less belongs in `REQUIRED_TEMPLATE_TOKENS`.
+ * template, and a subject asserting the wrong one would be acted on: money, or a
+ * second copy to a member. Anything less belongs in `REQUIRED_TEMPLATE_TOKENS`.
  */
 const REQUIRED_SUBJECT_TEMPLATE_TOKENS: Partial<
   Record<EmailAuditTemplateName, string[]>
 > = {
   "admin-late-capture-hand-back-conflict": ["handBackConflictLabel"],
-  // #4042: a stored subject naming one situation would title the other's alert.
+  // #4042, #4911 (a dispute opening and closing), ALP-1115 (may have arrived, or
+  // never sent): a stored subject naming one situation would title the other's alert.
   "admin-manual-refund-task": ["handBackLabel"],
-  // #4911: one template for a dispute opening and closing; a stored subject
-  // naming one would title the other.
   "admin-stripe-dispute": ["disputeSubjectLabel"],
+  "admin-email-interrupted": ["interruptedLabel"],
 };
 
 /**

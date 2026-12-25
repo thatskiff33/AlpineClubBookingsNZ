@@ -133,6 +133,17 @@ describe("a saved wording for admin-email-interrupted", () => {
     });
     expect(missingRequiredTokens).toEqual(["interruptedOutcome", "interruptedWhatToDo"]);
   });
+
+  it("cannot be saved with a subject that titles both cases the same", () => {
+    // MUTATION PROOF: drop its row from REQUIRED_SUBJECT_TEMPLATE_TOKENS and this fails.
+    const check = (subject: string) =>
+      validateEmailTemplateContent({ templateName: "admin-email-interrupted", subject, bodyText: definition.defaultBody });
+    const typedByHand = check("Email failed, please send it again");
+    expect(typedByHand.missingRequiredSubjectTokens).toEqual(["interruptedLabel"]);
+    expect(typedByHand.issues.map(({ message }) => message).join()).toContain("may already have arrived");
+    expect(check("Lodge office: {{interruptedLabel}}").issues).toEqual([]);
+    expect(check(definition.defaultSubject).issues).toEqual([]);
+  });
 });
 
 it.each(["admin-email-failure", "admin-email-withheld", "admin-email-interrupted"])(

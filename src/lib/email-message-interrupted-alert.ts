@@ -10,7 +10,8 @@ import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording
 
 /**
  * Default subject and body, for the audit defaults' base map. The subject is a
- * token because the alert's two cases have different titles.
+ * token because the alert's two cases have different titles, and the registry's
+ * `REQUIRED_SUBJECT_TEMPLATE_TOKENS` refuses a saved subject without it.
  */
 export const EMAIL_INTERRUPTED_ALERT_DEFAULTS = {
   "admin-email-interrupted": {

@@ -126,8 +126,9 @@ their templates (`admin-email-failure`, `admin-email-withheld`, `admin-email-int
 | *Booking may have been paid twice — check by hand* | Every admin whose role can **edit** Finance | A card payment arrived on a booking that was already paid while another payment on it still held money, and the app had no usable record of which payment settled the booking (paid before it kept one, or the recorded payment no longer holds money), so it kept the card payment and refunded nothing (#4211); or, on a booking paid with credit, at a zero total or by a group organiser, a card payment the app had never recorded arrived with no other payment holding money (#4285). At most once a day per payment while the payment repeats; a #4285 alert that could not be sent is retried until it is |
 | *Card payment on a replaced payment — not applied* | Every admin whose role can **edit** Finance | A card payment was taken on a payment that a later change to the booking had replaced, and it reached the booking's settlement, which refused it (#4300). The club's superseded-payment refund returns it (or holds it for a treasurer on a cancelled booking), and the booking was not marked paid with it, so on a live booking it still owes. Rare, because the payment pages and Stripe's notification divert such a payment first; at most once a day per payment while it repeats |
 
-The first three name the intended recipient's email address and the template that
-failed, so they are operational detail rather than routine notification. The refund
+The first three name the template of the email that did not get through, with its
+booking (the first) or the intended recipient's email address (the other two), so
+they are operational detail rather than routine notification. The refund
 notice is money moving without anybody deciding it, which is why a club cannot
 switch it off; it is the same event the **"Refunded automatically — nothing to pay
 back"** card on [Payments](payments.md) records. The fifth is the same money seen

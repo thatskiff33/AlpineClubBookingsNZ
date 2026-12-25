@@ -4798,10 +4798,11 @@ of the two it is and what to do (`INTERRUPTED_EMAIL_WORDING`, ALP-1115). It is n
 `admin-email-failure`, sent when the retries run out: a club's saved wording for
 that one says the email failed and will not be retried, but an `UNCONFIRMED` one
 may have arrived. A club's own wording for `admin-email-interrupted` must keep the
-two sentence tokens. Neither alert, nor `admin-email-withheld` below, keeps a body
-or raises an alert about itself. The review queue marks an `UNCONFIRMED` row "May
-already have been delivered"; its **Try again** warns that the member may receive
-it twice. Pinned by `delivery-failed-alert.test.ts`, `handover.test.ts` and
+title token in its subject and the recipient, template and two sentence tokens in
+its body. Neither alert, nor `admin-email-withheld` below, keeps a body or raises
+an alert about itself. The review queue marks an `UNCONFIRMED` row "May already
+have been delivered"; its **Try again** warns that the member may receive it twice.
+Pinned by `delivery-failed-alert.test.ts`, `handover.test.ts` and
 `stranded-queued-email.realdb.test.ts`.
 
 A booking email whose "No emails" switch cannot be read is held back: its row goes

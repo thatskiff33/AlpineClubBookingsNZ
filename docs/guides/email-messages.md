@@ -293,11 +293,11 @@ The **Admin Email Interrupted** alert, sent when the app stopped while it was
 sending an email, works the same way (ALP-1115). Your own wording needs
 `{{interruptedOutcome}}` and `{{interruptedWhatToDo}}`, which say whether the
 recipient may already have the email and what to do, as well as
-`{{originalRecipient}}` and `{{originalTemplateName}}`. Keep
-`{{interruptedLabel}}` as the subject: it is *Email delivery not confirmed* or
-*Email delivery permanently failed*, whichever fits. Wording you saved for
-**Admin Email Failure** now applies only to an email whose automatic retries ran
-out.
+`{{originalRecipient}}` and `{{originalTemplateName}}`. Your own subject needs
+`{{interruptedLabel}}`, which becomes *Email delivery not confirmed* or *Email
+delivery permanently failed*, whichever fits. The page does not save wording that
+leaves any of these out. Wording you saved for **Admin Email Failure** now applies
+only to an email whose automatic retries ran out.
 
 One of these blocks is several lines at once: **`{{ical}}`** on the Booking
 Confirmed message renders a short add-to-calendar section — a link that

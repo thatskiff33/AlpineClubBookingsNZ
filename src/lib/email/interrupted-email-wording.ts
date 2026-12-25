@@ -14,7 +14,7 @@ export type InterruptedEmailOutcome = "unconfirmed" | "never_sent";
 /**
  * The alert's title, what became of the email, and what to do about it: its
  * `{{interruptedLabel}}`, `{{interruptedOutcome}}` and `{{interruptedWhatToDo}}`
- * tokens. A club's own wording must carry the last two.
+ * tokens. A club's own subject must carry the first, and its body the other two.
  */
 export const INTERRUPTED_EMAIL_WORDING: Record<
   InterruptedEmailOutcome,

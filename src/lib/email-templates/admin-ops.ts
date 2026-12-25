@@ -3,13 +3,13 @@
  * public website's contact form, and the three "an email did not get through"
  * alerts.
  *
- * The family boundary is `src/lib/email/admin-alerts-ops.ts`. The contact form
- * and those alerts' wording arrived in #2689: they used to build their HTML at
- * the send site, which left them unpinnable by the rendered-output gate — a
- * refactor could have changed what an operator receives with nothing going red.
- * They now use the same escaped blocks and club shell as the rest of the
- * template catalogue, and the intentional output change is pinned by the
- * render-equivalence gate.
+ * The family boundary is `src/lib/email/admin-alerts-ops.ts`. The contact form,
+ * the failed-delivery alert and the held-back alert arrived in #2689: they used
+ * to build their HTML at the send site, which left them unpinnable by the
+ * rendered-output gate — a refactor could have changed what an operator receives
+ * with nothing going red. They now use the same escaped blocks and club shell as
+ * the rest of the template catalogue, and the intentional output change is pinned
+ * by the render-equivalence gate.
  */
 import { escapeHtml } from "./escape";
 import {

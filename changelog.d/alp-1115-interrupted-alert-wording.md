@@ -8,9 +8,10 @@
 
   The alert is now its own entry, **Admin Email Interrupted**, and cannot be
   turned off. It also covers an email the app stopped before sending at all, when
-  no copy was kept. A club can reword it, but must keep the lines that say what
-  happened to the email and what to do. Wording saved for **Admin Email Failure**
-  still applies to an email whose automatic retries ran out.
+  no copy was kept. A club can reword it, but must keep the title that says which
+  of the two it is, whose email and which email it was, what happened to it and
+  what to do. Wording saved for **Admin Email Failure** still applies to an email
+  whose automatic retries ran out.
 
   Who gets the alerts and how often emails are retried are unchanged. Nothing to
   do after upgrading.
