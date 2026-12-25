@@ -1412,9 +1412,18 @@ credential, so a new one is added to both by hand. Inside a login address, where
 the query is URL-encoded, everything after the credential is redacted too. Sentry
 also records a query on its own, without the `?`, and that is read as a query too.
 
-The value of a `Basic` authorisation is hidden wherever its `Authorization` name
-stands in front. Without that name, a word after "Basic" goes only when it decodes
-to a user name and password, so "Basic membership" stays readable.
+The value of a `Basic` or `Bearer` authorisation is hidden wherever its
+`Authorization` name stands in front, in quotes or not. Without that name, a word
+after "Basic" goes only when it decodes to a user name and password, so "Basic
+membership" stays readable. A quoted value after "Bearer" goes only when it has a
+digit or a capital inside it: `Bearer "invalid_token"` stays, and so does a token
+made only of plain words, which cannot be told from it. After a credential's name, as in
+`token: Bearer ...`, the value goes whatever characters it holds.
+
+One list says which names hold a credential: `CREDENTIAL_KEYS` and
+`CREDENTIAL_KEY_FRAGMENTS` (`src/lib/sensitive-json-keys.ts`). A key in JSON and a
+name in a sentence (`newPassword=...`) are both read from it. A name that only
+contains one of them is hidden too, so `passwordResetCount=4` loses its number.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.
@@ -1438,7 +1447,8 @@ Sentry gets `[REDACTED]` for the whole line when either half still holds an emai
 address or a phone-like number. So a bearer token before JSON that holds a
 millisecond timestamp costs Sentry that line, because each event is redacted twice.
 JSON that is itself the value of a credential, as in `password={...}`, is hidden
-whole.
+whole, and so is a bracket that is part of one, as in `password=abc[1]`. After a
+colon, JSON standing alone is a provider's reply about that name, and it stays.
 
 ### Operator checklist
 
