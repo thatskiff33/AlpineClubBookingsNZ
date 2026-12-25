@@ -5895,7 +5895,9 @@ FAILED refund-note repair claims FAILED only -> RUNNING, with code
   refund-payment failure completes PARTIAL first. The outbox's busy and
   cooldown un-claims never return a marked claim to PENDING
 mark non-replayable on FAILED/PARTIAL only, status-guarded: a retry that
-  claimed the row after the officer's read -> 409, nothing written, no audit
+  claimed the row after the officer's read -> 409, nothing written, no audit.
+  A supplementary invoice whose key is PENDING or RUNNING on another row is
+  refused the same way, as the mark would not stop that send (INV-PAY-183)
 queued retry (REQUEUE) of an operation marked not replayable -> CANCELLED,
   skipped "not-replayable"; nothing ran
 stale RUNNING (> 15 min) -> FAILED by an officer's Mark failed (one row) or

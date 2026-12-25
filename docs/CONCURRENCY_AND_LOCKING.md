@@ -765,6 +765,20 @@ A PARTIAL gap invoice raised by an officer's Retry is repaired from the row it
 was queued on (ALP-1119, `INV-PAY-183`): the repair claims the PARTIAL row, and
 where the payment must not be recorded it sets the FAILED queued row unpaid with
 one status-guarded `updateMany`, under no key.
+A retry of a supplementary invoice holds no lock from its check to the end of its
+send (ALP-1125). A share that settles while an earlier invoice for the same
+change is being retried can be billed twice. Example: a $90 share's invoice
+failed and is being retried. A $30 share on the same change settles. The enqueue
+does not count the retry's row, because it has no queueType, and it does not read
+failed rows. It queues $120. Neither send looks for an existing invoice link
+first, so $210 is billed for $120.
+For a supplementary invoice create, the mark non-replayable route first reads, in
+its own transaction and under no key, whether a row sharing the correlation key
+is PENDING or RUNNING (`supplementaryInvoiceIsSending`), and answers 409: the mark
+would not stop that send. A WAITING_PAYMENT row does not refuse it. Where a Retry
+puts another row back to PENDING (a late capture's change invoice), it reads the
+clicked row's `replayable` again just before that write. A mark landing between
+that read and the write is still lost (ALP-1125).
 The modification credit-note repair reads its plan's allocation links only
 under the claim, allocates the rest (each allocation's own row and link, as
 before), each only after `holdsXeroOperationClaim` reads the claim still held

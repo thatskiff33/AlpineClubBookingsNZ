@@ -1835,29 +1835,27 @@ release).
   however often it failed (ALP-1119).
 - **One reader.** An officer's Retry runs on a new row holding only the Xero
   body, so amounts, captures and `recordPayment` come from the queued row sharing
-  its anchor and correlation key (`planSupplementaryInvoiceRetry`): for a
-  change's invoice, a second ask, a late capture's released change invoice and
-  the PARTIAL repair.
-  If any row sharing the key was set unpaid, no payment is recorded.
-- **Refused, with the reason**, when the retry is pressed and again when it runs:
-  - another create for the change, or for any change a gap invoice bills, is
+  its anchor and correlation key (`planSupplementaryInvoiceRetry`), the PARTIAL
+  repair's too. If any row sharing the key was set unpaid, no payment is recorded.
+- **Refused, with the reason**, when pressed and again when it runs:
+  - another create for the change, or any change a gap invoice bills, is
     waiting or running;
-  - one was marked resolved by hand since this one was queued;
+  - one was marked made by hand since this one was queued;
   - a live invoice is linked to any of those changes (voided is not live, except
     for a late capture's);
   - the same key already reached Xero (SUCCEEDED or PARTIAL);
   - the queued request was withdrawn or marked non-replayable;
-  - another failed request, newer than this one's own if that survives, bills a
-    different amount;
+  - another request for the change bills strictly more and was not withdrawn: the
+    largest decides, whatever became of it and whichever is newer;
   - its amounts are lost, and the key is not the change's own figures.
 - **Rebuilt from the change** only where no queued row survives and the key is the
   change's own figures.
-- **A lost reply** is retried under the first attempt's Xero key, so Xero makes no
-  second invoice while it remembers the key.
-- **Limits.** A gap invoice queued before it named its changes
-  (`billedChangeIds`) is checked on its anchor only. An invoice raised by hand and
-  not marked resolved is not seen. A retry holds no lock from its check to its own
-  row, which the enqueue does not read.
+- **A lost reply** is retried under the first attempt's Xero key.
+- **Limits.** A gap invoice queued before it named its changes is checked on its
+  anchor only. An invoice raised by hand and not marked is not seen. No lock spans
+  the send, and the enqueue reads neither a retry's row nor a failed one: a share
+  settled during a retry can be billed twice (ALP-1125). During a deploy, a Retry
+  the old version handles follows the old rules until it stops.
 - Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
   `xero-supplementary-invoice-retry.realdb.test.ts`.
 

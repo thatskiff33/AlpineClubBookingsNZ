@@ -1635,7 +1635,8 @@ note.
    whose settlement already points at an invoice raises nothing and closes its
    claimed row SUCCEEDED on that invoice (#4710), never left RUNNING. Mark non-replayable writes only onto a FAILED or
    PARTIAL row, so a retry that claimed it after the officer's read gets the
-   409 "a retry is running"; a queued retry of a row marked not replayable is
+   409 "a retry is running", and a supplementary invoice also queued or being
+   sent on another row under its key gets a 409 too (ALP-1119); a queued retry of a row marked not replayable is
    closed as skipped. Rows repaired before this release stay partly
    completed; retry them once and they close.
 
