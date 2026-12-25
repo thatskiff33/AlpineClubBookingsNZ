@@ -1412,9 +1412,9 @@ credential, so a new one is added to both by hand. Inside a login address, where
 the query is URL-encoded, everything after the credential is redacted too. Sentry
 also records a query on its own, without the `?`, and that is read as a query too.
 
-An `Authorization` value is hidden whether its scheme is `Bearer` or `Basic`.
-Without that name in front, a word after "Basic" goes only when it decodes to a
-user name and password, so "Basic membership" stays readable.
+The value of a `Basic` authorisation is hidden wherever its `Authorization` name
+stands in front. Without that name, a word after "Basic" goes only when it decodes
+to a user name and password, so "Basic membership" stays readable.
 
 The token remains in clear text in the email body sent to the participant or
 requester, which is the only place they need it.

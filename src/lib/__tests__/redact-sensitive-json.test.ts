@@ -485,6 +485,20 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
 
+    // The JSON stops short of the line's end, or is not the first bracket on it.
+    it.each([
+      ['password={"v":"x","w":"hush"} was refused', "password=[REDACTED] was refused"],
+      ['[xero] password={"v":"x","w":"hush"}', "[xero] password=[REDACTED]"],
+      ['[xero] token = ["x", "hush"], then {"n":1}', '[xero] token=[REDACTED], then {"n":1}'],
+      ['[xero] token=["}]", "hu\\"sh"]hush; done', "[xero] token=[REDACTED]; done"],
+      ['cut password={"v":"x","w":{"a":"hu', "cut password=[REDACTED]"],
+      ['password={"v":"x","w":"jane@example.test"} for Jane', "[REDACTED]"],
+      ["[xero] idToken=[object Object] is wrong", "[xero] idToken=[REDACTED] is wrong"],
+    ])("hides all of it in a line that is not JSON to its end: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+      expect(redactSensitiveText(redacted)).toBe(redacted);
+    });
+
     // An ordinary failure ends in the same words, and the reply says what went wrong.
     it.each([
       'Unexpected token: {"Message":"Due date is required"}',
@@ -492,6 +506,7 @@ describe("redact-sensitive-json", () => {
       '401 Bearer {"Message":"Due date is required"}',
       'Xero rejected the contact: "email": ["is not valid"]',
       'status=["PAID"] count={"n":1}',
+      '[xero] status=["PAID", "DUE"] count={"n":1} was refused',
     ])("keeps a reply after words that only read like one: %s", (line) => {
       expect(redactSensitiveText(line)).toBe(line);
     });
@@ -525,6 +540,27 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(`${line} {"status":401}`)).toBe(`${redacted} {"status":401}`);
     });
 
+    it("hides a value that a quote or bracket touches after a credential's name", () => {
+      for (const scheme of ["Basic", "Bearer"]) {
+        for (const line of [`"token: ${scheme} ${VALUE}"`, `(password: ${scheme} ${VALUE})`, `token: ${scheme} "${VALUE}"`]) {
+          expect(redactSensitiveText(line)).not.toContain(VALUE);
+        }
+      }
+    });
+
+    it.each([
+      "Unexpected token: bearer access_token = hush",
+      "password: Basic token = hush",
+      "password: Basic (token= hush",
+    ])("still hides a second credential after the word: %s", (line) => {
+      expect(redactSensitiveText(line)).not.toContain("hush");
+    });
+
+    it("still judges the line by an address or a number given as the value", () => {
+      expect(redactSensitiveText("Authorization: Basic jane@example.test:pw used by Jane")).toBe("[REDACTED]");
+      expect(redactSensitiveText("login token: Bearer 6421123456 for Jane")).toBe("[REDACTED]");
+    });
+
     it("hides the header as a JSON key", () => {
       expect(redactSensitiveText(`{"Authorization":"Basic ${VALUE}"}`)).toBe('{"Authorization":"[REDACTED]"}');
       expect(redactSensitiveText(`cut {"Authorization":"Basic ${VALUE}"`)).toBe('cut {"Authorization":"[REDACTED]"');
@@ -548,7 +584,7 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).toBe(line);
     });
 
-    it.each(["authorization ", "authorization: ", "Basic ", "Basic", " ", "a", "token: Bearer ", VALUE])(
+    it.each(["authorization ", "authorization: ", "Basic ", "Basic", " ", "a", "token: Bearer ", "token: Bearer x", "password=[", "password={} ", VALUE])(
       "reads a long line of %j without stalling",
       (part) => {
         const started = process.hrtime.bigint();
