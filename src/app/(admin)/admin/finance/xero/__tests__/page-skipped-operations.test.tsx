@@ -85,6 +85,8 @@ it.each(["Refresh", "Reset stale running", "Dismiss"])("MUTATION: the next actio
   await retryAll();
   mocks.postJson.mockResolvedValueOnce({ message: "Done." });
   await press(action);
+  // The list must not come back under the next action's own message.
+  if (action === "Reset stale running") expect(await screen.findByText("Done.")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText(SKIPPED_ID)).toBeNull());
 });
 

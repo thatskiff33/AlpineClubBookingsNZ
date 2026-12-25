@@ -457,6 +457,7 @@ describe("marking an attempt non-replayable while its invoice is being sent", ()
     const alone = combined({ status: "RUNNING" });
     await expect(sending(alone)).resolves.toBe(false);
     await expect(sending(attempt("fifty", FIRST, 5_000))).resolves.toBe(false);
+    attempt("unkeyed-elsewhere", SECOND, 4_000, { correlationKey: null, status: "RUNNING" });
     await expect(sending(attempt("unkeyed", FIRST, 9_000, { correlationKey: null }))).resolves.toBe(false);
     await expect(sending(attempt("note", FIRST, 9_000, { entityType: "CREDIT_NOTE" }))).resolves.toBe(false);
   });
