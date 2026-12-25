@@ -648,6 +648,7 @@ describe("redact-sensitive-json", () => {
       'Bearer "invalid_token"',
       'the "Bearer" scheme is required',
       "Bearer 'expired' was the answer",
+      "401 Bearer (see RFC6750) and Bearer [1234] was refused",
     ])("keeps a word that a sentence quotes after Bearer: %s", (line) => {
       expect(redactSensitiveText(line)).toBe(line);
     });
@@ -694,6 +695,7 @@ describe("redact-sensitive-json", () => {
       ["password=abc,[1234]", "password=[REDACTED],[1234]"],
       ['password="abc" {"status":400}', 'password=[REDACTED] {"status":400}'],
       ["booking abc[1234]", "booking abc[1234]"],
+      [`/pay/${VALUE}[1234]`, "/pay/[REDACTED][1234]"],
     ])("keeps JSON that stands apart from the value: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
@@ -713,6 +715,10 @@ describe("redact-sensitive-json", () => {
     });
 
     it("keeps a reply after a credential's name and a scheme", () => {
+      for (const name of ["token:[REDACTED]", "Authorization: Bearer"]) {
+        const line = `${name.replace("[REDACTED]", " Bearer")} {"Message":"Due date is required"} was refused`;
+        expect(redactSensitiveText(line)).toBe(`${name} {"Message":"Due date is required"} was refused`);
+      }
       expect(redactSensitiveText('401 token: Bearer {"Message":"Due date is required"}')).toBe(
         '401 token:[REDACTED] {"Message":"Due date is required"}'
       );
@@ -749,7 +755,7 @@ describe("redact-sensitive-json", () => {
     ])("reads a long line of %j without stalling", (part) => {
       const started = process.hrtime.bigint();
       for (const start of ["", "token: Bearer ", 'Authorization: Bearer "', "newPassword="]) {
-        redactSensitiveText(`${start}${part.repeat(Math.ceil(40_000 / part.length))} [1]`);
+        redactSensitiveText(`${start}${part.repeat(Math.ceil(160_000 / part.length))} [1]`);
       }
       expect(realElapsedMs(started)).toBeLessThan(4_000);
     });
