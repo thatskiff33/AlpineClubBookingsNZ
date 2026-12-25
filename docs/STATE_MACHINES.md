@@ -6581,8 +6581,9 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        no row changes and none is raised, only an audit row.
                        But the open row that alone can have sent it is
                        re-planned on its next key, and owes nothing where
-                       another refund pays that slice. One that had counted it
-                       owes that again by itself, and the officers are told;
+                       another refund answered that debt and still pays it. One
+                       that had counted it owes that again by itself, and the
+                       officers are told of both;
                        INV-PAY-183)
 (none) -> PENDING     (#5535 the same, where the app cannot tell what is still
                        owed: card_refund_failed_later_<refund> is raised with

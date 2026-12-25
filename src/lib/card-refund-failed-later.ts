@@ -38,10 +38,11 @@
  *   moves it itself (`INV-PAY-128`'s refusal path).
  * - **The open row that alone can have sent it** (`INV-PAY-183`, `openSliceMadeFor`),
  *   whichever row the amounts counted it on: moved to its next key in the same way, so a
- *   door still finishing cannot close it on the failed refund. Where another refund pays
- *   that slice by its amount, nothing is owed on it and only the audit log says so. An open
- *   row that had counted the failed one owes that again by itself, and the officers are
- *   told of that one too (`owed-where-counted`).
+ *   door still finishing cannot close it on the failed refund. Where another refund had
+ *   answered that debt and still pays it, nothing is owed on it and only the audit log says
+ *   so. An open row that had counted the failed one owes that again by itself, and the
+ *   officers are told of that one too (`owed-where-counted`): both are named, since of two
+ *   equal debts the amounts cannot say which one the refund still standing paid.
  * - **Otherwise** a new row, for exactly that refund's amount on its own charge,
  *   under a key Stripe has never seen. A closed row is never reopened: nothing
  *   ties its other slices to the refunds that made them.
@@ -98,7 +99,7 @@ import { createAuditLog } from "@/lib/audit";
 import { freedSlicePaidAlready, moneySizedSince } from "@/lib/card-refund-counted-while-sized";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { equalRefundPaysNothingKnown, failedRefundDebtStillPaid, openSliceMadeFor, raisedForSameDebt, rowSendingRefund, rowsRaisedFor } from "@/lib/card-refund-debt-still-paid";
-import { failedLaterAlertMessage, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterAlertMessage, failedLaterCheckedBeforeSending, failedLaterLastError, failedLaterPaidByAnother } from "@/lib/card-refund-failed-later-copy";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { owedElsewhereCents } from "@/lib/card-refund-closed-match-undo";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
@@ -171,8 +172,8 @@ export type FailedLaterCardRefundDebt = {
    * paid no debt here, so a debt it was once matched to is owed on its own;
    * `owed-elsewhere` (#5535): another refund had paid its debt, but had counted
    * on another card refund (`operationId`), which is the one owed now;
-   * `owed-where-counted` (#5535): its debt had moved to another row, and by its
-   * amount it had counted on an open one (`operationId`), which owes that again.
+   * `owed-where-counted` (#5535): by its amount it had counted on an open row
+   * (`operationId`) that did not send it, which owes that again.
    */
   outcome: "raised" | "raised-dead" | "raised-backlog" | "raised-after-paid-another-way" | "raised-debt-may-have-moved" | "raised-may-be-paid" | "re-planned" | "re-planned-dead" | "re-planned-may-be-paid" | "not-resent" | "not-resent-answered" | "owed-elsewhere" | "owed-where-counted";
   operationId: string | null;
@@ -467,8 +468,14 @@ async function owedOnOpenRow(
     return { raise: { madeBy: row.id, filledBy: row.id, senderIds: [], raisedForThem, answered: true, undoneFrom, movedDebt: null, stillPaid: "unclear", owingMore: [], recordedAt: null } };
   }
   // With tries left the runner finds the refund that pays it, before it sends. With none, a person is told to look for it.
-  const stillPaid = owner.paidBy !== undefined;
-  const outcome = !stillPaid && !isPaymentRecoveryOperationExhausted(row) ? "re-planned" : stillPaid || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
+  const exhausted = isPaymentRecoveryOperationExhausted(row);
+  const outcome = !exhausted ? "re-planned" : owner.paidBy !== undefined || paidAlready === "paid" ? "re-planned-may-be-paid" : "re-planned-dead";
+  // Nobody is told only where the refund that pays this slice had paid no other debt and no other row owes for the failed one.
+  // Of two equal debts it may be the other row's own refund, counted here by its amount, so both rows are named.
+  const stillPaidBy = paidAlready === "paid" && !owner.alsoOwing?.length ? owner.paidBy : undefined;
+  const lastError = paidBy !== null
+    ? failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId)
+    : stillPaidBy !== undefined && !exhausted ? failedLaterCheckedBeforeSending(refund.id, stillPaidBy) : failedLaterLastError(refund.id, outcome);
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.
@@ -480,7 +487,7 @@ async function owedOnOpenRow(
       nextRetryAt: row.nextRetryAt,
       allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
     },
-    data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId) },
+    data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError },
   });
   if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
   if (paidBy !== null) {
@@ -490,8 +497,8 @@ async function owedOnOpenRow(
     if (!elsewhere) return {};
     return { debt: { outcome: "owed-elsewhere", operationId: elsewhere.operationId, bookingId: row.bookingId, paymentIntentId: row.paymentIntentId, amountCents: owedElsewhereCents(paidBy), stripeRefundId: refund.id } };
   }
-  if (stillPaid) {
-    await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${owner.paidBy} counts toward the card refund it was made for, so nothing more is owed on that one` });
+  if (stillPaidBy !== undefined) {
+    await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${stillPaidBy} counts toward the card refund it was made for, so nothing more is owed on that one` });
     return {};
   }
   return {

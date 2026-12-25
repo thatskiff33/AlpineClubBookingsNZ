@@ -932,7 +932,7 @@ async function resentTwice(debt: Debt) {
         const { failedLaterDebts } = await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [provider.made[0], dashboard] });
         expect([failedLaterDebts, await owedNow(debt)]).toEqual([[], []]);
         // Moved to its next key all the same, so a door that sent the failed one cannot close the row on it.
-        expect(await rowOf(edit.id)).toMatchObject({ allocationPlan: [{ stripeKeySuffix: "refused1", failedRefundIds: [own.id] }], lastError: expect.stringContaining("may already have paid the member") });
+        expect(await rowOf(edit.id)).toMatchObject({ allocationPlan: [{ stripeKeySuffix: "refused1", failedRefundIds: [own.id] }], lastError: expect.stringContaining(spent ? "may already have paid the member" : `Refund ${dashboard.id} on this booking appears to have paid this card refund, and the app checks for that before it asks`) });
         expect((await openRows(debt)).map(({ id }) => id)).toEqual([edit.id]);
         if (!spent) await sendAll(debt);
         expect([provider.made.length, has(provider), await refundedCents(debt)]).toEqual([1, OWED, OWED]);
@@ -1362,6 +1362,44 @@ async function resentTwice(debt: Debt) {
     expect(failedLaterDebts).toHaveLength(2);
     for (const { id } of edits) await run(id);
     expect([provider.made.length, await refundedCents(debt), await openRows(debt)]).toEqual([4, 2 * OWED, []]);
+  });
+
+  describe.each([["the older debt's own refund", false], ["a dashboard refund", true]] as const)("only the newer of two equal debts' own refund fails, and %s still counts", (_what, byDashboard) => {
+    describe.each([["before", true], ["after", false]] as const)("made %s it", (_when, standingFirst) => {
+      it.each([["both have tries left", null], ["the older has none", "older"], ["the newer has none", "newer"]] as const)("names every debt that reads as owed, and gives 80.00 of 80.00 back, when %s", async (_tries, spent) => {
+        const debt = await paidByCard(false);
+        const older = await owedEdit(debt, "older");
+        const newer = await owedEdit(debt, "newer", 60);
+        const provider = stripe(debt, { lostReplies: byDashboard ? 1 : 2 });
+        for (const { id } of byDashboard ? [newer] : standingFirst ? [older, newer] : [newer, older]) expect(await run(id)).toBe("failed");
+        if (byDashboard) provider.elsewhere.push(listed(debt, standingFirst ? "a-dashboard" : "dashboard", { created: refundCreatedSeconds + (standingFirst ? -10 : 10) }));
+        const own = provider.made.find((refund) => refund.metadata?.[REFUND_SLICE_KEY_METADATA] === newer.key)!;
+        await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...provider.made, ...provider.elsewhere] });
+        for (const { id } of [older, newer]) await db.paymentRecoveryOperation.update({ where: { id }, data: { status: "FAILED", attempts: 1 } });
+        if (spent) await dead(spent === "older" ? older.id : newer.id);
+
+        provider.made[provider.made.indexOf(own)] = { ...own, status: "failed" };
+        const { failedLaterDebts } = await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, refunds: [...provider.made, ...provider.elsewhere] });
+        // The refund still standing fills one of the two by its amount, and may be the other's own.
+        const owing: string[] = [];
+        for (const { id } of [older, newer]) if ((await stillOwed(debt, id)) > 0) owing.push(id);
+        expect(owing).toHaveLength(1);
+        expect(failedLaterDebts.map((each) => each.operationId).sort()).toEqual([older.id, newer.id].sort());
+        // The app finishes what it is still trying, and an officer pays each debt then left on Stuck States.
+        for (const { id } of [older, newer, older]) {
+          const row = await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { id } });
+          if (row.status !== "SUCCEEDED" && row.attempts < 5) await run(id);
+        }
+        let byBank = 0;
+        for (const { id } of [older, newer]) {
+          const left = (await rowOf(id)).status === "SUCCEEDED" ? 0 : await stillOwed(debt, id);
+          if (left > 0) await paidAnotherWay(id);
+          byBank += left;
+        }
+        const onTheCard = [...provider.made, ...provider.elsewhere].filter((refund) => refund.status !== "failed").reduce((cents, refund) => cents + refund.amount, 0);
+        expect(onTheCard + byBank).toBe(2 * OWED);
+      });
+    });
   });
 
   // The plan-less superseded row (`holdSupersededRowSizedOnAnotherRefund`) needs no such search. Its request asks for

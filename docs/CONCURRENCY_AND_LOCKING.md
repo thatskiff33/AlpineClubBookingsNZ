@@ -9609,10 +9609,12 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   officer acts on the message. Between its runs, the open
   row that alone can have sent the refund is the one re-planned
   (`openSliceMadeFor`), so a door still finishing cannot close it on that refund.
-  Where another refund pays that slice by its amount, nothing is owed on it and only
-  the audit log says so. An open row that had counted
+  Where another refund had answered that debt and still pays it, nothing is owed on it
+  and only the audit log says so. An open row that had counted
   the failed refund owes that again by itself, and the officers are told of it as
-  well (`owed-where-counted`). A refund from before slices carried their key does not say
+  well (`owed-where-counted`). Of two equal debts the amounts cannot say which one the
+  refund still standing paid, so both rows are named, and an officer waits for the app to
+  finish with the other before paying one. A refund from before slices carried their key does not say
   which of two equal debts sent it: while either row is untouched the report is
   refused, for as long as that takes. After several failures on one booking, two held
   rows can each read the same missing amount as owed, so each says to add up what the
