@@ -202,6 +202,9 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   spec("Locker", "allocatedTo", "allocatedToMemberId", "move"),
   spec("BedAllocation", "approvedBy", "approvedByMemberId", "move"),
   spec("BookingChangeRequest", "requestedBy", "requestedByMemberId", "move"),
+  // ALP-1093: which booking a press made (INV-PAY-181). The key is a random
+  // UUID the page minted, so two members' rows never meet on the unique pair.
+  spec("BookingCreateRequest", "requestedBy", "requestedById", "move"),
   spec("BookingChangeRequest", "reviewedBy", "reviewedByMemberId", "move"),
   // #2524: the new-booking policy-exception request twin of the two above. Same
   // shapes — a required Restrict `requestedBy` (the member owns the request and

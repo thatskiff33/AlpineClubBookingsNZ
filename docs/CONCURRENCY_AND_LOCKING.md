@@ -217,6 +217,20 @@ queue behind it whichever lodge they touch, so two members booking different
 lodges still queue behind one another. A waitlist create
 (`createWaitlistedBooking`) takes this lodge key alone.
 
+**A repeated press is answered under this key** (ALP-1093, `INV-PAY-181`). Each
+of the three creates calls `stopRepeatPress(tx, …)` as its first statement after
+`acquireLodgeCapacityLock`: two requests of one press queue on that key, so the
+second sees the first one's committed `BookingCreateRequest` row (`INV-LOCK-005`)
+or none, and rolls back with nothing written. `recordAttempt` then writes the row
+straight after the booking, in the same transaction. No advisory key, tier or
+order is new (`INV-LOCK-001`–`INV-LOCK-003`): the row's foreign keys share-lock
+the member and booking rows the booking insert has just touched. The one new
+wait is on the unique pair, when two waitlist presses with one key name different
+lodges and so hold different keys: the second waits for the first to commit,
+before it takes any promo row, then fails with P2002 and rolls back, and the
+route answers from the first booking. The looks before and after the transaction
+take no lock.
+
 **A waitlist position read takes no lock** (#5402, `INV-CAP-041`). The position
 is display only and drives no decision, so a screen or API reads it through
 `getWaitlistPositions` on `prisma` with no advisory key; taking `lock(1)` would

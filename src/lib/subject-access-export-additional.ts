@@ -24,6 +24,7 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
     AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
+    BookingCreateRequest,
   ] = await Promise.all([
     prisma.membershipSubscriptionChargeCoverage.findMany({ where: own, select: { chargeId: true, releasedAt: true, createdAt: true } }),
     prisma.membershipBillingException.findMany({ where: own, select: { seasonYear: true, code: true, firstSeenAt: true, resolvedAt: true } }),
@@ -128,6 +129,10 @@ export async function readAdditionalSubjectRecords(memberId: string) {
         coveredMonths: true, amountCents: true, description: true, createdAt: true,
       },
     }),
+    // ALP-1093: the bookings this member's own presses made. The key and the
+    // fingerprint only match a repeat to its first press, so they are left out,
+    // as is the booking's id: an officer's press books for somebody else.
+    prisma.bookingCreateRequest.findMany({ where: { requestedById: memberId }, select: { createdAt: true } }),
   ]);
   return {
     MembershipSubscriptionChargeCoverage, MembershipBillingException, SeasonalMembershipAssignment,
@@ -139,5 +144,6 @@ export async function readAdditionalSubjectRecords(memberId: string) {
     McpGrant,
     FoodOrder, FoodOrderItem, XeroCashCredit,
     AdminCreditDeductionCorrection, AdminCreditDeductionCorrectionLine, MemberSubscriptionAgeUpAdjustment,
+    BookingCreateRequest,
   } satisfies Record<AdditionalRecordModel, unknown>;
 }

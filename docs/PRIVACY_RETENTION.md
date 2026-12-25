@@ -319,6 +319,7 @@ kinds stay as they were either way:
 | `MembershipCancellationSetting` | Club configuration and last updating officer | While configuration is in use; keep updater attribution for administration | Keep |
 | `BookingModification` | Booking change snapshots, request / review evidence and reservation links | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `EditReviewChargeRaiseClaim` | Booking change snapshots, request / review evidence and reservation links | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
+| `BookingCreateRequest` | Who pressed a create button, a random key, a digest of what was asked for, and the booking it made (ALP-1093) | Kept with the booking, and after a draft is deleted, so a repeated press can never book twice; no new automatic deletion | Keep |
 | `BookingChangeRequest` | Booking change snapshots, request / review evidence and reservation links | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `PolicyExceptionReservationNight` | Booking change snapshots, request / review evidence and reservation links | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
 | `NewBookingPolicyExceptionRequest` | Booking change snapshots, request / review evidence and reservation links | Kept with booking / financial records for reconciliation and evidence; no new automatic deletion | Keep |
