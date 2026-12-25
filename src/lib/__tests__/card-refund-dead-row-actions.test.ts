@@ -132,6 +132,7 @@ function payment(operations: unknown[] = [deadOperation()], overrides: Record<st
     transactions: [],
     source: "STRIPE",
     _count: { transactions: 1 },
+    dashboardRefundAnswers: [],
     recoveryOperations: operations,
     refunds: [],
     booking: {
@@ -525,6 +526,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] as unknown,
   };
   const others = (...rows: Array<{ id: string; idempotencyKey: string; status: string }>) => ({
+    dashboardRefundAnswers: [],
     recoveryOperations: rows.map((row) => ({ type: "REFUND_BOOKING_MODIFICATION", ...row })),
   });
 
@@ -540,9 +542,10 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
     expect(tryCardAgainRefusal(others(), own, { ownCents: 15_000, owedCents: 10_000 })).toMatch(/holds less than this refund would send/);
   });
 
-  it("MUTATION: refuses a row the app raised dead for a person: a failed-later row, or a part close's still-owed rest", () => {
+  it("MUTATION: refuses a row the app raised dead for a person: a failed-later row, a part close's still-owed rest, or a closed match undone", () => {
     expect(tryCardAgainRefusal(others(), { ...own, id: "op-y", idempotencyKey: "card_refund_failed_later_re_x" }, owed)).toMatch(/for a person to settle/);
     expect(tryCardAgainRefusal(others(), { ...own, id: "op-r", idempotencyKey: "card_refund_still_owed_task-1" }, owed)).toMatch(/for a person to settle/);
+    expect(tryCardAgainRefusal(others(), { ...own, id: "op-u", idempotencyKey: "card_refund_still_owed_answer-ans-1" }, owed)).toMatch(/for a person to settle/);
   });
 
   it("MUTATION (review F1): refuses unless what the runner would send - every unmarked slice - is exactly the row's own unsent figure", () => {
@@ -598,7 +601,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
         allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 2_000 }],
       };
       const stillOwed = { ownCents: 15_000, owedCents: 15_000, unsentTransactionIds: ["txn-1"], unsent: [{ paymentTransactionId: "txn-1", amountCents: 15_000 }] };
-      const refusal = paidAnotherWayRefusal({ recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
+      const refusal = paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [unpaid] } as never, row as never, stillOwed, [
         { id: "txn-1", amountCents: 15_000, refundedAmountCents: 0 },
       ]);
       expect(refusal).toMatch(/has not gone back to the card/);
@@ -609,7 +612,7 @@ describe("tryCardAgainRefusal: when a re-arm could pay the member more than is o
       const paid = { ...unpaid, status: "SUCCEEDED", lastError: null };
       const part = superseded({ amountCents: 15_000, refundedAmountCents: 4_000 });
       expect(
-        paidAnotherWayRefusal({ recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
+        paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: [paid] } as never, { ...part, paymentTransactionId: "txn-1", paymentIntentId: "pi_old" } as never, stillOwed, [
           { id: "txn-1", amountCents: 15_000, refundedAmountCents: 4_000 },
         ]),
       ).toBeNull();
@@ -717,7 +720,7 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
   const charge = { id: "txn-1", amountCents: 15_000, refundedAmountCents: 15_000 };
   const later = (overrides = {}) => deadOperation({ id: "later", idempotencyKey: "card_refund_failed_later_re_x", lastError: null, ...overrides });
   const refuse = (operation = own, siblings = [later()], charges = [charge]) =>
-    paidAnotherWayRefusal({ recoveryOperations: siblings } as never, operation as never, owed, charges);
+    paidAnotherWayRefusal({ dashboardRefundAnswers: [], recoveryOperations: siblings } as never, operation as never, owed, charges);
 
   it.each(["PENDING", "FAILED", "SUCCEEDED"])("refuses a given-up row beside a %s failed-later sibling, even after card success", (status) => {
     expect(refuse(own, [later({ status })])).toMatch(/may be the same money/);
@@ -759,12 +762,12 @@ describe("#4492: Paid another way must not pay overlapping card refunds twice", 
     ["a hold for a dashboard refund", "Stripe refund to check: re_dash. A refund made outside the app may already have paid this debt (INV-PAY-145)."],
   ])("MUTATION: #5535: every other row keeps its text: %s", (_which, lastError) => {
     expect(refuse(deadOperation({ lastError }))).toBe(
-      "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way.",
+      "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.",
     );
   });
   it("the try-again hint cannot recommend a refused bank close", () => {
     const refusal = refuse();
-    const hint = tryCardAgainRefusal({ recoveryOperations: [later()] } as never, own as never, owed, refusal);
+    const hint = tryCardAgainRefusal({ dashboardRefundAnswers: [], recoveryOperations: [later()] } as never, own as never, owed, refusal);
     expect(hint).toContain("Paid another way cannot close it either.");
     expect(hint).not.toMatch(/Settle it with|ask a developer/);
   });

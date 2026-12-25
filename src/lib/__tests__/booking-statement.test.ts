@@ -39,6 +39,7 @@ function booking(
       refundedAmountCents: 0,
       changeFeeCents: 0,
       _count: { transactions: 1 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
       ...payment,

@@ -101,7 +101,7 @@ function seed(payment: Record<string, unknown>, transactions: Array<typeof CARD 
     payment: { ...row, manualRefundTasks: [] },
   });
   // ALP-1033: no open card refund row on these payments (`cancel-card-refund-shortfall-preview.test.ts` has those).
-  mocks.paymentFindUnique.mockResolvedValue({ ...row, transactions, recoveryOperations: [], refunds: [] });
+  mocks.paymentFindUnique.mockResolvedValue({ ...row, transactions, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] });
   mocks.paymentTransactionFindMany.mockResolvedValue(transactions);
 }
 
@@ -170,7 +170,7 @@ describe("the cancel preview's card line (#4119)", () => {
       id: "op-edit", type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: "booking_mod_refund_booking-1_1", amountCents: 5_000,
       allocationPlan: [{ paymentTransactionId: CARD.id, amountCents: 5_000 }], paymentTransactionId: null, createdAt: new Date("2026-06-01T00:00:00.000Z"), succeededAt: null,
     };
-    mocks.paymentFindUnique.mockImplementation(async () => ({ ...(await mocks.bookingFindUnique()).payment, transactions: [CARD, BANK], recoveryOperations: [owed], refunds: [] }));
+    mocks.paymentFindUnique.mockImplementation(async () => ({ ...(await mocks.bookingFindUnique()).payment, transactions: [CARD, BANK], dashboardRefundAnswers: [], recoveryOperations: [owed], refunds: [] }));
     expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
   });
@@ -183,7 +183,7 @@ describe("the cancel preview's card line (#4119)", () => {
     seed({}, [CARD, BANK]);
     const refundedCard = { ...CARD, refundedAmountCents: 5_000 };
     mocks.paymentFindUnique.mockImplementation(async () => ({
-      ...(await mocks.bookingFindUnique()).payment, status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000, transactions: [refundedCard, BANK], recoveryOperations: [], refunds: [],
+      ...(await mocks.bookingFindUnique()).payment, status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000, transactions: [refundedCard, BANK], dashboardRefundAnswers: [], recoveryOperations: [], refunds: [],
     }));
     mocks.paymentTransactionFindMany.mockResolvedValue([refundedCard, BANK]);
     expect(await preview()).toMatchObject({ refundAmountCents: 15_000, cardShortfall: { cardCents: 9_000, bankCents: 6_000, checkCents: 0 } });
@@ -195,7 +195,7 @@ describe("the cancel preview's card line (#4119)", () => {
   it("ALP-1048: keeps the route's own larger refunded figure when its snapshot reads less", async () => {
     seed({ status: "PARTIALLY_REFUNDED", refundedAmountCents: 5_000 }, [CARD, BANK]);
     mocks.paymentFindUnique.mockImplementation(async () => ({
-      ...(await mocks.bookingFindUnique()).payment, status: "SUCCEEDED", refundedAmountCents: 0, transactions: [CARD, BANK], recoveryOperations: [], refunds: [],
+      ...(await mocks.bookingFindUnique()).payment, status: "SUCCEEDED", refundedAmountCents: 0, transactions: [CARD, BANK], dashboardRefundAnswers: [], recoveryOperations: [], refunds: [],
     }));
     expect(await preview()).toMatchObject({ refundAmountCents: 15_000 });
   });

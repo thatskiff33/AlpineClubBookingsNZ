@@ -5,6 +5,7 @@ import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { foreignRefundsSizingSupersededRow, isSizedOnLedger } from "@/lib/card-refund-dead-row";
 import { earlierKeyRefundsToHold, madeOutsideApp, refundSpentOnAnotherRow } from "@/lib/card-refund-earlier-key-refund";
 import { APP_REFUND_HOLD_REASON, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
+import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
 import {
   lockPaymentForRefundedTotal,
@@ -20,7 +21,7 @@ import { queueRecordedCardRefundNotes } from "@/lib/recorded-card-refund-notes";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { liveAnsweredRefundIds, settleListedDashboardRefunds } from "@/lib/card-refund-dashboard-answer-store";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { parseRefundAllocationPlan, stripeSecondOf } from "@/lib/open-card-refund-owed";
 import { refundSliceStripeIdempotencyKey } from "@/lib/payment-recovery-keys";
 import { madeRefundIdsOfPlan, REFUND_SLICE_KEY_METADATA } from "@/lib/refund-slice-evidence";
@@ -313,6 +314,7 @@ async function markSlicesMadeUnderTheirKeys({
       plan: marked,
       paymentTransactionId: charge.id,
       rows: payment.recoveryOperations,
+      carriedFrom: await readCardRefundCarriedFrom(tx, payment.recoveryOperations.map((row) => row.idempotencyKey)),
       listed: onCharge,
       counted: counted.filter((refund) => !refused.has(refund.id)),
     });

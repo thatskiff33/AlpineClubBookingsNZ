@@ -6,6 +6,7 @@
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { LIVE_DASHBOARD_ANSWERS_READ, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import type { ClubFormat } from "@/lib/club-format";
 import { CARD_REFUND_OPERATION_WHERE, cardRefundSliceFailedRefundIds, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
@@ -25,7 +26,7 @@ export type DashboardAnswerExhaustionAlert = {
 
 type AnswerTable = {
   findMany: (args: unknown) => Promise<unknown[]>;
-  create: (args: unknown) => Promise<unknown>;
+  create: (args: unknown) => Promise<{ id: string }>;
   updateMany: (args: unknown) => Promise<{ count: number }>;
 };
 
@@ -46,11 +47,21 @@ export function dashboardAnswerDelegate(client: object | null | undefined): Answ
   return table as AnswerTable;
 }
 
-export function refundSliceWithoutMark(slice: RefundAllocationSlice, refundId: string): RefundAllocationSlice {
-  if (slice.madeRefundId !== refundId) return slice;
-  const rest = { ...slice };
-  delete rest.madeRefundId;
-  return rest;
+/** The payment's live answers, as the owed figure reads them; none on a client from before the migration. */
+export async function liveDashboardAnswersOf(tx: object, paymentId: string): Promise<CardRefundLiveAnswerRow[]> {
+  const { where, select } = LIVE_DASHBOARD_ANSWERS_READ;
+  return ((await dashboardAnswerDelegate(tx)?.findMany({ where: { paymentId, ...where }, select })) ?? []) as CardRefundLiveAnswerRow[];
+}
+
+/** A plan with this refund's mark off every slice that carries it, and the note of other refunds that stood beside it (`ownRefundIds`), which only that mark gave a meaning. */
+export function refundPlanWithoutMark(plan: readonly RefundAllocationSlice[], refundId: string): RefundAllocationSlice[] {
+  return plan.map((slice) => {
+    if (slice.madeRefundId !== refundId) return slice;
+    const rest = { ...slice };
+    delete rest.madeRefundId;
+    delete rest.ownRefundIds;
+    return rest;
+  });
 }
 
 /**
@@ -95,7 +106,7 @@ export async function releaseDashboardAnswersForFailedRefunds(
         // A draining release's recorder may already owe this failure on a row
         // of its own; clearing here too would owe it twice.
         if (clearable && plan && !(await failureOwedByAnotherRow(tx, operation, answer.stripeRefundId))) {
-          const cleared = plan.map((slice) => refundSliceWithoutMark(slice, answer.stripeRefundId));
+          const cleared = refundPlanWithoutMark(plan, answer.stripeRefundId);
           await tx.paymentRecoveryOperation.updateMany({
             where: { id: operation.id, status: operation.status as PaymentRecoveryOperationStatus },
             data: { allocationPlan: cleared as unknown as Prisma.InputJsonValue },

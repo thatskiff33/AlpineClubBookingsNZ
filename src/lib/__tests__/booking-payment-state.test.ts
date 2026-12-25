@@ -263,6 +263,7 @@ describe("Net Collected counts a refunded status only with capture evidence", ()
       refundedAmountCents: 5_000,
       source: "INTERNET_BANKING",
       _count: { transactions: 0 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
     };
@@ -293,6 +294,7 @@ describe("Net Collected counts a refunded status only with capture evidence", ()
       refundedAmountCents: 5_000,
       source: "INTERNET_BANKING",
       _count: { transactions: 1 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
     };
@@ -314,6 +316,7 @@ describe("Net Collected counts a refunded status only with capture evidence", ()
       amountCents: 20_000,
       refundedAmountCents: 5_000,
       source: "STRIPE",
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
     };
@@ -331,6 +334,7 @@ describe("Net Collected counts a refunded status only with capture evidence", ()
         refundedAmountCents: 0,
         source: "INTERNET_BANKING",
         _count: { transactions: 0 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
         booking: live,
@@ -343,7 +347,7 @@ describe("what a cancelled booking adds to Net Collected (owner review on #3811,
   const noRows = { creditsApplied: [], creditsFromCancellation: [], manualRefundTasks: [], organiserSettled: false, parentBookingId: null };
   // A card payment with a captured ledger row: the capture evidence a
   // refunded status needs to count (`getNetCollectedPaymentParts`).
-  const cardEvidence = { source: "STRIPE", _count: { transactions: 1 }, recoveryOperations: [], refunds: [] };
+  const cardEvidence = { source: "STRIPE", _count: { transactions: 1 }, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] };
   const otherBooking = {
     status: "SUCCEEDED",
     amountCents: 10_000,
@@ -354,7 +358,7 @@ describe("what a cancelled booking adds to Net Collected (owner review on #3811,
   type CancelledBooking = Partial<NetCollectedPaymentRow["booking"]>;
   const netWith = (
     cancelled: { status: string | null; amountCents: number; refundedAmountCents: number } &
-      Partial<Pick<NetCollectedPaymentRow, "source" | "_count" | "recoveryOperations" | "refunds">>,
+      Partial<Pick<NetCollectedPaymentRow, "source" | "_count" | "dashboardRefundAnswers" | "recoveryOperations" | "refunds">>,
     booking: CancelledBooking = {},
   ) =>
     summarizeCollectedCash([
@@ -593,6 +597,7 @@ describe("what a cancelled booking adds to Net Collected (owner review on #3811,
         refundedAmountCents: 10_000,
         source: "INTERNET_BANKING",
         _count: { transactions: 1 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [],
       refunds: [],
       }).netCollectedCents,

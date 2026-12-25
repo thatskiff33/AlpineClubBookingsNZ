@@ -180,17 +180,15 @@ vi.mock("@/lib/prisma", () => {
         return entry?.[1] ?? null;
       },
       // #5355: the read asks for the booking's shortfall tasks OR its four-way dismissals; a row answers either arm.
-      findMany: async ({ where }: { where: { OR: [{ occurrenceKey: { startsWith: string } }, { status: "DISMISSED"; dismissalOutcome: { not: null } }] } }) =>
-        mocks.shortfallTasks.filter(
-          (task) =>
-            task.occurrenceKey.startsWith(where.OR[0].occurrenceKey.startsWith) ||
-            (task.status === where.OR[1].status && (task.dismissalOutcome ?? null) !== where.OR[1].dismissalOutcome.not),
-        ),
-      // #4516: a still-owed rest's close record, naming the row it closed.
-      findUnique: async ({ where }: { where: { id: string } }) => {
-        const closed = mocks.recordsById[where.id];
-        return closed ? { kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${closed}` } : null;
-      },
+      // #4516: by id, a still-owed rest's close record, naming the row it closed.
+      findMany: async ({ where }: { where: { id?: { in: string[] }; OR: [{ occurrenceKey: { startsWith: string } }, { status: "DISMISSED"; dismissalOutcome: { not: null } }] } }) =>
+        where.id
+          ? where.id.in.flatMap((id) => (mocks.recordsById[id] ? [{ id, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${mocks.recordsById[id]}` }] : []))
+          : mocks.shortfallTasks.filter(
+              (task) =>
+                task.occurrenceKey.startsWith(where.OR[0].occurrenceKey.startsWith) ||
+                (task.status === where.OR[1].status && (task.dismissalOutcome ?? null) !== where.OR[1].dismissalOutcome.not),
+            ),
     },
     payment: { findMany: async () => [] },
     groupBookingSettlement: { findFirst: async () => mocks.settlement },

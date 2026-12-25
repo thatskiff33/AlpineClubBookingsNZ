@@ -7,11 +7,11 @@
  * this transaction. When the table is not on the client, every function here
  * does nothing, so a build from before the migration keeps today's hold.
  */
-import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
-  debtRaisedByRefund,
+  debtCouldBePaidBy,
   decideDashboardRefunds,
   dashboardRefundsHolding,
   type DashboardDebtView,
@@ -26,7 +26,10 @@ import {
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
+import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
+import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import {
   CARD_REFUND_OPERATION_WHERE,
   cardRefundSliceFailedRefundIds,
@@ -40,7 +43,6 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
 export type ListedDashboardRefund = {
   id: string;
@@ -51,6 +53,8 @@ export type ListedDashboardRefund = {
 };
 
 export type DashboardRefundChoice = {
+  /** The stored question or answer, so an Undo names the very record the officer saw. */
+  answerId: string;
   stripeRefundId: string;
   amountCents: number;
   /** Open, recorded as this row's debt, or recorded as paying none of them. */
@@ -61,6 +65,8 @@ export type DashboardSettleResult = {
   plans: ReadonlyMap<string, RefundAllocationSlice[]>;
   holdingByOperation: ReadonlyMap<string, string[]>;
   adoptedByOperation: ReadonlyMap<string, { refundId: string; sliceIndex: number }[]>;
+  /** The answer each of those matches was recorded as: the officers are told once of each (`dashboard-refund-match-alert.ts`, #5535). */
+  matchedAnswerIds: readonly string[];
 };
 
 type OpenRow = {
@@ -116,7 +122,7 @@ function refundViews(refunds: readonly ListedDashboardRefund[], readAsRefused: R
   return views;
 }
 
-export function debtView(operation: OpenRow): DashboardDebtView {
+export function debtView(operation: Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt">): DashboardDebtView {
   const plan = parseRefundAllocationPlan(operation.allocationPlan) ?? [];
   return {
     operationId: operation.id,
@@ -127,6 +133,7 @@ export function debtView(operation: OpenRow): DashboardDebtView {
       amountCents: slice.amountCents,
       paymentTransactionId: slice.paymentTransactionId,
       ...(slice.madeRefundId ? { markedRefundId: slice.madeRefundId } : {}),
+      ...(slice.owedSince ? { owedSinceMs: Date.parse(slice.owedSince) } : {}),
     })),
   };
 }
@@ -186,36 +193,6 @@ export function sliceResendsAFailure(
   return slice ? cardRefundSliceFailedRefundIds(operation, slice).length > 0 : false;
 }
 
-/**
- * The one write of an answer's mark, for the automatic match and an officer's
- * answer: a compare-and-set on the status, attempts and plan read. It never
- * closes the row (INV-PAY-149): an exhausted row whose every slice is marked
- * is closed with Nothing left owed, under lock(1). False when the claim lost.
- */
-export async function writeAnsweredPlan(
-  tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">,
-  operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue },
-  plan: readonly RefundAllocationSlice[],
-): Promise<boolean> {
-  const written = await tx.paymentRecoveryOperation.updateMany({
-    where: {
-      id: operation.id,
-      status: operation.status as PaymentRecoveryOperationStatus,
-      attempts: operation.attempts,
-      ...onPlanWhere(operation.allocationPlan),
-    },
-    data: { allocationPlan: plan as unknown as Prisma.InputJsonValue },
-  });
-  return written.count === 1;
-}
-
-export function markSlice(plan: RefundAllocationSlice[], index: number, refundId: string): RefundAllocationSlice[] | null {
-  const slice = plan[index];
-  if (!slice) return null;
-  if (slice.madeRefundId && slice.madeRefundId !== refundId) return null;
-  return plan.map((each, at) => (at === index ? { ...each, madeRefundId: refundId } : each));
-}
-
 async function auditAnswer(
   tx: DashboardAnswerClient,
   input: { bookingId: string; paymentId: string; stripeRefundId: string; operationId: string | null; source: string; memberId?: string },
@@ -244,15 +221,29 @@ async function auditAnswer(
   );
 }
 
+function isDashboardAnswerClient(client: object): client is DashboardAnswerClient {
+  return dashboardAnswerDelegate(client) !== null && "paymentRecoveryOperation" in client && "paymentTransaction" in client;
+}
+
+/**
+ * The listed refunds the app has already recorded as failed or canceled. A listing is read from Stripe before the Payment
+ * row is taken, so an older one can still show such a refund as made; matching it would tell the officers it paid a debt
+ * that is owed again. Read under the caller's Payment row, which the failure's own writer holds.
+ */
+async function storedRefusedRefundIds(tx: DashboardAnswerClient, refunds: readonly ListedDashboardRefund[]): Promise<string[]> {
+  if (refunds.length === 0) return [];
+  const stored = await tx.paymentRefund.findMany({
+    where: { stripeRefundId: { in: refunds.map((refund) => refund.id) } },
+    select: { stripeRefundId: true, status: true },
+  });
+  return stored.filter((refund) => isRefusedRefundStatus(refund.status)).map((refund) => refund.stripeRefundId);
+}
+
 /**
  * Apply one charge's listing. The caller holds the Payment row. Refused
  * refunds lose any answer first, so a debt closed on a refund Stripe then
  * canceled is open again.
  */
-function isDashboardAnswerClient(client: object): client is DashboardAnswerClient {
-  return dashboardAnswerDelegate(client) !== null && "paymentRecoveryOperation" in client && "paymentTransaction" in client;
-}
-
 export async function applyDashboardRefundAnswers(
   tx: object,
   input: {
@@ -261,15 +252,17 @@ export async function applyDashboardRefundAnswers(
     refunds: readonly ListedDashboardRefund[];
     readAsRefused?: readonly string[];
     inFlightOperationId?: string;
+    askOnlyCents?: ReadonlySet<number>;
   },
 ): Promise<DashboardSettleResult> {
-  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map() };
+  const empty: DashboardSettleResult = { plans: new Map(), holdingByOperation: new Map(), adoptedByOperation: new Map(), matchedAnswerIds: [] };
   if (!isDashboardAnswerClient(tx)) return empty;
-  const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || input.readAsRefused?.includes(refund.id)).map((refund) => refund.id);
+  const readAsRefused = new Set([...(input.readAsRefused ?? []), ...(await storedRefusedRefundIds(tx, input.refunds))]);
+  const refused = input.refunds.filter((refund) => isRefusedRefundStatus(refund.status) || readAsRefused.has(refund.id)).map((refund) => refund.id);
   await releaseDashboardAnswersForFailedRefunds(tx, refused, { clearMark: true });
   const operations = await loadOpen(tx, input.paymentId);
   const existing = await loadAnswers(tx, input.paymentId);
-  const views = refundViews(input.refunds, new Set(input.readAsRefused ?? []));
+  const views = refundViews(input.refunds, readAsRefused);
   const debts = operations.map(debtView);
   const decisions = decideDashboardRefunds({
     chargeId: input.paymentTransactionId,
@@ -283,7 +276,8 @@ export async function applyDashboardRefundAnswers(
   for (const [refundId, decision] of decisions) {
     if (decision.kind !== "adopt") continue;
     const operation = operations.find((row) => row.id === decision.operationId);
-    if (!operation) {
+    const contested = views.some((view) => view.id === refundId && input.askOnlyCents?.has(view.amountCents));
+    if (!operation || contested) {
       decisions.set(refundId, { kind: "ask" });
       continue;
     }
@@ -316,7 +310,7 @@ export async function applyDashboardRefundAnswers(
     if (!operation) continue;
     if (!(await writeAnsweredPlan(tx, operation, plan))) throw new Error("Dashboard refund answer lost the plan claim (INV-PAY-176)");
   }
-  await writeDecisions(tx, {
+  const matchedAnswerIds = await writeDecisions(tx, {
     paymentId: input.paymentId,
     paymentTransactionId: input.paymentTransactionId,
     views,
@@ -329,9 +323,11 @@ export async function applyDashboardRefundAnswers(
     plans,
     holdingByOperation: dashboardRefundsHolding(views, debts, decisions),
     adoptedByOperation: adopted,
+    matchedAnswerIds,
   };
 }
 
+/** Write each decision and audit it. Returns the answers that name a debt: for the automatic match, what it matched. */
 export async function writeDecisions(
   tx: DashboardAnswerClient,
   input: {
@@ -346,9 +342,10 @@ export async function writeDecisions(
     /** Officer pays-none, which the automatic rule never emits. */
     paysNoneRefundId?: string;
   },
-): Promise<void> {
+): Promise<string[]> {
   const table = dashboardAnswerDelegate(tx);
-  if (!table) return;
+  if (!table) return [];
+  const matched: string[] = [];
   for (const view of input.views) {
     const decision = input.decisions.get(view.id);
     const paysNone = input.paysNoneRefundId === view.id;
@@ -370,6 +367,7 @@ export async function writeDecisions(
       source: input.source,
       answeredByMemberId: input.memberId ?? null,
     };
+    let answerId = prior?.id;
     if (prior && !prior.answered) {
       const updated = await table.updateMany({
         where: { id: prior.id, undoneAt: null, answered: false },
@@ -389,9 +387,10 @@ export async function writeDecisions(
       // Every writer of this payment's answers holds its Payment row, so a
       // second live row for the refund cannot be inserted between the read
       // and here. A unique violation aborts the transaction: it is not caught.
-      await table.create({ data });
+      answerId = (await table.create({ data, select: { id: true } })).id;
     }
     if (!answered) continue;
+    if (operationId && answerId) matched.push(answerId);
     const operation = operationId ? input.operations.find((row) => row.id === operationId) : undefined;
     const bookingId = operation?.bookingId ?? (await tx.payment.findUnique({ where: { id: input.paymentId }, select: { bookingId: true } }))?.bookingId;
     if (!bookingId) continue;
@@ -404,6 +403,7 @@ export async function writeDecisions(
       memberId: input.memberId,
     });
   }
+  return matched;
 }
 
 /**
@@ -421,22 +421,28 @@ export async function followDashboardAnswersInJournal(
   await postCardRefundCash(tx, journal, { ...input, attemptKeys: new Map() });
 }
 
-/** The charge's listing, in its own Payment-row transaction. Null when the table is absent. */
+/**
+ * The charge's listing, in its own Payment-row transaction. Null when the table is absent. Each match's email is stored
+ * in that transaction and never sent here (#5535): a caller about to move money must not wait on a mail provider.
+ */
 export async function settleListedDashboardRefunds(input: {
   paymentId: string;
   paymentTransactionId: string;
   refunds: readonly ListedDashboardRefund[];
   readAsRefused?: readonly string[];
   inFlightOperationId?: string;
+  /** #5535: amounts no refund here may be matched to a debt by itself for: the charge lists another of that amount the caller left out. */
+  askOnlyCents?: ReadonlySet<number>;
 }): Promise<DashboardSettleResult | null> {
   if (!dashboardAnswerDelegate(prisma)) return null;
   const journal = await resolveBookingMoneyPostingContext(); // before the transaction (INV-LOCK-004)
   return prisma.$transaction(async (tx) => {
     await lockPaymentForRefundedTotal(tx, input.paymentId);
-    const settled = await applyDashboardRefundAnswers(tx, input);
-    const justAnswered = new Set([...settled.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
+    const applied = await applyDashboardRefundAnswers(tx, input);
+    const justAnswered = new Set([...applied.adoptedByOperation.values()].flatMap((adopted) => adopted.map(({ refundId }) => refundId)));
     if (justAnswered.size > 0) await followDashboardAnswersInJournal(tx, journal, { paymentId: input.paymentId, justAnswered });
-    return settled;
+    await oweDashboardRefundMatchedAlerts(tx, applied.matchedAnswerIds);
+    return applied;
   }, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS);
 }
 
@@ -465,27 +471,41 @@ async function dashboardRefundCreatedSeconds(stripeRefundIds: readonly string[])
   );
 }
 
-/** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
-/** Attach a row's choices, omitting the field when it has none so an empty list stays the old shape. */
+/** What a listed dead row says of the dashboard refunds on its payment; a field with nothing to say is left out. */
+export interface DashboardRefundRowFacts {
+  dashboardRefunds?: DashboardRefundChoice[];
+  /** #5535 (`INV-PAY-176`): the Stripe refund whose undone match raised this row; absent for any other row. */
+  undoneRefundId?: string;
+}
+
+/** Each listed row with those facts. */
 export async function withListedDashboardRefunds<T extends { operationId: string }>(
-  operations: readonly { id: string; paymentId: string; createdAt: Date }[],
+  operations: readonly (Pick<OpenRow, "id" | "amountCents" | "allocationPlan" | "createdAt" | "idempotencyKey"> & { paymentId: string })[],
   rows: readonly T[],
-): Promise<Array<T & { dashboardRefunds?: DashboardRefundChoice[] }>> {
+): Promise<Array<T & DashboardRefundRowFacts>> {
   const choices = await dashboardRefundChoicesByOperation(
     operations.map((operation) => ({
       operationId: operation.id,
       paymentId: operation.paymentId,
-      raisedAtMs: operation.createdAt.getTime(),
+      debt: debtView(operation),
     })),
   );
+  // A part close's rest keeps its slice's `undoneRefundId`, but the close raised that row, not the Undo.
+  const undone = new Map(
+    operations
+      .filter((operation) => cardRefundStillOwedSource(operation.idempotencyKey)?.kind === "undone-answer")
+      .map((operation) => [operation.id, parseRefundAllocationPlan(operation.allocationPlan)?.find((slice) => slice.undoneRefundId)?.undoneRefundId]),
+  );
   return rows.map((row) => {
-    const found = choices.get(row.operationId);
-    return found && found.length > 0 ? { ...row, dashboardRefunds: found } : row;
+    const dashboardRefunds = choices.get(row.operationId);
+    const undoneRefundId = undone.get(row.operationId);
+    return { ...row, ...(dashboardRefunds ? { dashboardRefunds } : {}), ...(undoneRefundId ? { undoneRefundId } : {}) };
   });
 }
 
+/** Open questions on the payment, answers for this row, and a "paid none" the officer can undo. */
 export async function dashboardRefundChoicesByOperation(
-  rows: readonly { operationId: string; paymentId: string; raisedAtMs: number }[],
+  rows: readonly { operationId: string; paymentId: string; debt: DashboardDebtView }[],
 ): Promise<Map<string, DashboardRefundChoice[]>> {
   const result = new Map<string, DashboardRefundChoice[]>();
   const table = dashboardAnswerDelegate(prisma);
@@ -495,18 +515,19 @@ export async function dashboardRefundChoicesByOperation(
   const refundSeconds = await dashboardRefundCreatedSeconds(live.map((answer) => answer.stripeRefundId));
   for (const row of rows) {
     const choices: DashboardRefundChoice[] = [];
-    // An open question names no debt, so it is shown on a debt raised at or
-    // before that refund.
+    // An open question names no debt, so it is shown on every debt that refund
+    // could have paid.
     for (const answer of live.filter((stored) => stored.paymentId === row.paymentId)) {
       const namesThis = answer.paymentRecoveryOperationId === row.operationId;
+      const shown = { answerId: answer.id, stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents };
       const createdSeconds = refundSeconds.get(answer.stripeRefundId);
       // No stored Stripe time: still offer the question, so "paid none" stays
       // available. Naming a debt is refused until that time is known.
-      const inTime = createdSeconds === undefined || debtRaisedByRefund(row.raisedAtMs, createdSeconds);
+      const inTime = createdSeconds === undefined || debtCouldBePaidBy(row.debt, { createdSeconds, amountCents: answer.amountCents });
       if (!answer.answered) {
-        if (inTime) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "ask" });
-      } else if (namesThis) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "answered" });
-      else if (!answer.paymentRecoveryOperationId) choices.push({ stripeRefundId: answer.stripeRefundId, amountCents: answer.amountCents, state: "pays-none" });
+        if (inTime) choices.push({ ...shown, state: "ask" });
+      } else if (namesThis) choices.push({ ...shown, state: "answered" });
+      else if (!answer.paymentRecoveryOperationId) choices.push({ ...shown, state: "pays-none" });
     }
     if (choices.length > 0) result.set(row.operationId, choices);
   }

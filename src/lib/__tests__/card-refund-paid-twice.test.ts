@@ -58,6 +58,7 @@ function closeRecord(refunds: Array<Record<string, unknown>>, overrides: Record<
       transactions: [],
       source: "STRIPE",
       _count: { transactions: 1 },
+      dashboardRefundAnswers: [],
       recoveryOperations: [
         {
           id: "op-1",

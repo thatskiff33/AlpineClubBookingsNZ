@@ -241,6 +241,8 @@ const CONTEXT_RESOLVERS: readonly string[] = [
   "src/lib/manual-refund-task-reopen.ts",
   // #5535: an officer's answer to a dashboard refund, and its Undo; the answer store's journal step posts them.
   "src/lib/card-refund-dashboard-answer-officer.ts",
+  // #5535: where a debt an Undo moved now stands; it reads each row's slices and their attempt keys through the doors, and posts nothing.
+  "src/lib/card-refund-moved-debt.ts",
   "src/app/api/bookings/[id]/confirm-modification-payment/route.ts",
   "src/app/api/bookings/[id]/guests/route.ts",
   "src/app/api/bookings/[id]/guests/[guestId]/route.ts",

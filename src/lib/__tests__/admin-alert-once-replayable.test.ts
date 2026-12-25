@@ -13,7 +13,8 @@ vi.mock("@/lib/prisma", async () => {
 });
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ default: logger }));
-const senders = vi.hoisted(() => ({ xero: vi.fn(), payment: vi.fn(), format: vi.fn(), complaint: vi.fn() }));
+const senders = vi.hoisted(() => ({ xero: vi.fn(), payment: vi.fn(), format: vi.fn(), complaint: vi.fn(), matched: vi.fn() }));
+vi.mock("@/lib/email/admin-alerts-dashboard-refund-matched", () => ({ sendAdminDashboardRefundMatchedAlert: senders.matched }));
 vi.mock("@/lib/email/admin-alerts-email-complaint", () => ({ sendAdminEmailComplaintAlert: senders.complaint }));
 vi.mock("@/lib/email", () => ({ sendAdminXeroSyncErrorAlert: senders.xero }));
 vi.mock("@/lib/payment-recovery-alert", () => ({
@@ -31,6 +32,7 @@ import {
   type ReplayableAdminAlert,
 } from "@/lib/admin-alert-once-replayable";
 import { sweepOnceEverAlerts } from "@/lib/admin-alert-once-sweep";
+import { oweDashboardRefundMatchedAlerts, sendDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
 import { UNMUTEABLE_ALERT_SENT } from "@/lib/email/admin-alert-send-result";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
@@ -202,6 +204,34 @@ describe("the stored email complaint alert (#5469)", () => {
 
     expect(senders.complaint).toHaveBeenCalledTimes(2);
     expect(senders.complaint).toHaveBeenLastCalledWith(COMPLAINT);
+  });
+});
+
+describe("the notice of a dashboard refund matched by itself (#5535)", () => {
+  const MATCHED: ReplayableAdminAlert = { kind: "dashboard-refund-matched", answerId: "ans-1" };
+
+  it("MUTATION: reads back with the answer's id, and refuses one without it", () => {
+    expect(parseStoredReplayableAlert({ label: "l", alert: MATCHED })).toEqual({ label: "l", alert: MATCHED });
+    expect(parseStoredReplayableAlert({ label: "l", alert: { kind: "dashboard-refund-matched" } })).toBeNull();
+  });
+
+  it("MUTATION: stored with its match and never sent (the app stopped between the two), it is sent once by the sweep; a send afterwards adds none", async () => {
+    senders.matched.mockResolvedValue(UNMUTEABLE_ALERT_SENT);
+    await oweDashboardRefundMatchedAlerts({ alertCooldown: db.fake.delegate } as never, ["ans-1"]);
+    await sweepOnceEverAlerts(new Date(Date.now() + 60_000));
+    await sweepOnceEverAlerts(new Date(Date.now() + 120_000));
+    await sendDashboardRefundMatchedAlerts(["ans-1"]);
+
+    expect(senders.matched.mock.calls).toEqual([[MATCHED]]);
+  });
+
+  it("goes at once after its match, over the copy the match stored, and is not sent again", async () => {
+    senders.matched.mockResolvedValue(UNMUTEABLE_ALERT_SENT);
+    await oweDashboardRefundMatchedAlerts({ alertCooldown: db.fake.delegate } as never, ["ans-1", "ans-2"]);
+    await sendDashboardRefundMatchedAlerts(["ans-1", "ans-2"]);
+    await sweepOnceEverAlerts(new Date(Date.now() + 60_000));
+
+    expect(senders.matched.mock.calls).toEqual([[MATCHED], [{ ...MATCHED, answerId: "ans-2" }]]);
   });
 });
 

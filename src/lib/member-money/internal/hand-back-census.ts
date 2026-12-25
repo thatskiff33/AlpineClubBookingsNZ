@@ -36,7 +36,7 @@ import type { HandBackCensusClass } from "./refund-census";
  * event, and such a task is listed as if its door had skipped the journal.
  */
 
-type Db = Pick<Prisma.TransactionClient, "manualRefundTask" | "memberMoneyEvent" | "memberMoneyLine" | "paymentRecoveryOperation" | "paymentTransaction">;
+type Db = Pick<Prisma.TransactionClient, "cardRefundDashboardAnswer" | "manualRefundTask" | "memberMoneyEvent" | "memberMoneyLine" | "paymentRecoveryOperation" | "paymentTransaction">;
 
 /** A booking's task, as the census reads it. */
 export interface HandBackCensusTask {

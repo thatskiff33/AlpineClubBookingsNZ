@@ -456,6 +456,16 @@ export function historyPromoCodePrefix(prefix: string): string {
   return prefix.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }
 
+/**
+ * #5535: a payment's dashboard answers and the officers' alert each automatic one owes. The alert's row is keyed by the
+ * answer alone, so one left behind would be swept, and sent, in a later suite on the same database.
+ */
+export async function deleteDashboardAnswers(prisma: PrismaClient, paymentIds: string[]): Promise<void> {
+  const answers = await prisma.cardRefundDashboardAnswer.findMany({ where: { paymentId: { in: paymentIds } }, select: { id: true } });
+  await prisma.alertCooldown.deleteMany({ where: { OR: answers.map(({ id }) => ({ key: { endsWith: `dashboard-refund-matched:${id}` } })) } });
+  await prisma.cardRefundDashboardAnswer.deleteMany({ where: { id: { in: answers.map(({ id }) => id) } } });
+}
+
 /** Everything under `prefix`, fixtures included. */
 export async function cleanHistories(prisma: PrismaClient, prefix: string): Promise<void> {
   const names = historyNames(prefix);
@@ -482,7 +492,7 @@ export async function cleanHistories(prisma: PrismaClient, prefix: string): Prom
   await prisma.manualRefundTask.deleteMany({ where });
   await prisma.refundRequest.deleteMany({ where });
   // #5535: an open question names no debt, so the row's cascade leaves it behind.
-  await prisma.cardRefundDashboardAnswer.deleteMany({ where: { paymentId: { in: paymentIds } } });
+  await deleteDashboardAnswers(prisma, paymentIds);
   await prisma.paymentRecoveryOperation.deleteMany({ where });
   await prisma.bookingEvent.deleteMany({ where });
   await prisma.auditLog.deleteMany({ where: { targetId: { in: ids } } });

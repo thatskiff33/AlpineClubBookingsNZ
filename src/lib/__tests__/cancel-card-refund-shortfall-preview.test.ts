@@ -115,6 +115,7 @@ function store(
         transactions: ordered().map((txn) => ({ ...txn })),
         // #4866: the owed figure's inputs the shared ownership reading reads (`readSupersededCaptureOwnership`).
         // ALP-1033: and the open card refund rows a card plan leaves alone (`readOpenCardRefundDebt`).
+        dashboardRefundAnswers: [],
         recoveryOperations: openCardRefunds.map(({ cents, on }, index) => ({
           id: `op-open-${index}`, type: "REFUND_BOOKING_MODIFICATION", status: "PENDING", idempotencyKey: `duplicate_capture_booking-1_pi_${index}`, amountCents: cents,
           allocationPlan: on ? [{ paymentTransactionId: on, amountCents: cents }] : null, paymentTransactionId: null, createdAt: new Date(Date.UTC(2026, 5, 1, 0, index)), succeededAt: null,

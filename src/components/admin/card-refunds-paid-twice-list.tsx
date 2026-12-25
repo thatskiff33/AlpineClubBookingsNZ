@@ -25,6 +25,7 @@ import { useClubFormat } from "@/components/club-format-provider";
 import { useClubTime } from "@/components/club-time-provider";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
+import { CARD_REFUNDS_PAID_TWICE_TITLE } from "@/lib/dashboard-refund-match-note";
 import { formatCents } from "@/lib/utils";
 
 /** One card refund closed as paid another way that Stripe also refunded, as `listCardRefundsPaidTwice` (`card-refund-paid-twice.ts`) returns it. */
@@ -139,7 +140,7 @@ export function CardRefundsPaidTwiceList({ rows }: { rows: CardRefundPaidTwicePa
 
   if (!shown) return null;
   return (
-    <RefundListCard title="Card refunds paid back twice">
+    <RefundListCard title={CARD_REFUNDS_PAID_TWICE_TITLE}>
       <div className="space-y-3">
         <AdminViewOnlySectionBanner canEdit={canEdit} />
         <p className="text-sm text-muted-foreground">
@@ -158,7 +159,7 @@ export function CardRefundsPaidTwiceList({ rows }: { rows: CardRefundPaidTwicePa
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">No card refunds paid back twice are left to resolve.</p>
         ) : null}
-        <ul className="space-y-2" aria-label="Card refunds paid back twice">
+        <ul className="space-y-2" aria-label={CARD_REFUNDS_PAID_TWICE_TITLE}>
           {rows.map((row) => (
             <li
               key={row.operationId}

@@ -98,9 +98,14 @@ import { buildOrganiserChildCancellationRefundKey } from "@/lib/payment-recovery
 
 const db = {
   payment: { findUnique: vi.fn(async () => ({ id: "p-1", bookingId: "b-1", refundedAmountCents: 0 })) },
-  manualRefundTask: { findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null) },
+  manualRefundTask: {
+    findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null),
+    findMany: vi.fn<(args: unknown) => Promise<unknown[]>>(async () => []),
+  },
   // #4516 review M4: a still-owed rest's origin, through its close's record.
   paymentRecoveryOperation: { findUnique: vi.fn<(args: unknown) => Promise<unknown>>(async () => null) },
+  // #5535: the undone answer a still-owed row's debt came off.
+  cardRefundDashboardAnswer: { findMany: vi.fn<(args: unknown) => Promise<unknown[]>>(async () => []) },
 };
 const PAYMENT = { id: "p-1", xeroInvoiceId: "inv-1" };
 const failedLater: { idempotencyKey: string; paymentIntentId: string; amountCents: number; allocationPlan?: unknown } = {
@@ -242,7 +247,7 @@ describe("a failed-later row closed as paid another way (#4104, money 2; delta M
     // the notes exceed the cash standing behind them ($100 noted, $30 counted) by exactly the rest.
     mocks.coveredCents.mockResolvedValue(10_000);
     mocks.eligibleCashCents.mockResolvedValue(3_000);
-    db.manualRefundTask.findUnique.mockResolvedValueOnce({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-failed" });
+    db.manualRefundTask.findMany.mockResolvedValueOnce([{ id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "card-refund-paid-another-way:op-failed" }]);
     db.paymentRecoveryOperation.findUnique.mockResolvedValueOnce({ ...failedLater, id: "op-failed", amountCents: 10_000, allocationPlan: null });
     const rest = { idempotencyKey: "card_refund_still_owed_task-1", paymentIntentId: "pi_1", amountCents: 7_000,
       allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 7_000 }] };
@@ -251,6 +256,22 @@ describe("a failed-later row closed as paid another way (#4104, money 2; delta M
     expect(await queue(xeroPlan, 7_000)).toBe("stripe-reversal-and-bank-note");
     expect(mocks.enqueueReversal).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 7_000 }));
     expect(noteCents()).toBe(7_000);
+  });
+
+  it("MUTATION (#5535): a refund recorded on the row an Undo raised, failing there, is answered by its own card note", async () => {
+    // $100 owed, matched to R1 and undone after the close; R2 recorded on the new row, then failed by Stripe. Both have
+    // their card note: $200 noted, R1's $100 standing. Without the reversal the bank note would make it $300 for $200.
+    mocks.coveredCents.mockResolvedValue(20_000);
+    mocks.eligibleCashCents.mockResolvedValue(10_000);
+    db.cardRefundDashboardAnswer.findMany.mockResolvedValueOnce([{ id: "ans-1", paymentRecoveryOperationId: "op-closed" }]);
+    db.paymentRecoveryOperation.findUnique.mockResolvedValueOnce({ id: "op-closed", idempotencyKey: "booking_cancel_refund_recovery_b-1", amountCents: 10_000,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000, owedAgain: true }] });
+    const owedAgain = { idempotencyKey: "card_refund_still_owed_answer-ans-1", paymentIntentId: "pi_1", amountCents: 10_000,
+      allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 10_000, undoneRefundId: "re_1", failedRefundIds: ["re_2"] }] };
+    const xeroPlan = await plan(owedAgain);
+    expect(xeroPlan).toEqual({ xeroRefundNote: "now", cardNoteCoversCents: 10_000 });
+    expect(await queue(xeroPlan, 10_000)).toBe("stripe-reversal-and-bank-note");
+    expect(mocks.enqueueReversal).toHaveBeenCalledWith(expect.objectContaining({ amountCents: 10_000 }));
   });
 
   // #5017 review (money M1): a second close is sized as if the first close's
