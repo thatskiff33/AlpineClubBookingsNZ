@@ -1895,6 +1895,30 @@ describe("retryXeroSyncOperation", () => {
       expect(mocks.updateManyOperation).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: nor once the row clicked was marked non-replayable meanwhile", async () => {
+      retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late" });
+      mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });
+      const read = mocks.findUniqueOperation.getMockImplementation()!;
+      mocks.supplementaryReplayMayRecordPayment.mockImplementationOnce(async () => {
+        mocks.findUniqueOperation.mockImplementation(async (query: { where: { id: string } }) => ({ ...(await read(query)), replayable: query.where.id !== "op_123" }));
+        return { recordPayment: true, raisedUnpaid: false };
+      });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST)).rejects.toBeInstanceOf(XeroOperationNotReplayableError);
+
+      expect(mocks.updateManyOperation).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["names a card payment", { paymentIntentId: "pi_change" }, "Retried Xero supplementary invoice creation. The invoice was raised unpaid, because a request queued for it records no card payment."],
+      ["is a bank transfer's", {}, "Retried Xero supplementary invoice creation."],
+    ])("MUTATION: the history says an unpaid invoice was raised only where its request %s", async (_which, payload, message) => {
+      retriedAndQueued("BookingModification", "mod_123", { recordPayment: false, ...payload });
+      mocks.findUniqueBookingModification.mockResolvedValue({ bookingId: "book_123", priceDiffCents: 1000, changeFeeCents: 0, createdAt: new Date("2026-06-19T00:00:00Z") });
+
+      await expect(retryXeroSyncOperation("op_123", CLUB_FORMAT_TEST, { createdByMemberId: "admin_1" })).resolves.toEqual({ message });
+    });
+
     it("MUTATION: a late card charge's change invoice sends the queued row back to the outbox, not this one", async () => {
       retriedAndQueued("BookingModification", "mod_123", { paymentIntentId: "pi_late", keptLateCaptureDay: "2026-06-10" });
       mocks.findUniqueManualRefundTask.mockResolvedValueOnce({ id: "task_late" });

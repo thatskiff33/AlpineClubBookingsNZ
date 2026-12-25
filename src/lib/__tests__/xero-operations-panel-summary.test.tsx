@@ -90,6 +90,11 @@ describe("OperationItem summary + raw toggle", () => {
     expect(screen.getByText(/Not sent: the app asks an officer\./)).toBeDefined();
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
   });
+  it("MUTATION: shows the operation's whole id, which a refused retry of another one names (ALP-1119)", () => {
+    const id = "cmwholeoperationidnevershortened";
+    renderItem(makeOperation({ id }));
+    expect(screen.getByText(`Operation: ${id}`)).toBeDefined();
+  });
   it("shows the plain-English summary by default and reveals raw JSON on toggle", () => {
     renderItem(
       makeOperation({

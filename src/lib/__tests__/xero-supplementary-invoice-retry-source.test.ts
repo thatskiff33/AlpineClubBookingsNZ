@@ -19,7 +19,10 @@ vi.mock("@/lib/prisma", async () => {
   const many = (table: "operations" | "links") => async ({ where }: { where: Record<string, unknown> }) => db[table].filter((row) => matchesWhere(row, where));
   return {
     prisma: {
-      xeroSyncOperation: { findMany: many("operations") },
+      xeroSyncOperation: {
+        findMany: many("operations"),
+        findFirst: async (query: { where: Record<string, unknown> }) => (await many("operations")(query))[0] ?? null,
+      },
       xeroObjectLink: { findMany: many("links") },
       bookingModification: { findUnique: async ({ where }: { where: { id: string } }) => db.changes.find((row) => row.id === where.id) ?? null },
       manualRefundTask: { findUnique: async () => db.lateCaptureTask },
@@ -27,6 +30,7 @@ vi.mock("@/lib/prisma", async () => {
   };
 });
 
+import { prisma } from "@/lib/prisma";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
@@ -35,10 +39,13 @@ import {
   planSupplementaryInvoiceRetry,
   SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
+  sourceLeavesCardPaymentOut,
+  supplementaryInvoiceIsSending,
   supplementaryInvoiceRetryRefusal,
 } from "@/lib/xero-supplementary-invoice-retry-source";
 
 const BOOKING = "booking-1";
+const CARD = "If the member has already paid this charge by card and has not been refunded, do not ask them to pay it again.";
 /** The change the combined invoice is anchored on ($50), and the other one it bills ($40). */
 const FIRST = "edit-first";
 const SECOND = "edit-second";
@@ -253,7 +260,7 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
     for (const marked of [retriedFifty, fifty]) {
       Object.assign(marked, { replayable: false });
       const reason = await refusal(thirty);
-      expect(reason).toContain(`operation ${marked.id}, which does, was marked non-replayable`);
+      expect(reason).toContain(`Operation ${marked.id}, which bills more, was marked non-replayable`);
       expect(reason).toContain("raise the invoice by hand in Xero");
       Object.assign(marked, { replayable: true });
     }
@@ -286,6 +293,172 @@ describe("a retry that could bill part of the money, or bill it twice, is refuse
   it("MUTATION: one change's own invoice is not rebuilt from the change once every queued request for it was withdrawn", async () => {
     queued("cancelled", FIRST, 5_000, { status: "CANCELLED" });
     await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain("was withdrawn");
+  });
+});
+
+// A share that settles later queues the change's new, larger total under its own key.
+describe("a larger request for the same change", () => {
+  const fifty = (over: Partial<Row> = {}, extra: Record<string, unknown> = {}) => queued("fifty", FIRST, 5_000, over, extra);
+  const ninety = (over: Partial<Row> = {}, extra: Record<string, unknown> = {}) => queued("ninety", FIRST, 9_000, over, extra);
+  const SENT = { status: "SUCCEEDED", xeroObjectId: "invoice-90" } as Partial<Row>;
+
+  it.each([
+    ["sent on its queued row", () => ninety(SENT), "ninety"],
+    ["left PARTIAL on its queued row", () => ninety({ status: "PARTIAL" }), "ninety"],
+    ["sent on a retry, its queued row still FAILED", () => [ninety(), attempt("ninety-again", FIRST, 9_000, SENT)], "ninety-again"],
+    ["sent on a retry, a later retry FAILED", () => [ninety(), attempt("ninety-again", FIRST, 9_000, SENT), attempt("ninety-last", FIRST, 9_000)], "ninety-again"],
+  ])("MUTATION: %s and then voided: the $50.00 is never sent in its place", async (_how, larger, id) => {
+    const retried = fifty();
+    larger();
+    link(FIRST, { status: "VOIDED" });
+    await expect(refusal(retried)).resolves.toContain(`A larger Xero invoice for this booking change was already sent (operation ${id})`);
+  });
+
+  it("MUTATION: the larger request wins over a stale smaller one that failed after it", async () => {
+    const retried = queued("thirty", FIRST, 3_000);
+    ninety();
+    fifty();
+    const reason = await refusal(retried);
+    expect(reason).toContain("Retry operation ninety instead, which bills more.");
+    expect(reason).toMatch(/^This attempt bills less than another request for this booking change/);
+  });
+
+  it("MUTATION: the $90.00 itself goes out in full after the $50.00 was sent and voided", async () => {
+    fifty({ status: "SUCCEEDED", xeroObjectId: "invoice-50" });
+    link(FIRST, { status: "VOIDED" });
+    await expect(replayedCents(ninety())).resolves.toBe(9_000);
+  });
+
+  it.each([
+    ["sent", { status: "SUCCEEDED", xeroObjectId: "invoice-50" }],
+    ["failed", {}],
+  ] as [string, Partial<Row>][])("MUTATION: an equal total under another price and fee split stops nothing (%s)", async (_how, over) => {
+    const retried = fifty();
+    const key = buildXeroSupplementaryInvoiceKey({ localModel: "BookingModification", localId: FIRST, priceDiffCents: 4_000, changeFeeCents: 1_000 });
+    queued("other-split", FIRST, 5_000, { correlationKey: key, ...over }, { priceDiffCents: 4_000, changeFeeCents: 1_000 });
+    await expect(replayedCents(retried)).resolves.toBe(5_000);
+  });
+
+  it("MUTATION: one made by hand answers first, however long ago it was marked, and whatever became of its other attempts", async () => {
+    ninety({ manuallyResolvedAt: new Date("2026-06-19T00:00:00.000Z") });
+    attempt("ninety-again", FIRST, 9_000, SENT);
+    await expect(refusal(fifty())).resolves.toContain("already marked as made by hand in Xero (operation ninety)");
+  });
+
+  it.each(["CANCELLED", "SKIPPED"])("MUTATION: one withdrawn whole (%s) stops nothing, and the next larger still does", async (status) => {
+    const retried = fifty();
+    ninety({ status: status as never });
+    await expect(replayedCents(retried)).resolves.toBe(5_000);
+    queued("seventy", FIRST, 7_000, { status: "SUCCEEDED", xeroObjectId: "invoice-70" });
+    await expect(refusal(retried)).resolves.toContain("already sent (operation seventy)");
+  });
+
+  it("MUTATION: one that finished without raising an invoice is refused in its own words", async () => {
+    const retried = fifty();
+    ninety({ status: "SUCCEEDED" });
+    await expect(refusal(retried)).resolves.toContain("A larger request for this booking change (operation ninety) finished without raising an invoice");
+  });
+
+  it("MUTATION: one whose amount cannot be read is never called larger", async () => {
+    const retried = fifty();
+    attempt("unread", FIRST, 9_000, SENT);
+    await expect(replayedCents(retried)).resolves.toBe(5_000);
+  });
+
+  it("MUTATION: an attempt whose own amount is not known is sent to the largest request still stored, and never told it bills more", async () => {
+    ninety();
+    queued("seventy", FIRST, 7_000);
+    const reason = await refusal(attempt("orphan", FIRST, 6_000));
+    expect(reason).toContain("Retry operation ninety instead, which bills an amount that is still stored.");
+    expect(reason).not.toMatch(/larger|bills more|bills less/);
+  });
+
+  it("MUTATION: a rebuild from the change is refused, too, once a larger request was sent", async () => {
+    ninety(SENT);
+    await expect(refusal(attempt("legacy", FIRST, 5_000))).resolves.toContain("already sent (operation ninety)");
+  });
+});
+
+describe("a card payment already taken", () => {
+  const unpaid = { recordPayment: false };
+  const larger = { status: "SUCCEEDED", xeroObjectId: "invoice-90" } as Partial<Row>;
+  const retried = (extra: Record<string, unknown>) => queued("fifty", FIRST, 5_000, {}, extra);
+  const cases: [string, (extra: Record<string, unknown>) => Row][] = [
+    ["made by hand", (extra) => (attempt("by-hand", FIRST, 5_000, { manuallyResolvedAt: new Date("2026-06-25T00:00:00.000Z") }), retried(extra))],
+    ["already in Xero", (extra) => (link(FIRST), retried(extra))],
+    ["sent before", (extra) => (attempt("sent", FIRST, 5_000, larger), retried(extra))],
+    ["the other is not replayable", (extra) => (queued("ninety", FIRST, 9_000, { replayable: false }, extra), retried(extra))],
+    ["a larger one was sent", (extra) => (queued("ninety", FIRST, 9_000, larger, extra), retried(extra))],
+    ["a larger one raised nothing", (extra) => (queued("ninety", FIRST, 9_000, { status: "SUCCEEDED" }, extra), retried(extra))],
+  ];
+
+  it.each(cases)("MUTATION: %s: named, unless the requests concerned record no payment", async (_which, arrange) => {
+    await expect(refusal(arrange({}))).resolves.toContain(CARD);
+    db.operations = [];
+    db.links = [];
+    await expect(refusal(arrange(unpaid))).resolves.not.toContain("by card");
+  });
+
+  it("MUTATION: named where only one of the two requests records no payment, and where none survives", async () => {
+    queued("ninety", FIRST, 9_000, larger, unpaid);
+    await expect(refusal(retried({}))).resolves.toContain(CARD);
+    db.operations = [];
+    link(FIRST);
+    await expect(refusal(attempt("legacy", FIRST, 5_000))).resolves.toContain(CARD);
+  });
+
+  it("MUTATION: always named where the request was withdrawn or its amount is lost, never on a second ask's lost amounts", async () => {
+    queued("queued-fifty", FIRST, 5_000, { status: "SKIPPED" }, unpaid);
+    await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain(CARD);
+    db.operations = [];
+    queued("cancelled", FIRST, 5_000, { status: "CANCELLED" }, unpaid);
+    await expect(refusal(attempt("retried", FIRST, 5_000))).resolves.toContain(CARD);
+    db.operations = [];
+    combined({ status: "CANCELLED" }, unpaid);
+    await expect(refusal(attempt("fifty", FIRST, 5_000))).resolves.toContain(CARD);
+    db.operations = [];
+    await expect(refusal(attempt("orphan", FIRST, 9_000))).resolves.toContain(CARD);
+    expect(SECOND_ASK_AMOUNTS_LOST_REASON).not.toContain("card");
+  });
+
+  it("MUTATION: an invoice in Xero is to be voided only where no payment is recorded on it", async () => {
+    link(FIRST);
+    const reason = await refusal(retried({}));
+    expect(reason).toContain("If it bills less and a payment is recorded on it, leave it, invoice the rest by hand in Xero");
+    expect(reason).toContain("If it bills less and no payment is recorded on it, you can instead void it in Xero");
+  });
+
+  it("MUTATION: a request that names one but records none is told apart from a bank transfer's", async () => {
+    const leavesOut = async (operation: Row) => sourceLeavesCardPaymentOut((await findSupplementaryRetrySource(operation))!);
+    await expect(leavesOut(retried({ paymentIntentId: "pi_50", ...unpaid }))).resolves.toBe(true);
+    await expect(leavesOut(combined({}, unpaid))).resolves.toBe(true);
+    await expect(leavesOut(combined())).resolves.toBe(false);
+    await expect(leavesOut(retried(unpaid))).resolves.toBe(false);
+  });
+});
+
+it("MUTATION: a row waiting for the member's card payment says so, instead of asking the officer to wait for a send", async () => {
+  const operation = queued("fifty", FIRST, 5_000);
+  queued("waiting", FIRST, 9_000, { status: "WAITING_PAYMENT" });
+  await expect(refusal(operation)).resolves.toBe(
+    "Another Xero invoice for this booking change is waiting for the member's card payment (operation waiting), so retrying this one could bill the member twice. It can go to Xero only once that payment is made.",
+  );
+});
+
+describe("marking an attempt non-replayable while its invoice is being sent", () => {
+  const sending = (operation: Row) => supplementaryInvoiceIsSending(prisma as never, operation);
+
+  it.each([["PENDING", true], ["RUNNING", true], ["WAITING_PAYMENT", false], ["FAILED", false]])("MUTATION: another row sharing the key that is %s", async (status, expected) => {
+    combined({ status: status as never });
+    await expect(sending(attempt("retried", FIRST, 9_000))).resolves.toBe(expected);
+  });
+
+  it("MUTATION: never itself, another amount, a row with no key or another document", async () => {
+    const alone = combined({ status: "RUNNING" });
+    await expect(sending(alone)).resolves.toBe(false);
+    await expect(sending(attempt("fifty", FIRST, 5_000))).resolves.toBe(false);
+    await expect(sending(attempt("unkeyed", FIRST, 9_000, { correlationKey: null }))).resolves.toBe(false);
+    await expect(sending(attempt("note", FIRST, 9_000, { entityType: "CREDIT_NOTE" }))).resolves.toBe(false);
   });
 });
 
