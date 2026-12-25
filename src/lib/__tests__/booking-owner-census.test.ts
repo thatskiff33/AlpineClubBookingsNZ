@@ -1018,6 +1018,12 @@ const UNROOTED_ORGANISATION_SELECTIONS: readonly string[] = [
   // `operation.booking` relation; Booking declares `organisation`.
   "src/lib/dashboard-refund-matches.ts::organisation: { select: { name: true, email: true } },#0",
   "src/lib/diagnostics/tools/packs/booking-evidence.ts::organisation: { select: { name: true, email: true } },#0",
+  // ALP-1126: `RELEASED_CHILD_SELECT`, what a group joiner's released place is
+  // read with (three inline copies in the settlement clean-up before). Verified
+  // by hand: written `satisfies Prisma.BookingSelect`, read back through
+  // `Prisma.BookingGetPayload`, and passed as `select` to `booking.findMany`;
+  // Booking declares `organisation`.
+  "src/lib/group-settlement-release.ts::organisation: { select: { name: true, email: true } },#0",
   // #3740: `resolveManualRefundTask`'s select, moved out of that module to keep
   // it in budget. Verified by hand: written through
   // `Prisma.validator<Prisma.ManualRefundTaskSelect>()`, and `organisation` sits
