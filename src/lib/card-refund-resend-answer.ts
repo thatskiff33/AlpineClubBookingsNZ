@@ -16,7 +16,7 @@ import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-cons
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import { sumRefundCreditNoteCoverageOfRowsCents } from "@/lib/xero-resolved-in-xero-fences";
 
 /**

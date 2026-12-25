@@ -15,14 +15,13 @@ import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWith
 import {
   debtView,
   followDashboardAnswersInJournal,
-  markSlice,
   refundsMarkedOnPayment,
   settleListedDashboardRefunds,
   sliceResendsAFailure,
-  writeAnsweredPlan,
   writeDecisions,
   type StoredAnswer,
 } from "@/lib/card-refund-dashboard-answer-store";
+import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_PAYMENT_SELECT,

@@ -7,7 +7,7 @@
  * this transaction. When the table is not on the client, every function here
  * does nothing, so a build from before the migration keeps today's hold.
  */
-import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
 import {
@@ -26,6 +26,7 @@ import {
 } from "@/lib/card-refund-dashboard-answer-release";
 import { cardRefundDoorOf } from "@/lib/card-refund-own-note-share";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
+import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-plan-write";
 import { DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, DeadCardRefundActionError } from "@/lib/card-refund-dead-row";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
 import { oweDashboardRefundMatchedAlerts } from "@/lib/dashboard-refund-match-alert";
@@ -42,7 +43,6 @@ import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS, type
 import { isRecordedRefundStatus, isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { postCardRefundCash, resolveBookingMoneyPostingContext, type BookingJournalContext } from "@/lib/member-money/doors";
 import { prisma } from "@/lib/prisma";
-import { onPlanWhere } from "@/lib/refused-card-refund-retry";
 
 export type ListedDashboardRefund = {
   id: string;
@@ -191,36 +191,6 @@ export function sliceResendsAFailure(
 ): boolean {
   const slice = sliceIndex === null ? undefined : plan?.[sliceIndex];
   return slice ? cardRefundSliceFailedRefundIds(operation, slice).length > 0 : false;
-}
-
-/**
- * The one write of an answer's mark, for the automatic match and an officer's
- * answer: a compare-and-set on the status, attempts and plan read. It never
- * closes the row (INV-PAY-149): an exhausted row whose every slice is marked
- * is closed with Nothing left owed, under lock(1). False when the claim lost.
- */
-export async function writeAnsweredPlan(
-  tx: Pick<Prisma.TransactionClient, "paymentRecoveryOperation">,
-  operation: { id: string; status: string; attempts: number; allocationPlan: Prisma.JsonValue },
-  plan: readonly RefundAllocationSlice[],
-): Promise<boolean> {
-  const written = await tx.paymentRecoveryOperation.updateMany({
-    where: {
-      id: operation.id,
-      status: operation.status as PaymentRecoveryOperationStatus,
-      attempts: operation.attempts,
-      ...onPlanWhere(operation.allocationPlan),
-    },
-    data: { allocationPlan: plan as unknown as Prisma.InputJsonValue },
-  });
-  return written.count === 1;
-}
-
-export function markSlice(plan: RefundAllocationSlice[], index: number, refundId: string): RefundAllocationSlice[] | null {
-  const slice = plan[index];
-  if (!slice) return null;
-  if (slice.madeRefundId && slice.madeRefundId !== refundId) return null;
-  return plan.map((each, at) => (at === index ? { ...each, madeRefundId: refundId } : each));
 }
 
 async function auditAnswer(

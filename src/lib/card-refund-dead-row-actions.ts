@@ -20,7 +20,8 @@ import {
   DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING,
   DEAD_CARD_REFUND_CLOSED,
 } from "@/lib/card-refund-dead-row";
-import { markSlice, sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
+import { sliceResendsAFailure } from "@/lib/card-refund-dashboard-answer-store";
+import { markSlice } from "@/lib/card-refund-plan-write";
 import { deadRowClaimWhere, lockDeadCardRefundRow, type DeadCardRefundRowRefusals } from "@/lib/card-refund-dead-row-lock";
 import {
   DEAD_CARD_REFUND_OTHER_BOOKING_REFUSAL,
