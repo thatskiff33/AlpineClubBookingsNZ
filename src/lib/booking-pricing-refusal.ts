@@ -11,9 +11,9 @@ export const isPricingRefusal = (error: unknown): boolean =>
   error instanceof MembershipTypeBookingPolicyError || error instanceof MissingNightlyRateError;
 
 /**
- * What a policy-exception approval throws for `error`: a guest-night with no rate
- * as the officer's refusal, since they can set it, and anything else unchanged.
- * Either rolls the approval back.
+ * What an officer's own write throws for `error`: a guest-night with no rate as a
+ * 400 in the officer's words, since they can set it, and anything else unchanged.
+ * Either rolls the write back. `refusal` is what could not be done.
  */
-export const missingRateForOfficer = (error: unknown): unknown =>
-  error instanceof MissingNightlyRateError ? new ApiError(missingNightlyRateOfficerMessage(), 400) : error;
+export const missingRateForOfficer = (error: unknown, refusal?: string): unknown =>
+  error instanceof MissingNightlyRateError ? new ApiError(missingNightlyRateOfficerMessage(refusal), 400) : error;

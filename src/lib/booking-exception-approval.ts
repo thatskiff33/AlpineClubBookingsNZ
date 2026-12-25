@@ -41,7 +41,7 @@ import { sendBookingPolicyExceptionApprovedEmail } from "@/lib/email";
 import { BOOKABLE_AGE_TIER_VALUES } from "@/lib/age-tier-schema";
 import { getNonMemberHoldPolicy } from "@/lib/cancellation";
 import { calculateBookingHoldDecision } from "@/lib/policies/booking-route-decisions";
-import { missingRateForOfficer } from "@/lib/booking-edit-pricing-refusal";
+import { missingRateForOfficer } from "@/lib/booking-pricing-refusal";
 import {
   DEFAULT_BOOKING_PAYMENT_METHOD,
   type BookingPaymentMethod,

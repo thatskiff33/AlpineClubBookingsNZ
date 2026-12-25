@@ -75,7 +75,7 @@ import { createModificationAdditionalPaymentIntent } from "@/lib/booking-modific
 import { additionalAskEmailTerms } from "@/lib/additional-ask-email-terms";
 import { xeroBilledIncrease } from "@/lib/primary-invoice-bills-increase";
 import logger from "@/lib/logger";
-import { isPricingRefusal } from "@/lib/booking-edit-pricing-refusal";
+import { isPricingRefusal } from "@/lib/booking-pricing-refusal";
 import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import { requiredNightPriceCents } from "@/lib/required-price-cents";
 import { parseJsonRequestBody } from "@/lib/api-json";
