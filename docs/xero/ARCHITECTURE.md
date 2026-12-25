@@ -2464,7 +2464,8 @@ cash NOT already minted for the other (a defensive invariant — no app flow
 produces that shape; the remaining-cash read-back happens inside each payment's
 reconcile transaction under the shared advisory lock, so it stays idempotent
 under retry, and a capped mint raises the same loud alert, never a silent
-overmint). The late-capacity-failure cancel also restores the booking's applied
+overmint). An organisation's booking is credited by neither arm: both raise one
+hand-back task instead (ALP-1111, below). The late-capacity-failure cancel also restores the booking's applied
 account credit in full, under the per-member credit-ledger lock and only once
 no applied-credit deallocation is unconverged (#3792). The inbound credit-note
 sync then leaves that booking's member ledger alone: a later de-allocation or
@@ -2761,14 +2762,29 @@ cancelled:
 - cash settled for an organisation's booking whose beds are gone, which that
   settle cancels.
 
-The last two put on the rows only what fits beside the cash to be handed back, so
-recording the hand-back is never refused because of it. If the last cannot read how
-much cash arrived it keeps no room for it, since it raises no hand-back task.
+The last two are one rule, `handBackOrganisationLateCash` (ALP-1111): the same
+hand-back task and, only where the booking's charge is already in the money
+journal, the same refund debt. Neither gives account credit or queues an
+account-credit note, because an organisation has no account to hold it. They
+put on the rows only what fits beside the cash to be handed back, so recording
+the hand-back is never refused because of it. When Xero says cash arrived but not
+how much, the task is for the receipt less the invoice corrections: $200 where a
+$300 invoice was corrected by $100. That takes off the larger of what the invoice
+lists and what the app has stored, never both, because they are usually two
+readings of the same notes. An invoice that carries several payments lists no
+share for each, so only the stored figure counts there. **With no cash figure
+from Xero the amount is only an estimate**, and can be too high or too low: for
+example when the price was raised before the invoice was made, or when part of a
+correction sits on another booking's invoice. That is why the task and the alert
+say nobody has read that figure and tell the officer to check the bank statement
+before anyone pays or closes it, as they do when only part of the cash could be
+read. If a different amount arrived, the task is dismissed as raised in error and
+the credit note is raised by hand.
 
 **Limits.** Four corrections are never put on the rows: one first counted after
 the cancel; one counted when cash is settled for a member's booking that is
 cancelled, before or by that settle (the cash becomes account credit and writes
-no row); one counted when cash is settled for a cancelled organisation's booking
+no row); one counted when cash is settled for an organisation's booking already cancelled
 whose payment has a part-payment review, open or closed (the cash goes to that
 review, so no hand-back task is raised); and one on a transfer refunded in full
 that an earlier release cancelled. A refund on a row, written before or after

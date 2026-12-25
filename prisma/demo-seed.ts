@@ -68,6 +68,7 @@ import {
   CHANGE_REQUEST_FINISHED_BOOKING_ID,
   CHANGE_REQUEST_FINISHED_WINDOW,
   CHANGE_REQUEST_FREE_TEXT_ID,
+  EXCEPTION_APPROVAL_REQUESTERS,
   EXCEPTION_REQUESTERS,
   PAID_PROMO_BOOKING_ID,
   UNRECONCILED_BOOKING_ID,
@@ -1047,8 +1048,12 @@ async function main() {
     "5552002",
   );
 
-  // ALP-1097 — the booking-rule exception spec's members, one per attempt.
-  for (const [index, requester] of EXCEPTION_REQUESTERS.entries()) {
+  // ALP-1097, ALP-1106 — the two booking-rule exception specs' members, one per
+  // attempt of each.
+  for (const [index, requester] of [
+    ...EXCEPTION_REQUESTERS,
+    ...EXCEPTION_APPROVAL_REQUESTERS,
+  ].entries()) {
     await seedConfirmedPaidMember(
       emailLocalPart(requester.email),
       requester.firstName,

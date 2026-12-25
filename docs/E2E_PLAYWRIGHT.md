@@ -344,9 +344,11 @@ local `DATABASE_URL`, and no non-demo member emails), shared with the specs thro
   **complete, self-confirmed profile** so she can create a booking through the
   API without the member-details gate. (alice is intentionally left with an
   unconfirmed profile so `booking.spec.ts` keeps exercising that gate, #1124.)
-- **Exception-request members** (`EXCEPTION_REQUESTERS`, ALP-1097): three
-  members seeded like `wanda-waitlist@`, one per Playwright attempt of
-  `member-policy-exception-requests.spec.ts`. No other spec signs in as them.
+- **Exception-request members** (`EXCEPTION_REQUESTERS`, ALP-1097, and
+  `EXCEPTION_APPROVAL_REQUESTERS`, ALP-1106): two lists of three members seeded
+  like `wanda-waitlist@`, one member per Playwright attempt of
+  `member-policy-exception-requests.spec.ts` and of
+  `policy-exception-approval.spec.ts`. No other spec signs in as them.
 - **`lyle-lockedout@demo.alpineclub.test`** (#2779) — a member with the same
   complete, self-confirmed profile as `wanda-waitlist@` but an **UNPAID**
   current-season subscription, and a `xeroContactId` so the create route reaches
@@ -804,9 +806,12 @@ Four rules follow, and a new spec must satisfy all four:
   send five booking-policy exception requests in 24 hours, refused sends
   included, and one full run of `member-policy-exception-requests.spec.ts` sends
   all five. A retry signed in as the same member is therefore refused with a 429
-  part way, once an earlier attempt has sent anything (ALP-1097). Seed one member
-  per attempt and pick it with `testInfo.retry`, as that spec does with
-  `EXCEPTION_REQUESTERS`; never raise or bypass the product's limit.
+  part way, once an earlier attempt has sent anything (ALP-1097).
+  `policy-exception-approval.spec.ts` sends two, so only its third attempt ran
+  out (ALP-1106): count the sends of all three attempts, not of one. Seed one
+  member per attempt and pick it with `personaForAttempt(members,
+  testInfo.retry)`, as both specs do from their own list; never raise or bypass
+  the product's limit.
 
   **Configuration a spec stands up counts as state too.** A spec that creates a
   booking rule in order to break it must take that rule back down, or its own
