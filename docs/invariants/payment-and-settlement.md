@@ -5251,13 +5251,13 @@ One live answer per Stripe dashboard refund.
 
 - **One press of a create button makes at most one booking** (ALP-1093). The
   booking wizard and the booking desk send a random key with every Confirm,
-  waitlist and draft press; a repeat answers with the first booking's id, status
-  and amount owed, never its row.
+  waitlist and draft press; a repeat answers with the first booking's id, status,
+  amount owed and Group Trip flag, never its row.
 - **`BookingCreateRequest`** holds the key, scoped to whoever pressed, and is
-  written in the booking's own transaction. Its unique pair is the last guard.
+  written in the booking's transaction. Its unique pair is the last guard.
   Never pruned, it outlives a deleted draft. A split's child gets no row.
 - **One lookup, `lookUpAttempt`**, runs before any refusal, under the lodge
-  capacity lock, and before a refusal or fault leaves.
+  lock, and before a refusal or fault leaves.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
   never merged; only an officer is told whose booking it was. The ask, stored as
   a keyed digest, is the whole request plus the price and credit choice shown,
@@ -5266,7 +5266,7 @@ One live answer per Stripe dashboard refund.
 - **The page keeps one key until the server has answered for it**
   (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
   request, any other refusal, a 503, a lost reply, a wizard reload and a reply
-  landing after the member left all keep it.
+  landing after the member left keep it.
 - **While another press's reply is missing, no message says nothing was saved.**
 - **It is not a duplicate-booking rule**: two keys make two bookings.
 - **Limits.** A request with no key (an older page, a plain-HTTP page, an AI
