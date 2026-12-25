@@ -11,7 +11,7 @@ import {
   realdbFilesForShard,
   realdbFilesToRun,
 } from "../../../scripts/ci/realdb-files.mjs";
-import { jobBlock, stepBlock, verifyPolledJobs } from "./helpers/ci-workflow";
+import { jobBlock, stepBlock, VERIFY_GATE, verifyPolledJobs } from "./helpers/ci-workflow";
 import { importedTestFiles } from "./helpers/imported-test-files";
 import { stripComments } from "./support/strip-comments";
 import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
@@ -103,9 +103,13 @@ function ownJobProblems({ file, job: id }: (typeof OWN_JOB_FILES)[number], jobs:
       problems.push(`"${id}" does not set RUN_CONCURRENCY_RACE_TESTS=1`);
     }
     const check = `node scripts/ci/check-realdb-ran.mjs ${runs[runAt]!.slice(command.length)} --job ${id}`;
-    if (runs.indexOf(check) <= runAt) problems.push(`"${id}" does not check afterwards that ${file} really ran`);
+    const checkAt = runs.indexOf(check);
+    if (checkAt <= runAt) problems.push(`"${id}" does not check afterwards that ${file} really ran`);
+    // Another key, such as a `shell:` that ignores its script, could make either step do nothing.
+    const extra = [runAt, checkAt].flatMap((at) => Object.keys(steps[at] ?? {})).filter((key) => !["name", "env", "run"].includes(key));
+    if (extra.length > 0) problems.push(`"${id}" runs or checks ${file} in a step with \`${extra.join("`, `")}\``);
   }
-  for (const key of ["if", "needs", "continue-on-error", "strategy"]) {
+  for (const key of ["if", "needs", "continue-on-error", "strategy", "defaults"]) {
     if (own[key] !== undefined) problems.push(`"${id}" has a job-level \`${key}\``);
   }
   if (steps.some((step) => step.if !== undefined || step["continue-on-error"] !== undefined)) {
@@ -175,7 +179,11 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     expect(problemsAfter((own) => { own.steps.at(-1)!.run = String(own.steps.at(-1)!.run).replace("race-protocol-report", "other-report"); })).toEqual(notChecked);
     expect(problemsAfter((own) => { runOf(own).env = {}; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" does not set RUN_CONCURRENCY_RACE_TESTS=1`]);
     expect(problemsAfter((own) => { own.if = "false"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a job-level \`if\``]);
-    expect(problemsAfter((own) => { own.steps.at(-1)!["continue-on-error"] = "true"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a conditional or advisory step`]);
+    expect(problemsAfter((own) => { own.steps[0]!["continue-on-error"] = "true"; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a conditional or advisory step`]);
+    for (const at of [-1, -2]) {
+      expect(problemsAfter((own) => { own.steps.at(at)!.shell = 'bash -c "true {0}"'; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" runs or checks ${file} in a step with \`shell\``]);
+    }
+    expect(problemsAfter((own) => { own.defaults = { run: { shell: 'bash -c "true {0}"' } }; })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" has a job-level \`defaults\``]);
     expect(problemsAfter((own, jobs) => {
       for (const step of jobs.verify!.steps ?? []) step.run = String(step.run ?? "").replace(` --job "${String(own.name)}"`, "");
     })).toEqual([`"${RACE_PROTOCOL_JOB_ID}" is not required: verify's poll does not name it`]);
@@ -287,7 +295,7 @@ describe("every real-PostgreSQL suite runs in CI (#4458)", () => {
     const verify = withoutComments(jobBlock(ci, "verify"));
     const poll = verify
       .split("\n")
-      .filter((line) => line.includes("node scripts/ci/require-test-shards.mjs"));
+      .filter((line) => line.includes(VERIFY_GATE));
     expect(poll, "verify has exactly one gate poll").toHaveLength(1);
     // The poll's shard count matching the matrix's is pinned, with the gate's
     // behaviour, in `require-test-shards.test.mjs`.

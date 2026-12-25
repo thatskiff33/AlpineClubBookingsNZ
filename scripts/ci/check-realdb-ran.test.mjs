@@ -123,11 +123,14 @@ describe("the real-PostgreSQL jobs' did-it-really-run check (#4458)", () => {
     const ok = run([result(file, "passed", "passed")], ...job);
     expect(ok.status).toBe(0);
     expect(ok.stdout).toContain(`All 1 real-PostgreSQL files (--job ${RACE_PROTOCOL_JOB_ID}) ran`);
-    // RUN_CONCURRENCY_RACE_TESTS unset: Vitest itself reports this file as green.
     const skipped = run([result(file, "skipped", "skipped")], ...job);
     expect(skipped.status).toBe(1);
     expect(skipped.stderr).toContain(`${file}: no test passed`);
-    expect(run([result(file, "passed", "skipped")], ...job).status).toBe(1);
+    // RUN_CONCURRENCY_RACE_TESTS unset: the file's few checks that need no database
+    // pass, the rest skip, and Vitest itself reports it as green.
+    const gateUnset = run([result(file, "passed", "skipped", "skipped")], ...job);
+    expect(gateUnset.status).toBe(1);
+    expect(gateUnset.stderr).toContain(`${file}: 2 of 3 tests did not run`);
     expect(run([result(A, "passed")], ...job).status).toBe(1);
     // A job with no file of its own is a usage error, never a pass over no files.
     expect(run([result(file, "passed")], "--job", "realdb-all").status).toBe(2);

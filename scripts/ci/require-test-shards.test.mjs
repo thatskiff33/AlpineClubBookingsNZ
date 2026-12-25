@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { BaseSequencer } from "vitest/node";
 
-// One home for the race-protocol job's id (INV-SSOT), shared with the TypeScript guards.
-import { RACE_PROTOCOL_JOB_ID } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
+// One home for the race-protocol job's id and the gate's command (INV-SSOT), shared with the TypeScript guards.
+import { RACE_PROTOCOL_JOB_ID, VERIFY_GATE as GATE } from "../../src/lib/__tests__/helpers/ci-workflow.ts";
 import { parseWorkflowYaml } from "../lib/workflow-yaml.mjs";
 import { escapeRegex } from "./escape-regex.mjs";
 import { parseArtifactWaitArgs } from "./wait-for-run-artifacts.mjs";
@@ -46,7 +46,6 @@ const REALDB_LABEL = realdbJob.name.endsWith(MATRIX_NAME_SUFFIX) ? realdbJob.nam
 const realdbShard = (index, conclusion = "success", status = "completed") => ({ name: `${REALDB_LABEL} (${index}/${EXPECTED_SHARD_COUNT})`, status, conclusion });
 const realdbPassed = () => Array.from({ length: EXPECTED_SHARD_COUNT }, (_, i) => realdbShard(i + 1));
 
-const GATE = "node scripts/ci/require-test-shards.mjs";
 // The jobs `verify` names by `--job`, each succeeded: typecheck, lint and the build
 // (#4425), and the advisory-lock race protocol's own job (#5672).
 const SINGLE_JOB_IDS = ["typecheck", "lint", "build", RACE_PROTOCOL_JOB_ID];
