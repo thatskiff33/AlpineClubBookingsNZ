@@ -2238,8 +2238,7 @@ same rule for one booking).
   - `processing`: the card path's `PAYMENT_PROCESSING` 409;
   - `succeeded`: reconciled through the card path's apply, whatever the total
     now is, and never invoiced: it settles the bill it paid, or is refunded;
-  - unreadable: a 503 saying nothing was invoiced, and to contact the club if it
-    keeps happening. One Stripe says this account
+  - unreadable: a 503 saying nothing was invoiced. One Stripe says this account
     does not hold is not unreadable, and is replaced; its message is the only
     signal, so an unnamed wrong-account key reads the same;
   - anything else is unpaid or cancelled: the invoice replaces it, and the
