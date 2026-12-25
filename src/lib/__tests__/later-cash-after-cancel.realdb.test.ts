@@ -17,7 +17,7 @@ import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
-import { organisationLateCash } from "./support/organisation-late-cash";
+import { ORGANISATION_LATE_CASH_REASON_V0_15, organisationLateCash } from "./support/organisation-late-cash";
 
 /** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
 vi.mock("@/lib/stripe", async (importOriginal) =>
@@ -264,6 +264,14 @@ async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt
       expect(await tasksNow()).toHaveLength(2);
     });
 
+    it("MUTATION TASK FROM AN OLDER RELEASE: an organisation's first task raised by v0.15.0 still counts, so its second transfer owes 180 dollars", async () => {
+      await cancelledUnpaid("ORGANISATION");
+      await deliverCash(12_000);
+      await prisma.manualRefundTask.updateMany({ where: { bookingId: BOOKING_ID }, data: { reason: ORGANISATION_LATE_CASH_REASON_V0_15 } });
+      await deliverCash(30_000);
+      expect((await tasksNow()).map((task) => task.amountCents)).toEqual([12_000, 18_000]);
+    });
+
     it.each(OWNERS)("MUTATION CLOSED, %s: every task closes, and Xero is sent one note for each refund, never more than was paid back", async (owner) => {
       await cancelledUnpaid(owner);
       await chargedOnTheJournal();
@@ -288,6 +296,9 @@ async function dismissReviewShowing(shownLateCash: { partPaymentReviewXeroPaidAt
       await deliverCash(30_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 18_000 }]);
       await closeHandBackTask(18_000);
+      // Until the refund's own note is in Xero the stored total may leave the credit out; then it counts both.
+      await fixture.handBackNoteLands(18_000);
+      expect(await paymentFigures()).toEqual({ amountCents: 30_000, refundedAmountCents: 30_000, status: "REFUNDED" });
     });
 
     it.each(OWNERS)("MUTATION KEPT RECEIPT, %s: on a receipt kept at 300 dollars with a 100 dollar correction, 120 and then 200 in cash owes 80 and records no cash twice", async (owner) => {

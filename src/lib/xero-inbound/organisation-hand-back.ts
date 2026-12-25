@@ -70,14 +70,15 @@ const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
 };
 
 /**
- * The sentence every late-cash task carries, and only those: what says a payment settled after its booking could not
- * be kept, for a task raised before ALP-1117 too (`later-cash-hand-back.ts`).
+ * The words in every late-cash task, and only those: what says a payment settled after its booking could not be kept
+ * (`later-cash-hand-back.ts`). Tasks raised before ALP-1111 (v0.15.0 and older) say it in another sentence that also
+ * holds these words, so they are matched, never the whole sentence. Never change them.
  */
-export const ORGANISATION_LATE_CASH_SENTENCE = "An organisation has no account to hold credit, so return the money by hand (#3369).";
+export const ORGANISATION_LATE_CASH_MARK = "by hand (#3369)";
 
 function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
   const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled: its bank transfer arrived when the lodge had no beds left";
-  return `Booking ${storedShortBookingId(bookingId)} ${what}. ${ORGANISATION_LATE_CASH_SENTENCE}${FIGURE_CAUTION[figure]}`.slice(
+  return `Booking ${storedShortBookingId(bookingId)} ${what}. An organisation has no account to hold credit, so return the money ${ORGANISATION_LATE_CASH_MARK}.${FIGURE_CAUTION[figure]}`.slice(
     0,
     MANUAL_REFUND_TASK_REASON_MAX,
   );

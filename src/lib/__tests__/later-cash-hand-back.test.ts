@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { ORGANISATION_LATE_CASH_REASON_V0_15 } from "./support/organisation-late-cash";
 
 const mocks = vi.hoisted(() => ({
   creditedCents: vi.fn(),
@@ -26,13 +27,13 @@ import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-r
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
-import { lateCashCents, ORGANISATION_LATE_CASH_SENTENCE } from "@/lib/xero-inbound/organisation-hand-back";
+import { lateCashCents, ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
 
 type Tasks = Parameters<typeof lateCashHandledCents>[0]["tasks"];
 type Receipts = Parameters<typeof lateCashHandledCents>[0]["receipts"];
 
 const task = (cents: number, overrides: Record<string, unknown> = {}) =>
-  ({ kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. ${ORGANISATION_LATE_CASH_SENTENCE}`, ...overrides }) as Tasks[number];
+  ({ kind: "CANCELLED_BOOKING_HAND_BACK", status: "OPEN", occurrenceKey: null, partPaymentReviewPaymentId: null, amountCents: cents, raisedAmountCents: cents, reason: `Booking X. So return the money ${ORGANISATION_LATE_CASH_MARK}.`, ...overrides }) as Tasks[number];
 const receipt = (amountCents: number, reason: string | null = IB_RECEIPT_FROM_CASH_REASON, overrides: Record<string, unknown> = {}) =>
   ({ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason, amountCents, ...overrides }) as Receipts[number];
 const handled = (creditedCents: number, tasks: Tasks, receipts: Receipts = []) => lateCashHandledCents({ creditedCents, tasks, receipts });
@@ -58,6 +59,10 @@ describe("what a cancellation already credited or handed back (ALP-1117)", () =>
 
   it.each(["OPEN", "COMPLETED", "DISMISSED"])("MUTATION: counts a task that is %s", (status) => {
     expect(handled(0, [task(12_000, { status })])).toBe(12_000);
+  });
+
+  it("MUTATION: knows a late-cash task raised by v0.15.0 or older, whose sentence was another", () => {
+    expect(handled(0, [task(12_000, { reason: ORGANISATION_LATE_CASH_REASON_V0_15 })])).toBe(12_000);
   });
 
   it("MUTATION: counts a dismissed hand-back and the approved request that paid it once, at the larger", () => {

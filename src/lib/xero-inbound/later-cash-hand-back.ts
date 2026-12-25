@@ -44,7 +44,7 @@ import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { formatCents } from "@/lib/utils";
 import { IB_LATER_CASH_REASON, isCapturedInternetBankingPrimary, isStoredFigureBankReceipt, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
-import { ORGANISATION_LATE_CASH_SENTENCE } from "@/lib/xero-inbound/organisation-hand-back";
+import { ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 export type LaterCash = {
@@ -70,9 +70,9 @@ type ReceiptRow = { kind: PaymentTransactionKind; source: PaymentSource; status:
 
 const sumCents = (cents: readonly number[]) => cents.reduce((sum, value) => sum + value, 0);
 
-/** A task raised because a transfer arrived too late: a later one's, by its key, or an organisation's first, by its sentence. */
+/** A task raised because a transfer arrived too late: a later one's, by its key, or an organisation's first, by its words. */
 function isLateCashTask(task: HandBackTaskRow): boolean {
-  return (task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false) || task.reason.includes(ORGANISATION_LATE_CASH_SENTENCE);
+  return (task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false) || task.reason.includes(ORGANISATION_LATE_CASH_MARK);
 }
 
 /**
@@ -188,7 +188,7 @@ export async function oweLaterCashAfterCancel(
     select: { id: true },
   });
   // #4516 (M4d): the owner is read plainly, with no Payment -> booking edge (INV-LOCK-002). It cannot move: a member
-  // merge takes this booking's lodge key and its owner's credit key first, and the settle holds both.
+  // merge takes the owner's credit key first, and the settle holds it; no merge moves an organisation's booking.
   if (journal) {
     await postHandBackObligation(tx, journal, { bookingId: payment.bookingId, taskId: task.id, amountCents: cents, origin: "XERO", debtorRead: "plain" });
   }

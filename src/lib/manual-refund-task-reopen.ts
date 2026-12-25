@@ -100,9 +100,9 @@ import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } fr
  *
  * `resolveManualRefundTask` holds no advisory key ACROSS ITS PROVIDER CALL, and
  * that is deliberate: holding the global key across a Stripe round trip is what
- * the bounded-exception rule in `docs/CONCURRENCY_AND_LOCKING.md` forbids (since
- * #3582 an edit review's closure takes `lock(1)` inside its transaction only,
- * released before the call; legacy kinds take none). Reopening makes NO PROVIDER
+ * the bounded-exception rule in `docs/CONCURRENCY_AND_LOCKING.md` forbids (the
+ * closures that do take `lock(1)` take it inside their transaction only,
+ * released before any call: `holdsGlobalLock` there). Reopening makes NO PROVIDER
  * CALL at all, so that exception has nothing to apply to.
  *
  * The global key is still taken first. A reopen puts a settled money question
