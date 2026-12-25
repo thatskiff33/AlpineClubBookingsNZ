@@ -85,6 +85,7 @@ const mocks = vi.hoisted(() => ({
   manualRefundTaskCreate: vi.fn(),
   // #3643: the part-payment review cover, read by its marker.
   manualRefundTaskFindUnique: vi.fn(),
+  manualRefundTaskFindMany: vi.fn(),
   manualRefundTaskUpdateMany: vi.fn(),
   reconcileBedAllocations: vi.fn(),
   // #2576 §9: an inbound Xero PAID is a confirmation, so it records the bounded
@@ -572,6 +573,7 @@ describe("processStoredXeroInboundEvents", () => {
     mocks.txBookingModificationFindMany.mockResolvedValue([]);
     mocks.txLinkFindMany.mockResolvedValue([]);
     mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: null } });
+    mocks.manualRefundTaskFindMany.mockResolvedValue([]);
     mocks.paymentTransactionFindMany.mockResolvedValue([]);
     mocks.txBookingEventFindFirst.mockResolvedValue(null);
     mocks.txBookingEventCreate.mockImplementation(async () => ({ id: "marker-3979" }));
@@ -2991,6 +2993,18 @@ describe("processStoredXeroInboundEvents", () => {
     expect(sendBookingConfirmedEmail).toHaveBeenCalled();
   });
 
+  it("MUTATION UNREAD: the late-capacity-failure credit leaves the invoice's corrections out when Xero names no amount (ALP-1117)", async () => {
+    mockCapacityFailInboundEvent({ invoicePayments: [{ paymentID: "xpay_no_amount", status: "AUTHORISED" }] });
+    handBackFold.refundedCentsNoRowShows.mockResolvedValueOnce(5000);
+
+    await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1 });
+
+    const [[credit]] = mocks.memberCreditCreate.mock.calls;
+    const [[payment]] = mocks.recordBookingEvent.mock.calls.filter(([event]) => event.type === "CREDITED");
+    expect(credit.data.amountCents).toBe(7345);
+    expect(payment.amountCents).toBe(7345);
+  });
+
   it("clamps the late-capacity-failure credit to the invoice's cash on a mixed invoice (#1459)", async () => {
     // The capacity-fail arm mints too: a live booking's invoice half-paid in
     // cash and half written off must credit only the cash portion.
@@ -3125,6 +3139,8 @@ describe("processStoredXeroInboundEvents", () => {
           manualRefundTask: {
             findUnique: mocks.manualRefundTaskFindUnique,
             updateMany: mocks.manualRefundTaskUpdateMany,
+            // ALP-1117: a settled payment's late-cash tasks, read before more cash is owed back.
+            findMany: mocks.manualRefundTaskFindMany,
             findFirst: mocks.manualRefundTaskFindFirst,
             create: mocks.manualRefundTaskCreate,
           },
@@ -3463,6 +3479,7 @@ describe("processStoredXeroInboundEvents", () => {
           ...dismissed,
           partPaymentReviewRecordedCents: null,
           partPaymentReviewXeroPaidAt: new Date("2026-06-25T00:00:00.000Z"),
+          partPaymentReviewXeroPaidCents: 12345,
         }),
       );
 
@@ -3472,6 +3489,25 @@ describe("processStoredXeroInboundEvents", () => {
       expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
       expect(reopenEntries()).toEqual([]);
       expect(sendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+    });
+
+    it("MUTATION MORE CASH: a settled payment's further cash is noted on its closed review, which reopens; no task, no credit (ALP-1117)", async () => {
+      mockAlreadyCancelledInboundEvent({ paymentStatus: "SUCCEEDED", existingCredit: null });
+      const notedAt = new Date("2026-06-25T00:00:00.000Z");
+      mocks.manualRefundTaskFindUnique.mockResolvedValue(
+        review({ ...dismissed, partPaymentReviewXeroPaidAt: notedAt, partPaymentReviewXeroPaidCents: 12000 }),
+      );
+      mocks.manualRefundTaskUpdateMany.mockResolvedValue({ count: 1 });
+
+      await expect(processStoredXeroInboundEvents()).resolves.toEqual(succeeded);
+
+      expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledExactlyOnceWith({
+        where: { id: "review_1", status: "DISMISSED", partPaymentReviewXeroPaidAt: notedAt },
+        data: expect.objectContaining({ partPaymentReviewXeroPaidCents: 12345, status: "OPEN" }),
+      });
+      expect(mocks.manualRefundTaskCreate).not.toHaveBeenCalled();
+      expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
+      expect(sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
     });
 
     it("R6-3: a member's reviewed payment, then a replayed PAID, raises no 'later cash' alert asking for the reviewed amount", async () => {
@@ -3535,8 +3571,7 @@ describe("processStoredXeroInboundEvents", () => {
           ],
         },
       },
-      // amountCents feeds the later-cash delta detection (#1459).
-      select: { id: true, amountCents: true },
+      select: { id: true },
     });
     // The now-obsolete invoice-clearing refund note was retired in the SAME
     // transaction (real cash arrived; the note would post a fictional refund).
@@ -3872,17 +3907,21 @@ describe("processStoredXeroInboundEvents", () => {
     expect(sendBookingCancelledEmail).not.toHaveBeenCalled();
   });
 
-  it("alerts with the delta when verified later cash exceeds the minted credit (#1459)", async () => {
+  it("owes the difference back by one task, and says so, when later cash exceeds the minted credit (#1459, ALP-1117)", async () => {
     // After a partial mint the operator fixes the wrong allocation and the
     // member banks the remainder: the next PAID event carries MORE verified
     // cash than was credited. The gates stop a second mint (deliberate), so
-    // the reconcile must say so instead of staying silent.
+    // the difference is a hand-back task, and the officers are told.
     mockAlreadyCancelledInboundEvent({
       paymentStatus: "SUCCEEDED",
-      existingCredit: { id: "credit_existing", amountCents: 6172 },
+      existingCredit: { id: "credit_existing" },
       amountPaid: 123.45,
       invoicePayments: [],
+      // The receipt kept the stored figure, so it holds the later cash already.
+      settleRows: [{ kind: "PRIMARY", source: "INTERNET_BANKING", status: "SUCCEEDED", reason: "xero_invoice_paid_reconciliation", amountCents: 12345, refundedAmountCents: 0 }],
     });
+    mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: 6172 } });
+    mocks.manualRefundTaskCreate.mockResolvedValueOnce({ id: "hand-back-later" });
 
     await expect(processStoredXeroInboundEvents()).resolves.toEqual({
       found: 1,
@@ -3894,13 +3933,38 @@ describe("processStoredXeroInboundEvents", () => {
 
     expect(mocks.memberCreditCreate).not.toHaveBeenCalled();
     expect(sendBookingCancelledEmail).not.toHaveBeenCalled();
+    expect(mocks.manualRefundTaskCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        paymentId: "pay_ib_cancelled",
+        amountCents: 6173,
+        occurrenceKey: "later-cash-hand-back:pay_ib_cancelled:12345",
+      }),
+      select: { id: true },
+    });
     expect(sendAdminPaymentFailureAlert).toHaveBeenCalledTimes(1);
     const [alertArgs] = vi.mocked(sendAdminPaymentFailureAlert).mock.calls[0];
     expect(alertArgs.amountCents).toBe(6173);
     expect(alertArgs.errorMessage).toContain("$61.73");
     expect(alertArgs.errorMessage).toContain("$123.45");
     expect(alertArgs.errorMessage).toContain("$61.72");
-    expect(alertArgs.errorMessage).toContain("never credits automatically");
+    expect(alertArgs.errorMessage).toContain("never credited automatically");
+  });
+
+  it("MUTATION UNREAD: credits a member less the invoice's corrections when Xero names no amount (ALP-1117)", async () => {
+    // $123.45 booking, $50 already corrected in Xero and counted in the stored total; the cash carries no figure.
+    mockAlreadyCancelledInboundEvent({
+      paymentStatus: "PENDING",
+      existingCredit: null,
+      paymentXeroInvoiceId: "inv_ib_cancelled",
+      invoicePayments: [{ paymentID: "xpay_no_amount", status: "AUTHORISED" }],
+    });
+    handBackFold.refundedCentsNoRowShows.mockResolvedValueOnce(5000);
+
+    await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1 });
+
+    expect(mocks.memberCreditCreate).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({ amountCents: 7345 }),
+    });
   });
 
   it("caps the aggregate mint at the invoice's cash across two never-settled payments on one invoice (#1505)", async () => {
