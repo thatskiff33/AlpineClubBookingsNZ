@@ -83,3 +83,8 @@ e4eac8500116a49c88b064d0f2fcafb185fad3c6:src/app/(authenticated)/book/_hooks/__t
 9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-wizard-work.test.ts:generic-api-key:175
 9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-create-attempt.test.ts:generic-api-key:13
 9997d82352d71300e9871a3483b1d36e215239b3:src/lib/__tests__/booking-create-attempt.test.ts:generic-api-key:79
+
+# ALP-1068 (PR #6053): a realdb fixture's recovery idempotency key, a plain test
+# label for the "card refund still owed" case. Not a credential; the file now
+# builds it rather than quoting it.
+aaadbe3268b516f3d46b5607e3e1ec8bc142e98d:src/lib/__tests__/recounted-refunded-total.realdb.test.ts:generic-api-key:195

@@ -92,6 +92,10 @@ const UNORDERED_ROW_SETS: Record<string, string> = {
   // #4993 (INV-PAY-158): the stale saved-card claim recovery's locked re-read.
   "src/lib/saved-card-charge-claim.ts > recoverStaleSavedCardClaims":
     "reads only each row's status and asks whether ANY row on the payment is captured (`.some`); a captured row anywhere skips the recovery, whatever the order.",
+  "src/lib/refunded-total-shortfall-audit.ts > auditRefundedTotalShortfallsInSnapshot":
+    "ALP-1068: sums the rows' refunds and asks whether ANY of them is a captured bank receipt (`isPaidByBankTransfer`); neither depends on the order.",
+  "src/lib/xero-inbound/organisation-hand-back-fold.ts > foldCorrectionBesideHandBack":
+    "ALP-1068: sums the rows' refunds and the room left on each; neither depends on the order. The walk that writes the fold reads its own ordered rows.",
   "src/lib/xero-inbound/invoice-paid-effects.ts > syncInternetBankingPaymentsForPaidInvoice":
     "the ids of the PRIMARY bank rows this delivery moves to captured, a set the receipt hook selects by membership (`includes`).",
   "src/lib/additional-ask-reissue.ts > foldWaitingAsks":
@@ -472,9 +476,9 @@ describe("every capture-ledger read is ordered by the ledger's order, or declare
     ).toEqual(
       expect.arrayContaining([
         "src/lib/payment-transactions.ts > loadPaymentWithTransactions",
-        // #4927: the cancel's fold read moved, with the paid claim it sits in, from
-        // `performBookingCancellation` into `claimPaidCancellation`. Same read, same order.
-        "src/lib/booking-cancel.ts > claimPaidCancellation",
+        // #4927, ALP-1068: the cancel's fold read, moved out of `claimPaidCancellation`
+        // into the write both cancels share. Same read, same order.
+        "src/lib/mirror-refund-fold-write.ts > writeMirrorRefundIntoLedger",
         "src/lib/additional-ask-reduction.ts > readUnpaidPriceAsk",
       ]),
     );
