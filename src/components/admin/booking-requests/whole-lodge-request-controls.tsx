@@ -227,11 +227,12 @@ export function WholeLodgeAvailabilityStrip({
  * `pricedHeadcount` is the number the officer actually books and prices after
  * talking to the member — the member's own figure is explicitly an estimate.
  *
- * `priceOverrideCents` is the MANDATORY fallback when no active season covers
- * the requested dates. The member-request path has no quote or officer-price op
- * to fall back on (both are refused at the service layer), so without this field
- * an out-of-season whole-lodge request would be a dead end: the approval would
- * 409 with "set a price before approving" and there would be nowhere to set one.
+ * `priceOverrideCents` is the MANDATORY fallback when no active season has a
+ * rate for every guest and night, unless the flat rate below is used. The
+ * member-request path has no quote or officer-price op to fall back on (both are
+ * refused at the service layer), so without this field an unpriced whole-lodge
+ * request would be a dead end: the approval would 409 with "set a price before
+ * approving" and there would be nowhere to set one.
  *
  * `pricingMode` (#2338, owner decision 1 Aug 2026) is the officer's per-approval
  * choice between per-guest pricing (the default — nothing changes silently) and
@@ -365,8 +366,8 @@ export function MemberWholeLodgeApprovalFields({
         />
         <p className="text-xs text-muted-foreground">
           {flatRateOffered
-            ? "Leave blank to price at the pricing method chosen above. Required when no season covers these dates — there is no separate pricing step on this path. A value here overrides both per-guest and whole-lodge pricing."
-            : "Leave blank to price at the season rates. Required when no season covers these dates — there is no separate pricing step on this path."}
+            ? "Leave blank to price at the pricing method chosen above. Required when you price per guest and a guest has no nightly rate on these dates — there is no separate pricing step on this path. A value here overrides both per-guest and whole-lodge pricing."
+            : "Leave blank to price at the season rates. Required when a guest has no nightly rate on these dates — there is no separate pricing step on this path."}
         </p>
       </div>
       </div>

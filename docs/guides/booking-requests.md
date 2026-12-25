@@ -503,8 +503,9 @@ group. Before you approve you set:
 - **Headcount to book and price** — confirm the real number with the member; the
   member's figure is only an estimate.
 - **Total price override** (in your club's currency; optional) — a manual total. It is required when no
-  season covers the dates (there is no separate quote step on this path), and it
-  always wins over every other pricing method.
+  season covers the dates, or when you price per guest and the season has no rate
+  for a guest (there is no separate quote step on this path), and it always wins
+  over every other pricing method.
 
 If the covering season has a **flat whole-lodge night rate** set (see
 [Fees](fees.md)), you also get a **How to price this whole-lodge booking**

@@ -106,7 +106,7 @@ const runResult = {
   haltedByTimeBudget: false,
 }
 
-function renderPanel() {
+function renderPanel(onMessage: (message: string) => void = vi.fn()) {
   return render(
     <MissingContactsPanel
       connected
@@ -114,7 +114,7 @@ function renderPanel() {
       onToggle={vi.fn()}
       currentXeroPath="/admin/xero"
       shortCode={null}
-      onMessage={vi.fn()}
+      onMessage={onMessage}
       onRefreshOperations={vi.fn()}
     />,
   )
@@ -232,6 +232,17 @@ describe("the missing-contact panel (#2939)", () => {
       // what lets the server refuse a run whose plan moved underneath them.
       plannedDigest: "digest-of-the-reviewed-plan",
     })
+  })
+
+  it("MUTATION: the dry run and the create each clear the page's last message when pressed (ALP-1119)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ snapshot, notReadyMessage: null }), { status: 200, headers: { "Content-Type": "application/json" } })))
+    const onMessage = vi.fn()
+    renderPanel(onMessage)
+    fireEvent.click(screen.getByRole("button", { name: /run the dry run/i }))
+    expect(onMessage.mock.calls).toEqual([[""]])
+    await waitFor(() => expect(screen.getByRole("button", { name: /create the next 2 of 2/i })).toBeEnabled())
+    fireEvent.click(screen.getByRole("button", { name: /create the next 2 of 2/i }))
+    expect(onMessage.mock.calls).toEqual([[""], [""]])
   })
 
   it("does not post anything if the operator backs out of the confirmation", async () => {

@@ -25,6 +25,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { MISSING_NIGHTLY_RATE_MESSAGE } from "@/lib/policies/missing-nightly-rate";
+
 import { releaseBookingFinancialHistoryForTeardown } from "./support/booking-financial-history-teardown";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
 import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy, untilBlockedChain } from "./support/race-lock-waits";
@@ -216,6 +218,21 @@ async function fillLodge(free: number): Promise<string> {
     },
   });
   return id;
+}
+
+/** The club has not priced non-members at the main lodge. Call what it returns to set the rates again. */
+async function removeNonMemberRates(): Promise<() => Promise<unknown>> {
+  const where = { seasonId: `${LODGE}-season`, membershipType: { key: "NON_MEMBER" } };
+  const rates = await prisma.membershipTypeSeasonRate.findMany({ where });
+  expect(rates.length).toBeGreaterThan(0);
+  await prisma.membershipTypeSeasonRate.deleteMany({ where });
+  return () => prisma.membershipTypeSeasonRate.createMany({ data: rates });
+}
+
+/** No booking beyond the `before` already there, no record of the press, and nobody told. */
+async function expectNothingSaved(before: number) {
+  expect(await world()).toMatchObject({ bookings: before, alerts: 0, memberEmails: 0 });
+  expect(await prisma.bookingCreateRequest.count({ where: { requestedById: MEMBER } })).toBe(0);
 }
 
 async function deleteBookings(where: Prisma.BookingWhereInput) {
@@ -503,6 +520,52 @@ async function seedFixtures() {
       expect(await press(body)).toMatchObject({ status: 503, body: { code: "BOOKING_CREATE_CONTENDED" } });
       expect((await press(body)).status).toBe(201);
       expect(await world()).toEqual(ONE_BOOKING);
+    });
+
+    // ALP-1101: a guest-night the season does not price. Each path throws at a
+    // different point, and none of them may leave a row behind.
+    it.each([
+      { path: "confirm", changes: {}, before: 0, status: "PAYMENT_PENDING" },
+      { path: "draft", changes: { draft: true }, before: 0, status: "DRAFT" },
+      { path: "waitlist", changes: { waitlist: true }, before: 1, status: "WAITLISTED" },
+    ])("(u) $path with no nightly rate: refused and nothing saved, and the same key books once the club sets it", async ({ path, changes, before, status }) => {
+      if (path === "waitlist") {
+        await setModules({ waitlist: true });
+        await fillLodge(1);
+        // The confirm that runs first prices the party too, so it is told the lodge
+        // is full: the waitlist's own pricing is then what meets the missing rate.
+        vi.spyOn(bookingCreate, "createConfirmedBooking").mockResolvedValue({ type: "capacityExceeded", fullNights: [] });
+      }
+      const body = ask(randomUUID(), changes);
+      const putBack = await removeNonMemberRates();
+      try {
+        expect(await press(body)).toEqual({ status: 400, body: { error: MISSING_NIGHTLY_RATE_MESSAGE } });
+        await expectNothingSaved(before);
+      } finally {
+        await putBack();
+      }
+      expect(await press(body)).toMatchObject({ status: 201, body: { status } });
+    });
+
+    it("(u) a split whose guest half has no nightly rate: the member's half, already written, is rolled back with it", async () => {
+      const body = ask(randomUUID(), { ...LATER, guests: [THE_MEMBER, ALPHA] }, { quotedPriceCents: 20_000 });
+      const deferredPortion = await import("@/lib/policies/booking-route-decisions");
+      const priceGuestHalf = deferredPortion.priceDeferredNonMemberPortion;
+      const writtenByThen: number[] = [];
+      vi.spyOn(deferredPortion, "priceDeferredNonMemberPortion").mockImplementation(async (db, input) => {
+        writtenByThen.push(await (db as Prisma.TransactionClient).booking.count({ where: { lodgeId: LODGE } }));
+        return priceGuestHalf(db, input);
+      });
+      const putBack = await removeNonMemberRates();
+      try {
+        expect(await press(body)).toEqual({ status: 400, body: { error: MISSING_NIGHTLY_RATE_MESSAGE } });
+        await expectNothingSaved(0);
+      } finally {
+        await putBack();
+      }
+      expect(writtenByThen).toEqual([1]);
+      expect((await press(body)).status).toBe(201);
+      expect(await prisma.booking.count({ where: { lodgeId: LODGE } })).toBe(2);
     });
 
     it("(h) the last two beds, the same press twice at once: nobody is told the lodge is full", async () => {
