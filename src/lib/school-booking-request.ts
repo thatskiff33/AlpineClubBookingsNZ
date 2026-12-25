@@ -1857,34 +1857,27 @@ export async function approveSchoolBookingRequest(input: {
         );
       }
     } else {
-      // Decision 3 (issue #1255 residual risk): name the party actually being
-      // invoiced, the linked ORGANISATION, by its own recorded name (#3367), else
-      // the booking owner, whose address is quoted. With no member owner (#3369),
-      // or one that cannot be read, the request's details stand in (ALP-1130). The
-      // approval is saved: a throw here would skip this email and the audits below,
-      // and approving again is a replay, which sends and records none of them.
-      const invoiceOwner = conversion.schoolMemberId
+      // The school's own ORGANISATION record is the party invoiced, so it names the
+      // email (#3367). The address quoted is the contact this approval mapped,
+      // kept or substituted (#1255 decision 3). With no such contact, or when it
+      // cannot be read, it is the request's own (ALP-1130). The approval is saved: a
+      // throw here would skip this email and the audits below, and approving again
+      // cannot make up for them, because it is refused or replays without them.
+      const invoiceContact = conversion.schoolMemberId
         ? await prisma.member.findUnique({
             where: { id: conversion.schoolMemberId },
-            select: { firstName: true, lastName: true, email: true },
+            select: { email: true },
           }).catch((err) => {
             logger.error(
               { err, bookingId: conversion.bookingId, memberId: conversion.schoolMemberId },
-              "Failed to read the school booking owner for the manual-invoice email; using the request's contact details"
+              "Failed to read the school's contact for the manual-invoice email; using the request's contact address"
             );
             return null;
           })
         : null;
-      const ownerName =
-        [invoiceOwner?.firstName, invoiceOwner?.lastName]
-          .filter(Boolean)
-          .join(" ")
-          .trim() || schoolName;
-      const invoiceName = conversion.organisation?.name ?? ownerName;
-      const invoiceEmail = invoiceOwner?.email ?? request.contactEmail;
       sendAdminSchoolManualInvoiceEmail({
-        schoolName: invoiceName,
-        contactEmail: invoiceEmail,
+        schoolName: conversion.organisation?.name ?? schoolName,
+        contactEmail: invoiceContact?.email ?? request.contactEmail,
         checkIn: request.checkIn,
         checkOut: request.checkOut,
         guestCount: guests.length,

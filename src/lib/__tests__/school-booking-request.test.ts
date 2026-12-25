@@ -2164,9 +2164,9 @@ describe("approveSchoolBookingRequest", () => {
     );
   });
 
-  // ALP-1130. Mutation: drop the `.catch` on the owner read and both cases go red.
-  describe("when the booking's owner cannot be read after the approval is saved", () => {
-    const ownerReadError = new Error("connection lost");
+  // ALP-1130. Mutation: drop the `.catch` on the contact read and both cases go red.
+  describe("when the school's contact cannot be read after the approval is saved", () => {
+    const contactReadError = new Error("connection lost");
 
     // `clearAllMocks` keeps implementations, so the failing read would outlive its case.
     afterEach(() => {
@@ -2174,19 +2174,19 @@ describe("approveSchoolBookingRequest", () => {
     });
 
     /** Answers the in-transaction guard, then fails the read the manual invoice makes. */
-    function failOwnerReadAfterCommit(guardAnswer: Record<string, unknown>) {
+    function failContactReadAfterCommit(guardAnswer: Record<string, unknown>) {
       mockedModuleEnabled.mockResolvedValue(false); // Xero off, so the invoice is manual
       vi.mocked(prisma.member.findUnique).mockResolvedValue(guardAnswer as never);
       mockedTransaction.mockImplementationOnce(
         async (fn: (tx: typeof prisma) => Promise<unknown>) => {
           const committed = await fn(prisma);
-          vi.mocked(prisma.member.findUnique).mockRejectedValue(ownerReadError);
+          vi.mocked(prisma.member.findUnique).mockRejectedValue(contactReadError);
           return committed;
         },
       );
     }
 
-    /** What the officer and the club are still owed, whoever owned the booking. */
+    /** What the officer and the club are still owed, whichever contact it had. */
     function expectInvoiceRequestedFromRequestDetails(bookingId: string, schoolMemberId: string) {
       expect(mockedSendManualInvoice).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -2203,8 +2203,8 @@ describe("approveSchoolBookingRequest", () => {
         }),
       );
       expect(logger.error).toHaveBeenCalledWith(
-        { err: ownerReadError, bookingId, memberId: schoolMemberId },
-        expect.stringContaining("Failed to read the school booking owner"),
+        { err: contactReadError, bookingId, memberId: schoolMemberId },
+        expect.stringContaining("Failed to read the school's contact"),
       );
     }
 
@@ -2212,7 +2212,7 @@ describe("approveSchoolBookingRequest", () => {
       mockedFindUnique.mockResolvedValue(
         schoolRequest({ exclusivityRequested: true }) as never,
       );
-      failOwnerReadAfterCommit({
+      failContactReadAfterCommit({
         id: "mapped-school",
         canLogin: false,
         role: "SCHOOL",
@@ -2261,7 +2261,7 @@ describe("approveSchoolBookingRequest", () => {
       } as never);
       vi.mocked(prisma.booking.update).mockResolvedValue({ id: "held-1" } as never);
       // The held owner can log in now, so the guard replaces it with a fresh contact.
-      failOwnerReadAfterCommit({
+      failContactReadAfterCommit({
         id: "held-invalid-school",
         canLogin: true,
         role: "USER",
