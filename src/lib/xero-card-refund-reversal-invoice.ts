@@ -57,6 +57,7 @@ import {
   CARD_REFUND_REVERSAL_INVOICE_ROLE,
   CARD_REFUND_REVERSAL_PAYMENT_ROLE,
   failedReversalResponse,
+  reversalLinkOfClose,
   reversalLinksOfCloseWhere,
   XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE,
 } from "@/lib/xero-card-refund-reversal-outbox";
@@ -174,15 +175,6 @@ const PROVIDERS: ReversalProviders = {
   retryXeroWriteWithContactRepair,
 };
 
-async function reversalLink(paymentId: string, closeTaskId: string, role: string) {
-  const { prisma } = await import("@/lib/prisma");
-  return prisma.xeroObjectLink.findFirst({
-    where: reversalLinksOfCloseWhere(paymentId, closeTaskId, role),
-    orderBy: [{ active: "desc" }, { createdAt: "desc" }],
-    select: { xeroObjectId: true, xeroObjectNumber: true, active: true, metadata: true },
-  });
-}
-
 /**
  * #5235 review (money, `INV-PAY-151`): the item and account code of the
  * payment's latest card refund note still live in Xero, as its line was sent
@@ -279,8 +271,13 @@ export async function createXeroCardRefundReversalInvoice(
   };
 
   try {
-    const invoiceLink = await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE);
-    if (invoiceLink && !invoiceLink.active) return await endVoided();
+    const { reversalVoidedBeforeReceipt } = await import("@/lib/xero-reversal-invoice-reread");
+    const invoiceLink = await reversalLinkOfClose(prisma, queued, CARD_REFUND_REVERSAL_INVOICE_ROLE);
+    if (invoiceLink && !invoiceLink.active) {
+      // Xero's own notice, or a run that stopped, may have retired it before the officers were told.
+      await reversalVoidedBeforeReceipt(syncOperation.id, queued);
+      return await endVoided();
+    }
 
     const booking = await prisma.booking.findUnique({
       where: { id: bookingId },
@@ -385,15 +382,9 @@ export async function createXeroCardRefundReversalInvoice(
 
     let paymentRecordId: string | null = null;
     let paymentError: unknown = null;
-    if (!(await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_PAYMENT_ROLE))) {
-      // The officers may have been told to void it (`INV-INT-055`), and Xero sends no later change for a void made before the link.
+    if (!(await reversalLinkOfClose(prisma, queued, CARD_REFUND_REVERSAL_PAYMENT_ROLE))) {
       // Read every time, a Retry's too. One that cannot be read goes on: Xero refuses a receipt on a voided invoice, and Retry reads again.
-      const { rereadRecordedReversalInvoice, reportReversalVoidedBeforeReceipt } = await import("@/lib/xero-reversal-invoice-reread");
-      await rereadRecordedReversalInvoice(invoiceId!);
-      if ((await reversalLink(paymentId, closeTaskId, CARD_REFUND_REVERSAL_INVOICE_ROLE))?.active === false) {
-        await reportReversalVoidedBeforeReceipt({ operationId: syncOperation.id, invoiceId: invoiceId!, bookingId });
-        return await endVoided();
-      }
+      if (await reversalVoidedBeforeReceipt(syncOperation.id, queued)) return await endVoided();
       try {
         paymentRecordId = await providers.createXeroPaymentForInvoice({
           localModel: "Payment",

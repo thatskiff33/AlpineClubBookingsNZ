@@ -209,6 +209,15 @@ export function reversalLinksOfCloseWhere(paymentId: string, closeTaskId: string
   return { localModel: "Payment", localId: paymentId, role, metadata: { path: ["closeTaskId"], equals: closeTaskId } } satisfies Prisma.XeroObjectLinkWhereInput;
 }
 
+/** The latest of those links, an active one first. */
+export async function reversalLinkOfClose(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, { paymentId, closeTaskId }: { paymentId: string; closeTaskId: string }, role: string) {
+  return db.xeroObjectLink.findFirst({
+    where: reversalLinksOfCloseWhere(paymentId, closeTaskId, role),
+    orderBy: [{ active: "desc" }, { createdAt: "desc" }],
+    select: { xeroObjectId: true, xeroObjectNumber: true, active: true, metadata: true },
+  });
+}
+
 /** Whether the invoice is on record as the reversal of some failed refund, on any payment: live, voided or deleted. */
 export async function isRecordedReversalInvoice(db: Pick<Prisma.TransactionClient, "xeroObjectLink">, invoiceId: string): Promise<boolean> {
   return (await db.xeroObjectLink.findFirst({ where: { xeroObjectType: "INVOICE", xeroObjectId: invoiceId, role: CARD_REFUND_REVERSAL_INVOICE_ROLE }, select: { id: true } })) !== null;

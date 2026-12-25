@@ -7,7 +7,7 @@
 import type { XeroSyncOperation } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-interface Link { localId: string; xeroObjectType: string; xeroObjectId: string; role: string; metadata: Record<string, unknown> }
+interface Link { active: boolean; localId: string; xeroObjectType: string; xeroObjectId: string; role: string; metadata: Record<string, unknown> }
 
 const world = vi.hoisted(() => ({
   row: null as unknown,
@@ -26,6 +26,7 @@ const world = vi.hoisted(() => ({
   busy: undefined as undefined | (() => Error),
   reconcile: vi.fn(),
   notify: vi.fn(),
+  alert: vi.fn(),
 }));
 const row = () => world.row as XeroSyncOperation;
 const links = () => world.links as Link[];
@@ -36,6 +37,7 @@ vi.mock("@/lib/prisma", () => {
     $executeRaw: async () => 0,
     xeroSyncOperation: {
       findUnique: async () => world.row && { ...row() },
+      findUniqueOrThrow: async () => ({ ...row() }),
       findFirst: usedBy("operation"),
       updateMany: async ({ data }: { data: Record<string, unknown> }) => {
         if (world.loseClaim) return { count: 0 };
@@ -46,7 +48,7 @@ vi.mock("@/lib/prisma", () => {
     xeroObjectLink: {
       findMany: async ({ where }: { where: { localId?: string | { in: string[] }; role: string } }) =>
         links().filter((link) => link.role === where.role && (typeof where.localId === "string" ? link.localId === where.localId : (where.localId?.in.includes(link.localId) ?? true))),
-      findFirst: async ({ where }: { where: { xeroObjectId: string; role?: string } }) => links().find((link) => link.xeroObjectId === where.xeroObjectId && (!where.role || link.role === where.role)) ?? null,
+      findFirst: async ({ where }: { where: { xeroObjectId?: string; role?: string } }) => links().find((link) => (!where.xeroObjectId || link.xeroObjectId === where.xeroObjectId) && (!where.role || link.role === where.role)) ?? null,
     },
     payment: { findFirst: usedBy("payment"), findUniqueOrThrow: async () => ({ id: "pay-1", bookingId: "booking-1", refundedAmountCents: 5_000 }) },
     paymentTransaction: { findFirst: usedBy("transaction") },
@@ -74,6 +76,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   callXeroApi: async (run: () => Promise<unknown>) => run(),
 }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: async (...args: unknown[]) => world.notify(...args) }));
+vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: async (...args: unknown[]) => world.alert(...args) }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: async (...args: unknown[]) => world.reconcile(...args) }));
 vi.mock("@/lib/xero-operation-resolve-guards", () => ({ findRetryRunningOrSince: async () => (world.retrying ? { id: "retry" } : null), resolvePrecheckRefusal: async () => world.precheck }));
 vi.mock("@/lib/xero-refund-credit-note-gap", () => ({ readRefundCreditNoteGap: async () => ({ cardNoteRaisableCents: 0 }) }));
@@ -99,7 +102,7 @@ const AT = new Date("2026-06-30T00:00:00.000Z");
 const MADE = { invoiceID: "inv-hand", invoiceNumber: "INV-7", status: "AUTHORISED", type: "ACCREC", total: 30, date: "2026-06-30", contact: { contactID: "contact-owner" } };
 const NAMING = { lastErrorCode: CODE, lastErrorMessage: "Do not retry.", responsePayload: responsePayloadStating({ kept: 1 }, { unrecordedInvoiceId: "inv-late" }) };
 
-const reversalLink = (xeroObjectId: string, closeTaskId: string, localId = "pay-1"): Link => ({ localId, xeroObjectType: "INVOICE", xeroObjectId, role: ROLE, metadata: { closeTaskId } });
+const reversalLink = (xeroObjectId: string, closeTaskId: string, localId = "pay-1"): Link => ({ active: true, localId, xeroObjectType: "INVOICE", xeroObjectId, role: ROLE, metadata: { closeTaskId } });
 const give = (offered: { reversalInvoiceNumber?: string; noReversalInvoiceMade?: true; operationUpdatedAt?: string; creditNoteNumber?: string }) =>
   resolveReversalInvoice({ operation: { ...row() }, offered: { operationUpdatedAt: row().updatedAt.toISOString(), ...offered }, readAt: AT, reason: "Made in Xero", resolvedById: "officer-1" });
 const number = (reversalInvoiceNumber = "INV-7") => give({ reversalInvoiceNumber });
@@ -122,6 +125,7 @@ beforeEach(() => {
   world.invoice.mockReset();
   world.reconcile.mockReset().mockResolvedValue(undefined);
   world.notify.mockReset().mockResolvedValue(undefined);
+  world.alert.mockReset();
 });
 
 describe("which rows ask, and for what (ALP-1102)", () => {
@@ -148,6 +152,49 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     row().xeroObjectNumber = "INV-1";
     expect(await give({})).toBeNull();
     expect(await number()).toEqual(refusal(/already on record as INV-1, and another number cannot replace it, even if it was voided/));
+  });
+
+  describe("MUTATION: one whose invoice is on record with no Stripe receipt is read in Xero first, as no Retry comes after a resolve", () => {
+    const report = () => JSON.stringify(world.alert.mock.calls);
+    beforeEach(() => {
+      row().status = "PARTIAL";
+      world.links = [reversalLink("inv-1", "close-1")];
+    });
+
+    it("says nothing of a live one", async () => {
+      expect(await give({})).toBeNull();
+      expect(world.reconcile).toHaveBeenCalledWith("inv-1", expect.anything());
+      expect(world.alert).not.toHaveBeenCalled();
+      expect(world.notify).not.toHaveBeenCalled();
+    });
+
+    it("tells the officers of one voided in Xero, found by this read or before it", async () => {
+      world.reconcile.mockImplementation(async () => void Object.assign(links()[0]!, { active: false }));
+      expect(await give({})).toBeNull();
+      expect(report()).toContain("If you made another invoice in its place, void that one too");
+      expect(report()).toContain("xero-success-after-resolution:op-1:voided-before-receipt:inv-1");
+      world.reconcile.mockClear();
+      world.alert.mockClear();
+      expect(await give({})).toBeNull();
+      expect(world.reconcile).not.toHaveBeenCalled();
+      expect(report()).toContain("Xero id inv-1");
+    });
+
+    it("tells the officers of one it cannot read", async () => {
+      world.reconcile.mockRejectedValue(new Error("down"));
+      expect(await give({})).toBeNull();
+      expect(JSON.stringify(world.notify.mock.calls)).toContain("Check it is still approved or paid in Xero");
+    });
+
+    it("leaves one with its receipt on record alone, and reads nothing for an answer it refuses or a row already resolved", async () => {
+      await number();
+      row().manuallyResolvedAt = AT;
+      await give({});
+      row().manuallyResolvedAt = null;
+      links().push({ ...reversalLink("xpay-1", "close-1"), role: "CARD_REFUND_REVERSAL_PAYMENT" });
+      expect(await give({})).toBeNull();
+      expect(world.reconcile).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses no answer, both answers, a credit note's number, and none said twice", async () => {

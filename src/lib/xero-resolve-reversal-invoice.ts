@@ -81,7 +81,7 @@ import {
   reversalInvoiceRecordedMessage,
   reversalInvoiceUsedElsewhereMessage,
 } from "@/lib/xero-resolve-reversal-copy";
-import { rereadRecordedReversalInvoice } from "@/lib/xero-reversal-invoice-reread";
+import { rereadRecordedReversalInvoice, reversalVoidedBeforeReceipt } from "@/lib/xero-reversal-invoice-reread";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { nameReversalInvoice } from "@/lib/xero-unrecorded-reversal-invoice";
 
@@ -299,6 +299,16 @@ export async function answerReversalResolve(input: Parameters<typeof resolveReve
   return result;
 }
 
+/** Read a recorded invoice from Xero again; no later run will, so the officers are told of one that could not be read. */
+async function rereadTellingOfficers(invoiceId: string): Promise<void> {
+  if (await rereadRecordedReversalInvoice(invoiceId)) return;
+  await notifyXeroSyncError({
+    errorType: "refund-ledger-divergence",
+    operation: `xero-resolve-hand-made-reversal:${invoiceId}`,
+    errorMessage: `Xero invoice ${nameReversalInvoice(invoiceId)} is on record as a failed card refund's reversal, but the app could not read it again. Check it is still approved or paid in Xero.`,
+  }).catch(() => undefined);
+}
+
 /**
  * Null when the row is resolved as any
  * other: it is not a reversal that asks, or its answer was given, and neither
@@ -318,7 +328,10 @@ export async function resolveReversalInvoice(input: {
   const reversal = readReversalToResolve(operation);
   if (!reversal) return answered ? refused(409, RESOLVE_REVERSAL_NOT_ASKED_MESSAGE) : null;
   if ((await readReversalLinkedCloses(prisma, reversal.paymentId)).has(reversal.closeTaskId)) {
-    return answered ? refused(409, reversalInvoiceOnRecordMessage(operation.xeroObjectNumber)) : null;
+    if (answered) return refused(409, reversalInvoiceOnRecordMessage(operation.xeroObjectNumber));
+    // A resolved row takes no Retry, so nothing later reads an invoice voided before it was linked (`INV-INT-055`).
+    if (!operation.manuallyResolvedAt) await reversalVoidedBeforeReceipt(operation.id, reversal, rereadTellingOfficers);
+    return null;
   }
   const saidNone = saysNoReversalInvoiceWasMade(operation);
   if (saidNone && !answered && !offered.creditNoteNumber) return null;
@@ -338,13 +351,7 @@ export async function resolveReversalInvoice(input: {
     const { askedAgainCents } = await claimResolveSayingReversal({ operation, reversal, invoice, named, readAt: input.readAt, reason: input.reason, resolvedById: input.resolvedById });
     const about = { paymentId: reversal.paymentId, paidAnotherWayTaskId: reversal.closeTaskId, reversalAmountCents: reversal.amountCents };
     if (!invoice) return { message: RESOLVE_REVERSAL_SAID_NONE_MESSAGE, metadata: { ...about, noReversalInvoiceMade: true } };
-    if (!(await rereadRecordedReversalInvoice(invoice.invoiceId))) {
-      await notifyXeroSyncError({
-        errorType: "refund-ledger-divergence",
-        operation: `xero-resolve-hand-made-reversal:${invoice.invoiceId}`,
-        errorMessage: `Xero invoice ${nameReversalInvoice(invoice.invoiceId)} was recorded as a failed card refund's reversal, but the app could not read it again afterwards. Check it is still approved or paid in Xero.`,
-      }).catch(() => undefined);
-    }
+    await rereadTellingOfficers(invoice.invoiceId);
     return {
       message: reversalInvoiceRecordedMessage({ invoiceNumber: invoice.invoiceNumber, askAgain: askedAgainCents > 0 }),
       metadata: { ...about, reversalInvoiceId: invoice.invoiceId, reversalInvoiceNumber: invoice.invoiceNumber, askedAgainCents },

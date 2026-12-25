@@ -212,6 +212,22 @@ describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
     expect(alerted()).toContain("Do not void it");
     expect(alerted()).toContain("make another in Xero for this one");
   });
+
+  it.each([
+    { when: "nobody has answered", manuallyResolvedAt: null, startedAt: null, outcome: undefined },
+    // The app's last release could still queue such a row again.
+    { when: "this run holds", manuallyResolvedAt: null, startedAt: TEST_XERO_CLAIMED_AT, outcome: undefined },
+    { when: "an officer resolved", manuallyResolvedAt: RESOLVED_AT, startedAt: null, outcome: "resolved-by-hand" },
+  ])("MUTATION: another refund's invoice never takes this refund's own off a row $when, or has the officers void it", async ({ manuallyResolvedAt, startedAt, outcome }) => {
+    const named = { lastErrorCode: CODE, lastErrorMessage: unrecordedReversalInvoiceMessage("inv-first", false), responsePayload: responsePayloadStating({ kept: 1 }, { unrecordedInvoiceId: "inv-first" }) };
+    Object.assign(row(), { status: startedAt ? "RUNNING" : "FAILED", startedAt, manuallyResolvedAt, ...named });
+    world.links = [linkOf("inv-late", { localId: "pay-2", metadata: { closeTaskId: "close-2" } })];
+    expect((await failure() as { outcome?: string }).outcome).toBe(outcome);
+    // No claim is left on it, so the worker's own failure lands on nothing.
+    expect(row()).toMatchObject({ status: "FAILED", startedAt: null, manuallyResolvedAt, ...named });
+    expect(alertKeys()).toEqual(["xero-success-after-resolution:op-1:inv-late"]);
+    expect(alerted()).toContain("If the operation names a different invoice, that one is this refund's: record its number instead");
+  });
 });
 
 describe("the look at the row after a record that failed (ALP-1102)", () => {

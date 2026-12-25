@@ -512,13 +512,18 @@ let f: CardRefundVoidRaceFixture;
       expect(await f.gap()).toMatchObject({ uncoveredCents: 5_000, awaitingOfficerCents: 4_000, cardNoteRaisableCents: 1_000 });
     });
 
-    it("MUTATION: an invoice the app's own run made and linked is on record already: no answer is taken for it, and the row resolves as any other", async () => {
+    it.each([
+      { inXero: "AUTHORISED", live: true, asked: 5_000 },
+      // Voided before it was linked: Xero sends no later change for it, and a resolved row takes no Retry to read it.
+      { inXero: "VOIDED", live: false, asked: 2_000 },
+    ] as const)("MUTATION: an invoice the app's own run made and linked is on record already: no answer is taken for it, and the row resolves as any other, once Xero says whether it still counts: $inXero", async ({ inXero, live, asked }) => {
       const rowId = await failedThirtyBesideVoidedFifty();
       await linkedByTheWorker(rowId);
       expect(await resolve(rowId, thirtyMade())).toMatchObject({ status: 409, text: expect.stringContaining("already on record") });
+      f.invoiceMadeInXero({ id: (await reversalLinks())[0]!.xeroObjectId, cents: 3_000, status: inXero });
       expect(await resolve(rowId, {})).toMatchObject({ status: 200 });
-      expect(await reversalLinks()).toHaveLength(1);
-      expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 5_000 })]);
+      expect(await reversalLinks()).toEqual([expect.objectContaining({ active: live })]);
+      expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: asked })]);
     });
 
     it("MUTATION: the Xero operations list asks about a reversal for its whole amount, says when none was made, and asks nothing once it is linked", async () => {
