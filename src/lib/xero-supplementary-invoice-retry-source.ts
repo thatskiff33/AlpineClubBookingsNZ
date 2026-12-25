@@ -26,7 +26,7 @@ import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-in
  * $50 and nothing ever asked for the $40. The queued row is found again by the
  * anchor and the correlation key the two rows share, and the invoice is replayed
  * from it. Every retry path - the create replay, a second ask, a late capture's
- * requeue and the PARTIAL repair - reads it here (`INV-SSOT`).
+ * released change invoice and the PARTIAL repair - reads it here (`INV-SSOT`).
  */
 
 /** The row an officer retries, as far as this module reads it. */
@@ -119,6 +119,7 @@ function pickSource(operation: RetriedRow, rows: XeroSyncOperation[]): { source:
   const own = readSupplementaryPayload(operation.requestPayload);
   const picked = own ? { row: operation as XeroSyncOperation, payload: own } : standing[0];
   if (!picked) return { source: null, withdrawn: queued.length > 0 };
+  // Any of them set unpaid means another recorder holds the payment: a second Xero payment is worse than one an officer records.
   const recordPayment = [picked, ...standing].every(({ payload }) => payload.recordPayment !== false);
   return { source: { ...picked, recordPayment }, withdrawn: false };
 }

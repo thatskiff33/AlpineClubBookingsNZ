@@ -1836,7 +1836,8 @@ release).
 - **One reader.** An officer's Retry runs on a new row holding only the Xero
   body, so amounts, captures and `recordPayment` are read from the queued row
   sharing its anchor and correlation key (`planSupplementaryInvoiceRetry`): for a
-  change's invoice, a second ask, a kept late capture's and the PARTIAL repair.
+  change's invoice, a second ask, a late capture's released change invoice and
+  the PARTIAL repair.
   No row sharing the key may have been set unpaid, or none records a payment.
 - **Refused, with the reason**, when the retry is pressed and again when it runs:
   - another create for the change, or for any change a gap invoice bills, is
@@ -1844,15 +1845,17 @@ release).
   - one was marked resolved by hand since this one was queued;
   - a live invoice is linked to any of those changes (a voided one is not live);
   - the same key already reached Xero (SUCCEEDED or PARTIAL);
-  - the queued request was withdrawn;
+  - the queued request was withdrawn, or a newer failed one bills another amount
+    (the reason names it);
   - its amounts are lost, and the key is not the change's own figures.
 - **Rebuilt from the change** only where no queued row survives and the key is the
   change's own figures.
-- **A lost reply** is retried under the first attempt's Xero key, so Xero returns
-  the invoice it made, for as long as Xero remembers the key.
+- **A lost reply** is retried under the first attempt's Xero key, so Xero makes no
+  second invoice for as long as it remembers the key.
 - **Limits.** A gap invoice queued before it named its changes
   (`billedChangeIds`) is checked on its anchor only. An invoice raised by hand and
-  not marked resolved is not seen.
+  not marked resolved is not seen. A retry holds no lock from its check to its own
+  row, which the enqueue does not read.
 - Pinned by `xero-supplementary-invoice-retry-source.test.ts` and
   `xero-supplementary-invoice-retry.realdb.test.ts`.
 
