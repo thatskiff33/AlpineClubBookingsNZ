@@ -1024,7 +1024,10 @@ let f: CardRefundVoidRaceFixture;
         expect(alerts).not.toHaveBeenCalled();
       });
 
-      it("MUTATION: the record commits but its answer is lost: the invoice is on record, so the run goes on and nobody is told to record it", async () => {
+      it.each([
+        { inXero: "AUTHORISED", ends: { invoiceId: LATE_ID, error: null }, live: true },
+        { inXero: "VOIDED", ends: { invoiceId: null, error: null }, live: false },
+      ] as const)("MUTATION: the record commits but its answer is lost: the invoice is on record, nobody is told to record it, and it is read again: $inXero", async ({ inXero, ends, live }) => {
         const rowId = await failedThirtyBesideVoidedFifty();
         const run = await stalledRun(rowId);
         const { prisma } = await import("@/lib/prisma");
@@ -1034,9 +1037,11 @@ let f: CardRefundVoidRaceFixture;
           throw Object.assign(new Error("Transaction already closed"), { code: "P2028" });
         }) as never);
 
-        expect(await run.comesBack()).toEqual({ invoiceId: LATE_ID, error: null });
-        expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: LATE_ID });
-        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: true }]);
+        f.invoiceMadeInXero({ id: LATE_ID, number: LATE_NUMBER, cents: 3_000, status: inXero });
+        expect(await f.withFakeXero(() => run.comesBack())).toEqual(ends);
+        expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: ends.invoiceId });
+        expect(await linkedInvoices()).toEqual([{ xeroObjectId: LATE_ID, active: live }]);
+        expect(receipts).toHaveBeenCalledTimes(live ? 1 : 0);
         expect(alerts).not.toHaveBeenCalled();
       });
 
