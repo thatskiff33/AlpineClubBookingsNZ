@@ -463,7 +463,7 @@ export async function keepFailedLaterCardRefundOwed(
       };
     });
     // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.
-    const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned });
+    const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned, by: "failure" });
     const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";
     // Compare-and-set on what the plan and the outcome were read from (#4104
     // review, CL2): a write in between - a re-plan, a claim, a re-arm - means

@@ -51,11 +51,12 @@ describe("undoing a match after its card refund closed", () => {
   });
 
   it("MUTATION: keeps the new fields through the plan parser, which refuses a malformed one", () => {
-    const plan = [{ paymentTransactionId: "txn-1", amountCents: 1, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 1, undoneRefundId: "re_dash", owedSince: "2026-06-20T00:00:00.000Z" }];
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 1, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 1, undoneRefundId: "re_dash", owedSince: "2026-06-20T00:00:00.000Z", ownRefundId: "re_own" }];
     expect(parseRefundAllocationPlan(plan)).toEqual(plan);
     expect(parseRefundAllocationPlan([{ ...plan[0], owedAgain: "yes" }])).toBeNull();
     expect(parseRefundAllocationPlan([{ ...plan[1], undoneRefundId: "" }])).toBeNull();
     expect(parseRefundAllocationPlan([{ ...plan[1], owedSince: "soon" }])).toBeNull();
+    expect(parseRefundAllocationPlan([{ ...plan[1], ownRefundId: "" }])).toBeNull();
   });
 
   it("MUTATION: only the matched slice of several moves", () => {

@@ -283,7 +283,7 @@ export async function undoDashboardRefundAnswer(input: {
     if (plan && markedAt >= 0) {
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
       const released = refundPlanWithoutMark(plan, prior.stripeRefundId);
-      const undone = await planOnceMarkReleased(tx, { paymentId: prior.paymentId, operation, stripeRefundId: prior.stripeRefundId, sliceIndex: markedAt, released });
+      const undone = await planOnceMarkReleased(tx, { paymentId: prior.paymentId, operation, stripeRefundId: prior.stripeRefundId, sliceIndex: markedAt, released, by: "undo" });
       if (!(await writeAnsweredPlan(tx, operation, undone.plan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       if (restoreHold) {
         const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });

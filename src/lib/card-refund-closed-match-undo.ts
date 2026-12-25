@@ -64,9 +64,10 @@ function withPlan(payment: DeadCardRefundPayment, operationId: string, plan: rea
  * row that held the debt was open (`operationWindowTakes`), such as the app's own request whose reply was lost. That row is
  * the matched one, or one an earlier Undo moved the debt off (`cameOff`, its slice saying so). One already placed on
  * another debt while the match stands paid that debt, so it is not it. Nor is one the app has a question on: an officer
- * has yet to say what that one paid, and the row that owes the debt is where they say it.
+ * has yet to say what that one paid, and the row that owes the debt is where they say it. `ownRefundId` asks of that one
+ * refund alone, for a caller no officer is watching: nothing else here shows that the app, not the treasurer, made it.
  */
-export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string }, cameOff: readonly string[]): string | null {
+export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { operationId: string; stripeRefundId: string; ownRefundId?: string }, cameOff: readonly string[]): string | null {
   const slicesOf = (row: DeadCardRefundPayment["recoveryOperations"][number]) => parseRefundAllocationPlan(row.allocationPlan) ?? [];
   const matched = payment.recoveryOperations.find((row) => row.id === match.operationId);
   const debt = matched && slicesOf(matched).find((slice) => slice.madeRefundId === match.stripeRefundId);
@@ -75,7 +76,8 @@ export function matchedDebtAlsoPaidBy(payment: DeadCardRefundPayment, match: { o
   const heldIt = payment.recoveryOperations.filter((row) => row === matched || (cameOff.includes(row.id) && slicesOf(row).some((slice) => slice.owedAgain && sameDebt(slice))));
   const spokenFor = new Set(payment.dashboardRefundAnswers.map((answer) => answer.stripeRefundId));
   attributeRecordedRefunds(payment, (refund) => spokenFor.add(refund.stripeRefundId));
-  return payment.refunds.find((refund) => isCountedCardRefund(refund) && sameDebt(refund) && !spokenFor.has(refund.stripeRefundId) && heldIt.some((row) => operationWindowTakes(row, refund)))?.stripeRefundId ?? null;
+  const asked = (refund: { stripeRefundId: string }) => match.ownRefundId === undefined || refund.stripeRefundId === match.ownRefundId;
+  return payment.refunds.find((refund) => asked(refund) && isCountedCardRefund(refund) && sameDebt(refund) && !spokenFor.has(refund.stripeRefundId) && heldIt.some((row) => operationWindowTakes(row, refund)))?.stripeRefundId ?? null;
 }
 
 /**

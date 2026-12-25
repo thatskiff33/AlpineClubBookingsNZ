@@ -9485,7 +9485,8 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   (`INV-PAY-128`'s refusal path). Where an Undo raised the row, the same write
   marks it with the app's own refund that had paid the debt before it moved
   (`planOnceMarkReleased`, which the Undo of an open match shares), read under
-  the Payment row; nothing is owed then, so nobody is alerted (#5535).
+  the Payment row; nothing is owed then, so nobody is alerted (#5535). Only a
+  refund the recorder noted on that row as ours (`ownRefundId`) counts here.
 - **A door that marks a slice made after the failure was handed to a row of
   its own** (the event between the door's record and its plan write) leaves a
   marked slice whose refund is refused: the owed figure reads it filled by the

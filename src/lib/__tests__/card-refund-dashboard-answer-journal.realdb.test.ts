@@ -1297,6 +1297,44 @@ const unanswered = async (debt: Debt) => {
         expect(await census(debt)).toEqual(unkeyed ? expect.any(Array) : []);
       });
 
+      // A dashboard refund for something else, first seen in the delivery that says the new row's one failed: nothing shows what it paid.
+      it("MUTATION: a dashboard refund for something else is never taken as paying the debt when the new row's refund fails", async () => {
+        const { debt, owing } = await undone();
+        const [second, other] = ["second", "other"].map((name, index) => ({ ...listed(debt), id: `re_${debt.id}_${name}`, created: refundCreatedSeconds + 60 * index }));
+        const record = (refunds: object[]) => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: refunds as never });
+        await record([second!]);
+        await store.settleListedDashboardRefunds({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [second!] });
+        expect((await row(owing.operationId)).allocationPlan).toMatchObject([{ madeRefundId: second!.id }]);
+        await record([other!, { ...second!, status: "failed" }]);
+        const [slice] = (await row(owing.operationId)).allocationPlan as object[];
+        expect(slice).toMatchObject({ failedRefundIds: [second!.id] });
+        expect(slice).not.toHaveProperty("madeRefundId");
+        expect(await appOwes(debt)).toBe(OWED);
+        await closeAnotherWay(owing);
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 3 * OWED]); // two dashboard refunds for other things, and this debt once
+      });
+
+      // Recorded beside the dashboard refund, then failed as well: it paid nothing after all.
+      it("MUTATION: noted beside that refund, it pays nothing once it has failed too", async () => {
+        const { debt, owing } = await undone();
+        await undo(owing);
+        await officerAnswers(owing);
+        await recordOwn(debt);
+        const noted = (await row(owing.operationId)).allocationPlan;
+        expect(noted).toMatchObject([{ madeRefundId: debt.refundId, ownRefundId: `re_${debt.id}_own` }]);
+        await recordOwn(debt); // a replayed webhook changes nothing
+        expect((await row(owing.operationId)).allocationPlan).toEqual(noted);
+        await failOwn(debt);
+        expect([await raisedFor(debt), await appOwes(debt)]).toEqual([[], 0]);
+        // The delivery that says so is also the first to show a dashboard refund for something else: no stand-in for ours.
+        await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id,
+          refunds: [{ ...listed(debt), id: `re_${debt.id}_other` }, { ...listed(debt), status: "failed" }] });
+        expect((await row(owing.operationId)).allocationPlan).not.toMatchObject([{ madeRefundId: expect.any(String) }]);
+        expect(await appOwes(debt)).toBe(OWED);
+        await closeAnotherWay(owing);
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 2 * OWED]);
+      });
+
       it("MUTATION: once it has paid the row the Undo raised, that row closes with Nothing left owed and nobody is paid again", async () => {
         const { debt, owing, sent } = await undone();
         await recordOwn(debt);
