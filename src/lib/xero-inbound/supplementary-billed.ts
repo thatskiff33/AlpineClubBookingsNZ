@@ -84,6 +84,7 @@ export async function supplementaryBilledCents(
     const bills = own.length > 0 ? own.some((link) => !isInvoiceLinkCancelledInXero(link.metadata)) : comingIds.has(row.id);
     return [{ ...gap, rowId: row.id, invoiceIds: own.map((link) => link.xeroObjectId), bills }];
   });
+  const createIds = new Set(creates.map((row) => row.id));
   const gapRowIds = new Set(gaps.map((gap) => gap.rowId));
   const gapAnchorIds = new Set(gaps.map((gap) => gap.anchorId));
   const gapInvoiceIds = new Set(gaps.flatMap((gap) => gap.invoiceIds));
@@ -91,13 +92,14 @@ export async function supplementaryBilledCents(
   const ownLinks = links.filter((link) => !gapInvoiceIds.has(link.xeroObjectId));
   const linked = new Set(ownLinks.map((link) => link.localId));
 
-  // The edits with an invoice of their own. A gap invoice's row, and an operator's retry of it, is not one.
+  // The edits with an invoice of their own. A gap invoice's row, and an operator's retry of it, is not one; nor is a
+  // row withdrawn since it was read as still to come.
   const invoiced = new Set(
     [
       ...notYetLinked.filter(
         (row) =>
-          row.localId !== null && !linked.has(row.localId) && !gapRowIds.has(row.id) &&
-          !(row.operationType === XERO_REQUEUE_OPERATION_TYPE && gapAnchorIds.has(row.localId)),
+          row.localId !== null && !linked.has(row.localId) &&
+          (row.operationType === XERO_REQUEUE_OPERATION_TYPE ? !gapAnchorIds.has(row.localId) : createIds.has(row.id) && !gapRowIds.has(row.id)),
       ),
       ...ownLinks.filter((link) => !isInvoiceLinkCancelledInXero(link.metadata)),
     ].map((row) => row.localId),

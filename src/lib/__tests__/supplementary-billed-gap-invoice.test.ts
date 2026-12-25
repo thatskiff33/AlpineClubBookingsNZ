@@ -189,6 +189,16 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await noteFigure([FIRST])).toBe(4_000);
   });
 
+  it("MUTATION: one withdrawn while the figure is being read is never sized as the first edit's own", async () => {
+    for (const afterReads of [1, 2, 3]) {
+      const waiting = gapQueued(9_000, { status: "WAITING_PAYMENT" });
+      rows.operations = [waiting];
+      reads.length = 0;
+      commit = { afterReads, write: () => void (rows.operations = [{ ...waiting, status: "CANCELLED" }]) };
+      expect(await noteFigure()).toBe(0);
+    }
+  });
+
   it("MUTATION: one sent while the figure is being read is never sized as the first edit's own", async () => {
     // $50 less $20: read as the first edit's own, it would be $50.
     rows.edits = [edit(FIRST, 5_000), edit(SECOND, -2_000)];
