@@ -15,6 +15,7 @@ import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-pay
 export type RecordedElsewhereStore = Pick<
   Prisma.TransactionClient,
   | "bookingModification"
+  | "cardRefundDashboardAnswer"
   | "manualRefundTask"
   | "payment"
   | "paymentRecoveryOperation"

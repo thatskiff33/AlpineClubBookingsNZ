@@ -3,7 +3,7 @@ import {
   listExhaustedCashSettlementAlerts,
 } from "@/lib/xero-inbound/cash-settlement-alert-retry";
 import { countBankRefundVoidsToAnswer } from "@/lib/bank-refund-void-follow-up";
-import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+import { CARD_REFUND_VOIDS_TITLE, DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { countCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
 import type { FeatureFlags } from "@/config/schema";
 import { CLUB_HUT_LEADER_LABEL } from "@/config/club-identity";
@@ -16,10 +16,7 @@ import { clubTime } from "@/lib/club-time/server";
 import { getAdminAlertDeliveryEscalations } from "@/lib/email-admin-alert-escalation";
 import { getExhaustedEmailFailureReviewQueue } from "@/lib/email-failure-review";
 import { getEmailDeliverabilityTelemetry } from "@/lib/email-suppression";
-import {
-  coverageNeedsLodgeContext,
-  getUnassignedHutLeaderDates,
-} from "@/lib/hut-leader-coverage";
+import { coverageNeedsLodgeContext, getUnassignedHutLeaderDates } from "@/lib/hut-leader-coverage";
 import { countActiveLodges } from "@/lib/lodges";
 import {
   getUnreachableMemberSummary,
@@ -356,7 +353,7 @@ function buildPaymentItems(
     summary: `${counts.exhaustedFailed} payment recovery ${plural(
       counts.exhaustedFailed,
       "operation",
-    )} reached ${MAX_PAYMENT_RECOVERY_ATTEMPTS} attempts, or stopped on a failure a retry cannot fix, and need manual reconciliation. A card refund among them that the member was paid another way can be closed under "Card refunds Stripe gave up on" on this page (Finance view).`,
+    )} reached ${MAX_PAYMENT_RECOVERY_ATTEMPTS} attempts, or stopped on a failure a retry cannot fix, and need manual reconciliation. A card refund among them that the member was paid another way can be closed under "${DEAD_CARD_REFUNDS_TITLE}" on this page (Finance view).`,
     details: details?.exhaustedFailed,
   });
   addItem(items, {

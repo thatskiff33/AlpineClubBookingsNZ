@@ -35,10 +35,10 @@ const mocks = vi.hoisted(() => ({
   findBookingEvents: vi.fn<(args: unknown) => Promise<Array<{ type: string; reason?: string | null; snapshot: unknown; occurredAt?: Date }>>>(async () => []),
   createBookingEvent: vi.fn<(args: unknown) => Promise<unknown>>(async () => ({})),
   createStillOwedRow: vi.fn<(args: unknown) => Promise<{ id: string }>>(async () => ({ id: "op-rest" })),
-  // #4879: no live superseded capture on these payments unless a test says so (its realdb proof:
-  // `superseded-refund-other-doors-hold-back.realdb.test.ts`).
-  readSupersededCaptureHeldBack: vi.fn<(...args: unknown[]) => Promise<{ byTransaction: Map<string, number>; totalCents: number }>>(
-    async () => ({ byTransaction: new Map<string, number>(), totalCents: 0 }),
+  // #4879, #5535: nothing held back on these payments unless a test says so (its realdb proofs:
+  // `superseded-refund-other-doors-hold-back.realdb.test.ts`, `card-refund-dashboard-answer-journal.realdb.test.ts`).
+  readCardPlanHeldBack: vi.fn<(...args: unknown[]) => Promise<{ byTransaction: Map<string, number>; superseded: { byTransaction: Map<string, number> } }>>(
+    async () => ({ byTransaction: new Map<string, number>(), superseded: { byTransaction: new Map<string, number>() } }),
   ),
 }));
 
@@ -83,11 +83,12 @@ vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info:
 vi.mock("@/lib/payment-recovery", () => ({
   CLAIMABLE_PAYMENT_RECOVERY_STATUSES: ["PENDING", "FAILED"],
 }));
-vi.mock("@/lib/superseded-capture-hold-back", () => ({
-  readSupersededCaptureHeldBack: (...args: unknown[]) => {
+vi.mock("@/lib/card-plan-held-back", () => ({
+  readCardPlanHeldBack: (...args: unknown[]) => {
     calls.push("read-held-back");
-    return mocks.readSupersededCaptureHeldBack(...args);
+    return mocks.readCardPlanHeldBack(...args);
   },
+  chargesForDebtPaidAnotherWay: () => [{ id: "txn-next" }],
 }));
 vi.mock("@/lib/payment-transactions", () => ({
   applyLocalRefundAllocation: (...args: unknown[]) => {
@@ -224,6 +225,8 @@ vi.mock("@/lib/prisma", () => {
       groupBookingSettlement: { findMany: vi.fn().mockResolvedValue([]) },
       manualRefundTask: { findMany: mocks.listRecords, findUnique: (...args: unknown[]) => mocks.findApprovalTask(...args) },
       paymentTransaction: { findFirst: (...args: unknown[]) => mocks.findCapture(...args), findMany: async () => [] },
+      // #5535: an undone match's row reads the row it came off through its answer; none is on file here.
+      cardRefundDashboardAnswer: { findMany: async () => [] },
     },
   };
 });
@@ -281,6 +284,7 @@ function payment(operation = deadOperation(), overrides: Record<string, unknown>
     transactions: [],
     source: "STRIPE",
     _count: { transactions: 1 },
+    dashboardRefundAnswers: [],
     recoveryOperations: [operation],
     refunds: [],
     booking: {
@@ -381,26 +385,39 @@ describe("closing a dead card refund as paid another way", () => {
     });
   });
 
-  it("records the money on the charges the refund was meant to come off", async () => {
+  it("MUTATION: records the money on the charges the refund was meant to come off, then where its debt was held", async () => {
     await close(10_000);
 
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(
-      expect.objectContaining({ paymentId: "p-1", amountCents: 10_000, preferTransactionIds: ["txn-1"] }),
+      expect.objectContaining({ paymentId: "p-1", amountCents: 10_000, preferTransactionIds: ["txn-1", "txn-next"] }),
     );
   });
 
-  it("MUTATION #4879: leaves a live superseded capture's charge to its own refund, read after the claim and passed to the allocation", async () => {
-    const heldBack = new Map([["txn-superseded", 9_000]]);
-    mocks.readSupersededCaptureHeldBack.mockResolvedValueOnce({ byTransaction: heldBack, totalCents: 9_000 });
+  it("MUTATION #4879, #5535: leaves the cash of the payment's other card refunds alone, read after the claim and passed to the allocation", async () => {
+    const heldBack = new Map([["txn-superseded", 9_000], ["txn-owed", 5_000]]);
+    mocks.readCardPlanHeldBack.mockResolvedValueOnce({ byTransaction: heldBack, superseded: { byTransaction: new Map([["txn-superseded", 9_000]]) } });
 
     await close(10_000);
 
-    expect(mocks.readSupersededCaptureHeldBack).toHaveBeenCalledWith(expect.anything(), "p-1");
+    expect(mocks.readCardPlanHeldBack).toHaveBeenCalledWith(expect.anything(), "p-1");
     expect(calls.indexOf("claim")).toBeLessThan(calls.indexOf("read-held-back"));
     expect(calls.indexOf("read-held-back")).toBeLessThan(calls.indexOf("allocate"));
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(
       expect.objectContaining({ paymentId: "p-1", heldBackByTransaction: heldBack }),
     );
+    expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION #5535: a payment that owes more than it holds still closes, past a superseded capture's cash alone", async () => {
+    const { RefundAllocationExceedsCapturedError } = await import("@/lib/payment-transactions");
+    const superseded = new Map([["txn-superseded", 9_000]]);
+    mocks.readCardPlanHeldBack.mockResolvedValueOnce({ byTransaction: new Map([...superseded, ["txn-owed", 5_000]]), superseded: { byTransaction: superseded } });
+    mocks.applyLocalRefundAllocation.mockRejectedValueOnce(new RefundAllocationExceedsCapturedError());
+
+    await close(10_000);
+
+    expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledTimes(2);
+    expect(mocks.applyLocalRefundAllocation).toHaveBeenLastCalledWith(expect.objectContaining({ amountCents: 10_000, heldBackByTransaction: superseded }));
   });
 
   it("M7: prefers only the charges it still had to refund, not a slice Stripe already sent", async () => {
@@ -426,7 +443,7 @@ describe("closing a dead card refund as paid another way", () => {
 
     expect(result.owedCents).toBe(10_000);
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(
-      expect.objectContaining({ amountCents: 10_000, preferTransactionIds: ["txn-2"] }),
+      expect.objectContaining({ amountCents: 10_000, preferTransactionIds: ["txn-2", "txn-next"] }),
     );
     // #4145 (`INV-PAY-134`): the $50.00 Stripe made went back to the card - the
     // cancel's card refund event records that part, inside the close, dated by
@@ -733,6 +750,15 @@ describe("closing a dead card refund as paid another way", () => {
         summary: expect.stringContaining("the rest is still owed to the member"),
         metadata: expect.objectContaining({ rest: "still-owed", stillOwedCents: 5_000, noLongerOwedCents: 0, stillOwedOperationId: "op-rest" }),
       }), expect.anything());
+    });
+
+    it("MUTATION (#5535): the rest of an undone match's debt still says so, so its cash stays held on the payment's other charges", async () => {
+      const undone = { ...deadOperation(), allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
+      mocks.findOperation.mockResolvedValue(undone);
+      mocks.findPayment.mockResolvedValue(payment(undone));
+      await close(10_000, "Bank transfer", "partial", 15_000, "still-owed");
+      const [{ data }] = mocks.createStillOwedRow.mock.calls[0] as unknown as [{ data: { allocationPlan: unknown } }];
+      expect(data.allocationPlan).toEqual([{ paymentTransactionId: "txn-1", amountCents: 5_000, undoneRefundId: "re_dash" }]);
     });
 
     it("the club keeps it: no row for the rest, and the record keeps what was owed, as before", async () => {
@@ -1191,7 +1217,7 @@ describe("closing a dead card refund as paid another way", () => {
     await close(15_000);
     expect(mocks.findTransaction).toHaveBeenCalledTimes(1);
     expect(mocks.applyLocalRefundAllocation).toHaveBeenCalledWith(
-      expect.objectContaining({ amountCents: 15_000, preferTransactionIds: ["txn-1"] }),
+      expect.objectContaining({ amountCents: 15_000, preferTransactionIds: ["txn-1", "txn-next"] }),
     );
   });
 });
@@ -1482,6 +1508,15 @@ describe("the list on the stuck-states page", () => {
       { ...sent, payment: payment(sent, { refundedAmountCents: 20_000, status: "REFUNDED", refunds: [] }) },
     ]);
     expect(await listDeadCardRefunds()).toEqual([]);
+  });
+
+  it("MUTATION: #5535: names the Stripe refund whose undone match raised a row, and no other row's", async () => {
+    const raised = { ...deadOperation(), idempotencyKey: "card_refund_still_owed_answer-ans1", allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 15_000, undoneRefundId: "re_dash" }] };
+    mocks.listOperations.mockResolvedValue([{ ...raised, payment: payment(raised) }]);
+    expect(await listDeadCardRefunds()).toEqual([expect.objectContaining({ owedCents: 15_000, undoneRefundId: "re_dash" })]);
+    const ordinary = deadOperation();
+    mocks.listOperations.mockResolvedValue([{ ...ordinary, payment: payment(ordinary) }]);
+    expect((await listDeadCardRefunds())[0]).not.toHaveProperty("undoneRefundId");
   });
 
   it("MUTATION: #4368: keeps a refund that owes nothing, with the later Stripe refund covering it and no re-send offered", async () => {

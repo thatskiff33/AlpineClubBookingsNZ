@@ -17,7 +17,7 @@ import type Stripe from "stripe";
 import { logAudit } from "@/lib/audit";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { bookingOwner } from "@/lib/booking-owner";
-import { SETTLE_NOT_IN_DASHBOARD } from "@/lib/card-refund-failed-later";
+import { SETTLE_NOT_IN_DASHBOARD } from "@/lib/card-refund-failed-later-copy";
 import { settleNoneNeededAfterFailure } from "@/lib/card-refund-void-settle";
 import { daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
 import type { CalendarDate } from "@/lib/club-time";

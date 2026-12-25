@@ -52,14 +52,14 @@ const ledgerRow = (stripeRefundId: string, overrides: Record<string, unknown> = 
   stripeRefundId, paymentTransactionId: "transaction-test", amountCents: 4000, status: "succeeded", createdAt: new Date("2026-07-01T00:00:00.000Z"), stripeCreatedAt: arose, ...overrides,
 });
 /** What the evidence read finds under the Payment row. */
-const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds });
+const evidence = (recoveryOperations: unknown[], refunds: unknown[]) => paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds, dashboardRefundAnswers: [] });
 
 beforeEach(() => {
   calls.length = 0;
   updateMany.mockReset().mockImplementation(async () => (calls.push("mark"), { count: 1 }));
   claimFindUnique.mockReset().mockResolvedValue({ id: "operation-test" });
   lockPayment.mockReset().mockImplementation(async () => void calls.push("lock"));
-  paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [] }));
+  paymentFindUnique.mockReset().mockImplementation(async () => (calls.push("read"), { recoveryOperations: [ownRow()], refunds: [], dashboardRefundAnswers: [] }));
   transaction.mockReset().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({ paymentRecoveryOperation: { updateMany }, payment: { findUnique: paymentFindUnique } }));
   liveAnswered.mockReset().mockResolvedValue([]);
   list.mockReset().mockResolvedValue([]);
@@ -489,7 +489,7 @@ describe("a plan-less superseded row sized on another refund holds (#4858)", () 
   });
   const listed = (id: string, metadata: Record<string, string>) => refund({ id, amount: 2000, metadata, created: Math.floor(madeAfter.getTime() / 1000) });
   const paymentWith = (refunds: unknown[], recoveryOperations: unknown[] = [superseded]) =>
-    paymentFindUnique.mockResolvedValue({ recoveryOperations, refunds });
+    paymentFindUnique.mockResolvedValue({ dashboardRefundAnswers: [], recoveryOperations, refunds });
 
   beforeEach(() => {
     paymentFindUnique.mockReset().mockResolvedValue({ recoveryOperations: [], refunds: [] });

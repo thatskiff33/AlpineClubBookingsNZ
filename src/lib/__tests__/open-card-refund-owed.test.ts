@@ -48,6 +48,7 @@ function payment(
     status: "PARTIALLY_REFUNDED",
     amountCents: money.amountCents ?? 30_000,
     refundedAmountCents: money.refundedAmountCents ?? 0,
+    dashboardRefundAnswers: [],
     recoveryOperations,
     refunds,
   };

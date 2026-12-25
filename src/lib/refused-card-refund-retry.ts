@@ -40,6 +40,7 @@
  */
 import { PaymentRecoveryOperationStatus, Prisma, type PaymentRecoveryOperation } from "@prisma/client";
 
+import { onPlanWhere } from "@/lib/card-refund-plan-write";
 import type { ClubFormat } from "@/lib/club-format";
 import logger from "@/lib/logger";
 import { cardRefundSliceFailedRefundIds, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
@@ -303,16 +304,6 @@ export class RefusedCardRefundError extends Error {
 export type RefundAttempt = { refunds: ReadonlyArray<AnsweredRefund> } | { error: unknown };
 
 type PrePersistedRow = { id: string; paymentIntentId: string; allocationPlan?: Prisma.JsonValue };
-
-/**
- * #4126, #4144 (`INV-SSOT`): a pre-persisted row still on `plan` - the plan its
- * door read or sent. Null or empty is a row raised with none, as the enqueue
- * stores it (`enqueueLedgerRefundRecovery`).
- */
-export function onPlanWhere(plan: Prisma.JsonValue | ReadonlyArray<RefundAllocationSlice> | null): Prisma.PaymentRecoveryOperationWhereInput {
-  const none = plan === null || (Array.isArray(plan) && plan.length === 0);
-  return { allocationPlan: none ? { equals: Prisma.DbNull } : { equals: plan as Prisma.InputJsonValue } };
-}
 
 /**
  * #4126 (`INV-SSOT`): the one compare-and-set a door writes its own

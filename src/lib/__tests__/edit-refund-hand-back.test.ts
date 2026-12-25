@@ -463,8 +463,8 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
   // pay-1: $300 captured, $50 already refunded, so $250 refundable. Another payment comes first.
   // Neither owes a card refund unless a case says (ALP-1004).
   const payments: Row[] = [
-    { id: "pay-2", status: "SUCCEEDED", amountCents: 90000, refundedAmountCents: 0, recoveryOperations: [], refunds: [] },
-    { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 5000, recoveryOperations: [], refunds: [] },
+    { id: "pay-2", status: "SUCCEEDED", amountCents: 90000, refundedAmountCents: 0, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] },
+    { id: "pay-1", status: "SUCCEEDED", amountCents: 30000, refundedAmountCents: 5000, dashboardRefundAnswers: [], recoveryOperations: [], refunds: [] },
   ];
   // Netted on pay-1: an open edit hand-back ($100) and an open appeal hand-back ($60), so $90 is unpromised.
   // Not netted: the cancellation's own (keyless), a dismissed edit's, and one on pay-2.
@@ -526,7 +526,7 @@ describe("the caps on a refund sent by hand (INV-PAY-117, INV-PAY-137)", () => {
         paymentTransactionId: "txn-1", amountCents, ...(madeRefundIds[index] ? { madeRefundId: madeRefundIds[index] } : {}),
       })),
     };
-    return payments.map((row) => (row.id === "pay-1" ? { ...row, recoveryOperations: [operation], ...extra } : row));
+    return payments.map((row) => (row.id === "pay-1" ? { ...row, dashboardRefundAnswers: [], recoveryOperations: [operation], ...extra } : row));
   }
 
   describe("the edit hand-back's cap nets the card refunds still owed (ALP-1004, INV-PAY-117)", () => {

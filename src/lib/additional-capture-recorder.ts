@@ -57,7 +57,7 @@ import {
 import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 
-export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation">;
+export type RecorderStore = GapAnchorStore & Pick<Prisma.TransactionClient, "paymentTransaction" | "paymentRecoveryOperation" | "cardRefundDashboardAnswer">;
 
 type SupplementaryOperation = {
   id: string;

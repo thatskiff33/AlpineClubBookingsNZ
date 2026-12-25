@@ -7,8 +7,10 @@
  * `unsentSliceCents`) and its one test of an open row
  * (`isOpenCardRefundOperationStatus`). Plain module, as the owed figure's is.
  */
+import { refundsPlacedByMarkOnly } from "@/lib/card-refund-live-answers";
 import {
   cardRefundSlicesByOperation,
+  isCountedCardRefund,
   isOpenCardRefundOperationStatus,
   openCardRefundOwedCents,
   SUPERSEDED_REFUND_OPERATION_TYPE,
@@ -60,6 +62,29 @@ export function openCardRefundOwedByTransaction(payment: CardRefundOwedPaymentRo
   const owed = openCardRefundUnsentByTransaction(payment, holdsCardPlanCash);
   owed.delete("");
   for (const [transactionId, cents] of owed) if (cents <= 0) owed.delete(transactionId);
+  return owed;
+}
+
+/**
+ * #5535 (`INV-PAY-176`): of that, what is owed on a charge a dashboard refund has left although an officer said it did
+ * not pay the debt it fits: they undid its match, or recorded it as paying none (`refundsPlacedByMarkOnly`). Every
+ * planned debt on that charge counts, whatever its amount and whenever raised, so the rest of one part paid stays in.
+ * The charge alone may no longer cover them: `cardPlanHeldBackByTransaction` holds what it cannot on the payment's other
+ * charges. A whole-group refund's row is never read (`cardRefundSlicesByOperation`). Uncapped.
+ */
+export function owedBesideSetAsideRefundsByTransaction(payment: CardRefundOwedPaymentRow): Map<string, number> {
+  const byMarkOnly = refundsPlacedByMarkOnly(payment.dashboardRefundAnswers);
+  const leftBySetAside = new Set(
+    payment.refunds.filter((refund) => isCountedCardRefund(refund) && byMarkOnly.has(refund.stripeRefundId)).map((refund) => refund.paymentTransactionId),
+  );
+  const owed = new Map<string, number>();
+  for (const { operation, slices } of cardRefundSlicesByOperation(payment)) {
+    if (!isOpenCardRefundOperationStatus(operation.status) || !holdsCardPlanCash(operation)) continue;
+    for (const slice of slices) {
+      if (slice.undoneRefundId === undefined && !leftBySetAside.has(slice.paymentTransactionId)) continue;
+      owed.set(slice.paymentTransactionId, (owed.get(slice.paymentTransactionId) ?? 0) + unsentSliceCents(slice));
+    }
+  }
   return owed;
 }
 

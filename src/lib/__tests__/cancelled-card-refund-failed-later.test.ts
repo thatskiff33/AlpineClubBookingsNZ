@@ -15,13 +15,17 @@ import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants"
  * made again; drop the add-back and a paid-another-way close's made figure
  * loses the failed part twice.
  */
-const db = vi.hoisted(() => ({ findMany: vi.fn(), findClose: vi.fn(), payments: vi.fn(), findOp: vi.fn(), findRecord: vi.fn() }));
+const db = vi.hoisted(() => ({ findMany: vi.fn(), findClose: vi.fn(), payments: vi.fn(), findOp: vi.fn(), findRecord: vi.fn(), findAnswer: vi.fn() }));
+/** One link per id asked for, each from the double that answers for one. */
+const linked = vi.hoisted(() => (one: (args: { where: { id: string } }) => Promise<object>) => async ({ where }: { where: { id: { in: string[] } } }) =>
+  Promise.all(where.id.in.map(async (id) => ({ id, ...(await one({ where: { id } })) }))));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
-    // #4516: `findUnique`s follow a still-owed rest back to the row it was first owed on.
+    // #4516: `findUnique` follows a still-owed rest back to the row it was first owed on; #5535: its links are read in batches.
     paymentRecoveryOperation: { findMany: db.findMany, findUnique: db.findOp },
-    manualRefundTask: { findFirst: db.findClose, findUnique: db.findRecord },
+    manualRefundTask: { findFirst: db.findClose, findMany: linked(db.findRecord) },
     payment: { findMany: db.payments },
+    cardRefundDashboardAnswer: { findMany: linked(db.findAnswer) },
   },
 }));
 
@@ -83,6 +87,7 @@ function payment(ops: Op[], refunds: Refund[]) {
     status: "PARTIALLY_REFUNDED",
     amountCents: 12_000,
     refundedAmountCents: 0,
+    dashboardRefundAnswers: [],
     recoveryOperations: ops.map((op) => ({ type: "REFUND_BOOKING_MODIFICATION", paymentTransactionId: null, ...op })),
     refunds: refunds.map((each) => ({ ...each, paymentTransactionId: "txn-1", stripeCreatedAt: each.stripeCreatedAt ?? each.createdAt })),
   };
@@ -336,5 +341,88 @@ describe("readCancelledCardRefund tells a paid-another-way close's failed refund
       cardRefundFailedLater: [{ amountCents: 9_000, state: "on-its-way", dated: false }],
       cardRefundClose: { paidBackCents: 9_000, unpaidCents: 0, madeCents: 9_000 },
     });
+  });
+});
+
+/**
+ * #5535 (`INV-PAY-176`): the cancel's row closed on a dashboard refund whose match an officer undid afterwards. The row
+ * stays SUCCEEDED, so without the row that owes the part again the member's page would still say it was refunded.
+ */
+describe("readCancelledCardRefund tells a part whose dashboard-refund match was undone after the close (#5535)", () => {
+  const undone = [{ paymentTransactionId: "txn-1", amountCents: 9_000, owedAgain: true }];
+  const owedAgain = (extra: Partial<Op> = {}): Op => ({
+    id: "op-again", idempotencyKey: "card_refund_still_owed_answer-ans1", status: PaymentRecoveryOperationStatus.PENDING, amountCents: 9_000,
+    allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, undoneRefundId: "re_dash" }], createdAt: RETRIED, succeededAt: null,
+    attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, ...extra,
+  });
+  const closedAgain = { status: PaymentRecoveryOperationStatus.SUCCEEDED, succeededAt: new Date("2026-06-28T00:00:00.000Z") };
+  /** The cancel row, its failed-later rows, and the rows its undone matches owe again, as the reader asks for them. */
+  function undoneRows(own: Op, failedLater: Op[], again: Op[], refunds: Refund[], closes: Record<string, { amountCents: number; raisedAmountCents: number }> = {}) {
+    const ops = [own, ...failedLater, ...again];
+    db.findMany.mockImplementation(async ({ where }: { where: { idempotencyKey?: { startsWith?: string } } }) => {
+      const prefix = where.idempotencyKey?.startsWith ?? "";
+      return (prefix.includes("still") ? again : prefix.includes("later") ? failedLater : [own]).map(asRow);
+    });
+    db.payments.mockResolvedValue([payment(ops, refunds)]);
+    db.findOp.mockImplementation(async ({ where }: { where: { id: string } }) => {
+      const found = ops.find((each) => each.id === where.id);
+      return found ? asRow(found) : null;
+    });
+    db.findAnswer.mockImplementation(async ({ where }: { where: { id: string } }) => ({ paymentRecoveryOperationId: where.id === "ans1" ? own.id : (failedLater[0]?.id ?? null) }));
+    db.findRecord.mockImplementation(async ({ where }: { where: { id: string } }) => ({ kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `card-refund-paid-another-way:${where.id.replace("close-", "")}` }));
+    db.findClose.mockImplementation(async ({ where }: { where: { occurrenceKey: { in: string[] } } }) => {
+      const id = Object.keys(closes).find((each) => where.occurrenceKey.in.some((key) => key.split(":")[1] === each));
+      return id ? closes[id] : null;
+    });
+  }
+  beforeEach(() => vi.resetAllMocks());
+
+  it("MUTATION: owed again on its own row, it is stalled there - never refunded", async () => {
+    undoneRows(cancelRow(undone), [], [owedAgain()], [refund("re_dash", "succeeded")]);
+    expect(await readCancelledCardRefund(BOOKING)).toEqual({ cardRefundState: "settled", cardRefundFailedLater: [{ amountCents: 9_000, state: "stalled" }] });
+  });
+
+  it("MUTATION: once that row is paid another way, in two closes, it says both; once a refund pays it, it is made", async () => {
+    const rest = owedAgain({ id: "op-rest", idempotencyKey: "card_refund_still_owed_close-op-again", amountCents: 4_000, ...closedAgain });
+    undoneRows(cancelRow(undone), [], [owedAgain(closedAgain), rest], [refund("re_dash", "succeeded")], {
+      "op-again": { amountCents: 5_000, raisedAmountCents: 5_000 }, "op-rest": { amountCents: 3_000, raisedAmountCents: 4_000 },
+    });
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "paid-another-way", paidBackCents: 8_000, unpaidCents: 1_000 }]);
+
+    const made = owedAgain({ ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeRefundId: "re_again" }] });
+    undoneRows(cancelRow(undone), [], [made], [refund("re_dash", "succeeded"), refund("re_again", "succeeded", RETRIED)]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "settled" }]);
+  });
+
+  it("MUTATION: the refund that paid it again failed too: told by the row that owes that failure", async () => {
+    const made = owedAgain({ ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeRefundId: "re_again" }] });
+    const failure = failedLaterRow("re_again", { attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeByOperationId: "op-again" }] });
+    undoneRows(cancelRow(undone), [failure], [made], [refund("re_dash", "succeeded"), refund("re_again", "failed", RETRIED)]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+  });
+
+  it("MUTATION: beside a part paid another way, it is a part of its own and the close's made figure still counts it", async () => {
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 6_000, owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 3_000 }];
+    undoneRows(cancelRow(plan), [], [owedAgain({ amountCents: 6_000 })], [refund("re_dash", "succeeded", MADE, 6_000)], { "op-cancel": { amountCents: 3_000, raisedAmountCents: 3_000 } });
+    expect(await readCancelledCardRefund(BOOKING)).toEqual({
+      cardRefundState: "paid-another-way",
+      cardRefundFailedLater: [{ amountCents: 6_000, state: "stalled" }],
+      cardRefundClose: { paidBackCents: 3_000, unpaidCents: 0, madeCents: 6_000 },
+    });
+  });
+
+  it("MUTATION: a failed-later row closed on a dashboard refund whose match was undone is not made again", async () => {
+    const retry = failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 9_000, madeByOperationId: "op-cancel", owedAgain: true }] });
+    undoneRows(cancelRow(), [retry], [owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2" })], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED)]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([{ amountCents: 9_000, state: "stalled" }]);
+  });
+
+  it("MUTATION: where that match paid only part of the failed-later row, the rest of it is still made", async () => {
+    const plan = [{ paymentTransactionId: "txn-1", amountCents: 6_000, madeByOperationId: "op-cancel", owedAgain: true }, { paymentTransactionId: "txn-1", amountCents: 3_000, madeRefundId: "re_rest" }];
+    const again = owedAgain({ idempotencyKey: "card_refund_still_owed_answer-ans2", amountCents: 6_000 });
+    undoneRows(cancelRow(), [failedLaterRow("re_cancel", { ...closedAgain, allocationPlan: plan })], [again], [refund("re_cancel", "failed"), refund("re_dash", "succeeded", RETRIED, 6_000), refund("re_rest", "succeeded", RETRIED, 3_000)]);
+    expect((await readCancelledCardRefund(BOOKING)).cardRefundFailedLater).toEqual([
+      { amountCents: 6_000, state: "stalled" }, { amountCents: 3_000, state: "settled", madeAt: closedAgain.succeededAt },
+    ]);
   });
 });

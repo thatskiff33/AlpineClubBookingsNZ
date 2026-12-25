@@ -89,14 +89,14 @@ const isUpdate = (site: Site) => site.method !== "create" && site.method !== "cr
  * Every place a recovery row is created, with the number of sites. Each is
  * handed `bookingId` and `paymentId` together by a caller holding one payment:
  * the keyed enqueues of `payment-recovery.ts`, a failed-later row (the
- * payment's own `bookingId`), a still-owed rest (copied from the row it
- * closes) and an organiser child's refund (the child booking and its own
- * payment row). The demo seed writes fixture rows, never a live one.
+ * payment's own `bookingId`), a still-owed row (copied from the row its debt
+ * came from: a part close, or a match undone after it closed) and an organiser
+ * child's refund (the child booking and its own payment row). The demo seed writes fixture rows, never a live one.
  */
 const REVIEWED_CREATORS: Record<string, number> = {
   "prisma/demo-seed.ts": 3,
   "src/lib/card-refund-failed-later.ts": 1,
-  "src/lib/card-refund-paid-another-way-rest.ts": 1,
+  "src/lib/card-refund-still-owed-row.ts": 1,
   "src/lib/organiser-child-refund.ts": 1,
   "src/lib/payment-recovery.ts": 6,
 };

@@ -53,7 +53,7 @@ export async function hasLateCaptureApprovalTask(paymentIntentId: string): Promi
  * cancels the receipt a paid-another-way close queued.
  */
 export async function lateCaptureReceiptOwed(
-  tx: Pick<Prisma.TransactionClient, "manualRefundTask" | "paymentRecoveryOperation">,
+  tx: Pick<Prisma.TransactionClient, "cardRefundDashboardAnswer" | "manualRefundTask" | "paymentRecoveryOperation">,
   paymentIntentId: string,
   /**
    * A paid-another-way close's plan, read before its record exists

@@ -126,6 +126,7 @@ function store(charges: ReturnType<typeof charge>[], operations: Operation[], lo
         additionalPaymentStatus: null,
         additionalAmountCents: 0,
         transactions: charges.map((row) => ({ ...row })),
+        dashboardRefundAnswers: [],
         recoveryOperations: operations.map((row) => ({ ...row })),
         refunds: [],
       })),
