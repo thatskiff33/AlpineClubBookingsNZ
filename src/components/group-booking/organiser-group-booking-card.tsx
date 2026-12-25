@@ -303,6 +303,8 @@ export function OrganiserGroupBookingCard({
 
   function showSettleOutcome(settled: SettleOutcome) {
     if (settled.outcome === "already_settled") {
+      // What was paid, which the bill this page loaded with may predate.
+      setSettleAmountCents(settled.amountCents);
       setSettleComplete(true);
     } else if (settled.outcome === "nothing_to_settle") {
       setSettleMessage("There are no confirmed joiners to settle yet.");
@@ -566,7 +568,7 @@ export function OrganiserGroupBookingCard({
             <p className="text-sm font-medium text-foreground">Settle the group</p>
             {settledAlready ? (
               <PaidGroupSummary
-                amountCents={group.settlement?.amountCents ?? null}
+                amountCents={settleAmountCents ?? group.settlement?.amountCents ?? null}
                 settleComplete={settleComplete}
                 notPaidFor={unsettledJoiners.map((j) => j.name)}
                 paysOwn={paysOwnJoiners.map((j) => j.name)}

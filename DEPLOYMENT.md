@@ -747,7 +747,13 @@ Minimum production categories:
   unverified until the owner's sandbox capture (`docs/TESTING.md`). If one is
   missing, Background Jobs shows a warning on "Stripe balance evidence" that
   quotes Stripe's own refusal, which names the resource still missing, and no
-  evidence is stored; payments and refunds are unaffected.
+  evidence is stored; that task stops no payment or refund. A missing read
+  access to charges also refuses some group payments (`INV-PAY-181`). When an
+  organiser settles a group whose card payment has succeeded but is not yet
+  recorded in the app, the app reads that payment's charge to see whether it was
+  refunded. Without the access, settling by card ends in an error and settling
+  by bank transfer in a 503 with no invoice, and Background Jobs does not show
+  it. A group whose card payment has not succeeded settles as usual.
 - Xero: **no env vars** (#2079). The Xero client id/secret and webhook key are
   captured **in-app** through the guided setup wizard at
   **Admin → Finance → Xero Setup** (#2080; Full Admin only) and stored encrypted; the

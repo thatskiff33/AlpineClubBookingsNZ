@@ -349,9 +349,9 @@ export async function createGroupSettlementIntent(
   // real outcome. A settlement with refund history is never reused (#1883,
   // mirroring #1765): a refunded Stripe intent reports "succeeded" forever, so
   // re-admitting it would settle the children with money already handed back.
-  // It was never read, so this branch is skipped and a FRESH intent is minted
-  // whose idempotency key is discriminated by the refunded intent id, so Stripe
-  // cannot replay it either.
+  // It reads as no payment, so this branch is skipped and a FRESH intent is
+  // minted whose idempotency key is discriminated by the refunded intent id, so
+  // Stripe cannot replay it either.
   if (existingIntent && group.settlement?.amountCents === amountCents) {
     if (existingIntent.status === "succeeded") {
       return reconcileCapturedSettlementIntent(

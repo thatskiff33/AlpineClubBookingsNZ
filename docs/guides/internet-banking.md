@@ -205,8 +205,11 @@ payment with Stripe. If it is still processing, the organiser is asked to wait.
 If it has already been taken, no invoice is sent: it settles the group, or is
 refunded if the bill it paid has changed since. Someone who
 joined after the card payment was started then pays for their own place. If
-Stripe cannot be reached, nothing is invoiced and they are asked to try again. A
-card payment that was started but never paid is dropped, and the invoice is sent.
+Stripe cannot be reached, nothing is invoiced and they are asked to try again,
+and to contact the club if it keeps happening. If an organiser does, check the
+club's Stripe key: waiting never clears a revoked key, or a restricted one
+without the access `DEPLOYMENT.md` lists. A card payment that was started but never paid is dropped,
+and the invoice is sent.
 
 **When the organiser cancels a group they paid for.** Each joiner's refund is
 recorded in the app's ledger, and the club repays the organiser by bank

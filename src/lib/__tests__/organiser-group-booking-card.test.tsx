@@ -693,6 +693,24 @@ describe("OrganiserGroupBookingCard Stripe redirect return", () => {
     expect(window.location.search).toBe("");
   });
 
+  it.each([
+    ["by card", "Card", "Settle group total"],
+    ["by bank transfer", "Internet Banking", "Settle by invoice (emailed)"],
+  ])("shows what was paid, not the bill the page loaded with, when a settle %s finds it paid", async (_label, method, button) => {
+    stubFetch({
+      internetBankingEnabled: true,
+      settleBody: { outcome: "already_settled", amountCents: 9000, reference: null },
+    });
+    const settlement = {
+      status: "PENDING", amountCents: 7000, paidAt: null, internetBankingReference: null, invoiceDisplay: null,
+    };
+    render(<OrganiserGroupBookingCard bookingId="booking-1" canOpenGroup={false} group={group({ settlement })} />);
+    fireEvent.click(await screen.findByText(method));
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    expect(await screen.findByText(/^Paid — \$90\.00\./)).toBeDefined();
+    expect(screen.queryByText(/\$70\.00/)).toBeNull();
+  });
+
   it("says a processing payment is being processed, not paid and not failed", async () => {
     returnTo("processing");
     stubFetch({ settleOk: false, settleBody: processingBody });

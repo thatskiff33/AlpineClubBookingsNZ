@@ -3003,7 +3003,7 @@ describe("a bank-transfer settle over an existing card payment (ALP-1108)", () =
       status: 503,
       code: "GROUP_SETTLEMENT_CARD_PAYMENT_UNVERIFIED",
       message:
-        "We couldn't check your group's card payment just now, so nothing was invoiced. Please try again in a few minutes.",
+        "We couldn't check your group's card payment just now, so nothing was invoiced. Please try again in a few minutes, and contact the club if it keeps happening.",
     });
 
     expectNothingInvoicedOrClaimed();

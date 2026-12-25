@@ -79,11 +79,13 @@ export async function readSettlementCardIntent(
 /**
  * {@link readSettlementCardIntent} for a bank-transfer settle: an invoice is
  * never raised on a card payment nobody could read, so Stripe out of reach
- * refuses with a sentence of its own. A payment this Stripe account says it does
- * not hold (`isStripeResourceAbsentHere`: the club changed accounts, say) is an
- * answer, not a failed read: it can take no money here, and refusing on it would
- * refuse every later attempt too. Stripe's message is the only signal: a key
- * for the wrong account it does not name as such reads as absent.
+ * refuses with a sentence of its own. It names the club because a revoked key
+ * or a missing permission reads the same and never clears by waiting. A payment
+ * this Stripe account says it does not hold (`isStripeResourceAbsentHere`: the
+ * club changed accounts, say) is an answer, not a failed read: it can take no
+ * money here, and refusing on it would refuse every later attempt too. Stripe's
+ * message is the only signal: a key for the wrong account it does not name as
+ * such reads as absent.
  */
 export async function readSettlementCardIntentBeforeInvoice(
   settlement: Parameters<typeof readSettlementCardIntent>[0]
@@ -104,7 +106,7 @@ export async function readSettlementCardIntentBeforeInvoice(
       "Could not read the group settlement's card payment before raising its invoice"
     );
     throw new GroupBookingError(
-      "We couldn't check your group's card payment just now, so nothing was invoiced. Please try again in a few minutes.",
+      "We couldn't check your group's card payment just now, so nothing was invoiced. Please try again in a few minutes, and contact the club if it keeps happening.",
       503,
       { code: "GROUP_SETTLEMENT_CARD_PAYMENT_UNVERIFIED" }
     );
