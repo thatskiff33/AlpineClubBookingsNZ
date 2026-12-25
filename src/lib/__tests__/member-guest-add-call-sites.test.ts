@@ -67,6 +67,7 @@ import type { MemberGuestConsentStatus } from "@prisma/client";
 
 import { copyBookingToDraft } from "@/lib/admin-booking-copy";
 import { classifyMemberGuestConsent } from "@/lib/member-guest-consent";
+import { CENSUS_TIMEOUT_MS } from "@/test/census-timeout";
 import { productionSourceFiles } from "./support/static-import-graph";
 import { stripComments } from "./support/strip-comments";
 
@@ -414,7 +415,7 @@ describe("one module loads the notifiers (ALP-1099)", () => {
       new RegExp(`["'\`][^"'\`]*/${notifier}["'\`]`).test(stripComments(readRepoFile(file))),
     );
     expect(importers).toEqual([HOME]);
-  });
+  }, CENSUS_TIMEOUT_MS);
 });
 
 describe("group-booking stays family-scoped (owner decision MG1-D-a)", () => {
