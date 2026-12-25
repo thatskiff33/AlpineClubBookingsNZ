@@ -6,9 +6,9 @@ request schema moved out to `booking-create-request-schema.ts`. What is left in
 each file below is only the calls that must sit there.
 
 file: src/lib/booking-create.ts
-lines: 2046
+lines: 2047
 reason: each of the three create transactions must look for the first press
-  straight after taking the lodge lock and record it straight after its own
+  straight after taking the lodge lock and record it after its own
   `booking.create`; those six calls cannot run anywhere but inside them.
 
 function: src/lib/booking-create.ts#createDraftBooking
@@ -21,8 +21,9 @@ lines: 1107
 reason: the same two calls, inside its transaction.
 
 function: src/lib/booking-create.ts#createWaitlistedBooking
-lines: 348
-reason: the same two calls, inside its transaction.
+lines: 349
+reason: the same two calls, inside its transaction, with the comment saying why
+  the record waits for the promo rows.
 
 function: src/app/api/bookings/route.ts#POST
 lines: 1613

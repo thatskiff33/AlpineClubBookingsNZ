@@ -10,11 +10,12 @@ import { z } from "zod";
 /**
  * `key` names the press. `quotedPriceCents` and `useCredit` are what the page
  * was showing; the server only compares them with the first press, and never
- * prices from them.
+ * prices from them. The price has no floor: refusing an odd one here would refuse
+ * the booking over a figure nothing is charged from.
  */
 export const bookingAttemptSchema = z.object({
   key: z.string().uuid(),
-  quotedPriceCents: z.number().int().min(0).optional(),
+  quotedPriceCents: z.number().int().optional(),
   useCredit: z.boolean().optional(),
 });
 export type BookingAttemptInput = z.infer<typeof bookingAttemptSchema>;
@@ -23,6 +24,8 @@ export type BookingAttemptInput = z.infer<typeof bookingAttemptSchema>;
 export const BOOKING_ATTEMPT_DIFFERENT_CODE = "BOOKING_ATTEMPT_DIFFERENT";
 /** The booking an earlier press made is cancelled, removed or changed since. */
 export const BOOKING_ATTEMPT_ENDED_CODE = "BOOKING_ATTEMPT_ENDED";
+/** The create's busy 503: its transaction rolled back, so this press saved nothing. */
+export const BOOKING_CREATE_CONTENDED_CODE = "BOOKING_CREATE_CONTENDED";
 
 /** What a 200 answer to a repeated press carries beside the booking. */
 export interface BookingReplay {
@@ -42,13 +45,24 @@ export interface SavedBookingReply {
 
 export type BookingAttemptEnd = "cancelled" | "removed" | "changed";
 
+/** The button beside a refusal that names a booking, as its sentence calls it. */
+export const OPEN_EARLIER_BOOKING = "Open that booking";
+const OPEN_OR_PRESS_AGAIN = `${OPEN_EARLIER_BOOKING} to check it, or press again to make a separate booking.`;
+
+/** What the first press did, by where its booking stands now. */
+function whatThePressDid(status: string): string {
+  if (status === "DRAFT") return "saved a draft";
+  return status === "WAITLISTED" || status === "WAITLIST_OFFERED" ? "joined the waitlist" : "made a booking";
+}
+
 /** `stay` is the first booking's own dates, worded for the club. */
-export function differentAttemptMessage(stay: string): string {
-  return `An earlier press on this page already made a booking for ${stay}. Its details or price differ from what this page shows now. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.`;
+export function differentAttemptMessage(status: string, stay: string): string {
+  return `An earlier press on this page already ${whatThePressDid(status)} for ${stay}. Its details, price or options differ from what this page shows now. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
 }
 
 export function endedAttemptMessage(how: BookingAttemptEnd): string {
-  return `Your earlier press made this booking, and it has since been ${how}. Nothing new was booked. Press again to book.`;
+  const next = how === "changed" ? OPEN_OR_PRESS_AGAIN : "Press again to make a new one.";
+  return `Your earlier press made a booking, and it has since been ${how}. Nothing new was booked. ${next}`;
 }
 
 function replyField(data: unknown, field: string): unknown {
@@ -72,8 +86,28 @@ export function replySettlesKey(reply: { status: number; data: unknown }): boole
   return saved || isAttemptRefusal(reply.data);
 }
 
+/**
+ * Whether this press saved nothing for certain: a refusal, or the busy 503. Any
+ * other server fault can follow the commit.
+ */
+export function replySavedNothing(reply: { status: number; data: unknown }): boolean {
+  if (reply.status >= 500) return isBusyReply(reply);
+  return reply.status >= 400;
+}
+
+/** The busy 503, which alone tells the person that nothing was saved. */
+export function isBusyReply(reply: { status: number; data: unknown }): boolean {
+  return reply.status === 503 && replyField(reply.data, "code") === BOOKING_CREATE_CONTENDED_CODE;
+}
+
+/** The booking a page offers to open, for as long as `message` is what it shows. */
+export interface EarlierBooking {
+  id: string;
+  message: string;
+}
+
 /** The earlier booking a refused repeat may open, or null. */
-export function earlierBookingIdFrom(data: unknown): string | null {
-  const bookingId = replyField(data, "bookingId");
-  return isAttemptRefusal(data) && typeof bookingId === "string" ? bookingId : null;
+export function earlierBookingFrom(data: unknown, message: string): EarlierBooking | null {
+  const id = replyField(data, "bookingId");
+  return isAttemptRefusal(data) && typeof id === "string" ? { id, message } : null;
 }

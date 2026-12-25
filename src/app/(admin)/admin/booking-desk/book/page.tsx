@@ -57,7 +57,7 @@ import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
 import { useDeskBookingPress } from "./_hooks/use-desk-booking-press";
-import { earlierBookingIdFrom } from "@/lib/booking-create-attempt";
+import { earlierBookingFrom, OPEN_EARLIER_BOOKING, type EarlierBooking } from "@/lib/booking-create-attempt";
 import { CreditCard, Landmark } from "lucide-react";
 import { OptionCard, OptionCardGroup } from "@/components/ui/option-card";
 import { useClubFormat } from "@/components/club-format-provider";
@@ -163,7 +163,7 @@ export default function AdminBookPage() {
   // The admin-audience `reason` a XERO_LOCK_DATE_CHECK_FAILED 503 carries
   // (#2105) — drives the "Go to Xero setup" link on a reconnect-required cause.
   const [errorReason, setErrorReason] = useState<string | null>(null);
-  const [earlierBooking, setEarlierBooking] = useState<{ id: string; message: string } | null>(null);
+  const [earlierBooking, setEarlierBooking] = useState<EarlierBooking | null>(null);
   const pressCreate = useDeskBookingPress();
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -681,8 +681,7 @@ export default function AdminBookPage() {
   }
 
   function showRefusal(message: string, data: Record<string, unknown>) {
-    const id = earlierBookingIdFrom(data);
-    setEarlierBooking(id ? { id, message } : null);
+    setEarlierBooking(earlierBookingFrom(data, message));
     actionFailure.fail(message);
   }
 
@@ -939,7 +938,7 @@ export default function AdminBookPage() {
         action={
           earlierBooking && earlierBooking.message === actionFailure.error ? (
             <Link href={`/bookings/${earlierBooking.id}`} className="font-medium underline">
-              Open that booking
+              {OPEN_EARLIER_BOOKING}
             </Link>
           ) : errorReason === "reconnect_required" ? (
             <Link href={adminHref("xero-setup")} className="font-medium underline">

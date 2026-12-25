@@ -44,7 +44,7 @@ import { countClubNights, parseCalendarDate } from "@/lib/club-time";
 import { buildBookingMemberNightConflictSummary } from "@/lib/booking-member-night-conflict-messages";
 import { shouldShowInviteFamilyGroupMembersLink } from "@/lib/family-booking";
 import { hasAccessRole, hasAdminAccess } from "@/lib/access-roles";
-import { earlierBookingIdFrom } from "@/lib/booking-create-attempt";
+import { earlierBookingFrom, type EarlierBooking } from "@/lib/booking-create-attempt";
 import { isPaymentOwedBookingStatus } from "@/lib/booking-status";
 import { MEMBER_ONBOARDING_CONFIRMED_EVENT } from "@/lib/member-onboarding-events";
 import {
@@ -346,7 +346,7 @@ export function useBookingWizard() {
   const [error, setError] = useState("");
   // The booking a refused repeat may open, with the sentence it goes with: a
   // later message retires the link without every `setError` having to.
-  const [earlierBooking, setEarlierBooking] = useState<{ id: string; message: string } | null>(null);
+  const [earlierBooking, setEarlierBooking] = useState<EarlierBooking | null>(null);
   /**
    * #4945: one count per failure a member's own press raised — Continue to
    * Payment / Confirm, Join Waitlist, Save as Draft, the guests step's Continue.
@@ -1481,8 +1481,7 @@ export function useBookingWizard() {
     setGuestProfileBlocks([]);
     setMemberNightConflicts([]);
     const message = typeof data.error === "string" ? data.error : fallback;
-    const earlierBookingId = earlierBookingIdFrom(data);
-    setEarlierBooking(earlierBookingId ? { id: earlierBookingId, message } : null);
+    setEarlierBooking(earlierBookingFrom(data, message));
     setError(message);
     setErrorPaymentTargets(getBookingErrorPaymentTargets(data));
   }

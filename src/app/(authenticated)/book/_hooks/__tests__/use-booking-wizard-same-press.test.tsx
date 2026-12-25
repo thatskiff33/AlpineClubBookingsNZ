@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BOOKING_ATTEMPT_DIFFERENT_CODE,
   BOOKING_ATTEMPT_ENDED_CODE,
+  BOOKING_CREATE_CONTENDED_CODE,
   differentAttemptMessage,
   endedAttemptMessage,
 } from "@/lib/booking-create-attempt";
@@ -53,9 +54,10 @@ const reply = (body: unknown, status = 200) => () =>
 const lost = (): Response => {
   throw new TypeError("Failed to fetch");
 };
+const busy = reply({ error: BUSY, code: BOOKING_CREATE_CONTENDED_CODE }, 503);
 const saved = reply({ id: "booking-1", status: "PENDING" }, 201);
 const different = reply(
-  { error: differentAttemptMessage("1 Aug 2026 to 3 Aug 2026"), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" },
+  { error: differentAttemptMessage("PENDING", "1 Aug 2026 to 3 Aug 2026"), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" },
   409,
 );
 
@@ -164,7 +166,7 @@ describe("the wizard's key", () => {
     ["a lost reply", lost],
     ["a gateway page", reply(null, 502)],
     ["a server fault", reply({ error: "Failed to create booking" }, 500)],
-    ["the busy 503", reply({ error: BUSY }, 503)],
+    ["the busy 503", busy],
     ["too many requests", reply({ error: "Too many requests" }, 429)],
     ["a full lodge", reply({ code: "CAPACITY_EXCEEDED", canWaitlist: true, fullNights: [CHECK_IN] }, 409)],
     ["any other refusal", reply({ error: "Not this weekend." }, 400)],
@@ -243,7 +245,6 @@ describe("the wizard's key", () => {
 
 describe("a busy 503 after an unanswered press", () => {
   it("says nothing was saved while every press has had a plain answer, and never again once a reply is missing", async () => {
-    const busy = reply({ error: BUSY }, 503);
     const refused = reply({ error: "Not on those dates." }, 409);
     stubFetch([busy, busy, refused, busy, lost, refused, busy]);
     const wizard = await wizardAtReview();
@@ -253,8 +254,17 @@ describe("a busy 503 after an unanswered press", () => {
     }
   });
 
+  it("leaves another worded 503 alone: it never says nothing was saved", async () => {
+    const XERO = "We could not check the Xero lock date. Please try again.";
+    stubFetch([lost, reply({ error: XERO, code: "XERO_LOCK_DATE_CHECK_FAILED" }, 503)]);
+    const wizard = await wizardAtReview();
+    await press(wizard);
+    await press(wizard);
+    expect(wizard.result.current.error).toBe(XERO);
+  });
+
   it("is not trusted after a reload either: the reload may be what lost the reply", async () => {
-    stubFetch([lost, reply({ error: BUSY }, 503)]);
+    stubFetch([lost, busy]);
     const first = await wizardAtReview();
     await press(first);
     first.unmount();

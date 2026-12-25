@@ -38,10 +38,8 @@ export function useBookingAttempt(store: AttemptKeyStore) {
     // A gateway's error page, or a 200 with no booking id. Never `/bookings/undefined`.
     if (!data || (res.ok && typeof data.id !== "string")) return null;
 
-    const serverFault = createServerFault(write, res.status, data, attempt.replyMissing);
-    // Only the busy 503 keeps its own words, and it made nothing.
-    attempt.answered({ status: res.status, data }, serverFault === null || serverFault === data.error);
+    const earlierMayBeSaved = attempt.answered({ status: res.status, data });
     if (res.ok) return { booking: data as unknown as SavedBookingReply };
-    return { booking: null, data, serverFault };
+    return { booking: null, data, serverFault: createServerFault(write, res.status, data, earlierMayBeSaved) };
   };
 }

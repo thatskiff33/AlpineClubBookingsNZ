@@ -11,13 +11,16 @@ None
 - [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
 - Writer class(es), canonical lock key(s), and acquisition order: The three existing booking creates in `src/lib/booking-create.ts`, with the keys and order they already had (`INV-LOCK-001`, `INV-LOCK-002`). `createDraftBooking` and `createConfirmedBooking` take `pg_advisory_xact_lock(1)`, then `acquireLodgeCapacityLock`, then the member keys. `createWaitlistedBooking` takes the lodge key alone.
-  Each now also reads `BookingCreateRequest` straight after the lodge key (`stopRepeatPress`) and inserts one row
-  straight after its booking (`recordAttempt`). There is no new advisory key, tier, order or row-lock statement, so no
+  Each now also reads `BookingCreateRequest` straight after the lodge key (`stopRepeatPress`) and inserts one row after
+  its booking and its promo row locks (`recordAttempt`). There is no new advisory key, tier, order or row-lock statement, so no
   site to register (`INV-LOCK-003`); `advisory-lock-guard.test.ts` is unchanged and passes. The insert's foreign keys
   share-lock the member and booking rows the booking insert has just touched. The one new wait is on the unique pair
-  (`requestedById`, `requestKey`): two waitlist presses with one key for different lodges hold different lodge keys, so
-  the second waits at its insert, before it takes any promo row, for the first to commit. It then fails with P2002 and
-  rolls back, and the route answers from the first booking. A caller that passes its own `tx` never carries a press.
+  (`requestedById`, `requestKey`): two presses with one key for different lodges, at least one of them a waitlist press
+  (which does not take `lock(1)`), hold different lodge keys, so the second waits at its insert for the first to commit,
+  holding its lodge key, its promo rows and, for a draft or confirm, `lock(1)`. It then fails with P2002 and rolls back,
+  and the route answers from the first booking. All three creates take promo rows, then the pair, so that wait cannot
+  close a cycle: a confirm and a waitlist press sharing one code are raced on PostgreSQL, and the earlier order
+  deadlocked there. A caller that passes its own `tx` cannot carry a press; the type refuses it.
 - Immutable pre-lock key source and mutable under-lock re-read: The lodge id is resolved before the transaction as before. The press is the signed-in member's id and the page's key, and neither changes. The row and its booking are read again with `tx` under the lodge key, which sees a first press that has just committed (`INV-LOCK-004`, `INV-LOCK-005`).
   The look before the transaction and the look after a refusal take no lock. The first only saves work; the last only
   replaces a refusal with an answer about a booking that is already committed.

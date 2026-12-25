@@ -1919,7 +1919,6 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
       },
       include: { guests: true },
     });
-    await recordAttempt(tx, input.attempt, createdBooking.id);
 
     // #3827: one redemption per applied code, in the booker's order, on the
     // booking created above in this transaction (the switch probe's
@@ -1953,6 +1952,8 @@ export async function createWaitlistedBooking(input: WaitlistedBookingInput): Pr
         redemption.applicationOrder,
       );
     }
+    // After the promo rows, the order the other two creates take them in.
+    await recordAttempt(tx, input.attempt, createdBooking.id);
 
     // #3276: the build-up of every night this booking was just sold, after the
     // last night write and the redemption write. With no promotion the targets

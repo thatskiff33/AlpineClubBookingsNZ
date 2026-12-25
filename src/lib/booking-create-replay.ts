@@ -1,5 +1,6 @@
-import { BookingStatus, type Prisma } from "@prisma/client";
+import type { BookingStatus, Prisma } from "@prisma/client";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAdditionalAskRetiredBookingStatus } from "@/lib/additional-payment-chase";
 import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
 import {
   BOOKING_ATTEMPT_DIFFERENT_CODE,
@@ -10,7 +11,7 @@ import {
   type BookingAttemptInput,
   type BookingReplay,
 } from "@/lib/booking-create-attempt";
-import { isPaymentOwedBookingStatus } from "@/lib/booking-status";
+import { isBookingOwnAmountOwed } from "@/lib/booking-status";
 import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
@@ -41,12 +42,14 @@ export interface BookingCreateAttempt {
 type EarlierPress =
   | { type: "replay"; bookingId: string }
   | { type: "ended"; how: BookingAttemptEnd; bookingId: string | null }
-  | { type: "different"; bookingId: string; checkIn: Date; checkOut: Date };
+  | { type: "different"; bookingId: string; status: BookingStatus; checkIn: Date; checkOut: Date };
 
 /**
  * What a press asked for: the whole parsed request, with the price and credit
  * choice the page showed. The requested credit AMOUNT is left out, because the
- * first press may have spent it and a page that re-quotes then asks for less.
+ * first press may have spent it and a page that re-quotes then asks for less. So
+ * are the officer's answers to the over-capacity and no-host warnings: a repeat
+ * whose first press was answered is not asked again, and sends none.
  * As JSON first: the digest sorts plain objects and would read every parsed
  * `Date` as an empty one, so two stays would look the same.
  */
@@ -54,7 +57,13 @@ export function fingerprintOf(
   ask: Readonly<Record<string, unknown>> & { attempt?: BookingAttemptInput },
 ): string {
   const { quotedPriceCents, useCredit } = ask.attempt ?? {};
-  const asked = { ...ask, applyCreditCents: undefined, attempt: { quotedPriceCents, useCredit } };
+  const asked = {
+    ...ask,
+    applyCreditCents: undefined,
+    confirmOverCapacity: undefined,
+    adultMemberHostingReason: undefined,
+    attempt: { quotedPriceCents, useCredit },
+  };
   return stableDigest(JSON.parse(JSON.stringify(asked)));
 }
 
@@ -64,7 +73,7 @@ function howItEnded(booking: {
   modifications: readonly unknown[];
 }): BookingAttemptEnd | null {
   if (booking.deletedAt) return "removed";
-  if (booking.status === BookingStatus.CANCELLED || booking.status === BookingStatus.BUMPED) return "cancelled";
+  if (isAdditionalAskRetiredBookingStatus(booking.status)) return "cancelled";
   return booking.modifications.length > 0 ? "changed" : null;
 }
 
@@ -97,7 +106,13 @@ export async function lookUpAttempt(
   if (how) return { type: "ended", how, bookingId: how === "removed" ? null : booking.id };
   return row.fingerprint === attempt.fingerprint
     ? { type: "replay", bookingId: booking.id }
-    : { type: "different", bookingId: booking.id, checkIn: booking.checkIn, checkOut: booking.checkOut };
+    : {
+        type: "different",
+        bookingId: booking.id,
+        status: booking.status,
+        checkIn: booking.checkIn,
+        checkOut: booking.checkOut,
+      };
 }
 
 /** Thrown out of a create's transaction, so everything it wrote rolls back. */
@@ -150,12 +165,12 @@ async function replayResponse(bookingId: string): Promise<Response> {
     where: { id: bookingId },
     include: {
       guests: true,
-      payment: { select: { changeFeeCents: true } },
+      payment: { select: { status: true, changeFeeCents: true } },
       groupBookingAsOrganiser: { select: { id: true } },
     },
   });
   const replay: BookingReplay = {
-    amountOwedCents: isPaymentOwedBookingStatus(booking.status)
+    amountOwedCents: isBookingOwnAmountOwed({ status: booking.status, payment })
       ? (await readBookingAmountOwed({ ...booking, payment })).dueCents
       : 0,
     hasGroup: groupBookingAsOrganiser !== null,
@@ -173,7 +188,7 @@ async function answerForEarlierPress(earlier: EarlierPress, format: ClubDateForm
   }
   const stay = [earlier.checkIn, earlier.checkOut].map((day) => formatStayDate(day.toISOString(), format)).join(" to ");
   return NextResponse.json(
-    { error: differentAttemptMessage(stay), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
+    { error: differentAttemptMessage(earlier.status, stay), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
     { status: 409 },
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { replySettlesKey } from "@/lib/booking-create-attempt";
+import { isBusyReply, replySavedNothing, replySettlesKey } from "@/lib/booking-create-attempt";
 
 /** Where the page's key lives, when that is not just the page itself. */
 export interface AttemptKeyStore {
@@ -11,13 +11,12 @@ export interface AttemptKeyStore {
 
 interface BookingPress {
   key: string;
-  /** An earlier press with this key never got its reply, so it may have been saved. */
-  replyMissing: boolean;
   /**
-   * Hand in a reply that could be read; a lost one is never handed in.
-   * `madeNothing` is false for a server fault that can follow the commit.
+   * Hand in a reply that could be read; a lost one is never handed in. True when
+   * the reply says nothing was saved, but an earlier press with this key never got
+   * its own reply and may have been: the page must say it could not confirm.
    */
-  answered: (reply: { status: number; data: unknown }, madeNothing: boolean) => void;
+  answered: (reply: { status: number; data: unknown }) => boolean;
 }
 
 /**
@@ -31,6 +30,11 @@ export function useBookingAttemptKey(store?: AttemptKeyStore): () => BookingPres
   // The key whose every press has had a plain answer. One brought back from the
   // store is not: its reply may be what a reload lost.
   const answeredKeyRef = useRef<string | null>(null);
+  const pressCountRef = useRef(0);
+
+  function read() {
+    return store ? store.readAttemptKey() : pageKeyRef.current;
+  }
 
   function keep(key: string | null) {
     if (store) store.keepAttemptKey(key);
@@ -38,17 +42,24 @@ export function useBookingAttemptKey(store?: AttemptKeyStore): () => BookingPres
   }
 
   return function startPress() {
-    const held = store ? store.readAttemptKey() : pageKeyRef.current;
+    const held = read();
     const key = held ?? crypto.randomUUID();
     if (held === null) keep(key);
     const replyMissing = held !== null && answeredKeyRef.current !== held;
     answeredKeyRef.current = null;
+    pressCountRef.current += 1;
+    const press = pressCountRef.current;
     return {
       key,
-      replyMissing,
-      answered(reply, madeNothing) {
-        if (replySettlesKey(reply)) keep(null);
-        else if (madeNothing && !replyMissing) answeredKeyRef.current = key;
+      answered(reply) {
+        // Two presses can overlap, and a late reply must not touch the key or the
+        // missing reply of a press that started after its own.
+        if (replySettlesKey(reply)) {
+          if (read() === key) keep(null);
+        } else if (replySavedNothing(reply) && !replyMissing && pressCountRef.current === press) {
+          answeredKeyRef.current = key;
+        }
+        return replyMissing && isBusyReply(reply);
       },
     };
   };

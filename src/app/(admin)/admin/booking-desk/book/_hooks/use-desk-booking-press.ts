@@ -26,14 +26,12 @@ export function useDeskBookingPress() {
     const attempt = startPress();
     const reply = await postBooking({ ...payload, attempt: { ...shown, key: attempt.key } }, draft);
     if (reply.kind === "saved") {
-      attempt.answered({ status: 200, data: { id: reply.id } }, false);
+      attempt.answered({ status: 200, data: { id: reply.id } });
       return reply;
     }
     // Status 0: the reply was lost or could not be read.
     if (reply.status === 0) return reply;
-    const unconfirmed = draft ? DRAFT_SERVER_UNCONFIRMED : CREATE_SERVER_UNCONFIRMED;
-    attempt.answered(reply, reply.message !== unconfirmed);
-    // A busy 503 says nothing was saved, which an earlier unanswered press may have been.
-    return attempt.replyMissing && reply.status === 503 ? { ...reply, message: unconfirmed } : reply;
+    const earlierMayBeSaved = attempt.answered(reply);
+    return earlierMayBeSaved ? { ...reply, message: draft ? DRAFT_SERVER_UNCONFIRMED : CREATE_SERVER_UNCONFIRMED } : reply;
   };
 }

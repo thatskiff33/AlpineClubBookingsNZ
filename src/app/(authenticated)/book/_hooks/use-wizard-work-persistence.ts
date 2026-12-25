@@ -56,6 +56,7 @@ type KeepableWork = Omit<SavedWizardWork, "memberId" | "attemptKey">;
  *
  * It also holds the key of the create press the server has not answered for yet
  * (`INV-PAY-181`, `use-booking-attempt.ts`), so a reload presses with the same one.
+ * A Join visit takes over that key and nothing else.
  */
 export function useWizardWorkPersistence({
   enabled,
@@ -70,7 +71,7 @@ export function useWizardWorkPersistence({
   onRestore,
 }: {
   enabled: boolean;
-  /** Skip the restore, and keep this visit's work once it has dates. */
+  /** Bring back only the press key, and keep this visit's work once it has dates. */
   freshEntry?: boolean;
   memberId: string | null;
   lodges: readonly LodgeOption[];
@@ -95,6 +96,8 @@ export function useWizardWorkPersistence({
   useEffect(() => {
     if (restoreSettled || !enabled || stoppedRef.current) return;
     if (freshEntry) {
+      if (!memberId) return;
+      attemptKeyRef.current = loadWizardWork(memberId)?.attemptKey ?? null;
       setRestoreSettled(true);
       return;
     }

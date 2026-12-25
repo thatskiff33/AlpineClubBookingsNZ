@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ExternalLink, UserMinus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useClubFormat } from "@/components/club-format-provider";
+import { OPEN_EARLIER_BOOKING } from "@/lib/booking-create-attempt";
 import {
   describeBookingMemberNightConflictBooking,
   describeBookingMemberNightConflictNextStep,
@@ -111,7 +112,7 @@ export function WizardErrorActions({
         >
           <Link href={`/bookings/${earlierBookingId}`}>
             <ExternalLink className="mr-2 h-4 w-4" />
-            Open that booking
+            {OPEN_EARLIER_BOOKING}
           </Link>
         </Button>
       )}

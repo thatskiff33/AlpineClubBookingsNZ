@@ -217,7 +217,9 @@ interface ConfirmedBookingPaymentInput {
   journal: BookingJournalContext;
 }
 
-export type ConfirmedBookingInput = ConfirmedBookingInputFields & ConfirmedBookingPaymentInput;
+export type ConfirmedBookingInput = ConfirmedBookingInputFields &
+  ConfirmedBookingPaymentInput &
+  ({ tx?: undefined } | { attempt?: undefined });
 
 interface ConfirmedBookingInputFields extends BaseInput {
   /**

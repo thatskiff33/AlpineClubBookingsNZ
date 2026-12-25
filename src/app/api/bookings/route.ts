@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hostingCoverageParticipantRetryResponse } from "@/lib/adult-member-hosting-retry-response";
 import { auth } from "@/lib/auth";
+import { BOOKING_CREATE_CONTENDED_CODE } from "@/lib/booking-create-attempt";
 import { BOOKING_LODGE_REQUIRED_CODE } from "@/lib/booking-lodge-scope";
 import { refuseWhilePreviewing } from "@/lib/admin-preview-refusal";
 import { requireActiveSessionUser } from "@/lib/session-guards";
@@ -149,8 +150,6 @@ import { lodgeGuestLimitMessage } from "@/lib/lodge-booking-readiness";
  * roll back together and no provider call runs before commit - so its default
  * "Nothing was saved" wording holds; only the code stays create-specific.
  */
-const BOOKING_CREATE_CONTENDED_CODE = "BOOKING_CREATE_CONTENDED";
-
 function bookingCreateContendedResponse(
   err: unknown,
   logMessage: string,

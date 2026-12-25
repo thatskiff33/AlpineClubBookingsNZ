@@ -121,15 +121,18 @@ function signIn(id: string) {
   };
 }
 
-/** Presses that are all inside their create transaction, queued behind `hold`, before any may go on. */
+/** Presses that are all inside their create transaction, queued behind `hold` in the order given, before any may go on. */
 async function pressAtOnce(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, presses: Array<() => Promise<Reply>>): Promise<Reply[]> {
-  let running: Promise<Reply>[] = [];
+  const running: Promise<Reply>[] = [];
   await prisma.$transaction(
     async (tx) => {
       await hold(tx);
-      const pid = await backendPid(tx);
-      running = presses.map((go) => go());
-      await untilBlockedBy(prisma, [pid], presses.length);
+      const holder = await backendPid(tx);
+      let queued: number[] = [];
+      for (const go of presses) {
+        running.push(go());
+        queued = await untilBlockedBy(prisma, [holder, ...queued], running.length);
+      }
     },
     { maxWait: 30_000, timeout: 60_000 },
   );
@@ -516,6 +519,32 @@ async function seedFixtures() {
       expect(await world()).toMatchObject({ bookings: 1, alerts: 0, memberEmails: 0 });
       expect(await bedsPerNight(SOON)).toEqual([0, 0]);
     });
+  });
+
+  it("a confirm at one lodge and a waitlist press at another, one key and one shared code: one booking, and neither waits on the other for ever", async () => {
+    await setModules({ waitlist: true });
+    const code = await prisma.promoCode.create({ data: { code: PROMO_CODE, type: "FIXED_AMOUNT", valueCents: 2_000 } });
+    const key = randomUUID();
+    const promo = { promoCode: PROMO_CODE };
+    const confirm = ask(key, promo, { quotedPriceCents: 20_000 });
+    const waitlist = ask(key, { ...promo, lodgeId: OTHER_LODGE, waitlist: true }, { quotedPriceCents: 20_000 });
+    // The other lodge is full, so its press goes to the waitlist's own transaction.
+    const create = bookingCreate.createConfirmedBooking;
+    vi.spyOn(bookingCreate, "createConfirmedBooking").mockImplementation((input) =>
+      input.lodgeId === OTHER_LODGE ? Promise.resolve({ type: "capacityExceeded" as const, fullNights: [] }) : create(input));
+
+    // The confirm queues for the code first. The waitlist press then writes its
+    // booking and queues behind it.
+    const [first, second] = await pressAtOnce(
+      (tx) => tx.$executeRaw`SELECT 1 FROM "PromoCode" WHERE "id" = ${code.id} FOR UPDATE`,
+      [() => press(confirm), () => press(waitlist)],
+    );
+    expect(first!.status, JSON.stringify(first!.body)).toBe(201);
+    expect(second).toMatchObject({ status: 409, body: { code: "BOOKING_ATTEMPT_DIFFERENT", bookingId: first!.body.id } });
+    expect(await prisma.booking.count({ where: { lodgeId: { in: LODGES } } })).toBe(1);
+    expect(await prisma.promoRedemption.count({ where: { promoCodeId: code.id } })).toBe(1);
+    // The waitlist press stopped at the unique pair, not at a deadlock.
+    expect(logErrors.mock.calls.map(([fields]) => (fields as { err?: { code?: string } }).err?.code)).toEqual(["P2002"]);
   });
 
   describe("the same key for something else", () => {

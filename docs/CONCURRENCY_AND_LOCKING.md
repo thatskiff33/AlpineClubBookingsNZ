@@ -222,14 +222,18 @@ of the three creates calls `stopRepeatPress(tx, …)` as its first statement aft
 `acquireLodgeCapacityLock`: two requests of one press queue on that key, so the
 second sees the first one's committed `BookingCreateRequest` row (`INV-LOCK-005`)
 or none, and rolls back with nothing written. `recordAttempt` then writes the row
-straight after the booking, in the same transaction. No advisory key, tier or
-order is new (`INV-LOCK-001`–`INV-LOCK-003`): the row's foreign keys share-lock
-the member and booking rows the booking insert has just touched. The one new
-wait is on the unique pair, when two waitlist presses with one key name different
-lodges and so hold different keys: the second waits for the first to commit,
-before it takes any promo row, then fails with P2002 and rolls back, and the
-route answers from the first booking. The looks before and after the transaction
-take no lock.
+in the same transaction. No advisory key, tier or order is new
+(`INV-LOCK-001`–`INV-LOCK-003`): the row's foreign keys share-lock the member and
+booking rows the booking insert has just touched. The one new wait is on the
+unique pair, when two presses with one key name different lodges, so hold
+different lodge keys, and at least one is a waitlist press, which does not take
+`lock(1)`. The second waits at its insert, holding its lodge key, its promo rows
+and, if it is a draft or confirm, `lock(1)`, until the first commits; it then
+fails with P2002 and rolls back, and the route answers from the first booking.
+**The row is therefore written after the promo rows are locked, in all three
+creates**: a waitlist press that wrote it first would hold the pair while waiting
+for a promo row the other press holds, and deadlock with it. The looks before and
+after the transaction take no lock.
 
 **A waitlist position read takes no lock** (#5402, `INV-CAP-041`). The position
 is display only and drives no decision, so a screen or API reads it through

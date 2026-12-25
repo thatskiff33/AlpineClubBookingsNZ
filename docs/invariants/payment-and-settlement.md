@@ -5262,7 +5262,8 @@ One live answer per Stripe dashboard refund.
   lodge capacity lock, and again before a refusal or fault leaves the route.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
   never merged and never a success. The ask is the whole request plus the price
-  and credit choice the page showed, without the credit amount. A first booking
+  and credit choice the page showed, without the credit amount or the officer's
+  answers to warnings. A first booking
   since cancelled, bumped, removed or changed is `BOOKING_ATTEMPT_ENDED`.
 - **The page keeps one key until the server has answered for it**
   (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
@@ -5272,7 +5273,8 @@ One live answer per Stripe dashboard refund.
 - **It is not a duplicate-booking rule**: two presses with two keys make two
   bookings, on purpose.
 - **Limits.** A request with no key (an older page, an AI app's draft) is not
-  deduplicated. A closed tab, "Start again" or a reloaded desk has a new key.
+  deduplicated. A closed tab, "Start again", a reloaded desk or a reloaded
+  `?replaceRequest=` visit has a new key.
 - Pinned by `booking-create-same-press.realdb.test.ts`,
   `booking-create-attempt.test.ts`, `use-booking-wizard-same-press.test.tsx` and
   `desk-same-press.test.tsx`.

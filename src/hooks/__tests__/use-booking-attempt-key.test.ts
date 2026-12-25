@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+
+/** ALP-1093 (`INV-PAY-181`): two presses of one page that overlap, whichever reply comes first. */
+import { renderHook } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { useBookingAttemptKey } from "@/hooks/use-booking-attempt-key";
+import { BOOKING_ATTEMPT_DIFFERENT_CODE, BOOKING_CREATE_CONTENDED_CODE } from "@/lib/booking-create-attempt";
+
+const SAVED = { status: 201, data: { id: "booking-1" } };
+const REFUSED = { status: 409, data: { error: "Not on those dates." } };
+const BUSY = { status: 503, data: { code: BOOKING_CREATE_CONTENDED_CODE } };
+
+const page = () => renderHook(() => useBookingAttemptKey()).result.current;
+
+describe("useBookingAttemptKey", () => {
+  it("a late reply for a finished key leaves the next press's key alone", () => {
+    const startPress = page();
+    const [first, second] = [startPress(), startPress()];
+    expect(second.key).toBe(first.key);
+    first.answered(SAVED);
+
+    const third = startPress();
+    expect(third.key).not.toBe(first.key);
+    second.answered({ status: 409, data: { code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" } });
+    expect(startPress().key).toBe(third.key);
+  });
+
+  it("a refusal does not vouch for a press that started after it and never answered", () => {
+    const startPress = page();
+    const first = startPress();
+    startPress();
+    first.answered(REFUSED);
+    expect(startPress().answered(BUSY)).toBe(true);
+  });
+
+  it("trusts a busy reply while every press has had a plain answer", () => {
+    const startPress = page();
+    startPress().answered(REFUSED);
+    expect(startPress().answered(BUSY)).toBe(false);
+    expect(startPress().answered(BUSY)).toBe(false);
+  });
+});

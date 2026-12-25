@@ -127,10 +127,11 @@ import {
 import {
   BOOKING_ATTEMPT_DIFFERENT_CODE,
   BOOKING_ATTEMPT_ENDED_CODE,
+  BOOKING_CREATE_CONTENDED_CODE,
   differentAttemptMessage,
   endedAttemptMessage,
 } from "@/lib/booking-create-attempt"
-import { TRANSACTION_CONTENDED_CODE, TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response"
+import { TRANSACTION_CONTENDED_MESSAGE } from "@/lib/transaction-contended-response"
 
 interface Press {
   forMemberId?: string
@@ -142,14 +143,14 @@ const QUOTE = {
   totalPriceCents: 24_000,
   availableCreditCents: 0,
 }
-const DIFFERENT = differentAttemptMessage("10 Aug 2026 to 12 Aug 2026")
+const DIFFERENT = differentAttemptMessage("PENDING", "10 Aug 2026 to 12 Aug 2026")
 
 // Each answer is a factory: a Response body can be read once.
 const lost = (): Response => {
   throw new TypeError("Failed to fetch")
 }
 const reply = (body: unknown, status: number) => () => Response.json(body, { status })
-const busy = reply({ error: TRANSACTION_CONTENDED_MESSAGE, code: TRANSACTION_CONTENDED_CODE }, 503)
+const busy = reply({ error: TRANSACTION_CONTENDED_MESSAGE, code: BOOKING_CREATE_CONTENDED_CODE }, 503)
 const different = reply({ error: DIFFERENT, code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" }, 409)
 
 let answers: Array<() => Response>
@@ -293,5 +294,16 @@ describe("a busy 503 after an unanswered press", () => {
     await press(button)
     await alertSays(unconfirmed)
     expect(alertElement()).not.toHaveTextContent(TRANSACTION_CONTENDED_MESSAGE)
+  })
+
+  it("leaves another worded 503 alone: it never says nothing was saved", async () => {
+    const XERO = "We could not check the Xero lock date. Reconnect Xero, then try again."
+    answers = [lost, reply({ error: XERO, code: "XERO_LOCK_DATE_CHECK_FAILED" }, 503)]
+    render(<AdminBookPage />)
+    await reachReviewStep()
+    await press()
+    await alertSays(CREATE_UNCONFIRMED)
+    await press()
+    await alertSays(XERO)
   })
 })

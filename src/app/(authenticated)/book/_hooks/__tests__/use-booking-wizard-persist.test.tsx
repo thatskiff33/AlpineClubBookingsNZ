@@ -527,6 +527,20 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
     expect(loadWizardWork("member-1")?.checkIn).toBe(CHECK_IN);
   });
 
+  // ALP-1093: the key of a press whose reply was lost still finds its booking.
+  it("takes over an unanswered press's key on a ?workParty= visit", async () => {
+    navigation.searchParams = new URLSearchParams("workParty=wp-1");
+    const attemptKey = "0d0c1a52-6a1f-4c39-9f0e-0c9a1f6f2b11";
+    saveWizardWork(savedWork({ attemptKey }));
+    stubFetch({
+      workPartyJoin: { lodgeId: "lodge-a", checkIn: "2026-09-05", checkOut: "2026-09-08" },
+    });
+    const { result } = renderHook(() => useBookingWizard());
+
+    await waitFor(() => expect(result.current.checkIn).toBe("2026-09-05"));
+    await waitFor(() => expect(storedRecord()).toMatchObject({ checkIn: "2026-09-05", attemptKey }));
+  });
+
   // #5148: a Join visit keeps its OWN work, so the profile detour
   // (PROFILE_FAMILY_GROUP_RETURN_TO_BOOK returns to plain /book) brings back
   // the Join dates and guests rather than an older kept booking.

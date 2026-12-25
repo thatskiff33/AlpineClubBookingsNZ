@@ -4,8 +4,11 @@ import {
   BOOKING_ATTEMPT_DIFFERENT_CODE,
   BOOKING_ATTEMPT_ENDED_CODE,
   differentAttemptMessage,
-  earlierBookingIdFrom,
+  BOOKING_CREATE_CONTENDED_CODE,
+  earlierBookingFrom,
   endedAttemptMessage,
+  isBusyReply,
+  replySavedNothing,
   replySettlesKey,
 } from "@/lib/booking-create-attempt";
 import { fingerprintOf } from "@/lib/booking-create-replay";
@@ -37,23 +40,52 @@ describe("replySettlesKey (INV-PAY-181)", () => {
   });
 });
 
-describe("earlierBookingIdFrom", () => {
+describe("what a refused press says about itself", () => {
+  it.each([
+    ["the busy 503", 503, { code: BOOKING_CREATE_CONTENDED_CODE }, true, true],
+    ["the Xero lock-date 503", 503, { code: "XERO_LOCK_DATE_CHECK_FAILED" }, false, false],
+    ["a gateway's 503", 503, null, false, false],
+    ["a server fault", 500, { error: "Failed to create booking" }, false, false],
+    ["a refusal", 409, { code: "CAPACITY_EXCEEDED" }, true, false],
+    ["too many requests", 429, { error: "Too many requests" }, true, false],
+  ])("%s", (_name, status, data, savedNothing, busy) => {
+    expect(replySavedNothing({ status, data })).toBe(savedNothing);
+    expect(isBusyReply({ status, data })).toBe(busy);
+  });
+});
+
+describe("earlierBookingFrom", () => {
   it("opens the earlier booking only from the two refusals that name it", () => {
-    expect(earlierBookingIdFrom({ code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" })).toBe("booking-1");
-    expect(earlierBookingIdFrom({ code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: "booking-1" })).toBe("booking-1");
-    expect(earlierBookingIdFrom({ code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: null })).toBeNull();
-    expect(earlierBookingIdFrom({ code: "BOOKING_MEMBER_NIGHT_CONFLICT", bookingId: "booking-9" })).toBeNull();
-    expect(earlierBookingIdFrom(null)).toBeNull();
+    const opened = { id: "booking-1", message: "Told." };
+    expect(earlierBookingFrom({ code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" }, "Told.")).toEqual(opened);
+    expect(earlierBookingFrom({ code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: "booking-1" }, "Told.")).toEqual(opened);
+    expect(earlierBookingFrom({ code: BOOKING_ATTEMPT_ENDED_CODE, bookingId: null }, "Told.")).toBeNull();
+    expect(earlierBookingFrom({ code: "BOOKING_MEMBER_NIGHT_CONFLICT", bookingId: "booking-9" }, "Told.")).toBeNull();
+    expect(earlierBookingFrom(null, "Told.")).toBeNull();
   });
 });
 
 describe("the wording", () => {
-  it("says nothing new was booked, and stays true when only the price moved", () => {
-    expect(differentAttemptMessage("3 Jul 2026 to 5 Jul 2026")).toBe(
-      "An earlier press on this page already made a booking for 3 Jul 2026 to 5 Jul 2026. Its details or price differ from what this page shows now. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.",
+  it.each([
+    ["PAYMENT_PENDING", "made a booking"],
+    ["DRAFT", "saved a draft"],
+    ["WAITLISTED", "joined the waitlist"],
+    ["WAITLIST_OFFERED", "joined the waitlist"],
+  ])("of another ask says what a %s press did, and stays true when only the price or an option moved", (status, did) => {
+    expect(differentAttemptMessage(status, "3 Jul 2026 to 5 Jul 2026")).toBe(
+      `An earlier press on this page already ${did} for 3 Jul 2026 to 5 Jul 2026. Its details, price or options differ from what this page shows now. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.`,
     );
-    expect(endedAttemptMessage("cancelled")).toBe(
-      "Your earlier press made this booking, and it has since been cancelled. Nothing new was booked. Press again to book.",
+  });
+
+  it.each(["cancelled", "removed"] as const)("of a booking since %s offers a new one", (how) => {
+    expect(endedAttemptMessage(how)).toBe(
+      `Your earlier press made a booking, and it has since been ${how}. Nothing new was booked. Press again to make a new one.`,
+    );
+  });
+
+  it("of a booking since changed, which still stands, says to open it first", () => {
+    expect(endedAttemptMessage("changed")).toBe(
+      "Your earlier press made a booking, and it has since been changed. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.",
     );
   });
 });
@@ -63,6 +95,10 @@ describe("the attempt a page sends", () => {
     expect(bookingAttemptSchema.safeParse({ key: KEY }).success).toBe(true);
     expect(bookingAttemptSchema.safeParse({ key: "1" }).success).toBe(false);
     expect(bookingAttemptSchema.safeParse({ key: KEY, quotedPriceCents: 12.5 }).success).toBe(false);
+  });
+
+  it("is never refused for the price shown: a stale code can take that below zero", () => {
+    expect(bookingAttemptSchema.safeParse({ key: KEY, quotedPriceCents: -500 }).success).toBe(true);
   });
 });
 
@@ -81,11 +117,17 @@ describe("fingerprintOf", () => {
     expect(fingerprintOf({ ...ask, applyCreditCents: undefined })).toBe(fingerprintOf(ask));
   });
 
+  it("is the same whether or not the officer had to answer a warning first", () => {
+    expect(fingerprintOf({ ...ask, confirmOverCapacity: true })).toBe(fingerprintOf(ask));
+    expect(fingerprintOf({ ...ask, adultMemberHostingReason: "Known to the club" })).toBe(fingerprintOf(ask));
+  });
+
   it.each([
     ["another night", { checkOut: new Date("2026-07-06T00:00:00.000Z") }],
     ["another guest", { guests: [...ask.guests, { firstName: "Sam", lastName: "Friend" }] }],
     ["a draft", { draft: true }],
     ["another price on the page", { attempt: { ...ask.attempt, quotedPriceCents: 20_000 } }],
+    ["the member emailed or not", { notifyMember: false }],
     ["the credit unticked", { attempt: { ...ask.attempt, useCredit: false } }],
   ])("differs for %s", (_name, change) => {
     expect(fingerprintOf({ ...ask, ...change })).not.toBe(fingerprintOf(ask));
