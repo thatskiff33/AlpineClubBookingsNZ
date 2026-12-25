@@ -758,7 +758,7 @@ Minimum production categories:
   and when the group is settled again. Without the access the money is taken but
   the group stays unpaid: the webhook delivery fails, settling by card ends in
   an error, and settling by bank transfer in a 503 with no invoice. Background
-  Jobs does not show any of these; admins with the **payment failure**
+  Jobs does not show any of these; admins with the **Payment failures**
   notification switched on are emailed once for each payment whose webhook
   Stripe refused. A group can still start a card payment. In live mode Stripe
   tries again for up to three days. After that, someone must press Resend on the
