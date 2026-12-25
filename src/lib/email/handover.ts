@@ -13,6 +13,7 @@ import {
   RETAINS_REPLAYABLE_EMAIL_BODY,
   STRANDED_QUEUED_MAX_AGE_MS,
 } from "./retry-selection";
+import { CHECK_FOR_A_NEWER_COPY } from "./withheld-next-step";
 
 /**
  * #5298 (INV-INT-043): an email is recorded `QUEUED` before it is handed to the
@@ -292,7 +293,7 @@ async function settleStrandedRow(row: StrandedRow, keepsBody: boolean, now: Date
             attempts: EMAIL_RETRY_MAX_ATTEMPTS,
             lastAttemptAt: now,
             errorMessage:
-              "Never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. Some features send it again themselves, so check the recipient has not had a newer copy before you send a fresh one (#5298).",
+              `Never sent: the app stopped before handing it to the mail server, and no copy was kept to send again. ${CHECK_FOR_A_NEWER_COPY} (#5298)`,
           }
         : {
             status: "FAILED" as const,

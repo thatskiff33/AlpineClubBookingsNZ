@@ -7,6 +7,7 @@ import { CHECK_FOR_A_NEWER_COPY } from "./withheld-next-step";
  *
  *   unconfirmed  it may have reached the mail server, so the recipient may
  *                already have it. An officer who re-sent it could make it two.
+ *                Still true, and said again, when that re-send fails (ALP-1121).
  *   never_sent   it had not reached the mail server, and no copy was kept.
  */
 export type InterruptedEmailOutcome = "unconfirmed" | "never_sent";

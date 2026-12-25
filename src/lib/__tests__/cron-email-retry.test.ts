@@ -97,6 +97,7 @@ vi.mock("@/lib/booking-calendar-removal", async (importOriginal) => ({
 import { calendarRemovalNote } from "@/lib/email-message-notes";
 import logger from "@/lib/logger";
 import { retryFailedEmails } from "@/lib/cron-email-retry";
+import { INTERRUPTED_EMAIL_WORDING } from "@/lib/email/interrupted-email-wording";
 import { declareEnvironmentRole } from "@/lib/__tests__/helpers/environment-role";
 
 function failedEmail(overrides: Record<string, unknown> = {}) {
@@ -516,10 +517,12 @@ describe("retryFailedEmails (issue #820)", () => {
         expect(row).toEqual(failedRow);
       }
 
-      // The new attempt's FAILED write and its officer alert both landed.
-      expect(row).toMatchObject({ status: "FAILED", attempts: 3, errorMessage: "smtp 421" });
+      // The new attempt's FAILED write and its officer alert both landed, and
+      // both still say the first copy may have arrived (ALP-1121).
+      expect(row).toMatchObject({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED", errorMessage: "smtp 421" });
       expect(row.messageId).toBeUndefined();
-      expect(mocks.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "admin@example.test", templateName: "admin-email-failure" }));
+      expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+      expect(mocks.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "admin@example.test", templateName: "admin-email-interrupted" }));
     } finally {
       vi.setSystemTime(start);
       // `vi.clearAllMocks` keeps implementations: leave no row store or
@@ -559,6 +562,86 @@ describe("retryFailedEmails (issue #820)", () => {
         templateName: "admin-email-failure",
       }),
     );
+  });
+
+  /*
+    ALP-1121: the first copy of this email may have arrived (the sweep flagged
+    it `UNCONFIRMED`), and an officer pressed Try again. The mail server refusing
+    the second copy says nothing about the first.
+  */
+  const REQUEUED_UNCONFIRMED = { attempts: 2, handoverState: "UNCONFIRMED" };
+
+  it("MUTATION: a failed Try again on an unconfirmed email still says the first copy may have arrived (ALP-1121)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail(REQUEUED_UNCONFIRMED)]);
+    mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+
+    await expect(retryFailedEmails()).resolves.toEqual({ retried: 1, succeeded: 0, failed: 1, skipped: 0 });
+
+    // The row is as the sweep left it, with the new attempt's own error.
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: replayClaimHeld(3),
+      data: expect.objectContaining({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED", errorMessage: "smtp 550" }),
+    });
+    const { label, outcome, whatToDo } = INTERRUPTED_EMAIL_WORDING.unconfirmed;
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    const alert = mocks.sendEmail.mock.calls[0]![0];
+    expect(alert).toMatchObject({
+      to: "admin@example.test",
+      templateName: "admin-email-interrupted",
+      subject: label,
+      templateData: { interruptedOutcome: outcome, interruptedWhatToDo: whatToDo },
+    });
+    expect(alert.html).toContain(outcome);
+    expect(alert.html).not.toMatch(/failed after \d+ attempts/);
+  });
+
+  it("still tells officers when the database refuses the failed Try again's write (ALP-1121)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail(REQUEUED_UNCONFIRMED)]);
+    mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(new Error("db down"));
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+
+    await retryFailedEmails();
+
+    expect(mocks.sendEmail.mock.calls.map(([email]) => email.templateName)).toEqual(["admin-email-interrupted"]);
+  });
+
+  it("sends no alert when a failed Try again finds its row already settled (ALP-1121)", async () => {
+    mocks.findMany.mockResolvedValue([failedEmail(REQUEUED_UNCONFIRMED)]);
+    mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
+    mocks.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+
+    await retryFailedEmails();
+
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each(["PENDING", "STARTED", null])("MUTATION: leaves handoverState alone when the email was not unconfirmed: %s (ALP-1121)", async (handoverState) => {
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 2, handoverState })]);
+    mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
+
+    await retryFailedEmails();
+
+    expect(mocks.updateMany.mock.calls.at(-1)![0].data).not.toHaveProperty("handoverState");
+    expect(mocks.sendEmail.mock.calls.map(([email]) => email.templateName)).toEqual(["admin-email-failure"]);
+  });
+
+  it("MUTATION: claims a row only while its handoverState is as this run read it (ALP-1121)", async () => {
+    // Another run's replay was flagged UNCONFIRMED and tried again after this
+    // run read the row: same attempts and body, but the first copy may have arrived.
+    mocks.findMany.mockResolvedValue([failedEmail({ attempts: 2, handoverState: "PENDING" })]);
+    mocks.updateMany.mockImplementation(async ({ where }) => ({ count: where.handoverState === "UNCONFIRMED" || !("handoverState" in where) ? 1 : 0 }));
+
+    try {
+      await expect(retryFailedEmails()).resolves.toEqual({ retried: 0, succeeded: 0, failed: 0, skipped: 0 });
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+    } finally {
+      mocks.updateMany.mockResolvedValue({ count: 1 });
+    }
   });
 
   it.each(["admin-email-failure", "admin-email-withheld", "admin-email-interrupted"])("does not re-alert when the failing email is itself an admin failure alert: %s", async (templateName) => {
