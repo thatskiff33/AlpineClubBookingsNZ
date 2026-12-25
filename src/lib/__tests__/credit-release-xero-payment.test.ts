@@ -786,6 +786,15 @@ describe("#4494 fix round: the unpaid payload a gap invoice is sent with", () =>
       expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
     });
 
+    it("MUTATION ALP-1119: records no payment for a change's own invoice once a request sharing its key was set unpaid", async () => {
+      const ownRow = { id: "op-own", localModel: "BookingModification", requestPayload: { bookingId: "bk-12345678", recordPayment: true } };
+      await expect(skipPartialGapRepairPayment(ownRow, { id: ownRow.id, startedAt: NOW }, { row: ownRow, recordPayment: true })).resolves.toBeNull();
+      await expect(skipPartialGapRepairPayment(ownRow, { id: ownRow.id, startedAt: NOW }, { row: ownRow, recordPayment: false })).resolves.toEqual(
+        expect.objectContaining({ message: expect.stringContaining("records no card payment") }),
+      );
+      expect(mocks.prisma.xeroSyncOperation.updateMany).not.toHaveBeenCalled();
+    });
+
     it("is null, writing nothing, for a repair that is not a gap invoice's", async () => {
       await expect(skipPartialGapRepairPayment({ ...operation, localModel: "Payment" }, claim)).resolves.toBeNull();
       await expect(skipPartialGapRepairPayment({ ...operation, requestPayload: { recordPayment: true } }, claim)).resolves.toBeNull();

@@ -34,9 +34,9 @@ export async function skipPartialGapRepairPayment(
   if (operation.localModel !== "BookingModification" || !payload || typeof bookingId !== "string") return null;
   // Delta review d-2: a gap payload already set unpaid is a decision made (by an
   // earlier repair whose close failed, or at its queue): never paid, never re-asked.
-  // Another row's request that records no payment is a decision too, a gap's or not (ALP-1119).
+  // So is any request sharing the invoice's key that records none, a gap's or not (ALP-1119).
   const gap = isPrimaryInvoiceGapPayload(payload);
-  const decided = (gap || !own) && (payload.recordPayment === false || queued?.recordPayment === false);
+  const decided = payload.recordPayment === false || queued?.recordPayment === false;
   if (!decided) {
     const unpaid = await unpaidGapPayloadIfOverlapping({ operationId: queuedRow.id, bookingId, payload });
     if (!unpaid) return null;
@@ -46,7 +46,7 @@ export async function skipPartialGapRepairPayment(
     });
   }
   if (!gap) {
-    const unpaidReason = "Not recorded: the request this invoice was first queued with records no card payment.";
+    const unpaidReason = "Not recorded: a request this invoice was queued with records no card payment.";
     return {
       paymentOutcome: { payment: null, paymentSkipped: true, paymentSkipReason: unpaidReason },
       message: `Closed without recording a payment. ${unpaidReason} Please check the invoice in Xero.`,
