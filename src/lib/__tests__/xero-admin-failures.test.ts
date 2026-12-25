@@ -61,6 +61,19 @@ describe("getFailedXeroOperationOverview", () => {
     mocks.prisma.xeroObjectLink.findMany.mockResolvedValue([]);
   });
 
+  it("MUTATION: counts a reversal resolved by hand that does not say whether its invoice was made, and not one that does or whose invoice is linked (ALP-1102)", async () => {
+    const reversal = (id: string, over: Record<string, unknown> = {}) =>
+      makeOperation({
+        id, entityType: "INVOICE", localModel: "Payment", localId: "payment_1", queueType: "CARD_REFUND_REVERSAL_INVOICE", manuallyResolvedAt: new Date("2026-06-30T00:00:00.000Z"),
+        requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId: "booking_1", paymentId: "payment_1", closeTaskId: `close_${id}`, amountCents: 3_000, closedOn: "2026-06-29" }, ...over,
+      });
+    mocks.prisma.xeroSyncOperation.findMany.mockImplementation(async ({ where }: { where: { queueType?: string } }) =>
+      where.queueType ? [reversal("unstated"), reversal("none", { responsePayload: { noReversalInvoiceMade: { at: "2026-06-30T00:00:00.000Z" } } }), reversal("linked")] : [],
+    );
+    mocks.prisma.xeroObjectLink.findMany.mockResolvedValue([{ metadata: { closeTaskId: "close_linked", amountCents: 3_000 } }]);
+    expect(await getFailedXeroOperationOverview()).toMatchObject({ totalFailedRows: 0, activeFailedCount: 1, activeOperations: [] });
+  });
+
   it("counts only the latest unresolved root issue as active and marks repaired rows as legacy", async () => {
     const failedOperations = [
       makeOperation({

@@ -7697,8 +7697,10 @@ with `migration-drift`, which keeps the other race suites on a race service of i
 own. It blocks a merge through `verify`'s same-attempt poll (`--job`), not as a
 status context of its own, so it has no job-level `if:`, `needs:` or
 `continue-on-error`; `race-protocol-ci-job.test.ts` pins that. The move changed
-no lock, key, order or test body. The same file also runs in the real-PostgreSQL
-shards (#5670), which report later.
+no lock, key, order or test body. No real-PostgreSQL shard (#5670) runs the file
+again (ALP-1137), so this job's last step fails it when the file did not run or
+skipped a test (`check-realdb-ran.mjs --job advisory-lock-races`). The suites the
+harness imports still run one by one in the shards, and a census test holds that.
 Alongside scratch-table lock/CAS probes, the harness seeds the migrated
 application schema and races the real group-settlement failure writer against a
 locked PaymentIntent re-point, proving a stale webhook cannot fail the new
@@ -10657,7 +10659,7 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
 3. under both, in this order: a pending card refund reversal
    (`readPendingCardRefundReversalCents`), then the gap, the hold and the cover,
    then an officer's resolve on the payment within the last hour. Either of the
-   first or the last marks nothing, for a spare is never unmarked. The reversal's
+   first or the last marks nothing, for nothing takes a spare mark made here off again. The reversal's
    run does not take these locks and takes cover away when it lands, so it is
    looked for before the cover it would take. The resolve can still be withdrawn
    (`withdrawResolveRecordingRefundNote`, `withdrawResolvedInXeroMark`). One that
@@ -10726,7 +10728,9 @@ may be recorded once only, on any payment. One transaction, in this order
    officer was shown. An answer about a card refund is refused too while an
    earlier "none needed" on the payment has been overtaken and must be
    asked about again (`readOutlivedNoneNeeded`): the nightly run settles that.
-   So is one that rests on a fresh resolve (below);
+   So is one that rests on a fresh resolve (below), and one on a payment whose
+   failed refund's reversal was resolved without saying whether its invoice was
+   made (`readUnstatedReversalRowIds`, `INV-INT-054`);
 4. the link rows of every voided note on the payment, in id order, last and
    `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
 5. the trim of any "none needed" note that shares the answered note's money (the
@@ -10776,6 +10780,11 @@ Payment row:
 
 A busy link rolls that recording back; Stripe's resend or the next cron run
 records it.
+
+**So does an officer who names a reversal invoice.** `askAgainForReturnedMoney`,
+in the same module, runs inside `claimResolveSayingReversal#1`
+([below](#resolve-by-hand-says-whether-a-reversal-invoice-was-made-alp-1102)),
+under `lock(1)` and the Payment row, link rows last and `NOWAIT`.
 
 Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
 same press twice, a new refund and a failure each committing while the answer
@@ -10962,6 +10971,163 @@ one per-refund note, the first held at its link write, the second shown queued
 on the `Payment` row and refused; a record behind a Payment row held 7s
 recording; and one behind a row held past 30s leaving its row RUNNING, nothing
 recorded, one audit row and one alert.
+
+
+## Resolve by hand says whether a reversal invoice was made (ALP-1102)
+
+`claimResolveSayingReversal` (`src/lib/xero-resolve-reversal-invoice.ts`,
+`INV-INT-054`) is the one writer behind "Resolve by hand" on a failed card
+refund's reversal invoice. Linking the invoice takes the failed refund's credit
+note off the payment's cover. An officer's answer about a voided note, a "Paid
+another way" close and the nightly check's marking of a spare note size from that
+cover under `lock(1)`, and the invoice may be recorded once only, on any payment.
+So it joins the global cohort (`INV-LOCK-001`). A refund-note enqueue sizes from
+it too, without `lock(1)`: it reads the cover before the hold, and the claim
+links the invoice and asks about the voided notes in one commit, so an enqueue
+never sees the money uncovered but not held. The Xero check runs before the transaction. Then
+one transaction, in this order (`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`);
+3. under both, the operation row again. (`updatedAt` also covers the check of an
+   invoice the row names, below, which was read before the transaction.) Any change to it since the route read it
+   (`updatedAt`) refuses with a 409: a reversal's Retry runs on this same row and
+   may have made the invoice, and another officer's answer writes it. A queued
+   retry running or run since the read refuses too (`findRetryRunningOrSince`),
+   as does a reversal already linked for the close, live or voided;
+4. for a number, every record the invoice could already be under: a link, another
+   outbound operation, a payment, a payment transaction or a subscription;
+5. the claim (`updateMany` guarded on the status, `updatedAt` and mark just
+   read). The worker claims the row without `lock(1)`, so this guard, not the
+   lock, decides between them. A lost claim writes nothing;
+6. for a number, what the app could raise by itself, read before the link, then
+   the invoice's link through the link funnel, then the money it uncovered asked
+   about on the payment's voided notes, their link rows in id order, last and
+   `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`).
+
+A busy link (55P03) rolls the whole answer back and the officer is asked to try
+again in a minute. An answer about a voided note that commits first is asked
+about again by step 6; one that waits behind finds another amount held than the
+officer was shown, and is refused. After the commit the invoice is read once
+more, outside any lock, so a void that landed since the check retires its link.
+"None was made" stops at step 5: it changes no cover. No provider call in the
+transaction, no lodge or member key, no new key.
+
+A row may name an invoice Xero made that the app could not record
+(`INV-INT-055`). "None was made", or another number, is then taken only if Xero
+shows that invoice voided or deleted, read before the transaction, or if it is on
+record as another failed refund's reversal, read under both locks in step 3. A
+name that lands after the read moves `updatedAt`, so the claim refuses.
+
+Proved by `card-refund-void-hand-resolved-reversal.realdb.test.ts`: the two
+answers at once, a Retry and another writer each committing at both sides of the
+claim's read, an answer about the voided note waiting behind, a refund landing
+while the claim waits for the Payment row alone, a busy link, and a void between
+the check and the record. Registered site: `claimResolveSayingReversal#1`.
+
+**The app's own run, back late.** "Mark failed" and the stale reset both keep a
+stalled run's `startedAt`, so its invoice can arrive after an officer resolved
+the row. `recordCreatedReversalInvoice` (`src/lib/xero-reversal-invoice-record.ts`)
+records it as soon as Xero answers, before its receipt, in a short transaction
+of its own: the `Payment` row (`lockPaymentForRefundedTotal`), the close's
+reversal links, a guarded `updateMany` on the operation row
+(`manuallyResolvedAt: null`), then the link. It takes no `lock(1)`, as no other
+outbox record does: the claim above takes the same `Payment` row, so one commits
+before the other reads. If the run is first, the claim finds the link and
+refuses. If the officer is first, the run links nothing. Where they had given a
+number, that invoice stands and the run's is reported to officers. Where they had
+said none was made, that answer is taken back in the same write, so the row is
+listed again, counted as pending, and asks for the number. An invoice already on
+record for another failed refund fails the record: one invoice reverses one
+refund. On one payment its row orders the two; on two payments nothing does, so
+a claim and a record that commit at the same instant could both take it.
+
+**If that transaction fails,** the row is made to name the invoice
+(`REVERSAL_INVOICE_UNRECORDED`, `INV-INT-055`), and any "none was made" taken
+back, by one write guarded on the row's `updatedAt`, with no other lock, before
+the officers are told. On a row nobody resolved the same write sets it FAILED and
+completed, so officers can answer at once, and clears `startedAt` when another
+run holds the row: that run's later failure, part-success or give-back then
+matches nothing (`outcomeWriteGuard`), unless that run records its invoice first. A write that loses to an officer's answer reads the row and
+the close's links again at once. A look that fails does so after a pause of one
+second, since a refused connection fails at once. Three looks at most, so at most
+two pauses, outside any transaction. If none could say how the row stands, the
+officers are told, then the row is looked at once more, by the same read and
+guarded write. An invoice on record after all goes on to its receipt, and nobody
+is told a second time. If the first report could not read the row it told nobody,
+so what the last look finds is reported instead. If the worker's own failure write then throws, the outbox
+gets the original error, so its write keeps the code and the invoice. Either
+answer carries the `updatedAt` the officer's page showed, so one given without
+seeing that name is refused.
+
+**A run that records its invoice clears any name on the row,** read again under
+that write's lock, since a look takes no other. If the row was FAILED, the same
+transaction stamps it with the recording run's `startedAt`. That run's failed
+receipt then lands as PARTIAL, for Retry to finish, and the late failure of the
+run that wrote the name matches nothing, so the name does not come back.
+
+**A write that takes a different name off the row** (Xero had forgotten the key
+and made two) reports the invoice that name was for, after the commit, unless it
+is another failed refund's reversal. That goes for a record and for a write that
+puts this run's invoice in its place. Its alert has a key of its own, as the one
+sent when it was named is once-ever. A run whose own invoice is another refund's
+never takes this refund's name off: it writes that name again, under no run's
+claim, and reports only its own.
+
+**Before every receipt,** a Retry's too, the worker reads the invoice from Xero
+again, outside any transaction (`reversalVoidedBeforeReceipt`). A row naming it
+had told the officers they may void it, and Xero sends no later change for a void
+made before the link. One found voided takes no receipt, and the officers are
+told to void any other they made in its place. One that cannot be read goes on:
+Xero refuses a receipt on a voided invoice, and Retry reads it again. A link
+already retired with no receipt, by Xero's notice or a run that stopped, is
+reported by the Retry that finds it. A resolved row takes no Retry, so resolving
+one whose invoice has no receipt makes the same check first, and tells the
+officers of an invoice it could not read (`rereadTellingOfficers`).
+
+**A run that finds another reversal on record** for its close links nothing and
+then ends its own row as FAILED, saying that Retry finishes it. That write, and
+any other late failure of a run, keeps off a resolved row (`keepResolvedByHand`,
+in the worker's write and the outbox's), so it cannot erase the officer's answer.
+
+**Retry stays off a row that names an invoice**, twice: the reading before the
+claim (`getXeroOperationRetryMeta`), and the guard of the write that queues the
+row (`NOT_AN_UNRECORDED_REVERSAL_INVOICE`), for a name that lands between the two.
+A queued retry that meets one closes CANCELLED.
+
+**Stated limits.**
+
+- A crash after the stand-down commits and before the trace: the row names the
+  invoice, but no alert or audit row is written. Where the close already had
+  another reversal, the row names nothing, so the only report of the second
+  invoice is lost. So is the report of a different name taken off the row, after
+  a crash there or a commit whose answer was lost: only the first alert is left.
+- A crash after Xero answers and before the record: nothing says the invoice
+  exists, and the row stays RUNNING until it is reset. A Retry then sends the
+  same key, which returns the same invoice while Xero still honours it.
+- The database away for every look, the last one after the alert too: no code is
+  stored, unless the worker's own failure write, or the outbox's, lands just after
+  (their error carries the code and the name). Otherwise Retry stays open on that
+  row. If an officer had resolved the row, a "none was made" stands though Xero
+  holds the invoice, because the worker's own write keeps off a resolved row: only
+  the alert, or the log if the alert fails too, says so. The same holds if an
+  officer's "none was made" lands between the last look's read and its write. The
+  officers are alerted, and can still record the invoice's number.
+- The same, where the record had committed and only its answer was lost, or
+  another run records the invoice in between: that late failure write names an
+  invoice that is on record. Retry is then off, and Resolve refuses the invoice's
+  number as already on record, so the app never makes its Stripe receipt, unless
+  that other run finishes its own. The officer does not void the invoice. If Xero shows it unpaid, they
+  record its payment into the club's Stripe account there. Then they press Resolve,
+  which asks for no number once the invoice is on record.
+- Three runs of one row: one names the invoice, the second records it and stops
+  before its receipt, and the third's receipt fails. The third's part-success is
+  refused, and its audit row says the app did not record the invoice on the
+  operation, though the payment has it. The row stays FAILED, and Retry finishes
+  it.
+
+Proved in the same suite, "the app's own stalled run comes back with an invoice
+after the officer resolved the row" and the tests of the unrecorded name.
 
 ## Refund-note link writes racing a void (#4195, #4223)
 
