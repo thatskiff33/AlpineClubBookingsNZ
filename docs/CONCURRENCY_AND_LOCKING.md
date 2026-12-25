@@ -227,9 +227,10 @@ in the same transaction. No advisory key, tier or order is new
 booking rows the booking insert has just touched. The one new wait is on the
 unique pair, when two presses with one key name different lodges, so hold
 different lodge keys, and at least one is a waitlist press, which does not take
-`lock(1)`. The second waits at its insert, holding its lodge key, its promo rows
-and, if it is a draft or confirm, `lock(1)`, until the first commits; it then
-fails with P2002 and rolls back, and the route answers from the first booking.
+`lock(1)`. The second waits at its insert, holding its lodge key, its
+member-night keys, its promo rows and, if it is a draft or confirm, `lock(1)`,
+until the first commits; it then fails with P2002 and rolls back, and the route
+answers from the first booking.
 **The row is therefore written after the promo rows are locked, in all three
 creates**: a waitlist press that wrote it first would hold the pair while waiting
 for a promo row the other press holds, and deadlock with it. The looks before and

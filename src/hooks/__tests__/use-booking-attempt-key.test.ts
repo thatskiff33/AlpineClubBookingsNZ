@@ -33,6 +33,13 @@ describe("useBookingAttemptKey", () => {
     expect(startPress().answered(BUSY)).toBe(true);
   });
 
+  it("does not trust a busy reply that a later press has overtaken", () => {
+    const startPress = page();
+    const first = startPress();
+    startPress();
+    expect(first.answered(BUSY)).toBe(true);
+  });
+
   it("trusts a busy reply while every press has had a plain answer", () => {
     const startPress = page();
     startPress().answered(REFUSED);

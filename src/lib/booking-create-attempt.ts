@@ -57,12 +57,12 @@ function whatThePressDid(status: string): string {
 
 /** `stay` is the first booking's own dates, worded for the club. */
 export function differentAttemptMessage(status: string, stay: string): string {
-  return `An earlier press on this page already ${whatThePressDid(status)} for ${stay}. Its details, price or options differ from what this page shows now. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
+  return `An earlier press on this page already ${whatThePressDid(status)} for ${stay}. This press was for something different, or at a different price. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
 }
 
 export function endedAttemptMessage(how: BookingAttemptEnd): string {
   const next = how === "changed" ? OPEN_OR_PRESS_AGAIN : "Press again to make a new one.";
-  return `Your earlier press made a booking, and it has since been ${how}. Nothing new was booked. ${next}`;
+  return `An earlier press on this page went through, but what it made has since been ${how}. Nothing new was booked. ${next}`;
 }
 
 function replyField(data: unknown, field: string): unknown {

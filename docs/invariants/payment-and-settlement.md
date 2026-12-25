@@ -5263,18 +5263,17 @@ One live answer per Stripe dashboard refund.
 - **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
   never merged and never a success. The ask is the whole request plus the price
   and credit choice the page showed, without the credit amount or the officer's
-  answers to warnings. A first booking
-  since cancelled, bumped, removed or changed is `BOOKING_ATTEMPT_ENDED`.
+  answers to warnings. A first booking since cancelled, bumped, removed or
+  changed is `BOOKING_ATTEMPT_ENDED`.
 - **The page keeps one key until the server has answered for it**
   (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
   party, date, lodge, member, price or code, any other refusal, a 429, a 503, a
   lost reply and a wizard reload all keep it.
-- **While an earlier reply is missing, no message says nothing was saved.**
-- **It is not a duplicate-booking rule**: two presses with two keys make two
-  bookings, on purpose.
+- **While another press's reply is missing, no message says nothing was saved.**
+- **It is not a duplicate-booking rule**: two keys make two bookings.
 - **Limits.** A request with no key (an older page, an AI app's draft) is not
-  deduplicated. A closed tab, "Start again", a reloaded desk or a reloaded
-  `?replaceRequest=` visit has a new key.
+  deduplicated. A closed tab, "Start again", or a desk or `?replaceRequest=`
+  visit left or reloaded has a new key.
 - Pinned by `booking-create-same-press.realdb.test.ts`,
-  `booking-create-attempt.test.ts`, `use-booking-wizard-same-press.test.tsx` and
-  `desk-same-press.test.tsx`.
+  `booking-create-attempt.test.ts`, `use-booking-attempt-key.test.ts`,
+  `use-booking-wizard-same-press.test.tsx` and `desk-same-press.test.tsx`.

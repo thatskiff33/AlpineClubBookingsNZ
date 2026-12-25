@@ -71,21 +71,21 @@ describe("the wording", () => {
     ["DRAFT", "saved a draft"],
     ["WAITLISTED", "joined the waitlist"],
     ["WAITLIST_OFFERED", "joined the waitlist"],
-  ])("of another ask says what a %s press did, and stays true when only the price or an option moved", (status, did) => {
+  ])("of another ask says what a %s press did, and stays true when only the button or the price changed", (status, did) => {
     expect(differentAttemptMessage(status, "3 Jul 2026 to 5 Jul 2026")).toBe(
-      `An earlier press on this page already ${did} for 3 Jul 2026 to 5 Jul 2026. Its details, price or options differ from what this page shows now. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.`,
+      `An earlier press on this page already ${did} for 3 Jul 2026 to 5 Jul 2026. This press was for something different, or at a different price. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.`,
     );
   });
 
   it.each(["cancelled", "removed"] as const)("of a booking since %s offers a new one", (how) => {
     expect(endedAttemptMessage(how)).toBe(
-      `Your earlier press made a booking, and it has since been ${how}. Nothing new was booked. Press again to make a new one.`,
+      `An earlier press on this page went through, but what it made has since been ${how}. Nothing new was booked. Press again to make a new one.`,
     );
   });
 
   it("of a booking since changed, which still stands, says to open it first", () => {
     expect(endedAttemptMessage("changed")).toBe(
-      "Your earlier press made a booking, and it has since been changed. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.",
+      "An earlier press on this page went through, but what it made has since been changed. Nothing new was booked. Open that booking to check it, or press again to make a separate booking.",
     );
   });
 });

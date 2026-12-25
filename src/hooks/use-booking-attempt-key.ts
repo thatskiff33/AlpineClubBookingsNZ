@@ -13,8 +13,8 @@ interface BookingPress {
   key: string;
   /**
    * Hand in a reply that could be read; a lost one is never handed in. True when
-   * the reply says nothing was saved, but an earlier press with this key never got
-   * its own reply and may have been: the page must say it could not confirm.
+   * the reply says nothing was saved, but another press with this key has no plain
+   * answer yet and may have been: the page must say it could not confirm.
    */
   answered: (reply: { status: number; data: unknown }) => boolean;
 }
@@ -54,12 +54,13 @@ export function useBookingAttemptKey(store?: AttemptKeyStore): () => BookingPres
       answered(reply) {
         // Two presses can overlap, and a late reply must not touch the key or the
         // missing reply of a press that started after its own.
+        const othersOpen = replyMissing || pressCountRef.current !== press;
         if (replySettlesKey(reply)) {
           if (read() === key) keep(null);
-        } else if (replySavedNothing(reply) && !replyMissing && pressCountRef.current === press) {
+        } else if (replySavedNothing(reply) && !othersOpen) {
           answeredKeyRef.current = key;
         }
-        return replyMissing && isBusyReply(reply);
+        return othersOpen && isBusyReply(reply);
       },
     };
   };

@@ -10,14 +10,14 @@ None
 
 - [ ] N/A — no transaction, lifecycle, capacity, settlement, credit, webhook,
       cron, or concurrency-sensitive writer changed.
-- Writer class(es), canonical lock key(s), and acquisition order: The three existing booking creates in `src/lib/booking-create.ts`, with the keys and order they already had (`INV-LOCK-001`, `INV-LOCK-002`). `createDraftBooking` and `createConfirmedBooking` take `pg_advisory_xact_lock(1)`, then `acquireLodgeCapacityLock`, then the member keys. `createWaitlistedBooking` takes the lodge key alone.
+- Writer class(es), canonical lock key(s), and acquisition order: The three existing booking creates in `src/lib/booking-create.ts`, with the keys and order they already had (`INV-LOCK-001`, `INV-LOCK-002`). `createDraftBooking` and `createConfirmedBooking` take `pg_advisory_xact_lock(1)`, then `acquireLodgeCapacityLock`, then the member keys. `createWaitlistedBooking` takes the lodge key, then the member keys, without `lock(1)`.
   Each now also reads `BookingCreateRequest` straight after the lodge key (`stopRepeatPress`) and inserts one row after
   its booking and its promo row locks (`recordAttempt`). There is no new advisory key, tier, order or row-lock statement, so no
   site to register (`INV-LOCK-003`); `advisory-lock-guard.test.ts` is unchanged and passes. The insert's foreign keys
   share-lock the member and booking rows the booking insert has just touched. The one new wait is on the unique pair
   (`requestedById`, `requestKey`): two presses with one key for different lodges, at least one of them a waitlist press
   (which does not take `lock(1)`), hold different lodge keys, so the second waits at its insert for the first to commit,
-  holding its lodge key, its promo rows and, for a draft or confirm, `lock(1)`. It then fails with P2002 and rolls back,
+  holding its lodge key, member-night keys, promo rows and, for a draft or confirm, `lock(1)`. It then fails with P2002 and rolls back,
   and the route answers from the first booking. All three creates take promo rows, then the pair, so that wait cannot
   close a cycle: a confirm and a waitlist press sharing one code are raced on PostgreSQL, and the earlier order
   deadlocked there. A caller that passes its own `tx` cannot carry a press; the type refuses it.
@@ -29,7 +29,7 @@ None
   PostgreSQL through the real `POST` by `booking-create-same-press.realdb.test.ts`, which holds `lock(1)` or the lodge
   key while both presses queue, then counts bookings, payment steps, credit, redemptions, key rows and sender calls.
   Taking the look out of any one of the three creates turns its own case red.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the branch's base: #6056.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on these files: #6051, #6043, #6034, #5927, #5794, #5788, #5555, #5547, #5447, #5428, #5424, #5322, #5167, #5140; newest on the branch's base: #6057 and #6056, which touch none of them.
   #5140 gave the creates their contended 503, and #6043 the sentence for a fault that can follow a commit; both keep
   their meaning here, and a 503 on a key whose earlier reply was lost no longer says "nothing was saved". #5167 (the
   import) and #5424 (the waitlist position, a read with no lock) keep their own transactions and carry no press.
