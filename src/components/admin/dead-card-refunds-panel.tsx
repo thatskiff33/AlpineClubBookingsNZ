@@ -32,7 +32,7 @@ import { RefundListCard, useShownOnceItHadRows } from "@/components/admin/card-r
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import type { PaidAnotherWayXeroPromise } from "@/lib/card-refund-paid-another-way-xero";
 import { PAID_BACK_REST_CHOICES, PAID_BACK_REST_LABELS, type PaidBackChoice, type PaidBackRestChoice } from "@/lib/card-refund-paid-back";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { parseDecimalDollarsToCents } from "@/lib/money-input";
 import type { ClubFormat } from "@/lib/club-format";

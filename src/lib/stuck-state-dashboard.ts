@@ -3,7 +3,7 @@ import {
   listExhaustedCashSettlementAlerts,
 } from "@/lib/xero-inbound/cash-settlement-alert-retry";
 import { countBankRefundVoidsToAnswer } from "@/lib/bank-refund-void-follow-up";
-import { CARD_REFUND_VOIDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
+import { CARD_REFUND_VOIDS_TITLE, DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { countCardRefundVoidsToAnswer } from "@/lib/card-refund-void-scan";
 import type { FeatureFlags } from "@/config/schema";
 import { CLUB_HUT_LEADER_LABEL } from "@/config/club-identity";
@@ -13,7 +13,6 @@ import { describeHostingCoverageIncidentCause } from "@/lib/adult-member-hosting
 import { formatDateOnly } from "@/lib/date-only";
 import { addCalendarDays } from "@/lib/club-time";
 import { clubTime } from "@/lib/club-time/server";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
 import { getAdminAlertDeliveryEscalations } from "@/lib/email-admin-alert-escalation";
 import { getExhaustedEmailFailureReviewQueue } from "@/lib/email-failure-review";
 import { getEmailDeliverabilityTelemetry } from "@/lib/email-suppression";

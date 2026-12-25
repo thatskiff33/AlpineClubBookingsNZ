@@ -175,7 +175,10 @@ function isOwnRecordBankHandBack(task: { kind: string | null; occurrenceKey: str
 /**
  * #4315 item 2: the notes a re-confirmed follow-up's treasurer made by hand in
  * Xero and recorded against it (`recordHandMadeRefundNoteLink`): the link
- * names the follow-up and no create row raised it. Plain hand-backs have none.
+ * names the follow-up and no create row raised it. #6010 (`INV-ADDPAY-069`): on
+ * a card payment, "I've already made one" about any bank record's voided note
+ * leaves the same, its link naming the record as a note's create row does
+ * (`paidAnotherWayTaskId`).
  */
 async function handMadeNoteIdsOf(
   db: Pick<Prisma.TransactionClient, "xeroObjectLink">,
@@ -188,7 +191,10 @@ async function handMadeNoteIdsOf(
       localId: paymentId,
       xeroObjectType: "CREDIT_NOTE",
       role: "REFUND_CREDIT_NOTE",
-      AND: [{ metadata: { path: ["handBackTaskId"], equals: taskId } }, { metadata: { path: ["recordedByHand"], equals: true } }],
+      AND: [
+        { OR: [{ metadata: { path: ["handBackTaskId"], equals: taskId } }, { metadata: { path: ["paidAnotherWayTaskId"], equals: taskId } }] },
+        { metadata: { path: ["recordedByHand"], equals: true } },
+      ],
     },
     select: { xeroObjectId: true },
   });
@@ -395,8 +401,8 @@ export async function readPaidAnotherWayCloseShare(
   // close, kept on its record - covered too, though no note of its own says so.
   // `coveredCents` stays the close's own notes: it keys the close's note.
   const cardNoteCoversCents = readPaidAnotherWayCardNoteCoverCents(record.reviewContext);
-  // #4315 item 2: a re-confirmed follow-up's hand-made note covers it too, though no create row raised it.
-  const handMadeIds = isBankRefundVoidFollowUpTask(record) ? await handMadeNoteIdsOf(db, paymentId, closeId) : [];
+  // #4315 item 2, #6010: a note made by hand for this record covers it too, though no create row raised it.
+  const handMadeIds = await handMadeNoteIdsOf(db, paymentId, closeId);
   const handMadeNoteCoversCents = handMadeIds.length > 0 ? await sumCoveredRefundCreditNoteCents(paymentId, db, handMadeIds) : 0;
   return {
     amountCents,

@@ -2,7 +2,8 @@
  * #6010 (`INV-ADDPAY-069`): the card payment, its Stripe refunds and its Xero
  * refund notes, for the real-PostgreSQL proofs of what a voided note holds
  * back (`card-refund-void-hold.realdb.test.ts`,
- * `card-refund-void-queued-note.realdb.test.ts`). One home, so both suites
+ * `card-refund-void-queued-note.realdb.test.ts`) and what an officer's answer
+ * settles (`card-refund-void-answer.realdb.test.ts`). One home, so the suites
  * void a note the way the inbound sync does and run a queued note through the
  * real outbox against the same fake Xero. Fixtures are prefixed by the suite.
  */
@@ -11,6 +12,7 @@ import type { Prisma } from "@prisma/client";
 
 import type { BankRefundVoidMarker } from "@/lib/bank-refund-void-marker";
 import { releaseBookingJournalForTeardown } from "./booking-financial-history-teardown";
+import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import { assertSafeRaceDbUrl } from "./race-db-url";
 
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -28,6 +30,9 @@ export interface SeededNote {
   updatedAt?: Date;
 }
 
+/** What an officer picks, as the answer route passes it on. */
+export type FixtureAnswer = { answer: "fresh-note" } | { answer: "recorded-in-xero"; creditNoteNumber: string } | { answer: "none-needed"; reason: string };
+
 export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   assertSafeRaceDbUrl(RACE_DB_URL, label);
   process.env.DATABASE_URL = RACE_DB_URL;
@@ -41,6 +46,7 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
   const intentId = `pi_${prefix}`;
   let refunds = 0;
   let made: Array<{ id: string; cents: number }> = [];
+  let handMade: Array<{ id: string; cents: number; status: string }> = [];
 
   async function clear() {
     await prisma.xeroSyncOperation.deleteMany({ where: { localId: { startsWith: prefix } } });
@@ -50,11 +56,13 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await prisma.bookingLedgerLine.deleteMany({ where: { bookingId } });
     await prisma.manualRefundTask.deleteMany({ where: { bookingId } });
     await prisma.memberCredit.deleteMany({ where: { sourceBookingId: bookingId } });
+    await prisma.paymentRecoveryOperation.deleteMany({ where: { bookingId } });
     await prisma.paymentRefund.deleteMany({ where: { payment: { bookingId } } });
     await prisma.paymentTransaction.deleteMany({ where: { payment: { bookingId } } });
     await prisma.payment.deleteMany({ where: { bookingId } });
     refunds = 0;
     made = [];
+    handMade = [];
   }
 
   async function remove() {
@@ -114,9 +122,42 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { decrement: amountCents } } });
   }
 
-  /** Account credit the booking issued, which no credit note of a card refund answers. */
-  const accountCredit = (cents: number) =>
-    prisma.memberCredit.create({ data: { memberId, sourceBookingId: bookingId, amountCents: cents, type: "CANCELLATION_REFUND", description: prefix } });
+  /** The same, told by Stripe: the webhook's own recorder. One the app made (`byTheApp`) is owed again; a dashboard one is not. */
+  async function stripeFailsRefund(nth: number, options?: { byTheApp?: boolean }) {
+    const { recordRefusedCardRefund } = await import("@/lib/card-refund-status-sync");
+    const row = await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: `re_${prefix}_${nth}` } });
+    return recordRefusedCardRefund({
+      id: row.stripeRefundId, object: "refund", amount: row.amountCents, currency: "nzd", status: "failed", reason: null,
+      created: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000), charge: null, payment_intent: intentId, metadata: options?.byTheApp ? { bookingId } : null,
+    } as never);
+  }
+
+  /**
+   * The app sends the payment's `nth` refund again under its own key, which it does once a refund is seen to fail:
+   * within a day Stripe replays its first answer, so the caller is told it counts while the row holds it failed.
+   */
+  async function appReplaysRefund(nth: number) {
+    const { recordStripeRefundsAgainstTransaction } = await import("@/lib/payment-transactions");
+    const row = await prisma.paymentRefund.findUniqueOrThrow({ where: { stripeRefundId: `re_${prefix}_${nth}` } });
+    return recordStripeRefundsAgainstTransaction({
+      paymentId, paymentTransactionId: transactionId, fallbackPaymentIntentId: intentId,
+      refunds: [{
+        id: row.stripeRefundId, amount: row.amountCents, currency: "nzd", status: "pending", reason: null,
+        created: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000), charge: null, payment_intent: intentId, metadata: { bookingId },
+      }] as never,
+    });
+  }
+
+  /**
+   * Account credit the booking issued, which no credit note of a card refund answers. On the payment's refunded
+   * total too when `onTotal`, as returning part of the payment as credit records it.
+   */
+  async function accountCredit(cents: number, options?: { onTotal?: boolean }) {
+    await prisma.memberCredit.create({ data: { memberId, sourceBookingId: bookingId, amountCents: cents, type: "CANCELLATION_REFUND", description: prefix } });
+    if (!options?.onTotal) return;
+    await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+    await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { increment: cents }, status: "PARTIALLY_REFUNDED" } });
+  }
 
   const setRefundedTotal = (cents: number) => prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: cents } });
 
@@ -167,6 +208,21 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     return list.payments.find((row) => row.paymentId === paymentId) ?? null;
   }
 
+  /** The officer's answer about a voided note, through the real service: about the cents it holds now unless told otherwise. */
+  async function answer(noteId: string, picked: FixtureAnswer, options?: { heldCents?: number; actingMemberId?: string }) {
+    const { answerVoidedCardRefundNote } = await import("@/lib/card-refund-void-answer");
+    const linkId = (await linkOf(noteId)).id;
+    const expectedHeldCents = options?.heldCents ?? (await asked()).find((item) => item.linkId === linkId)?.heldCents ?? 1;
+    const input = { linkId, expectedHeldCents, actingMemberId: options?.actingMemberId ?? memberId };
+    return withFakeXero(() => answerVoidedCardRefundNote(picked.answer === "recorded-in-xero" ? { ...input, ...picked, format: CLUB_FORMAT_TEST } : { ...input, ...picked }));
+  }
+
+  /** A credit note the officer has made in Xero themself, numbered as the fixture's others are. */
+  const noteMadeInXero = (id: string, cents: number, status = "AUTHORISED") => {
+    handMade = [...handMade.filter((note) => note.id !== id), { id, cents, status }];
+    return `CN-${id}`;
+  };
+
   async function enqueue(cents: number, options?: { paymentIntentId?: string; paidAnotherWayTaskId?: string }) {
     const { enqueueXeroRefundCreditNoteOperation } = await import("@/lib/xero-operation-outbox");
     return enqueueXeroRefundCreditNoteOperation(paymentId, cents, options);
@@ -176,13 +232,14 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     prisma.xeroSyncOperation.findMany({
       where: { localModel: "Payment", localId: paymentId, entityType: "CREDIT_NOTE", operationType: "CREATE" },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, status: true, xeroObjectId: true, requestPayload: true, responsePayload: true },
+      select: { id: true, status: true, xeroObjectId: true, requestPayload: true, responsePayload: true, lastErrorMessage: true },
     });
 
   /** A bank-paid close of `cents` on the payment, whose own note was made and then voided. */
   async function closeWithVoidedNote(cents: number) {
     const { cardRefundPaidAnotherWayOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
     await prisma.payment.update({ where: { id: paymentId }, data: { refundedAmountCents: { increment: cents } } });
+    await prisma.paymentTransaction.update({ where: { id: transactionId }, data: { refundedAmountCents: { increment: cents } } });
     await prisma.manualRefundTask.create({
       data: {
         id: taskId, bookingId, paymentId, amountCents: cents, raisedAmountCents: cents, status: "COMPLETED",
@@ -200,6 +257,13 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
     queueType: "REFUND_CREDIT_NOTE", requestPayload: { queueType: "REFUND_CREDIT_NOTE", refundAmountCents: cents, paidAnotherWayTaskId: taskId },
   });
 
+  /** The reversal invoice of a failed refund closed "Paid another way", as the close queues it. */
+  const reversalRow = (cents: number, status: "PENDING" | "FAILED") => ({
+    direction: "OUTBOUND" as const, entityType: "INVOICE", operationType: "CREATE", localModel: "Payment", localId: paymentId, status, queueType: "CARD_REFUND_REVERSAL_INVOICE",
+    requestPayload: { queueType: "CARD_REFUND_REVERSAL_INVOICE", bookingId, paymentId, closeTaskId: taskId, amountCents: cents, closedOn: "2026-06-30" },
+    correlationKey: `${prefix}-reversal`, idempotencyKey: `${prefix}-reversal`,
+  });
+
   /** The REAL outbox over the fake Xero (`withFakeXero`). */
   const runQueuedNotes = (whileCreating?: () => Promise<void>) =>
     withFakeXero(async () => {
@@ -207,8 +271,18 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
       return processQueuedXeroOutboxOperations();
     }, whileCreating);
 
-  /** Runs a worker over a fake Xero that makes any note it is asked for; `whileCreating` runs inside Xero's answer. */
+  const asXeroNote = ({ id, cents, status }: (typeof handMade)[number]) => ({
+    creditNoteID: id, creditNoteNumber: `CN-${id}`, status, type: "ACCRECCREDIT", total: cents / 100, remainingCredit: cents / 100, payments: [], allocations: [],
+    updatedDateUTC: new Date("2026-06-30T00:00:00.000Z"), contact: { contactID: `contact-${prefix}` },
+  });
+
+  let xeroIsFake = false;
+  /**
+   * Runs a worker over a fake Xero that makes any note it is asked for; `whileCreating` runs inside Xero's answer.
+   * An answer given while a run is on shares its Xero, or its end would leave the run with none.
+   */
   async function withFakeXero<T>(run: () => Promise<T>, whileCreating?: () => Promise<void>): Promise<T> {
+    if (xeroIsFake) return run();
     const accountingApi = {
       createCreditNotes: async (_tenant: string, body: { creditNotes: Array<{ lineItems: Array<{ unitAmount: number }> }> }) => {
         const total = body.creditNotes[0]!.lineItems[0]!.unitAmount;
@@ -217,6 +291,9 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
         await whileCreating?.();
         return { body: { creditNotes: [{ creditNoteID: id, creditNoteNumber: `CN-${id}`, total, remainingCredit: total, status: "AUTHORISED", payments: [] }] } };
       },
+      // The notes an officer made themself, found by number and read again by id.
+      getCreditNotes: async (_tenant: string, _since: unknown, where: string) => ({ body: { creditNotes: handMade.filter(({ id }) => where.includes(`"CN-${id}"`)).map(asXeroNote) } }),
+      getCreditNote: async (_tenant: string, id: string) => ({ body: { creditNotes: handMade.filter((note) => note.id === id).map(asXeroNote) } }),
       getInvoice: async () => ({ body: { invoices: [{ contact: { contactID: `contact-${prefix}` } }] } }),
     };
     const apiClient = await import("@/lib/xero-api-client");
@@ -231,16 +308,18 @@ export async function cardRefundVoidRaceFixture(prefix: string, label: string) {
         opts.run({ contactId: opts.currentContactId })) as never),
       vi.spyOn(invoicePayments, "resolveRefundSettlement").mockResolvedValue({ kind: "unsettled", reason: prefix }),
     ];
+    xeroIsFake = true;
     try {
       return await run();
     } finally {
+      xeroIsFake = false;
       for (const spy of spies) spy.mockRestore();
     }
   }
 
   return {
-    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, accountCredit, setRefundedTotal, note, linkOf, inboundVoid,
-    gap, asked, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, runQueuedNotes, withFakeXero,
+    prisma, memberId, bookingId, paymentId, taskId, intentId, create, clear, remove, cardPayment, cardRefund, failRefund, stripeFailsRefund, appReplaysRefund, accountCredit, setRefundedTotal, note, linkOf, inboundVoid,
+    gap, asked, answer, noteMadeInXero, missingNoteRow, enqueue, noteRows, closeWithVoidedNote, closeNoteRow, reversalRow, runQueuedNotes, withFakeXero,
     /** Every note the fake Xero made, in order. */
     made: () => made,
   };

@@ -5,7 +5,7 @@
  * `src/lib/email/admin-alerts-dashboard-refund-matched.ts`. Every value but the
  * page link comes from the records, so each is escaped.
  */
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { escapeHtml } from "./escape";
 import { alertBox, button, heading, infoTable, layout, paragraph } from "./layout";
 

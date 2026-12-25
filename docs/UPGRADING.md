@@ -340,11 +340,16 @@ refused on the old colour until cutover. See
 
 Nothing to do before or after the deploy. When someone voids a card refund's
 credit note in Xero, the app no longer makes another by itself: Stuck States
-lists the refund for an officer.
+lists the refund, and an officer with Finance edit answers it: make a new credit
+note, I've already made one, or none is needed. There is nothing to switch on.
+`XERO_ENABLE_BANK_REFUND_VOID_WRITES` is for bank transfer refunds only and does
+not hold these answers back.
 
-**If you roll back,** the older release makes those notes again and cannot see
-any an officer made by hand, so Xero can hold two for one refund. Before you
-roll back, write down the credit notes officers made by hand, and follow
+**If you roll back,** the older release makes those notes again. It sees a
+credit note an officer made by hand only if they recorded it with **I've already
+made one**, and it cannot read **None is needed**. So before you roll back, have
+officers record every hand-made note that way, and write down any the app would
+not record and each refund answered **None is needed**. Then follow, in order,
 "Rolling back" in
 [Voided card refund notes](xero/ARCHITECTURE.md#voided-card-refund-notes-6010).
 

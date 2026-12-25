@@ -94,6 +94,8 @@ function world(over: { charges?: Charge[]; otherCharges?: Charge[]; refunds?: Re
     manualRefundTask: { count: vi.fn(async () => over.otherTasks ?? 0), update: vi.fn(async () => ({})), findMany: vi.fn(async () => over.bankCash ?? []),
       findFirst: vi.fn(async ({ where }: { where: { id: string } }) => over.bankCash?.find((task) => task.id === where.id) ?? null) },
     xeroSyncOperation: { count: vi.fn(async ({ where }: { where: { requestPayload: { equals: string } } }) => over.bankCash?.find((task) => task.id === where.requestPayload.equals)?.noteRows ?? 0) },
+    // No hand-back here has a note a person made in Xero and recorded for it (#6010 looks for one on every record).
+    xeroObjectLink: { findMany: vi.fn(async () => []) },
     paymentRefund: {
       findMany: vi.fn(async () => refunds.filter((refund) => refund.paymentTransactionId === "txn-race")),
       // What a Prisma aggregate answers: the rows on the charge (or the whole payment), less the statuses it is told to leave out.

@@ -18,6 +18,7 @@ import { logAudit } from "@/lib/audit";
 import { recordBookingEvent } from "@/lib/booking-events";
 import { bookingOwner } from "@/lib/booking-owner";
 import { SETTLE_NOT_IN_DASHBOARD } from "@/lib/card-refund-failed-later";
+import { settleNoneNeededAfterFailure } from "@/lib/card-refund-void-settle";
 import { daysUntilDate, loadCancellationPolicy } from "@/lib/cancellation";
 import type { CalendarDate } from "@/lib/club-time";
 import type { ClubFormat } from "@/lib/club-format";
@@ -495,6 +496,9 @@ export async function recordOrganiserChildRefundStatus(
         data: { status: settlementStatusForRefunds(combined._sum.amountCents ?? 0, settlement.amountCents) },
       });
     }
+    // #6010 (`INV-ADDPAY-069`): a "no credit note is needed" answer may be about the refund that failed, and it must
+    // not hold back the one sent again. A busy note rolls all of this back, and the caller tries again.
+    await settleNoneNeededAfterFailure(tx, row.paymentId, entry.reversedCents);
     const taken = { reversedCents: entry.reversedCents };
     // Without its debt's key nothing says which debt this refund paid: it is
     // taken back out above, and nothing is owed again here.

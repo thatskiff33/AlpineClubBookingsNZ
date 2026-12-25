@@ -29,7 +29,7 @@ import {
   equalCardRefundWarning,
 } from "@/lib/dashboard-refund-match-note";
 import type { DashboardRefundMatch } from "@/lib/dashboard-refund-matches";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { formatCents } from "@/lib/utils";
 
 /**

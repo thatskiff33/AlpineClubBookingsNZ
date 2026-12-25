@@ -1,6 +1,5 @@
 import type { Prisma } from "@prisma/client";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
-import { parsePaymentCreditNoteRetryInput } from "@/lib/xero-payment-credit-note-payload";
 import { classifyLateCaptureCardNote, readLateCaptureCardNotes } from "@/lib/late-capture-card-notes-in-xero";
 import {
   findLateCapturePaymentIntents,
@@ -50,8 +49,8 @@ export async function readLateCaptureNotableRefunds(db: NoteRoomStore, paymentId
 /**
  * The refund cents already noted for ONE late capture (round-3 R4), as the
  * note writer sizes its own ask: every refund-note create on the payment that
- * records this `paymentIntentId`, at the amount it recorded
- * (`parsePaymentCreditNoteRetryInput`, both payload shapes), in any state but
+ * records this `paymentIntentId`, at the amount it recorded (`askedCents`, less
+ * where an officer's answer settled a voided note, #6010), in any state but
  * withdrawn: a queued or failed one is not asked for again, and one resolved
  * by hand in Xero covers its amount. A row that completed without raising a
  * note (nothing uncovered, or skipped) covers nothing.
@@ -71,7 +70,7 @@ export async function sumLateCaptureNotedCents(
   for (const note of await readLateCaptureCardNotes(paymentId, paymentIntentId, {}, db)) {
     if (note.status === "SUCCEEDED" && classifyLateCaptureCardNote(note) !== "in-xero") continue;
     if (exceptCardRefundId !== undefined && cardRefundIdOfNoteRow(note) === exceptCardRefundId) continue;
-    notedCents += parsePaymentCreditNoteRetryInput(note)?.amountCents ?? 0;
+    notedCents += note.askedCents;
   }
   return notedCents;
 }

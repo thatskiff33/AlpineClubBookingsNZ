@@ -84,7 +84,7 @@ import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy
 import { planOnceMarkReleased, recordedAfterClose, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import logger from "@/lib/logger";
 import { cardRefundPaidAnotherWayClosesWhere } from "@/lib/manual-refund-task-settlement-rules";
 import { readMigrationFinishedAt } from "@/lib/migration-finished-at";
@@ -611,6 +611,12 @@ export async function keepFailedLaterCardRefundsOwed(
     if (decided.debt) decisions.debts.push(decided.debt);
     if (decided.readAsRefused) decisions.readAsRefused.push(refund.id);
   }
+  // #6010 (`INV-ADDPAY-069`): a refund answered "no credit note is needed" may be the one that failed, and that answer
+  // must not hold back a later refund. A `replayed` one was settled when it first failed. A dynamic import: the hold's
+  // readers reach back to `payment-transactions.ts`.
+  const failedCents = seen.reduce((sum, { refund, kind }) => sum + (kind === "transition" ? refund.amount : 0), 0);
+  const { settleNoneNeededAfterFailure } = await import("@/lib/card-refund-void-settle");
+  await settleNoneNeededAfterFailure(tx, paymentId, failedCents);
   return decisions;
 }
 

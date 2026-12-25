@@ -10,7 +10,7 @@ import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner
 import { formatBookingReference } from "@/lib/booking-reference";
 import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
 import { groupSettlementReapDeadline } from "@/lib/cron-group-settlement-reaper";
-import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
+import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { settlementCardRefundStillToMake } from "@/lib/group-settlement-refund-plan";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";

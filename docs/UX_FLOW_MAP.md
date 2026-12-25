@@ -912,7 +912,7 @@ again**, or **Nothing left owed** once a later refund, named in its
 dialog, covers it. Some offer **Record the Stripe refund**. **Refunds matched
 automatically** (#5535): confirmed **Undo match** revives the debt. Actions need
 Finance edit.
-Voided card refund notes: read-only (#6010).
+Voided card refund notes: **Answer** (#6010).
 
 [Guide](guides/stuck-states.md) · [History](UX_FLOW_HISTORY.md#journey-inventory)
 
