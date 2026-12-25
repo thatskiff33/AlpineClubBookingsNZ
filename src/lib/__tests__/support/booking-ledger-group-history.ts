@@ -111,7 +111,9 @@ export async function settleGroupHistory(g: GroupHistory, amountCents = GROUP_CH
   tick();
   if (g.pi) {
     const { applyGroupSettlementSucceeded } = await import("@/lib/group-settlement");
-    expect(await applyGroupSettlementSucceeded({ id: g.pi, amount: amountCents }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
+    // The charge as Stripe has it, so the apply need not ask whether it was refunded (`INV-PAY-181`).
+    const latest_charge = { refunded: false } as Stripe.Charge;
+    expect(await applyGroupSettlementSucceeded({ id: g.pi, amount: amountCents, latest_charge }, CLUB_FORMAT_TEST)).toMatchObject({ outcome: "settled" });
     return;
   }
   const { syncGroupSettlementForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");

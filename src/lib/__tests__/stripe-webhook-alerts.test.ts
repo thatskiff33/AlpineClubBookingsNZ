@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GroupBookingStatus } from "@prisma/client";
 import { NextRequest } from "next/server";
 
 /** #5240: the saved-card capture's "not yet settled" flag, written by the adoption's settle. */
@@ -2317,6 +2318,110 @@ describe("Stripe webhook Xero alerting", () => {
     // claim lets Stripe redeliver and retry the refund + mark together.
     expect(response.status).toBe(500);
     expect(mockMarkGroupSettlementIntentRefunded).not.toHaveBeenCalled();
+  });
+
+  // ALP-1113: the apply found the capture already refunded in Stripe.
+  describe("a group payment found already refunded in Stripe", () => {
+    const ALREADY_REFUNDED =
+      "Group settlement payment pi_group_mismatch of $500.00 was already refunded in Stripe";
+
+    function groupIs(status: GroupBookingStatus) {
+      mockGroupBookingFindUnique.mockResolvedValue({
+        status,
+        organiserMember: { firstName: "Olive", lastName: "Organiser" },
+        organiserBooking: {
+          checkIn: new Date("2026-07-10"),
+          checkOut: new Date("2026-07-12"),
+        },
+      });
+    }
+
+    function deliver(eventId: string, applied: { outcome: string; refundRecorded?: boolean }) {
+      mockConstructWebhookEvent.mockReturnValue(
+        groupSettlementSucceededEvent(eventId, "pi_group_mismatch"),
+      );
+      mockApplyGroupSettlementSucceeded.mockResolvedValue({ ...applied, settledBookingIds: [] });
+      return POST(makeRequest());
+    }
+
+    const refundsReported = () =>
+      mockLogAudit.mock.calls.filter(
+        ([entry]) => entry.action === "group.settlement.refund_found_in_stripe",
+      );
+
+    it("tells the officers on the redelivery after its own mark failed: $500.00 refunded once, one alert that the group is not paid", async () => {
+      groupIs(GroupBookingStatus.OPEN);
+      mockMarkGroupSettlementIntentRefunded.mockRejectedValueOnce(new Error("database restarting"));
+
+      const first = await deliver("evt_group_mark_lost", { outcome: "amount_mismatch" });
+
+      expect(first.status).toBe(500);
+      expect(mockProcessRefund).toHaveBeenCalledTimes(1);
+      expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+
+      const second = await deliver("evt_group_mark_lost", {
+        outcome: "refunded",
+        refundRecorded: true,
+      });
+
+      expect(second.status).toBe(200);
+      expect(mockProcessRefund).toHaveBeenCalledTimes(1);
+      expect(refundsReported()).toEqual([
+        [
+          expect.objectContaining({
+            category: "payment",
+            entityType: "GroupBooking",
+            entityId: "group-1",
+            targetId: "group-1",
+            details: JSON.stringify({ paymentIntentId: "pi_group_mismatch", amountCents: 50000 }),
+          }),
+        ],
+      ]);
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          memberName: "Olive Organiser",
+          amountCents: 50000,
+          paymentIntentId: "pi_group_mismatch",
+          errorMessage: `${ALREADY_REFUNDED}, so it was not counted and the group is not paid. Check in Stripe that the refund has completed, then ask the organiser to pay again or cancel their booking. Any joiner still confirmed keeps their bed until then.`,
+        }),
+        CLUB_FORMAT_TEST,
+      );
+    });
+
+    it("asks nobody to pay again for a cancelled group", async () => {
+      groupIs(GroupBookingStatus.CANCELLED);
+
+      const response = await deliver("evt_group_refunded_cancelled", {
+        outcome: "refunded",
+        refundRecorded: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(refundsReported()).toHaveLength(1);
+      expect(mockSendAdminPaymentFailureAlert).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          errorMessage: `${ALREADY_REFUNDED}. The group is cancelled, so it was not counted. Check in Stripe that the refund has completed.`,
+        }),
+        CLUB_FORMAT_TEST,
+      );
+    });
+
+    it.each([
+      ["another delivery recorded it first, so this one changed nothing", { refundRecorded: false }],
+      ["the settlement was already marked refunded, as on a replay", {}],
+    ])("stays quiet when %s", async (_label, applied) => {
+      groupIs(GroupBookingStatus.OPEN);
+
+      const response = await deliver("evt_group_refunded_quiet", {
+        outcome: "refunded",
+        ...applied,
+      });
+
+      expect(response.status).toBe(200);
+      expect(refundsReported()).toEqual([]);
+      expect(mockSendAdminPaymentFailureAlert).not.toHaveBeenCalled();
+      expect(mockProcessRefund).not.toHaveBeenCalled();
+    });
   });
 
   it("alerts, releases the claim, and returns 500 when the group settlement refund fails", async () => {

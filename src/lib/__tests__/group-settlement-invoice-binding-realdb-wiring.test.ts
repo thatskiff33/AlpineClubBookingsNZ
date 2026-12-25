@@ -38,6 +38,18 @@ describe("the bound group-settlement invoice's race proof stays wired into CI (#
     expect(suite).toContain("the capture arrives after the invoice");
     expect(suite).toContain("another tab starts a new card payment %s: refused with $0.00 invoiced");
     expect(suite).toContain("another tab starts a $90.00 card payment once the claim has added a joiner");
+    // ALP-1113: the same for a card settle, and the key it asks under.
+    expect(suite).toContain("$90.00 charged once, no second payment started, and the joiner it released is not claimed");
+    expect(suite).toContain("$90.00 charged once, the paid settlement is kept and the new payment is cancelled");
+    expect(suite).toContain("two presses of one attempt ask under one key");
+    expect(suite).toContain("another tab attaches its $90.00 payment before this one claims a joiner, %s: refused, the joiner's bed is not claimed");
+    expect(suite).toContain("another tab attaches its $90.00 payment after this one claimed a joiner, %s: neither tab is given a payment");
+    expect(suite).toContain("the second of two presses claims after the first has attached, %s: not refused");
+    expect(suite).toContain("a joiner leaves between the claim and the attach, %s: the $110.00 payment is recorded but given to nobody");
+    expect(suite).toContain("the clean-up releases the beds between the claim and the attach");
+    expect(suite).toContain("the card is declined between two presses of one attempt");
+    expect(suite).toContain("the one payment is taken and refunded before the second press attaches: refused");
+    expect(suite).toContain("card, bank transfer, the invoice released, card again for the same $90.00");
     expect(suite).toContain("pg_advisory_xact_lock(1)");
   });
 });
