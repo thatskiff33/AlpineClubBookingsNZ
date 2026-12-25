@@ -50,6 +50,15 @@ export function isPartPaymentReviewTask<
 }
 
 /**
+ * ALP-1117 (`INV-PAY-108`): the late cash a part-payment review says Xero
+ * reported, as one value to compare two reads of it. A dismissal is refused when
+ * it changed between the officer's request and `lock(1)`: they have not seen it.
+ */
+export function lateCashNoted(review: { partPaymentReviewXeroPaidAt?: Date | null; partPaymentReviewXeroPaidCents?: number | null } | null): string {
+  return `${review?.partPaymentReviewXeroPaidAt?.getTime() ?? ""}:${review?.partPaymentReviewXeroPaidCents ?? ""}`;
+}
+
+/**
  * #3827 (owner decision D-3813-6, `INV-PAY-117`): THE OCCURRENCE-KEY PREFIX of
  * an edit refund hand-back — the task an internet-banking (or cash) price
  * reduction raises so the treasurer sends the money back. One per
@@ -87,6 +96,22 @@ export function refundRequestHandBackOccurrenceKey(refundRequestId: string): str
  * kind, the marker.
  */
 export const CANCEL_CARD_SHORTFALL_KEY_PREFIX = "cancel-card-shortfall:";
+
+/**
+ * ALP-1117 (`INV-PAY-117`): THE OCCURRENCE-KEY PREFIX of a hand-back raised for
+ * a LATER bank transfer on a cancelled booking's invoice, once an earlier one
+ * was credited or owed back (`later-cash-hand-back.ts`). A cancellation's OWN
+ * hand-back, so it is deliberately not in the non-cancellation list below.
+ */
+export const LATER_CASH_HAND_BACK_KEY_PREFIX = "later-cash-hand-back:";
+
+/**
+ * One per payment and cash total: the same total reported again, by a repeated
+ * delivery or after an officer closed the task, finds this key and raises nothing.
+ */
+export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number): string {
+  return `${LATER_CASH_HAND_BACK_KEY_PREFIX}${paymentId}:${invoiceCashCents}`;
+}
 
 /**
  * #4097 (`INV-PAY-129`): the two parts a cancellation's card refund shortfall

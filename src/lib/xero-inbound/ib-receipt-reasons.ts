@@ -21,6 +21,14 @@ export const IB_RECEIPT_FROM_CASH_REASON = "xero_invoice_paid_cash";
 export const IB_RECEIPT_KEPT_REASON = "xero_invoice_paid_reconciliation";
 
 /**
+ * The `reason` on the further PRIMARY receipt written for a later bank transfer
+ * on a cancelled booking's invoice (ALP-1117, `later-cash-hand-back.ts`). It
+ * holds only the cash beyond the first receipt, so it says nothing about
+ * whether that first receipt still includes the corrected amount.
+ */
+export const IB_LATER_CASH_REASON = "xero_invoice_later_cash";
+
+/**
  * The CANCELLED event's `reason` when a bank transfer arrived with no beds left
  * and the settle cancelled the booking. `organisation-late-cash-audit.ts` finds
  * by it the organisations' bookings such a settle once reported as credited.
@@ -55,13 +63,15 @@ export function isInternetBankingPrimary(row: { kind: PaymentTransactionKind; so
  * receipt is the figure the payment was born with (settled before #3979, or
  * kept by the settle), so it still includes the corrected amount, and counting
  * the correction keeps the payment's net at the cash. A payment never
- * captured, or with a cash-sized receipt, never counts one. Pure, over the
- * payment's rows: the refunded-total repair and the Xero repair tool both read it.
+ * captured, or with a cash-sized receipt, never counts one. A later transfer's
+ * own receipt (`IB_LATER_CASH_REASON`) is left out of the question: the first
+ * receipt still answers it. Pure, over the payment's rows: the refunded-total
+ * repair and the Xero repair tool both read it.
  */
 export function receiptCountsInvoiceCorrections(
   rows: ReadonlyArray<{ kind: PaymentTransactionKind; source: PaymentSource; status: PaymentStatus; reason: string | null }>,
 ): boolean {
-  const receipts = rows.filter(isCapturedInternetBankingPrimary);
+  const receipts = rows.filter((row) => isCapturedInternetBankingPrimary(row) && row.reason !== IB_LATER_CASH_REASON);
   return receipts.length > 0 && receipts.every((row) => STORED_FIGURE_RECEIPT_REASONS.has(row.reason));
 }
 
@@ -70,7 +80,7 @@ export function receiptCountsInvoiceCorrections(
  * `receiptCountsInvoiceCorrections` and `isStoredFigureBankReceipt` apply
  * before asking about the stored figure, so it is written once.
  */
-function isCapturedInternetBankingPrimary(row: {
+export function isCapturedInternetBankingPrimary(row: {
   kind: PaymentTransactionKind;
   source: PaymentSource;
   status: PaymentStatus;
