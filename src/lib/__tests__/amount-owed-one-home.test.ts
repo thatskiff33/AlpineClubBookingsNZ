@@ -102,6 +102,8 @@ const ONE_READ_USERS = [
   "src/lib/payment-link-split-guest.ts",
   // #4944: the member dashboard's Payment Owed card.
   "src/lib/member-dashboard.ts",
+  // ALP-1093: the pay step a repeated press of a create button goes on to.
+  "src/lib/booking-create-replay.ts",
 ];
 // The files that still compose it themselves, named in `booking-amount-owed.ts`.
 const KNOWN_COMPOSERS = [
@@ -251,12 +253,14 @@ describe("the amount an unpaid booking owes has one home (#3750)", () => {
     // The one read is itself built on the one home, with the ledger credit.
     expect(read(ONE_HOME_READ)).toMatch(/\bbookingAmountOwedCents\(/);
     expect(read(ONE_HOME_READ)).toMatch(/\bderiveBookingAppliedCreditCents\(/);
+    expect(read(ONE_HOME_READ)).toMatch(/\bisBookingOwnAmountOwed\(booking\) \? \(await readBookingAmountOwed\(booking\)\)\.dueCents : 0/);
   });
 
   it("the one read's users take credit and the owed figure from it alone (#3991)", () => {
     for (const file of ONE_READ_USERS) {
       const text = read(file);
-      expect(text, file).toMatch(/\breadBookingAmountOwed\(/);
+      // `readBookingOwnDueCents` is the one read behind the "is it owed at all" test.
+      expect(text, file).toMatch(/\bread(?:BookingAmountOwed|BookingOwnDueCents)\(/);
       expect(text, `${file} composes its own figure`).not.toMatch(
         /\b(?:bookingAmountOwedCents|deriveBookingAppliedCreditCents)\(/,
       );

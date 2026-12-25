@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { readBookingAmountOwed } = vi.hoisted(() => ({
-  readBookingAmountOwed: vi.fn(),
+// The ledger credit is the one part of the figure that is a query.
+const { deriveBookingAppliedCreditCents } = vi.hoisted(() => ({
+  deriveBookingAppliedCreditCents: vi.fn(),
 }));
-vi.mock("@/lib/booking-amount-owed", () => ({ readBookingAmountOwed }));
+vi.mock("@/lib/member-credit", () => ({ deriveBookingAppliedCreditCents }));
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 import {
   loadDashboardPaymentSnapshots,
@@ -135,20 +137,16 @@ describe("loadDashboardPaymentSnapshots", () => {
   });
 
   beforeEach(() => {
-    readBookingAmountOwed.mockReset();
+    deriveBookingAppliedCreditCents.mockReset();
   });
 
   it("nets the credit applied to a $300 booking to $200", async () => {
-    readBookingAmountOwed.mockResolvedValue({
-      owedCents: 20000,
-      dueCents: 20000,
-      appliedCreditCents: 10000,
-    });
+    deriveBookingAppliedCreditCents.mockResolvedValue(10000);
     const row = unpaid();
 
     const snapshots = await loadDashboardPaymentSnapshots([row]);
 
-    expect(readBookingAmountOwed).toHaveBeenCalledWith(row);
+    expect(deriveBookingAppliedCreditCents).toHaveBeenCalledWith("booking-1", expect.anything());
     expect(summarizeMemberPaymentOwed(snapshots)).toEqual({
       bookingIds: ["booking-1"],
       totalCents: 20000,
@@ -156,11 +154,7 @@ describe("loadDashboardPaymentSnapshots", () => {
   });
 
   it("adds a change fee recorded on an unpaid payment", async () => {
-    readBookingAmountOwed.mockResolvedValue({
-      owedCents: 32500,
-      dueCents: 32500,
-      appliedCreditCents: 0,
-    });
+    deriveBookingAppliedCreditCents.mockResolvedValue(0);
     const row = unpaid({
       status: "CONFIRMED",
       payment: {
@@ -173,15 +167,13 @@ describe("loadDashboardPaymentSnapshots", () => {
 
     const snapshots = await loadDashboardPaymentSnapshots([row]);
 
-    expect(readBookingAmountOwed).toHaveBeenCalledWith(row);
+    expect(deriveBookingAppliedCreditCents).toHaveBeenCalledWith("booking-1", expect.anything());
     expect(summarizeMemberPaymentOwed(snapshots).totalCents).toBe(32500);
   });
 
   it("neither counts nor links a booking its credit covers, nor lets surplus credit lower another", async () => {
-    readBookingAmountOwed.mockImplementation(async (booking: { id: string }) =>
-      booking.id === "covered"
-        ? { owedCents: -5000, dueCents: 0, appliedCreditCents: 35000 }
-        : { owedCents: 10000, dueCents: 10000, appliedCreditCents: 0 },
+    deriveBookingAppliedCreditCents.mockImplementation(async (bookingId: string) =>
+      bookingId === "covered" ? 35000 : 0,
     );
 
     const snapshots = await loadDashboardPaymentSnapshots([
@@ -210,7 +202,7 @@ describe("loadDashboardPaymentSnapshots", () => {
       }),
     ]);
 
-    expect(readBookingAmountOwed).not.toHaveBeenCalled();
+    expect(deriveBookingAppliedCreditCents).not.toHaveBeenCalled();
     expect(summarizeMemberPaymentOwed(snapshots)).toEqual({
       bookingIds: ["booking-1"],
       totalCents: 4000,
@@ -230,7 +222,7 @@ describe("loadDashboardPaymentSnapshots", () => {
       }),
     ]);
 
-    expect(readBookingAmountOwed).not.toHaveBeenCalled();
+    expect(deriveBookingAppliedCreditCents).not.toHaveBeenCalled();
     expect(summarizeMemberPaymentOwed(snapshots)).toEqual({
       bookingIds: [],
       totalCents: 0,

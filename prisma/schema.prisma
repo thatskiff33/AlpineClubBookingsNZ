@@ -817,6 +817,7 @@ model Member {
   // what food cost out of the history.
   foodOrdersPlaced                           FoodOrder[]                                @relation("FoodOrderMember")
   adminCreditAdjustmentRequests              AdminCreditAdjustmentRequest[]             @relation("AdminCreditAdjustmentTarget")
+  bookingCreateRequests                      BookingCreateRequest[]                     @relation("BookingCreateRequestsMade")
   creditDeductionCorrections                 AdminCreditDeductionCorrection[] @relation("CreditDeductionTarget")
   cancelledCreditDeductionCorrections        AdminCreditDeductionCorrection[] @relation("CreditDeductionCancelledBy")
   membershipCancellationRequestsRequested    MembershipCancellationRequest[]            @relation("MembershipCancellationRequestRequester")
@@ -2404,6 +2405,8 @@ model Booking {
   // created this booking as a group child (issue: group-booking join code).
   groupBookingAsOrganiser     GroupBooking?                   @relation("GroupBookingOrganiser")
   groupBookingJoin            GroupBookingJoin?               @relation("GroupBookingJoinBooking")
+  // ALP-1093: the keyed press that made this booking (`INV-PAY-182`).
+  createRequests              BookingCreateRequest[]
 
   @@index([memberId])
   @@index([createdById])
@@ -8687,6 +8690,27 @@ model AdminCreditAdjustmentRequest {
   @@index([requestedById, createdAt])
   @@index([reviewedById, createdAt])
   @@index([xeroCashCreditId])
+}
+
+/// ALP-1093 (`INV-PAY-182`): one row per keyed press of a create button that made
+/// a booking, written in that booking's own transaction. The unique pair is why a
+/// repeat of the press answers with the first booking and never makes a second.
+/// `fingerprint` is what the press asked for, so the same key with a different ask
+/// is refused. `requestedById` is whoever pressed: the officer, on a member's
+/// behalf. Not columns on `Booking`: the row must outlive a deleted draft.
+model BookingCreateRequest {
+  id            String   @id @default(cuid())
+  requestedById String
+  requestKey    String
+  fingerprint   String
+  bookingId     String?
+  createdAt     DateTime @default(now())
+
+  requestedBy Member   @relation("BookingCreateRequestsMade", fields: [requestedById], references: [id], onDelete: Cascade)
+  booking     Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@unique([requestedById, requestKey])
+  @@index([bookingId])
 }
 
 // ---------------------------------------------------------------------------
