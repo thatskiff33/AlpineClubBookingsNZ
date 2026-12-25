@@ -126,7 +126,7 @@ describe("an open row whose mark came off", () => {
   };
 
   it("MUTATION: an Undo owes 80.00 no more where the app's own refund had paid it before it moved, and marks that refund", async () => {
-    expect(await release("undo", owing({ madeRefundId: "re_second" }))).toEqual({ plan: [owing({ madeRefundId: "re_own" })], paidBy: { stripeRefundId: "re_own", mark: { madeRefundId: "re_own" }, owedElsewhere: [] } });
+    expect(await release("undo", owing({ madeRefundId: "re_second" }))).toEqual({ plan: [owing({ madeRefundId: "re_own" })], paidBy: { stripeRefundId: "re_own", mark: { madeRefundId: "re_own" }, owedElsewhere: [], countedLate: false } });
   });
 
   it("MUTATION: a failure, which nobody watches, marks only a refund noted as the app's own", async () => {
@@ -139,6 +139,32 @@ describe("an open row whose mark came off", () => {
     const operation = twin({ status: "FAILED", succeededAt: null });
     const { tx } = txOf({ rows: [operation] });
     expect(await planOnceMarkReleased(tx, { paymentId: "pay-1", operation, stripeRefundId: "re_second", sliceIndex: 0, released: [owing()] as never, by: "undo" })).toEqual({ plan: [owing()], paidBy: null });
+  });
+});
+
+// Lane round 2, M2: D and E owe 80.00 each. E was paid by bank, and D's own refund was recorded after that.
+describe("an open row no Undo raised, its own refund counted by amount on an equal one closed without it", () => {
+  const matched = row({ id: "op-m", status: "FAILED", succeededAt: null, allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: OWED, madeRefundId: "re_second" }] as never });
+  const released = [{ paymentTransactionId: "txn-1", amountCents: OWED }];
+  const release = (by: "undo" | "failure", refund: { createdAt?: Date } = {}, twinPlan?: object) => {
+    const equal = twin({ createdAt: new Date(RAISED.getTime() + 60_000), ...(twinPlan ? { allocationPlan: [twinPlan] as never } : {}) });
+    const { tx } = txOf({ rows: [matched, equal], refunds: [{ stripeRefundId: "re_own", createdAt: LATER, ...refund }, { stripeRefundId: "re_second" }] });
+    return planOnceMarkReleased(tx, { paymentId: "pay-1", operation: matched, stripeRefundId: "re_second", sliceIndex: 0, released, by });
+  };
+
+  it("MUTATION: an Undo owes no third 80.00: that refund is marked here, as the dialog said it paid this one", async () => {
+    expect(await release("undo")).toMatchObject({ plan: [{ ...released[0], madeRefundId: "re_own" }], paidBy: { stripeRefundId: "re_own", owedElsewhere: [], countedLate: true } });
+  });
+
+  it("MUTATION: marks nothing where that refund counts on this row by its amount alone, once the match is off it", async () => {
+    const { tx } = txOf({ rows: [matched], refunds: [{ stripeRefundId: "re_own", createdAt: LATER }, { stripeRefundId: "re_second" }] });
+    expect(await planOnceMarkReleased(tx, { paymentId: "pay-1", operation: matched, stripeRefundId: "re_second", sliceIndex: 0, released, by: "undo" })).toEqual({ plan: released, paidBy: null });
+  });
+
+  it("MUTATION: owes the 80.00 where the other row closed on it, where a mark says it paid that row, and after a failure, which nobody watches", async () => {
+    expect(await release("undo", { createdAt: REFUNDED })).toEqual({ plan: released, paidBy: null });
+    expect(await release("undo", {}, { ...released[0], madeRefundId: "re_own" })).toEqual({ plan: released, paidBy: null });
+    expect(await release("failure")).toEqual({ plan: released, paidBy: null });
   });
 });
 

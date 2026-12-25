@@ -546,7 +546,11 @@ undone. One whose card refund has closed can't be undone when:
 - **Another Stripe refund looks to have paid this card refund as well.** The row names
   it. It was made before the card refund closed, or before an earlier **Undo
   match** moved the debt, for the same amount on the same card payment, so undoing the match would
-  leave nothing owed.
+  leave nothing owed. If the member was paid another card refund of the same amount
+  by bank, this refund may also be listed under **Card refunds paid back twice**, and
+  the row says so. Where the match is wrong, that refund paid this debt and not that
+  one: don't ask the member for that money, and mark the listed row **Resolved**
+  with that note. If they have already paid it back, they are owed it.
 - **It is not one the app can owe to the member again.** It paid part of a whole
   group's refund, which belongs to several bookings, or its closed row no longer
   shows this refund.

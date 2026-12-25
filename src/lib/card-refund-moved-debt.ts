@@ -108,9 +108,9 @@ export async function whereMovedDebtIs(
 
 /**
  * An open row's plan with the refund marked on one of its slices taken off it, that refund undone or failed: `released` is
- * that plan with the mark gone. On a row an Undo raised, another refund of ours may have paid the debt where it was before
- * (`matchedDebtAlsoPaidBy`). No window of this row's reaches that refund, so without its mark here the debt would read as
- * owed, and be paid once more. `paidBy` is that refund, now marked in place of the other, or null. An officer's Undo is
+ * that plan with the mark gone. Another refund of ours may have paid the debt (`matchedDebtAlsoPaidBy`): where it was before
+ * an Undo raised this row, which no window of this row's reaches, or here, its amount counted on a row closed without it.
+ * Without its mark the debt would read as owed, and be paid once more. `paidBy` is that refund, now marked in place of the other, or null. An officer's Undo is
  * shown that refund first; a failure is seen by nobody, so there only one known to be ours (`ownRefundIds`) is marked.
  * Under the Payment row.
  */
@@ -130,10 +130,11 @@ export async function planOnceMarkReleased(
   const ownOnly = by === "failure";
   if (ownOnly && parseRefundAllocationPlan(operation.allocationPlan)?.[sliceIndex]?.ownRefundIds === undefined) return owed;
   const cameOff = await cardRefundCameOffRowIds(tx, operation.idempotencyKey);
-  if (cameOff.length === 0) return owed;
+  if (ownOnly && cameOff.length === 0) return owed;
   const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
   const paidBy = matchedDebtAlsoPaidBy(payment, { operationId: operation.id, stripeRefundId, ownOnly }, cameOff);
-  return paidBy === null ? owed : { plan: released.map((slice, index) => (index === sliceIndex ? { ...slice, ...paidBy.mark } : slice)), paidBy };
+  if (paidBy === null || (cameOff.length === 0 && !paidBy.countedLate)) return owed; // on its own row, by its amount alone, it is counted here again
+  return { plan: released.map((slice, index) => (index === sliceIndex ? { ...slice, ...paidBy.mark } : slice)), paidBy };
 }
 
 /**

@@ -79,7 +79,8 @@ describe("undoing a match after its card refund closed", () => {
   it("MUTATION: refuses, naming it, when another refund paid the closed row as well; one there is a question about does not", () => {
     const own = { stripeRefundId: "re_own", paymentTransactionId: "txn-1", amountCents: 8_000, status: "succeeded", createdAt: REFUNDED, stripeCreatedAt: REFUNDED };
     const both = payment({ refundedAmountCents: 16_000, amountCents: 30_000, refunds: [...payment().refunds, own] as DeadCardRefundPayment["refunds"] });
-    expect(undo(both)).toEqual({ refusal: closedMatchPaidByAnother("re_own") });
+    expect(undo(both)).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }) });
+    expect(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false })).not.toContain("paid back twice");
     const asked = [...both.dashboardRefundAnswers, { stripeRefundId: "re_own", answered: false, source: "automatic", paymentRecoveryOperationId: null }] as DeadCardRefundPayment["dashboardRefundAnswers"];
     expect(undo({ ...both, dashboardRefundAnswers: asked })).toMatchObject({ refusal: null, amountCents: 8_000 });
     // One made after the row closed paid nothing on it: the Undo goes ahead, and that refund is asked about on the new row.
@@ -139,7 +140,18 @@ describe("the app's own refund, recorded after an equal debt had closed without 
   const three = (beside: Row, over: Partial<typeof own> = {}) => payment({ amountCents: 40_000, refundedAmountCents: 16_000, recoveryOperations: [beside, row()], refunds: [{ ...own, ...over }, ...payment().refunds] as DeadCardRefundPayment["refunds"] });
 
   it("MUTATION: paid this debt, so its Undo is refused and names it: $160.00 is owed and not a third $80.00", () => {
-    expect(undo(three(paidByBank()))).toEqual({ refusal: closedMatchPaidByAnother("re_own") });
+    const { refusal } = undo(three(paidByBank()));
+    expect(refusal).toBe(closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: true }));
+    // By amount it counts on the debt paid by bank, whose row asks an officer to recover this same $80.00.
+    expect(refusal).toContain('listed under "Card refunds paid back twice" for another card refund. If this match is wrong, it paid this debt and not that one: do not ask the member for that money');
+  });
+
+  // Its slice's mark, or an officer, says which debt it paid: that $80.00 is spent, and this debt is owed.
+  it.each([["still closed on the match", row()], ["open", row({ status: "FAILED", succeededAt: null })]])("MUTATION: does not count for this debt, %s, once a mark says it paid the other one", (_, matched) => {
+    const marked = paidByBank({ allocationPlan: [{ paymentTransactionId: "txn-1", amountCents: 8_000, madeRefundId: "re_own" }] });
+    const held = { ...three(marked), recoveryOperations: [marked, matched] };
+    if (matched.status === "SUCCEEDED") expect(undo(held)).toMatchObject({ refusal: null, amountCents: 8_000, paidBy: null });
+    expect(dashboardMatchUndoStanding(held, { answerId: "ans1", operationId: "op-1", stripeRefundId: "re_dash" }, { now: LATER, reservedCents: 0, cameOff: [] })).toMatchObject({ refusal: null, alsoPaidBy: null });
   });
 
   it("goes ahead where the equal debt closed on it, or is still open and counts it", () => {
@@ -265,7 +277,7 @@ describe("what the list and the email say of a match", () => {
       refunds: [{ ...own, ...over.own }, ...payment().refunds],
       dashboardRefundAnswers: [...payment().dashboardRefundAnswers, ...(over.asked ? [{ stripeRefundId: "re_own", answered: false, source: "automatic" as const, paymentRecoveryOperationId: null }] : [])] });
     const closed = row();
-    expect(undo(twice(closed), {}, 0, ["op-0"])).toEqual({ refusal: closedMatchPaidByAnother("re_own") });
+    expect(undo(twice(closed), {}, 0, ["op-0"])).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }) });
     expect(undo(twice(closed))).toMatchObject({ refusal: null }); // not known to be the same debt
     expect(undo(twice(closed, { own: { amountCents: 7_999 } }), {}, 0, ["op-0"])).toMatchObject({ refusal: null });
     expect(undo(twice(closed, { asked: true }), {}, 0, ["op-0"])).toMatchObject({ refusal: null }); // an officer has yet to say what it paid
@@ -283,7 +295,7 @@ describe("what the list and the email say of a match", () => {
     const closed = row(noted);
     expect(undo(both(closed))).toMatchObject({ refusal: null, owedSlice: { madeRefundId: "re_own", undoneRefundId: "re_dash" }, paidBy: { stripeRefundId: "re_own", owedElsewhere: [{ operationId: "op-2", cents: 8_000 }] } });
     expect(standing(both(closed))).toMatchObject({ refusal: null, alsoPaidBy: "re_own", owedElsewhereCents: 8_000 });
-    expect(undo({ ...both(closed), recoveryOperations: [closed] })).toEqual({ refusal: closedMatchPaidByAnother("re_own") }); // no other debt: nobody is owed
+    expect(undo({ ...both(closed), recoveryOperations: [closed] })).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_own", countedLate: false }) }); // no other debt: nobody is owed
     expect(undo(both(closed, { amountCents: 20_000 }))).toEqual({ refusal: MATCH_TOO_LITTLE_LEFT });
     expect(undo(both(closed, {}, failedLaterRow()))).toEqual({ refusal: CLOSED_MATCH_NOT_CLOSABLE_AGAIN });
     const stillOpen = row({ ...noted, status: "FAILED", succeededAt: null });
@@ -293,7 +305,7 @@ describe("what the list and the email say of a match", () => {
     // Two of ours: one no debt has counted pays this one, and the other debt keeps the one it counted.
     const spare = { ...own, stripeRefundId: "re_spare", createdAt: LATER };
     const two = row({ allocationPlan: [{ ...noted.allocationPlan[0], ownRefundIds: ["re_own", "re_spare"] }] });
-    expect(undo(both(two, { refundedAmountCents: 24_000, refunds: [own, spare, ...payment().refunds] }))).toEqual({ refusal: closedMatchPaidByAnother("re_spare") });
+    expect(undo(both(two, { refundedAmountCents: 24_000, refunds: [own, spare, ...payment().refunds] }))).toEqual({ refusal: closedMatchPaidByAnother({ stripeRefundId: "re_spare", countedLate: false }) });
   });
 
   it("MUTATION: compares no whole-group refund's open row with this payment's figure, which its money is no part of", () => {

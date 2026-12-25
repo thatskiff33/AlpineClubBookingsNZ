@@ -1281,10 +1281,31 @@ const unanswered = async (debt: Debt) => {
         vi.setSystemTime(at(10_800));
         await recordOwn(debt, { unkeyed });
         const before = [await row(debt.operationId), await row(other.operationId), await events(debt)];
-        await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: expect.stringContaining(`re_${debt.id}_own`) });
+        // The other row then reads as paid twice, by bank and by that refund: the refusal says not to recover it.
+        expect((await paidTwice.listCardRefundsPaidTwice()).filter((each) => each.bookingId === debt.id)).toMatchObject([{ operationId: other.operationId, refundedByCardCents: OWED }]);
+        await expect(undo(debt)).rejects.toMatchObject({ status: 409, message: expect.stringMatching(new RegExp(`re_${debt.id}_own.*do not ask the member for that money`)) });
         expect([await row(debt.operationId), await row(other.operationId), await events(debt)]).toEqual(before);
         // $160.00 for the two debts and $80.00 for something else: nothing more is owed.
         expect([await owedAgain(debt), await appOwes(debt), await memberGot(debt), sent]).toEqual([[], 0, 3 * OWED, []]);
+      });
+
+      it("MUTATION: paid the debt, still open and matched, though its amount counts on a newer equal one paid by bank before it was recorded: the Undo leaves it paid by that refund", async () => {
+        const debt = await owedCardRefund({ status: "FAILED", attempts: 5, paidCents: 40_000 });
+        await record(debt);
+        await settle(debt);
+        const other = await alsoOwed(debt, "other");
+        await db.paymentRecoveryOperation.update({ where: { id: other.operationId }, data: { createdAt: new Date(RAISED_AT.getTime() + 60_000) } });
+        expect((await row(debt.operationId)).allocationPlan).toMatchObject([{ madeRefundId: debt.refundId }]);
+        vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
+        await closeAnotherWay(other);
+        vi.setSystemTime(new Date((refundCreatedSeconds + 10_800) * 1000));
+        await recordOwn(debt);
+        const twice = async () => (await paidTwice.listCardRefundsPaidTwice()).filter((each) => each.bookingId === debt.id);
+        expect(await twice()).toMatchObject([{ operationId: other.operationId }]);
+        await undo(debt);
+        expect((await row(debt.operationId)).allocationPlan).toMatchObject([{ madeRefundId: `re_${debt.id}_own` }]);
+        // $160.00 for the two debts and $80.00 for something else: nothing more is owed, and nobody is asked to pay any back.
+        expect([await appOwes(debt), await memberGot(debt), await twice()]).toEqual([0, 3 * OWED, []]);
       });
 
       // Lane round 2, M3: the row an Undo raises names the row it came off, for the version before. Here that is no re-send of it.
