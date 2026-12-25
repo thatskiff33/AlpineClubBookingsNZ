@@ -33,7 +33,7 @@ export const EMAIL_INTERRUPTED_ALERT_REQUIRED_TOKENS = {
 export const EMAIL_INTERRUPTED_ALERT_TRIGGER = {
   "admin-email-interrupted": {
     triggerSummary: "The app stopped while sending an email, which may or may not have been delivered, or was never sent and had no copy kept",
-    frequency: "Once per interrupted email",
+    frequency: "Once per interrupted email, and again each time an officer's Try again fails on one that may have been delivered",
   },
 };
 

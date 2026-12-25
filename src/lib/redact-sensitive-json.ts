@@ -248,9 +248,9 @@ const SENSITIVE_JSON_KEY_FRAGMENT_LIST = Array.from(
  */
 const PHONE_LIKE_DIGIT_RUN = /(?<![A-Za-z0-9])\+?[0-9]{8,15}(?![A-Za-z0-9])/;
 /**
- * The longest word given to the email patterns when the text before JSON is
- * judged word by word. An address is at most 254 characters, and the patterns'
- * time grows with the square of a word's length.
+ * The longest word that is read for an address where text is judged word by
+ * word. An address is at most 254 characters, so a longer word is something
+ * else: see `isSensitiveWord` and `redactBasicValues`.
  */
 const MAX_EMAIL_WORD_LENGTH = 320;
 /** How far back the name before an `=` is looked for: reading a long line twice is slow. */
@@ -398,10 +398,10 @@ function isSensitiveStringValue(value: string) {
 }
 
 /**
- * `isSensitiveStringValue` for one word, without its cost on a long one. No
- * pattern there matches across a space, so judging each word finds what judging
- * the whole text would. A word over `MAX_EMAIL_WORD_LENGTH` that holds an at
- * sign counts as sensitive unread.
+ * `isSensitiveStringValue` for one word. No pattern there matches across a
+ * space, so judging each word finds what judging the whole text would. A word
+ * over `MAX_EMAIL_WORD_LENGTH` that holds an at sign counts as sensitive too,
+ * whatever stands around the sign.
  */
 function isSensitiveWord(word: string) {
   return (
@@ -617,7 +617,7 @@ function redactBasicValues(text: string): string {
     BASIC_VALUE_PATTERN,
     (match, name: string, scheme: string, value: string) =>
       // An address or number stays, so that the whole line is still judged by it.
-      // A longer value is not read for one, because that is slow.
+      // One too long to be an address is hidden without asking.
       (name || isBasicCredential(value)) &&
       (value.length > MAX_EMAIL_WORD_LENGTH || !isSensitiveStringValue(value))
         ? `${name}${scheme}${REDACTED_SECRET}`
@@ -719,7 +719,7 @@ function redactSensitiveTextValue(
 
   const redactedValue = redactSecretsInText(value);
   // An address or number in JSON that was hidden still costs the whole line. That
-  // is read word by word, which is quick on a long one.
+  // is read word by word, so that a long word with an at sign counts too.
   return isSensitiveStringValue(redactedValue) ||
     (value.search(JSON_CREDENTIAL_PATTERN) !== -1 &&
       redactSecretsInText(value, false).split(/\s+/).some(isSensitiveWord))
