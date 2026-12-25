@@ -1,6 +1,9 @@
 import { SENSITIVE_JSON_KEYS } from "@/lib/sensitive-json-keys";
 import { DIETARY_KEY_FRAGMENTS } from "@/lib/member-dietary-field";
-import { EMAIL_ADDRESS_VALUE_PATTERNS } from "@/lib/email-address-patterns";
+import {
+  EMAIL_ADDRESS_VALUE_PATTERNS,
+  EMAIL_AT_SIGN,
+} from "@/lib/email-address-patterns";
 import { escapeRegExp } from "@/lib/escape-regexp";
 import {
   CREDENTIAL_NAME_ALTERNATIVES,
@@ -227,8 +230,6 @@ const SENSITIVE_JSON_KEY_FRAGMENT_LIST = Array.from(
   SENSITIVE_JSON_KEY_FRAGMENTS
 );
 
-/** Every email address holds one of these, so a value without one skips the slow patterns. */
-const AT_SIGN = /@|%40/;
 /**
  * Phone-like digit runs, but only when standalone. The boundaries stop this
  * from matching digits embedded in an alphanumeric identifier (e.g. a cuid
@@ -366,7 +367,7 @@ function hasPhoneLikeDigits(value: string) {
 
 function isSensitiveStringValue(value: string) {
   return (
-    (AT_SIGN.test(value) &&
+    (EMAIL_AT_SIGN.test(value) &&
       EMAIL_ADDRESS_VALUE_PATTERNS.some((pattern) => pattern.test(value))) ||
     hasPhoneLikeDigits(value)
   );
@@ -380,7 +381,7 @@ function isSensitiveStringValue(value: string) {
  */
 function isSensitiveWord(word: string) {
   return (
-    (word.length > MAX_EMAIL_WORD_LENGTH && AT_SIGN.test(word)) ||
+    (word.length > MAX_EMAIL_WORD_LENGTH && EMAIL_AT_SIGN.test(word)) ||
     isSensitiveStringValue(word)
   );
 }
