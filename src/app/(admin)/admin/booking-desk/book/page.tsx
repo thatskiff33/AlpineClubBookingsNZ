@@ -17,7 +17,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { useClubIdentity } from "@/components/club-identity-provider";
 import { LodgeSelect, useLodgeOptions } from "@/components/lodge-select";
 import { LodgeOptionsUnavailableNotice } from "@/components/admin/lodge-options-status";
-import { type PromoResult } from "@/components/promo-code-input";
 import { BookingPromoCodes, PromoAdjustmentRows } from "@/components/booking-promo-codes";
 import { appliedPromosFinalPriceCents, createRequestPromoFields } from "@/components/promo-code-list-client";
 import { TimePicker } from "@/components/time-picker";
@@ -28,6 +27,7 @@ import {
 } from "@/components/admin/view-only-action";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { useActionFailure } from "@/hooks/use-action-failure";
+import { useBookingPrice } from "@/hooks/use-booking-price";
 import {
   NonMemberContactForm,
   type NonMemberOwner,
@@ -56,6 +56,7 @@ import { adminHref, getAdminPage } from "@/lib/admin-hubs";
 import { formatCents } from "@/lib/utils";
 import { ApiRefusalError, apiQuestionCodeFromBody, readApiErrorBody, refusalMessageOr } from "@/lib/api-error-message";
 import { quoteRefusal, QUOTE_FAILED } from "./_lib/booking-create-refusals";
+import { DiscardedChoicesNotice } from "./_components/discarded-choices-notice";
 import { useDeskBookingPress } from "./_hooks/use-desk-booking-press";
 import { earlierBookingFrom, OPEN_EARLIER_BOOKING, type EarlierBooking } from "@/lib/booking-create-attempt";
 import { CreditCard, Landmark } from "lucide-react";
@@ -154,7 +155,17 @@ export default function AdminBookPage() {
   const [ownDependants, setOwnDependants] = useState<BookerDependant[]>([]);
   const [notes, setNotes] = useState("");
   const [memberReviewJustification, setMemberReviewJustification] = useState("");
-  const [priceQuote, setPriceQuote] = useState<PriceQuote | null>(null);
+  const {
+    priceQuote,
+    setPriceQuote,
+    appliedPromos,
+    setAppliedPromos,
+    useCredit,
+    setUseCredit,
+    discarded,
+    discardPrice,
+    resetPrice,
+  } = useBookingPrice<PriceQuote>();
   const [priceLoading, setPriceLoading] = useState(false);
   // Every message here is the result of an officer's action — a step, a quote,
   // a create or a draft — so it is announced and focused, and a repeat of the
@@ -196,9 +207,7 @@ export default function AdminBookPage() {
   /** Derived once, so the three add-guest affordances cannot disagree. */
   const atPartySizeCeiling =
     partySizeCeiling !== null && guests.length >= partySizeCeiling;
-  const [appliedPromos, setAppliedPromos] = useState<PromoResult[]>([]);
   const [expectedArrivalTime, setExpectedArrivalTime] = useState<string | null>(null);
-  const [useCredit, setUseCredit] = useState(false);
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [internetBankingEnabled, setInternetBankingEnabled] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>("stripe");
@@ -330,22 +339,35 @@ export default function AdminBookPage() {
     setPriceLoading(false);
   }
 
-  function handleMemberSelect(member: SelectedMember) {
+  // One booking's party and stay change only here, because the quote, the codes
+  // and the credit choice were worked out for the ones being replaced.
+  function changeGuests(next: GuestData[]) {
+    invalidatePendingQuote();
+    setGuests(next);
+    discardPrice();
+  }
+
+  function changeStay(nextCheckIn: string | null, nextCheckOut: string | null) {
+    invalidatePendingQuote();
+    setCheckIn(nextCheckIn);
+    setCheckOut(nextCheckOut);
+    discardPrice();
+  }
+
+  // A booking for this member, or for nobody yet, begins from nothing.
+  function startOver(member: SelectedMember | null) {
     invalidatePendingDateSelection();
     invalidatePendingQuote();
     setSelectedMember(member);
     setFamilyMembers([]);
     setOwnDependants([]);
-    setStep("dates");
-    // Reset wizard state
+    setStep(member ? "dates" : "member");
     setCheckIn(null);
     setCheckOut(null);
     setGuests([]);
     setNotes("");
-    setPriceQuote(null);
-    setAppliedPromos([]);
+    resetPrice();
     setExpectedArrivalTime(null);
-    setUseCredit(false);
     actionFailure.clear();
     setAllowPastDates(false);
     setOverCapacityNights(null);
@@ -356,7 +378,7 @@ export default function AdminBookPage() {
   // An inline-created / picked non-login non-member owner (#1935) proceeds
   // through the identical dates/guests/quote/create flow as a member owner.
   function handleNonMemberSelected(owner: NonMemberOwner) {
-    handleMemberSelect({
+    startOver({
       id: owner.id,
       firstName: owner.firstName,
       lastName: owner.lastName,
@@ -367,28 +389,6 @@ export default function AdminBookPage() {
     });
   }
 
-  function handleMemberClear() {
-    invalidatePendingDateSelection();
-    invalidatePendingQuote();
-    setSelectedMember(null);
-    setStep("member");
-    setCheckIn(null);
-    setCheckOut(null);
-    setGuests([]);
-    setNotes("");
-    setPriceQuote(null);
-    setAppliedPromos([]);
-    setExpectedArrivalTime(null);
-    setUseCredit(false);
-    actionFailure.clear();
-    setFamilyMembers([]);
-    setOwnDependants([]);
-    setAllowPastDates(false);
-    setOverCapacityNights(null);
-    setAvailableBeds(lodgeCapacity);
-    setResolvedCapacity(lodgeCapacity);
-  }
-
   function addFamilyMemberAsGuest(fm: FamilyMember) {
     if (guests.some((g) => g.memberId === fm.id)) return;
     // Admin creates may exceed the live availability (over-capacity is
@@ -396,7 +396,7 @@ export default function AdminBookPage() {
     // lodge's resolved capacity — the create route's hard party-size limit —
     // except at zero, which is "unconfigured" rather than a ceiling (#2930).
     if (atPartySizeCeiling) return;
-    setGuests([
+    changeGuests([
       ...guests,
       {
         firstName: fm.firstName,
@@ -422,14 +422,7 @@ export default function AdminBookPage() {
     bookingForMemberId: selectedMemberId,
     guests,
     ownDependants,
-    setGuests,
-    // The relink changed the party in exactly the ways `addFamilyMemberAsGuest`
-    // invalidates for.
-    onPartyRepriced: () => {
-      setPriceQuote(null);
-      setAppliedPromos([]);
-      setUseCredit(false);
-    },
+    changeGuests,
     reloadFamily: loadEligibleFamily,
     sendBackToGuestStep: () => {
       setStep("guests");
@@ -455,11 +448,7 @@ export default function AdminBookPage() {
     // Availability, pricing, and promos are all per lodge: switching lodges
     // restarts from date selection.
     if (step === "guests" || step === "review") setStep("dates");
-    setCheckIn(null);
-    setCheckOut(null);
-    setPriceQuote(null);
-    setAppliedPromos([]);
-    setUseCredit(false);
+    changeStay(null, null);
     actionFailure.clear();
     setAllowPastDates(false);
     setOverCapacityNights(null);
@@ -477,8 +466,7 @@ export default function AdminBookPage() {
     const ownsCurrentLodge = () =>
       sequence === dateSelectionSequenceRef.current &&
       activeLodgeIdRef.current === requestedLodgeId;
-    setCheckIn(ci);
-    setCheckOut(co);
+    changeStay(ci, co);
     actionFailure.clear();
     // A prior 409 confirm panel belongs to the previous dates/party; a stale
     // one must not offer a pre-authorised overbook of the new selection.
@@ -924,8 +912,8 @@ export default function AdminBookPage() {
       {selectedMember || ownerMode === "member" ? (
         <MemberPicker
           selected={selectedMember}
-          onSelect={handleMemberSelect}
-          onClear={handleMemberClear}
+          onSelect={startOver}
+          onClear={() => startOver(null)}
         />
       ) : (
         <NonMemberContactForm onSelected={handleNonMemberSelected} />
@@ -1021,8 +1009,7 @@ export default function AdminBookPage() {
                     // Unticking must not strand an already-selected past range
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
-                      setCheckIn(null);
-                      setCheckOut(null);
+                      changeStay(null, null);
                     }
                   }}
                   className="mt-0.5 rounded border-border"
@@ -1137,7 +1124,7 @@ export default function AdminBookPage() {
             */}
             <GuestForm
               guests={guests}
-              onGuestsChange={setGuests}
+              onGuestsChange={changeGuests}
               maxGuests={partySizeCeiling}
             />
             <AdminDependantIdentityResolution
@@ -1180,6 +1167,7 @@ export default function AdminBookPage() {
       {/* Step 3: Review */}
       {step === "review" && priceQuote && selectedMember && (
         <div className="space-y-4">
+          <DiscardedChoicesNotice discarded={discarded} creditOffered={availableCreditCents > 0} />
           <Card>
             <CardHeader>
               <CardTitle headingLevel={2}>Booking Summary</CardTitle>
