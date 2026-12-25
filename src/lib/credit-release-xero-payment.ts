@@ -9,7 +9,7 @@ import {
   gapPaymentMayBeInXero,
   readRecordedByPrimaryOrGap,
 } from "@/lib/additional-capture-recorder";
-import { GAP_COVERED_INTENTS_KEY, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
+import { GAP_COVERED_INTENTS_KEY, isPrimaryInvoiceGapPayload, unpaidPrimaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { claimAlertCooldown } from "@/lib/alert-cooldown";
 import { createAuditLog } from "@/lib/audit";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
@@ -655,7 +655,7 @@ export async function unpaidGapPayloadIfOverlapping(input: {
   bookingId: string;
   payload: Record<string, unknown>;
 }): Promise<Record<string, unknown> | null> {
-  if (input.payload.primaryInvoiceGap !== true || input.payload.recordPayment === false) return null;
+  if (!isPrimaryInvoiceGapPayload(input.payload) || input.payload.recordPayment === false) return null;
   if (!(await gapPaymentOverlapsCreditRelease(input))) return null;
   const row = await prisma.xeroSyncOperation.findUnique({ where: { id: input.operationId }, select: GAP_SEND_STATE_SELECT });
   // No row to read is not proof it never sent: keep the captures named.
@@ -681,7 +681,7 @@ export async function skipPartialGapRepairPayment(
   if (operation.localModel !== "BookingModification" || !payload || typeof bookingId !== "string") return null;
   // Delta review d-2: a gap payload already set unpaid is a decision made (by an
   // earlier repair whose close failed, or at its queue): never paid, never re-asked.
-  const decided = payload.primaryInvoiceGap === true && payload.recordPayment === false;
+  const decided = isPrimaryInvoiceGapPayload(payload) && payload.recordPayment === false;
   if (!decided) {
     const unpaid = await unpaidGapPayloadIfOverlapping({ operationId: operation.id, bookingId, payload });
     if (!unpaid) return null;

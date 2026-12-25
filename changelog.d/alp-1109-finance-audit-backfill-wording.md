@@ -1,0 +1,2 @@
+- **AI Diagnostics no longer says that sorting old audit entries into categories is still to be done** (Sekreton ALP-1109).
+  When you asked about a payment's history, the assistant was told that every older audit entry still had no category, so it could not see any of them. An earlier release gave those entries a category, and the assistant's notes now say so. It still tells you that an empty result does not prove nothing happened, because an unusual older entry may have no category, and it still points you to the Audit Log. Nothing to do after upgrading.

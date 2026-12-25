@@ -5274,10 +5274,12 @@ Officers are told of automatic answers and can undo them (owner, #5535).
   organiser-settled joiner.
 - **Limits.** A card request in recovery reads as paid. A supplementary void
   bills until a sync stamps its link (always, if made by hand). It
-  can err if one invoice bills several edits (ALP-1070), requests folded, or the
-  primary invoice took in the rise. A cancel reads a correction split over two bookings' invoices on its own
-  only, and can close its waiting ask. Money kept under the cap is never asked
-  about, whatever credit was applied.
-- Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
+  can err if requests folded, the primary invoice took in the rise, or a
+  combined one (`INV-PAY-136`) predates its gap mark. A cancel reads a correction
+  split over two bookings' invoices on its own only, and can close its waiting
+  ask. Money kept under the cap is never asked about, whatever credit was
+  applied.
+- Pinned by `uncounted-note-excess.test.ts`,
+  `supplementary-billed-gap-invoice.test.ts`, `uncounted-note-cancel.test.ts`,
   `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.

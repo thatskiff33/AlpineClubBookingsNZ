@@ -42,6 +42,7 @@ import { releaseBookingJournalForTeardown } from "./support/booking-financial-hi
 
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 import { realElapsedMs } from "@/lib/__tests__/helpers/clock";
+import { IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -533,6 +534,35 @@ async function cancellationCreditCents(): Promise<number> {
       receipts: [20_000],
     });
     await prisma.xeroObjectLink.deleteMany({ where: { xeroObjectId: "race-3979-supplementary" } });
+  }, 60_000);
+
+  it.each([
+    { state: "live", status: "AUTHORISED", alerts: 0 },
+    { state: "voided", status: "VOIDED", alerts: 1 },
+  ])("MUTATION (ALP-1070): two edits raised 5,000c and 4,000c on one supplementary invoice ($state): a settle at the primary's 20,000c against 29,000c asks an officer only once that invoice is voided", async ({ status, alerts }) => {
+    await bookAt(20_000);
+    await raiseInvoice();
+    await editPriceTo(29_000);
+    for (const [id, priceDiffCents] of [[MODIFICATION_ID, 5_000], [LATER_MODIFICATION_ID, 4_000]] as const) {
+      await prisma.bookingModification.create({
+        data: { id, bookingId: BOOKING_ID, memberId: MEMBER_ID, modificationType: "BATCH_MODIFY", previousData: {}, newData: {}, priceDiffCents, changeFeeCents: 0 },
+      });
+    }
+    // The REAL enqueue, as the primary invoice's gap check calls it for two edits that landed mid-create.
+    const { enqueueXeroSupplementaryInvoiceOperation } = await import("@/lib/xero-supplementary-invoice-enqueue");
+    const { queueOperationId } = await enqueueXeroSupplementaryInvoiceOperation(
+      { bookingId: BOOKING_ID, priceDiffCents: 9_000, changeFeeCents: 0, bookingModificationId: MODIFICATION_ID },
+      { recordPayment: false, primaryInvoiceGap: { coveredCaptures: [], billedChangeIds: [MODIFICATION_ID, LATER_MODIFICATION_ID] } },
+    );
+    await prisma.xeroSyncOperation.update({ where: { id: queueOperationId! }, data: { status: "SUCCEEDED", xeroObjectId: "race-3979-gap-invoice" } });
+    await prisma.xeroObjectLink.create({
+      data: { localModel: "BookingModification", localId: MODIFICATION_ID, xeroObjectType: "INVOICE", xeroObjectId: "race-3979-gap-invoice", role: "SUPPLEMENTARY_INVOICE", active: true, metadata: { status } },
+    });
+
+    await settle(20_000);
+
+    expect((await figures()).payment).toMatchObject({ amountCents: 20_000, status: "SUCCEEDED" });
+    expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID, reason: IB_SETTLEMENT_FIGURE_CHECK_EVENT_REASON } })).toBe(alerts);
   }, 60_000);
 
   it("DECISION 2: invoice $300, an invoice-correction note of $100, paid $200: $200 paid and $0 refunded, and a recount keeps it", async () => {

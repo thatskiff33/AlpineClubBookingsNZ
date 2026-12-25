@@ -604,12 +604,14 @@ row recorded with **no** category is matched by no diagnostics tool at all. **82
 production write paths used to record that way, several of them money-adjacent
 (subscription billing, member-credit adjustments, fee configuration); #2676
 classified all 82 at the source, so the census now finds **no uncategorised write
-site** and no *new* finance audit row is born invisible to this tool. Rows
-written before that runtime deployed still carry no category, and back-filling them
-is a separate data change that has not run — so for historical events an empty
-result is still never evidence that nothing happened; the honest answer is that no
-categorised finance audit event matched, and Admin → Help & system → Audit Log lists the
-uncategorised rows too.
+site** and no *new* finance audit row is born invisible to this tool. The migration
+`20260923010000_backfill_historical_audit_categories` then gave the older rows a
+category from a reviewed list of exact actions, so the only rows still without one are
+those whose action was on no list (see
+[A row with no category is invisible to correlation](tool-pack-support.md#a-row-with-no-category-is-invisible-to-correlation)).
+An empty result is therefore still never evidence that nothing happened; the honest
+answer is that no categorised finance audit event matched, and Admin → Help & system →
+Audit Log lists the uncategorised rows too.
 
 The `subject` argument is a **normalised domain word**, not a column value: `bind`
 closes over the server-owned array of `AuditLog."entityType"` values each word

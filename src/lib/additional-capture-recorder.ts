@@ -47,6 +47,7 @@ import {
   GAP_COVERED_CENTS_KEY,
   GAP_COVERED_INTENTS_KEY,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
+  isPrimaryInvoiceGapPayload,
 } from "@/lib/additional-capture-receipt-payload";
 import {
   findPrimaryInvoiceGapInvoice,
@@ -255,7 +256,7 @@ async function readBaseCaptureRecorder(
       orderBy: { createdAt: "asc" },
       select: { ...SUPPLEMENTARY_SELECT, localModel: true, localId: true },
     })
-  ).filter((row) => asRecord(row.requestPayload)?.primaryInvoiceGap !== true) as NamingInvoice[];
+  ).filter((row) => !isPrimaryInvoiceGapPayload(asRecord(row.requestPayload))) as NamingInvoice[];
   const payingNaming = namingRows.filter((row) => recordsPayment(row.requestPayload));
   const unpaidNaming = namingRows.filter((row) => !recordsPayment(row.requestPayload));
   // A paying invoice and no unpaid one still records the capture, as before.
@@ -323,7 +324,7 @@ async function readBaseCaptureRecorder(
     ]);
     // A gap may be anchored on this very change. Its payment share was read
     // above; it is not a second change invoice recording the whole capture.
-    const ownIsGap = asRecord(own?.requestPayload)?.primaryInvoiceGap === true || (own != null && own.id === gap?.operation?.id);
+    const ownIsGap = isPrimaryInvoiceGapPayload(asRecord(own?.requestPayload)) || (own != null && own.id === gap?.operation?.id);
     if (ownIsGap) {
       // The gap target (if it bills this change) is already in the chain.
     } else if (own && !recordsPayment(own.requestPayload)) {
@@ -547,7 +548,7 @@ export async function readSupplementaryRecordedIntents(
   const changeInvoices = new Map<string, Prisma.JsonValue[]>();
   for (const row of rows) {
     const payload = asRecord(row.requestPayload);
-    if (payload?.primaryInvoiceGap === true) continue;
+    if (isPrimaryInvoiceGapPayload(payload)) continue;
     if (typeof payload?.paymentIntentId === "string" && recordsPayment(row.requestPayload)) named.add(payload.paymentIntentId);
     if (row.localModel === "BookingModification" && row.localId) {
       changeInvoices.set(row.localId, [...(changeInvoices.get(row.localId) ?? []), row.requestPayload]);

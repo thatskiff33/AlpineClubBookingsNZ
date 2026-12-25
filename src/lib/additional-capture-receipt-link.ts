@@ -10,7 +10,7 @@ import { LIVE_KEPT_LATE_CAPTURE_INVOICE_WHERE } from "@/lib/late-capture-kept-xe
 import { prisma } from "@/lib/prisma";
 import { asRecord } from "@/lib/xero-json";
 import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
-import { readAdditionalCaptureReceiptPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
+import { isPrimaryInvoiceGapPayload, readAdditionalCaptureReceiptPayload, XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE } from "@/lib/additional-capture-receipt-payload";
 import { buildEditFinancialReviewChargeReason } from "@/lib/payment-recovery-keys";
 import { exactPrefix } from "@/lib/prisma-exact-prefix";
 import { SUPPLEMENTARY_INVOICE_PAYMENT_ROLE } from "@/lib/xero-inbound/object-links";
@@ -144,7 +144,7 @@ export async function bookingHasPaidUnnamedSupplementary(
   });
   const unnamed = rows.some((row) => {
     const payload = asRecord(row.requestPayload);
-    return payload?.recordPayment !== false && payload?.primaryInvoiceGap !== true && typeof payload?.paymentIntentId !== "string";
+    return payload?.recordPayment !== false && !isPrimaryInvoiceGapPayload(payload) && typeof payload?.paymentIntentId !== "string";
   });
   if (unnamed) return true;
   const changes = await store.bookingModification.findMany({ where: { bookingId }, select: { id: true } });
@@ -172,7 +172,7 @@ export async function bookingHasPaidUnnamedSupplementary(
     queued
       .filter((row) => {
         const payload = asRecord(row.requestPayload);
-        return typeof payload?.paymentIntentId === "string" || payload?.primaryInvoiceGap === true;
+        return typeof payload?.paymentIntentId === "string" || isPrimaryInvoiceGapPayload(payload);
       })
       .map((row) => row.localId),
   );
