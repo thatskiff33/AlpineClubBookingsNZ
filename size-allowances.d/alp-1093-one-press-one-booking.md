@@ -26,7 +26,7 @@ reason: the same two calls, inside its transaction, with the comment saying why
   the record waits for the promo rows.
 
 function: src/app/api/bookings/route.ts#POST
-lines: 1613
+lines: 1614
 reason: the look before the first refusal needs the signed-in caller, the
   on-behalf decision and the parsed body, which exist only at that point; each
   of the three catch blocks must let a repeated press through first. The file
