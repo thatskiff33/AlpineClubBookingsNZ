@@ -8,8 +8,8 @@
   group, or is refunded if the bill it paid has changed since, and no invoice is
   sent. If Stripe cannot be reached, nothing is invoiced and the organiser is
   asked to try again. A card payment that was started but never paid can still be
-  changed to an invoice, and so can one the club refunded in full in Stripe itself. One
-  gap remains: a card payment approved in the moments after the check is still
-  refunded automatically, and the admins are told. The page also now says
-  "Everyone you paid for is confirmed" straight after a payment, because someone
-  may have joined too late to be on it.
+  changed to an invoice, and so can one the club refunded in full in Stripe
+  itself. One gap remains: a card payment approved in the moments after the check
+  is still refunded automatically, and the admins are told. The page also now
+  says "Everyone you paid for is confirmed" straight after a payment, because
+  someone may have joined too late to be on it.
