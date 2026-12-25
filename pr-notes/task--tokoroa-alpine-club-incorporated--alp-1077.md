@@ -21,7 +21,7 @@ None
   refund's debt, under it (`whereMovedDebtIs`); a failed refund that stood on a row an Undo raised gives way there to the app's own refund that had already paid the debt, in the same guarded write; where that refund had counted on another open debt of the same amount, that one is owed instead and the officers are alerted. An Undo of a closed match does the same: its new row is then raised already paid. The resend preflight also reads there which row an Undo or a part close took a debt off
   (`readCardRefundCarriedFrom`), so the app's own earlier refund still holds that debt. The refund recorder (`recordStripeRefundsAgainstTransaction`) takes the
   Payment row as before; under it, a refund the closed row sent that is first recorded after an Undo is marked on the
-  row the debt moved to, open or since closed as paid another way, by compare-and-set (`markOwnRefundsOnMovedDebts`). The Undo also counts, under its locks, the
+  row the debt moved to, open or since closed as paid another way, by compare-and-set (`markOwnRefundsOnMovedDebts`), unless another debt was already settled on it by its amount (`settledElsewhere`, one read under the same lock). The Undo also counts, under its locks, the
   late charges' refunds reserved but on no row (`readUnrowedReservedCentsByPayment`); a reservation is written under the
   same Payment row. No lock site is added or moved, so the inventory (`INV-LOCK-003`) has the same sites; the Undo's
   reason in `advisory-lock-guard.test.ts` and the locking guide now cover closed rows, the new row and the Stripe read after commit.

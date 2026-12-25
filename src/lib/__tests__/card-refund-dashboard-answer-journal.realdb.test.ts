@@ -1456,8 +1456,50 @@ const unanswered = async (debt: Debt) => {
         const live = await db.cardRefundDashboardAnswer.findFirstOrThrow({ where: { stripeRefundId: debt.refundId, answered: true, undoneAt: null } });
         await undo(owing);
         const owes = state === "open" ? owing : { ...debt, operationId: (await db.paymentRecoveryOperation.findUniqueOrThrow({ where: { idempotencyKey: `card_refund_still_owed_answer-${live.id}` } })).id };
+        await recordOwn(debt); // listed again, it stays spent
         expect([await owed(owes), await appOwes(debt)]).toEqual([OWED, OWED]);
         await closeAnotherWay(owes);
+        await recordOwn(debt);
+        expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 3 * OWED]);
+      });
+
+      // Closed with a bank transfer for its other part, so with no mark: the same refund then failing owes that debt again.
+      it.each([["still open", false], ["paid by bank", true]])("MUTATION: a debt that closed on that refund is owed again when it fails, the row the Undo raised %s", async (_, paid) => {
+        const { debt, owing } = await undone();
+        await undo(owing);
+        await officerAnswers(owing);
+        await recordOwn(debt);
+        const other = await alsoOwed(debt, "two-part");
+        await db.paymentRecoveryOperation.update({ where: { id: other.operationId }, data: { amountCents: OWED + 4_000, allocationPlan: [{ paymentTransactionId: debt.row.id, amountCents: OWED }, { paymentTransactionId: debt.row.id, amountCents: 4_000 }] } });
+        vi.setSystemTime(new Date(Date.now() + 1_000));
+        await closeAnotherWay(other, 4_000);
+        await undo(owing);
+        if (paid) await closeAnotherWay(owing);
+        await failOwn(debt);
+        const [raised, ...more] = await raisedFor(debt);
+        expect([raised?.amountCents, more, await appOwes(debt)]).toEqual([OWED, [], paid ? OWED : 2 * OWED]);
+        const got = (await memberGot(debt)) + (await appOwes(debt));
+        expect(got).toBe(3 * OWED + 4_000); // this debt, the other's two parts, and a dashboard refund for something else
+      });
+
+      // This debt paid by bank while the other read as paid: the refund listed again must not make the other owed.
+      it.each(["stands", "fails"])("MUTATION: once a bank transfer paid the row the Undo raised, a refund that counts on another debt stays there; it %s", async (end) => {
+        const { debt } = await closedMatch({ paidCents: 40_000 });
+        const other = await alsoOwed(debt, "equal");
+        await db.paymentRecoveryOperation.update({ where: { id: debt.operationId }, data: { succeededAt: new Date((refundCreatedSeconds + 3_600) * 1000) } });
+        vi.setSystemTime(new Date((refundCreatedSeconds + 7_200) * 1000));
+        await recordOwn(debt);
+        await undo(debt);
+        const owing = await again(debt);
+        await officerAnswers(owing, true);
+        expect([await owed(owing), await owed(other)]).toEqual([OWED, 0]);
+        await closeAnotherWay(owing);
+        await recordOwn(debt);
+        expect([await owed(other), await appOwes(debt), await memberGot(debt)]).toEqual([0, 0, 3 * OWED]);
+        if (end === "stands") return;
+        await failOwn(debt);
+        expect([await raisedFor(debt), await owed(other), await appOwes(debt)]).toEqual([[], OWED, OWED]);
+        await closeAnotherWay(other);
         expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 3 * OWED]);
       });
 

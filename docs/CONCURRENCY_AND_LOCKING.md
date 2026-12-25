@@ -9335,6 +9335,10 @@ A lost guard rolls all of it back. No new key, tier or order
   then marks the row the debt moved to, open or paid another way, by the same
   compare-and-set. A lost one
   marks nothing and the next delivery tries again. A row being sent is left alone.
+  So is a refund another debt was settled on by its amount (`settledElsewhere`): a
+  row closed on it, or, once a bank transfer closed the row the debt moved to, any
+  row that counts it. If it fails, the debt closed on it is owed again on a row of
+  its own.
 - **Paid another way, Nothing left owed and Try the card again** queue on
   `lock(1)`, so each reads the debt before the undo or after it.
 - **A member merge** takes neither lock. It moves the answer's

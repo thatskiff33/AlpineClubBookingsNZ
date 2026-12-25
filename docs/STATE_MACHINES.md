@@ -6472,11 +6472,15 @@ PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
                        slice key, or with none by its metadata where that can
                        only mean this debt; an officer closes it with Nothing
                        left owed. A row closed "Paid another way" is marked
-                       too, which lists it as paid twice.
+                       too, which lists it as paid twice, unless the refund
+                       counts on another debt; nor is one that another debt
+                       closed on marked anywhere.
                        If it fails instead, nothing is raised while a row the
                        debt moved to is open or was settled on the card; one
                        closed "Paid another way", or two debts that could each
-                       have sent it, raises a row held for a person;
+                       have sent it, raises a row held for a person. Where it
+                       had counted on another debt, that one is owed again: by
+                       itself if open, on a row raised for it if closed on it;
                        INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later

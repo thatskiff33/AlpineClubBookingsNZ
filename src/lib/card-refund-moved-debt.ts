@@ -9,7 +9,7 @@ import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
 import { cardRefundPaidAnotherWayClosesWhere, paymentRecoveryOperationIdOfPaidAnotherWay } from "@/lib/manual-refund-task-settlement-rules";
-import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, isOwnUnstampedCardRefund, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
+import { attributeRecordedRefunds, CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, isOwnUnstampedCardRefund, parseRefundAllocationPlan, recordedAfterClose } from "@/lib/open-card-refund-owed";
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
@@ -24,7 +24,7 @@ import type { RefundAllocationSlice } from "@/lib/payment-transactions";
  * - `"still-owed"`: a row the debt moved to is still open, or every one closed on a card refund: nothing new is owed.
  * - `"paid-another-way"`: none is open, and one was closed on a bank transfer: a person checks, nothing is sent.
  * - `"unclear"`: a debt that moved and one that did not could each have made it: a person checks, nothing is sent.
- * - null: no debt it could have been sent for has moved, or the attribution says which row counted it.
+ * - null: no debt it could have been sent for has moved, or the attribution says which row counted it, or one closed on it.
  */
 export type MovedDebt = "still-owed" | "paid-another-way" | "unclear" | null;
 
@@ -92,8 +92,12 @@ export async function whereMovedDebtIs(
   if (countedOnMoved && !(await paidAnotherWay([filledRow.id]))) return null;
   // Any other row's mark says which row it paid, so that row owes it again.
   if (carried.size === 0 || (!countedOnMoved && filled && filledRow && recoveryRowSlices(filledRow).slices[filled.sliceIndex]?.slice.madeRefundId === refund.id)) return null;
+  // By its amount alone it had counted on another debt. Closed on it, that debt is owed again, wherever this one is.
+  const countedElsewhere = !countedOnMoved && filledRow !== undefined && !senderIds.includes(filledRow.id) ? filledRow : null;
+  if (countedElsewhere && !isOpenCardRefundOperationStatus(countedElsewhere.status) && !recordedAfterClose(countedElsewhere, refund.recordedAt)) return null;
   const possible = keyed.length > 0 ? chains : chains.filter(({ row }) => !carried.has(row.id)); // unkeyed, a row it did not count on did not send it
   if (possible.some(({ chain }) => chain.size === 0)) return "unclear";
+  if (countedElsewhere && isOpenCardRefundOperationStatus(countedElsewhere.status)) return "still-owed"; // that debt, by itself; this one too, unless a bank transfer paid it
   for (const { row, chain } of possible) {
     if ([...chain.values()].some((each) => isOpenCardRefundOperationStatus(each.status))) continue;
     if (await paidAnotherWay([row.id, ...chain.keys()])) return "paid-another-way";
@@ -140,7 +144,8 @@ export async function planOnceMarkReleased(
  * second time. Where a bank transfer has closed it already, the mark lists that row among the refunds paid twice, as a
  * late refund on any row a bank transfer closed is. Only onto one row that owed that charge exactly that amount, is not
  * being sent, and has no refund yet; any other is left for the officer, as before. One that has a refund, and is open, is
- * told of this one (`ownRefundIds`), which pays the debt if that refund fails (`planOnceMarkReleased`). In the refund recorder's
+ * told of this one (`ownRefundIds`), which pays the debt if that refund fails (`planOnceMarkReleased`). Never one another debt
+ * has been settled on (`settledElsewhere`): that debt would be owed again, or this one lost. In the refund recorder's
  * transaction, under the Payment row alone, by the same compare-and-set as an officer's answer. A later delivery of the
  * same refund tries again, and marks nothing twice.
  */
@@ -184,6 +189,7 @@ export async function markOwnRefundsOnMovedDebts(
     const owing = open.length > 0 ? open : held.filter(({ row }) => bankClosed.has(row.id));
     const target = owing[0];
     if (owing.length !== 1 || !target || target.row.status === "PROCESSING") continue;
+    if (await settledElsewhere(tx, paymentId, stripeRefundId, target.row)) continue;
     const plan = parseRefundAllocationPlan(target.row.allocationPlan) ?? [];
     const taken = target.slice.madeRefundId !== undefined;
     if (taken && open.length === 0) continue;
@@ -194,4 +200,20 @@ export async function markOwnRefundsOnMovedDebts(
     }
     rows = await read();
   }
+}
+
+/**
+ * Whether, by its amount alone, a refund counts on another debt in a way a mark on `target` must not undo. A row closed on
+ * it has been settled by it. And where a bank transfer has already closed `target`, any other row that counts it reads as
+ * paid by it: taken off, that debt would be paid once more.
+ */
+async function settledElsewhere(tx: Prisma.TransactionClient, paymentId: string, stripeRefundId: string, target: Pick<PaymentRecoveryOperation, "id" | "status">): Promise<boolean> {
+  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  const targetClosed = !isOpenCardRefundOperationStatus(target.status);
+  let settled = false;
+  attributeRecordedRefunds(payment, (refund, operation) => {
+    if (refund.stripeRefundId !== stripeRefundId || operation.id === target.id) return;
+    settled ||= targetClosed || (!isOpenCardRefundOperationStatus(operation.status) && !recordedAfterClose(operation, refund.createdAt));
+  });
+  return settled;
 }
