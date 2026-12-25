@@ -1,10 +1,12 @@
 /**
  * Read-only audit of settled bank-transfer receipts whose recorded figure is
- * not the cash Xero recorded against their invoice (#3979, `INV-PAY-125`).
+ * not the cash Xero recorded against their invoice (#3979, `INV-PAY-125`), and
+ * of organisations' late transfers once reported as account credit (ALP-1111).
  *
  * REPORT ONLY - this script never writes, never repairs and never calls a live
  * provider. It reads the payment links the inbound invoice sync stored. The
- * arithmetic and its caveats live in `src/lib/ib-settled-cash-audit.ts`.
+ * arithmetic and its caveats live in `src/lib/ib-settled-cash-audit.ts` and
+ * `src/lib/organisation-late-cash-audit.ts`.
  *
  * SAFE USAGE - run against a NON-PRODUCTION copy:
  *
@@ -15,6 +17,7 @@ import "dotenv/config";
 import process from "node:process";
 
 import { auditIbSettledCash, formatIbSettledCashReport } from "../src/lib/ib-settled-cash-audit";
+import { auditOrganisationLateCash, formatOrganisationLateCashReport } from "../src/lib/organisation-late-cash-audit";
 import { prisma } from "../src/lib/prisma";
 import { getClubFormat } from "../src/lib/club-format-settings";
 
@@ -47,10 +50,13 @@ async function main() {
   const format = await getClubFormat();
   const result = await auditIbSettledCash();
   console.log(formatIbSettledCashReport(result, format));
+  const organisationLateCash = await auditOrganisationLateCash();
+  console.log("");
+  console.log(formatOrganisationLateCashReport(organisationLateCash, format));
 
   if (argv.includes("--json")) {
     console.log("");
-    console.log(JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ ...result, organisationLateCash }, null, 2));
   }
 }
 

@@ -3,7 +3,6 @@
 // xero-booking-repair.ts (#1208 item 2).
 import { loadInvoiceClearingCoverage } from "@/lib/invoice-clearing-amount";
 import {
-  ManualRefundTaskKind,
   ManualRefundTaskStatus,
   PaymentRecoveryOperationStatus,
   PaymentRecoveryOperationType,
@@ -48,7 +47,7 @@ import {
   type ClubTimeZone,
 } from "@/lib/club-time";
 import { readClubTimeZoneOutsideRequest } from "@/lib/club-time-zone-runtime";
-import { isPartPaymentReviewTask, NOT_NON_CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
+import { CANCELLATION_HAND_BACK_WHERE, isPartPaymentReviewTask } from "@/lib/manual-refund-task-settlement-rules";
 import { refundPaymentLinkWhere } from "@/lib/xero-refund-note-settlement";
 import { refundNoteSetsForPayments } from "@/lib/xero-refund-note-status";
 import { readRefundNoteGaps } from "./xero-booking-repair-refund-note-coverage";
@@ -389,11 +388,10 @@ export async function loadAuditData(
       ? deps.prisma.manualRefundTask.findMany({
           where: {
             bookingId: { in: bookingIds },
-            kind: ManualRefundTaskKind.CANCELLED_BOOKING_HAND_BACK,
+            // #3827 (`INV-PAY-117`): a cancellation's, never an edit's refund hand-back.
+            ...CANCELLATION_HAND_BACK_WHERE,
             // A part-payment review is not cash that arrived (below).
             partPaymentReviewPaymentId: null,
-            // #3827 (`INV-PAY-117`): nor is an edit's refund hand-back.
-            ...NOT_NON_CANCELLATION_HAND_BACK_WHERE,
           },
           select: { bookingId: true, paymentId: true },
         })

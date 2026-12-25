@@ -135,7 +135,7 @@ describe("#3973: the Booking Cancelled refund line names where the refund went",
       expect(bookingCancelledRefundMade(4500, method)).toBe(true);
       expect(bookingCancelledRefundMade(0, method)).toBe(false);
     }
-    for (const method of ["manual", "organiser_card_pending", "group_cancel_refunding", "organiser_by_hand", "card_pending"] as const) {
+    for (const method of ["manual", "organiser_card_pending", "group_cancel_refunding", "organiser_by_hand", "card_pending", "club_to_check"] as const) {
       expect(bookingCancelledRefundMade(4500, method)).toBe(false);
     }
   });
