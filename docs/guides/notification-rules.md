@@ -67,10 +67,9 @@ templates here. Each tells officers that an email a member was owed did not
 reach them and will not be sent automatically. Set one to *Do not email* and
 that email is still dropped, but nobody is told.
 
-**An email to a member could not be sent** (`admin-email-failure`) is
-different: it is locked, so it cannot be turned off here. (The same template
-also reports an email whose retries ran out.) The app sends this one when it
-could not read a booking's **No emails** setting and held an email back. The
+**An email to a member could not be sent** (*Admin Email Withheld*) is
+different: it is locked, so it cannot be turned off here. The app sends it when
+it could not read a booking's **No emails** setting and held an email back. The
 alert says what happens next, so do what it asks rather than sending the email
 again straight away (ALP-1065):
 

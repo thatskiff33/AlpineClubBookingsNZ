@@ -1,8 +1,13 @@
 import { adminEmailDeliveryFailedTemplate } from "@/lib/email-templates/admin-ops";
 import { renderEmailHtml } from "@/lib/email-theme";
 
-/** The alert's own template: an alert about a failed alert is never raised. */
 const DELIVERY_FAILED_ALERT_TEMPLATE = "admin-email-failure";
+
+/** The alerts about an undelivered email: an alert about a failed alert is never raised. */
+const FAILURE_ALERT_TEMPLATES: ReadonlySet<string> = new Set([
+  DELIVERY_FAILED_ALERT_TEMPLATE,
+  "admin-email-withheld",
+]);
 
 /**
  * Tell every officer that an email will not reach its recipient without them:
@@ -11,12 +16,12 @@ const DELIVERY_FAILED_ALERT_TEMPLATE = "admin-email-failure";
  * template and the never-throw rule cannot drift apart.
  *
  * Never throws: it is called from a cron loop that must carry on. Skipped for
- * the alert's own template, so a failing alert cannot raise another.
+ * these alerts' own templates, so a failing alert cannot raise another.
  */
 export async function alertOfficersOfUndeliveredEmail(
   params: Parameters<typeof adminEmailDeliveryFailedTemplate>[0],
 ): Promise<void> {
-  if (params.templateName === DELIVERY_FAILED_ALERT_TEMPLATE) return;
+  if (FAILURE_ALERT_TEMPLATES.has(params.templateName)) return;
   try {
     // Imported dynamically: the mailer's barrel reaches the retry cron's callers.
     const { sendEmail, getAdminEmails } = await import("@/lib/email");

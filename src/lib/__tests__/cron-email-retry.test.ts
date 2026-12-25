@@ -561,11 +561,12 @@ describe("retryFailedEmails (issue #820)", () => {
     );
   });
 
-  it("does not re-alert when the failing email is itself the admin failure alert", async () => {
+  it.each(["admin-email-failure", "admin-email-withheld"])("does not re-alert when the failing email is itself an admin failure alert: %s", async (templateName) => {
     mocks.findMany.mockResolvedValue([
-      failedEmail({ attempts: 2, templateName: "admin-email-failure" }),
+      failedEmail({ attempts: 2, templateName }),
     ]);
     mocks.sendMail.mockRejectedValue(new Error("smtp 550"));
+    mocks.getAdminEmails.mockResolvedValue(["admin@example.test"]);
 
     await retryFailedEmails();
 

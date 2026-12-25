@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   getActiveEmailSuppression: vi.fn(),
   sendMail: vi.fn(),
   keepsBody: vi.fn(),
+  prepareEmailMessage: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -45,13 +46,7 @@ vi.mock("@/lib/email-message-settings", () => ({
   formatEmailFromAddressWithSettings: () => "Club <club@club.test>",
 }));
 vi.mock("@/lib/email-message-renderer", () => ({
-  prepareEmailMessage: async ({
-    subject,
-    html,
-  }: {
-    subject: string;
-    html: string;
-  }) => ({ subject, html, settings: {}, bodyOverrideApplied: false }),
+  prepareEmailMessage: mocks.prepareEmailMessage,
 }));
 vi.mock("@/lib/email-suppression", () => ({
   getActiveEmailSuppression: mocks.getActiveEmailSuppression,
@@ -75,6 +70,7 @@ import {
   sendEmail,
   __resetFailClosedAlertThrottle,
 } from "@/lib/email/core";
+import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 
 // Every member-facing message class the owner named in D10.
 const MEMBER_TEMPLATES = [
@@ -98,6 +94,14 @@ beforeEach(() => {
   mocks.bookingFindUnique.mockResolvedValue({ noEmails: false });
   mocks.getAdminEmails.mockResolvedValue([]);
   mocks.keepsBody.mockReturnValue(true);
+  mocks.prepareEmailMessage.mockImplementation(
+    async ({ subject, html }: { subject: string; html: string }) => ({
+      subject,
+      html,
+      settings: {},
+      bodyOverrideApplied: false,
+    }),
+  );
   // The throttle is module state; without this a booking id reused across tests
   // fails confusingly.
   __resetFailClosedAlertThrottle();
@@ -217,14 +221,14 @@ describe('sendEmail gate: booking "No emails" switch on', () => {
     },
   );
 
-  it("never withholds the system-audience admin-email-failure template", async () => {
+  it.each(["admin-email-failure", "admin-email-withheld"])("never withholds the system-audience %s template", async (templateName) => {
     mocks.bookingFindUnique.mockResolvedValue({ noEmails: true });
 
     const outcome = await sendEmail({
       to: "admin@example.com",
       subject: "Email delivery permanently failed",
       html: "<p>alert</p>",
-      templateName: "admin-email-failure",
+      templateName,
       bookingContext: { bookingId: "bk_1", recipient: { kind: "non-login-public-contact" } },
     });
 
@@ -493,23 +497,6 @@ describe("fail-closed withholds are surfaced to an operator (#2258)", () => {
 
     expect(mocks.sendMail).toHaveBeenCalledTimes(5);
   });
-
-  it("supplies the registry-required attemptCount token", async () => {
-    mocks.getAdminEmails.mockResolvedValue(["a@club.test"]);
-    mocks.bookingFindUnique.mockRejectedValue(new Error("connection reset"));
-
-    await sendEmail({
-      to: "member@example.com",
-      subject: "Confirmed",
-      html: "<p>body</p>",
-      templateName: "booking-confirmed",
-      bookingContext: { bookingId: "bk_token", recipient: { kind: "non-login-public-contact" } },
-    });
-
-    expect(mocks.emailLogCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ templateName: "admin-email-failure" }),
-    });
-  });
 });
 
 // ALP-1065: the alert used to say "will NOT be retried" and "re-send the
@@ -623,6 +610,24 @@ describe("the fail-closed alert says what will happen to the email", () => {
     const alerts = await withholdAndReadAlerts("booking-modified");
     expect(alerts).toHaveLength(2);
     expectOnly(alerts[1]!, NOT_RECORDED);
+  });
+
+  // A club may save its own wording for a template, and the saved body replaces
+  // the one built here. `admin-email-failure`'s says "will not be retried".
+  it("goes out under its own template, with every token a club's own wording needs", async () => {
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    const alert = mocks.prepareEmailMessage.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.html === html);
+    expect(alert.templateName).toBe("admin-email-withheld");
+    const definition = getEmailTemplateDefinition("admin-email-withheld")!;
+    const ownTokens = [...`${definition.defaultSubject} ${definition.defaultBody}`.matchAll(/{{(\w+)}}/g)].map(([, token]) => token);
+    expect(Object.keys(alert.templateData)).toEqual(expect.arrayContaining(ownTokens));
+    expect(alert.templateData).toMatchObject({
+      emailName: "Booking Modified",
+      withheldOutcome: expect.stringContaining(RETRY_JOB),
+      withheldWhatToDo: expect.stringContaining("the app tries again about every 30 minutes"),
+    });
   });
 
   it("names the email in words as well as by its template", async () => {

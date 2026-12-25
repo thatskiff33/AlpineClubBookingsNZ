@@ -102,7 +102,7 @@ operational email.
 
 Twelve alerts are sent outside this grid. They have no checkbox anywhere and cannot
 be muted — not here, and not in [Delivery Rules](notification-rules.md), because
-their templates (`admin-email-failure`, `admin-late-capture-auto-refund`,
+their templates (`admin-email-failure`, `admin-email-withheld`, `admin-late-capture-auto-refund`,
 `admin-late-capture-hand-back-conflict`, `admin-late-capture-refunded-outside-app`,
 `admin-unrecognised-stripe-payment`, `admin-unmatched-app-stripe-payment`,
 `admin-stripe-dispute`, `admin-second-instrument-settlement-conflict`,

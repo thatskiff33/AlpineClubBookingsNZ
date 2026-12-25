@@ -4,7 +4,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { recordEmailAttempt } from "./attempt-log";
 import { senderEmailRow } from "./handover";
-import { withheldEmailNextStep } from "./withheld-next-step";
+import { WITHHELD_EMAIL_WORDING, withheldEmailNextStep } from "./withheld-next-step";
 import { tagOutgoingEmail } from "./provider-message-id";
 import {
   formatEmailFromAddressWithSettings,
@@ -160,12 +160,12 @@ function sanitizeEmailSubject(subject: string) {
 // which of those it is (`withheldEmailNextStep`), so nobody re-sends an email
 // the app sends itself. Nothing is said when another job already has the row.
 //
-// Sent as `admin-email-failure`, the locked system template already used for
-// an email whose retries ran out, to every active admin — the same direct shape
-// cron-email-retry uses for it. Deliberately NOT routed through sendToAdmins/a
-// notification preference: this template is in LOCKED_DELIVERY_TEMPLATE_NAMES
-// precisely because an admin must not be able to mute it, and a preference key
-// would let them.
+// Sent as `admin-email-withheld`, to every active admin. Its own template, not
+// `admin-email-failure`: a club's saved wording for that one says the email "will
+// not be retried", and would replace this alert's. Deliberately NOT routed
+// through sendToAdmins/a notification preference: this template is in
+// LOCKED_DELIVERY_TEMPLATE_NAMES precisely because an admin must not be able to
+// mute it, and a preference key would let them.
 //
 // Imported dynamically because admin-alerts-shared imports this module.
 // Throttled per booking+template+next step so a database outage — where EVERY
@@ -189,7 +189,6 @@ export function __resetFailClosedAlertThrottle() {
 
 async function alertAdminsOfFailClosedWithhold(params: Parameters<typeof withheldEmailNextStep>[0] & {
   bookingId: string;
-  recipient: string;
 }) {
   const nextStep = withheldEmailNextStep(params);
   if (!nextStep) return;
@@ -213,8 +212,10 @@ async function alertAdminsOfFailClosedWithhold(params: Parameters<typeof withhel
 
   const { getAdminEmails } = await import("./admin-alerts-shared");
   const admins = await getAdminEmails();
+  const emailName = withheldEmailDisplayName(params.templateName);
+  const { outcome, whatToDo } = WITHHELD_EMAIL_WORDING[nextStep];
   const html = await renderEmailHtml(() => adminEmailWithheldTemplate({
-    emailName: withheldEmailDisplayName(params.templateName),
+    emailName,
     templateName: params.templateName,
     bookingId: params.bookingId,
     nextStep,
@@ -224,14 +225,13 @@ async function alertAdminsOfFailClosedWithhold(params: Parameters<typeof withhel
       to: admin,
       subject: "An email to a member could not be sent",
       html,
-      templateName: "admin-email-failure",
+      templateName: "admin-email-withheld",
       templateData: {
+        emailName,
         originalTemplateName: params.templateName,
         bookingId: params.bookingId,
-        originalRecipient: params.recipient,
-        // Required by the admin-email-failure registry template. This alert is
-        // raised on the FIRST fail-closed withhold, so the count is 1.
-        attemptCount: 1,
+        withheldOutcome: outcome,
+        withheldWhatToDo: whatToDo,
       },
       // Admin audience: unsuppressible by design, and this alert exists
       // precisely because a booking-scoped send could not be evaluated.
@@ -453,7 +453,6 @@ export async function sendEmail<
       await alertAdminsOfFailClosedWithhold({
         bookingId: bookingGate.bookingId, templateName,
         keepsCopy: persistHtmlBody, rowWrite,
-        recipient: emailLogRecipient,
       }).catch((alertErr) =>
         logger.error(
           { err: alertErr, bookingId: bookingGate.bookingId, templateName },

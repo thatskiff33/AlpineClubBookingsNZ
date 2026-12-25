@@ -4796,8 +4796,10 @@ to `FAILED` at attempts 1, with the body if one was kept. With a body, the retry
 reads the switch again on a later run: off sends it (after its usual checks), on
 retires it as `SKIPPED_NO_EMAILS`, and still unreadable leaves the row for the next
 run, with no second alert. Without one, nothing replays the row. Officers get an
-`admin-email-failure` alert that says which applies (`withheldEmailNextStep` in
-`email/withheld-next-step.ts`, ALP-1065):
+`admin-email-withheld` alert that says which applies (`withheldEmailNextStep` in
+`email/withheld-next-step.ts`, ALP-1065). It is not `admin-email-failure`, whose
+saved wording could tell them the email will not be retried; a club's own wording
+for it must keep the two answer tokens:
 
 - body kept: the app tries it again, so do not re-send it. This holds when the
   database refused the row's write too: the row stays `QUEUED` with its body, and
@@ -5268,7 +5270,7 @@ before #5433; otherwise (a provider failure, a bounce or suppressed address,
 a "No emails" switch that could not be read, or no address at all, a walk-in's
 placeholder or an organisation with none, D8) the officers get the alert, once
 per payment, through the notice's own durable claim. For an unreadable "No
-emails" switch the email core also sends its own `admin-email-failure` alert,
+emails" switch the email core also sends its own `admin-email-withheld` alert,
 to support-area editors rather than the booking-review officers, so officers
 can get both. That is accepted: the core's alert is not durable (it is
 throttled in memory, a failure to send it is only logged, and it is never

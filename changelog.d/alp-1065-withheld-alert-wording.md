@@ -11,5 +11,10 @@
   was kept, so check the booking and send a fresh one. No alert is sent when
   the app's retry job has already picked the email up.
 
+  The alert is now its own entry, **Admin Email Withheld**, under Email Messages.
+  Before, wording a club had saved for **Admin Email Failure** also replaced this
+  alert, so it could still say the email would not be retried. That saved wording
+  now applies only to emails whose retries ran out.
+
   Which emails are held back, who gets the alert and how often the app retries
   are unchanged. Nothing to do after upgrading.

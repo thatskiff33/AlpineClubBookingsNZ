@@ -54,7 +54,7 @@ describe("withheldEmailNextStep", () => {
   it("sorts every booking email that keeps no copy by who sends it again", () => {
     const steps = Object.fromEntries(
       [...NON_RETRYABLE_EMAIL_LOG_TEMPLATES]
-        .filter((name) => ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(name) || OWN_FEATURE.includes(name))
+        .filter((name) => ALWAYS_BOOKING_SCOPED_TEMPLATE_NAMES.has(name))
         .map((name) => [name, nextStep(name, "written")]),
     );
     expect(steps).toEqual({
