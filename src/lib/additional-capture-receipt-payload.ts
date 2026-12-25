@@ -199,16 +199,41 @@ export function readAdditionalCaptureReceiptPayload(
  */
 export const GAP_COVERED_INTENTS_KEY = "coveredPaymentIntentIds";
 export const GAP_COVERED_CENTS_KEY = "coveredCaptureCents";
+/** ALP-1070 (`INV-PAY-136`): every edit the combined amount bills, the one the row is anchored on included. */
+const GAP_BILLED_CHANGES_KEY = "billedChangeIds";
 
 export function primaryInvoiceGapPayload(
-  gap: { coveredCaptures: ReadonlyArray<{ paymentIntentId: string; cents: number }> } | undefined,
+  gap:
+    | {
+        coveredCaptures: ReadonlyArray<{ paymentIntentId: string; cents: number }>;
+        billedChangeIds?: readonly string[];
+      }
+    | undefined,
 ): Record<string, unknown> {
   if (!gap) return {};
   return {
     primaryInvoiceGap: true,
+    // Only when given: the unpaid rewrite below re-states the captures alone and must keep the edits stored.
+    ...(gap.billedChangeIds ? { [GAP_BILLED_CHANGES_KEY]: [...gap.billedChangeIds] } : {}),
     [GAP_COVERED_INTENTS_KEY]: gap.coveredCaptures.map((capture) => capture.paymentIntentId),
     [GAP_COVERED_CENTS_KEY]: Object.fromEntries(gap.coveredCaptures.map((capture) => [capture.paymentIntentId, capture.cents])),
   };
+}
+
+/**
+ * Whether a queued supplementary invoice is the primary invoice's gap invoice, as {@link primaryInvoiceGapPayload} marks it.
+ * The type names the mark, so a payload without it stays a payload where the answer is no.
+ */
+export function isPrimaryInvoiceGapPayload(
+  payload: Record<string, unknown> | null,
+): payload is Record<string, unknown> & { primaryInvoiceGap: true } {
+  return payload?.primaryInvoiceGap === true;
+}
+
+/** The edits a gap invoice's stored payload says it bills; null on one queued before ALP-1070 stored them. */
+export function readGapBilledChangeIds(payload: Record<string, unknown>): string[] | null {
+  const ids = payload[GAP_BILLED_CHANGES_KEY];
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : null;
 }
 
 /**

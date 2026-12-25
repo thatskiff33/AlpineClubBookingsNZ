@@ -142,7 +142,7 @@ interface XeroSupplementaryInvoiceEnqueueOptions {
   recordPayment?: boolean;
   /**
    * #3953 (`INV-PAY-139`): a #3980 gap invoice, and the captures its own payment takes (none when unpaid).
-   * #4324 (4384-R2): `billedChangeIds`, every racing edit its combined amount bills (its anchors).
+   * #4324 (4384-R2): `billedChangeIds`, every racing edit its combined amount bills (its anchors); stored on the row (ALP-1070).
    */
   primaryInvoiceGap?: {
     coveredCaptures: ReadonlyArray<{ paymentIntentId: string; cents: number }>;
