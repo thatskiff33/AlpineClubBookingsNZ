@@ -392,17 +392,13 @@ async function readXeroActivity(
   paymentId: string | null,
 ): Promise<XeroActivitySummary> {
   if (!paymentId) return emptyXeroActivitySummary();
-  // ALP-1102 (`INV-INT-054`): a failed refund's reversal resolved without saying
-  // whether its invoice was made still needs an officer, so it still counts.
-  const toActOn = failuresToActOnWhere(await readUnstatedReversalRowIds(tx, paymentId));
   const operations = await tx.xeroSyncOperation.findMany({
     where: {
       localModel: "Payment",
       localId: paymentId,
-      // An operation an administrator resolved by hand in Xero is deliberately
-      // excluded from the failure counts, exactly as the admin overview excludes
-      // it — otherwise a fixed problem keeps being reported as a live one.
-      ...toActOn,
+      // As on the admin overview: one resolved by hand in Xero is fixed and left out, unless it is a
+      // failed refund's reversal nobody has said was made, which needs an officer (`INV-INT-054`).
+      ...failuresToActOnWhere(await readUnstatedReversalRowIds(tx, paymentId)),
     },
     select: {
       id: true,

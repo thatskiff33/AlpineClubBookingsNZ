@@ -386,6 +386,17 @@ export class XeroOperationUnrecordedReversalError extends XeroOperationRetryErro
   }
 }
 
+/** Why a row whose document Xero made and the app could not record is not retried: its refund note (#4688, `INV-INT-035`) or its reversal invoice (`INV-INT-055`). */
+function unrecordedDocumentRetryReason(operation: RetryableOperation): string | null {
+  if (holdsUnrecordedRefundNote(operation)) return UNRECORDED_REFUND_NOTE_RETRY_REASON;
+  return holdsUnrecordedReversalInvoice(operation) ? UNRECORDED_REVERSAL_INVOICE_RETRY_REASON : null;
+}
+
+function unsupportedRetryError(operation: RetryableOperation, reason: string | null | undefined): XeroOperationRetryError {
+  if (holdsUnrecordedReversalInvoice(operation)) return new XeroOperationUnrecordedReversalError();
+  return new XeroOperationRetryError(reason ?? "This Xero operation cannot be retried.");
+}
+
 /**
  * A retry claim matched nothing. If an officer resolved the row in between,
  * say so with the resolved error, so the queued-retry drain closes its row as
@@ -870,10 +881,8 @@ export function getXeroOperationRetryMeta(operation: RetryableOperation): XeroOp
   if (isResolvedInXeroForRetry(operation)) {
     return { supported: false, reason: RESOLVED_IN_XERO_RETRY_REASON };
   }
-  // #4688 (`INV-INT-035`): Xero made this row's note and the app could not record it.
-  if (holdsUnrecordedRefundNote(operation)) return { supported: false, reason: UNRECORDED_REFUND_NOTE_RETRY_REASON };
-  // ALP-1102 (`INV-INT-055`): nor its reversal invoice.
-  if (holdsUnrecordedReversalInvoice(operation)) return { supported: false, reason: UNRECORDED_REVERSAL_INVOICE_RETRY_REASON };
+  const unrecorded = unrecordedDocumentRetryReason(operation);
+  if (unrecorded) return { supported: false, reason: unrecorded };
 
   if (!operation.replayable) {
     return {
@@ -1293,8 +1302,7 @@ export async function retryXeroSyncOperation(
   if (!operation.replayable) throw new XeroOperationNotReplayableError(400);
   const retryMeta = getXeroOperationRetryMeta(operation);
   if (!retryMeta.supported) {
-    if (holdsUnrecordedReversalInvoice(operation)) throw new XeroOperationUnrecordedReversalError();
-    throw new XeroOperationRetryError(retryMeta.reason ?? "This Xero operation cannot be retried.");
+    throw unsupportedRetryError(operation, retryMeta.reason);
   }
   if (await isRetryOfVoidedRefundRequestNote(operation, prisma)) throw new XeroOperationRetryError(VOIDED_REQUEST_NOTE_RETRY_REASON, 409);
 
