@@ -156,6 +156,12 @@ const POST_COMMIT_SEND_REASONS: Readonly<Record<string, Entry>> = {
     reason:
       "Outside the paths #5433's plan traced; to be traced with #5433 PR 7 (group settlement): the officers' alert after a superseded group settlement intent is marked refunded.",
   },
+  "src/lib/stripe-webhook-service.ts#handlePaymentIntentSucceeded#reportGroupSettlementRefundFoundInStripe": {
+    calls: 1,
+    after: ["applyGroupSettlementSucceeded"],
+    reason:
+      "ALP-1113, to be traced with #5433 PR 7 (group settlement): the officers' alert that a group payment was already refunded in Stripe, after the apply marks the settlement refunded. Sent only by the delivery that marked it, so a stop between the mark and the alert loses it, as for the superseded-intent alert above.",
+  },
   "src/lib/stripe-webhook-service.ts#handleAdditionalModificationPaymentSucceeded#alertPaymentAmountMismatch": {
     calls: 1,
     after: ["releaseXeroSupplementaryInvoiceForCapturedPaymentIntent"],
