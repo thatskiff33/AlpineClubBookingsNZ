@@ -53,7 +53,7 @@ import {
   normalizeBookingGuestInputs,
   type LinkedBookingMember,
 } from "@/lib/booking-guests";
-import { noticeMemberGuestsAdded } from "@/lib/booking-create-notices";
+import { noticeFamilyMembersAdded, noticeMemberGuestsAdded } from "@/lib/booking-guest-notices";
 import {
   loadMemberGuestAddPolicy,
   planMemberGuestConsentWrites,
@@ -889,41 +889,16 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
       actor: memberGuestActor,
     });
 
-  /**
-   * #2284 (S2): tell a FAMILY co-member (or the adults acting for them) that this
-   * create just put them on a booking — the missing half of #2250 self-removal.
-   *
-   * Runs regardless of the memberGuests module and independently of the
-   * member-guest dispatch above; the dispatcher itself filters to family scope,
-   * so a beyond-family member guest handled above is never double-notified. AWAITED
-   * and try/caught for the same reason as the member-guest dispatch: the booking
-   * is already committed, so a notification problem is logged, never surfaced.
-   */
-  const notifyFamilyAdds = async (created: {
-    id: string;
-    guests: Array<{ id: string; memberId: string | null }>;
-  }) => {
-    try {
-      const addedMemberIds = created.guests
-        .map((guest) => guest.memberId)
-        .filter((memberId): memberId is string => Boolean(memberId));
-      if (addedMemberIds.length === 0) return;
-      const { sendFamilyMemberBookingAddNotifications } = await import(
-        "@/lib/family-booking-add-notifications"
-      );
-      await sendFamilyMemberBookingAddNotifications({
-        bookingId: created.id,
-        bookerMemberId: effectiveMemberId,
-        actorMemberId: session.user.id,
-        addedMemberIds,
-      });
-    } catch (err) {
-      logger.error(
-        { err, bookingId: created.id },
-        "Failed to dispatch family booking-add notifications",
-      );
-    }
-  };
+  /** The family half of the same notice (#2284 S2), also after the commit. */
+  const notifyFamilyAdds = (
+    created: Parameters<typeof noticeMemberGuestsAdded>[0]["booking"],
+  ) =>
+    noticeFamilyMembersAdded({
+      bookingId: created.id,
+      bookerMemberId: effectiveMemberId,
+      actorMemberId: session.user.id,
+      addedGuests: created.guests,
+    });
 
   /**
    * The refusals that judge each member of a party on their own: an existing
