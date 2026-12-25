@@ -39,7 +39,7 @@ None
   the read after an Undo waits on that row (the lost claim is real, and the second try leaves a question); and matching the refund to the new
   row beside "Paid another way" on that row, in both orders; and the refund recorder marking the app's own late refund on that row beside "Paid another way", in both orders, so the debt is paid once or listed as paid back twice. A member merge is run first and the Undo after it, in
   sequence.
-- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6063, #6060, #6053, #6047, #6045, #6046, #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
+- Relevant open/last-10 PR numbers, counterpart writers/tests, and compatibility evidence: Merged PRs on the subsystem: #6063, #6062, #6060, #6053, #6047, #6045, #6046, #6042, #6039, #6033, #6027, #5988, #5986, #5982, #5981, #5978, #5975, #5953, #5949, #5939, #5918, #5793.
   #5793 built the answers and their locks, and #6027 made the journal follow them; this change keeps both orders and
   adds the closed case. #6039 changed how a stored alert is withdrawn, which the new email reuses (`ALERT_WITHDRAWN`).
   #6045 (merged into this branch) made the preflight take the Payment row, refuses a refund marked on any row and has Nothing left owed write a mark;
@@ -48,7 +48,7 @@ None
   ends by settling those answers the same way (`settleNoneNeededAfterFailure`). That stays its last write: what this change adds returns inside the step before it. So one transaction takes the Payment row, then recovery rows,
   then note links; an Undo or a match takes no link row, and #6047's answer only reads recovery rows. Its two lock sites and ours are all in the inventory. The row an Undo raises is not read there as a failed refund, and the amount waiting on a note is the same before and after an Undo (real-database test).
   #6053 (merged too) keeps a Xero invoice correction in the recount of a payment's refunded total, by plain reads after the Payment row its callers already hold. It folds nothing on a card charge;
-  an Undo reads what the payment still holds under that same row, after any recount that committed first. Both sides' text and lock inventory entries are kept. #6060 and #6063 change only race suites: how they close their database clients, and a rerun on one database.
+  an Undo reads what the payment still holds under that same row, after any recount that committed first. Both sides' text and lock inventory entries are kept. #6060 and #6063 change only race suites: how they close their database clients, and a rerun on one database. #6062 (merged too) changes what officers are told about a held-back booking email; the match email is no booking email and is unaffected.
   #5949, #5953, #5975, #5982 and #5986 hold back card cash still owed, and #5939, #5978 and #5981 read the owed figure:
   they read a debt owed again as they read any dead card refund. #6033 marks voided card refund notes under the same two
   locks and touches no recovery row. Open work beside it: ALP-971 removes
