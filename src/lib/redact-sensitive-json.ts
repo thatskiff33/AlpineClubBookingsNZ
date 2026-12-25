@@ -304,9 +304,9 @@ const NEXT_CREDENTIAL = `\\b(?:(?:${WHOLE_CREDENTIAL_NAMES})\\s*[:=]|${AUTHORIZA
  * another `Authorization` and its scheme, or in a written `\n`, they end it instead.
  */
 const INNER_QUOTES = `["'\\\\]+(?<!\\\\(?=[nrt]))(?=\\w)(?![\\w-]*${NEXT_AUTHORIZATION})`;
-/** An unquoted value after a scheme. */
-const SCHEME_VALUE = `(?:${VALUE_CHAR}|${INNER_QUOTES})+`;
-/** The same after a mark that no token holds, where a longer name may start too. */
+/** An unquoted value after a scheme. It stops where another scheme starts. */
+const SCHEME_VALUE = `(?:(?!\\b(?:Basic|Bearer)\\s)${VALUE_CHAR}|${INNER_QUOTES})+`;
+/** Where another credential starts after a mark that no token holds: a longer name counts too. */
 const NEXT_NAME = `(?<![\\w.~+/-])${TEXT_CREDENTIAL_NAMES}\\s*[:=]`;
 /** JSON after a scheme is a provider's reply (`401 token: Bearer {"Message":...}`). */
 const NOT_JSON = `(?![{[]+(?:["'\\\\\\s]|$))`;

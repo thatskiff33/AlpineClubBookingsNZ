@@ -761,6 +761,14 @@ describe("redact-sensitive-json", () => {
       expect(redactSensitiveText(line)).not.toContain("hush");
     });
 
+    it.each(["'", '"', "\\"])("hides a second value whose scheme is joined on to the first by %s", (mark) => {
+      for (const name of ["", "Authorization: ", "token: "]) {
+        const line = `${name}Basic ${BASIC}${mark}Basic ${BASIC} was refused`;
+        expect(redactSensitiveText(line)).not.toContain(BASIC);
+        expect(redactSensitiveText(line)).toContain(" was refused");
+      }
+    });
+
     it.each([
       ["Unexpected token: 20261225 in reply from Xero", "Unexpected token:[REDACTED] in reply from Xero"],
       ["password=0211234567 was refused", "password=[REDACTED] was refused"],
