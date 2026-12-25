@@ -40,6 +40,7 @@ import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-po
 import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
+import { LEDGER_ROWS_OLDEST_FIRST } from "@/lib/payment-ledger-order";
 import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { formatCents } from "@/lib/utils";
 import { IB_LATER_CASH_REASON, isCapturedInternetBankingPrimary, isStoredFigureBankReceipt, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
@@ -144,6 +145,7 @@ export async function oweLaterCashAfterCancel(
   const receipts = await tx.paymentTransaction.findMany({
     where: { paymentId: payment.id },
     select: { kind: true, source: true, status: true, reason: true, amountCents: true },
+    orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
   const creditedCents = await sumInternetBankingMintedCentsForBookings(tx, [payment.bookingId]);
   const alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
