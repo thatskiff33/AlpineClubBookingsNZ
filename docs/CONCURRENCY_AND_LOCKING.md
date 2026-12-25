@@ -9482,7 +9482,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   refunded total too - rolls back, and the webhook answers 500 or the cron
   reads it back again next run. A failure a door or worker meets replaying its
   own key is handed back to it as refused, and it moves its own row
-  (`INV-PAY-128`'s refusal path).
+  (`INV-PAY-128`'s refusal path). Where an Undo raised the row, the same write
+  marks it with the app's own refund that had paid the debt before it moved
+  (`planOnceMarkReleased`, which the Undo of an open match shares), read under
+  the Payment row; nothing is owed then, so nobody is alerted (#5535).
 - **A door that marks a slice made after the failure was handed to a row of
   its own** (the event between the door's record and its plan write) leaves a
   marked slice whose refund is refused: the owed figure reads it filled by the

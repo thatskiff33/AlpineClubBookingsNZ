@@ -81,7 +81,7 @@ import { createAuditLog } from "@/lib/audit";
 import { cardRefundFailureAlreadyOwed, liveDashboardAnswersOf, releaseDashboardAnswersForFailedRefunds } from "@/lib/card-refund-dashboard-answer-release";
 import { refundsPlacedByMarkOnly, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import { HELD_ROW_NOTHING_LEFT_OWED_ADVICE } from "@/lib/card-refund-repair-copy";
-import { recordedAfterClose, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
+import { planOnceMarkReleased, recordedAfterClose, whereMovedDebtIs, type MovedDebt } from "@/lib/card-refund-moved-debt";
 import { cardRefundCarriedTo, undoneMatchRowIds } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY, RECORDED_CARD_REFUND_ORDER_BY } from "@/lib/card-refund-tie-order";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/dead-card-refunds-title";
@@ -202,6 +202,32 @@ function failedLaterLastError(refundId: string, outcome: FailedLaterCardRefundDe
     return `Stripe accepted refund ${refundId} and later reported it failed, so no money went back. It is still owed, and this refund's retries are already spent, so it is not asked for again automatically: pay the member another way and ${CLOSE_IT_WHERE}: ${SETTLE_NOT_IN_DASHBOARD} (#4104).`;
   }
   return `Stripe accepted refund ${refundId} and later reported it failed, so no money went back. It is owed again and is asked for again as a new request (#4104).`;
+}
+
+/** #5535: what the row says when another refund had already paid the debt the failed one was recorded against. */
+function failedLaterPaidByAnother(refundId: string, paidBy: string): string {
+  return `Stripe reported refund ${refundId} failed after accepting it. Refund ${paidBy} had already paid this card refund, so nothing is owed: close it with Nothing left owed (#5535).`;
+}
+
+/** The audit row of a refund that failed later and is not asked for again, on the transaction that decided it. */
+async function auditFailedLaterNotResent(
+  tx: Prisma.TransactionClient,
+  { bookingId, why, ...metadata }: { bookingId: string; stripeRefundId: string; paymentId: string; paymentTransactionId: string; paymentIntentId: string | null; amountCents: number; why: string },
+): Promise<void> {
+  await createAuditLog(
+    {
+      action: "booking-payment.card-refund.failed-later-not-resent",
+      targetId: bookingId,
+      entityType: "PaymentRefund",
+      entityId: metadata.stripeRefundId,
+      category: "payment",
+      severity: "important",
+      outcome: "failure",
+      summary: `Stripe reported card refund ${metadata.stripeRefundId} failed after accepting it; ${why}`,
+      metadata,
+    },
+    tx,
+  );
 }
 
 /**
@@ -399,6 +425,7 @@ export async function keepFailedLaterCardRefundOwed(
     select: { id: true, bookingId: true, status: true, amountCents: true, refundedAmountCents: true },
   });
   if (!payment) return {};
+  const failure = { bookingId: payment.bookingId, stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount };
   // A dashboard refund recorded as the answer is undone before the owner
   // search. Its mark stays, so an open debt it marked is the one re-planned
   // below; a closed debt it named owes it on a row of its own (INV-PAY-176).
@@ -435,6 +462,8 @@ export async function keepFailedLaterCardRefundOwed(
         ...(slice.owedSince === undefined ? {} : { owedSince: slice.owedSince }),
       };
     });
+    // #5535: on a row an Undo raised, a refund of ours that paid the debt before it moved still paid it, now this one has not.
+    const { plan: owing, paidBy } = await planOnceMarkReleased(tx, { paymentId, operation: row, stripeRefundId: refund.id, sliceIndex, released: replanned });
     const outcome = isPaymentRecoveryOperationExhausted(row) ? "re-planned-dead" : "re-planned";
     // Compare-and-set on what the plan and the outcome were read from (#4104
     // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
@@ -447,9 +476,13 @@ export async function keepFailedLaterCardRefundOwed(
         nextRetryAt: row.nextRetryAt,
         allocationPlan: { equals: row.allocationPlan as Prisma.InputJsonValue },
       },
-      data: { allocationPlan: replanned as unknown as Prisma.InputJsonValue, lastError: failedLaterLastError(refund.id, outcome) },
+      data: { allocationPlan: owing as unknown as Prisma.InputJsonValue, lastError: paidBy === null ? failedLaterLastError(refund.id, outcome) : failedLaterPaidByAnother(refund.id, paidBy) },
     });
     if (moved.count !== 1) throw new FailedLaterRefundHeldError(refund.id, row.id);
+    if (paidBy !== null) {
+      await auditFailedLaterNotResent(tx, { ...failure, why: `refund ${paidBy} had already paid the card refund it was recorded against, so nothing more is owed` });
+      return {};
+    }
     return {
       debt: {
         outcome,
@@ -469,20 +502,7 @@ export async function keepFailedLaterCardRefundOwed(
     // #5535: owed, or settled, on the row its debt moved to. Nothing new is owed and nobody has anything to do; the
     // audit log keeps why, on this transaction.
     if (kind === "transition") {
-      await createAuditLog(
-        {
-          action: "booking-payment.card-refund.failed-later-not-resent",
-          targetId: payment.bookingId,
-          entityType: "PaymentRefund",
-          entityId: refund.id,
-          category: "payment",
-          severity: "important",
-          outcome: "failure",
-          summary: `Stripe reported card refund ${refund.id} failed after accepting it; what it was made for had moved to another card refund on this booking, so nothing more is owed`,
-          metadata: { stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount },
-        },
-        tx,
-      );
+      await auditFailedLaterNotResent(tx, { ...failure, why: "what it was made for had moved to another card refund on this booking, so nothing more is owed" });
     }
     return {};
   }
@@ -492,20 +512,10 @@ export async function keepFailedLaterCardRefundOwed(
     // names no booking. The officers are told once,
     // and (#4104 review, CL3) the audit log keeps it, on this transaction.
     if (kind !== "transition") return {};
-    await createAuditLog(
-      {
-        action: "booking-payment.card-refund.failed-later-not-resent",
-        targetId: payment.bookingId,
-        entityType: "PaymentRefund",
-        entityId: refund.id,
-        category: "payment",
-        severity: "important",
-        outcome: "failure",
-        summary: `Stripe reported card refund ${refund.id} failed after accepting it; ${paidNoDebt ? "an officer recorded that it paid none of this booking's card refunds" : "the app did not make it for this booking"}, so it is not asked for again`,
-        metadata: { stripeRefundId: refund.id, paymentId, paymentTransactionId, paymentIntentId, amountCents: refund.amount },
-      },
-      tx,
-    );
+    await auditFailedLaterNotResent(tx, {
+      ...failure,
+      why: `${paidNoDebt ? "an officer recorded that it paid none of this booking's card refunds" : "the app did not make it for this booking"}, so it is not asked for again`,
+    });
     return {
       debt: {
         outcome: paidNoDebt ? "not-resent-answered" : "not-resent",

@@ -1,8 +1,10 @@
 import type { PaymentRecoveryOperation, Prisma } from "@prisma/client";
 
+import { matchedDebtAlsoPaidBy } from "@/lib/card-refund-closed-match-undo";
 import { markSlice, writeAnsweredPlan } from "@/lib/card-refund-dashboard-answer-store";
+import { DEAD_CARD_REFUND_PAYMENT_SELECT } from "@/lib/card-refund-dead-row";
 import { cardRefundStillOwedSource } from "@/lib/card-refund-still-owed-keys";
-import { cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
+import { cardRefundCameOffRowIds, cardRefundCarriedTo } from "@/lib/card-refund-still-owed-origin";
 import { CARD_REFUND_OPERATION_ORDER_BY } from "@/lib/card-refund-tie-order";
 import logger from "@/lib/logger";
 import { recoveryRowSlices } from "@/lib/member-money/doors";
@@ -101,6 +103,31 @@ export async function whereMovedDebtIs(
     if (await paidAnotherWay([row.id, ...chain.keys()])) return "paid-another-way";
   }
   return "still-owed";
+}
+
+/**
+ * An open row's plan with the refund marked on one of its slices taken off it, that refund undone or failed: `released` is
+ * that plan with the mark gone. On a row an Undo raised, another refund of ours may have paid the debt where it was before
+ * (`matchedDebtAlsoPaidBy`). No window of this row's reaches that refund, so without its mark here the debt would read as
+ * owed, and be paid once more. `paidBy` is that refund, now marked in place of the other, or null. Under the Payment row.
+ */
+export async function planOnceMarkReleased(
+  tx: Prisma.TransactionClient,
+  { paymentId, operation, stripeRefundId, sliceIndex, released }: {
+    paymentId: string;
+    /** As stored: its slice still marked with the refund. */
+    operation: { id: string; idempotencyKey: string };
+    stripeRefundId: string;
+    sliceIndex: number;
+    released: RefundAllocationSlice[];
+  },
+): Promise<{ plan: RefundAllocationSlice[]; paidBy: string | null }> {
+  const cameOff = await cardRefundCameOffRowIds(tx, operation.idempotencyKey);
+  if (cameOff.length === 0) return { plan: released, paidBy: null };
+  const payment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId }, select: DEAD_CARD_REFUND_PAYMENT_SELECT });
+  const paidBy = matchedDebtAlsoPaidBy(payment, { operationId: operation.id, stripeRefundId }, cameOff);
+  const plan = paidBy === null ? null : markSlice(released, sliceIndex, paidBy);
+  return plan ? { plan, paidBy } : { plan: released, paidBy: null };
 }
 
 /**

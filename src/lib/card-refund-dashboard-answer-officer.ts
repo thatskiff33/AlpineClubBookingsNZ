@@ -10,7 +10,7 @@ import { PaymentRecoveryOperationStatus, Prisma } from "@prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { dashboardRefundCandidates, type DashboardRefundView } from "@/lib/card-refund-dashboard-answer";
 import { readUnrowedReservedCentsByPayment } from "@/lib/card-plan-held-back";
-import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo, matchedDebtAlsoPaidBy } from "@/lib/card-refund-closed-match-undo";
+import { CLOSED_MATCH_NOT_UNDOABLE, closedMatchUndo } from "@/lib/card-refund-closed-match-undo";
 import { alertDashboardAnswerExhaustion, dashboardAnswerDelegate, refundPlanWithoutMark, type DashboardAnswerExhaustionAlert } from "@/lib/card-refund-dashboard-answer-release";
 import {
   debtView,
@@ -31,6 +31,7 @@ import {
   type DeadCardRefundPayment,
 } from "@/lib/card-refund-dead-row";
 import { DASHBOARD_REFUND_BEING_SENT } from "@/lib/dashboard-refund-match-note";
+import { planOnceMarkReleased } from "@/lib/card-refund-moved-debt";
 import { cardRefundCameOffRowIds } from "@/lib/card-refund-still-owed-origin";
 import { createStillOwedCardRefundRow } from "@/lib/card-refund-still-owed-row";
 import { listRefundsOnCardCharge } from "@/lib/card-refund-stripe-refunds";
@@ -40,7 +41,7 @@ import { isOpenCardRefundOperationStatus, parseRefundAllocationPlan, stripeSecon
 import { isGroupSettlementRefundRecoveryKey } from "@/lib/payment-recovery-keys";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { resolveBookingMoneyPostingContext } from "@/lib/member-money/doors";
-import { lockPaymentForRefundedTotal, type RefundAllocationSlice } from "@/lib/payment-transactions";
+import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isRefusedRefundStatus } from "@/lib/payment-transaction-status";
 import { prisma } from "@/lib/prisma";
 
@@ -204,24 +205,6 @@ async function oweClosedMatchAgain(
 }
 
 /**
- * An open row's plan without the undone refund's mark. A row an earlier Undo raised gives the slice to another refund of
- * ours that paid the debt where it was before (`matchedDebtAlsoPaidBy`): no window of this row's reaches that refund, so
- * without the mark the debt would read as owed, and be paid once more.
- */
-async function openPlanOnceUndone(
-  tx: Prisma.TransactionClient,
-  prior: StoredAnswer,
-  operation: { id: string; idempotencyKey: string },
-  plan: readonly RefundAllocationSlice[],
-): Promise<readonly RefundAllocationSlice[]> {
-  const unmarked = refundPlanWithoutMark(plan, prior.stripeRefundId);
-  const cameOff = await cardRefundCameOffRowIds(tx, operation.idempotencyKey);
-  if (cameOff.length === 0) return unmarked;
-  const paidBy = matchedDebtAlsoPaidBy(await paymentUnderLock(tx, prior.paymentId), { operationId: operation.id, stripeRefundId: prior.stripeRefundId }, cameOff);
-  return (paidBy !== null && markSlice([...unmarked], plan.findIndex((slice) => slice.madeRefundId === prior.stripeRefundId), paidBy)) || unmarked;
-}
-
-/**
  * #5535: a dashboard refund made after the old row closed matched nothing then, so nobody was asked about it, yet it may
  * be the one that really paid the debt just owed again. Reading the charge's listing once more opens that question on the
  * new row, so an officer can record it before the member is paid twice. Unlike the settle's other callers this one records
@@ -296,9 +279,12 @@ export async function undoDashboardRefundAnswer(input: {
     if (closed && !prior.paymentRecoveryOperationId) throw new DeadCardRefundActionError(CLOSED_MATCH_NOT_UNDOABLE, 409);
     const owedAgainOperationId = closed ? await oweClosedMatchAgain(tx, prior, operation) : null;
     const plan = closed ? null : parseRefundAllocationPlan(operation.allocationPlan);
-    if (plan?.some((slice) => slice.madeRefundId === prior.stripeRefundId)) {
+    const markedAt = plan?.findIndex((slice) => slice.madeRefundId === prior.stripeRefundId) ?? -1;
+    if (plan && markedAt >= 0) {
       const restoreHold = operation.status === "PENDING" && operation.attempts === 0;
-      if (!(await writeAnsweredPlan(tx, operation, await openPlanOnceUndone(tx, prior, operation, plan)))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
+      const released = refundPlanWithoutMark(plan, prior.stripeRefundId);
+      const undone = await planOnceMarkReleased(tx, { paymentId: prior.paymentId, operation, stripeRefundId: prior.stripeRefundId, sliceIndex: markedAt, released });
+      if (!(await writeAnsweredPlan(tx, operation, undone.plan))) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);
       if (restoreHold) {
         const full = await tx.paymentRecoveryOperation.findUnique({ where: { id: operation.id } });
         if (!full) throw new DeadCardRefundActionError(DEAD_CARD_REFUND_CHANGED_WHILE_SETTLING, 409);

@@ -6467,8 +6467,10 @@ PENDING|FAILED -> same (#5535 a refund the closed row sent, its reply lost, is
                        INV-PAY-176)
 PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        the answer is undone and the mark kept; the failed-later
-                       writer re-plans that slice on its next key. A debt
-                       already closed stays closed, and the failure is owed on
+                       writer re-plans that slice on its next key. On a row an
+                       Undo raised, an own refund that had paid the debt before
+                       it moved is marked there instead, and nothing is owed. A
+                       debt already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
 (none)                (#5535 a refund recorded as paying none, or whose match

@@ -1271,6 +1271,32 @@ const unanswered = async (debt: Debt) => {
         expect([await appOwes(debt), await memberGot(debt)]).toEqual([0, 2 * OWED]);
       });
 
+      // The dashboard refund on the new row then fails, instead of being undone: the app's own refund had paid the debt.
+      it.each([["", false, false], [", without its slice's key", true, false], [", first seen in the delivery that says so", false, true]])("MUTATION: recorded while a dashboard refund stood on the new row, it pays the debt once that refund fails%s", async (_, unkeyed, together) => {
+        const { debt, owing, sent } = await undone();
+        await undo(owing); // the "paid none" was a mistake
+        await officerAnswers(owing);
+        const failed = { ...listed(debt), status: "failed" };
+        if (together) {
+          await transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [await own(debt, { unkeyed }), failed] });
+        } else {
+          await recordOwn(debt, { unkeyed });
+          await statusSync.recordRefusedCardRefund(failed as never);
+        }
+        const mine = `re_${debt.id}_own`;
+        const after = await row(owing.operationId);
+        expect(after).toMatchObject({ status: "PENDING", attempts: 5, allocationPlan: [{ madeRefundId: mine, failedRefundIds: [debt.refundId] }], lastError: expect.stringContaining(`Refund ${mine} had already paid`) });
+        expect(await db.auditLog.count({ where: { entityId: debt.refundId, action: "booking-payment.card-refund.failed-later-not-resent" } })).toBe(1);
+        expect(await raisedFor(debt)).toEqual([]);
+        await statusSync.recordRefusedCardRefund(failed as never); // told again, it changes nothing
+        expect(await row(owing.operationId)).toEqual(after);
+        expect([await appOwes(debt), await memberGot(debt), sent]).toEqual([0, OWED, []]);
+        if (!unkeyed) expect(await family(debt)).toMatchObject({ funded: OWED, paid: OWED, reserved: 0 });
+        await closeNothingLeft(owing, mine);
+        expect((await row(owing.operationId)).status).toBe("SUCCEEDED");
+        expect(await census(debt)).toEqual(unkeyed ? expect.any(Array) : []);
+      });
+
       it("MUTATION: once it has paid the row the Undo raised, that row closes with Nothing left owed and nobody is paid again", async () => {
         const { debt, owing, sent } = await undone();
         await recordOwn(debt);
