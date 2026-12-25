@@ -110,7 +110,8 @@ export function outstandingSupplementaryInvoiceOperationsWhere(anchor: {
  * way, which is what `chooseEditReviewChargeRoute` needs to know before it
  * offers a later share of the same edit the card. NOT closed here: neither the
  * restate nor the enqueue reads FAILED, so a later share's invoice is a NEW
- * row, and requeuing the failed one beside it bills the edit twice (#4274).
+ * row beside the failed one (#4274). A Retry of the failed one is refused while
+ * the newer one stands (`INV-PAY-183`), so the edit is not billed twice.
  *
  * Round 5: OR an operator's retry of an invoice create on this anchor that has
  * not been cancelled (a `REQUEUE` row, which carries its original's anchor and
