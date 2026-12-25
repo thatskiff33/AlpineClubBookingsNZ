@@ -220,8 +220,13 @@ export function primaryInvoiceGapPayload(
   };
 }
 
-/** Whether a queued supplementary invoice is the primary invoice's gap invoice, as {@link primaryInvoiceGapPayload} marks it. */
-export function isPrimaryInvoiceGapPayload(payload: Record<string, unknown> | null): payload is Record<string, unknown> {
+/**
+ * Whether a queued supplementary invoice is the primary invoice's gap invoice, as {@link primaryInvoiceGapPayload} marks it.
+ * The type names the mark, so a payload without it stays a payload where the answer is no.
+ */
+export function isPrimaryInvoiceGapPayload(
+  payload: Record<string, unknown> | null,
+): payload is Record<string, unknown> & { primaryInvoiceGap: true } {
   return payload?.primaryInvoiceGap === true;
 }
 
