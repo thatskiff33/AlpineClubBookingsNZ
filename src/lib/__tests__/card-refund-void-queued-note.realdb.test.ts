@@ -10,7 +10,7 @@
  * making the $30 note. Whatever the order, Xero is never asked for more than
  * the $30, and the $50 is left waiting for an officer. Where the void lands
  * between the two reads the run raises nothing (it errs towards too little)
- * and the nightly list still shows the $30, so it is raised later.
+ * and its row waits for the next run, which makes the $30.
  *
  * And a replacement an older release had already queued for a voided note when
  * this shipped closes CANCELLED as held, making nothing.
@@ -71,7 +71,7 @@ let f: CardRefundVoidRaceFixture;
       expect(await f.gap()).toMatchObject(FIFTY_WAITS);
     });
 
-    it("MUTATION: voided between the run's coverage read and its hold read: nothing is made, and the $30 is still listed and raised next", async () => {
+    it("MUTATION: voided between the run's coverage read and its hold read: nothing is made, and the next run makes the $30", async () => {
       await thirtyQueuedBesideANotedFifty();
       const holdModule = await import("@/lib/card-refund-void-hold");
       const realRead = holdModule.readUnheldCardRefundGap;
@@ -84,11 +84,11 @@ let f: CardRefundVoidRaceFixture;
       expect(spy).toHaveBeenCalledTimes(1);
       spy.mockRestore();
       expect(madeCents()).toEqual([]);
-      expect((await f.noteRows()).map((row) => row.status)).toEqual(["CANCELLED"]);
+      // The cover it was sized from has moved, so the row waits for the next run rather than being sized from it.
+      expect((await f.noteRows()).map((row) => row.status)).toEqual(["PENDING"]);
 
-      expect(await f.missingNoteRow()).toMatchObject({ cardNoteRaisableCents: 3_000 });
-      await f.enqueue(3_000);
       await f.runQueuedNotes();
+      expect((await f.noteRows()).map((row) => row.status)).toEqual(["SUCCEEDED"]);
       expect(madeCents()).toEqual([3_000]);
       expect(await f.gap()).toMatchObject(FIFTY_WAITS);
       expect(await f.missingNoteRow()).toBeNull();

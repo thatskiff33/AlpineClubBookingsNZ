@@ -1028,12 +1028,13 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   decision, 24 Dec 2026,
   [#6010](https://github.com/thatskiff33/AlpineClubBookingsNZ/issues/6010)):
   it still counts as asked, as does a FAILED original whose retry's note was
-  voided. Nor does any other door: on a card payment it waits for an officer
-  (`INV-ADDPAY-069`), and on a bank transfer Stuck States asks one
-  (`INV-ADDPAY-042`).
+  voided. Nor does any other door: on a card payment it waits for an officer's
+  answer (`INV-ADDPAY-069`), and on a bank transfer Stuck States asks one
+  (`INV-ADDPAY-042`). An answer and the note it leads to count that refund once.
 - Pinned by `paid-another-way-receipt-state`,
   `xero-resolved-refund-note-coverage`, `late-capture-note-room`,
-  `refund-note-retry-group` and `late-capture-retried-note-counted-once.realdb`.
+  `late-capture-voided-note-answers`, `refund-note-retry-group` and
+  `late-capture-retried-note-counted-once.realdb`.
 
 ## INV-PAY-019
 

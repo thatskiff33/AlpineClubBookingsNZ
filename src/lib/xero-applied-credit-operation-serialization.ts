@@ -195,6 +195,18 @@ export class XeroRefundCreditNoteUnrecordedError extends XeroRefundCreditNoteInF
   }
 }
 
+/**
+ * #6010 (`INV-ADDPAY-069`): another note was recorded on this payment, or an
+ * officer answered about a voided one, while this note was being sized. Nothing
+ * was raised. The row goes back to PENDING, and the next scan sizes it afresh.
+ */
+export class XeroRefundCreditNoteCoverMovedError extends XeroAppliedCreditOperationBusyError {
+  constructor(paymentId: string) {
+    super(`The notes covering payment ${paymentId} changed while its credit note was sized; the note waits for the next run`);
+    this.name = "XeroRefundCreditNoteCoverMovedError";
+  }
+}
+
 export function isXeroAppliedCreditOperationBusyError(
   error: unknown
 ): error is XeroAppliedCreditOperationBusyError {

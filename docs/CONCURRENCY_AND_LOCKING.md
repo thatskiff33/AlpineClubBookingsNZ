@@ -151,6 +151,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [deleted payment (#4531)](#retiring-a-deleted-xero-payments-link-4531) ·
 [voided bank transfer (#4162)](#voided-bank-transfer-refund-note-follow-up-4162) ·
 [voided card refund (#6010)](#marking-a-voided-card-refund-note-spare-6010) ·
+[its answer (#6010)](#an-officers-answer-about-a-voided-card-refund-note-6010) ·
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [retiring a note Xero cannot find (#5233)](#retiring-a-refund-note-xero-cannot-find-5233) ·
@@ -5349,7 +5350,9 @@ club's format before the transaction (#3565), then takes `lock(1)` and the
 (`isOrganiserChildRefundRow`), then claims with the refund row's status-guarded
 refresh (`recordStripeRefundLedgerEntry`): only the writer whose refresh moves
 the row from counted to failed reverses the mirror, settlement status and
-ledger line and moves the debt, so the webhook and the cron racing on one
+ledger line, settles the payment's "none needed" credit note answers
+([#6010](#an-officers-answer-about-a-voided-card-refund-note-6010)) and moves the
+debt, so the webhook and the cron racing on one
 failure take it back out once (proven by
 `organiser-child-refund.realdb.test.ts`). The debt moves by a status-guarded
 write fenced on `SUCCEEDED`: reopened `PENDING` the first time, and, when its
@@ -9438,6 +9441,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   the first failure's row by bank. Limit: if the second failure is recorded while
   that row is still open, it is raised to send, and one debt then has two rows
   that owe it (ALP-1091).
+- **The same transaction ends by settling "none needed" credit notes** (#6010,
+  `settleNoneNeededAfterFailure`): the voided notes' `XeroObjectLink` rows, last
+  and `NOWAIT`. A busy one rolls the recording back, as above
+  ([An officer's answer](#an-officers-answer-about-a-voided-card-refund-note-6010)).
 
 **The cancel card refund shortfall's completion** (`cardShortfallSettlement`,
 #4097) reads these rows under the same Payment row lock beside the cancel's
@@ -10451,6 +10458,13 @@ cohort (`INV-LOCK-001`). One short transaction per payment, in this order
    follow-up's writer (`writeBankRefundVoidMarker`), which re-reads the link and
    writes only over the marker it was decided on.
 
+The same transaction settles the "none needed" answers that no longer fit, most
+often because an older release left them behind (`readOutlivedNoneNeeded`,
+`src/lib/card-refund-void-cover.ts`; `settleOutlivedNoneNeeded`). One whose note
+holds nothing, and to which no money can come back, becomes a spare; any other is
+taken back so the officer is asked again. Only one that reads the same both times
+is written, its link row last and `NOWAIT` too.
+
 A busy link (55P03) rolls the payment back with nothing written, and the next
 night tries again. Each payment is read unlocked first, so only one with a note
 to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
@@ -10459,7 +10473,14 @@ to mark takes `lock(1)`. No provider call, no lodge or member key, no new key.
 and an officer's retry read the hold as they read coverage, with plain reads,
 coverage first. A void that commits between the two is counted as covered and
 also held: the door raises less than it could, and the next nightly check raises
-the rest. A void that commits after both reads is the ordinary case of voiding a
+the rest. The note's run reads the cover again after the hold, and if it moved
+raises nothing and puts its row back to `PENDING` for the next run, which is not
+a failure (`XeroRefundCreditNoteCoverMovedError`, thrown by `sizeCardRefundNote`
+and `sizeCloseRefundNote`): an officer's
+"I've already made one" adds cover and lifts the hold in one commit, and between
+the two reads it would otherwise be billed twice. An answer that commits after
+that last read leaves the run's amount right: it was sized without the held money.
+A void that commits after both reads is the ordinary case of voiding a
 note while another refund's is being made: the note being made was sized without
 the voided one's money. The run re-reads at execution, so a row queued before the
 void, or by an older release, is closed without a Xero call. A row from before
@@ -10470,9 +10491,88 @@ rather than replace a note voided in between.
 Proved by `card-refund-void-hold.realdb.test.ts` (sharing, spares, a busy link, a
 refund committing while the marking waits for `lock(1)` alone and for the Payment
 row alone, a resolve committing just before the cover is read, one
-withdrawn just after, a pending reversal, retries) and
+withdrawn just after (for a spare and for a "none needed" alike), a pending
+reversal, retries, and a "none needed" an older release left whole) and
 `card-refund-void-queued-note.realdb.test.ts` (a void landing while a queued note
 runs). Registered site: `markSpareCardRefundVoidsOnPayment#1`.
+
+## An officer's answer about a voided card refund note (#6010)
+
+`answerVoidedCardRefundNote` (`src/lib/card-refund-void-answer.ts`,
+`INV-ADDPAY-069`) records one of three answers about a card refund whose Xero
+credit note was voided or retired: make a new note, I've already made one, or
+none is needed. It moves no money. It joins the global cohort (`INV-LOCK-001`)
+because what the note holds back is read from the refunded detail, the "Paid
+another way" closes and every note on the payment, and because a hand-made note
+may be recorded once only, on any payment. One transaction, in this order
+(`INV-LOCK-002`):
+
+1. `lock(1)`, the transaction's first lock;
+2. the `Payment` row (`lockPaymentForRefundedTotal`);
+3. under both, the gap and the hold again. The answer is refused (409) when the
+   note is already answered, holds nothing, or holds another amount than the
+   officer was shown. An answer about a card refund is refused too while an
+   earlier "none needed" on the payment has been overtaken and must be
+   asked about again (`readOutlivedNoneNeeded`): the nightly run settles that.
+   So is one that rests on a fresh resolve (below);
+4. the link rows of every voided note on the payment, in id order, last and
+   `FOR UPDATE NOWAIT` (`lockVoidedNoteLinks`);
+5. the trim of any "none needed" note that shares the answered note's money (the
+   card refunds, or one close) to what it still holds, then the marker on
+   the voided link (`writeBankRefundVoidMarker`), written only over the state it
+   was decided on. **It is the once-only claim**: a second
+   press or a second officer waits at step 1, then finds the marker at step 3
+   and gets a 409 with nothing queued;
+6. the caps on the other notes, then the new note's outbox row or the link to
+   the officer's own note, then the same trim again, then the
+   audit row, all in the same transaction.
+
+**A fresh resolve.** An officer's resolve on the payment can still be withdrawn
+for a while after it is made, and neither the resolve nor the withdrawal takes
+these locks. So one made within the last hour (`resolvedJustNow`) refuses the
+answer, and rolls back anything it wrote, in two places: after step 3, where
+another note covers part of what is refunded and "none needed" would be about
+less than the note could hold, or either other answer would cap another note
+below what that one could; and after each trim that cut anything, since a trim
+is for good. Were the resolve withdrawn, the money left out would be raised with
+nobody asked. An answer that leaves nothing out rests on no resolve and is taken.
+Stated limit: a resolve withdrawn in the moment between the answer's own read
+and the look that follows it is not seen.
+
+A busy link (55P03) rolls the whole answer back, and the officer is asked to try
+again in a minute. An outbox row this transaction did not write itself, or one
+for another amount, rolls it back too: neither is the note the officer asked
+for. At step 3, "none needed" about a card refund is refused while a card refund
+on the payment that failed is still being put right and another note covers part
+of what was refunded, and so is
+either other answer there when it would cap another unanswered note below what
+that note could hold: the amounts held can still change. Xero is
+read before the transaction and after it, never inside
+(`verifyHandMadeRefundNote`, `reconcileHandMadeNoteAfterRecording`). No lodge or
+member key, no new key.
+
+**A refund that fails later settles "none needed" answers too.**
+`settleNoneNeededAfterFailure` (`src/lib/card-refund-void-settle.ts`) trims each
+one, or takes it back so the officer is asked again. Both recorders of a failed
+card refund call it, under the Payment row, and it takes link rows only, always
+`NOWAIT`, so it never waits for a writer that holds one while waiting for the
+Payment row:
+
+- `keepFailedLaterCardRefundsOwed` (#4104), without `lock(1)`, as its last step;
+- `recordOrganiserChildRefundStatus` (#3653), under `lock(1)`, after the refund
+  is taken back out and before its debt is reopened.
+
+A busy link rolls that recording back; Stripe's resend or the next cron run
+records it.
+
+Proved by `card-refund-void-answer.realdb.test.ts`: two officers at once, the
+same press twice, a new refund and a failure each committing while the answer
+waits for `lock(1)` alone and for the Payment row alone, a reversal and a failed
+replacement note each resolved by hand within the hour, an answer committing
+between a run's two reads (a card note and a close's), a busy link on both paths,
+and the sharing in dollar amounts; and by
+`organiser-child-refund.realdb.test.ts` for a joiner's refund.
+Registered site: `answerVoidedCardRefundNote#1`.
 
 ## Resolve by hand records the refund note: `lock(1)`, then the Payment row (#4421)
 
