@@ -2301,8 +2301,8 @@ booking).
   settled", nothing written. One this attempt did not read, or its own since
   refunded: a 409. The card's child commit refuses only once it has claimed a
   joiner; that claim rolls back. A card payment not attached is cancelled.
-- **Each re-totals the group.** A changed total is a 409 with no client secret,
-  but the card row is still written: the next key must differ. A payment is
+- **Each re-totals the group.** A changed total is a 409 with no client secret;
+  the card row is written, so the next key differs. A payment is
   handed back only while the row holds it and the total matches.
   The attach replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
   PARTIALLY_REFUNDED.
