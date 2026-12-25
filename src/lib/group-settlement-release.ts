@@ -4,10 +4,10 @@
  *
  * A settle confirms its joiners, which holds their beds, before any payment
  * exists. The clean-up cron (`cron-group-settlement-reaper.ts`) gives them back
- * at the settlement's deadline; a card settle whose payment never got started
- * gives back its own claim straight away. Both revert a joiner here, in one way.
+ * at the settlement's deadline; a settle whose payment never got started gives
+ * back its own claim straight away. Both revert a joiner here, in one way.
  */
-import { BookingStatus, GroupBookingStatus, type Prisma } from "@prisma/client";
+import { BookingStatus, GroupBookingStatus, PaymentStatus, type Prisma } from "@prisma/client";
 import { settleHostingCoverageAfterCommit } from "@/lib/adult-member-hosting-coverage-drain";
 import { enqueueOwnHostingCoverageReevaluation } from "@/lib/adult-member-hosting-review";
 import { reconcileBedAllocationsForBookingWithLodgeLockHeld } from "@/lib/bed-allocation-lifecycle";
@@ -18,10 +18,18 @@ import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { organiserHasPaidSettlement } from "@/lib/group-organiser-paid";
 import {
   onThePaymentRead,
+  outstandingPaymentIsFor,
   type CardSettlement,
 } from "@/lib/group-settlement-card-payment";
-import { CHILD_FEE_SELECT } from "@/lib/group-settlement-children";
-import { groupSettlementChildWorthCents } from "@/lib/group-settlement-invoice-binding";
+import {
+  CHILD_FEE_SELECT,
+  HELD_CHILD_WHERE,
+  loadConfirmedChildren,
+} from "@/lib/group-settlement-children";
+import {
+  groupSettlementChildWorthCents,
+  groupSettlementTotalCents,
+} from "@/lib/group-settlement-invoice-binding";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { processWaitlistForDates } from "@/lib/waitlist";
@@ -87,9 +95,7 @@ export async function releaseConfirmedChildrenInTx(
   const where = {
     AND: [only],
     parentBookingId: organiserBookingId,
-    organiserSettled: true,
-    deletedAt: null,
-    status: BookingStatus.CONFIRMED,
+    ...HELD_CHILD_WHERE,
   } satisfies Prisma.BookingWhereInput;
   const candidateChildren = await tx.booking.findMany({ where, select: { lodgeId: true } });
   const lockedLodgeIds = new Set(candidateChildren.map((child) => child.lodgeId));
@@ -172,19 +178,25 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
 }
 
 /**
- * A card settle claimed these joiners' beds and then could not start a payment
- * (Stripe failed, or the attach refused it), so it gives back the ones it
- * claimed itself. Left claimed they would hold beds on no bill, and beside a
+ * A settle claimed these joiners' beds and then could not start a payment
+ * (Stripe failed, or the write that records it refused), so it gives back the
+ * ones it claimed itself. Left claimed they would hold beds on no bill, and beside a
  * payment another tab still holds they would raise the total past it, so paying
  * it would settle nobody.
  *
  * In its own `lock(1)` transaction, and only while nobody else has started a
  * payment for them: the settlement must still be the one this attempt read, and
- * not paid. A cancelled group is the cancellation's to clean up. Never throws:
- * the settle's own failure is the answer the organiser is given, and the
+ * not paid. Nor while its outstanding payment is for exactly the joiners now
+ * confirmed: another press may have been handed that payment, which writes
+ * nothing to the row. A cancelled group is the cancellation's to clean up. Never
+ * throws: the settle's own failure is the answer the organiser is given, and the
  * clean-up cron releases whatever this could not.
+ *
+ * A FAILED or REFUNDED settlement is written back as it is, to restart the clock
+ * its joiners expire by: the organiser has just tried to pay, so the clean-up
+ * does not cancel them on the old deadline.
  */
-export async function releaseFailedCardClaim({
+export async function releaseFailedSettleClaim({
   groupBookingId,
   claimedIds,
   settlementRead,
@@ -204,20 +216,39 @@ export async function releaseFailedCardClaim({
         select: {
           status: true,
           organiserBookingId: true,
-          settlement: { select: { status: true, stripePaymentIntentId: true, updatedAt: true } },
+          settlement: {
+            select: {
+              id: true,
+              status: true,
+              amountCents: true,
+              stripePaymentIntentId: true,
+              updatedAt: true,
+            },
+          },
         },
       });
       if (!group || group.status === GroupBookingStatus.CANCELLED) return [];
+      const { settlement } = group;
       if (
-        group.settlement &&
-        (organiserHasPaidSettlement(group.settlement) ||
-          !onThePaymentRead(group.settlement, settlementRead))
+        settlement &&
+        (organiserHasPaidSettlement(settlement) || !onThePaymentRead(settlement, settlementRead))
       ) {
         return [];
       }
-      return releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
+      const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
+      if (settlement && outstandingPaymentIsFor(settlement, groupSettlementTotalCents(confirmed))) {
+        return [];
+      }
+      const children = await releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
         id: { in: claimedIds },
       });
+      if (settlement && settlement.status !== PaymentStatus.PENDING && children.length > 0) {
+        await tx.groupBookingSettlement.updateMany({
+          where: { id: settlement.id, status: settlement.status },
+          data: { status: settlement.status },
+        });
+      }
+      return children;
     }, LOCK1_HOLDER_TRANSACTION_BUDGET);
     if (released.length === 0) return;
     await settleHostingCoverageAfterCommit({ limit: Math.max(released.length, 5) });
@@ -225,7 +256,7 @@ export async function releaseFailedCardClaim({
   } catch (err) {
     logger.error(
       { err, groupBookingId, claimedIds },
-      "Failed to give back the beds of a group card payment that never started; the clean-up cron releases them at the payment deadline"
+      "Failed to give back the beds of a group payment that never started; the clean-up cron releases them at the payment deadline"
     );
   }
 }

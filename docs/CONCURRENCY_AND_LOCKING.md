@@ -7651,20 +7651,24 @@ its second transaction too, and refuses before it writes.
 Beds claimed for a payment that never starts have two writers that release them
 (ALP-1126, `INV-PAY-032`), both CONFIRMED -> PAYMENT_PENDING through
 `releaseConfirmedChildrenInTx` (`group-settlement-release.ts`):
-`releaseFailedCardClaim`, run when a card settle throws after its claim, and the
-reaper's `releaseClaimWithNoSettlement`. Each is its own transaction taking
+`releaseFailedSettleClaim`, run when a card or bank-transfer settle throws after
+its claim, and the reaper's `releaseClaimWithNoSettlement`. Each is its own transaction taking
 `lock(1)`, then the children's lodge locks in sorted order, then a guarded
 `updateMany` per child. The first re-reads the group and settlement and releases
-only the ids it claimed, unless the group is cancelled, paid or on a payment it
-did not read; it never throws, and the reaper is its backstop. The second
+only the ids it claimed, unless the group is cancelled, paid, on a payment it
+did not read or on an outstanding one for the confirmed total. After a release it
+writes a FAILED or REFUNDED row back as it is, which restarts the expiry clock.
+It never throws, and the reaper is its backstop. The second
 re-reads that there is still no settlement and that the latest claim is past the
-deadline. A clean-up that lands between a settle's claim and its attach changes
-the total, so that settle refuses. The reaper's own release asks
-`groupSettlementReapDeadline` again of the row it has locked, so a settle that
-got the lock first keeps its beds, and it cancels the payment on that row.
+deadline. The reaper's own release asks `groupSettlementReapDeadline` again of
+the row it has locked, leaves a group whose latest claim is under two hours old,
+and cancels the payment on that locked row, so a settle that got the lock first
+keeps its beds. Beds released between a slower settle's claim and its attach
+change the total, so that settle refuses.
 
 A press is handed the outstanding payment it read only if its claim transaction
-saw the settlement still on it and the CONFIRMED children still matching it.
+saw the settlement still PENDING on it and the CONFIRMED children still matching
+it. That writes nothing to the row, so it does not restart the reaper's clock.
 
 The counterpart writers are the card apply, the card attach, the bank-transfer
 settle, the refunded and failed marks, the failed-claim release and the reaper,

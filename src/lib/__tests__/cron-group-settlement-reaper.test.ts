@@ -1037,6 +1037,13 @@ describe("expiry of reaped organiser-pays children (#1094)", () => {
 
 describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () => {
   const LONG_AGO = new Date(NOW.getTime() - 49 * HOUR);
+  /** A joiner holding a bed there is money owing for. */
+  const OWES = {
+    organiserSettled: true,
+    deletedAt: null,
+    status: BookingStatus.CONFIRMED,
+    OR: [{ finalPriceCents: { gt: 0 } }, { payment: { is: { changeFeeCents: { gt: 0 } } } }],
+  };
   const refundedRow = (status = "OPEN") =>
     staleSettlement({
       status: PaymentStatus.REFUNDED,
@@ -1128,6 +1135,46 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
     );
   });
 
+  it.each([
+    ["a minute ago: a press is waiting for Stripe, and the row still shows its old clock", 1 / 60, 0],
+    ["two hours ago: nobody is starting a payment", 2, 1],
+  ])("asks when a bed was last claimed: %s", async (_label, hoursAgo, reaped) => {
+    const failed = staleSettlement({ status: PaymentStatus.FAILED });
+    mocks.settlementFindMany.mockResolvedValueOnce([failed]).mockResolvedValueOnce([]);
+    mocks.settlementFindUnique.mockResolvedValue(failed);
+    mocks.lastClaimedFindFirst.mockResolvedValue({ updatedAt: new Date(NOW.getTime() - hoursAgo * HOUR) });
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
+
+    expect((await reapStaleGroupSettlements(NOW)).reaped).toBe(reaped);
+    expect(mocks.bookingUpdateMany).toHaveBeenCalledTimes(reaped);
+  });
+
+  it("never takes the bed of a joiner who owes nothing, whatever the settlement", async () => {
+    mocks.settlementFindMany.mockResolvedValueOnce([staleSettlement()]).mockResolvedValueOnce([]);
+    mocks.bookingFindMany.mockResolvedValue([confirmedChild("child-1")]);
+
+    await reapStaleGroupSettlements(NOW);
+
+    expect(mocks.bookingFindMany).toHaveBeenCalledTimes(2);
+    for (const [args] of mocks.bookingFindMany.mock.calls) expect(args.where.AND).toEqual([OWES]);
+  });
+
+  it("looks for expired joiners behind a failed settlement, and behind a refunded one while its group is live", async () => {
+    mocks.settlementFindMany.mockResolvedValue([]);
+
+    await reapStaleGroupSettlements(NOW);
+
+    expect(mocks.settlementFindMany.mock.calls[1][0].where).toEqual({
+      OR: [
+        { status: PaymentStatus.FAILED },
+        {
+          status: PaymentStatus.REFUNDED,
+          groupBooking: { status: { not: "CANCELLED" }, organiserBooking: { checkOut: { gt: NOW } } },
+        },
+      ],
+    });
+  });
+
   describe("beds claimed with no settlement recorded", () => {
     beforeEach(() => {
       mocks.settlementFindMany.mockResolvedValue([]);
@@ -1161,12 +1208,9 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
     it("never touches a joiner who owes nothing: a $0.00 place is confirmed for good", async () => {
       await reapStaleGroupSettlements(NOW);
 
-      const owes = {
-        OR: [{ finalPriceCents: { gt: 0 } }, { payment: { is: { changeFeeCents: { gt: 0 } } } }],
-      };
-      expect(mocks.claimedGroupFindMany.mock.calls[0][0].where.organiserBooking.linkedBookings.some).toMatchObject(owes);
-      expect(mocks.lastClaimedFindFirst.mock.calls[0][0].where).toMatchObject(owes);
-      for (const [args] of mocks.bookingFindMany.mock.calls) expect(args.where.AND).toEqual([owes]);
+      expect(mocks.claimedGroupFindMany.mock.calls[0][0].where.organiserBooking.linkedBookings.some).toEqual(OWES);
+      expect(mocks.lastClaimedFindFirst.mock.calls[0][0].where).toMatchObject(OWES);
+      for (const [args] of mocks.bookingFindMany.mock.calls) expect(args.where.AND).toEqual([OWES]);
     });
 
     it.each([
@@ -1195,7 +1239,7 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
     });
   });
 
-  it("scans a refunded settlement only while its group is live and somebody still holds a bed on it", () => {
+  it("scans a refunded settlement only while its group is live and somebody still holds an unpaid bed on it", () => {
     expect(reapableSettlementWhere(NOW)).toEqual({
       OR: [
         { status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
@@ -1205,9 +1249,7 @@ describe("ALP-1126: what the clean-up re-checks, and what it now reaches", () =>
             status: { not: "CANCELLED" },
             organiserBooking: {
               checkOut: { gt: NOW },
-              linkedBookings: {
-                some: { organiserSettled: true, deletedAt: null, status: BookingStatus.CONFIRMED },
-              },
+              linkedBookings: { some: OWES },
             },
           },
         },

@@ -3201,7 +3201,12 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
     });
   });
 
-  // ALP-1113: the same rules when the organiser settles by card again.
+  // ALP-1126: a claimed joiner no payment was started for gives their bed back.
+  const revertsToAwaitingPayment = () =>
+    mocks.bookingUpdateMany.mock.calls
+      .filter(([args]) => args.data.status === BookingStatus.PAYMENT_PENDING)
+      .map(([args]) => args.where);
+
   it("raises no invoice for a joiner whose bed was given back since it was claimed: $110.00 asked for, $90.00 held", async () => {
     groupWithCardPayment(
       { status: "requires_payment_method" },
@@ -3222,8 +3227,11 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
 
     expect(mocks.enqueueSettlementInvoice).not.toHaveBeenCalled();
     expect(mocks.settlementUpsert).not.toHaveBeenCalled();
+    // Nothing was invoiced for the bed this settle claimed, so it gives it back.
+    expect(revertsToAwaitingPayment()).toEqual([{ id: "child-3", status: BookingStatus.CONFIRMED }]);
   });
 
+  // ALP-1113: the same rules when the organiser settles by card again.
   describe("by card", () => {
     const settleByCard = () => createGroupSettlementIntent("ABCD2345", ORGANISER, "stripe");
     const LATE_JOINER = { joined: [{ id: "child-3", cents: 2000 }] };
@@ -3422,12 +3430,6 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       );
     });
 
-    // ALP-1126: a claimed joiner no payment was started for gives their bed back.
-    const revertsToAwaitingPayment = () =>
-      mocks.bookingUpdateMany.mock.calls
-        .filter(([args]) => args.data.status === BookingStatus.PAYMENT_PENDING)
-        .map(([args]) => args.where);
-
     it("gives the $20.00 joiner's bed back, and nobody else's, when Stripe cannot start the payment", async () => {
       groupWithCardPayment({ status: "requires_payment_method" }, LATE_JOINER);
       const down = new Error("Stripe is unavailable");
@@ -3487,6 +3489,7 @@ describe("a settle over an existing card payment (ALP-1108, ALP-1113)", () => {
       it.each([
         ["another window has replaced it", ANOTHER_CARD, "GROUP_SETTLEMENT_CARD_PAYMENT_STARTED"],
         ["it was taken and refunded", { ...CARD, status: PaymentStatus.REFUNDED }, null],
+        ["the clean-up released the group and is cancelling it", { ...CARD, status: PaymentStatus.FAILED }, null],
         ["the settlement is for another total", { ...CARD, amountCents: 8000 }, null],
       ])("does not give it when %s since: a payment of its own is asked for", async (_label, underLock, refusal) => {
         groupWithCardPayment({ status: "requires_payment_method" }, { underLock: [underLock] });

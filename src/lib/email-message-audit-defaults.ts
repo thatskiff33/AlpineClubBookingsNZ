@@ -599,11 +599,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
   },
   "group-join-released": {
     "defaultSubject": "Your held spot has been released — {{CLUB_NAME}}",
-    "defaultBody": "Your Held Spot Has Been Released\n\nHi {{firstName}}, {{organiserName}} started a combined payment for your stay at {{CLUB_NAME}}'s lodge but it was not completed in time, so your held bed has been released.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour booking is back to awaiting payment. If the group still plans to come, the organiser can restart the payment — or check with them about what happens next.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
+    "defaultBody": "Your Held Spot Has Been Released\n\nHi {{firstName}}, {{organiserName}} is paying for your stay at {{CLUB_NAME}}'s lodge, but no completed payment is recorded for your place, so your held bed has been released.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nYour booking is back to awaiting payment. If the group still plans to come, the organiser can restart the payment — or check with them about what happens next.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
   },
   "group-join-cancelled": {
     "defaultSubject": "Your group booking has been cancelled — {{CLUB_NAME}}",
-    "defaultBody": "Your Group Booking Has Been Cancelled\n\nHi {{firstName}}, the combined group payment {{organiserName}} started for your stay at {{CLUB_NAME}}'s lodge was never completed, so your pending booking has now been cancelled. Nothing has been charged to you.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nIf you still want to come, you can make your own booking for these dates — or talk to the organiser about starting a fresh group trip.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
+    "defaultBody": "Your Group Booking Has Been Cancelled\n\nHi {{firstName}}, {{organiserName}} was to pay for your stay at {{CLUB_NAME}}'s lodge, but no completed payment is recorded for your place, so your pending booking has now been cancelled. Nothing has been charged to you.\n\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\n\nIf you still want to come, you can make your own booking for these dates — or talk to the organiser about starting a fresh group trip.\n\nIf you have any questions, contact the club at {{SUPPORT_EMAIL}}."
   },
   "membership-payment-recorded": {
     "defaultSubject": "Your {{seasonYear}} membership payment has been recorded — {{CLUB_NAME}}",

@@ -105,6 +105,7 @@ import {
   toReleasedChild,
   type ReleasedChild,
 } from "@/lib/group-settlement-release";
+import { HELD_CHILD_WHERE } from "@/lib/group-settlement-children";
 import {
   sendGroupSettlementExpiredEmail,
   sendGroupJoinReleasedEmail,
@@ -205,14 +206,12 @@ function liveGroupWhere(now: Date) {
   } satisfies Prisma.GroupBookingWhereInput;
 }
 
-const HOLDING_CHILD_WHERE = {
-  organiserSettled: true,
-  deletedAt: null,
-  status: BookingStatus.CONFIRMED,
-} satisfies Prisma.BookingWhereInput;
-
-/** A child the organiser owes for. A $0.00 one is confirmed for good without a payment. */
+/**
+ * A child holding a bed the organiser owes for. A $0.00 one is confirmed for
+ * good without a payment, so the clean-up never takes its bed.
+ */
 const OWING_CHILD_WHERE = {
+  ...HELD_CHILD_WHERE,
   OR: [{ finalPriceCents: { gt: 0 } }, { payment: { is: { changeFeeCents: { gt: 0 } } } }],
 } satisfies Prisma.BookingWhereInput;
 
@@ -227,12 +226,12 @@ export function reapableSettlementWhere(now: Date): Prisma.GroupBookingSettlemen
   const live = liveGroupWhere(now);
   return {
     OR: [
-      { status: { in: [PaymentStatus.PENDING, PaymentStatus.FAILED] } },
+      { status: { in: REAPABLE_SETTLEMENT_STATUSES.filter((status) => status !== PaymentStatus.REFUNDED) } },
       {
         status: PaymentStatus.REFUNDED,
         groupBooking: {
           ...live,
-          organiserBooking: { ...live.organiserBooking, linkedBookings: { some: HOLDING_CHILD_WHERE } },
+          organiserBooking: { ...live.organiserBooking, linkedBookings: { some: OWING_CHILD_WHERE } },
         },
       },
     ],
@@ -462,7 +461,7 @@ async function releaseClaimsWithNoSettlement(
       settlement: { is: null },
       organiserBooking: {
         ...live.organiserBooking,
-        linkedBookings: { some: { ...HOLDING_CHILD_WHERE, ...OWING_CHILD_WHERE } },
+        linkedBookings: { some: OWING_CHILD_WHERE },
       },
     },
     select: { id: true, ...ORGANISER_ON_RELEASE_SELECT },
@@ -493,6 +492,16 @@ async function releaseClaimsWithNoSettlement(
   }
 }
 
+/** When a bed the organiser owes for was last claimed: the claim is the joiner's last write. */
+async function latestClaimAt(tx: Prisma.TransactionClient, organiserBookingId: string) {
+  const latest = await tx.booking.findFirst({
+    where: { parentBookingId: organiserBookingId, ...OWING_CHILD_WHERE },
+    orderBy: { updatedAt: "desc" },
+    select: { updatedAt: true },
+  });
+  return latest?.updatedAt ?? null;
+}
+
 /** One group of the phase above, everything re-read under `lock(1)`. */
 async function releaseClaimWithNoSettlement(
   groupBookingId: string,
@@ -505,12 +514,8 @@ async function releaseClaimWithNoSettlement(
       select: { status: true, organiserBookingId: true, settlement: { select: { id: true } } },
     });
     if (!group || group.status === GroupBookingStatus.CANCELLED || group.settlement) return [];
-    const lastClaimed = await tx.booking.findFirst({
-      where: { parentBookingId: group.organiserBookingId, ...HOLDING_CHILD_WHERE, ...OWING_CHILD_WHERE },
-      orderBy: { updatedAt: "desc" },
-      select: { updatedAt: true },
-    });
-    if (!lastClaimed || now < groupSettlementReapDeadline(lastClaimed.updatedAt, checkIn)) return [];
+    const claimedAt = await latestClaimAt(tx, group.organiserBookingId);
+    if (!claimedAt || now < groupSettlementReapDeadline(claimedAt, checkIn)) return [];
     return releaseConfirmedChildrenInTx(tx, group.organiserBookingId, OWING_CHILD_WHERE);
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
 }
@@ -737,8 +742,8 @@ async function invoiceAllowsRelease(
 /**
  * Revert the settlement's CONFIRMED unpaid children to PAYMENT_PENDING under
  * the same advisory lock the settle path takes. Returns null when the
- * settlement was paid, or its clock restarted, since the scan: the payment, or
- * the attempt at one, wins (ALP-1126). The payment id returned is the locked
+ * settlement was paid, or its clock restarted, since the scan, or a bed was
+ * claimed moments ago: the payment, or the attempt at one, wins (ALP-1126). The payment id returned is the locked
  * row's, so the one voided is the one the released beds were on.
  */
 async function releaseSettlementChildren(
@@ -776,8 +781,12 @@ async function releaseSettlementChildren(
     const refunded = current.status === PaymentStatus.REFUNDED;
     // A cancelled group's joiners are the cancellation's to clean up.
     if (refunded && current.groupBooking.status === GroupBookingStatus.CANCELLED) return null;
+    // A press claims the beds before it writes to the row, which is still on its
+    // old clock while the press waits for Stripe.
+    const claimedAt = await latestClaimAt(tx, organiserBookingId);
+    if (claimedAt && now.getTime() < claimedAt.getTime() + MIN_GRACE_MS) return null;
 
-    const children = await releaseConfirmedChildrenInTx(tx, organiserBookingId);
+    const children = await releaseConfirmedChildrenInTx(tx, organiserBookingId, OWING_CHILD_WHERE);
 
     // Write FAILED (bumping `updatedAt`) only when this pass did real work —
     // released children, or recorded the PENDING→FAILED abandonment. The
@@ -927,7 +936,7 @@ async function finishExpiry({
       bookingId: child.id,
       type: BookingEventType.CANCELLED,
       reason:
-        "The group organiser's combined payment was never completed; this pending place has been cancelled.",
+        "No completed payment from the group organiser is recorded for this place; this pending place has been cancelled.",
     });
 
     try {
@@ -1018,7 +1027,7 @@ async function finishReap({
       bookingId: child.id,
       type: BookingEventType.BUMPED,
       reason:
-        "The group organiser's combined payment was not completed in time; the held spot was released.",
+        "No completed payment from the group organiser is recorded for this place; the held spot was released.",
     });
   }
   offerReleasedBeds(released, format);

@@ -737,6 +737,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       const reapAt = new Date();
       const threeDaysAgo = new Date(reapAt.getTime() - 3 * 24 * 60 * 60 * 1000);
       await prisma.$executeRaw`UPDATE "GroupBookingSettlement" SET "updatedAt" = ${threeDaysAgo} WHERE id = ${SETTLEMENT_ID}`;
+      await prisma.booking.update({ where: { id: CHILD_A }, data: { updatedAt: threeDaysAgo } });
 
       const fence = () =>
         prisma.$transaction((tx) =>
@@ -1058,6 +1059,14 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         };
       }
 
+      async function everyPaymentReadsAsUnpaid() {
+        const stripe = await import("@/lib/stripe");
+        vi.spyOn(stripe, "getPaymentIntent").mockImplementation((async (id: string) => ({
+          id, status: "requires_payment_method", currency: "nzd", client_secret: ["secret", id].join("_"), latest_charge: { refunded: false },
+        })) as never);
+        return stripe;
+      }
+
       /**
        * A and B at $45.00 each. `earlier` is a $45.00 card payment from before B
        * joined, still open, which any new one replaces; without it the group has no
@@ -1072,10 +1081,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "PENDING", amountCents: 4_500, stripePaymentIntentId: CARD_INTENT },
           });
         }
-        const stripe = await import("@/lib/stripe");
-        vi.spyOn(stripe, "getPaymentIntent").mockImplementation((async (id: string) => ({
-          id, status: "requires_payment_method", currency: "nzd", client_secret: ["secret", id].join("_"), latest_charge: { refunded: false },
-        })) as never);
+        const stripe = await everyPaymentReadsAsUnpaid();
         return vi.spyOn(stripe, "cancelPaymentIntentIfCancellable").mockResolvedValue(undefined as never);
       }
       const lateJoinerArrives = () => child(CHILD_C, "PAYMENT_PENDING", 2_000);
@@ -1267,6 +1273,10 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         vi.setSystemTime(new Date(Date.parse(FROZEN_TEST_CLOCK_BASE_ISO) + 72 * 3_600_000));
         const finish = await pressHeldAtStripe(stripeSide);
 
+        // ALP-1126: beds claimed moments ago are left alone, whatever the row's age.
+        await reapStaleGroupSettlements(new Date());
+        expect((await groupMoney()).children).toEqual(["CONFIRMED", "CONFIRMED", "CONFIRMED"]);
+        vi.setSystemTime(new Date(Date.now() + 2 * 3_600_000));
         await reapStaleGroupSettlements(new Date());
         expect(await groupMoney()).toMatchObject({
           settlement: { status: "FAILED", stripePaymentIntentId: CARD_INTENT },
@@ -1389,10 +1399,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         /** A and B on an open $90.00 payment Stripe would still let the organiser finish. */
         async function paymentToHandBack() {
           await cardPaymentStillOpen({ lateJoiner: false });
-          const stripe = await import("@/lib/stripe");
-          vi.mocked(stripe.getPaymentIntent).mockImplementation((async (id: string) => ({
-            id, status: "requires_payment_method", currency: "nzd", client_secret: ["secret", id].join("_"), latest_charge: { refunded: false },
-          })) as never);
+          await everyPaymentReadsAsUnpaid();
           return stripeMakesCardPayments();
         }
 
@@ -1551,6 +1558,47 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED"]);
         });
 
+        it.each([
+          ["the hand-back first", true],
+          ["the undo first", false],
+        ])("another press is handed the live $90.00 payment as a failed one gives its beds back, %s: the beds stay with the payment, and it settles them", async (_label, handBackFirst) => {
+          await paymentToHandBack();
+          await prisma.booking.updateMany({ where: { id: { in: [CHILD_A, CHILD_B] } }, data: { status: "PAYMENT_PENDING" } });
+          await lateJoinerArrives();
+          const fail = await pressAboutToFailAtStripe();
+          // The $20.00 joiner leaves, so the $90.00 payment fits again.
+          await prisma.booking.update({ where: { id: CHILD_C }, data: { status: "CANCELLED" } });
+
+          const settled = await raceBehindLockOne(handBackFirst ? [settleByCard, fail] : [fail, settleByCard], 2, "The press's claim and the undo should both queue on lock(1).");
+
+          expect(settled[handBackFirst ? 0 : 1]).toEqual(readyToPay(9_000, CARD_INTENT));
+          expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED", "CANCELLED"]);
+          await expect(captureApplied()).resolves.toMatchObject({ outcome: "settled" });
+        });
+
+        it.each([
+          ["the undo first", true],
+          ["the clean-up first", false],
+        ])("a retry fails at Stripe as the clean-up reaches its joiners' second deadline, %s: they are not cancelled, and their clock starts again", async (_label, undoFirst) => {
+          await twoJoinersToSettle({ earlier: false });
+          await prisma.groupBookingSettlement.create({
+            data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "FAILED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT },
+          });
+          await stripeMakesCardPayments();
+          hoursLater(49);
+          const fail = await pressAboutToFailAtStripe();
+
+          await raceBehindLockOne(undoFirst ? [fail, cleanUp] : [cleanUp, fail], 2, "The undo and the clean-up should both queue on lock(1).");
+          expect(await childStatuses()).toEqual(["PAYMENT_PENDING", "PAYMENT_PENDING"]);
+
+          hoursLater(49 + 47);
+          await cleanUp();
+          expect(await childStatuses()).toEqual(["PAYMENT_PENDING", "PAYMENT_PENDING"]);
+          hoursLater(49 + 49);
+          await cleanUp();
+          expect(await childStatuses()).toEqual(["CANCELLED", "CANCELLED"]);
+        });
+
         /** A press that stopped dead after claiming A ($45.00) and B ($0.00): beds held, and no settlement at all. */
         async function claimedThenStopped() {
           await child(CHILD_A, "CONFIRMED", 4_500);
@@ -1586,6 +1634,21 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           expect(await groupMoney()).toMatchObject({ settlement: openPayment(4_500, NEW_INTENT), children: ["CONFIRMED", "CONFIRMED"] });
         });
 
+        it("the clean-up reaches a group with no settlement before a payment is recorded: the beds go, the press is given no payment, and the next one claims them again", async () => {
+          await claimedThenStopped();
+          await everyPaymentReadsAsUnpaid();
+          const stripeSide = await stripeMakesCardPayments();
+          hoursLater(49);
+          const press = await pressHeldAtStripe(stripeSide);
+
+          const settled = await raceBehindLockOne([cleanUp, press], 2, "The clean-up and the attach should both queue on lock(1).");
+
+          expect(settled[1]).toEqual(refusedWith("GROUP_SETTLEMENT_TOTAL_CHANGED"));
+          expect(await childStatuses()).toEqual(["PAYMENT_PENDING", "CONFIRMED"]);
+          expect(await Promise.allSettled([settleByCard()])).toEqual([readyToPay(4_500, NEW_INTENT)]);
+          expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED"]);
+        });
+
         it("a bed is claimed again as the clean-up reaches a group with no payment: its clock has restarted, so it is kept", async () => {
           await claimedThenStopped();
           hoursLater(49);
@@ -1596,10 +1659,13 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
         });
 
         it.each([
-          ["a failed one", "FAILED"],
-          ["an abandoned one", "PENDING"],
-          ["a refunded one", "REFUNDED"],
-        ] as const)("a new payment replaces %s as the clean-up reaches it: the beds are kept and the new payment is not cancelled", async (_label, status) => {
+          ["a failed one", "FAILED", "the payment first", true],
+          ["a failed one", "FAILED", "the clean-up first", false],
+          ["an abandoned one", "PENDING", "the payment first", true],
+          ["an abandoned one", "PENDING", "the clean-up first", false],
+          ["a refunded one", "REFUNDED", "the payment first", true],
+          ["a refunded one", "REFUNDED", "the clean-up first", false],
+        ] as const)("a new payment replaces %s (%s) as the clean-up reaches it, %s: the beds are kept and the new payment is not cancelled", async (_label, status, _order, paymentFirst) => {
           await twoJoinersToSettle({ earlier: false });
           const cancelled = vi.mocked((await import("@/lib/stripe")).cancelPaymentIntentIfCancellable);
           await prisma.groupBookingSettlement.create({
@@ -1609,12 +1675,28 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           hoursLater(72);
           const press = await pressHeldAtStripe(stripeSide);
 
-          const settled = await raceBehindLockOne([press, cleanUp], 2, "The attach and the clean-up should both queue on lock(1).");
+          const settled = await raceBehindLockOne(paymentFirst ? [press, cleanUp] : [cleanUp, press], 2, "The attach and the clean-up should both queue on lock(1).");
 
-          expect(settled[0]).toEqual(readyToPay(9_000, NEW_INTENT));
-          expect(settled[1]).toMatchObject({ status: "fulfilled", value: { reaped: 0 } });
+          expect(settled[paymentFirst ? 0 : 1]).toEqual(readyToPay(9_000, NEW_INTENT));
+          expect(settled[paymentFirst ? 1 : 0]).toMatchObject({ status: "fulfilled", value: { reaped: 0 } });
           expect(await groupMoney()).toMatchObject({ settlement: openPayment(9_000, NEW_INTENT), children: ["CONFIRMED", "CONFIRMED"] });
           expect(cancelled).not.toHaveBeenCalledWith(NEW_INTENT);
+        });
+
+        it("the clean-up releases the group as a press waits to be handed its outstanding $90.00 payment: a new payment is started, never the one being cancelled", async () => {
+          await paymentToHandBack();
+          await joinedAt(CHILD_A, LONG_AGO);
+          await joinedAt(CHILD_B, LONG_AGO);
+          const cancelled = vi.mocked((await import("@/lib/stripe")).cancelPaymentIntentIfCancellable);
+          hoursLater(49);
+
+          const settled = await raceBehindLockOne([cleanUp, settleByCard], 2, "The clean-up and the press's claim should both queue on lock(1).");
+
+          expect(settled[0]).toMatchObject({ status: "fulfilled", value: { reaped: 1 } });
+          expect(settled[1]).toEqual(readyToPay(9_000, NEW_INTENT));
+          expect(cancelled).toHaveBeenCalledWith(CARD_INTENT);
+          expect(cancelled).not.toHaveBeenCalledWith(NEW_INTENT);
+          expect(await groupMoney()).toMatchObject({ settlement: openPayment(9_000, NEW_INTENT), children: ["CONFIRMED", "CONFIRMED"] });
         });
 
         it("another tab replaces the outstanding $90.00 payment after this press read it: the dropped payment is not handed back", async () => {

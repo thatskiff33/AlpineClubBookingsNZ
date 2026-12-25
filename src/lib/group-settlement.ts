@@ -111,7 +111,7 @@ import {
   settlementHasRefundHistory,
 } from "@/lib/group-settlement-card-payment";
 import type { ClubFormat } from "@/lib/club-format";
-import { releaseFailedCardClaim } from "@/lib/group-settlement-release";
+import { releaseFailedSettleClaim } from "@/lib/group-settlement-release";
 import {
   CHILD_FEE_SELECT,
   SETTLEABLE_CHILD_STATUSES,
@@ -332,7 +332,7 @@ export async function createGroupSettlementIntent(
     return await startCardPaymentForClaim({ group, claim, existingIntent, format });
   } catch (err) {
     // ALP-1126: no payment was started for the beds this press claimed.
-    await releaseFailedCardClaim({
+    await releaseFailedSettleClaim({
       groupBookingId: group.id,
       claimedIds: claim.claimedIds,
       settlementRead: group.settlement,
@@ -345,7 +345,7 @@ export async function createGroupSettlementIntent(
 /**
  * A card settle whose joiners' beds are claimed: hand back the outstanding
  * payment, or start a new one and record it. Whatever this throws, the caller
- * gives the claim back.
+ * gives the claim back, unless the settlement is on a payment for it by then.
  */
 async function startCardPaymentForClaim({
   group,
@@ -523,6 +523,7 @@ async function createGroupSettlementInvoice(
     amountCents: number;
     xeroInvoiceId: string | null;
     stripePaymentIntentId: string | null;
+    updatedAt: Date;
   } | null,
   format: ClubFormat
 ): Promise<GroupSettlementIntentResult> {
@@ -664,7 +665,16 @@ async function createGroupSettlementInvoice(
       { newAttempt: true, store: tx }
     );
     return { settlement, queued };
-  }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+  }, LOCK1_HOLDER_TRANSACTION_BUDGET).catch(async (err: unknown) => {
+    // ALP-1126: no invoice was raised for the beds this attempt claimed.
+    await releaseFailedSettleClaim({
+      groupBookingId,
+      claimedIds,
+      settlementRead: preLockSettlement,
+      format,
+    });
+    throw err;
+  });
   if (settled.paidCents !== undefined) {
     return { outcome: "already_settled", amountCents: settled.paidCents, childCount: 0 };
   }

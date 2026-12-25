@@ -499,9 +499,9 @@ children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
 FAILED after a second full window — a settlement retry always wins. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
 confirmed with no settlement recorded, which are reverted but, with no
-settlement to time a second window from, not cancelled. A card settle that could
-not start a payment reverts the children it had just confirmed itself
-(`INV-PAY-032`).
+settlement to time a second window from, not cancelled. A settle that could not
+start a payment, card or bank transfer, reverts the children it had just
+confirmed itself (`INV-PAY-032`).
 
 The same cron also resumes an organiser-cancel group cleanup interrupted by a
 crash (#1236). Cancelling the organiser booking is single-flight, so a

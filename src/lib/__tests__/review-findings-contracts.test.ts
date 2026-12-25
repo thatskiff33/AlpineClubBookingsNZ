@@ -821,7 +821,7 @@ describe("review finding source/schema contracts", () => {
         "async function releaseClaimWithNoSettlement",
         "async function expireReapedChildren",
       ],
-      ["src/lib/group-settlement-release.ts", "export async function releaseFailedCardClaim"],
+      ["src/lib/group-settlement-release.ts", "export async function releaseFailedSettleClaim"],
       ["src/lib/group-cancel.ts", "export async function settleGroupBookingOnOrganiserCancel"],
       // Cancel + quote hold-release crons.
       ["src/lib/booking-cancel.ts", "export async function cancelBooking"],

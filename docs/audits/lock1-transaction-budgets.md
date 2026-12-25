@@ -261,7 +261,7 @@ the opener's callback.
 | `lib/group-cancel.ts` | \$transaction | `settleGroupBookingOnOrganiserCancel#4` | direct | defaults | budget |
 | `lib/group-late-joiner.ts` | \$transaction | `releaseJoinersLeftBehindPaidSettlements#1` | direct | defaults | budget |
 | `lib/group-organiser-hand-back.ts` | \$transaction | `updateGroupHandBackAlertRecord#1` | direct | defaults | budget |
-| `lib/group-settlement-release.ts` | \$transaction | `releaseFailedCardClaim#1` | direct | shared budget | budget |
+| `lib/group-settlement-release.ts` | \$transaction | `releaseFailedSettleClaim#1` | direct | shared budget | budget |
 | `lib/group-settlement.ts` | \$transaction | `startCardPaymentForClaim#1` | direct | defaults | budget |
 | `lib/group-settlement.ts` | \$transaction | `createGroupSettlementInvoice#1` | direct | defaults | budget |
 | `lib/group-settlement.ts` | \$transaction | `commitChildrenToConfirmed#1` | direct | defaults | budget |

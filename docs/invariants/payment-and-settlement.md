@@ -2071,15 +2071,15 @@ and **`INV-PAY-147`** (slice evidence).
   expiry path: the `group-settlement-reaper` cron releases the beds when the
   group stays unpaid past its window (never past check-in), voids the open
   intent, and notifies the organiser and joiners, idempotently. A payment that
-  lands first, or has just been started, always wins: the deadline is asked
-  again of the settlement as locked (ALP-1126).
+  lands first always wins. So does one just recorded, or a bed claimed in the
+  last two hours: both are asked again under the lock (ALP-1126).
 - **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
   FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
   refunded payment can never settle it; and beds claimed with no settlement
-  recorded, timed from the latest claim ($0.00 joiners owe nothing and stay).
-- **A card settle that starts no payment gives back the joiners it claimed**, in
-  its own `lock(1)` step, unless the group is cancelled, paid, or on a payment it
-  did not read.
+  recorded, timed from the latest claim. $0.00 joiners owe nothing and stay.
+- **A settle that starts no payment, card or bank transfer, gives back the
+  joiners it claimed**, in its own `lock(1)` step, unless the group is cancelled,
+  paid, on a payment it did not read, or on an outstanding one for this total.
 - The organiser's email gives the released places' own total and never says that
   no money was taken: a payment can be taken and not yet recorded.
 - Pinned by `cron-group-settlement-reaper.test.ts`,
@@ -2098,6 +2098,7 @@ and **`INV-PAY-147`** (slice evidence).
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
   who joined before its clock last started: the row stays REFUNDED, so a later
   joiner would otherwise be cancelled on an old deadline.
+- A retry that starts no payment and gives its joiners back restarts the clock.
 
 ## INV-PAY-034
 
@@ -2302,14 +2303,14 @@ booking).
   refunded: a 409. The card's child commit refuses only once it has claimed a
   joiner; that claim rolls back. A card payment not attached is cancelled.
 - **Each re-totals the group.** A changed total is a 409 with no client secret;
-  the card row is written, so the next key differs. A payment is
-  handed back only while the row holds it and the total matches.
+  the card row is written, so the next key differs. A payment is handed back
+  only while the row is PENDING on it for that total.
   The attach replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
   PARTIALLY_REFUNDED.
 - **Every new attempt has its own idempotency key** (`settlementAttempt`: the
   row's intent and `updatedAt`). Two presses of one attempt share it.
 - **Left to the webhook's refund:** a payment processing or captured after the
-  read, once the settlement has left it or its total has changed.
+  read, once the settlement has left it or its total changed.
 - Pinned by `group-settlement.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 
