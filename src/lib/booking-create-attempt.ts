@@ -55,9 +55,13 @@ function whatThePressDid(status: string): string {
   return status === "WAITLISTED" || status === "WAITLIST_OFFERED" ? "joined the waitlist" : "made a booking";
 }
 
-/** `stay` is the first booking's own dates, worded for the club. */
-export function differentAttemptMessage(status: string, stay: string): string {
-  return `An earlier press on this page already ${whatThePressDid(status)} for ${stay}. This press was for something different, or at a different price. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
+/**
+ * `stay` is the first booking's own dates, worded for the club. `bookedFor` is its
+ * member's name, given only to an officer booking for somebody.
+ */
+export function differentAttemptMessage(status: string, stay: string, bookedFor: string | null = null): string {
+  const did = bookedFor ? `${whatThePressDid(status)} in ${bookedFor}'s name` : whatThePressDid(status);
+  return `An earlier press on this page already ${did} for ${stay}. This press was for something different, or at a different price. Nothing new was booked. ${OPEN_OR_PRESS_AGAIN}`;
 }
 
 export function endedAttemptMessage(how: BookingAttemptEnd): string {

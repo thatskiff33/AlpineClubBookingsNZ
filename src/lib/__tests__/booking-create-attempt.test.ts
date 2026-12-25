@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { NextRequest, NextResponse } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bookingAttemptSchema,
   BOOKING_ATTEMPT_DIFFERENT_CODE,
@@ -11,7 +12,8 @@ import {
   replySavedNothing,
   replySettlesKey,
 } from "@/lib/booking-create-attempt";
-import { fingerprintOf } from "@/lib/booking-create-replay";
+import { answerRepeatPresses, fingerprintOf } from "@/lib/booking-create-replay";
+import { stableDigest } from "@/lib/stable-digest";
 import { madeUpPressKey } from "./support/made-up-press-key";
 
 const KEY = madeUpPressKey(1);
@@ -78,6 +80,16 @@ describe("the wording", () => {
     );
   });
 
+  it.each([
+    ["PAYMENT_PENDING", "made a booking"],
+    ["DRAFT", "saved a draft"],
+    ["WAITLISTED", "joined the waitlist"],
+  ])("tells an officer whose name a %s press was in", (status, did) => {
+    expect(differentAttemptMessage(status, "3 Jul 2026 to 5 Jul 2026", "Ann Lee")).toContain(
+      `An earlier press on this page already ${did} in Ann Lee's name for 3 Jul 2026 to 5 Jul 2026. This press was`,
+    );
+  });
+
   it.each(["cancelled", "removed"] as const)("of a booking since %s offers a new one", (how) => {
     expect(endedAttemptMessage(how)).toBe(
       `An earlier press on this page went through, but what it made has since been ${how}. Nothing new was booked. Press again to make a new one.`,
@@ -103,7 +115,21 @@ describe("the attempt a page sends", () => {
   });
 });
 
+describe("answerRepeatPresses", () => {
+  it("still says too many requests when the handler fails after the limit was hit", async () => {
+    const limited = NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    const route = answerRepeatPresses(async (_request, press) => {
+      press.rateLimited = limited;
+      throw new Error("the body could not be read");
+    });
+    expect(await route(new NextRequest("http://localhost/api/bookings", { method: "POST" }))).toBe(limited);
+  });
+});
+
 describe("fingerprintOf", () => {
+  beforeEach(() => vi.stubEnv("AUTH_SECRET", "one-made-up-secret"));
+  afterEach(() => vi.unstubAllEnvs());
+
   const ask = {
     checkIn: new Date("2026-07-03T00:00:00.000Z"),
     checkOut: new Date("2026-07-05T00:00:00.000Z"),
@@ -116,6 +142,15 @@ describe("fingerprintOf", () => {
     const other = { ...ask.attempt, key: madeUpPressKey(2) };
     expect(fingerprintOf({ ...ask, attempt: other })).toBe(fingerprintOf(ask));
     expect(fingerprintOf({ ...ask, applyCreditCents: undefined })).toBe(fingerprintOf(ask));
+  });
+
+  it("cannot be worked out without the server's secret, and changes with it", () => {
+    const stored = fingerprintOf(ask);
+    const { quotedPriceCents, useCredit } = ask.attempt;
+    const plain = { ...ask, applyCreditCents: undefined, attempt: { quotedPriceCents, useCredit } };
+    expect(stored).not.toBe(stableDigest(JSON.parse(JSON.stringify(plain))));
+    vi.stubEnv("AUTH_SECRET", "another-made-up-secret");
+    expect(fingerprintOf(ask)).not.toBe(stored);
   });
 
   it("is the same whether or not the officer had to answer a warning first", () => {

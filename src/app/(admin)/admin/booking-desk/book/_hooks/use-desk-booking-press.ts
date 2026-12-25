@@ -23,15 +23,15 @@ export function useDeskBookingPress() {
     shown: Omit<BookingAttemptInput, "key">,
     draft: boolean,
   ): Promise<BookingReply> {
-    const attempt = startPress();
-    const reply = await postBooking({ ...payload, attempt: { ...shown, key: attempt.key } }, draft);
+    const { attempt, answered } = startPress(shown);
+    const reply = await postBooking({ ...payload, attempt }, draft);
     if (reply.kind === "saved") {
-      attempt.answered({ status: 200, data: { id: reply.id } });
+      answered({ status: 200, data: { id: reply.id } });
       return reply;
     }
     // Status 0: the reply was lost or could not be read.
     if (reply.status === 0) return reply;
-    const otherMayBeSaved = attempt.answered(reply);
+    const otherMayBeSaved = answered(reply);
     return otherMayBeSaved ? { ...reply, message: draft ? DRAFT_SERVER_UNCONFIRMED : CREATE_SERVER_UNCONFIRMED } : reply;
   };
 }

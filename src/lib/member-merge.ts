@@ -1280,6 +1280,8 @@ const GENERIC_KEYED_RESOLVERS: readonly {
   // #3366: one association row per (organisation, person), so two people merged
   // into one keep the master's attachment to a school they were both listed on.
   { spec: "OrganisationContact.member", delegate: "organisationContact", memberColumn: "memberId", keys: [["organisationId"]] },
+  // ALP-1093: a dropped row only stops answering the loser's old press; its booking stays.
+  { spec: "BookingCreateRequest.requestedBy", delegate: "bookingCreateRequest", memberColumn: "requestedById", keys: [["requestKey"]] },
 ];
 
 /**

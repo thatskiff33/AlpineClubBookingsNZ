@@ -18,6 +18,8 @@ CREATE INDEX "BookingCreateRequest_bookingId_idx" ON "BookingCreateRequest"("boo
 
 CREATE UNIQUE INDEX "BookingCreateRequest_requestedById_requestKey_key" ON "BookingCreateRequest"("requestedById", "requestKey");
 
-ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_requestedById_fkey" FOREIGN KEY ("requestedById") REFERENCES "Member"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
+-- Booking before Member, the order a member merge locks their rows in. The other
+-- order could deadlock with a merge the draining release is running.
 ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_bookingId_fkey" FOREIGN KEY ("bookingId") REFERENCES "Booking"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE "BookingCreateRequest" ADD CONSTRAINT "BookingCreateRequest_requestedById_fkey" FOREIGN KEY ("requestedById") REFERENCES "Member"("id") ON DELETE CASCADE ON UPDATE CASCADE;

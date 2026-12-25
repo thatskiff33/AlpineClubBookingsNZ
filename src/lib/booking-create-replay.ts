@@ -1,7 +1,9 @@
+import { createHmac } from "node:crypto";
+
 import type { BookingStatus, Prisma } from "@prisma/client";
 import { NextResponse, type NextRequest } from "next/server";
 import { isAdditionalAskRetiredBookingStatus } from "@/lib/additional-payment-chase";
-import { readBookingAmountOwed } from "@/lib/booking-amount-owed";
+import { readBookingOwnDueCents } from "@/lib/booking-amount-owed";
 import {
   BOOKING_ATTEMPT_DIFFERENT_CODE,
   BOOKING_ATTEMPT_ENDED_CODE,
@@ -11,10 +13,11 @@ import {
   type BookingAttemptInput,
   type SavedBookingReply,
 } from "@/lib/booking-create-attempt";
-import { isBookingOwnAmountOwed } from "@/lib/booking-status";
+import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import { formatStayDate, type ClubDateFormat } from "@/lib/club-time";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { requireAuthSecret } from "@/lib/runtime-config";
 import { stableDigest } from "@/lib/stable-digest";
 
 /**
@@ -42,7 +45,9 @@ export interface BookingCreateAttempt {
 type EarlierPress =
   | { type: "replay"; bookingId: string }
   | { type: "ended"; how: BookingAttemptEnd; bookingId: string | null }
-  | { type: "different"; bookingId: string; status: BookingStatus; checkIn: Date; checkOut: Date };
+  | { type: "different"; bookingId: string; status: BookingStatus; checkIn: Date; checkOut: Date; ownerName: string };
+
+const MISSING_SECRET_ERROR = "AUTH_SECRET or NEXTAUTH_SECRET is required to recognise a repeated booking press";
 
 /**
  * What a press asked for: the whole parsed request, with the price and credit
@@ -52,6 +57,10 @@ type EarlierPress =
  * whose first press was answered is not asked again, and sends none.
  * As JSON first: the digest sorts plain objects and would read every parsed
  * `Date` as an empty one, so two stays would look the same.
+ * Keyed with the server's secret: the row outlives an anonymised party, and
+ * nobody holding a copy of the database may test guesses at the names or note in
+ * it. After a change of secret a repeat of an older press is refused as
+ * different, which is safe: it books nothing and names the first booking.
  */
 export function fingerprintOf(
   ask: Readonly<Record<string, unknown>> & { attempt?: BookingAttemptInput },
@@ -64,7 +73,9 @@ export function fingerprintOf(
     adultMemberHostingReason: undefined,
     attempt: { quotedPriceCents, useCredit },
   };
-  return stableDigest(JSON.parse(JSON.stringify(asked)));
+  return createHmac("sha256", requireAuthSecret(MISSING_SECRET_ERROR))
+    .update(`booking-create-press:${stableDigest(JSON.parse(JSON.stringify(asked)))}`)
+    .digest("hex");
 }
 
 function howItEnded(booking: {
@@ -94,6 +105,7 @@ export async function lookUpAttempt(
           deletedAt: true,
           checkIn: true,
           checkOut: true,
+          ...BOOKING_OWNER_NAME_SELECT,
           modifications: { select: { id: true }, take: 1 },
         },
       },
@@ -112,6 +124,7 @@ export async function lookUpAttempt(
         status: booking.status,
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
+        ownerName: bookingOwnerName(booking),
       };
 }
 
@@ -149,8 +162,8 @@ export async function recordAttempt(
 export interface BookingCreatePress {
   /** The 429, held until look 1: a repeat is answered even over the limit. */
   rateLimited: Response | null;
-  /** Set by look 1, with the club's format for wording an answer later. */
-  keyed?: { attempt: BookingCreateAttempt; format: ClubDateFormat };
+  /** Set by look 1, with what wording an answer later needs. */
+  keyed?: { attempt: BookingCreateAttempt; onBehalf: boolean; format: ClubDateFormat };
   /** Look 1 answered, so the handler's response is final. */
   answered?: boolean;
 }
@@ -176,14 +189,17 @@ async function replayResponse(bookingId: string): Promise<Response> {
     id: booking.id,
     status: booking.status,
     replay: {
-      amountOwedCents: isBookingOwnAmountOwed(booking) ? (await readBookingAmountOwed(booking)).dueCents : 0,
+      amountOwedCents: await readBookingOwnDueCents(booking),
       hasGroup: booking.groupBookingAsOrganiser !== null,
     },
   };
   return NextResponse.json(answer, { status: 200 });
 }
 
-async function answerForEarlierPress(earlier: EarlierPress, format: ClubDateFormat): Promise<Response> {
+async function answerForEarlierPress(
+  earlier: EarlierPress,
+  { onBehalf, format }: { onBehalf: boolean; format: ClubDateFormat },
+): Promise<Response> {
   if (earlier.type === "replay") return replayResponse(earlier.bookingId);
   if (earlier.type === "ended") {
     return NextResponse.json(
@@ -192,8 +208,11 @@ async function answerForEarlierPress(earlier: EarlierPress, format: ClubDateForm
     );
   }
   const stay = [earlier.checkIn, earlier.checkOut].map((day) => formatStayDate(day.toISOString(), format)).join(" to ");
+  // The desk keeps its key across a change of member, so its officer has to be
+  // told whose booking this is. A member's own press is never given a name.
+  const error = differentAttemptMessage(earlier.status, stay, onBehalf ? earlier.ownerName : null);
   return NextResponse.json(
-    { error: differentAttemptMessage(earlier.status, stay), code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
+    { error, code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: earlier.bookingId },
     { status: 409 },
   );
 }
@@ -207,6 +226,8 @@ export async function lookBeforeCreate(
   input: {
     requestedById: string;
     ask: Parameters<typeof fingerprintOf>[0];
+    /** A booking officer, allowed for and booking for a member. */
+    onBehalf: boolean;
     format: ClubDateFormat;
   },
 ): Promise<Response | null> {
@@ -216,10 +237,10 @@ export async function lookBeforeCreate(
     requestKey: input.ask.attempt.key,
     fingerprint: fingerprintOf(input.ask),
   };
-  press.keyed = { attempt, format: input.format };
+  press.keyed = { attempt, onBehalf: input.onBehalf, format: input.format };
   const earlier = await lookUpAttempt(prisma, attempt);
   if (!earlier) return press.rateLimited;
-  const answer = await answerForEarlierPress(earlier, input.format);
+  const answer = await answerForEarlierPress(earlier, input);
   press.answered = true;
   return answer;
 }
@@ -229,7 +250,7 @@ async function lookOnceMore(press: BookingCreatePress): Promise<Response | null>
   if (!press.keyed) return null;
   try {
     const earlier = await lookUpAttempt(prisma, press.keyed.attempt);
-    return earlier && (await answerForEarlierPress(earlier, press.keyed.format));
+    return earlier && (await answerForEarlierPress(earlier, press.keyed));
   } catch (err) {
     logger.error({ err }, "Could not check whether an earlier press made this booking");
     return null;
@@ -255,7 +276,7 @@ export function answerRepeatPresses(
       return response.ok ? response : ((await lookOnceMore(press)) ?? response);
     } catch (err) {
       if (err instanceof BookingCreateReplayError && press.keyed) {
-        return answerForEarlierPress(err.earlier, press.keyed.format);
+        return answerForEarlierPress(err.earlier, press.keyed);
       }
       const answer = press.rateLimited ?? (await lookOnceMore(press));
       if (answer) return answer;

@@ -210,11 +210,12 @@ export const MEMBER_MERGE_RELATION_SPECS: readonly MemberMergeRelationSpec[] = [
   // BookingChangeRequest.
   spec("NewBookingPolicyExceptionRequest", "requestedBy", "requestedByMemberId", "move"),
   spec("NewBookingPolicyExceptionRequest", "reviewedBy", "reviewedByMemberId", "move"),
-  // ALP-1093: which booking a press made (INV-PAY-181). The key is a random
-  // UUID the page minted, so two members' rows meet on the unique pair only for
-  // a hand-made request or one open page used by both accounts; the merge then
-  // rolls back whole.
-  spec("BookingCreateRequest", "requestedBy", "requestedById", "move"),
+  // ALP-1093: which booking a press made (INV-PAY-181). Keys are random, so both
+  // members hold the same one only when one open page was used by both accounts,
+  // or for a hand-made request.
+  spec("BookingCreateRequest", "requestedBy", "requestedById", "resolve", {
+    note: "@@unique(requestedById,requestKey); keep master's press on collision",
+  }),
   // #2263: who submitted an authenticated whole-lodge booking request. A
   // nullable SetNull attribution column with no member unique constraint —
   // the same shape as BookingChangeRequest.requestedByMemberId above — so it

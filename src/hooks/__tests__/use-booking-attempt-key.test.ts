@@ -2,7 +2,7 @@
 
 /** ALP-1093 (`INV-PAY-181`): two presses of one page that overlap, whichever reply comes first. */
 import { renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useBookingAttemptKey } from "@/hooks/use-booking-attempt-key";
 import { BOOKING_ATTEMPT_DIFFERENT_CODE, BOOKING_CREATE_CONTENDED_CODE } from "@/lib/booking-create-attempt";
 
@@ -10,19 +10,26 @@ const SAVED = { status: 201, data: { id: "booking-1" } };
 const REFUSED = { status: 409, data: { error: "Not on those dates." } };
 const BUSY = { status: 503, data: { code: BOOKING_CREATE_CONTENDED_CODE } };
 
-const page = () => renderHook(() => useBookingAttemptKey()).result.current;
+const SHOWN = { quotedPriceCents: 24_000, useCredit: false };
+
+function page() {
+  const startPress = renderHook(() => useBookingAttemptKey()).result.current;
+  return () => startPress(SHOWN);
+}
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("useBookingAttemptKey", () => {
   it("a late reply for a finished key leaves the next press's key alone", () => {
     const startPress = page();
     const [first, second] = [startPress(), startPress()];
-    expect(second.key).toBe(first.key);
+    expect(second.attempt).toEqual(first.attempt);
     first.answered(SAVED);
 
     const third = startPress();
-    expect(third.key).not.toBe(first.key);
+    expect(third.attempt?.key).not.toBe(first.attempt?.key);
     second.answered({ status: 409, data: { code: BOOKING_ATTEMPT_DIFFERENT_CODE, bookingId: "booking-1" } });
-    expect(startPress().key).toBe(third.key);
+    expect(startPress().attempt?.key).toBe(third.attempt?.key);
   });
 
   it("a refusal does not vouch for a press that started after it and never answered", () => {
@@ -62,5 +69,19 @@ describe("useBookingAttemptKey", () => {
     startPress().answered(REFUSED);
     expect(startPress().answered(BUSY)).toBe(false);
     expect(startPress().answered(BUSY)).toBe(false);
+  });
+
+  it("sends what the page was showing with its key", () => {
+    expect(page()().attempt).toEqual({ ...SHOWN, key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  });
+
+  it.each([["no randomUUID", {}], ["no crypto at all", undefined]])("with %s, as over plain HTTP, presses without a key and still doubts a busy reply after a lost one", (_name, crypto) => {
+    vi.stubGlobal("crypto", crypto);
+    const startPress = page();
+    const first = startPress();
+    expect(first.attempt).toBeUndefined();
+    expect(first.answered(BUSY)).toBe(false);
+    startPress();
+    expect(startPress().answered(BUSY)).toBe(true);
   });
 });

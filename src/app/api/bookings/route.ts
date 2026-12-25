@@ -298,6 +298,7 @@ export const POST = answerRepeatPresses(async function POST(request: NextRequest
   const earlier = await lookBeforeCreate(press, {
     requestedById: session.user.id,
     ask: arrivesAsMcpConnection(request) ? ask : { ...ask, attempt: sentAttempt },
+    onBehalf: isAuthorizedOnBehalf,
     format,
   });
   if (earlier) return earlier;

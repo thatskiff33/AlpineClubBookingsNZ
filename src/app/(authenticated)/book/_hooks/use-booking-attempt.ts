@@ -28,17 +28,17 @@ export function useBookingAttempt(store: AttemptKeyStore) {
     body: Record<string, unknown>,
     shown: Omit<BookingAttemptInput, "key">,
   ): Promise<PressReply> {
-    const attempt = startPress();
+    const { attempt, answered } = startPress(shown);
     const res = await fetch("/api/bookings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, attempt: { ...shown, key: attempt.key } }),
+      body: JSON.stringify({ ...body, attempt }),
     });
     const data = await readJsonOrNull(res);
     // A gateway's error page, or a 200 with no booking id. Never `/bookings/undefined`.
     if (!data || (res.ok && typeof data.id !== "string")) return null;
 
-    const otherMayBeSaved = attempt.answered({ status: res.status, data });
+    const otherMayBeSaved = answered({ status: res.status, data });
     if (res.ok) return { booking: data as unknown as SavedBookingReply };
     return { booking: null, data, serverFault: createServerFault(write, res.status, data, otherMayBeSaved) };
   };
