@@ -3724,7 +3724,10 @@ records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
 body to replay as exhausted, and a non-production copy's withheld email as held
-back, needing nothing.
+back, needing nothing. An email that may already have arrived (`UNCONFIRMED` at
+the retry ceiling, `INV-INT-043`) shows as `unconfirmed`: told, but with
+`needsOperatorAction: true`, because an officer must check with the member
+before pressing Try again (ALP-1124).
 A booking carrying the per-booking "No emails" switch (#2258) is excluded from
 waitlist candidacy, so no NEW offer is made to a member who would not be told.
 The exclusion is not retroactive: a switch turned on while an offer is already
@@ -3845,8 +3848,11 @@ that has just moved on (the "No emails" switch is set without lock(1) too, so
 the restart's read of it can be stale by a moment; the only effect is an
 extended window for an email then withheld). A lapsed offer counts as never
 told when its offer email's row is not told, whatever else remains (a
-`FAILED` row at that moment, or a bounce reported for that email after
-`SENT`), or, with
+`FAILED` row at that moment, unless it may already have arrived
+(`UNCONFIRMED` at the ceiling, ALP-1124; this includes one an officer's Try
+again had requeued and nothing had sent again, because the lapse retires it to
+the ceiling first and the first copy may still have arrived), or a bounce
+reported for that email after `SENT`), or, with
 no row, when its notice still stands or passed its cut-off unsent; an offer
 made before #5433, which wrote neither, counts as told. Such a lapse sends no
 "offer expired" email; the revert, the re-offer pass and its rotation are
@@ -5783,6 +5789,25 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   withdrawn mark takes the note and retires the link (audited; a failed
   withdrawal alerts); a PARTIAL row naming no note and an unreadable amount
   are refused (Mark non-replayable)
+  a FAILED or PARTIAL reversal invoice of a failed card refund, not yet linked
+  (ALP-1102, INV-INT-054): the mark needs the number of the invoice made in
+  Xero, checked there first and then linked, or the officer's word that none was
+  made; refused, nothing written, when the row changed since the read, a retry
+  is running, or the invoice is recorded for something else. Resolved without
+  either (an older release) -> still on the active failure list, still counted
+  as on its way, until an officer says. None made -> a number, if the invoice
+  turns up; a number is final; the first mark and reason stay. None made ->
+  neither, when the app's own stalled run comes back with an invoice: the row
+  asks again, naming it (`recordCreatedReversalInvoice`)
+RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
+  run whose invoice Xero made and the app could not record, in the write that
+  names it; another run's claim on the row ends there. No Retry, Requeue or Retry
+  all; Mark failed and the stale reset keep the code -> an officer's answer
+  clears it ("none was made", or another number, only once Xero shows the named
+  invoice voided or deleted, or it is another failed refund's), or a run that
+  records its invoice does
+RUNNING -> FAILED when a run finds its close already has another reversal on
+  record: Retry finishes that one, making no second invoice
   the create's own call, stalled past a Mark failed and a resolve recording a
   note, then answers (#4426): its note is recorded only under a
   guarded claim refusing a row whose resolve recorded a note -> lost:
@@ -5822,6 +5847,10 @@ voided or retired card refund note, unanswered -> answered `fresh-note`,
   `none-needed` -> unanswered, its reason kept and shown, when a card refund on
   the payment fails and the app cannot tell which refund the answer was about,
   or when the nightly check finds the answer overtaken (`readOutlivedNoneNeeded`);
+  any answer -> unanswered, for the money it did not settle, when an officer gives
+  the number of a failed refund's reversal invoice (`askAgainForReturnedMoney`,
+  `INV-INT-054`), what "a new note" and "already made" settled staying off the
+  note's amount for good (`cardRefundVoidSettledCents`);
   `none-needed` is refused (409) while such a refund is still being put right and
   another note covers part of it, and so is either other answer there when
   another voided note is left holding less than its share. No

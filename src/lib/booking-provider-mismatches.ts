@@ -462,9 +462,9 @@ export async function getBookingProviderMismatches(
     if (deliveries.get(booking.id)?.needsOperatorAction) {
       mismatches.push({
         id: "waitlist-offer-email-failed",
-        label: "Waitlist offer email undelivered",
+        label: "Waitlist offer email needs checking",
         description:
-          "A place has been offered, but the offer email is missing, bounced, exhausted its retries, or was withheld because the booking is set to send no emails — the member may not know their offer is ticking down.",
+          "A place has been offered, but the offer email is missing, bounced, exhausted its retries, may already have arrived, or was withheld because the booking is set to send no emails — the member may not know their offer is ticking down.",
         href: adminHref("waitlist"),
         linkLabel: "Open waitlist queue",
       });

@@ -549,7 +549,7 @@ let f: CardRefundVoidRaceFixture;
 
         await sentAgain(4_000);
         expect(await f.gap()).toMatchObject({ uncoveredCents: 4_000, awaitingOfficerCents: 4_000, noneNeededCents: 0, cardNoteRaisableCents: 0 });
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
         // Nothing holds back the refund after that.
         await f.cardRefund(2_500);
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 2_500 });
@@ -562,7 +562,7 @@ let f: CardRefundVoidRaceFixture;
         await olderReleaseRecordsFailure(2);
         expect(await f.gap()).toMatchObject({ uncoveredCents: 1_000, noneNeededCents: 1_000 });
         expect(await markSpares()).toBe(1);
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
         await f.cardRefund(3_000);
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 4_000, cardNoteRaisableCents: 0 });
       });
@@ -575,7 +575,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.asked()).toEqual([]);
 
         expect(await markSpares()).toBe(1);
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, answeredBefore: { answer: "none-needed", reason: REASON } })]);
         // It holds that $25 at most: the refund after it is raised.
         await f.cardRefund(3_000);
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 3_000 });
@@ -599,7 +599,7 @@ let f: CardRefundVoidRaceFixture;
         await fortyAnswered(2_000);
         await f.note({ id: `${P}-older`, cents: 1_500 });
         expect(await markSpares()).toBe(1);
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, answeredBefore: { answer: "none-needed", reason: REASON } })]);
         await f.cardRefund(2_500);
         expect(await f.gap()).toMatchObject({ awaitingOfficerCents: 2_500, cardNoteRaisableCents: 2_500 });
       });
@@ -612,7 +612,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.gap()).toMatchObject({ uncoveredCents: 0 });
         expect(await markSpares()).toBe(1);
         await f.setRefundedTotal(5_000);
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 1_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
       });
 
       describe("an answer about another note, before the nightly run", () => {
@@ -631,7 +631,7 @@ let f: CardRefundVoidRaceFixture;
           // The $40 goes back again: an officer is asked about each, and nothing is raised for either by itself.
           await f.cardRefund(4_000);
           expect(await f.gap()).toMatchObject({ uncoveredCents: 7_000, awaitingOfficerCents: 7_000, cardNoteRaisableCents: 0 });
-          expect(await f.asked()).toEqual(expect.arrayContaining([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } }), expect.objectContaining({ heldCents: 3_000, noneNeededBefore: null })]));
+          expect(await f.asked()).toEqual(expect.arrayContaining([expect.objectContaining({ heldCents: 4_000, answeredBefore: { answer: "none-needed", reason: REASON } }), expect.objectContaining({ heldCents: 3_000, answeredBefore: null })]));
           await f.answer(`${P}-n30`, picked);
           expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000 })]);
         });
@@ -660,7 +660,7 @@ let f: CardRefundVoidRaceFixture;
           expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
           expect(await markSpares()).toBe(1);
           await f.cardRefund(4_000);
-          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, noneNeededBefore: { reason: REASON } })]);
+          expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 4_000, answeredBefore: { answer: "none-needed", reason: REASON } })]);
         });
       });
 
@@ -683,8 +683,12 @@ let f: CardRefundVoidRaceFixture;
         const reversal = await f.prisma.xeroSyncOperation.create({ data: f.reversalRow(4_000, "PENDING") });
         expect(await markSpares()).toBe(0);
         expect(await outcomeOf(`${P}-n40`)).toBe("none-needed");
-        // Resolved by hand, that reversal never comes, and must not hold the nightly run off for ever.
+        // Resolved by hand, that reversal may still have been made in Xero (ALP-1102). Once an officer
+        // says it was not, it never comes, and must not hold the nightly run off for ever.
         await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { status: "FAILED", manuallyResolvedAt: new Date(NOW.getTime() - 24 * 60 * 60_000) } });
+        expect(await markSpares()).toBe(0);
+        const { responsePayloadStating } = await import("@/lib/xero-card-refund-reversal-outbox");
+        await f.prisma.xeroSyncOperation.update({ where: { id: reversal.id }, data: { responsePayload: responsePayloadStating(null, { noneMadeAt: NOW }) } });
         expect(await markSpares()).toBe(1);
         expect(await outcomeOf(`${P}-n40`)).toBe("spare");
       });
@@ -719,7 +723,7 @@ let f: CardRefundVoidRaceFixture;
         expect(await f.linkOf(`${P}-n40`)).toEqual(before);
 
         expect(await markSpares()).toBe(1);
-        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, noneNeededBefore: { reason: REASON } })]);
+        expect(await f.asked()).toEqual([expect.objectContaining({ heldCents: 2_500, answeredBefore: { answer: "none-needed", reason: REASON } })]);
       });
 
       it("the nightly job itself reaches the payment, though its other notes cover it and no list names it", async () => {

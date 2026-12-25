@@ -21,6 +21,7 @@ import { AWAITS_REFUND_NOTE_ANSWER_LABEL } from "@/lib/bank-refund-void-follow-u
 import { redactSensitiveText } from "@/lib/redact-sensitive-json"
 import { summarizeXeroOperation } from "@/lib/xero-operation-summaries"
 import { failureStateAfterStatusChange, isResolvedInXero, resolutionLabel } from "@/lib/xero-operation-resolution"
+import { resolvedReversalActionLabel } from "@/lib/xero-resolve-reversal-copy"
 import { CREDIT_NOTE_SPENT_OUTSIDE_APP_CODE } from "@/lib/xero-credit-note-spent-outside-app"
 import { resetXeroOperationsDatasetSearchParams } from "@/lib/admin-dataset-reset-state"
 import { useClubTime } from "@/components/club-time-provider"
@@ -42,6 +43,7 @@ import { xeroListQuery } from "./xero-list-query"
 import type { SkippedOperation, XeroOperation } from "./types"
 import { useClubFormat } from "@/components/club-format-provider"
 import { XeroFailureExplanation } from "@/components/admin/xero-failure-explanation"
+import { ResolvedReversalQuestion } from "./resolved-reversal-question"
 import { useResolveOperation } from "./use-resolve-operation"
 import {
   ADMIN_LIST_DEFAULT_PAGE_SIZE,
@@ -244,7 +246,7 @@ export function OperationsPanel({
     }
   }, [clearActionError, failAction, operationsQuery])
 
-  const { resolveOperation, resolveWithNoteDialog } = useResolveOperation({
+  const { resolveOperation, resolveDialogs } = useResolveOperation({
     prompt,
     failAction,
     clearActionError,
@@ -396,7 +398,7 @@ export function OperationsPanel({
     >
       <div className="space-y-4">
         {confirmDialog}
-        {resolveWithNoteDialog}
+        {resolveDialogs}
         {loadError ? <p className="text-sm text-danger">{loadError}</p> : null}
         <details className="rounded-md border bg-muted p-3 text-xs text-muted-foreground">
           <summary className="cursor-pointer font-medium text-foreground">What do these statuses mean?</summary>
@@ -406,7 +408,7 @@ export function OperationsPanel({
             <li><span className="font-medium">WAITING_PAYMENT</span> — paused until the related payment settles. No action needed.</li>
             <li><span className="font-medium">SUCCEEDED</span> — completed in Xero. No action needed.</li>
             <li><span className="font-medium">PARTIAL</span> — some steps succeeded; retry to finish the rest.</li>
-            <li><span className="font-medium">FAILED</span> — could not complete. Open the row for the error, fix the cause if needed, then Retry. Use &ldquo;Retry Active Failed&rdquo; to requeue all replayable failures. Choosing Failed also picks &ldquo;Active only&rdquo; under Failure, so rows already repaired, superseded or marked resolved stay out of the way; &ldquo;Show them&rdquo; brings them back.</li>
+            <li><span className="font-medium">FAILED</span> — could not complete. Open the row for the error, fix the cause if needed, then Retry. Use &ldquo;Retry Active Failed&rdquo; to requeue all replayable failures. Choosing Failed also picks &ldquo;Active only&rdquo; under Failure, so rows already repaired, superseded or marked resolved stay out of the way, except a failed card refund&apos;s reversal nobody has said was made in Xero; &ldquo;Show them&rdquo; brings them back.</li>
           </ul>
         </details>
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
@@ -602,9 +604,16 @@ export function OperationItem({
       ) : null}
       {operation.failureStateReason && operation.status === "FAILED" && !resolved ? <p className="text-xs text-muted-foreground">{operation.failureStateReason}</p> : null}
       {resolved ? (
-        <p className="text-xs text-success">
-          {resolutionLabel(operation.manuallyResolvedReason)}{operation.manuallyResolvedReason ? `: ${operation.manuallyResolvedReason}` : ""}
-        </p>
+        <>
+          <p className="text-xs text-success">
+            {resolutionLabel(operation.manuallyResolvedReason)}{operation.manuallyResolvedReason ? `: ${operation.manuallyResolvedReason}` : ""}
+          </p>
+          <ResolvedReversalQuestion operation={operation}>
+            <ViewOnlyActionButton canEdit={canEdit} describeReason={false} variant="outline" size="sm" onClick={onResolve} disabled={resolving}>
+              {resolving ? "Recording..." : resolvedReversalActionLabel(operation.reversalSaidNoneMade)}
+            </ViewOnlyActionButton>
+          </ResolvedReversalQuestion>
+        </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {operation.supported && operation.failureState !== "REPAIRED" && operation.failureState !== "SUPERSEDED" ? (

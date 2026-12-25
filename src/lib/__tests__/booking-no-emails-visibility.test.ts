@@ -66,6 +66,7 @@ function emailLog(overrides: Record<string, unknown> = {}) {
     status: "SENT",
     attempts: 1,
     lastAttemptAt: OFFERED_AT,
+    handoverState: null,
     errorMessage: null,
     createdAt: OFFERED_AT,
     htmlBody: null,
@@ -226,5 +227,33 @@ describe("the board reads the offer email's row by the owed notices' rule (#5433
 
     expect(delivery.retryState).toBe(retryState);
     expect(delivery.needsOperatorAction).toBe(needsOperatorAction);
+  });
+});
+
+describe("an offer email that may already have arrived is not shown as one that never went (ALP-1124)", () => {
+  /** The database's own behaviour: a column the reader does not select is not in the row it gets. */
+  const answerSelectedColumnsOf = (row: Record<string, unknown>) =>
+    mocks.emailLogFindMany.mockImplementation(async ({ select }: { select: Record<string, boolean> }) => [
+      Object.fromEntries(Object.entries(row).filter(([column]) => select[column])),
+    ]);
+  const read = async () =>
+    (await getWaitlistOfferEmailDeliveries([booking({ offerExpiresAt: liveOfferExpiry() })])).get("bk_1")!;
+
+  it.each([
+    ["flagged by the stranded-email sweep", "Delivery not confirmed: the app stopped while sending this email (#5298)."],
+    ["flagged again after an officer's Try again failed (ALP-1121)", "421 try later"],
+  ])("reads a row %s as unconfirmed, and still asks an officer to check", async (_case, errorMessage) => {
+    answerSelectedColumnsOf(emailLog({ status: "FAILED", attempts: 3, handoverState: "UNCONFIRMED", errorMessage }));
+
+    expect(await read()).toMatchObject({ status: "FAILED", retryState: "unconfirmed", needsOperatorAction: true });
+  });
+
+  it.each([
+    ["once an officer's Try again has requeued it, as retrying", { attempts: 2, handoverState: "UNCONFIRMED", bookingRetryHtmlBody: "<p>offer</p>" }, "retrying", false],
+    ["that ran out of retries having never reached the mail server, as exhausted", { attempts: 3, handoverState: "PENDING" }, "exhausted", true],
+  ])("reads a row %s", async (_case, row, retryState, needsOperatorAction) => {
+    answerSelectedColumnsOf(emailLog({ status: "FAILED", bookingRetryHtmlBody: null, ...row }));
+
+    expect(await read()).toMatchObject({ retryState, needsOperatorAction });
   });
 });
