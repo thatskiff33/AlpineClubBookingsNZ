@@ -749,6 +749,8 @@ describe("redact-sensitive-json", () => {
       "secret: password: hush",
       "Authorization: Basic abc'Authorization: Basic hush:x",
       "Authorization: Basic abc'Proxy-Authorization: Basic hush:x",
+      "Authorization: Basic abc'X_Authorization: Basic hush:x",
+      'login\\npassword: abc\\n"Authorization": "Basic p@hush x',
       "newPassword=x]token: [hush",
       "secret: 'x]token: \"hush",
       "secret: x]token: \"y\"hush",
@@ -789,7 +791,7 @@ describe("redact-sensitive-json", () => {
 
     it.each([
       "a-", "a-a", "newPassword", "password-", "secretary-", "x-newPassword: ", "secret: ", "secret={", "password=a[", "password: password:,",
-      'Bearer "a.', "token: Bearer p@ss", 'token: Bearer "', "token: Bearer (", "token=a.", '"', "'", "\\",
+      'Bearer "a.', "token: Bearer p@ss", 'token: Bearer "', "token: Bearer (", "token=a.", "'authorization", "authorization'", '"', "'", "\\",
     ])("reads a long line of %j without stalling", (part) => {
       const started = process.hrtime.bigint();
       for (const start of ["", "token: Bearer ", 'Authorization: Bearer "', "newPassword="]) {
