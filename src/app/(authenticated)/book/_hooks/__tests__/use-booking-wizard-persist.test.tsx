@@ -9,6 +9,7 @@
  * exactly what following a link out of `/book` and back does.
  */
 import { act, renderHook, waitFor } from "@/lib/__tests__/support/club-time-render";
+import { madeUpPressKey } from "@/lib/__tests__/support/made-up-press-key";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearWizardWork,
@@ -103,6 +104,7 @@ function savedWork(overrides: Partial<SavedWizardWork> = {}): SavedWizardWork {
     selectedWorkPartyEventId: null,
     waitlistAlternateLodgeIds: [],
     selfSeedSettled: true,
+    attemptKey: null,
     ...overrides,
   };
 }
@@ -524,6 +526,20 @@ describe("the booking wizard keeps the member's work in this tab (#4950)", () =>
     expect(result.current.guests).not.toContainEqual(FRIEND);
     expect(result.current.restoredWorkNotice).toBeNull();
     expect(loadWizardWork("member-1")?.checkIn).toBe(CHECK_IN);
+  });
+
+  // ALP-1093: the key of a press whose reply was lost still finds its booking.
+  it("takes over an unanswered press's key on a ?workParty= visit", async () => {
+    navigation.searchParams = new URLSearchParams("workParty=wp-1");
+    const attemptKey = madeUpPressKey(1);
+    saveWizardWork(savedWork({ attemptKey }));
+    stubFetch({
+      workPartyJoin: { lodgeId: "lodge-a", checkIn: "2026-09-05", checkOut: "2026-09-08" },
+    });
+    const { result } = renderHook(() => useBookingWizard());
+
+    await waitFor(() => expect(result.current.checkIn).toBe("2026-09-05"));
+    await waitFor(() => expect(storedRecord()).toMatchObject({ checkIn: "2026-09-05", attemptKey }));
   });
 
   // #5148: a Join visit keeps its OWN work, so the profile detour

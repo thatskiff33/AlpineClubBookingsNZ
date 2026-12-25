@@ -182,6 +182,7 @@ export const PRIVACY_RETENTION_CLASSIFICATION = {
   BookingModification: "personal",
   EditReviewChargeRaiseClaim: "personal",
   BookingChangeRequest: "personal",
+  BookingCreateRequest: "personal",
   PolicyExceptionReservationNight: "personal",
   NewBookingPolicyExceptionRequest: "personal",
   EmailLog: "personal",

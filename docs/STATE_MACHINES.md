@@ -5978,8 +5978,9 @@ late change capture KEPT on a cancelled, invoiced booking (the #3639 task
     RUNNING or carrying a stored decision
   gap check: pays the gap invoice only from cash no receipt row claims and no
     supplementary invoice records, never the credit-release sweep's share
-    (#4494), and names the captures it took, with the cents, on its payload
-    (coveredPaymentIntentIds, coveredCaptureCents)
+    (#4494), and names the captures it took, with the cents, and the edits it
+    bills on its payload (coveredPaymentIntentIds, coveredCaptureCents,
+    billedChangeIds)
   gap invoice send (outbox), officer Retry or PARTIAL repair, where what it
     takes of a capture plus the credit-release sweep's share (the larger of
     the ledger's and its CREDIT_RELEASE_PAYMENT links') exceeds the gross

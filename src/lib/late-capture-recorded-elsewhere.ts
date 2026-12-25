@@ -5,6 +5,7 @@ import {
   GAP_COVERED_CENTS_KEY,
   XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE,
   additionalCaptureReceiptStoodDown,
+  isPrimaryInvoiceGapPayload,
 } from "@/lib/additional-capture-receipt-payload";
 import { bookingHasPrimaryXeroInvoice } from "@/lib/late-capture-kept-xero-rules";
 import { asRecord } from "@/lib/xero-json";
@@ -129,7 +130,7 @@ function supplementaryRecordedCents(requestPayload: Prisma.JsonValue | null, pay
     const cents = covered[paymentIntentId];
     return typeof cents === "number" && Number.isInteger(cents) ? cents : 0;
   }
-  if (payload?.primaryInvoiceGap === true) return 0;
+  if (isPrimaryInvoiceGapPayload(payload)) return 0;
   const billed = supplementaryInvoiceBilledCents(requestPayload);
   return billed !== null && Number.isInteger(billed) ? billed : 0;
 }

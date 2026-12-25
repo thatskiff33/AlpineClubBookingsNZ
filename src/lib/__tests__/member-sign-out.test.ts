@@ -61,6 +61,7 @@ describe("signing out forgets the booking wizard's kept work (#4950)", () => {
       selectedWorkPartyEventId: null,
       waitlistAlternateLodgeIds: [],
       selfSeedSettled: true,
+      attemptKey: null,
     });
     expect(loadWizardWork("member-1")).not.toBeNull();
 

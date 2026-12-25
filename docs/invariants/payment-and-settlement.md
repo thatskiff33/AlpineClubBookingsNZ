@@ -5270,10 +5270,45 @@ One live answer per Stripe dashboard refund.
   organiser-settled joiner.
 - **Limits.** A card request in recovery reads as paid. A supplementary void
   bills until a sync stamps its link (always, if made by hand). It
-  can err if one invoice bills several edits (ALP-1070), requests folded, or the
-  primary invoice took in the rise. A cancel reads a correction split over two bookings' invoices on its own
-  only, and can close its waiting ask. Money kept under the cap is never asked
-  about, whatever credit was applied.
-- Pinned by `uncounted-note-excess.test.ts`, `uncounted-note-cancel.test.ts`,
+  can err if requests folded, the primary invoice took in the rise, or a
+  combined one (`INV-PAY-136`) predates its gap mark. A cancel reads a correction
+  split over two bookings' invoices on its own only, and can close its waiting
+  ask. Money kept under the cap is never asked about, whatever credit was
+  applied.
+- Pinned by `uncounted-note-excess.test.ts`,
+  `supplementary-billed-gap-invoice.test.ts`, `uncounted-note-cancel.test.ts`,
   `cash-settlement-alert-retry.test.ts` and
   `kept-settle-queued-cancel.realdb.test.ts`.
+
+## INV-PAY-182
+
+**Related: `INV-PAY-125`**, **`INV-LOCK-001`**, **`INV-LOCK-005`**.
+
+- **One press of a create button makes at most one booking** (ALP-1093). The
+  booking wizard and the booking desk send a random key with every Confirm,
+  waitlist and draft press; a repeat answers with the first booking's id, status,
+  amount owed and Group Trip flag, never its row.
+- **`BookingCreateRequest`** holds the key, scoped to whoever pressed, and is
+  written in the booking's transaction. Its unique pair is the last guard.
+  Never pruned, it outlives a deleted draft. A split's child gets no row.
+- **One lookup, `lookUpAttempt`**, runs before refusals, under the lodge
+  lock, and before a refusal or fault leaves.
+- **The same key with another ask is refused** (`BOOKING_ATTEMPT_DIFFERENT`),
+  never merged. The ask, stored as a keyed digest, is the whole request plus the
+  price and credit choice shown, without the credit amount or the officer's
+  warning answers. A first booking
+  since cancelled, bumped, removed or changed is `BOOKING_ATTEMPT_ENDED`. Either
+  tells only an officer whose booking it was.
+- **The page keeps one key until the server has answered for it**
+  (`replySettlesKey`): a saved booking, a replay or either refusal. A changed
+  request, any other refusal, a 503, a lost reply, a wizard reload and a reply
+  landing after the member left keep it.
+- **While another press's reply is missing, no message says nothing was saved.**
+- **It is not a duplicate-booking rule**: two keys make two bookings.
+- **Limits.** A request with no key (an older page, a plain-HTTP page, an AI
+  app's draft) is not deduplicated. A closed tab, signing out, "Start again", an
+  officer request sent, or a desk or `?replaceRequest=` visit left or reloaded
+  has a new key. An overlap can leave an extra audit row.
+- Pinned by `booking-create-same-press.realdb.test.ts`,
+  `booking-create-attempt.test.ts`, `use-booking-attempt-key.test.ts`,
+  `use-booking-wizard-same-press.test.tsx` and `desk-same-press.test.tsx`.

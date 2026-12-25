@@ -901,9 +901,17 @@ describe("source contract: no booking path may skip the hosting review (#2364)",
       ),
       "utf8",
     );
-    expect(
-      page.match(/adultMemberHostingReason: opts\.hostingReason/g) ?? [],
-    ).toHaveLength(2);
+    // One builder adds the reason, and both paths hand it theirs (ALP-1093).
+    // `desk-same-press.test.tsx` reads the reason off both requests.
+    const builder = page.match(/function buildCreatePayload\(hostingReason: string \| undefined\) \{[\s\S]*?\n {2}\}\n/)?.[0];
+    expect(builder).toContain("...(hostingReason ? { adultMemberHostingReason: hostingReason } : {})");
+    for (const path of ["submitBooking", "handleSaveAsDraft"]) {
+      const body = page.match(new RegExp(`async function ${path}\\([\\s\\S]*?\\n {2}\\}\\n`))?.[0];
+      expect(body, path).toMatch(/pressCreate\(\s*\{\s*\.\.\.buildCreatePayload\(opts\.hostingReason\)/);
+    }
+    // No third path builds the request without a reason to give.
+    expect(page.match(/\bpressCreate\(/g) ?? []).toHaveLength(2);
+    expect(page.match(/(?<!function )\bbuildCreatePayload\(/g) ?? []).toHaveLength(2);
     expect(
       page.match(/ADULT_MEMBER_HOSTING_CONFIRM_REQUIRED/g) ?? [],
     ).toHaveLength(2);
