@@ -8,4 +8,5 @@
   is about, and no longer opens a question or changes the step on the booking now
   on the page. When the answer is that the booking was made, the page still opens
   it, however late. On a phone, the buttons at the end of the review wrap instead of
-  running off the screen. Nothing to do after upgrading.
+  running off the screen, and sit clear of the floating **Help** button.
+  Nothing to do after upgrading.

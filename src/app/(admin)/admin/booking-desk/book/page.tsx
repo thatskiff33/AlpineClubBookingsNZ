@@ -1490,7 +1490,8 @@ export default function AdminBookPage() {
             )}
           </div>
 
-          <div className="flex flex-wrap justify-between gap-3">
+          {/* On a phone, the space below keeps the row clear of the floating Help and Report buttons. */}
+          <div className="flex flex-wrap justify-between gap-3 pb-8 sm:pb-0">
             <Button
               variant="outline"
               onClick={() => {
