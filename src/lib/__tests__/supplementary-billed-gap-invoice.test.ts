@@ -174,9 +174,22 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(reads.lastIndexOf("operations")).toBeLessThan(reads.lastIndexOf("links"));
   });
 
-  it("one withdrawn before it was sent bills nothing", async () => {
+  it("MUTATION: one withdrawn before it was sent bills nothing, and never takes the edit's own invoice for its own", async () => {
     rows.operations = [gapQueued(9_000, { status: "CANCELLED" })];
     expect(await noteFigure()).toBe(0);
+    // The first edit's own invoice, raised by an officer's Retry, so no queued row names it.
+    rows.operations.push(queued(FIRST, 5_000, { status: "FAILED" }));
+    rows.links = [link(FIRST, "inv-own")];
+    expect(await settleFigure()).toBe(5_000);
+    expect(await noteFigure()).toBe(5_000);
+  });
+
+  it("MUTATION: one that failed is not live because the first edit has a live invoice of its own", async () => {
+    rows.operations = [gapQueued(9_000, { status: "FAILED" })];
+    rows.operations.push(queued(FIRST, 5_000, { invoiceId: "inv-own" }));
+    rows.links = [link(FIRST, "inv-own")];
+    expect(await settleFigure()).toBe(5_000);
+    expect(await noteFigure()).toBe(9_000);
   });
 
   it("MUTATION: an edit the caller counts itself is left out, whichever of the two it is", async () => {

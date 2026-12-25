@@ -539,7 +539,7 @@ async function cancellationCreditCents(): Promise<number> {
   it.each([
     { state: "live", status: "AUTHORISED", alerts: 0 },
     { state: "voided", status: "VOIDED", alerts: 1 },
-  ])("MUTATION (ALP-1070): two edits raised $50 and $40 on one supplementary invoice ($state): a settle at the primary's $200 against $290 asks an officer only once that invoice is voided", async ({ status, alerts }) => {
+  ])("MUTATION (ALP-1070): two edits raised 5,000c and 4,000c on one supplementary invoice ($state): a settle at the primary's 20,000c against 29,000c asks an officer only once that invoice is voided", async ({ status, alerts }) => {
     await bookAt(20_000);
     await raiseInvoice();
     await editPriceTo(29_000);

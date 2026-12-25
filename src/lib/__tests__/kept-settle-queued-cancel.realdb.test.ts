@@ -536,7 +536,7 @@ async function expectCancelEmail({ excess, keptAbove }: { excess: string; keptAb
     { state: "live", link: "AUTHORISED", operation: "SUCCEEDED", excess: [9_000] },
     { state: "queued", link: null, operation: "PENDING", excess: [9_000] },
     { state: "voided", link: "VOIDED", operation: "SUCCEEDED", excess: [] },
-  ])("MUTATION (ALP-1070) EXCESS ALERT, TWO RISES ON ONE INVOICE ($state): $50 and $40 billed together on the first edit's supplementary invoice are $90 off the receipt, and nothing once it is voided", async ({ link, operation, excess }) => {
+  ])("MUTATION (ALP-1070) EXCESS ALERT, TWO RISES ON ONE INVOICE ($state): 5,000c and 4,000c billed together on the first edit's supplementary invoice are 9,000c off the receipt, and nothing once it is voided", async ({ link, operation, excess }) => {
     await keptWithCorrection(30_000);
     const secondId = `${RISE_MODIFICATION_ID}-second`;
     for (const [id, priceDiffCents] of [[RISE_MODIFICATION_ID, 5_000], [secondId, 4_000]] as const) {
