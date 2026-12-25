@@ -22,6 +22,7 @@ import { supplementaryBilledCents } from "@/lib/xero-inbound/supplementary-bille
 import { recordUncountedNoteExcess } from "@/lib/xero-inbound/uncounted-note-excess";
 import { buildXeroBookingInvoiceCorrelationKey } from "@/lib/xero-booking-invoice-key";
 import { PRIMARY_INVOICE_FEE_AT_LINK_KEY } from "@/lib/xero-primary-invoice-fee-at-link";
+import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import { matchesWhere, type WhereInput, type WhereRow } from "./support/prisma-where";
 
@@ -92,7 +93,12 @@ const queued = (
   status: options.status ?? "SUCCEEDED",
   manuallyResolvedAt: options.resolved ? new Date("2026-06-21T00:00:00.000Z") : null,
   xeroObjectId: options.invoiceId ?? null,
-  correlationKey: null,
+  correlationKey: buildXeroSupplementaryInvoiceKey({
+    localModel: "BookingModification",
+    localId: anchorId,
+    priceDiffCents: cents - (options.feeCents ?? 0),
+    changeFeeCents: options.feeCents ?? 0,
+  }),
   createdAt: new Date("2026-06-20T00:00:00.000Z"),
   requestPayload: {
     queueType: SUPPLEMENTARY_INVOICE_CREATE_WHERE.queueType,
@@ -102,6 +108,12 @@ const queued = (
     bookingModificationId: anchorId,
     ...primaryInvoiceGapPayload(options.gap),
   },
+});
+/** The row an officer's Retry of `anchorId`'s failed row raises the invoice from: its key is the same, and it says only what was sent. */
+const retriedAs = (anchorId: string, cents: number, invoiceId: string): WhereRow => ({
+  ...queued(anchorId, cents, { invoiceId }),
+  queueType: null,
+  requestPayload: { invoices: [{}] },
 });
 /** The gap invoice on the first edit, billing both. */
 const gapQueued = (cents: number, options: Parameters<typeof queued>[2] = {}) =>
@@ -179,6 +191,7 @@ describe("a supplementary invoice that bills several edits is counted for all it
     expect(await noteFigure()).toBe(0);
     // The first edit's own invoice, raised by an officer's Retry, so no queued row names it.
     rows.operations.push(queued(FIRST, 5_000, { status: "FAILED" }));
+    rows.operations.push(retriedAs(FIRST, 5_000, "inv-own"));
     rows.links = [link(FIRST, "inv-own")];
     expect(await settleFigure()).toBe(5_000);
     expect(await noteFigure()).toBe(5_000);
@@ -253,16 +266,34 @@ describe("a supplementary invoice that bills several edits is counted for all it
   });
 
   it("MUTATION: raised by an officer's Retry of the failed row, its link names an invoice that row never did", async () => {
-    // The Retry raises it from a new row that says only what was sent; the failed one keeps the edits and the amount.
-    rows.operations = [
-      gapQueued(9_000, { status: "FAILED" }),
-      { ...queued(FIRST, 9_000, { invoiceId: "inv-retried" }), queueType: null, requestPayload: { invoices: [{}] } },
-    ];
+    // The failed row keeps the edits and the amount.
+    rows.operations = [gapQueued(9_000, { status: "FAILED" }), retriedAs(FIRST, 9_000, "inv-retried")];
     rows.links = [link(FIRST, "inv-retried")];
     expect(await settleFigure()).toBe(9_000);
     expect(await noteFigure()).toBe(9_000);
     rows.links = [link(FIRST, "inv-retried", "VOIDED")];
     expect(await noteFigure()).toBe(0);
+  });
+
+  it("MUTATION: one that failed never takes the first edit's own invoice for its own when a Retry raised that", async () => {
+    rows.operations = [gapQueued(9_000, { status: "FAILED" })];
+    rows.operations.push(queued(FIRST, 5_000, { status: "FAILED" }));
+    rows.operations.push(retriedAs(FIRST, 5_000, "inv-own"));
+    rows.links = [link(FIRST, "inv-own")];
+    expect(await settleFigure()).toBe(5_000);
+    expect(await noteFigure()).toBe(9_000);
+    // Its own voided: the failed one is still to come, for both.
+    rows.links = [link(FIRST, "inv-own", "VOIDED")];
+    expect(await settleFigure()).toBe(0);
+    expect(await noteFigure()).toBe(9_000);
+  });
+
+  it("MUTATION: once voided, it never hides the first edit's own invoice still to come", async () => {
+    rows.operations = [gapQueued(9_000, { invoiceId: "inv-gap" })];
+    rows.links = [link(FIRST, "inv-gap", "VOIDED")];
+    rows.operations.push(queued(FIRST, 5_000, { status: "PENDING" }));
+    expect(await settleFigure()).toBe(0);
+    expect(await noteFigure()).toBe(5_000);
   });
 
   it("MUTATION: an operator's queued retry of a gap invoice is the same invoice, never the first edit's own beside it", async () => {

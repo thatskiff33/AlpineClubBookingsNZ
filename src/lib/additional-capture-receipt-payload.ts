@@ -220,6 +220,11 @@ export function primaryInvoiceGapPayload(
   };
 }
 
+/** Whether a queued supplementary invoice is the primary invoice's gap invoice, as {@link primaryInvoiceGapPayload} marks it. */
+export function isPrimaryInvoiceGapPayload(payload: Record<string, unknown> | null): payload is Record<string, unknown> {
+  return payload?.primaryInvoiceGap === true;
+}
+
 /** The edits a gap invoice's stored payload says it bills; null on one queued before ALP-1070 stored them. */
 export function readGapBilledChangeIds(payload: Record<string, unknown>): string[] | null {
   const ids = payload[GAP_BILLED_CHANGES_KEY];

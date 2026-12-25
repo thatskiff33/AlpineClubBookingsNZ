@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
+import { isPrimaryInvoiceGapPayload, readGapBilledChangeIds } from "@/lib/additional-capture-receipt-payload";
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { asRecord } from "@/lib/xero-json";
@@ -7,7 +7,6 @@ import { supplementaryInvoiceBilledCents } from "@/lib/xero-operation-outbox-pay
 import { findPrimaryInvoiceGapInvoice, readPrimaryInvoiceFeeAtLink } from "@/lib/xero-primary-invoice-gap-anchors";
 import {
   resolvedSupplementaryInvoiceOperationsWhere,
-  supplementaryInvoiceAnchorOperationsWhere,
   supplementaryInvoiceStillComingWhere,
 } from "@/lib/xero-supplementary-invoice-statuses";
 
@@ -50,9 +49,17 @@ export async function supplementaryBilledCents(
         select: { id: true, localId: true, operationType: true },
       })
     : [];
+  // Not narrowed to queued rows: an officer's Retry raises the invoice from a row of its own, with no queue type.
   const creates = await tx.xeroSyncOperation.findMany({
-    where: { status: { not: "CANCELLED" }, OR: anchors.map(supplementaryInvoiceAnchorOperationsWhere) },
-    select: { id: true, localId: true, xeroObjectId: true, requestPayload: true },
+    where: {
+      direction: "OUTBOUND",
+      entityType: "INVOICE",
+      operationType: "CREATE",
+      status: { not: "CANCELLED" },
+      localModel: "BookingModification",
+      localId: { in: modifications.map((modification) => modification.id) },
+    },
+    select: { id: true, localId: true, correlationKey: true, xeroObjectId: true, requestPayload: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   const links = await tx.xeroObjectLink.findMany({
@@ -66,23 +73,22 @@ export async function supplementaryBilledCents(
     select: { localId: true, xeroObjectId: true, metadata: true },
   });
 
-  const linked = new Set(links.map((link) => link.localId));
   const comingIds = new Set(notYetLinked.map((row) => row.id));
-  const namedInvoiceIds = new Set(creates.flatMap((row) => row.xeroObjectId ?? []));
   const gaps = creates.flatMap((row) => {
     const gap = readGapInvoice(row);
     if (!gap) return [];
-    // An officer's Retry raises the invoice from a row of its own, so the queued one never names it: then it is the
-    // invoice on the same edit that no queued row names.
-    const own = links.filter((link) =>
-      row.xeroObjectId ? link.xeroObjectId === row.xeroObjectId : link.localId === gap.anchorId && !namedInvoiceIds.has(link.xeroObjectId),
-    );
+    // The queued row never names an invoice its Retry raised; the Retry's row does, under the same correlation key.
+    const raisedBy = row.xeroObjectId ? [row] : creates.filter((create) => create.correlationKey !== null && create.correlationKey === row.correlationKey);
+    const own = links.filter((link) => raisedBy.some((create) => create.xeroObjectId === link.xeroObjectId));
     const bills = own.length > 0 ? own.some((link) => !isInvoiceLinkCancelledInXero(link.metadata)) : comingIds.has(row.id);
     return [{ ...gap, rowId: row.id, invoiceIds: own.map((link) => link.xeroObjectId), bills }];
   });
   const gapRowIds = new Set(gaps.map((gap) => gap.rowId));
   const gapAnchorIds = new Set(gaps.map((gap) => gap.anchorId));
   const gapInvoiceIds = new Set(gaps.flatMap((gap) => gap.invoiceIds));
+  // The invoices raised for one edit alone; a gap invoice's link says nothing about an invoice still to come for its anchor.
+  const ownLinks = links.filter((link) => !gapInvoiceIds.has(link.xeroObjectId));
+  const linked = new Set(ownLinks.map((link) => link.localId));
 
   // The edits with an invoice of their own. A gap invoice's row, and an operator's retry of it, is not one.
   const invoiced = new Set(
@@ -92,7 +98,7 @@ export async function supplementaryBilledCents(
           row.localId !== null && !linked.has(row.localId) && !gapRowIds.has(row.id) &&
           !(row.operationType === XERO_REQUEUE_OPERATION_TYPE && gapAnchorIds.has(row.localId)),
       ),
-      ...links.filter((link) => !gapInvoiceIds.has(link.xeroObjectId) && !isInvoiceLinkCancelledInXero(link.metadata)),
+      ...ownLinks.filter((link) => !isInvoiceLinkCancelledInXero(link.metadata)),
     ].map((row) => row.localId),
   );
   // Edits whose money is the caller's to count, or already in the figure.
@@ -124,7 +130,7 @@ function gapInvoiceCents(billedCents: number, countedEditCents: readonly number[
 function readGapInvoice(row: { localId: string | null; requestPayload: Prisma.JsonValue }) {
   const payload = asRecord(row.requestPayload);
   const billedCents = supplementaryInvoiceBilledCents(payload);
-  if (payload?.primaryInvoiceGap !== true || billedCents === null || row.localId === null) return null;
+  if (!isPrimaryInvoiceGapPayload(payload) || billedCents === null || row.localId === null) return null;
   return { anchorId: row.localId, billedCents, editIds: readGapBilledChangeIds(payload) };
 }
 
