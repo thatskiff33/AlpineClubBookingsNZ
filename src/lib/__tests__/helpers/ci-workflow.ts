@@ -1,3 +1,5 @@
+import type { WorkflowJob } from "../../../../scripts/lib/workflow-yaml.mjs";
+
 /**
  * Slicing `.github/workflows/ci.yml` for the guards that pin a step in place.
  *
@@ -22,7 +24,8 @@
  * wiring, and a parse would have to be kept faithful to Actions' own semantics
  * to be worth anything. What the slicing does buy is scope: an assertion about
  * one job or one step can no longer be satisfied by text somewhere else
- * entirely.
+ * entirely. (`verifyPolledJobs`, last in this file, is the exception: it takes
+ * the jobs `scripts/lib/workflow-yaml.mjs` parsed.)
  */
 
 /**
@@ -58,13 +61,29 @@ export function stepBlock(scope: string, stepName: string): string {
  * #5672: the id of the `ci.yml` job that runs the advisory-lock race protocol
  * (`concurrency-lock-races.realdb.test.ts`) against a race service of its own.
  * One name for every guard that pins a step in that job (INV-SSOT), the
- * TypeScript guards and `scripts/ci/require-test-shards.test.mjs` alike. The
+ * TypeScript guards and `scripts/ci/require-test-shards.test.mjs` alike. It is
+ * defined beside the list of files a job of their own runs, which names it. The
  * job's display name, which `verify` polls, is read from the workflow by the
  * guards; the few places that state it are deliberate pins that fail if the
  * name drifts from the poll: `race-protocol-ci-job.test.ts`,
  * `require-test-shards.test.mjs` and `deployment-image-contracts.test.ts`.
  */
-export const RACE_PROTOCOL_JOB_ID = "advisory-lock-races";
+export { RACE_PROTOCOL_JOB_ID } from "../../../../scripts/ci/realdb-files.mjs";
 
 /** The one step of that job that runs the protocol file. */
 export const RACE_PROTOCOL_STEP_NAME = "Test advisory-lock race protocol against dedicated PostgreSQL";
+
+/** The call that makes `verify` wait for this run's other jobs. */
+export const VERIFY_GATE = "node scripts/ci/require-test-shards.mjs";
+
+/**
+ * The `--job` names of every gate poll in `verify`, quoted or bare as the
+ * workflow writes them: the single jobs a merge needs. Give it the parsed
+ * `jobs`. That there is exactly one poll is `race-protocol-ci-job.test.ts`'s pin.
+ */
+export function verifyPolledJobs(jobs: Record<string, WorkflowJob>): string[] {
+  return (jobs.verify?.steps ?? [])
+    .map((candidate) => String(candidate.run ?? ""))
+    .filter((run) => run.startsWith(`${VERIFY_GATE} `))
+    .flatMap((run) => [...run.matchAll(/--job (?:"([^"]+)"|(\S+))/g)].map((match) => match[1] ?? match[2] ?? ""));
+}

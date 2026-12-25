@@ -7697,8 +7697,10 @@ with `migration-drift`, which keeps the other race suites on a race service of i
 own. It blocks a merge through `verify`'s same-attempt poll (`--job`), not as a
 status context of its own, so it has no job-level `if:`, `needs:` or
 `continue-on-error`; `race-protocol-ci-job.test.ts` pins that. The move changed
-no lock, key, order or test body. The same file also runs in the real-PostgreSQL
-shards (#5670), which report later.
+no lock, key, order or test body. No real-PostgreSQL shard (#5670) runs the file
+again (ALP-1137), so this job's last step fails it when the file did not run or
+skipped a test (`check-realdb-ran.mjs --job advisory-lock-races`). The suites the
+harness imports still run one by one in the shards, and a census test holds that.
 Alongside scratch-table lock/CAS probes, the harness seeds the migrated
 application schema and races the real group-settlement failure writer against a
 locked PaymentIntent re-point, proving a stale webhook cannot fail the new
