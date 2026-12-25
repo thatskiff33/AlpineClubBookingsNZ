@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   bookingFindUnique: vi.fn(),
   getActiveEmailSuppression: vi.fn(),
   sendMail: vi.fn(),
+  keepsBody: vi.fn(),
+  prepareEmailMessage: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -44,13 +46,7 @@ vi.mock("@/lib/email-message-settings", () => ({
   formatEmailFromAddressWithSettings: () => "Club <club@club.test>",
 }));
 vi.mock("@/lib/email-message-renderer", () => ({
-  prepareEmailMessage: async ({
-    subject,
-    html,
-  }: {
-    subject: string;
-    html: string;
-  }) => ({ subject, html, settings: {}, bodyOverrideApplied: false }),
+  prepareEmailMessage: mocks.prepareEmailMessage,
 }));
 vi.mock("@/lib/email-suppression", () => ({
   getActiveEmailSuppression: mocks.getActiveEmailSuppression,
@@ -64,7 +60,7 @@ vi.mock("@/lib/email/internal", () => ({
     transporter: { sendMail: mocks.sendMail },
     modeLabel: "test",
   }),
-  shouldPersistEmailHtml: () => true,
+  shouldPersistEmailHtml: mocks.keepsBody,
   // #3035: `sendEmail` names which transport carried a delivered message
   // through this helper, so a factory that omits it dies at import.
   logDeliveredTransport: () => {},
@@ -74,6 +70,7 @@ import {
   sendEmail,
   __resetFailClosedAlertThrottle,
 } from "@/lib/email/core";
+import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
 
 // Every member-facing message class the owner named in D10.
 const MEMBER_TEMPLATES = [
@@ -96,6 +93,15 @@ beforeEach(() => {
   mocks.sendMail.mockResolvedValue({ messageId: "msg_1" });
   mocks.bookingFindUnique.mockResolvedValue({ noEmails: false });
   mocks.getAdminEmails.mockResolvedValue([]);
+  mocks.keepsBody.mockReturnValue(true);
+  mocks.prepareEmailMessage.mockImplementation(
+    async ({ subject, html }: { subject: string; html: string }) => ({
+      subject,
+      html,
+      settings: {},
+      bodyOverrideApplied: false,
+    }),
+  );
   // The throttle is module state; without this a booking id reused across tests
   // fails confusingly.
   __resetFailClosedAlertThrottle();
@@ -215,14 +221,14 @@ describe('sendEmail gate: booking "No emails" switch on', () => {
     },
   );
 
-  it("never withholds the system-audience admin-email-failure template", async () => {
+  it.each(["admin-email-failure", "admin-email-withheld"])("never withholds the system-audience %s template", async (templateName) => {
     mocks.bookingFindUnique.mockResolvedValue({ noEmails: true });
 
     const outcome = await sendEmail({
       to: "admin@example.com",
       subject: "Email delivery permanently failed",
       html: "<p>alert</p>",
-      templateName: "admin-email-failure",
+      templateName,
       bookingContext: { bookingId: "bk_1", recipient: { kind: "non-login-public-contact" } },
     });
 
@@ -491,21 +497,142 @@ describe("fail-closed withholds are surfaced to an operator (#2258)", () => {
 
     expect(mocks.sendMail).toHaveBeenCalledTimes(5);
   });
+});
 
-  it("supplies the registry-required attemptCount token", async () => {
+// ALP-1065: the alert used to say "will NOT be retried" and "re-send the
+// message" whatever had become of the row, so an officer could send a member a
+// second copy of an email the retry job was about to send.
+describe("the fail-closed alert says what will happen to the email", () => {
+  const RETRY_JOB = "do not send it again yourself";
+  const OWN_FEATURE = "do not send one yourself yet";
+  const FRESH_LINK = "send a fresh one from the booking page";
+  const NOT_RECORDED = "do not send it again straight away";
+  const BY_HAND = "will NOT be retried automatically";
+
+  beforeEach(() => {
     mocks.getAdminEmails.mockResolvedValue(["a@club.test"]);
     mocks.bookingFindUnique.mockRejectedValue(new Error("connection reset"));
+  });
 
+  async function withholdAndReadAlerts(templateName: string, bookingId = "bk_step") {
+    const outcome = await sendEmail({
+      to: "member@example.com",
+      subject: "Something about your booking",
+      html: "<p>body</p>",
+      templateName,
+      bookingContext: { bookingId, recipient: { kind: "non-login-public-contact" } },
+    });
+    expect(outcome.status).toBe("withheld_for_booking");
+    return mocks.sendMail.mock.calls.map(([mail]) => mail.html as string);
+  }
+
+  /** The alert carries this step's instruction and none of the others. */
+  function expectOnly(html: string, expected: string) {
+    for (const wording of [RETRY_JOB, OWN_FEATURE, FRESH_LINK, NOT_RECORDED, BY_HAND]) {
+      if (wording === expected) expect(html).toContain(wording);
+      else expect(html).not.toContain(wording);
+    }
+  }
+
+  it("tells officers not to re-send an email whose row kept its body: the retry job sends it", async () => {
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    expectOnly(html!, RETRY_JOB);
+    expect(html).toContain("If it still cannot be read, the email stays held back and the app tries again");
+    expect(html).not.toContain("send a fresh one");
+  });
+
+  it("tells officers to send a fresh one when no body was kept", async () => {
+    mocks.keepsBody.mockReturnValue(false);
+    const [html] = await withholdAndReadAlerts("booking-confirmed");
+    expectOnly(html!, BY_HAND);
+    expect(html).toContain("send a fresh one");
+  });
+
+  it.each(["hosting-coverage-lost", "pre-arrival-reminder"])(
+    "tells officers to leave %s to the feature that sends it, although no body was kept",
+    async (templateName) => {
+      mocks.keepsBody.mockReturnValue(false);
+      const [html] = await withholdAndReadAlerts(templateName);
+      expectOnly(html!, OWN_FEATURE);
+    },
+  );
+
+  // Its job may not send another for two days, or at all if check-in is sooner,
+  // and sends none while an officer's link is active.
+  it("tells officers to send a fresh split-guest payment link, not to wait for the job", async () => {
+    mocks.keepsBody.mockReturnValue(false);
+    const [html] = await withholdAndReadAlerts("split-guest-payment-link");
+    expectOnly(html!, FRESH_LINK);
+  });
+
+  it("does not promise a retry when the address was kept out of the log, so no body was stored", async () => {
     await sendEmail({
       to: "member@example.com",
-      subject: "Confirmed",
+      logRecipient: "[redacted]",
+      subject: "Something about your booking",
       html: "<p>body</p>",
-      templateName: "booking-confirmed",
-      bookingContext: { bookingId: "bk_token", recipient: { kind: "non-login-public-contact" } },
+      templateName: "booking-modified",
+      bookingContext: { bookingId: "bk_redacted", recipient: { kind: "non-login-public-contact" } },
     });
+    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
+    expectOnly(mocks.sendMail.mock.calls[0]![0].html, BY_HAND);
+  });
 
-    expect(mocks.emailLogCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ templateName: "admin-email-failure" }),
+  it("does not promise a retry, or ask for a re-send, when the row could not be recorded", async () => {
+    mocks.emailLogCreate.mockRejectedValueOnce(new Error("db down"));
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    expectOnly(html!, NOT_RECORDED);
+  });
+
+  it.each([true, false])(
+    "sends no alert when another job had already taken the row (body kept: %s)",
+    async (keepsBody) => {
+      mocks.keepsBody.mockReturnValue(keepsBody);
+      mocks.emailLogUpdate.mockResolvedValueOnce({ count: 0 });
+      await expect(withholdAndReadAlerts("booking-modified")).resolves.toEqual([]);
+      expect(mocks.getAdminEmails).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [true, RETRY_JOB],
+    [false, BY_HAND],
+  ])("still alerts when the database refused the row write (body kept: %s)", async (keepsBody, wording) => {
+    mocks.keepsBody.mockReturnValue(keepsBody);
+    mocks.emailLogUpdate.mockRejectedValueOnce(new Error("db down"));
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    expectOnly(html!, wording);
+  });
+
+  it("does not let a 'leave it' alert throttle one that asks officers to act", async () => {
+    await withholdAndReadAlerts("booking-modified");
+    mocks.emailLogCreate.mockRejectedValueOnce(new Error("db down"));
+    const alerts = await withholdAndReadAlerts("booking-modified");
+    expect(alerts).toHaveLength(2);
+    expectOnly(alerts[1]!, NOT_RECORDED);
+  });
+
+  // A club may save its own wording for a template, and the saved body replaces
+  // the one built here. `admin-email-failure`'s says "will not be retried".
+  it("goes out under its own template, with every token a club's own wording needs", async () => {
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    const alert = mocks.prepareEmailMessage.mock.calls
+      .map(([message]) => message)
+      .find((message) => message.html === html);
+    expect(alert.templateName).toBe("admin-email-withheld");
+    const definition = getEmailTemplateDefinition("admin-email-withheld")!;
+    const ownTokens = [...`${definition.defaultSubject} ${definition.defaultBody}`.matchAll(/{{(\w+)}}/g)].map(([, token]) => token);
+    expect(Object.keys(alert.templateData)).toEqual(expect.arrayContaining(ownTokens));
+    expect(alert.templateData).toMatchObject({
+      emailName: "Booking Modified",
+      withheldOutcome: expect.stringContaining(RETRY_JOB),
+      withheldWhatToDo: expect.stringContaining("the app tries again about every 30 minutes"),
     });
+  });
+
+  it("names the email in words as well as by its template", async () => {
+    const [html] = await withholdAndReadAlerts("booking-modified");
+    expect(html).toContain("Booking Modified");
+    expect(html).toContain("booking-modified");
   });
 });

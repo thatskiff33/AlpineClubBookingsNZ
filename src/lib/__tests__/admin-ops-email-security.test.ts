@@ -29,8 +29,10 @@ describe("admin operations email rendering", () => {
     [
       "fail-closed withhold",
       adminEmailWithheldTemplate({
+        emailName: HTML_SPECIALS,
         templateName: HTML_SPECIALS,
         bookingId: HTML_SPECIALS,
+        nextStep: "by-hand",
       }),
     ],
   ])("wraps the %s body in the standard club layout", (_name, html) => {
@@ -49,13 +51,15 @@ describe("admin operations email rendering", () => {
     expect(html.match(new RegExp(ESCAPED_HTML_SPECIALS, "g"))).toHaveLength(2);
   });
 
-  it("escapes the template and booking identifiers in a fail-closed withhold alert", () => {
+  it("escapes the email name, template and booking identifiers in a fail-closed withhold alert", () => {
     const html = adminEmailWithheldTemplate({
+      emailName: HTML_SPECIALS,
       templateName: HTML_SPECIALS,
       bookingId: HTML_SPECIALS,
+      nextStep: "by-hand",
     });
 
     expect(html).not.toContain(HTML_SPECIALS);
-    expect(html.match(new RegExp(ESCAPED_HTML_SPECIALS, "g"))).toHaveLength(2);
+    expect(html.match(new RegExp(ESCAPED_HTML_SPECIALS, "g"))).toHaveLength(3);
   });
 });
