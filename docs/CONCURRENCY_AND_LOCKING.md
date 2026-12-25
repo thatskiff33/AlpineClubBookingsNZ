@@ -5317,7 +5317,8 @@ path and the nightly expiry sweep `cron-member-guest-consent-expiry.ts`, because
 a decline or a lapse reprices the booking, can elect account credit, AND releases
 a bed, putting it in both cohorts), and the whole group-settlement lifecycle —
 settle (`group-settlement.ts` `settleConfirmedChildrenAndNotify`), the reaper
-(`cron-group-settlement-reaper.ts`), `markGroupSettlementIntentFailed` /
+(`cron-group-settlement-reaper.ts`), a failed card settle's release of its own
+claim (`group-settlement-release.ts`), `markGroupSettlementIntentFailed` /
 `markGroupSettlementIntentRefunded`, and the organiser-cancel FAILED claim
 (`group-cancel.ts`) — **all take `lock(1)`**, so any two operations on the same
 booking or settlement mutually exclude. The group-settlement paths in particular
@@ -7643,12 +7644,31 @@ The attach replaces a PENDING, FAILED or REFUNDED row, never a SUCCEEDED or
 PARTIALLY_REFUNDED one. In the same transaction it re-totals the CONFIRMED
 organiser-settled children, with the apply's own query. A total that moved since
 the claim (another window's claim, a joiner who left, the reaper's release)
-still commits the row, then refuses with no client secret. Beds claimed by a
-refused attempt are released only when a settlement row exists and is PENDING or
-FAILED, and an unchanged row would give the next press the same key.
+still commits the row, then refuses with no client secret: an unchanged row
+would give the next press the same key. The bank-transfer settle re-totals in
+its second transaction too, and refuses before it writes.
+
+Beds claimed for a payment that never starts have two writers that release them
+(ALP-1126, `INV-PAY-032`), both CONFIRMED -> PAYMENT_PENDING through
+`releaseConfirmedChildrenInTx` (`group-settlement-release.ts`):
+`releaseFailedCardClaim`, run when a card settle throws after its claim, and the
+reaper's `releaseClaimWithNoSettlement`. Each is its own transaction taking
+`lock(1)`, then the children's lodge locks in sorted order, then a guarded
+`updateMany` per child. The first re-reads the group and settlement and releases
+only the ids it claimed, unless the group is cancelled, paid or on a payment it
+did not read; it never throws, and the reaper is its backstop. The second
+re-reads that there is still no settlement and that the latest claim is past the
+deadline. A clean-up that lands between a settle's claim and its attach changes
+the total, so that settle refuses. The reaper's own release asks
+`groupSettlementReapDeadline` again of the row it has locked, so a settle that
+got the lock first keeps its beds, and it cancels the payment on that row.
+
+A press is handed the outstanding payment it read only if its claim transaction
+saw the settlement still on it and the CONFIRMED children still matching it.
 
 The counterpart writers are the card apply, the card attach, the bank-transfer
-settle, the refunded and failed marks and the reaper, all on `lock(1)`. Two
+settle, the refunded and failed marks, the failed-claim release and the reaper,
+all on `lock(1)`. Two
 settlement writes take no `lock(1)`: the refund flips in
 `settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
 (`group-cancel.ts`). They are safe because they act only on a SUCCEEDED
@@ -7658,8 +7678,8 @@ until it has stopped, it can still overwrite a paid row.
 
 A capture not yet applied is invisible to the row, so it stays with the
 webhook's superseded-capture refund. The apply asks Stripe whether its capture
-was refunded before it opens its transaction. No lock key, order or site is
-added.
+was refunded before it opens its transaction. No lock key or order is added; the
+two releases above are the only new sites.
 
 A joiner's payer is decided under the same `lock(1)` (`INV-PAY-109`, #3672):
 the booking create re-reads the group's settlement before writing an

@@ -283,10 +283,11 @@ the same transaction as the money that justifies it.
 | `lib/booking-guest-removal-service.ts` — zero-dollar auto-pay follow-up | a removal repriced to nothing is written `PAID` | M15 · G10 |
 | `lib/booking-modify-settlement.ts` — `applyLifecycleTransitions` zero-dollar auto-pay, `effectivePriceCents` | an edit repriced to nothing is written `PAID` | M15 · G10 |
 | `lib/credit-release-ask-close.ts` — `closeCreditReleaseAsksPaidInXero` | which additional asks a Xero payment may close | M15 · G9 |
-| `lib/cron-group-settlement-reaper.ts` — `releaseSettlementChildren`, `cancelReapedChildren` | children of a reaped settlement are released or cancelled | M15 · G11 |
+| `lib/cron-group-settlement-reaper.ts` — `releaseSettlementChildren`, `releaseClaimWithNoSettlement`, `cancelReapedChildren` | children of a reaped group are released or cancelled | M15 · G11 |
 | `lib/edit-financial-review-account-credit.ts` — `reviewInvoiceReductionCents` | how far a review reduces the invoice | M15 · G13 |
 | `lib/group-late-joiner.ts` — `LEFT_BEHIND_STATUSES`, `releaseUnpaidJoinersToMemberPaysInTx` | joiners a paid bill did not cover switch to paying for themselves | M15 · G11 |
 | `lib/group-settlement-invoice-replacement.ts` — `clearBoundInvoiceForReplacement` | group invoice replaced when a joiner is added | M15 · G11 |
+| `lib/group-settlement-release.ts` — `releaseConfirmedChildrenInTx`, `releaseFailedCardClaim` | children nobody is paying for go back to awaiting payment | M15 · G11 |
 | `lib/group-settlement.ts` — `SETTLEABLE_CHILD_STATUSES`, `commitChildrenToConfirmed`, `settleConfirmedChildrenAndNotify` | children are held, then settled, with the organiser's payment | M15 · G11 |
 | `lib/xero-group-settlement-invoice-lines.ts` — `buildGroupSettlementInvoiceLines` | which children go on the organiser's invoice | M15 · G11 |
 | `app/api/admin/bookings/[id]/force-confirm/route.ts` — `nextStatus` | writes `PAID` with its payment, or `PAYMENT_PENDING` | no move |

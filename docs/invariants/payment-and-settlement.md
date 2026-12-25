@@ -2069,9 +2069,22 @@ and **`INV-PAY-147`** (slice evidence).
 
 - Committing organiser-pays group children to CONFIRMED before payment has an
   expiry path: the `group-settlement-reaper` cron releases the beds when the
-  settlement stays unpaid past its window (never past check-in), voids the
-  open intent, and notifies the organiser and joiners — idempotently, and a
-  payment that lands first always wins under the shared lock.
+  group stays unpaid past its window (never past check-in), voids the open
+  intent, and notifies the organiser and joiners, idempotently. A payment that
+  lands first, or has just been started, always wins: the deadline is asked
+  again of the settlement as locked (ALP-1126).
+- **Unpaid covers every way beds are held for no money** (ALP-1126): a PENDING or
+  FAILED settlement; a REFUNDED one on a live group, which stays REFUNDED so the
+  refunded payment can never settle it; and beds claimed with no settlement
+  recorded, timed from the latest claim ($0.00 joiners owe nothing and stay).
+- **A card settle that starts no payment gives back the joiners it claimed**, in
+  its own `lock(1)` step, unless the group is cancelled, paid, or on a payment it
+  did not read.
+- The organiser's email gives the released places' own total and never says that
+  no money was taken: a payment can be taken and not yet recorded.
+- Pinned by `cron-group-settlement-reaper.test.ts`,
+  `group-settlement-release.test.ts` and
+  `group-settlement-invoice-binding-races.realdb.test.ts`.
 
 ## INV-PAY-033
 
@@ -2082,6 +2095,9 @@ and **`INV-PAY-147`** (slice evidence).
   settlement retry (which flips the row back to PENDING and resets its clock)
   always keeps the children alive — both are re-checked on the fresh row
   under the shared lock.
+- A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
+  who joined before its clock last started: the row stays REFUNDED, so a later
+  joiner would otherwise be cancelled on an old deadline.
 
 ## INV-PAY-034
 
@@ -2285,10 +2301,10 @@ booking).
   settled", nothing written. One this attempt did not read, or its own since
   refunded: a 409. The card's child commit refuses only once it has claimed a
   joiner; that claim rolls back. A card payment not attached is cancelled.
-- **The card attach re-totals the group.** A changed total is a 409 with no
-  client secret, but the row is still written: the reaper releases claimed beds
-  only through a PENDING or FAILED row, and the next key must differ. It
-  replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
+- **Each re-totals the group.** A changed total is a 409 with no client secret,
+  but the card row is still written: the next key must differ. A payment is
+  handed back only while the row holds it and the total matches.
+  The attach replaces PENDING, FAILED and REFUNDED rows, never SUCCEEDED or
   PARTIALLY_REFUNDED.
 - **Every new attempt has its own idempotency key** (`settlementAttempt`: the
   row's intent and `updatedAt`). Two presses of one attempt share it.

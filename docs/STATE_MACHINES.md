@@ -496,7 +496,12 @@ Organiser-pays group children add one cron-driven back path: the
 `group-settlement-reaper` reverts CONFIRMED-unpaid children to
 `PAYMENT_PENDING` when the settlement expires, and cancels those reverted
 children (`PAYMENT_PENDING -> CANCELLED`, #1094) if the settlement is still
-FAILED after a second full window — a settlement retry always wins.
+FAILED after a second full window — a settlement retry always wins. A `REFUNDED`
+settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
+confirmed with no settlement recorded, which are reverted but, with no
+settlement to time a second window from, not cancelled. A card settle that could
+not start a payment reverts the children it had just confirmed itself
+(`INV-PAY-032`).
 
 The same cron also resumes an organiser-cancel group cleanup interrupted by a
 crash (#1236). Cancelling the organiser booking is single-flight, so a
@@ -585,7 +590,8 @@ whose group total changed before its payment was attached leaves the settlement
 `PENDING` on that payment, and that request gives no means to pay it. If an
 earlier press of the same attempt already did, and it is paid at the wrong total,
 the webhook refunds it. The next settle reuses that payment if the total matches
-it again, and otherwise replaces it.
+it again, and otherwise replaces it. A bank-transfer settle whose total changed
+before its invoice was queued writes nothing and refuses (ALP-1126).
 
 A transient Stripe failure during that settlement refund no longer abandons it
 (#1351, owner-decided durable auto-retry). A recovery operation is persisted
