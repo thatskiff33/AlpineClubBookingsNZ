@@ -2,7 +2,7 @@
 
 **Audience: agent.**
 
-Last reviewed **12 Nov 2026**. Owner decisions: #4429, #4452, #4480 and #4898.
+Last reviewed **25 Dec 2026**. Owner decisions: #4429, #4452, #4480 and #4898.
 
 This page is for any agent (Claude Code, Codex, or a fresh session) acting as the
 orchestrator for the Sekreton lane on `thatskiff33/AlpineClubBookingsNZ`.
@@ -81,9 +81,12 @@ task), a session checks that the other doesn't hold it:
 
 - **With an issue:** COORDINATION.md "Checking a claim held" applies as between any
   two lanes. No live claim: post one first. The other session's: leave it alone.
-- **A To Do with no issue:** its PR carries the `CLAIM:` once open. Before that,
-  start only a task still in To Do and leave a running one to whoever started it;
-  if unclear, ask by `LANE-SYNC:` on #4480.
+- **A To Do with no issue:** start only a task still in To Do, and post a signed
+  `LANE-SYNC:` on #4480 naming it (`ALP-<n>`). That session holds it, failed or
+  stopped included, until it posts a release or is silent for 72 hours. Once its PR
+  is open, the PR carries the `CLAIM:`.
+- **A live claim that names no session** is the other session's, unless your own
+  handoff lists it.
 
 ## One pass (runs every 30 minutes; a lock prevents overlap)
 
@@ -95,7 +98,8 @@ events.
    - Read `get_queue` and `list_tasks` for each status: diff review, failed, stopped,
      queued, running and backlog.
    - Read the open PRs and their checks on the exact head, and the open issues.
-   - Read new `thatskiff33` comments since the last pass.
+   - Read new `thatskiff33` comments since the last pass, and `LANE-SYNC:` comments
+     on #4480.
    - Run `pnpm run lanes:stale`.
 
    `task_changes` only adds what moved since the cursor.

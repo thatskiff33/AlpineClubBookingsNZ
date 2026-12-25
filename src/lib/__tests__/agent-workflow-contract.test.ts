@@ -400,7 +400,7 @@ describe("repository agent workflow contract", () => {
     const coordination = readRepoFile("docs/agents/COORDINATION.md");
     expect(norm(coordination)).toContain('anything else found is filed separately (`AGENTS.md` → "Change discipline")');
     for (const guide of [agents, issueWorkflow, coordination]) {
-      expect(norm(guide)).not.toMatch(/filed? (?:\w+ ){0,3}as (?:a )?new (?:linked )?issues?/);
+      expect(norm(guide)).not.toMatch(/fil(?:e|es|ed|ing) (?:[\w-]+ ){0,3}as (?:a )?new (?:linked )?issues?/i);
     }
     expect(norm(issueWorkflow)).toContain("a pre-existing defect found nearby is filed separately, as that section says");
     // Contradiction stops the work; ambiguity does not.
