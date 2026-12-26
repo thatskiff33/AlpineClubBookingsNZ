@@ -192,6 +192,7 @@ vi.mock("@/lib/xero-credit-notes", () => ({
 
 vi.mock("@/lib/xero-card-refund-reversal-invoice", () => ({
   createXeroCardRefundReversalInvoice: (...args: unknown[]) => mocks.createReversalInvoice(...args),
+  REVERSAL_RUN_STOOD_DOWN: "stood-down",
 }));
 
 vi.mock("@/lib/xero-subscription-invoices", () => ({

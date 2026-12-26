@@ -2416,14 +2416,24 @@ organisation's, is owed back by a task of its own (ALP-1117, `INV-PAY-025`,
 `oweLaterCashAfterCancel`):
 
 ```text
-payment settled, an earlier transfer credited or handed back as late, no part-payment review
-  PAID event, invoice cash read in full, more than was credited or handed back
+payment settled, no part-payment review
+already dealt with = what was credited or handed back as late, or, when an earlier payment was
+  settled by the cancel itself and its receipts prove it, those receipts (ALP-1131, `INV-PAY-184`)
+  PAID event, invoice cash read in full, more than was dealt with
   -> hand-back task OPEN for the excess, key later-cash-hand-back:<payment>:<invoice cash>
      + a further captured PRIMARY row for what the rows lack (reason xero_invoice_later_cash)
      + ledger REFUND_OBLIGATION, and an alert after commit
   same cash total again -> nothing, whatever that task's status
   cash not read in full, or no more than was handled -> nothing
+  settled by the cancel, not proved by the receipts, more cash than they hold
+  -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
 ```
+
+That marker keeps the highest total an earlier one told of for the invoice. Its
+email is owed until sent, by the same claim, senders and retry as the floor alert
+above (`owed-marker-alerts.ts`), but a failed send keeps its claim, so tries are at
+least 10 minutes apart. It stops after three sends that reached nobody and then
+shows on Stuck states, as the settlement figure alert does (#4446).
 
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and
@@ -5573,10 +5583,11 @@ later sweep -> kind this release does not know -> left in place
 A message whose retry belongs entirely to something else keeps no body
 (`NON_RETRYABLE_EMAIL_LOG_TEMPLATES`), so its `FAILED` row is never replayed.
 
-Three unmuteable admin alerts are retried by their owner when nobody received
-them (`isCallerRetriedAlertTemplate`): the settlement-figure alert by its marker
-(#4446), and the unrecognised and unmatched Stripe payment alerts (#4647,
-`INV-INT-032`, `INV-INT-033`) by Stripe's redelivery, after the delivery gives
+Five unmuteable admin alerts are retried by their owner when nobody received
+them (`isCallerRetriedAlertTemplate`): the settlement-figure alert and the
+late-cash notice by their markers (#4446, ALP-1131), and the unrecognised and
+unmatched Stripe payment alerts (#4647, `INV-INT-032`, `INV-INT-033`) and the
+dispute alert (#4911, `INV-PAY-154`) by Stripe's redelivery, after the delivery gives
 its once-ever claim back and fails the webhook. They keep their bodies, so the
 retry is split by who received the alert (#4669):
 
@@ -5838,9 +5849,15 @@ FAILED/PARTIAL -> officer marks it resolved in Xero -> done: status unchanged,
   is running, or the invoice is recorded for something else. Resolved without
   either (an older release) -> still on the active failure list, still counted
   as on its way, until an officer says. None made -> a number, if the invoice
-  turns up; a number is final; the first mark and reason stay. None made ->
+  turns up; the first mark and reason stay. A number -> another number, once
+  every reversal invoice on record for the refund was voided or deleted in Xero
+  (ALP-1160), by its recorded status; never "none was made". None made ->
   neither, when the app's own stalled run comes back with an invoice: the row
   asks again, naming it (`recordCreatedReversalInvoice`)
+SUCCEEDED -> SUCCEEDED (ALP-1160): a failed card refund's reversal invoice whose
+  every invoice on record was voided or deleted takes the number of the one made
+  in its place. Only its link and an audit entry say so: the row keeps its
+  status, its own invoice and no resolved mark, and no Retry runs it
 RUNNING -> FAILED with REVERSAL_INVOICE_UNRECORDED (INV-INT-055), written by the
   run whose invoice Xero made and the app could not record, in the write that
   names it; another run's claim on the row ends there. No Retry, Requeue or Retry
@@ -6675,6 +6692,33 @@ PENDING|FAILED -> same (#5535 an answered refund Stripe counted, failing later:
                        debt already closed stays closed, and the failure is owed on
                        card_refund_failed_later_<refund>, made by that debt:
                        held if it was closed "Paid another way"; INV-PAY-142)
+(none)                (#5535 one of two refunds of one debt failing later while
+                       the one the debt closed on counts, or while a row already owes it:
+                       no row changes and none is raised, only an audit row,
+                       except on a held row (below).
+                       But the open row that alone can have sent it is
+                       re-planned on its next key, and owes nothing where
+                       another refund answered that debt and still pays it. One
+                       that had counted it owes that again by itself, and the
+                       officers are told of both;
+                       INV-PAY-185)
+(none) -> PENDING     (#5535 the same, where the app cannot tell what is still
+                       owed: card_refund_failed_later_<refund> is raised with
+                       its attempts spent, never sent, and the officers are
+                       told (raised-may-be-paid). An open row it had counted on
+                       has its slice marked with it and is not re-planned;
+                       INV-PAY-185)
+FAILED -> same        (#5535 an open row with its attempts spent that had counted
+                       on it, where another refund now pays the freed slice: the
+                       slice is re-planned, nothing is sent, and the officers are
+                       told the debt may be paid (re-planned-may-be-paid);
+                       INV-PAY-185)
+FAILED -> same        (#5535 a row held for a person that still owes, when a
+                       refund it was held for fails too: only its lastError
+                       changes, and the slice's next key where the row had
+                       counted that refund itself. It is never re-armed, and the
+                       officers are told
+                       (owed-on-held-row); INV-PAY-185)
 (none)                (#5535 a refund recorded as paying none, or whose match
                        was undone, failing later: no row changes and none is
                        raised. The officers are emailed once

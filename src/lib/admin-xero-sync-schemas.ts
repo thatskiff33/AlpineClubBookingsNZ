@@ -92,7 +92,8 @@ export const xeroOperationResolveBodySchema = z.object({
   creditNoteNumber: z.string().max(HAND_MADE_CREDIT_NOTE_NUMBER_MAX).optional(),
   // ALP-1102: asked of a failed card refund's reversal, exactly one of the two:
   // the number of the invoice made in Xero, kept as typed for the same reason,
-  // or that none was made (`resolveReversalInvoice`). Refused for every other row.
+  // or that none was made (`resolveReversalInvoice`). ALP-1160: the number alone,
+  // of the invoice that replaces a voided one. Refused for every other row.
   reversalInvoiceNumber: z.string().max(HAND_MADE_INVOICE_NUMBER_MAX).optional(),
   noReversalInvoiceMade: z.literal(true).optional(),
   // Either answer rests on what the officer read, so it carries the row's

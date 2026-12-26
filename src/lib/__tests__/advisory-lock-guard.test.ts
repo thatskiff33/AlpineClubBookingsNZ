@@ -117,6 +117,10 @@ const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
     invariant: "INV-LOCK-001",
   },
   {
+    site: "tryAcquireGlobalLock#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
+    reason: "#5535: the failed-later card refund writer, under the Payment row, asks whether a booking change is part way through before it calls a debt still paid (`moneySizedSince`). An edit sizes its money under this key before it holds the Payment row, or without ever taking it, so that row alone would hide the edit. Asked after a row lock on two conditions. It NEVER WAITS: a miss holds the refund for an officer. And everything waited for after a hit (`PaymentRecoveryOperation` rows, and the `CardRefundDashboardAnswer` rows of the delivery's next refund; the voided notes' links are NOWAIT) comes after `lock(1)` in the order, so nobody holding one of those rows waits for this key. A hit keeps the next edit out until this commits, and it then reads the refund as failed.",
+  },
+  {
     site: "reverseOneRow#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "#5005 child B: reversing an imported free stay claims its import row under the keys a manual-payment reversal takes (global, then the lodge capacity key), so a concurrent edit, cancel or second reversal of the booking is excluded while it re-checks \"untouched\". A paid stay reverses through reverseManualBookingPayment's own site; the cancel that follows is cancelBooking's.",
   },
@@ -2012,6 +2016,14 @@ const ROW_LOCK_SITE_INVENTORY: Record<string, number> = {
   // docs/CONCURRENCY_AND_LOCKING.md, "The app's own allocation of a note
   // decides it too (#5289 B)".
   "src/lib/xero-booking-repair-passes.ts": 1,
+  // ALP-1160 (`INV-INT-054`): a late success of the app's own reversal run locks
+  // its own operation row, one read before its guarded write takes the same row,
+  // and reads the close's links under it without locking them. The officer's
+  // answer (`claimResolveSayingReversal`) writes that row too, so it has
+  // committed and is seen, or finds the row changed and is refused. The outcome's
+  // own transaction holds nothing before it: no Payment row, no advisory key.
+  // See docs/CONCURRENCY_AND_LOCKING.md, `keepIfReplacedByHand`.
+  "src/lib/xero-operation-outcome-guard.ts": 1,
 };
 
 const CAPACITY_LOCK_MINT = "src/lib/lodge-capacity-lock.ts";

@@ -277,7 +277,7 @@ vi.mock("@/lib/prisma", () => ({
       // `paymentFindMany` queue the cases below set up.
       // #5289 C: so does its read by the settle's rule (`bankTransferPaymentIdsOfInvoices`).
       // #5204: the read of the invoice's booking for the app's own overpayment
-      // allocations (`loadInvoiceAppCashAllocations`) has its own answer too.
+      // allocations (`loadAppCashAllocationsOfInvoice`) has its own answer too.
       findMany: (args: { where?: Record<string, unknown>; select?: Record<string, unknown> }) =>
         args?.select?.bookingId === true && Object.keys(args.select).length === 1 && typeof args?.where?.xeroInvoiceId === "string"
           ? mocks.appCashPaymentFindMany(args)
@@ -378,6 +378,8 @@ vi.mock("@/lib/email", () => ({
   sendAdminPaymentFailureAlert: vi.fn().mockResolvedValue(undefined),
   // #3979: the bank-transfer settlement alert, its own unmuteable mail.
   sendAdminBankTransferSettlementFigureAlert: vi.fn().mockResolvedValue(undefined),
+  // ALP-1131: the late-cash notice, its own unmuteable mail.
+  sendAdminLateCashAfterCancelAlert: vi.fn().mockResolvedValue("delivered"),
 }));
 
 vi.mock("@/lib/capacity", async (importOriginal) => {
@@ -3126,8 +3128,8 @@ describe("processStoredXeroInboundEvents", () => {
                 ? [{ kind: "PRIMARY", source: "INTERNET_BANKING", status: params.paymentStatus, amountCents: faceCents, refundedAmountCents: 0 }]
                 : []),
           },
-          // #3638: the cancelled case reads this invoice's conflict marker.
-          bookingEvent: { findFirst: vi.fn().mockResolvedValue(null) },
+          // #3638: the cancelled case reads this invoice's conflict marker; ALP-1131: its late-cash notices.
+          bookingEvent: { findFirst: vi.fn().mockResolvedValue(null), findMany: async () => [] },
           booking: { update: mocks.bookingUpdate },
           memberCredit: {
             findFirst: mocks.memberCreditFindFirst,
@@ -3252,6 +3254,7 @@ describe("processStoredXeroInboundEvents", () => {
       booking,
     });
     mocks.memberCreditFindFirst.mockResolvedValue(params.existingCredit);
+    if (params.existingCredit) mocks.memberCreditAggregate.mockResolvedValue({ _sum: { amountCents: params.existingCredit.amountCents ?? faceCents } });
     mocks.startXeroSyncOperation.mockResolvedValue({ id: "op_account_credit_cancelled" });
     const accountingApi = {
       getInvoice: vi.fn().mockResolvedValue({
@@ -5023,12 +5026,41 @@ describe("processStoredXeroInboundEvents", () => {
       );
     });
 
-    it("reads nothing about its own allocations for an invoice that lists no overpayment or prepayment", async () => {
-      mockPendingInternetBankingInboundEvent({ amountPaid: 123.45 });
+    // ALP-1131: the slices are read on both sides of the invoice, and the larger answer comes off.
+    it.each([
+      { name: "a return that finished while the invoice was read", before: 2345, now: 0 },
+      { name: "a spend that landed while the invoice was read", before: 0, now: 2345 },
+    ])("MUTATION LARGER READING: $name is still the app's own, never cash", async ({ before, now }) => {
+      const reading = (cents: number) => [{ heldCents: 0, returningCents: cents, xeroCashCredit: { xeroDocumentId: "xover_1" } }];
+      mockPendingInternetBankingInboundEvent({
+        amountPaid: 100.0,
+        invoicePayments: [{ paymentID: "xpay_ib_gate", amount: 100.0, status: "AUTHORISED" }],
+        invoiceOverpayments: [{ overpaymentID: "xover_1", appliedAmount: 23.45, total: 500 }],
+      });
+      mocks.appCashPaymentFindMany.mockResolvedValue([{ bookingId: "booking_ib_gate" }]);
+      mocks.appCashSliceFindMany.mockResolvedValueOnce(reading(before)).mockResolvedValueOnce(reading(now));
+      mocks.txPaymentTransactionFindMany.mockResolvedValue([
+        { kind: "PRIMARY", source: "INTERNET_BANKING", status: "PENDING", amountCents: 12345, refundedAmountCents: 0 },
+      ]);
+      mocks.paymentTransactionUpdateMany.mockResolvedValue({ count: 1 });
 
       await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
 
-      expect(mocks.appCashPaymentFindMany).not.toHaveBeenCalled();
+      expect(mocks.appCashSliceFindMany).toHaveBeenCalledTimes(2);
+      expect(mocks.paymentTransactionUpdateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: "SUCCEEDED", amountCents: 10000 }) }),
+      );
+    });
+
+    it("reads its own allocations once, before the invoice, and not again when the invoice lists no overpayment or prepayment", async () => {
+      mockPendingInternetBankingInboundEvent({ amountPaid: 123.45 });
+      const { xero } = await mocks.getAuthenticatedXeroClient();
+
+      await expect(processStoredXeroInboundEvents()).resolves.toMatchObject({ succeeded: 1, failed: 0 });
+
+      // The invoice's contents are not known yet, so the read cannot be skipped.
+      expect(mocks.appCashPaymentFindMany).toHaveBeenCalledTimes(1);
+      expect(mocks.appCashPaymentFindMany.mock.invocationCallOrder[0]).toBeLessThan(xero.accountingApi.getInvoice.mock.invocationCallOrder[0]);
       expect(mocks.appCashSliceFindMany).not.toHaveBeenCalled();
     });
   });
@@ -8266,6 +8298,8 @@ describe("processStoredXeroInboundEvents", () => {
 describe("runXeroInboundReconciliationCycle", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    // ALP-1131: every invoice's sync asks which payment holds it before Xero is read; none does here.
+    mocks.appCashPaymentFindMany.mockResolvedValue([]);
     mocks.inboundUpdateMany.mockResolvedValue({ count: 1 });
     mocks.xeroSyncOperationFindMany.mockResolvedValue([]);
     mocks.processedCreate.mockRejectedValue({ code: "P2002" });

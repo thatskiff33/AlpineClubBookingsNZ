@@ -356,6 +356,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-127` | Credit lots are used oldest first, ties by lower id |
 | `INV-PAY-024` | Applied credit also reduces the card charge; intent mints effective amount |
 | `INV-PAY-025` | Payment on a cancelled booking's stale invoice needs cash evidence before crediting |
+| `INV-PAY-184` | Cash after a cancel that settled an earlier transfer is owed once |
 | `INV-PAY-026` | The same cash-evidence rule gates Internet Banking settlement on both inbound surfaces |
 | `INV-PAY-027` | Payment, refund and credit operations are idempotent across retries, replays and reruns |
 | `INV-PAY-028` | The Stripe webhook dedup claim is a processing lease, not "seen" |
@@ -416,6 +417,7 @@ Prefix `INV-PAY`.
 | `INV-PAY-179` | A late capture's retried card note counts once; a voided one none |
 | `INV-PAY-180` | A note that stops counting puts excess bank-transfer money to an officer |
 | `INV-PAY-182` | One press of a create button makes at most one booking |
+| `INV-PAY-185` | A card debt refunded twice is owed once, or held |
 | `INV-PAY-031` | Organiser-pays settlement applies only if payment matches the settleable children |
 | `INV-PAY-032` | Group children confirmed before payment have a reaper releasing beds and notifying |
 | `INV-PAY-033` | Reverted group children end terminally: a second reap window cancels once |
