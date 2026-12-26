@@ -44,7 +44,8 @@ import {
   enqueueXeroGroupSettlementInvoiceAbandonVoidOperation,
   enqueueXeroGroupSettlementInvoiceVoidOperation,
 } from "@/lib/xero-group-settlement-void-outbox";
-import { isGroupSettlementBoundToInvoice } from "@/lib/group-settlement-invoice-binding";
+import { groupSettlementTotalCents, isGroupSettlementBoundToInvoice } from "@/lib/group-settlement-invoice-binding";
+import { loadConfirmedChildren } from "@/lib/group-settlement-children";
 import { voidCancelledGroupSettlementInvoice } from "./xero-group-settlement-invoice-voids";
 import { GroupSettlementInvoiceEmailDeferredError } from "@/lib/xero-applied-credit-operation-serialization";
 import {
@@ -53,6 +54,7 @@ import {
   deferredGroupInvoiceEmailPayload,
   groupSettlementInvoiceCreateKey,
   groupSettlementInvoiceLink,
+  nameJoinersAboutToBeBilled,
   parseGroupSettlementInvoiceAttempt,
   readDeferredGroupInvoiceEmail,
 } from "@/lib/xero-group-settlement-invoice-outbox";
@@ -247,7 +249,7 @@ export async function createXeroInvoiceForGroupSettlement(
     const row = options?.syncOperation
       ? await tx.xeroSyncOperation.findUnique({
           where: { id: options.syncOperation.id },
-          select: { correlationKey: true, responsePayload: true },
+          select: { id: true, correlationKey: true, requestPayload: true, responsePayload: true },
         })
       : null;
     const current = await currentGroupSettlementInvoiceAttempt(tx, settlementId);
@@ -255,13 +257,33 @@ export async function createXeroInvoiceForGroupSettlement(
       parseGroupSettlementInvoiceAttempt(settlementId, row?.correlationKey) ??
       current ??
       0;
+    const superseded = current !== null && attempt < current;
+    // ALP-1144: name whom this run is about to bill, if it is about to raise. Not
+    // when they do not total the settlement, a joiner just claimed among them: the
+    // lines below are built from whoever is confirmed by then.
+    let namedIds: string[] | null = null;
+    if (
+      row &&
+      settlement &&
+      settlement.groupBooking.status !== GroupBookingStatus.CANCELLED &&
+      isGroupSettlementBoundToInvoice(settlement) &&
+      !settlement.xeroInvoiceId &&
+      !superseded
+    ) {
+      const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
+      if (groupSettlementTotalCents(confirmed) === settlement.amountCents) {
+        namedIds = confirmed.map((child) => child.id);
+        await nameJoinersAboutToBeBilled(tx, row, namedIds);
+      }
+    }
     return {
       // #4919: set while this row's email is owed from an earlier run.
       deferredEmail: readDeferredGroupInvoiceEmail(row?.responsePayload),
       settlement,
       queuedVoidOperationId: queuedVoid?.queueOperationId ?? null,
       attempt,
-      superseded: current !== null && attempt < current,
+      superseded,
+      namedIds,
     };
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
   const settlement = initialFence.settlement;
@@ -357,6 +379,14 @@ export async function createXeroInvoiceForGroupSettlement(
     const format = await clubFormatValues();
     throw new Error(
       `Group settlement ${settlementId} is for ${formatCents(settlement.amountCents, format)}, but its committed children now total ${formatCents(lines.childrenCents, format)}; no invoice was raised. The organiser settles again for an invoice at the current total.`
+    );
+  }
+  const { namedIds } = initialFence;
+  if (namedIds && lines.operationRecord.childBookingIds.some((id) => !namedIds.includes(id))) {
+    // ALP-1144: the same, for a group whose joiners changed and total did not. One
+    // this run did not name can be given back at any moment, so is never billed.
+    throw new Error(
+      `Group settlement ${settlementId} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
     );
   }
   if (lines.lineCents !== lines.childrenCents) {

@@ -1,0 +1,137 @@
+/**
+ * What the group settlement clean-up (`cron-group-settlement-reaper.ts`) works
+ * on, and when: the deadlines, the settlements and claims it may release, and the
+ * joiners it may then cancel (`INV-PAY-032`). Split from the cron (ALP-1144) so
+ * Stuck States counts what the clean-up would act on by the clean-up's own rules
+ * (`stuck-state-group-settlements.ts`).
+ *
+ * Pure: no database read here. The cron asks each of these again under `lock(1)`.
+ */
+import { GroupBookingPaymentMode, GroupBookingStatus, PaymentStatus, type Prisma } from "@prisma/client";
+import { HELD_CHILD_WHERE } from "@/lib/xero-group-settlement-invoice-children";
+
+const GROUP_SETTLEMENT_REAP_HOURS =
+  Number(process.env.GROUP_SETTLEMENT_REAP_HOURS) || 48;
+
+/** Floor so an arrival-day settlement is not reaped while mid-payment. */
+const MIN_GRACE_MS = 2 * 60 * 60 * 1000;
+
+/** The reap deadline for one settlement, or for one joiner's own time. */
+export function groupSettlementReapDeadline(
+  updatedAt: Date,
+  checkIn: Date,
+  reapHours: number = GROUP_SETTLEMENT_REAP_HOURS
+): Date {
+  const windowMs = reapHours * 60 * 60 * 1000;
+  return new Date(
+    Math.max(
+      updatedAt.getTime() + MIN_GRACE_MS,
+      Math.min(updatedAt.getTime() + windowMs, checkIn.getTime())
+    )
+  );
+}
+
+/**
+ * ALP-1144: when the clean-up may release a settlement's beds. The reap deadline,
+ * unless a press was given the settlement's card payment near it: then two hours
+ * from that press, so the beds are not released and the payment cancelled while
+ * the organiser types their card. Never later than two hours past the reap
+ * deadline, however often they press, or pressing would hold the beds for ever.
+ *
+ * Anything that really changes the settlement moves `updatedAt`, and its deadline
+ * is then past a press before it, so an old press never has to be cleared.
+ */
+export function groupSettlementReleaseDeadline(
+  settlement: { updatedAt: Date; cardPaymentReusedAt: Date | null },
+  checkIn: Date
+): Date {
+  const deadline = groupSettlementReapDeadline(settlement.updatedAt, checkIn);
+  if (!settlement.cardPaymentReusedAt) return deadline;
+  const typingUntil = Math.min(settlement.cardPaymentReusedAt.getTime(), deadline.getTime()) + MIN_GRACE_MS;
+  return new Date(Math.max(deadline.getTime(), typingUntil));
+}
+
+/** Unpaid: never paid, or (ALP-1126) paid and handed back in full. */
+export const REAPABLE_SETTLEMENT_STATUSES = [
+  PaymentStatus.PENDING,
+  PaymentStatus.FAILED,
+  PaymentStatus.REFUNDED,
+] as const;
+
+/** A live group whose stay is not over yet: past it there is no bed to free. */
+export function liveGroupWhere(now: Date) {
+  return {
+    status: { not: GroupBookingStatus.CANCELLED },
+    organiserBooking: { checkOut: { gt: now } },
+  } satisfies Prisma.GroupBookingWhereInput;
+}
+
+/**
+ * A child holding a bed the organiser owes for. A $0.00 one is confirmed for
+ * good without a payment, so the clean-up never takes its bed.
+ */
+export const OWING_CHILD_WHERE = {
+  ...HELD_CHILD_WHERE,
+  OR: [{ finalPriceCents: { gt: 0 } }, { payment: { is: { changeFeeCents: { gt: 0 } } } }],
+} satisfies Prisma.BookingWhereInput;
+
+/**
+ * The settlements the clean-up may release once their release deadline has
+ * passed. One that was refunded counts while a joiner still holds a bed on it
+ * (ALP-1126); its row stays REFUNDED for good, so without that condition every
+ * refunded group would be scanned for ever.
+ */
+export function reapableSettlementWhere(now: Date): Prisma.GroupBookingSettlementWhereInput {
+  const live = liveGroupWhere(now);
+  return {
+    OR: [
+      { status: { in: REAPABLE_SETTLEMENT_STATUSES.filter((status) => status !== PaymentStatus.REFUNDED) } },
+      {
+        status: PaymentStatus.REFUNDED,
+        groupBooking: {
+          ...live,
+          organiserBooking: { ...live.organiserBooking, linkedBookings: { some: OWING_CHILD_WHERE } },
+        },
+      },
+    ],
+  };
+}
+
+/** ALP-1126: live groups holding beds a settle claimed and then recorded no settlement for. */
+export function claimsWithNoSettlementWhere(now: Date) {
+  const live = liveGroupWhere(now);
+  return {
+    ...live,
+    paymentMode: GroupBookingPaymentMode.ORGANISER_PAYS,
+    settlement: { is: null },
+    organiserBooking: {
+      ...live.organiserBooking,
+      linkedBookings: { some: OWING_CHILD_WHERE },
+    },
+  } satisfies Prisma.GroupBookingWhereInput;
+}
+
+/** A press claims the beds before it writes to the settlement, which is still on its old clock. */
+export function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
+  return claimedAt !== null && now.getTime() < claimedAt.getTime() + MIN_GRACE_MS;
+}
+
+/**
+ * Whether a PAYMENT_PENDING joiner of an expired FAILED or REFUNDED settlement
+ * has had their own time: a full window since their booking last changed. The row
+ * keeps its old clock while people go on joining the group (ALP-1126, and
+ * ALP-1144 for a FAILED one), so on the settlement's deadline alone someone who
+ * joined an hour ago would be cancelled at the next run.
+ *
+ * A REFUNDED row also needs them to have joined before its clock last started:
+ * it stays REFUNDED for good, so joining after that is joining a group whose
+ * organiser has yet to be asked for them.
+ */
+export function joinerHasHadTheirTime(
+  joiner: { createdAt: Date; updatedAt: Date },
+  settlement: { status: PaymentStatus; updatedAt: Date },
+  { checkIn, now }: { checkIn: Date; now: Date }
+): boolean {
+  if (settlement.status === PaymentStatus.REFUNDED && joiner.createdAt >= settlement.updatedAt) return false;
+  return now >= groupSettlementReapDeadline(joiner.updatedAt, checkIn);
+}

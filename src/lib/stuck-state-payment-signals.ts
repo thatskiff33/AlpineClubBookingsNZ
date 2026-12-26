@@ -9,12 +9,12 @@ import type { PaymentRecoveryOperationType, Prisma } from "@prisma/client";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import { formatBookingReference } from "@/lib/booking-reference";
 import { EXHAUSTED_CARD_REFUND_NOT_LISTED_HINT } from "@/lib/card-refund-repair-copy";
-import { groupSettlementReapDeadline, reapableSettlementWhere } from "@/lib/cron-group-settlement-reaper";
 import { DEAD_CARD_REFUNDS_TITLE } from "@/lib/bank-refund-void-follow-up-copy";
 import { settlementCardRefundStillToMake } from "@/lib/group-settlement-refund-plan";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_RECOVERY_OPERATION_TYPES } from "@/lib/open-card-refund-owed";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS, PAYMENT_RECOVERY_EXHAUSTED_WHERE } from "@/lib/payment-recovery-constants";
+import { loadOverdueGroups } from "@/lib/stuck-state-group-settlements";
 
 export const PAYMENT_PROCESSING_STALE_MINUTES = 30;
 export const PAYMENT_PENDING_OVERDUE_MINUTES = 15;
@@ -59,7 +59,10 @@ interface PaymentSignalDependencies {
     paymentRecoveryOperation: CountDelegate & FindManyDelegate;
     booking: CountDelegate & FindManyDelegate;
     groupBookingSettlement: FindManyDelegate;
+    groupBooking: FindManyDelegate;
   };
+  /** ALP-1144: the club's day as the group settlement clean-up reads it, for a stay past its check-in day. */
+  loadClubToday: (now: Date) => Promise<Date>;
   listDeadCardRefundOperationIds: () => Promise<ReadonlySet<string>>;
   loadDetailFormat: () => Promise<StuckStateDetailFormat>;
 }
@@ -239,36 +242,11 @@ export async function getPaymentSignals(
     >
   ).filter((settlement) => settlementCardRefundStillToMake(settlement));
 
-  const stale = (
-    (await deps.db.groupBookingSettlement.findMany({
-      where: reapableSettlementWhere(now),
-      select: {
-        updatedAt: true,
-        ...(showRows ? { id: true, amountCents: true } : {}),
-        groupBooking: {
-          select: {
-            organiserBooking: {
-              select: { checkIn: true, ...(showRows ? OWNED_BOOKING_SELECT : {}) },
-            },
-          },
-        },
-      },
-      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-    })) as Array<{
-      updatedAt: Date;
-      id?: string;
-      amountCents?: number;
-      groupBooking: { organiserBooking: { checkIn: Date } & Partial<OwnedBooking> };
-    }>
-  )
-    .map((settlement) => ({
-      settlement,
-      deadline: groupSettlementReapDeadline(
-        settlement.updatedAt,
-        settlement.groupBooking.organiserBooking.checkIn,
-      ),
-    }))
-    .filter(({ deadline }) => now >= deadline);
+  const stale = await loadOverdueGroups<Partial<OwnedBooking>>(
+    deps,
+    now,
+    showRows ? OWNED_BOOKING_SELECT : {},
+  );
 
   const [
     exhaustedFailed,
@@ -377,10 +355,13 @@ export async function getPaymentSignals(
         ),
       staleSettlements: stale
         .slice(0, STUCK_STATE_DETAIL_ROW_CAP)
-        .map(({ settlement, deadline }) =>
-          settlementDetail(
-            settlement,
-            `Group settlement of ${format.cents(settlement.amountCents ?? 0)} unpaid since its reap deadline, ${format.instantDate(deadline)}.`,
+        .map(({ id, hasSettlement, amountCents, deadline, organiserBooking }) =>
+          bookingDetailRow(
+            id,
+            organiserBooking as OwnedBooking,
+            hasSettlement
+              ? `Group settlement of ${format.cents(amountCents)} unpaid since its reap deadline, ${format.instantDate(deadline)}.`
+              : `Beds worth ${format.cents(amountCents)} held for a group with no payment recorded, due for release since ${format.instantDate(deadline)}.`,
           ),
         ),
     },

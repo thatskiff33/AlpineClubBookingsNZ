@@ -21,12 +21,13 @@ import { CHILD_FEE_SELECT, loadConfirmedChildren } from "@/lib/group-settlement-
 import {
   groupSettlementChildWorthCents,
   groupSettlementTotalCents,
+  isGroupSettlementBoundToInvoice,
 } from "@/lib/group-settlement-invoice-binding";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { processWaitlistForDates } from "@/lib/waitlist";
 import { committedGroupChildrenWhere } from "@/lib/xero-group-settlement-invoice-children";
-import { childBookingIdsOnBoundGroupInvoice } from "@/lib/xero-group-settlement-invoice-outbox";
+import { childBookingIdsOnGroupInvoice } from "@/lib/xero-group-settlement-invoice-outbox";
 
 export type ReleasedChild = {
   id: string;
@@ -192,13 +193,14 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * payment for them: the settlement must not be paid, and must still be the one
  * the claim saw under `lock(1)`, unless it is closed with no card payment on it,
  * when there is nothing on it to pay. Nor while its outstanding payment, or an
- * invoice still to be raised, is for exactly the joiners now confirmed: another
- * press may have been handed that payment, which writes nothing to the row, and an
- * invoice not raised yet bills whoever is confirmed when it is. One already raised
- * bills the joiners it names, whatever the total now is, so one that arrived
- * after the claim keeps those it names and gives back the rest: left claimed, the
- * bank transfer it asks for would settle nobody. A cancelled group is the
- * cancellation's to clean up. Never throws: the settle's own failure is the answer
+ * invoice nobody has started on, is for exactly the joiners now confirmed: another
+ * press may have been handed that payment, and such an invoice bills whoever is
+ * confirmed when the worker gets to it.
+ *
+ * An invoice that names its joiners settles it whatever the total now is, and
+ * whether or not it has reached Xero (ALP-1144): this keeps the ones it names and
+ * gives back the rest. Left claimed, the bank transfer it asks for would settle
+ * nobody. A cancelled group is the cancellation's to clean up. Never throws: the settle's own failure is the answer
  * the organiser is given, and the clean-up cron releases whatever this could not.
  *
  * A FAILED or REFUNDED settlement is written back as it is, to restart the clock
@@ -229,6 +231,7 @@ export async function releaseFailedSettleClaim({
             select: {
               id: true,
               status: true,
+              source: true,
               amountCents: true,
               stripePaymentIntentId: true,
               xeroInvoiceId: true,
@@ -245,21 +248,23 @@ export async function releaseFailedSettleClaim({
         // Another failed press may have restarted its clock, which is not a payment.
         const nothingToPay =
           settlement.status !== PaymentStatus.PENDING && !settlement.stripePaymentIntentId;
-        if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) {
-          if (settlement.status !== PaymentStatus.PENDING || !settlement.xeroInvoiceId) return [];
-          const billedIds = await childBookingIdsOnBoundGroupInvoice(tx, settlement.id);
-          if (!billedIds) return [];
+        const billedIds = isGroupSettlementBoundToInvoice(settlement)
+          ? await childBookingIdsOnGroupInvoice(tx, settlement)
+          : null;
+        if (billedIds) {
           unpaidIds = claimedIds.filter((id) => !billedIds.includes(id));
           if (unpaidIds.length === 0) return [];
+        } else {
+          if (!nothingToPay && !onThePaymentRead(settlement, settlementAtClaim)) return [];
+          const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
+          // A card declined since the claim is still open in the window that holds it.
+          const outstanding =
+            (settlement.status === PaymentStatus.PENDING && !settlement.xeroInvoiceId) ||
+            (settlement.status === PaymentStatus.FAILED &&
+              settlement.stripePaymentIntentId !== null &&
+              settlementAtClaim?.status === PaymentStatus.PENDING);
+          if (outstanding && settlement.amountCents === groupSettlementTotalCents(confirmed)) return [];
         }
-        const confirmed = await loadConfirmedChildren(tx, group.organiserBookingId);
-        // A card declined since the claim is still open in the window that holds it.
-        const outstanding =
-          (settlement.status === PaymentStatus.PENDING && !settlement.xeroInvoiceId) ||
-          (settlement.status === PaymentStatus.FAILED &&
-            settlement.stripePaymentIntentId !== null &&
-            settlementAtClaim?.status === PaymentStatus.PENDING);
-        if (outstanding && settlement.amountCents === groupSettlementTotalCents(confirmed)) return [];
       }
       const children = await releaseConfirmedChildrenInTx(tx, group.organiserBookingId, {
         id: { in: unpaidIds },

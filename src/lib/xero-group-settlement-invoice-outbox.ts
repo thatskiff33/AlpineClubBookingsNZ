@@ -199,26 +199,58 @@ export async function currentGroupSettlementInvoiceAttempt(
 }
 
 /**
- * ALP-1126: the joiners the invoice now on this settlement bills, read under
- * `lock(1)`. A bind takes only the current attempt's invoice, and its worker
- * records whom it bills on that attempt's CREATE row before it asks Xero. Null
- * when no row names them (a request written before #4525).
+ * ALP-1144: the worker names, under its first fence's `lock(1)`, the joiners it is
+ * about to bill, on the CREATE row it is running. From there until the invoice is
+ * recorded, a bank-transfer press that fails can tell which of its joiners the
+ * invoice covers (`childBookingIdsOnGroupInvoice`), with no lock held while Xero
+ * is asked. The request's other keys stay, so the row can still be queued again.
  */
-export async function childBookingIdsOnBoundGroupInvoice(
+export async function nameJoinersAboutToBeBilled(
   tx: Prisma.TransactionClient,
-  settlementId: string
+  row: { id: string; requestPayload: Prisma.JsonValue },
+  childBookingIds: string[]
+): Promise<void> {
+  await tx.xeroSyncOperation.update({
+    where: { id: row.id },
+    data: {
+      requestPayload: { ...asRecord(row.requestPayload), childBookingIds } as Prisma.InputJsonObject,
+    },
+  });
+}
+
+/**
+ * ALP-1126, ALP-1144: the joiners this settlement's invoice bills, read under
+ * `lock(1)`. A bind takes only the current attempt's invoice, and its worker
+ * records whom it bills on that attempt's CREATE row before it asks Xero.
+ *
+ * With no invoice recorded yet, only a row the worker is running counts: one still
+ * queued, or one that failed, bills whoever is confirmed when it next runs. Once
+ * it is recorded, a row that failed does not name its joiners unless no other does
+ * (an invoice whose email failed).
+ *
+ * Null when no row names them: the worker has not started, or the request was
+ * written by a version that did not record them.
+ */
+export async function childBookingIdsOnGroupInvoice(
+  tx: Prisma.TransactionClient,
+  settlement: { id: string; xeroInvoiceId: string | null }
 ): Promise<string[] | null> {
-  const attempt = await currentGroupSettlementInvoiceAttempt(tx, settlementId);
+  const attempt = await currentGroupSettlementInvoiceAttempt(tx, settlement.id);
   if (attempt === null) return null;
   const rows = await tx.xeroSyncOperation.findMany({
     where: {
-      ...createRowsOf(settlementId),
-      correlationKey: groupSettlementInvoiceCreateKey(settlementId, attempt),
+      ...createRowsOf(settlement.id),
+      correlationKey: groupSettlementInvoiceCreateKey(settlement.id, attempt),
+      ...(settlement.xeroInvoiceId ? {} : { status: "RUNNING" }),
     },
-    select: { requestPayload: true },
+    select: { status: true, requestPayload: true },
   });
-  const billed = rows.flatMap((row) => storedGroupInvoiceChildBookingIds(row.requestPayload) ?? []);
-  return billed.length > 0 ? billed : null;
+  const namedBy = (from: typeof rows) =>
+    from.flatMap((row) => storedGroupInvoiceChildBookingIds(row.requestPayload) ?? []);
+  const billed = namedBy(rows.filter((row) => row.status !== "FAILED"));
+  if (billed.length > 0) return billed;
+  const billedByFailed = namedBy(rows);
+  return billedByFailed.length > 0 ? billedByFailed : null;
 }
 
 /**

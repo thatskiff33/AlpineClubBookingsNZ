@@ -5,7 +5,8 @@
  * lock, and the re-check each write makes under `lock(1)`. The webhook's apply
  * asks it whether the capture was handed back.
  */
-import { PaymentStatus } from "@prisma/client";
+import { PaymentStatus, type Prisma } from "@prisma/client";
+import { intentCurrencyDiffers } from "@/lib/additional-intent-currency";
 import { sendAdminAlertOnceEver } from "@/lib/admin-alert-once";
 import type { ClubFormat } from "@/lib/club-format";
 import { sendAdminPaymentFailureAlert } from "@/lib/email";
@@ -328,6 +329,59 @@ export function groupPaidBeforeCardAttach(
 }
 
 /**
+ * The outstanding payment a press read, if it can still be handed out: Stripe has
+ * not cancelled it, and it is in the club's currency (#3567: one in another is
+ * replaced by a fresh payment and voided).
+ */
+export function reusableCardIntent(
+  intent: SettlementIntent | null,
+  format: ClubFormat
+): { paymentIntentId: string; clientSecret: string } | null {
+  if (!intent?.client_secret || intent.status === "canceled" || intentCurrencyDiffers(intent, format)) return null;
+  return { paymentIntentId: intent.id, clientSecret: intent.client_secret };
+}
+
+/** Whether the settlement is still waiting on the payment a press read, for this much. */
+function waitingOnPayment(
+  settlement: (CardSettlement & { amountCents: number }) | null,
+  paymentIntentId: string | null | undefined,
+  amountCents: number
+): boolean {
+  return (
+    settlement?.status === PaymentStatus.PENDING &&
+    settlement.stripePaymentIntentId === paymentIntentId &&
+    settlement.amountCents === amountCents
+  );
+}
+
+/**
+ * ALP-1144: records, under the claim's `lock(1)`, that this press is about to be
+ * handed the outstanding payment, so the clean-up waits for the organiser to type
+ * their card (`groupSettlementReleaseDeadline`, which bounds how long). Asked as
+ * {@link mayHandBackOutstandingPayment} is about to ask it, and written here so
+ * the clean-up cannot run between the two.
+ *
+ * `updatedAt` is written back as it was: it starts the clean-up's deadline, which
+ * pressing must not restart, and it is part of the next payment's Stripe key.
+ */
+export async function recordPaymentHandedBack(
+  tx: Prisma.TransactionClient,
+  settlement: (CardSettlement & { id: string; amountCents: number }) | null,
+  { paymentIntentId, amountCents, confirmedTotalCents }: {
+    paymentIntentId: string | null;
+    amountCents: number;
+    confirmedTotalCents: number;
+  }
+): Promise<void> {
+  if (!settlement || !paymentIntentId || confirmedTotalCents !== amountCents) return;
+  if (!waitingOnPayment(settlement, paymentIntentId, amountCents)) return;
+  await tx.groupBookingSettlement.updateMany({
+    where: { id: settlement.id, status: PaymentStatus.PENDING, stripePaymentIntentId: paymentIntentId },
+    data: { cardPaymentReusedAt: new Date(), updatedAt: settlement.updatedAt },
+  });
+}
+
+/**
  * ALP-1126: whether a press may be handed the outstanding payment it read, asked
  * on what its claim saw under `lock(1)`. Only while the settlement is still
  * PENDING on that payment (a refund leaves it REFUNDED, and the clean-up leaves it
@@ -348,14 +402,7 @@ export function mayHandBackOutstandingPayment(
   amountCents: number
 ): boolean {
   const { settlement, confirmedTotalCents } = locked;
-  if (
-    !settlement ||
-    settlement.status !== PaymentStatus.PENDING ||
-    settlement.stripePaymentIntentId !== read?.stripePaymentIntentId ||
-    settlement.amountCents !== amountCents
-  ) {
-    return false;
-  }
+  if (!waitingOnPayment(settlement, read?.stripePaymentIntentId, amountCents)) return false;
   if (confirmedTotalCents !== amountCents) refuseSettleForChangedTotal();
   return true;
 }

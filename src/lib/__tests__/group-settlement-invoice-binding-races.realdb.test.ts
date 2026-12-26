@@ -1940,6 +1940,187 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           expect(keys).toEqual([]);
           expect(await groupMoney()).toMatchObject({ settlement: openPayment(9_000, CARD_INTENT), children: ["CONFIRMED", "CONFIRMED", "CONFIRMED"] });
         });
+
+        describe("ALP-1144: someone who joins late, a payment handed back near the deadline, a bill about to be raised, and the groups Stuck States counts", () => {
+          const settlementClock = async () => (await prisma.groupBookingSettlement.findUniqueOrThrow({ where: { groupBookingId: GROUP_ID }, select: { updatedAt: true } })).updatedAt.getTime();
+          const joins = (db: Pick<PrismaClient, "booking">, id: string, cents: number) =>
+            db.booking.create({
+              data: {
+                id, memberId: ORGANISER_ID, lodgeId: LODGE_ID, checkIn: CHECK_IN, checkOut: CHECK_OUT, status: "PAYMENT_PENDING",
+                parentBookingId: ORGANISER_BOOKING_ID, organiserSettled: true, totalPriceCents: cents, finalPriceCents: cents,
+                createdAt: new Date(), updatedAt: new Date(),
+              },
+            });
+
+          /** A and B released long ago, on a $90.00 payment that failed. */
+          async function paymentFailedLongAgo() {
+            await child(CHILD_A, "PAYMENT_PENDING", 4_500);
+            await child(CHILD_B, "PAYMENT_PENDING", 4_500);
+            await joinedAt(CHILD_A, LONG_AGO);
+            await joinedAt(CHILD_B, LONG_AGO);
+            await prisma.groupBookingSettlement.create({
+              data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "FAILED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT, updatedAt: LONG_AGO },
+            });
+          }
+
+          it("someone joins a group whose payment failed long ago as the clean-up waits to expire it: the older joiners are cancelled, and the new one has the usual time of their own", async () => {
+            await paymentFailedLongAgo();
+
+            const [run] = await raceBehindLockOne([cleanUp], 1, "The clean-up should queue on lock(1).", async (tx) => {
+              await joins(tx, CHILD_C, 2_000);
+            });
+            expect(run).toMatchObject({ status: "fulfilled", value: { cancelledChildBookings: 2 } });
+            expect(await childStatuses()).toEqual(["CANCELLED", "CANCELLED", "PAYMENT_PENDING"]);
+
+            hoursLater(47);
+            await cleanUp();
+            expect(await childStatuses()).toEqual(["CANCELLED", "CANCELLED", "PAYMENT_PENDING"]);
+            hoursLater(49);
+            await cleanUp();
+            expect(await childStatuses()).toEqual(["CANCELLED", "CANCELLED", "CANCELLED"]);
+          });
+
+          /** A and B on a $90.00 payment an hour from its deadline, their beds claimed when it was started. */
+          async function anHourBeforeTheDeadline() {
+            const stripeSide = await paymentToHandBack();
+            await joinedAt(CHILD_A, LONG_AGO);
+            await joinedAt(CHILD_B, LONG_AGO);
+            hoursLater(47);
+            return stripeSide;
+          }
+
+          it("the organiser is handed the $90.00 payment an hour before the deadline: the beds stay two hours more, the payment is not cancelled, and it settles the group", async () => {
+            const { keys } = await anHourBeforeTheDeadline();
+            const cancelled = vi.mocked((await import("@/lib/stripe")).cancelPaymentIntentIfCancellable);
+            const startedOn = await settlementClock();
+            expect(await Promise.allSettled([settleByCard()])).toEqual([readyToPay(9_000, CARD_INTENT)]);
+
+            hoursLater(48.5);
+            await expect(cleanUp()).resolves.toMatchObject({ reaped: 0 });
+
+            expect(cancelled).not.toHaveBeenCalled();
+            expect(keys).toEqual([]);
+            // The same attempt: a new payment's key would not move with a hand-back.
+            expect(await settlementClock()).toBe(startedOn);
+            await expect(captureApplied()).resolves.toMatchObject({ outcome: "settled" });
+            expect(await childStatuses()).toEqual(["PAID", "PAID"]);
+          });
+
+          it("the organiser asks for the payment again every half hour: the beds are still released two hours after the deadline", async () => {
+            await anHourBeforeTheDeadline();
+            for (const hours of [47, 47.5, 48, 48.5, 49, 49.5]) {
+              hoursLater(hours);
+              expect(await Promise.allSettled([settleByCard()])).toEqual([readyToPay(9_000, CARD_INTENT)]);
+              await expect(cleanUp()).resolves.toMatchObject({ reaped: 0 });
+            }
+
+            hoursLater(50);
+            await expect(cleanUp()).resolves.toMatchObject({ reaped: 1, releasedChildBookings: 2 });
+            expect(await childStatuses()).toEqual(["PAYMENT_PENDING", "PAYMENT_PENDING"]);
+          });
+
+          it("the payment is handed back a day before the deadline: the deadline is not moved", async () => {
+            await anHourBeforeTheDeadline();
+            hoursLater(24);
+            expect(await Promise.allSettled([settleByCard()])).toEqual([readyToPay(9_000, CARD_INTENT)]);
+            hoursLater(48.5);
+            await expect(cleanUp()).resolves.toMatchObject({ reaped: 1 });
+          });
+
+          it("the press is handed the payment just before the clean-up reaches the group: the beds and the payment are left alone", async () => {
+            await anHourBeforeTheDeadline();
+            const cancelled = vi.mocked((await import("@/lib/stripe")).cancelPaymentIntentIfCancellable);
+            hoursLater(49);
+
+            const settled = await raceBehindLockOne([settleByCard, cleanUp], 2, "The press's claim and the clean-up should both queue on lock(1).");
+
+            expect(settled[0]).toEqual(readyToPay(9_000, CARD_INTENT));
+            expect(settled[1]).toMatchObject({ status: "fulfilled", value: { reaped: 0 } });
+            expect(cancelled).not.toHaveBeenCalled();
+            expect(await groupMoney()).toMatchObject({ settlement: openPayment(9_000, CARD_INTENT), children: ["CONFIRMED", "CONFIRMED"] });
+          });
+
+          /** A guest at the joiner's whole price, so the worker's lines add up to it. */
+          const billable = (bookingId: string, cents: number) =>
+            prisma.bookingGuest.create({
+              data: { bookingId, firstName: "Group", lastName: "Joiner", ageTier: "ADULT", isMember: false, stayStart: CHECK_IN, stayEnd: CHECK_OUT, priceCents: cents },
+            });
+
+          const createRow = () => prisma.xeroSyncOperation.findFirstOrThrow({ where: { correlationKey: groupSettlementInvoiceCreateKey(SETTLEMENT_ID, 0) } });
+
+          /** A on a $45.00 invoice the outbox has yet to raise. */
+          async function invoiceQueuedForTheFirstJoiner() {
+            await child(CHILD_A, "CONFIRMED", 4_500);
+            await billable(CHILD_A, 4_500);
+            await boundSettlement({ xeroInvoiceId: null, amountCents: 4_500 });
+            await prisma.xeroSyncOperation.update({ where: { id: (await createRow()).id }, data: { status: "PENDING" } });
+          }
+
+          /** The real worker, held once it has built the invoice's lines and before it asks Xero for anything. */
+          async function workerHeldWithItsLinesBuilt() {
+            const claimed = await prisma.xeroSyncOperation.update({ where: { id: (await createRow()).id }, data: { status: "RUNNING", startedAt: new Date() } });
+            const reached = deferred();
+            const answer = deferred();
+            const [client, contacts, worker] = await Promise.all([import("@/lib/xero-api-client"), import("@/lib/xero-contacts"), import("@/lib/xero-group-settlement-invoices")]);
+            const createInvoices = vi.fn().mockResolvedValue({ body: { invoices: [{ invoiceID: BOUND_INVOICE, invoiceNumber: "INV-RACE", total: 45 }] } });
+            vi.spyOn(client, "getAuthenticatedXeroClient").mockResolvedValue({ xero: { accountingApi: { createInvoices } }, tenantId: "tenant-race" } as never);
+            // The write gate asks which Xero organisation this is, and the race database has none.
+            vi.spyOn(client, "callXeroApi").mockImplementation((async (call: () => Promise<unknown>) => call()) as never);
+            vi.spyOn(contacts, "findOrCreateXeroContact").mockImplementation((async () => {
+              reached.resolve();
+              await answer.promise;
+              return "contact-race-3642";
+            }) as never);
+            const run = worker.createXeroInvoiceForGroupSettlement(SETTLEMENT_ID, { syncOperation: { id: claimed.id, startedAt: claimed.startedAt } as never });
+            run.catch(() => undefined);
+            await Promise.race([reached.promise, run]);
+            return async () => {
+              answer.resolve();
+              await run.catch(() => undefined);
+              return createInvoices;
+            };
+          }
+
+          const leaves = (id: string) => () =>
+            prisma.$transaction(async (tx) => {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+              await tx.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+            });
+
+          /**
+           * A has left the group. A bank-transfer press claims B at $45.00 and C at
+           * $20.00, and C leaves before the press asks for its invoice, so it is
+           * refused with B's $45.00 confirmed: the very total A's invoice is for.
+           */
+          async function pressRefusedAtTheInvoicesOwnTotal() {
+            await leaves(CHILD_A)();
+            await child(CHILD_B, "PAYMENT_PENDING", 4_500);
+            const [press, left] = await raceBehindLockOne([settleWithNewJoiner(CHILD_C, 2_000), leaves(CHILD_C)], 2, "The press's claim and the departure should both queue on lock(1).");
+            expect(press).toEqual(refusedWith("GROUP_SETTLEMENT_TOTAL_CHANGED"));
+            expect(left).toMatchObject({ status: "fulfilled" });
+          }
+
+          it("a bank-transfer press fails once the worker has built an invoice of the same total for someone else: its joiner is not on that invoice, so they are given back", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            const letItRaise = await workerHeldWithItsLinesBuilt();
+            await pressRefusedAtTheInvoicesOwnTotal();
+
+            expect(await childStatuses()).toEqual(["CANCELLED", "PAYMENT_PENDING", "CANCELLED"]);
+            expect(await letItRaise()).toHaveBeenCalledTimes(1);
+            expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_A] });
+          });
+
+          it("the same press while the invoice is only queued: it will bill whoever is confirmed, so the joiner keeps their bed and is the one it bills", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            await pressRefusedAtTheInvoicesOwnTotal();
+            expect(await childStatuses()).toEqual(["CANCELLED", "CONFIRMED", "CANCELLED"]);
+
+            await billable(CHILD_B, 4_500);
+            const letItRaise = await workerHeldWithItsLinesBuilt();
+            expect(await letItRaise()).toHaveBeenCalledTimes(1);
+            expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
+          });
+        });
       });
     });
   },
