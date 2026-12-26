@@ -260,7 +260,7 @@ async function assertLinesBillTheSettledJoiners(
     // whose total was another when this run named them. One it did not name can be
     // given back at any moment, so is never billed.
     throw new Error(
-      `Group settlement ${settlement.id} has joiners confirmed since its invoice was started; no invoice was raised. The organiser settles again for an invoice that covers them.`
+      `Group settlement ${settlement.id} cannot be invoiced yet: its joiners changed while its invoice was being started; no invoice was raised. The organiser settles again for an invoice that covers them.`
     );
   }
 }

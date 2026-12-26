@@ -226,9 +226,10 @@ export async function nameJoinersAboutToBeBilled(
  *
  * With no invoice recorded yet, only a row the worker is running counts, by the
  * names it wrote first until its request takes their place: one still queued, or
- * one that failed, bills whoever is confirmed when it next runs. Once it is
- * recorded, a row that failed does not name its joiners unless no other does (an
- * invoice whose email failed).
+ * one that failed, bills whoever is confirmed when it next runs. Lines beside the
+ * queued request (`queueType`) are an earlier run's, so they name nobody. Once it
+ * is recorded, a row that failed does not name its joiners unless no other does
+ * (an invoice whose email failed).
  *
  * Empty when the run bills nobody. Null when no row says: the worker has not
  * started, or the request was written by a version that did not record them.
@@ -247,11 +248,15 @@ export async function childBookingIdsOnGroupInvoice(
     },
     select: { status: true, requestPayload: true },
   });
+  const billedBy = (requestPayload: Prisma.JsonValue) => {
+    if (settlement.xeroInvoiceId) return storedGroupInvoiceChildBookingIds(requestPayload);
+    const named = namedGroupInvoiceChildBookingIds(requestPayload);
+    if (named || asRecord(requestPayload)?.queueType) return named;
+    return storedGroupInvoiceChildBookingIds(requestPayload);
+  };
   const namedBy = (from: typeof rows) => {
     const named = from.flatMap(({ requestPayload }) => {
-      const ids =
-        (settlement.xeroInvoiceId ? null : namedGroupInvoiceChildBookingIds(requestPayload)) ??
-        storedGroupInvoiceChildBookingIds(requestPayload);
+      const ids = billedBy(requestPayload);
       return ids ? [ids] : [];
     });
     return named.length > 0 ? named.flat() : null;

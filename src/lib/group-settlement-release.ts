@@ -252,6 +252,9 @@ export async function releaseFailedSettleClaim({
         const billedIds = isGroupSettlementBoundToInvoice(settlement)
           ? await childBookingIdsOnGroupInvoice(tx, settlement)
           : null;
+        // Naming nobody says only that the total was another as the worker started. A bill
+        // this press never read may still be another window's, so it takes nothing from it.
+        if (billedIds?.length === 0 && !onThePaymentRead(settlement, settlementAtClaim)) return [];
         if (billedIds) {
           unpaidIds = claimedIds.filter((id) => !billedIds.includes(id));
           if (unpaidIds.length === 0) return [];

@@ -9,7 +9,7 @@
  */
 import { BookingStatus, GroupBookingStatus, PaymentStatus, type Prisma } from "@prisma/client";
 import { bookingCheckInDayHasPassed } from "@/lib/booking-edit-policy";
-import { CHILD_FEE_SELECT, SETTLEABLE_CHILD_STATUSES } from "@/lib/group-settlement-children";
+import { CHILD_FEE_SELECT, SETTLEABLE_CHILD_WHERE } from "@/lib/group-settlement-children";
 import {
   claimedMomentsAgo,
   claimsWithNoSettlementWhere,
@@ -20,13 +20,6 @@ import {
 } from "@/lib/group-settlement-clean-up";
 import { groupSettlementTotalCents } from "@/lib/group-settlement-invoice-binding";
 import { compareOrdinal } from "@/lib/ordinal-order";
-
-/** A joiner the organiser has yet to pay for, holding a bed or waiting for one. */
-const UNPAID_JOINER_WHERE = {
-  organiserSettled: true,
-  deletedAt: null,
-  status: { in: [...SETTLEABLE_CHILD_STATUSES] },
-} satisfies Prisma.BookingWhereInput;
 
 const JOINER_SELECT = {
   status: true,
@@ -56,7 +49,7 @@ export interface OverdueGroup<Owner> {
  */
 function unsettledWhere(now: Date): Prisma.GroupBookingSettlementWhereInput {
   const live = liveGroupWhere(now);
-  const joinerLeft = { linkedBookings: { some: UNPAID_JOINER_WHERE } };
+  const joinerLeft = { linkedBookings: { some: SETTLEABLE_CHILD_WHERE } };
   return {
     OR: [
       { status: PaymentStatus.PENDING },
@@ -136,7 +129,7 @@ export async function loadOverdueGroups<Owner>(
   const organiserBooking = {
     select: {
       checkIn: true,
-      linkedBookings: { where: UNPAID_JOINER_WHERE, select: JOINER_SELECT },
+      linkedBookings: { where: SETTLEABLE_CHILD_WHERE, select: JOINER_SELECT },
       ...ownerSelect,
     },
   };

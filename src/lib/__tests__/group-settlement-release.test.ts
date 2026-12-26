@@ -236,7 +236,7 @@ describe("releaseFailedSettleClaim", () => {
     const atClaim = INVOICED;
     const createKey = (attempt: number) => groupSettlementInvoiceCreateKey("settle-1", attempt);
     /** The bill's own total is not asked: `amountCents` equals neither the joiners' $40.00 nor the claim's. */
-    const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}, rowStatus = "SUCCEEDED") => {
+    const billBound = (childBookingIds: unknown, since: Partial<typeof READ> = {}, rowStatus = "SUCCEEDED", namedChildBookingIds?: string[]) => {
       mocks.groupFindUnique.mockResolvedValue(
         groupUnderLock({
           settlement: { ...atClaim, amountCents: 7000, xeroInvoiceId: "inv-new", updatedAt: new Date("2026-06-30T00:05:00.000Z"), ...since },
@@ -248,7 +248,7 @@ describe("releaseFailedSettleClaim", () => {
           : [
               {
                 status: rowStatus,
-                requestPayload: where.correlationKey === createKey(1) ? { childBookingIds } : { childBookingIds: ["child-a", "child-b"] },
+                requestPayload: where.correlationKey === createKey(1) ? { childBookingIds, namedChildBookingIds } : { childBookingIds: ["child-a", "child-b"] },
               },
             ].filter((row) => !where.status || row.status === where.status)
       );
@@ -271,6 +271,18 @@ describe("releaseFailedSettleClaim", () => {
         correlationKey: createKey(1),
         status: "RUNNING",
       });
+    });
+
+    // ALP-1144: the worker names nobody when the joiners do not total the settlement, as when a third window has just claimed one.
+    it.each([
+      ["keeps joiners another window has since asked for by bank transfer", "no settlement", null, []],
+      ["keeps them when that window replaced the payment this press read", "a card payment", { ...READ, status: PaymentStatus.FAILED }, []],
+      ["gives back a joiner this press added to the bank transfer it read", "that bank transfer", { ...atClaim, updatedAt: new Date("2026-06-30T00:05:00.000Z") }, [["child-b", "child-a"], ["child-b", "child-a"]]],
+    ])("%s when the worker has started its bill and names nobody (the press read %s)", async (_label, _read, read, released) => {
+      billBound(undefined, { xeroInvoiceId: null }, "RUNNING", []);
+      await giveBack(read);
+      expect(givenBack()).toEqual(released);
+      expect(mocks.logError).not.toHaveBeenCalled();
     });
 
     it("never asks for a card settlement's bill", async () => {

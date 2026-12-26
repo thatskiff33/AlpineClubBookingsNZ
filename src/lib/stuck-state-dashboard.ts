@@ -386,7 +386,7 @@ function buildPaymentItems(
     summary: `${counts.staleSettlements} organiser-pays ${plural(
       counts.staleSettlements,
       "group",
-    )} are unpaid past the reap deadline with beds still to release or places still to cancel; the group-settlement reaper does it on its next run, unless it is keeping the group and has emailed the admins why.`,
+    )} are unpaid past the reap deadline with beds still to release, places still to cancel, or a payment or invoice still to close; the group-settlement reaper does it on its next run, unless it is keeping the group and has emailed the admins why.`,
     details: details?.staleSettlements,
   });
   addItem(items, {

@@ -59,6 +59,7 @@ describe("loadOverdueGroups", () => {
     ["one with nobody left on it, which the clean-up still closes", settlement(PENDING, [])],
     ["a declined payment whose joiners still hold beds", settlement(FAILED, [holding()])],
     ["a declined payment whose joiners' time is up", settlement(FAILED, [waiting()])],
+    ["the same past its check-in day, which only a refund is kept for", settlement(FAILED, [waiting()], {}, YESTERDAY)],
     ["a declined payment with an old invoice to retire", settlement(FAILED, [], { xeroInvoiceId: "inv-1" })],
     ["a refunded group still holding beds", settlement(REFUNDED, [holding()])],
     ["a refunded group kept past its check-in day with beds held", settlement(REFUNDED, [holding()], {}, YESTERDAY)],

@@ -3,8 +3,8 @@
   now gets the same time as anyone else before their unpaid place is cancelled.
   Before, the next clean-up could cancel them minutes after they joined. An
   organiser who goes back to finish a card payment just before the group's
-  deadline now has two hours to do it before the beds are released. That can add
-  at most two hours to the deadline, however often they go back.
+  deadline now has up to two hours to do it before the beds are released. That can
+  add at most two hours to the deadline, however often they go back.
 
   When an organiser's bank-transfer request fails while the invoice is still being
   raised in Xero, a joiner who is not on that invoice no longer has their bed held
