@@ -1541,7 +1541,7 @@ const unanswered = async (debt: Debt) => {
           await undo(owing);
         } else {
           const { failedLaterDebts } = await db.$transaction((tx) => transactions.recordStripeRefundsAgainstTransaction({ paymentId: debt.paymentId, paymentTransactionId: debt.row.id, refunds: [listed(debt, "failed")], store: tx }));
-          expect(failedLaterDebts).toMatchObject([{ outcome: "owed-elsewhere", operationId: other.operationId, amountCents: OWED, stripeRefundId: debt.refundId }]); // the officers are told
+          expect(failedLaterDebts).toMatchObject([{ outcome: "owed-on-held-row", operationId: other.operationId, amountCents: OWED, stripeRefundId: debt.refundId }]); // the officers are told, in the words for a stopped row
         }
         const [slice] = (await row(owing.operationId)).allocationPlan as object[];
         expect(slice).toMatchObject({ madeRefundId: `re_${debt.id}_own` });
@@ -1638,7 +1638,7 @@ const unanswered = async (debt: Debt) => {
         if (end === "stands") return;
         // In the writer's own words, so what the officers are told is seen too: once, however often Stripe says it.
         const { failedLaterDebts } = await failTold(debt);
-        expect(failedLaterDebts).toMatchObject([{ outcome: "owed-where-counted", operationId: other.operationId, amountCents: OWED, stripeRefundId: `re_${debt.id}_own` }]);
+        expect(failedLaterDebts).toMatchObject([{ outcome: "owed-on-held-row", operationId: other.operationId, amountCents: OWED, stripeRefundId: `re_${debt.id}_own` }]);
         expect((await failTold(debt)).failedLaterDebts).toEqual([]);
         expect([await raisedFor(debt), await owed(other), await appOwes(debt)]).toEqual([[], OWED, OWED]);
         await closeAnotherWay(other);

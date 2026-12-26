@@ -9,6 +9,7 @@ import { createAuditLog } from "@/lib/audit";
 import { LIVE_DASHBOARD_ANSWERS_READ, type CardRefundLiveAnswerRow } from "@/lib/card-refund-live-answers";
 import type { ClubFormat } from "@/lib/club-format";
 import { CARD_REFUND_OPERATION_WHERE, cardRefundSliceFailedRefundIds, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
+import { isRowOfFailedCardRefund } from "@/lib/payment-recovery-keys";
 import type { RefundAllocationSlice } from "@/lib/payment-transactions";
 
 /** The delegates the dashboard-answer writer uses. A transaction has them; a test builds the same shape. */
@@ -142,8 +143,8 @@ export async function releaseDashboardAnswersForFailedRefunds(
 }
 
 /**
- * Whether a row already owes this failed refund: a row of its own (its key
- * names it, open or closed) or an open row's slice sent for it. The failed-later
+ * Whether a row already owes this failed refund: a row of its own
+ * (`isRowOfFailedCardRefund`) or an open row's slice sent for it. The failed-later
  * owner search and the dashboard-answer release read this one rule.
  */
 export function cardRefundFailureAlreadyOwed(
@@ -151,7 +152,7 @@ export function cardRefundFailureAlreadyOwed(
   refundId: string,
 ): boolean {
   return rows.some((row) =>
-    cardRefundSliceFailedRefundIds(row, {}).includes(refundId) ||
+    isRowOfFailedCardRefund(row, refundId) ||
     (isOpenCardRefundOperationStatus(row.status) &&
       (parseRefundAllocationPlan(row.allocationPlan ?? null) ?? []).some((slice) => cardRefundSliceFailedRefundIds(row, slice).includes(refundId))),
   );

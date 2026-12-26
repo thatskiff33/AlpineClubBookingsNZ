@@ -36,7 +36,6 @@ import {
   deadCardRefundOperationWhere,
   deadCardRefundStillOwed,
   deadCardRefundToSettle,
-  lastErrorSuggestsStripeMayHaveRefunded,
   laterStripeRefundsCovering,
   paidAnotherWayRefusal,
   supersededCloseShortfall,
@@ -180,8 +179,8 @@ export { deadCardRefundOperationWhere };
  */
 export { CardRefundPaidAnotherWayError };
 
-/** #3924 round 4 (M7): moved to `card-refund-dead-row.ts` (#4368), which "Try the card again" reads too. */
-export { lastErrorSuggestsStripeMayHaveRefunded };
+/** #3924 round 4 (M7): in `card-refund-hold-refunds.ts`, which "Try the card again" and a held row's rewrite (#5535) read too. */
+export { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-hold-refunds";
 
 export interface DeadCardRefundRow extends DashboardRefundRowFacts, CardRefundLastFailure {
   operationId: string;
