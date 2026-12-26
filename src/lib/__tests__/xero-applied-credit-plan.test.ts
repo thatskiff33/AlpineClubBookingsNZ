@@ -20,7 +20,7 @@ const lot = (id: string, amountCents: number, xeroCreditNoteId: string | null = 
 
 describe("freeCreditLots (#4220)", () => {
   it("takes each lot's slices and its note's write-down, the write-down once per note, oldest lot first", () => {
-    const free = freeCreditLots(
+    const { lots: free } = freeCreditLots(
       [lot("a", 5_000, "N"), lot("b", 4_000, "N"), lot("c", 3_000), lot("d", 2_000, "M")],
       new Map([["a", 1_000], ["d", 2_000]]),
       new Map([["N", 6_000]]),
@@ -34,14 +34,14 @@ describe("freeCreditLots (#4220)", () => {
 
   it("flags a lot an opening-credit batch posted, and no other (#4988)", () => {
     const opening: CreditLotRow = { id: "o", amountCents: 1_000, type: "ADMIN_ADJUSTMENT", xeroCreditNoteId: null, openingCreditBatchId: "batch", xeroCashCreditId: null };
-    const free = freeCreditLots([opening, lot("c", 500)], new Map(), new Map());
+    const { lots: free } = freeCreditLots([opening, lot("c", 500)], new Map(), new Map());
     expect(free.map((l) => [l.memberCreditId, l.openingCredit])).toEqual([["o", true], ["c", false]]);
   });
 
   it("takes an officer's deduction of backed credit once per document, oldest lot first, after its slices (#5204)", () => {
     const backed = (id: string, amountCents: number, xeroCashCreditId: string): CreditLotRow => ({ ...lot(id, amountCents), type: "ADMIN_ADJUSTMENT", xeroCashCreditId });
     const deducted = new Map([["P", 3_500]]);
-    const free = freeCreditLots(
+    const { lots: free } = freeCreditLots(
       [backed("a", 2_000, "P"), backed("b", 4_000, "P"), backed("c", 1_000, "Q"), lot("d", 500)],
       new Map([["a", 500]]),
       new Map(),
@@ -57,17 +57,17 @@ describe("freeCreditLots (#4220)", () => {
     const lots = [backed("l1", "P"), backed("l2", "P")];
     const deducted = new Map([["P", 3_000]]);
     // Normally: l1's 5,000 are held by booking B, so the deduction lands on l2.
-    const normal = freeCreditLots(lots, new Map([["l1", 5_000]]), new Map(), { deductedByCashCredit: deducted });
+    const { lots: normal } = freeCreditLots(lots, new Map([["l1", 5_000]]), new Map(), { deductedByCashCredit: deducted });
     expect(normal.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["l2", 2_000]]);
     // B's retry sets its own slice aside: l1 is free to re-plan whole, and the deduction stays on l2.
-    const retry = freeCreditLots(lots, new Map(), new Map(), { deductedByCashCredit: deducted, setAsideByLotId: new Map([["l1", 5_000]]) });
+    const { lots: retry } = freeCreditLots(lots, new Map(), new Map(), { deductedByCashCredit: deducted, setAsideByLotId: new Map([["l1", 5_000]]) });
     expect(retry.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["l1", 5_000], ["l2", 2_000]]);
   });
 
   // #5204 review: a noteless deduction took the member's own money; the lots it came from must not read free again.
   it("writes the member's unbacked lots down by their noteless deductions, oldest first, never a noted or backed lot", () => {
     const backed: CreditLotRow = { ...lot("p", 10_000), type: "ADMIN_ADJUSTMENT", xeroCashCreditId: "P" };
-    const free = freeCreditLots(
+    const { lots: free } = freeCreditLots(
       [lot("old", 6_000), lot("noted", 4_000, "N"), lot("mid", 3_000), backed, lot("new", 2_000)],
       new Map([["old", 1_000]]),
       new Map(),
@@ -77,13 +77,24 @@ describe("freeCreditLots (#4220)", () => {
     expect(free.map((l) => [l.memberCreditId, l.remainingCents])).toEqual([["noted", 4_000], ["mid", 1_000], ["p", 10_000], ["new", 2_000]]);
   });
 
+  it("says which lots the noteless deductions landed on, including one they emptied (#5682)", () => {
+    const { lots: free, notelessCentsByLotId } = freeCreditLots(
+      [lot("old", 6_000), lot("noted", 4_000, "N"), lot("mid", 3_000), lot("new", 2_000)],
+      new Map([["old", 1_000]]),
+      new Map(),
+      { notelessDeductedCents: 7_000 },
+    );
+    expect([...notelessCentsByLotId]).toEqual([["old", 5_000], ["mid", 2_000]]);
+    expect(free.map((l) => l.memberCreditId)).toEqual(["noted", "mid", "new"]);
+  });
+
   it("places a noteless deduction on the same lot when one booking's own slices are set aside for its retry", () => {
     const lots = [lot("n1", 5_000), lot("n2", 5_000)];
     // Normally: booking B drew all of n1, so the deduction lands on n2.
-    expect(freeCreditLots(lots, new Map([["n1", 5_000]]), new Map(), { notelessDeductedCents: 3_000 }).map((l) => [l.memberCreditId, l.remainingCents]))
+    expect(freeCreditLots(lots, new Map([["n1", 5_000]]), new Map(), { notelessDeductedCents: 3_000 }).lots.map((l) => [l.memberCreditId, l.remainingCents]))
       .toEqual([["n2", 2_000]]);
     // B's retry leaves its slice out of the drawn cents and sets it aside: n1 re-plans whole, and the deduction stays on n2.
-    expect(freeCreditLots(lots, new Map(), new Map(), { notelessDeductedCents: 3_000, setAsideByLotId: new Map([["n1", 5_000]]) }).map((l) => [l.memberCreditId, l.remainingCents]))
+    expect(freeCreditLots(lots, new Map(), new Map(), { notelessDeductedCents: 3_000, setAsideByLotId: new Map([["n1", 5_000]]) }).lots.map((l) => [l.memberCreditId, l.remainingCents]))
       .toEqual([["n1", 5_000], ["n2", 2_000]]);
   });
 
@@ -162,7 +173,7 @@ describe("overpayment-backed lots (#5204)", () => {
   const backed = (id: string, amountCents: number): CreditLotRow => ({ ...lot(id, amountCents), type: "ADMIN_ADJUSTMENT", xeroCashCreditId: `cash_${id}` });
 
   it("carries a lot's backing through its free credit, so the plan spends it from its own document", () => {
-    const free = freeCreditLots([backed("x", 6_000), lot("c", 3_000)], new Map([["x", 2_500]]), new Map());
+    const { lots: free } = freeCreditLots([backed("x", 6_000), lot("c", 3_000)], new Map([["x", 2_500]]), new Map());
     expect(free[0]).toMatchObject({ memberCreditId: "x", xeroCashCreditId: "cash_x", remainingCents: 3_500 });
     const plan = planAppliedCreditAllocation(free, 5_000, CLUB_FORMAT_TEST);
     expect(plan.cashSlices).toEqual([{ memberCreditId: "x", xeroCashCreditId: "cash_x", amountCents: 3_500 }]);
@@ -171,7 +182,7 @@ describe("overpayment-backed lots (#5204)", () => {
   });
 
   it("refuses a retry that would move cents a committed overpayment slice holds", () => {
-    const plan = planAppliedCreditAllocation(freeCreditLots([backed("x", 6_000)], new Map(), new Map()), 4_000, CLUB_FORMAT_TEST);
+    const plan = planAppliedCreditAllocation(freeCreditLots([backed("x", 6_000)], new Map(), new Map()).lots, 4_000, CLUB_FORMAT_TEST);
     expect(() =>
       assertPlanKeepsCommittedSlices("b1", [{ memberCreditId: "x", xeroCreditNoteId: "cash_x", amountCents: 4_000 }], plan, CLUB_FORMAT_TEST),
     ).not.toThrow();
