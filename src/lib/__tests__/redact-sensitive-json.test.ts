@@ -1029,6 +1029,7 @@ describe("redact-sensitive-json", () => {
     // Sentry redacts each event twice, and these names are only read the second time.
     it.each([
       [`{"token":"see token=ab","Authorization":"cd,"cookie":"${VALUE}"}`, '{"token":[REDACTED]"Authorization":"[REDACTED]""cookie":"[REDACTED]"}'],
+      [`{"token":"bad token=ab","error":"cd,"Authorization":"${VALUE}"}`, '{"token":[REDACTED]"error":"cd,""Authorization":"[REDACTED]"}'],
       [`{"message":"bad token=ab","token":"cd,"authjs.session-token":"${VALUE}"}`, '{"message":"bad token=[REDACTED],"token":[REDACTED]"authjs.session-token":"[REDACTED]"}'],
     ])("hides, over two passes, the name after a value with no closing quote: %s", (line, redacted) => {
       expect(redactSensitiveText(redactSensitiveText(line))).toBe(redacted);
