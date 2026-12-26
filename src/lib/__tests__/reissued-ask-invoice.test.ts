@@ -4,7 +4,7 @@
  * queued on the reducing edit, waiting on that intent and recording the
  * payment when it is captured - for the figure the reduction recorded.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Txn = { status: string; withdrawnAt: Date | null; reason?: string | null };
 const h = vi.hoisted(() => ({
@@ -19,9 +19,17 @@ const h = vi.hoisted(() => ({
   attach: vi.fn(async (...args: unknown[]) => { void args; }),
   complete: vi.fn(async (...args: unknown[]) => { void args; return "queued"; }),
   error: vi.fn(),
+  // ALP-1125: the invoices already out for the reducing edit, and the officer records written.
+  attempts: [] as Array<{ requestPayload: unknown }>,
+  audits: [] as Array<{ action: string; targetId?: string | null; summary?: string | null; details?: unknown; metadata?: unknown }>,
 }));
+vi.mock("@/lib/xero-supplementary-invoice-attempts", () => ({ readSupplementaryInvoiceAttempts: vi.fn(async () => ({ rows: h.attempts })) }));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn(async (row: (typeof h.audits)[number]) => { h.audits.push(row); }) }));
+vi.mock("@/lib/club-format-settings", async () => ({ getClubFormat: async () => (await import("./support/club-format-fixture")).CLUB_FORMAT_TEST }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    auditLog: { findMany: vi.fn(async () => h.audits) },
+    booking: { findUnique: vi.fn(async () => ({ memberId: "member_1" })) },
     paymentTransaction: { findUnique: vi.fn(async () => (h.txn ? { reason: null, ...h.txn } : null)) },
     paymentRecoveryOperation: {
       findFirst: vi.fn(async () => h.cancelOp),
@@ -62,6 +70,8 @@ beforeEach(() => {
   h.txn = { status: "PENDING", withdrawnAt: null };
   h.cancelOp = null;
   h.stripe = { status: "requires_payment_method" };
+  h.attempts = [];
+  h.audits = [];
 });
 
 describe("queueReissuedAskSupplementaryInvoice", () => {
@@ -270,5 +280,81 @@ describe("queueFoldedAskInvoices (#3954 round 6, #4744)", () => {
       originalPaymentStatus: "SUCCEEDED",
     });
     expect(h.enqueue).not.toHaveBeenCalled();
+  });
+});
+
+describe("ALP-1125: the re-issued ask's invoice was not queued, because another one is in its way", () => {
+  /** A $20.00 invoice for the same edit that is not this ask's. */
+  const anotherInvoice = { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 2_000, changeFeeCents: 0 } };
+  const notQueued = (outcome: string, queueOperationId: string | null = null) => h.enqueue.mockResolvedValue({ queueOperationId, outcome } as never);
+  beforeEach(() => {
+    h.newData = { reissuedAskInvoiceCents: 3_000 };
+    h.attempts = [anotherInvoice];
+  });
+  afterEach(() => {
+    h.enqueue.mockReset().mockResolvedValue({ queueOperationId: "op_1", outcome: "covers-total" });
+  });
+
+  it.each([
+    ["may be in Xero from a send it never answered", "short-in-flight", null],
+    ["is on its way", "short-in-flight", "op_other"],
+    ["was already sent", "short-sent", null],
+  ])("MUTATION: another invoice %s: the amount is recorded for an officer", async (_label, outcome, operationId) => {
+    notQueued(outcome, operationId);
+    expect(await queueReissuedAskSupplementaryInvoice(CALL)).toBe(true);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      action: "booking.reissuedAsk.invoiceNotQueued",
+      targetId: "booking_1",
+      metadata: { bookingModificationId: "mod_reduction", paymentIntentId: "pi_reissued", invoiceCents: 3_000 },
+    });
+    expect(h.audits[0]!.summary).toContain("$30.00");
+    expect(h.audits[0]!.details).toMatch(/Check the Xero invoices for this booking\..*bill what is missing by hand\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
+  });
+
+  it("MUTATION: the mint and its replay both ask: one record", async () => {
+    notQueued("short-in-flight");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    expect(h.enqueue).toHaveBeenCalledTimes(2);
+    expect(h.audits).toHaveLength(1);
+  });
+
+  it("MUTATION: another edit's record does not stand for this one's", async () => {
+    h.audits = [{ action: "booking.reissuedAsk.invoiceNotQueued", metadata: { bookingModificationId: "mod_other" } }];
+    notQueued("short-in-flight");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    expect(h.audits).toHaveLength(2);
+  });
+
+  it("MUTATION: the invoice in the way is this ask's own: it is on the operations list itself, so nothing is recorded", async () => {
+    h.attempts = [anotherInvoice, { requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", paymentIntentId: "pi_reissued", priceDiffCents: 3_000, changeFeeCents: 0 } }];
+    notQueued("short-sent");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    expect(h.audits).toEqual([]);
+  });
+
+  it.each(["covers-total", "none"])("MUTATION: %s records nothing", async (outcome) => {
+    notQueued(outcome, outcome === "none" ? null : "op_1");
+    await queueReissuedAskSupplementaryInvoice(CALL);
+    expect(h.audits).toEqual([]);
+  });
+
+  it("the same for an ask folded into a later increase", async () => {
+    h.byId = {
+      mod_increase_2: { foldedReissuedAskModificationIds: ["mod_reduction"], foldedReissuedAskCents: 3_000 },
+      mod_reduction: { reissuedAskInvoiceCents: 3_000 },
+    };
+    notQueued("short-in-flight");
+    await queueFoldedAskInvoices({ bookingId: "booking_1", increaseModificationId: "mod_increase_2", paymentIntentId: "pi_increase" });
+    expect(h.audits).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ bookingModificationId: "mod_reduction", paymentIntentId: "pi_increase" }) })]);
+  });
+
+  it("MUTATION: a record that cannot be written is logged as lost, and the mint is not failed", async () => {
+    const { createAuditLog } = await import("@/lib/audit");
+    vi.mocked(createAuditLog).mockRejectedValueOnce(new Error("database is down"));
+    notQueued("short-in-flight");
+    await expect(queueReissuedAskSupplementaryInvoice(CALL)).resolves.toBe(true);
+    expect(h.error).toHaveBeenCalledWith(expect.objectContaining({ bookingModificationId: "mod_reduction", invoiceCents: 3_000 }), expect.stringContaining("not recorded for an officer"));
   });
 });

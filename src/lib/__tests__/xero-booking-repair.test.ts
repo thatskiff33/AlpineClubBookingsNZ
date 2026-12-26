@@ -11651,6 +11651,30 @@ describe("#3954: a reduction set against an unpaid ask", () => {
       });
     });
 
+    // ALP-1125: why the re-issue's own record is needed (`recordReissuedAskInvoiceNotQueued`).
+    it("does not see that another invoice for the change bills less than the re-issued ask", async () => {
+      const smaller = makeOperation({
+        id: "operation_smaller_supplementary",
+        localModel: "BookingModification",
+        localId: "mod_reduction",
+        status: "FAILED",
+        queueType: "SUPPLEMENTARY_INVOICE",
+        lastErrorCode: "ORPHANED_STALE_RUNNING",
+        xeroObjectType: null,
+        xeroObjectId: null,
+        requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", priceDiffCents: 2000, changeFeeCents: 0 },
+      });
+      const deps = createDependencies({
+        bookings: [shrunk()],
+        operations: [makePrimaryInvoiceCreateOperation(), retiredSupplementary(), smaller],
+      });
+
+      const report = await runBookingXeroRepair(CLUB_FORMAT_TEST, { dependencies: deps, scope: { all: true } });
+
+      expect(report.passes[0].bookings[0].findings.map((finding) => finding.code)).not.toContain("MISSING_SUPPLEMENTARY_INVOICE");
+      expect(JSON.stringify(report.passes[0].bookings[0].findings)).not.toContain("3000");
+    });
+
     it("is satisfied by the invoice queued waiting on the re-issued ask", async () => {
       const deps = createDependencies({
         bookings: [shrunk()],

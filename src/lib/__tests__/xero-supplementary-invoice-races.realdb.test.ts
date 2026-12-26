@@ -666,6 +666,19 @@ function latch() {
       });
     });
 
+    it("MUTATION: a re-issued ask meets a smaller invoice that may be in Xero: nothing is queued, and its amount is recorded once however often it is asked", async () => {
+      const { bookingId, anchor, row } = await refusedNinety();
+      await prisma.xeroSyncOperation.update({ where: { id: row }, data: { lastErrorCode: "ORPHANED_STALE_RUNNING", responsePayload: Prisma.DbNull, requestPayload: { queueType: "SUPPLEMENTARY_INVOICE", bookingId, bookingModificationId: anchor, priceDiffCents: 9_000, changeFeeCents: 0, invoices: [{}] } } });
+      await prisma.bookingModification.update({ where: { id: anchor }, data: { newData: { reissuedAskInvoiceCents: 12_000 } } });
+      const { queueReissuedAskSupplementaryInvoice } = await import("@/lib/reissued-ask-invoice");
+      const ask = () => queueReissuedAskSupplementaryInvoice({ bookingId, bookingModificationId: anchor, paymentIntentId: `${anchor}-intent` });
+      expect([await ask(), await ask()]).toEqual([true, true]);
+      expect(await attemptsOn(anchor)).toHaveLength(1);
+      const records = await prisma.auditLog.findMany({ where: { targetId: bookingId, action: "booking.reissuedAsk.invoiceNotQueued" } });
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({ category: "payment", severity: "important", metadata: { bookingModificationId: anchor, invoiceCents: 12_000, enqueueOutcome: "short-in-flight" } });
+    });
+
     it("a change's key is free while Xero is being called", async () => {
       const { anchor, row } = await refusedNinety();
       const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
