@@ -606,9 +606,16 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
     await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
   });
 
-  it("MUTATION: gives the rule the row's plan as this run knows it: a row that stores none is held only for what is unsent", async () => {
-    evidence([paidTwice, ownRow({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "transaction-test" })], [recorded("re_marked"), recorded("re_app"), ledgerRow("re_whole")]);
-    await expect(checkCardRefundResend({ ...both, operation: { ...args.operation, allocationPlan: null } })).resolves.toEqual(args.plan);
+  it("MUTATION: gives the rule the row's plan as this run knows it: a row that stores none is held only while its charge has money left to refund", async () => {
+    const chargeRefunded = (refundedAmountCents: number) => evidence([paidTwice, ownRow({
+      type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentId: "payment-test", paymentTransactionId: "transaction-test",
+      paymentTransaction: { paymentId: "payment-test", amountCents: 4000, refundedAmountCents },
+    })], [recorded("re_marked"), recorded("re_app"), ...(refundedAmountCents ? [ledgerRow("re_whole")] : [])]);
+    const planless = { ...both, operation: { ...args.operation, allocationPlan: null } };
+    chargeRefunded(4000);
+    await expect(checkCardRefundResend(planless)).resolves.toEqual(args.plan);
+    chargeRefunded(0);
+    await expect(checkCardRefundResend(planless)).rejects.toMatchObject({ stripeRefundIds: ["re_app"] });
   });
 
   describe("a cancellation of the booking since", () => {

@@ -85,6 +85,12 @@ describe("which refunds hold a debt that others of the payment already cover", (
     expect(holding([A, B], [X, Y], { answers: [paidNone("re_y")] })).toEqual([]);
   });
 
+  it("MUTATION: an answer that names a debt, or one an officer undid, is not that answer: the refund still holds", () => {
+    const named = { stripeRefundId: "re_y", answered: true, source: "officer", paymentRecoveryOperationId: "A" } as unknown as CardRefundLiveAnswerRow;
+    expect(holding([A, B], [X, Y], { answers: [named] })).toEqual(["re_y"]);
+    expect(holding([A, B], [X, Y], { answers: [{ ...named, answered: false, source: "undo", paymentRecoveryOperationId: null } as CardRefundLiveAnswerRow] })).toEqual(["re_y"]);
+  });
+
   it("MUTATION: a refund marked on a debt is that debt's, and a refund the amounts place on another open debt is held on there", () => {
     expect(holding([A, closed("C", 0, 4, "re_y"), B], [X, Y])).toEqual([]);
     // The app made Y for A after C was raised, so the amounts place it on C. C's own run asks, and is held.
@@ -263,7 +269,10 @@ describe("whose debt what is left over falls on", () => {
     expect(holding([A, planless, C], [X, Y])).toEqual([]);
     expect(holding([A, planless, C], [X, Y], { unsentOnLedger: new Map([["B", 1_000]]) })).toEqual(["re_y"]);
     // B's own refund was recorded and its reply lost: it is held still, and nothing of it is unsent.
-    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], { made: { re_b: sentFor(B) } })).toEqual(["re_y"]);
+    const own = { made: { re_b: sentFor(B) } };
+    expect(holding([A, held("B", 9, ["re_y"]), C], [X, Y, refund("re_b", 10)], own)).toEqual(["re_y"]);
+    // The same where the amounts place that refund on the older debt being sent.
+    expect(holding([A, row("D", 5), held("B", 9, ["re_y"])], [X, Y, refund("re_b", 10)], { ...own, sending: "D" })).toEqual(["re_y"]);
   });
 
   it("MUTATION: a held debt keeps the refund the amounts place on the one being sent", () => {
@@ -293,6 +302,9 @@ describe("whose debt what is left over falls on", () => {
   it("MUTATION: slices of the plan being sent that are already made take none of it, and the plan is this run's, not the stored one", () => {
     const two = row("B", 9, { amountCents: 8_000, allocationPlan: [slice("re_b"), slice()] as unknown as Prisma.JsonArray });
     expect(holding([A, two], [X, Y, refund("re_b", 10)])).toEqual(["re_y"]);
+    // The refund a made slice is marked with paid that slice, and is not left over.
+    const part = row("B", 9, { amountCents: 5_000, allocationPlan: [slice("re_b", { amountCents: 1_000 }), slice()] as unknown as Prisma.JsonArray });
+    expect(holding([A, part], [X, refund("re_b", 10, { amountCents: 1_000 })])).toEqual([]);
     // This run has just found the second slice's refund too: nothing is left to send, so nothing to hold.
     expect(holding([A, two], [X, Y, refund("re_b", 10), refund("re_b2", 11)], { plan: [slice("re_b"), slice("re_b2")] as Rule["plan"] })).toEqual([]);
   });
