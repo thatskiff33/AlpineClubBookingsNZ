@@ -1412,9 +1412,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   for** (ALP-1136, `late-cash-closed-tasks.ts`). It keeps their ids, from a full
   reading only, and its receipt's. None kept means "not recorded".
 - **"The money never arrived"** closes one raised for a mistake in Xero. In one
-  transaction, after the claim: the debt is withdrawn, its receipt set to 0 (kept
-  captured), and the payment and journal recounted. Refused on any other task,
-  when any of that receipt was paid back, or when it cannot be told.
+  transaction, after the claim: debt withdrawn, receipt set to 0 (kept
+  captured), and the payment and journal recounted. Refused on other tasks,
+  when any of that receipt was paid back or it cannot be told.
 - **The next full reading** takes the task's cents off the cash while all its
   payments are still listed. Once one is gone, or none was recorded, all the cash
   is owed, the key gaining `:after:` and the task closed last (or that key's
