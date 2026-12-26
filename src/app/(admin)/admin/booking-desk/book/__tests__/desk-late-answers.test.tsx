@@ -554,6 +554,23 @@ describe("a refused check of the dates", () => {
     expect(banner()).toBeEmptyDOMElement()
   })
 
+  it("unticking the past stay keeps the warning that a booking may have been made", async () => {
+    answers = [lost]
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Record a past stay/ }))
+    await click("Two past nights")
+    await click("One visitor")
+    await click("Continue")
+    await reviewStep()
+    await press()
+    await waitFor(() => expect(banner()).toHaveTextContent(CREATE_UNCONFIRMED))
+    await click("Back")
+    await click("Back")
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Record a past stay/ }))
+    expect(banner()).toHaveTextContent(CREATE_UNCONFIRMED)
+  })
+
   it("says nothing about dates the officer has since left", async () => {
     render(<AdminBookPage />)
     await click("Pick Alex")

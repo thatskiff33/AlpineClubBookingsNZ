@@ -913,7 +913,7 @@ export default function AdminBookPage() {
                     // that only the server would reject at submit.
                     if (!e.target.checked && checkIn && checkIn < todayStr) {
                       changeStay(null, null);
-                      actionFailure.clear();
+                      if (actionFailure.error === DATES_NOT_CHECKED) actionFailure.clear();
                     }
                   }}
                   className="mt-0.5 rounded border-border"
