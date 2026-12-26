@@ -3027,22 +3027,23 @@ Nobody should be paid or charged because of the alert alone.
      missing money with **Paid another way**. On its own, this leaves the member
      paid the right amount.
 
-   Then check what the member was paid. The amounts can be taken as right only
-   where another refund debt on that booking, or another member's share of this
-   one in `nets`, is open by the same cents. No command prints another debt, so
-   rely on both of these being true:
+   Then check what the member was paid. Always add up what they have had back by
+   card, by bank and as account credit, and compare it with what was due to them.
+   They may have been overpaid. Include any bank payment an officer wrote only in
+   **Comments** on the member's record, as
+   [some held refunds](#a-card-refund-held-after-a-stripe-check-4359) require: no
+   command or list shows it.
 
-   - `pnpm run booking-ledger:census --json`, run without `--acknowledged`, does
-     not list the booking under `disagreements` as `JOURNAL_REFUND_PAYABLE`;
-   - the dry run in step 1 lists no other row for that booking. An
+   Two checks help to explain the row. They never replace adding up, because the
+   journal cannot show a payment it does not hold:
+
+   - whether `pnpm run booking-ledger:census --json`, run without
+     `--acknowledged`, lists the booking under `disagreements` as
+     `JOURNAL_REFUND_PAYABLE`. If it does not, that booking's debts together
+     still match its own records. If it does, the member can still have been paid
+     the right amount, as in the third cause;
+   - whether the dry run in step 1 lists another row for that booking. An
      `UNAPPLIED_CARD_REFUND` there can be extra money the member was given.
-
-   Otherwise add up what the member has had back by card, by bank and as account
-   credit, and compare it with what was due to them. They may have been overpaid.
-   Include any bank payment an officer wrote only in **Comments** on the member's
-   record, as [some held refunds](#a-card-refund-held-after-a-stripe-check-4359)
-   require: no command or list shows it. A booking that fails the check above can
-   still be right, as in the third cause; only adding up shows which.
 
 A debt that was alerted as one kind and later becomes the other is not emailed
 again; Stuck States shows its present kind.
