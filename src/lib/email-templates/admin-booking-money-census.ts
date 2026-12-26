@@ -16,6 +16,8 @@ export function adminBookingMoneyCensusTemplate(data: {
   newFindings: number;
   /** One row per census class: what it is called, and its count with the ids named. */
   classes: ReadonlyArray<{ label: string; findings: string }>;
+  /** What to do about a class that says so itself, one paragraph each. */
+  actions: readonly string[];
   reviewUrl: string;
 }): string {
   return layout(`
@@ -24,7 +26,7 @@ export function adminBookingMoneyCensusTemplate(data: {
     ${infoTable([
       { label: "New findings", value: String(data.newFindings) },
       ...data.classes.map((row) => ({ label: escapeHtml(row.label), value: escapeHtml(row.findings) })),
-    ])}
+    ])}${data.actions.map((action) => `\n    ${paragraph(escapeHtml(action))}`).join("")}
     ${paragraph(`For the full report, run <code>${escapeHtml(BOOKING_LEDGER_CENSUS_COMMAND)}</code> on the server.`)}
     ${button("Open Stuck States", data.reviewUrl, { sameOrigin: true })}
   `);

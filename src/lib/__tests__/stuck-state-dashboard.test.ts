@@ -1570,6 +1570,20 @@ describe("getStuckStateDashboard money check items (#4910)", () => {
     ]);
   });
 
+  it("#5668: says what to do about a refund debt out of balance, and lists a booking holding one of each kind twice", async () => {
+    const refundDebt = { class: "integrity:REFUND_PAYABLE_UNBALANCED", group: "integrity" as const, count: 1, bookingIds: ["booking-a"] };
+    const deps = moneyDeps({ readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({ problem: null, checkedAt: CHECKED_AT,
+      summary: { ...censusSummary, findings: 2, drift: 2, classes: [{ ...refundDebt, repairable: true }, { ...refundDebt, repairable: false }] } }) });
+    const drift = item(await getStuckStateDashboard({ deps, now: NOW, ...ROWS_VIEWER }), "payment-booking-money-census-drift");
+
+    expect(drift?.summary).toContain("REFUND_PAYABLE_UNBALANCED that can be repaired (1), REFUND_PAYABLE_UNBALANCED that needs a person (1). To repair: ");
+    expect(drift?.summary).toContain(" Needs a person: ");
+    expect(drift?.details?.map((row) => [row.id, row.summary])).toEqual([
+      ["integrity:REFUND_PAYABLE_UNBALANCED:repairable:booking-a", "REFUND_PAYABLE_UNBALANCED that can be repaired."],
+      ["integrity:REFUND_PAYABLE_UNBALANCED:person:booking-a", "REFUND_PAYABLE_UNBALANCED that needs a person."],
+    ]);
+  });
+
   it("shows known classes as the census's unacknowledged count, as information and not as an emergency", async () => {
     const dashboard = await getStuckStateDashboard({ deps: moneyDeps(), now: NOW, ...ROWS_VIEWER });
 

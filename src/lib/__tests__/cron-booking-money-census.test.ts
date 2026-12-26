@@ -30,6 +30,8 @@ import {
 import { CENSUS_PAGE_SIZE } from "@/lib/booking-ledger-projection-census-store";
 import {
   BOOKING_MONEY_CENSUS_IDS_PER_CLASS,
+  bookingMoneyCensusClassAction,
+  bookingMoneyCensusClassLine,
   listBookingMoneyCensusFindings,
   parseBookingMoneyCensusSummary,
 } from "@/lib/booking-money-census-summary";
@@ -456,6 +458,93 @@ describe("#4910 runBookingMoneyCensus: the nightly booking money check", () => {
       { class: "class:NOTHING_CAPTURED", group: "class", count: 1, bookingIds: ["bk-2"] },
     ]);
     expect(deps.stampSent.mock.calls.map(([key]) => key)).toContain("booking-money-census:integrity:JOURNAL_INACTIVE:club");
+  });
+
+  describe("#5668: a refund debt out of balance between its members", () => {
+    const UNBALANCED = "integrity:REFUND_PAYABLE_UNBALANCED";
+    const rootOf = (name: string) => `refund-obligation|cancellation|${name}`;
+    /** As the ledger census reports one unbalanced family on one booking. */
+    const unbalanced = (bookingId: string, root: string, repairable: boolean): BookingLedgerCensusReport["integrity"]["findings"][number] => ({
+      bookingId, lineId: rootOf(root), kind: "REFUND_PAYABLE_UNBALANCED", detail: "synthetic", cents: 3_000, repairable,
+      nets: [{ obligationKey: rootOf(root), memberId: "member-secret", cents: -3_000 }],
+    });
+    const reportOf = (...findings: BookingLedgerCensusReport["integrity"]["findings"]) => {
+      const report = cleanReport();
+      report.integrity.findings.push(...findings);
+      report.verdict = "GATE_CLOSED";
+      return report;
+    };
+    /** Nights over one alert store: what one night stamps, the next finds held. */
+    function nights() {
+      const held = new Set<string>();
+      return async (report: BookingLedgerCensusReport) => {
+        const deps = buildDeps({
+          censusLedger: vi.fn(async () => report),
+          findHeldKeys: vi.fn(async (keys: readonly string[]) => new Set(keys.filter((key) => held.has(key)))),
+          stampSent: vi.fn(async (key: string) => void held.add(key)),
+        });
+        const summary = await runBookingMoneyCensus(deps);
+        return { summary, sent: deps.sendAlert.mock.calls.map(([alert]) => alert), stamped: deps.stampSent.mock.calls.map(([key]) => key) };
+      };
+    }
+
+    it("MUTATION: alerts whether or not it can be repaired, each said apart, with what to do and no member named", async () => {
+      const { summary, sent } = await nights()(reportOf(unbalanced("bk-1", "one", true), unbalanced("bk-2", "two", false)));
+
+      const [canRepair, needsPerson] = sent[0].classes;
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toEqual({ newFindings: 2, classes: [
+        { class: UNBALANCED, group: "integrity", repairable: true, count: 1, bookingIds: ["bk-1"] },
+        { class: UNBALANCED, group: "integrity", repairable: false, count: 1, bookingIds: ["bk-2"] },
+      ] });
+      expect(bookingMoneyCensusClassLine(canRepair)).toBe("REFUND_PAYABLE_UNBALANCED that can be repaired: 1 (bk-1)");
+      expect(bookingMoneyCensusClassLine(needsPerson)).toBe("REFUND_PAYABLE_UNBALANCED that needs a person: 1 (bk-2)");
+      expect(bookingMoneyCensusClassAction(canRepair)).toContain("--repair-refund-families");
+      expect(bookingMoneyCensusClassAction(needsPerson)).toMatch(/^Needs a person: .*cannot close it/);
+      expect(bookingMoneyCensusClassAction(needsPerson)).not.toContain("--repair-refund-families");
+      // The nightly summary is stored, logged and shown: it holds no member and no debt's amount.
+      expect(JSON.stringify(summary)).not.toMatch(/member-secret|3000/);
+      expect(parseBookingMoneyCensusSummary(JSON.parse(JSON.stringify(summary)))).toEqual(summary);
+    });
+
+    it("MUTATION: one debt seen from two bookings alerts once, and two debts on one booking are two findings", async () => {
+      const twoBookings = await nights()(reportOf(unbalanced("bk-1", "shared", true), unbalanced("bk-2", "shared", true)));
+      expect(twoBookings.stamped).toEqual([`booking-money-census:${UNBALANCED}:${rootOf("shared")}`]);
+      expect(twoBookings.sent[0]).toMatchObject({ newFindings: 1, classes: [{ count: 1, bookingIds: ["bk-1"] }] });
+
+      const twoDebts = await nights()(reportOf(unbalanced("bk-1", "one", true), unbalanced("bk-1", "two", true)));
+      expect(twoDebts.stamped).toHaveLength(2);
+      expect(twoDebts.sent[0]).toMatchObject({ newFindings: 2, classes: [{ count: 2, bookingIds: ["bk-1"] }] });
+      // One booking, named once: there is no other to look for.
+      expect(bookingMoneyCensusClassLine(twoDebts.sent[0].classes[0])).toBe("REFUND_PAYABLE_UNBALANCED that can be repaired: 2 (bk-1)");
+    });
+
+    it("MUTATION: past the ids it names, says it is debts that are left over, not bookings", async () => {
+      const bookings = Array.from({ length: BOOKING_MONEY_CENSUS_IDS_PER_CLASS }, (_, n) => unbalanced(`bk-${n}`, `debt-${n}`, true));
+      const { sent } = await nights()(reportOf(...bookings, unbalanced("bk-0", "second-debt", true)));
+      expect(bookingMoneyCensusClassLine(sent[0].classes[0])).toMatch(/: 21 \(bk-0, .*, bk-19, and 1 more refund debt\)$/);
+    });
+
+    it("MUTATION: is quiet on the next night, whatever booking it is then seen from and whether it can still be repaired, and alerts a new debt", async () => {
+      const night = nights();
+      expect((await night(reportOf(unbalanced("bk-1", "one", true)))).sent).toHaveLength(1);
+
+      const second = await night(reportOf(unbalanced("bk-1", "one", true)));
+      expect([second.sent, second.stamped, second.summary.drift]).toEqual([[], [], 1]);
+      expect((await night(reportOf(unbalanced("bk-2", "one", false)))).sent).toEqual([]);
+
+      const another = await night(reportOf(unbalanced("bk-1", "one", true), unbalanced("bk-1", "two", false)));
+      expect(another.stamped).toEqual([`booking-money-census:${UNBALANCED}:${rootOf("two")}`]);
+      expect(another.sent[0].classes.map((entry) => entry.repairable)).toEqual([false]);
+    });
+
+    it("leaves every other class keyed by its booking and without advice, and reads a summary stored before this class", async () => {
+      const { summary, stamped } = await nights()(driftReport());
+      expect(stamped).toEqual(DRIFT_KEYS);
+      expect(summary.classes.map((entry) => [entry.repairable, bookingMoneyCensusClassAction(entry)])).toEqual(summary.classes.map(() => [undefined, null]));
+      expect(JSON.stringify(summary)).not.toContain("repairable");
+      expect(parseBookingMoneyCensusSummary(JSON.parse(JSON.stringify(summary)))).toEqual(summary);
+    });
   });
 
   it("fails the run when a census throws, so the scheduler records FAILURE", async () => {
