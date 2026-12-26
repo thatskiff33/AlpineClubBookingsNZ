@@ -1089,7 +1089,8 @@ resent automatically (#5298).
   without one. All other cases, including legacy rows and ambiguous commits, are flagged
   `UNCONFIRMED`. Both flags alert officers. Only an officer's **Try again** resends
   unconfirmed mail, with a duplicate warning; failure repeats flag and alert (ALP-1121).
-  Unconfirmed keyed mail counts as told.
+  Unconfirmed keyed mail counts as told, never as sent, even if the second copy is
+  withheld or blocked (ALP-1141).
 - **Callers.** Normally `handover_lost` counts as owed to the retry job. For
   owner-retried alerts it does not. If another recipient received the alert or the job
   holds another copy, the sender hands lost copies to the job because the owner stops

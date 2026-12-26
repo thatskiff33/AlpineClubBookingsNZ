@@ -326,7 +326,7 @@ member yourself if they still owe the money.
 | The mail server refused it. It is tried again, usually 15 to 45 minutes later, and once more half an hour after that | **Admin → Help & system → Audit Log**, as "could not be sent yet". That entry is **not updated** when a later try succeeds, and no page lists the emails that were sent, so do not ask the member again straight away. Wait two hours after the save (26 hours if Xero is disconnected or not answering), then open **Email Deliverability**. If it lists neither the request nor the member's address, the request was most likely sent |
 | It was to be tried again, but by then the booking had been paid or cancelled, its invoice was reduced or voided in Xero, or another change had altered what is owing | **Admin → Help & system → Email Deliverability**, with the reason and what to check |
 | Every try failed | **Email Deliverability** |
-| The app stopped while it was being sent, so it may or may not have arrived | **Email Deliverability**, as "Delivery not confirmed" |
+| The app stopped while it was being sent, so it may or may not have arrived | **Email Deliverability**, as "Email delivery not confirmed" |
 | The app stopped just after the change was saved, before the request was recorded | Nowhere, and the change itself may be missing from the **Audit Log** too. If the app stopped around the time a change was saved, and there is no payment request for that change, check whether the member still owes the money |
 | The member has no email address, or the request could not be recorded | **Audit Log** only, as "was not sent to the member" |
 | The member's address is blocked after a bounce or a complaint | The address is listed under **Active suppressions** on **Email Deliverability**. The **Audit Log** says it was not sent, unless the block came between the first try and the next |
@@ -560,7 +560,10 @@ To undo it, click **Turn emails back on**. That takes no acknowledgement (a
 stuck switch must always be clearable), but it does **not** re-send anything
 that was withheld — which is why the banner keeps listing what was missed. It
 stays on the booking after the switch is cleared, turning **amber** instead of
-red: the messages are still ones the member never received.
+red: the messages are still ones the member never received. The one exception
+says so on its line: "An earlier copy may already have arrived" means only a
+second copy was withheld, after the app stopped while sending the first, so ask
+the member whether they have it.
 
 Both turning it on and turning it off are written to the
 [Audit Log](audit-log.md), with who did it and when.

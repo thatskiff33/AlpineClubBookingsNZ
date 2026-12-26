@@ -3724,10 +3724,14 @@ records are surfaced beside the offer with a link to email-deliverability
 recovery, so state changes are not hidden behind best-effort email delivery; a
 `QUEUED` row past its first attempt shows as retrying, a `FAILED` row with no
 body to replay as exhausted, and a non-production copy's withheld email as held
-back, needing nothing. An email that may already have arrived (`UNCONFIRMED` at
-the retry ceiling, `INV-INT-043`) shows as `unconfirmed`: told, but with
+back, needing nothing. An email that may already have arrived (`UNCONFIRMED`,
+`INV-INT-043`) shows as `unconfirmed`: told, but with
 `needsOperatorAction: true`, because an officer must check with the member
-before pressing Try again (ALP-1124).
+before pressing Try again (ALP-1124). It stays so when "No emails" withholds the
+second copy an officer asked for, or a blocked address stops it: the page says
+the second copy was not sent, never that the member was not told (ALP-1141). One
+an officer's Try again has handed back, still waiting for the retry job, shows as
+retrying.
 A booking carrying the per-booking "No emails" switch (#2258) is excluded from
 waitlist candidacy, so no NEW offer is made to a member who would not be told.
 The exclusion is not retroactive: a switch turned on while an offer is already
@@ -3777,7 +3781,8 @@ email and the officers' alert as owed notices in the offer's own transaction,
 and sends them after the commit; the lapse records its "offer expired" email
 the same way (Email Retry Lifecycle, below). Whether the member was told is
 read from the offer email's own row, one definition everywhere
-(`OfferEmailState`): `SENT`, `QUEUED` on its first attempt and a withhold by
+(`OfferEmailState`): `SENT`, `QUEUED` on its first attempt (`unconfirmed`: it may
+have arrived) and a withhold by
 design ("No emails", a non-production copy) are told; a `FAILED` row the retry
 cron can still replay (`isReplayableFailedEmail`, the cron's own rule, which
 includes a fail-closed "No emails" read: it keeps its body) or a `QUEUED` row
@@ -3788,9 +3793,14 @@ ten inactivity timeouts, one per server reply after setup, never under
 an older such `QUEUED` row (a replay whose `SENT` write failed after the
 provider accepted it, or that died mid-send) counts as told, the same limit as
 a first attempt, and so does such a row once the stranded-email sweep has
-flagged it `UNCONFIRMED` at the retry ceiling (#5298, `INV-INT-043`), until an
-officer's Try again requeues it, and again if that try fails (ALP-1121); any other `FAILED` row or a `BOUNCED`
-one is undeliverable; no row is never sent. Both the first attempt
+flagged it `UNCONFIRMED` at the retry ceiling (#5298, `INV-INT-043`). That mark is
+about the first copy, so it outlives a second one an officer's Try again asks for:
+the row is the cron's while the cron can still replay it, and reads as
+`unconfirmed` again if that try fails (ALP-1121), is withheld by "No emails" or is
+stopped by a blocked address (ALP-1141). Any other `FAILED` row or a `BOUNCED`
+one is undeliverable; no row is never sent. The officers' routine offer alert
+says an `unconfirmed` email may or may not have been delivered, never that the
+offer was sent (`waitlist-offer-alert-note.ts`). Both the first attempt
 and the sweep read the row again after their send, because a send can return
 without reaching the member: a suppressed address is recorded `BOUNCED`, and
 an empty or placeholder address is recorded nowhere. Told, the notice clears;
@@ -4788,6 +4798,10 @@ the ceiling and `UNCONFIRMED`, with the new attempt's error (ALP-1121). The clai
 `STARTED` over that state, so the job restores it from the row as it read it, and the
 claim is guarded on `handoverState` as well, so that reading is never out of date. One
 interrupted again is left `QUEUED`, and the next sweep flags it `UNCONFIRMED` as before.
+A Try again this job withholds for "No emails", or stops for a blocked address, before
+its claim leaves `handoverState` as it is, so the row still says the first copy may have
+arrived (ALP-1141). A bounce report about the email itself clears it
+(`markEmailBounced`): that email did not arrive.
 
 Three templates are asked whether they are still wanted before this job sends them
 (`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`

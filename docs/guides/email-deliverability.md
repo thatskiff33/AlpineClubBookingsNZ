@@ -359,7 +359,10 @@ whose role can **edit** Support & System gets an email about it:
   If they have it, choose **Archive**. If you try again and that copy fails, the
   row comes back with the same note and the same admins are told again, because
   the first copy may still have arrived. The failure reason is then the new
-  attempt's own (ALP-1121).
+  attempt's own (ALP-1121). If that copy is instead withheld because **No
+  emails** is on for the booking, or stopped because the address is blocked, the
+  row leaves this list, but the booking page and the Waitlist page go on saying
+  that an earlier copy may have arrived (ALP-1141).
 - A failure reason starting **Never sent** means it never reached the mail
   server and no copy was kept. Some features send their email again by
   themselves, so check the recipient has not had a newer copy, then send a
