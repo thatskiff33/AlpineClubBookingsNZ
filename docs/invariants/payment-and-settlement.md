@@ -1865,7 +1865,8 @@ release).
 - **Limits** (ALP-1154). A reply lost under 14 minutes: a larger share is still
   queued beside it, a queued row is still raised, and a retry after 6 minutes
   still sends. A mark as a Retry claims can be missed. A gap invoice naming no
-  changes is seen on its anchor only, an unmarked hand-made one not at all. During a deploy the old version's sends pass no gate.
+  changes is seen on its anchor only, an unmarked hand-made one never. During a
+  deploy the old version's sends pass no gate.
 - Pinned by `xero-supplementary-invoice-races.realdb.test.ts`,
   `xero-supplementary-invoice-retry.realdb.test.ts`,
   `xero-supplementary-invoice-retry-source.test.ts` and
