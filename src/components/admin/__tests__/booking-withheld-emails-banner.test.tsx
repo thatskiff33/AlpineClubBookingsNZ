@@ -67,6 +67,7 @@ function group(over: Partial<WithheldEmailGroupView>): WithheldEmailGroupView {
     subject: "Your booking has been cancelled",
     latestAt: "2026-07-20T02:00:00.000Z",
     remedy: "relay" as const,
+    earlierCopyMayHaveArrived: false,
     ...over,
   };
 }
@@ -278,6 +279,30 @@ describe("BookingWithheldEmailsBanner (#2259)", () => {
     expect(
       screen.getByRole("link", { name: /Email deliverability/i }),
     ).toHaveAttribute("href", adminHref("email-deliverability"));
+  });
+
+  it("MUTATION: says an earlier copy may already have arrived, only on the kind it is true of (ALP-1141)", async () => {
+    await renderAsync(
+      <BookingWithheldEmailsBanner
+        noEmails
+        total={2}
+        groups={[
+          group({ templateName: "waitlist-offer", label: "Waitlist Offer", earlierCopyMayHaveArrived: true }),
+          group({}),
+        ]}
+      />,
+    );
+    const [offer, cancelled] = screen.getAllByRole("listitem");
+    expect(offer).toHaveTextContent("An earlier copy may already have arrived, so ask the member whether they have it");
+    expect(cancelled).not.toHaveTextContent("may already have arrived");
+  });
+
+  it("does not say they were never sent once emails are back on and an earlier copy may have arrived (ALP-1141)", async () => {
+    await renderAsync(
+      <BookingWithheldEmailsBanner noEmails={false} total={1} groups={[group({ earlierCopyMayHaveArrived: true })]} />,
+    );
+    expect(screen.getByText("Some emails for this booking were withheld")).toBeInTheDocument();
+    expect(screen.queryByText(/never sent/)).toBeNull();
   });
 
   it("keeps warning after the switch is cleared, because nothing is re-sent", async () => {

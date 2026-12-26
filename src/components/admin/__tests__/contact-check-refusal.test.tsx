@@ -173,7 +173,7 @@ describe("booking request contact picker: the check made on opening", () => {
 describe("non-member owner form: the duplicate check", () => {
   function renderForm(answer: Answer) {
     vi.stubGlobal("fetch", vi.fn(async () => answer()));
-    render(<NonMemberContactForm onSelected={vi.fn()} />);
+    render(<NonMemberContactForm onSelected={vi.fn()} onMadeAfterLeaving={vi.fn()} />);
   }
   const typeEmail = (value: string) => fireEvent.change(screen.getByLabelText("Email"), { target: { value } });
 

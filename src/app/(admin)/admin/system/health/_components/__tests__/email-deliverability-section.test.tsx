@@ -215,9 +215,9 @@ describe("EmailDeliverabilitySection exhausted failures", () => {
       failure("blocked", "blocked@example.com", null, { recovery: "address_blocked", deliveryUnconfirmed: true }),
     ]);
 
-    expect(within(rowFor("maybe@example.com")).getByText(/Check with them before you try again\./)).toBeVisible();
+    expect(within(rowFor("maybe@example.com")).getByText(/Check with them before you try again: if it did arrive, they would get it twice\./)).toBeVisible();
     const blocked = within(rowFor("blocked@example.com"));
-    expect(blocked.getByText(/May already have been delivered.*Check with them before you send it another way\./)).toBeVisible();
+    expect(blocked.getByText(/May already have been delivered.*Check with them before you send it another way: if it did arrive/)).toBeVisible();
     expect(blocked.queryByText(/before you try again/)).toBeNull();
     expect(blocked.queryByRole("button", { name: "Try again" })).toBeNull();
   });
@@ -237,7 +237,7 @@ describe("EmailDeliverabilitySection exhausted failures", () => {
     fireEvent.click(within(rowFor("maybe@example.com")).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(dialog.confirm).toHaveBeenCalledTimes(1));
     expect(dialog.confirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({ description: expect.stringContaining("maybe@example.com will receive it twice") }),
+      expect.objectContaining({ description: expect.stringContaining("Check with maybe@example.com before you try again: if it did arrive, they would get it twice.") }),
     );
 
     fireEvent.click(within(rowFor("plain@example.com")).getByRole("button", { name: "Try again" }));
