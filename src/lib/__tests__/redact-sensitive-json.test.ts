@@ -997,6 +997,120 @@ describe("redact-sensitive-json", () => {
     });
   });
 
+  // ALP-1142: a quoted name before a colon, and text joined on to a quoted value.
+  describe("quoted names and joined values", () => {
+    // Built from parts, so that no secret scanner takes it for a real one.
+    const VALUE = ["Hu9sh", "Zq1x", "notReal"].join("");
+
+    it.each([
+      [`"secret": ${VALUE} x`, '"secret":[REDACTED] x'],
+      [`{"newPassword": '${VALUE}'} x`, '{"newPassword":[REDACTED]} x'],
+      [`{"newPassword": 'ab ${VALUE}', "status": 401}`, '{"newPassword":[REDACTED], "status": 401}'],
+      [`"api_key" : \`ab ${VALUE}\` x`, '"api_key" :[REDACTED] x'],
+      [`{"newPassword": "ab ${VALUE}`, '{"newPassword":[REDACTED]'],
+      [`"newPassword": "ab ${VALUE}\nHost: api.xero.com`, '"newPassword":[REDACTED]\nHost: api.xero.com'],
+      [`"token": Bearer 'ab ${VALUE}' x`, '"token":[REDACTED] x'],
+      [`"secret": \\"ab\\"|${VALUE} x`, '"secret":[REDACTED] x'],
+      [`"secret": \`ab\`\\n${VALUE} x`, '"secret":[REDACTED] x'],
+    ])("hides the value after a name in double quotes and a colon: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      [`token: Bearer 'password': '${VALUE}' x`, "token:[REDACTED] '[REDACTED]':[REDACTED] x"],
+      [`token: Bearer "newPassword": 'ab ${VALUE}' x`, 'token:[REDACTED] "[REDACTED]":[REDACTED] x'],
+      [`token: Bearer \\"password\\": \\"ab ${VALUE}\\" x`, 'token:[REDACTED] \\"[REDACTED]\\":[REDACTED] x'],
+    ])("hides the quoted value after a name the scheme rules took for theirs: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("still judges the line by an address or a number after a name in quotes", () => {
+      for (const value of ["0211234567", "jane@example.test"]) {
+        expect(redactSensitiveText(`"secret": ${value} used by Jane`)).toBe("[REDACTED]");
+        expect(redactSensitiveText(`{"token": '${value}'} used by Jane`)).toBe("[REDACTED]");
+      }
+    });
+
+    it.each([
+      '{"message": "bad", "secret": {"message": "has expired"}} x',
+      'refused: "secret": ["is too short"] x',
+      'the "password" was not saved: try again',
+      '"secretary": Jane Smith',
+    ])("keeps what a reply says beside a name in double quotes: %s", (line) => {
+      expect(redactSensitiveText(line)).toBe(line);
+    });
+
+    it("does not take a token that ends in a credential's word for a name", () => {
+      expect(redactSensitiveText('curl "Authorization: Basic password-V2": 401')).toBe(
+        'curl "Authorization: Basic [REDACTED]": 401'
+      );
+      expect(redactSensitiveText(`"Authorization: Bearer ${VALUE}": "401 Unauthorized"`)).toBe(
+        '"Authorization: Bearer [REDACTED]": "401 Unauthorized"'
+      );
+    });
+
+    it.each([
+      [`password=\\"ab\\"|${VALUE} x`, "password=[REDACTED] x"],
+      [`password=\\'ab\\'|${VALUE} x`, "password=[REDACTED] x"],
+      [`newPassword: \\"ab\\"\\n${VALUE} x`, "newPassword:[REDACTED] x"],
+      [`secret=\\"ab\\"<${VALUE} x`, "secret=[REDACTED] x"],
+      [`secret=\`ab\`|${VALUE} x`, "secret=[REDACTED] x"],
+      // The next name still has a value of its own.
+      [`password=\\"ab\\"\\ntoken=${VALUE} x`, "password=[REDACTED]token=[REDACTED] x"],
+      [`password=\\"ab\\"|"token": ${VALUE} x`, 'password=[REDACTED]"token":[REDACTED] x'],
+      [`password=\\"ab\\"|'token': '${VALUE}' x`, "password=[REDACTED]'token':[REDACTED] x"],
+      // So does a value that this one is inside of.
+      [`Authorization=Bearer ' ${VALUE} secret=\`ab\`|cd' x`, "Authorization=Bearer '[REDACTED]' x"],
+      [`Authorization: Bearer "ab ${VALUE} secret=\`ab\`|cd"} x`, 'Authorization: Bearer "[REDACTED]"} x'],
+      [`Authorization: Bearer \\"ab ${VALUE} secret=\`ab\`|cd\\"} x`, 'Authorization: Bearer \\"[REDACTED]\\"} x'],
+    ])("hides what is joined on to a value in escaped quotes: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it("still judges the line by an address joined on to a value and to the next name", () => {
+      expect(redactSensitiveText('password=\\"ab\\"|jane@example.testnewPassword: x used by Jane')).toBe("[REDACTED]");
+    });
+
+    it.each([
+      [`'api_key'="Basic\\r\\n\\"Authorization" = Basic ${VALUE}" x`, "'api_key'=\"Basic\\r\\n\\\"Authorization\" = Basic [REDACTED]\" x"],
+      [`secret='Bearer \\n\\'newPassword' = ${VALUE} x`, "secret=[REDACTED]Bearer \\n\\'newPassword'=[REDACTED] x"],
+    ])("does not close a value with the quote of the next name: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      [`password="ab ${VALUE} password": 401`, "password=[REDACTED]: 401"],
+      [`{ password: 'ab ${VALUE} token': 401 }`, "{ password:[REDACTED]: 401 }"],
+      [`password="ab ${VALUE} Authorization": Basic x`, "password=[REDACTED]: Basic x"],
+    ])("closes a value that ends in a credential's word: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      [`token: Bearer "secret=ab"+${VALUE} x`, 'token:[REDACTED] "[REDACTED] x'],
+      [`token=Basic 'x password: ab cd'+${VALUE} x`, "token=[REDACTED] '[REDACTED] x"],
+      [`token: Bearer "secret=ab"+${VALUE}== x`, 'token:[REDACTED] "[REDACTED] x'],
+      // What is added leaves the quote of the value around it, which would not close without it.
+      [`password=\`ab ${VALUE} token: Bearer "ab"+\`cd x`, "password=[REDACTED] x"],
+      // What is added is the next name, which keeps its own value hidden.
+      [`token: Bearer "secret=ab"+newPassword=${VALUE} x`, 'token:[REDACTED] "[REDACTED]"+newPassword=[REDACTED] x'],
+    ])("hides what is added to a phrase after a scheme: %s", (line, redacted) => {
+      expect(redactSensitiveText(line)).toBe(redacted);
+    });
+
+    it.each([
+      '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
+      'password=\\"a\\"|', "password=`a`|", 'password=\\"a\\"\\n', '"secret=" = ', "a", "secret", "\\",
+    ])("reads a long line of %j without stalling", (part) => {
+      const started = process.hrtime.bigint();
+      for (const start of ["", 'token: Bearer "a"+', 'newPassword="', '"secret": ', 'password=\\"ab\\"|']) {
+        // The closing quote matters: a rule may look back from it.
+        redactSensitiveText(`${start}${part.repeat(Math.ceil(160_000 / part.length))}" [1]`);
+      }
+      expect(realElapsedMs(started)).toBeLessThan(4_000);
+    });
+  });
+
   // #2683 problem 1: the walk had no depth limit and no circular guard, so a
   // Prisma result with a self-referencing relation overflowed the stack from
   // inside a logging call. Both tests below throw
