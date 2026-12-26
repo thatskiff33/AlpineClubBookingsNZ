@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { declareEnvironmentRole, expectEnvironmentRolePremise } from "@/lib/__tests__/helpers/environment-role";
 
 /**
  * #5518 (INV-INT-052): connecting a Google or Microsoft bounce mailbox, with
@@ -40,7 +43,7 @@ const tx = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({ prisma: { environmentSafetySettings: { findUnique: async () => null } } }));
 vi.mock("@/lib/integration-credentials", () => ({
   withCredentialTransaction: async (_providers: unknown, work: (client: typeof tx) => Promise<unknown>) => work(tx),
   readIntegrationCredentialRow: async (_db: unknown, _provider: string, key: string) =>
@@ -48,6 +51,7 @@ vi.mock("@/lib/integration-credentials", () => ({
   setIntegrationCredentialInTransaction: mocks.setCredential,
   deleteIntegrationCredentialInTransaction: mocks.deleteCredential,
 }));
+vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
 
 const { startBounceMailboxSignIn, completeBounceMailboxSignIn, BounceMailboxClientSecretRequiredError } = await import(
@@ -131,6 +135,7 @@ function finish(overrides: Partial<Parameters<typeof completeBounceMailboxSignIn
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.createAuditLog.mockResolvedValue(undefined);
   state.row = null;
   state.credentials = {};
   state.versions = 0;
@@ -197,7 +202,11 @@ describe("completeBounceMailboxSignIn", () => {
   it("connects the account that signed in, with the app's secret and the refresh token, and removes any password", async () => {
     const { state: signInState } = await started();
     const fetchImpl = grants();
-    await expect(finish({ state: signInState, fetchImpl })).resolves.toEqual({ provider: "GOOGLE", address: "bounces@club.example.org" });
+    await expect(finish({ state: signInState, fetchImpl })).resolves.toEqual({
+      provider: "GOOGLE",
+      address: "bounces@club.example.org",
+      googleAccess: null,
+    });
 
     const sent = new URLSearchParams(String(fetchImpl.mock.calls[0]![1].body));
     expect(sent.get("client_secret")).toBe("client secret");
@@ -301,7 +310,7 @@ describe("completeBounceMailboxSignIn", () => {
   it.each([
     ["token-refused", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })],
     ["unreachable", async () => Promise.reject(new TypeError("fetch failed"))],
-    ["no-address", async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1" }), { status: 200 })],
+    ["no-address-google", async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1" }), { status: 200 })],
     [
       "no-refresh-token",
       async () =>
@@ -400,8 +409,138 @@ describe("completeBounceMailboxSignIn", () => {
       delete state.credentials[PENDING];
       return grants()("", {});
     });
-    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+    // Google had already given access, which the reason says how to remove.
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
     expect(state.credentials["oauth-refresh-token"]).toBeUndefined();
     expect(tx.bounceMailboxSettings.update).not.toHaveBeenCalled();
+  });
+
+  it("says how to remove the access when another first-ever setup made the settings row during the exchange", async () => {
+    const { state: signInState } = await started();
+    tx.bounceMailboxSettings.upsert.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" }),
+    );
+    await expect(finish({ state: signInState, fetchImpl: grants() })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
+    expect(state.credentials["oauth-refresh-token"]).toBeUndefined();
+  });
+
+  it("says nothing of Google when a Microsoft sign-in is lost during the exchange", async () => {
+    const { state: signInState } = await start({ draft: { provider: "MICROSOFT", clientId: "ms-app", tenant: null, folder: "INBOX" } });
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
+      delete state.credentials[PENDING];
+      return grants()("", {});
+    });
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+  });
+});
+
+/**
+ * ALP-1172: a finished sign-in that replaces a Google one asks Google to
+ * cancel the earlier access, unless the same account signed in again: Google
+ * cancels the account's whole grant, the new access included.
+ */
+describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
+  const EARLIER = ["1", "/", "/0fake", "-earlier-token"].join("");
+  const REVOKE = "https://oauth2.googleapis.com/revoke";
+  const MICROSOFT = { provider: "MICROSOFT", clientId: "ms-app", tenant: null, folder: "INBOX" } as const;
+
+  // Only the club's declared live site asks Google (INV-CONFIG-003).
+  beforeEach(async () => {
+    declareEnvironmentRole("production");
+    await expectEnvironmentRolePremise("PRODUCTION");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  function connectedAs(address: string) {
+    state.row = { signIn: "GOOGLE", username: address, folder: "INBOX", oauthClientId: DRAFT.clientId, oauthTenant: null };
+    state.credentials["oauth-refresh-token"] = { status: "configured", value: EARLIER, version: "r1" };
+  }
+
+  /** The token endpoint granting `address`, and Google's revocation endpoint answering `status`. */
+  function provider(address: string, status = 200) {
+    const exchange = grants(address);
+    const revoked: string[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      if (url !== REVOKE) return exchange(url, init);
+      revoked.push(new URLSearchParams(String(init.body)).get("token") ?? "");
+      // By now the new access is the one stored, and the earlier one is nowhere.
+      expect(state.credentials["oauth-refresh-token"]?.value).toBe("refresh-1");
+      return new Response(null, { status });
+    };
+    return { revoked, fetchImpl };
+  }
+
+  async function reconnect(draft: Parameters<typeof startBounceMailboxSignIn>[0]["draft"], fetchImpl: (url: string, init: RequestInit) => Promise<Response>) {
+    const { state: signInState } = await start({ draft });
+    return finish({ state: signInState, fetchImpl });
+  }
+
+  it.each([
+    ["another Google account", DRAFT, "new@club.example.org"],
+    // The same address at Microsoft is another provider's grant altogether.
+    ["Microsoft, for the same address", MICROSOFT, "old@club.example.org"],
+  ])("cancels the earlier access, never the new one, after a sign-in to %s", async (_label, draft, address) => {
+    connectedAs("old@club.example.org");
+    const { revoked, fetchImpl } = provider(address);
+    await expect(reconnect(draft, fetchImpl)).resolves.toMatchObject({ address, googleAccess: "cancelled" });
+    expect(revoked).toEqual([EARLIER]);
+    expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: "email.bounce_mailbox.google_access_cancel", details: "mailbox old@club.example.org; Google confirmed" }),
+    );
+    // The connect row commits with the change, and names the account by itself should that last one never be written.
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "email.bounce_mailbox.connect",
+        details: expect.stringContaining("earlier Google sign-in to old@club.example.org removed, what became of its access at Google is recorded next"),
+      }),
+      tx,
+    );
+  });
+
+  it.each([
+    ["the same app", DRAFT],
+    // Two apps may be registered under one Google project, which shares the grant.
+    ["another app", { ...DRAFT, clientId: "456.apps.googleusercontent.com" }],
+  ])("asks Google nothing when the same account signs in again through %s, and says so", async (_label, draft) => {
+    connectedAs("bounces@club.example.org");
+    const { revoked, fetchImpl } = provider("bounces@club.example.org");
+    await expect(reconnect(draft, fetchImpl)).resolves.toMatchObject({ googleAccess: "kept-same-account" });
+    expect(revoked).toEqual([]);
+    expect(state.credentials["oauth-refresh-token"]?.value).toBe("refresh-1");
+    const [row] = mocks.createAuditLog.mock.lastCall!;
+    expect(row).toMatchObject({
+      action: "email.bounce_mailbox.connect",
+      details: expect.stringContaining("earlier Google access not cancelled, as that could cancel this sign-in too"),
+    });
+  });
+
+  it("stays connected when Google does not confirm", async () => {
+    connectedAs("old@club.example.org");
+    const { fetchImpl } = provider("new@club.example.org", 503);
+    await expect(reconnect(DRAFT, fetchImpl)).resolves.toMatchObject({ googleAccess: "not-confirmed" });
+    expect(state.row).toMatchObject({ signIn: "GOOGLE", username: "new@club.example.org" });
+    expect(JSON.stringify(mocks.createAuditLog.mock.calls.map(([row]) => row))).not.toContain(EARLIER);
+  });
+
+  it("connects on a copy without asking Google, which may be the live site's access too", async () => {
+    declareEnvironmentRole("non-production");
+    connectedAs("old@club.example.org");
+    const { revoked, fetchImpl } = provider("new@club.example.org");
+    await expect(reconnect(DRAFT, fetchImpl)).resolves.toMatchObject({ googleAccess: "not-live-site" });
+    expect(revoked).toEqual([]);
+    expect(state.row).toMatchObject({ signIn: "GOOGLE", username: "new@club.example.org" });
+  });
+
+  it("cancels nothing for a finish that lost to another change", async () => {
+    connectedAs("old@club.example.org");
+    const { state: signInState } = await start({ draft: DRAFT });
+    const { revoked, fetchImpl } = provider("new@club.example.org");
+    const exchangeThenLose = async (url: string, init: RequestInit) => {
+      if (url !== REVOKE) delete state.credentials[PENDING];
+      return fetchImpl(url, init);
+    };
+    await expect(finish({ state: signInState, fetchImpl: exchangeThenLose })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
+    expect(revoked).toEqual([]);
+    expect(state.credentials["oauth-refresh-token"]?.value).toBe(EARLIER);
   });
 });

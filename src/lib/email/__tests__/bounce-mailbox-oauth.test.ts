@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -16,8 +18,11 @@ const {
   createPkcePair,
   exchangeBounceMailboxCode,
   refreshBounceMailboxAccessToken,
+  revokeGoogleGrant,
   signedInAddress,
 } = await import("../bounce-mailbox-oauth");
+const shared = await import("../bounce-mailbox-oauth-shared");
+const { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_SIGN_IN_ERRORS, UNSAVED_GOOGLE_ACCESS, leavesGoogleAccess } = shared;
 
 const GOOGLE_APP = { provider: "GOOGLE", clientId: "123.apps.googleusercontent.com", tenant: null, clientSecret: "secret" } as const;
 const MICROSOFT_APP = { provider: "MICROSOFT", clientId: "0000-app", tenant: "club.onmicrosoft.com", clientSecret: "secret" } as const;
@@ -116,10 +121,81 @@ describe("exchangeBounceMailboxCode", () => {
   it.each([
     ["a refused code", provider(400, { error: "invalid_grant" }), "token-refused"],
     ["no refresh token", provider(200, { access_token: "a", id_token: idToken({ email: "a@example.org", email_verified: true }) }), "no-refresh-token"],
-    ["no address", provider(200, { access_token: "a", refresh_token: "r" }), "no-address"],
+    ["no address", provider(200, { access_token: "a", refresh_token: "r" }), "no-address-google"],
     ["a provider that cannot be reached", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))), "unreachable"],
   ])("fails with a fixed reason for %s", async (_label, fetchImpl, reason) => {
     await expect(exchangeBounceMailboxCode(GOOGLE_APP, params, fetchImpl)).rejects.toEqual(new BounceMailboxSignInFailure(reason as never));
+  });
+});
+
+describe("what a sign-in that was not saved tells the administrator (ALP-1172)", () => {
+  it("fails a Microsoft sign-in with no address without a word of Google", async () => {
+    const fetchImpl = provider(200, { access_token: "a", refresh_token: "r" });
+    await expect(
+      exchangeBounceMailboxCode(MICROSOFT_APP, { code: "code-1", codeVerifier: "verifier-1", redirectUri: REDIRECT }, fetchImpl),
+    ).rejects.toEqual(new BounceMailboxSignInFailure("no-address"));
+  });
+
+  it("says how to remove the access Google gave, and when not to, for the two endings that leave it", () => {
+    const codes = Object.keys(BOUNCE_MAILBOX_SIGN_IN_ERRORS) as (keyof typeof BOUNCE_MAILBOX_SIGN_IN_ERRORS)[];
+    expect(codes.filter(leavesGoogleAccess)).toEqual(["no-address-google", "changed-google"]);
+    expect(UNSAVED_GOOGLE_ACCESS).toBe(
+      "Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at myaccount.google.com/permissions.",
+    );
+  });
+
+  it("does not say to reload the page beside that instruction, which a reload takes away", () => {
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS["changed-google"]).toBe("Someone else changed the bounce mailbox at the same time. Try again.");
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS["no-address-google"]).not.toMatch(/reload/i);
+    expect(BOUNCE_MAILBOX_SIGN_IN_ERRORS.changed).toBe("Someone else changed the bounce mailbox at the same time. Reload the page and try again.");
+  });
+
+  it("asks for the app to be removed only if it is still listed, when Google did not confirm", () => {
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain("myaccount.google.com/permissions and remove your club's app if it is listed.");
+    // Removing it ends every site's and sign-in's access under that account and project, a working one included.
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain(
+      "Leave it if another site uses that access, or if this card shows a Google sign-in with that account.",
+    );
+  });
+
+  it("asks for removal after Google was not asked only if the card does not show that account signed in, and says where it is named", () => {
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]).toMatch(
+      /If no other site uses that access and this card does not show a Google sign-in with that account, remove .*The audit log names the account\.$/,
+    );
+  });
+});
+
+/**
+ * On a copy of the site, the access to remove may be the live site's own, so
+ * following such a sentence there would stop live bounce reading. Read from
+ * every export, so a new message is held to it without being listed here.
+ */
+describe("every message that says to remove an app's access (ALP-1172)", () => {
+  const strings = (value: unknown): string[] =>
+    typeof value === "string" ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+  const messages = [...new Set(Object.values(shared).flatMap(strings))].filter((text) => /google\.com\/permissions|\bremove\b/i.test(text));
+
+  it("finds them all", () => {
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        UNSAVED_GOOGLE_ACCESS,
+        BOUNCE_MAILBOX_SIGN_IN_ERRORS["no-refresh-token"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"],
+        BOUNCE_MAILBOX_GOOGLE_ACCESS["kept-same-account"],
+      ]),
+    );
+  });
+
+  it.each(messages)("makes an exception for access another site uses: %s", (text) => {
+    expect(text).toMatch(/\b(?:no other|another) site uses that access\b/);
+  });
+
+  it("has no such message outside that module, where the check above would miss it", () => {
+    const card = "src/app/(admin)/admin/system/email-deliverability/_components";
+    const files = readdirSync(card).filter((name) => name.startsWith("bounce-mailbox-") && name.endsWith(".tsx"));
+    expect(files).toContain("bounce-mailbox-sign-in-fields.tsx");
+    for (const name of files) expect(readFileSync(join(card, name), "utf8"), name).not.toMatch(/myaccount\.google\.com|\bremove (?:your club's|this|the old) app\b/i);
   });
 });
 
@@ -148,5 +224,50 @@ describe("refreshBounceMailboxAccessToken", () => {
     ["an answer with no access token", provider(200, {}), "unreachable"],
   ])("reads %s as %s", async (_label, fetchImpl, kind) => {
     await expect(refreshBounceMailboxAccessToken(stored, fetchImpl)).rejects.toEqual(new BounceMailboxRefreshFailure(kind as never));
+  });
+});
+
+describe("revokeGoogleGrant (ALP-1172)", () => {
+  // A refresh token's shape, built from parts so no scanner takes it for one.
+  const TOKEN = ["1", "/", "/0fake", "+refresh&token"].join("");
+
+  it("posts the token in the body to Google's revocation endpoint, and never in the address", async () => {
+    const fetchImpl = provider(200, {});
+    await expect(revokeGoogleGrant(TOKEN, fetchImpl)).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://oauth2.googleapis.com/revoke");
+    expect(init).toMatchObject({ method: "POST", redirect: "error", headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({ token: TOKEN });
+  });
+
+  it.each([
+    ["a refusal", provider(400, { error: "invalid_token" })],
+    ["a provider error", provider(503, "down")],
+    ["a success that is not the documented 200", provider(202, {})],
+    ["no connection", vi.fn(async () => Promise.reject(new TypeError("fetch failed")))],
+  ])("does not call %s confirmed, and does not throw", async (_label, fetchImpl) => {
+    await expect(revokeGoogleGrant(TOKEN, fetchImpl)).resolves.toBe(false);
+  });
+
+  it("gives up on a slow answer within a few seconds", async () => {
+    const limits: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms);
+      return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+    });
+    // A provider that never answers: only the signal ends the wait.
+    const silent = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          if (init.signal?.aborted) reject(init.signal.reason);
+        }),
+    );
+    try {
+      await expect(revokeGoogleGrant(TOKEN, silent)).resolves.toBe(false);
+    } finally {
+      timeout.mockRestore();
+    }
+    expect(limits).toEqual([5_000]);
   });
 });

@@ -188,7 +188,7 @@ export const NON_RECIPIENT_HTTPS_HOSTS = {
   "go.xero.com": "Operator link to a Xero record; not an additional API recipient.",
   "login.microsoftonline.com": "Microsoft's sign-in page and token endpoint for the club's own bounce mailbox (#5518): it receives the club's app credentials and the mailbox's grant, no member information.",
   "mail.google.com": "Google's name for its mail scope, sent as text in a bounce mailbox sign-in request (#5518); never contacted.",
-  "oauth2.googleapis.com": "Google's token endpoint for the club's own bounce mailbox (#5518): it receives the club's app credentials and the mailbox's grant, no member information.",
+  "oauth2.googleapis.com": "Google's token and revocation endpoints for the club's own bounce mailbox (#5518, ALP-1172): they receive the club's app credentials and the mailbox's grant, no member information.",
   "outlook.office.com": "Microsoft's name for its IMAP scope, sent as text in a bounce mailbox sign-in request (#5518); never contacted.",
   "outlook.live.com": "User-opened calendar link with event title and dates; not a server upload of member details.",
   "rmca.org.nz": "Legacy literal recognised only by the config-transfer sanitiser.",
