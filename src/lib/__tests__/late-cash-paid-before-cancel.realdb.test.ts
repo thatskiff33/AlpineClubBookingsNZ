@@ -20,6 +20,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
+import { raiseQueuedNote } from "./support/fake-xero-note-worker";
 import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
 import { organisationLateCash } from "./support/organisation-late-cash";
 
@@ -341,6 +343,23 @@ const CASES = [
       await deliverCash(40_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
     });
+  });
+
+  it.each(CASES)("MUTATION NOTE SENT, $name at $percentage% back: paying the task back asks Xero for one refund note of the late money, and nothing is left uncovered", async ({ before, cashCents, owedCents, refundedCents }) => {
+    await before();
+    if (refundedCents > 0) await fixture.accountCreditNoteLands(refundedCents);
+    await deliverCash(cashCents);
+    const taskId = await closeHandBackTask(owedCents);
+    const queued = await prisma.xeroSyncOperation.findMany({ where: { localModel: "Payment", localId: PAYMENT_ID, queueType: "REFUND_CREDIT_NOTE", requestPayload: { path: ["handBackTaskId"], equals: taskId } }, select: { id: true } });
+    expect(queued).toHaveLength(1);
+    const noteId = `${PREFIX}-note`;
+    expect(await raiseQueuedNote(queued[0].id, noteId)).toEqual([owedCents]);
+    const total = owedCents / 100;
+    await syncFakeXeroCreditNote({ creditNoteID: noteId, creditNoteNumber: "CN-RACE1131", status: "AUTHORISED", total, appliedAmount: 0, remainingCredit: total, updatedDateUTC: new Date("2026-06-30T12:00:00.000Z"), allocations: [], payments: [] });
+    const { readRefundCreditNoteGap } = await import("@/lib/xero-refund-credit-note-gap");
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { id: true, bookingId: true, refundedAmountCents: true } });
+    expect(payment.refundedAmountCents).toBe(refundedCents + owedCents);
+    expect((await readRefundCreditNoteGap(payment)).uncoveredCents).toBe(0);
   });
 
   describe("where the app cannot tell what was held before the cancel, it owes nothing and says so once", () => {
