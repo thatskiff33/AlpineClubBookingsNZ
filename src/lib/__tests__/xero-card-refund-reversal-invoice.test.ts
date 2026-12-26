@@ -396,6 +396,7 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     for (const message of said) expect(message).not.toMatch(/void/i);
     // Only where every one on record was voided is the replacement's button on the row.
     expect(said.map((message) => message.includes("Record its replacement"))).toEqual([false, true]);
+    expect(said.map((message) => message.includes("record the one you are keeping, then take the other out of Xero"))).toEqual([false, true]);
     // There the invoice Xero gave this run may be the live one: it is named, and Retry is offered only once none is.
     expect(said.map((message) => message.includes(`(Xero id ${LATE_INVOICE_ID}, `))).toEqual([false, true]);
     // The panel shows only a message's first 200 characters, and hides a sentence whose cut-off id reads as a phone number.

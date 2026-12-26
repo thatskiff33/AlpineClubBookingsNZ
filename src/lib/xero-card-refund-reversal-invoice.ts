@@ -245,7 +245,7 @@ async function chooseDocumentDate(
 const LOST_TO_ANOTHER_REVERSAL_MESSAGES: Partial<Record<ReversalInvoiceNotRecordedError["outcome"], (invoiceId: string) => string>> = {
   "another-invoice": () => `This refund's reversal invoice is already on record. Press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE}`,
   "voided-invoice": (invoiceId) =>
-    `Press "${REPLACE_REVERSAL_LABEL}" and give the number of the reversal invoice that is live in Xero. Only if none is live, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE} Xero has made another ${nameReversalInvoice(invoiceId)} that the app has not recorded, and the one on record is no longer live there.`,
+    `Press "${REPLACE_REVERSAL_LABEL}" and give the number of the reversal invoice that is live in Xero. Only if none is live, press Retry to finish this job: ${RETRY_MAKES_NO_SECOND_INVOICE} Xero has made another ${nameReversalInvoice(invoiceId)} that the app has not recorded, and the one on record is no longer live there. If two are live, record the one you are keeping, then take the other out of Xero: only one may stay live for one refund.`,
 };
 
 /** A run whose row was no longer its own to end, an officer's answer among the reasons: it wrote no outcome, and the outbox counts it as skipped (ALP-1160). */

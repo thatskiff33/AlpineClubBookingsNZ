@@ -88,6 +88,7 @@ vi.mock("@/lib/xero-sync", () => ({ upsertXeroObjectLink: async (link: Link) => 
 import { namedReversalInvoiceId, responsePayloadStating, saysNoReversalInvoiceWasMade } from "@/lib/xero-card-refund-reversal-outbox";
 import {
   REPLACE_REVERSAL_NONE_REFUSED_MESSAGE,
+  REPLACE_REVERSAL_NOTICE,
   RESOLVE_REVERSAL_ALREADY_SAID_NONE_MESSAGE,
   RESOLVE_REVERSAL_ANSWER_REQUIRED_MESSAGE,
   RESOLVE_REVERSAL_BUSY_MESSAGE,
@@ -176,7 +177,7 @@ describe("which rows ask, and for what (ALP-1102)", () => {
     it("tells the officers of one voided in Xero, found by this read or before it", async () => {
       world.reconcile.mockImplementation(async () => void Object.assign(links()[0]!, { active: false, metadata: { closeTaskId: "close-1", status: "VOIDED" } }));
       expect(await give({})).toBeNull();
-      expect(report()).toContain("If you made another invoice in its place, open the operation under Xero operations and press");
+      expect(report()).toMatch(/If you made another invoice in its place, open the operation under Xero operations and press.*If none is live there, Xero stays over-credited/);
       expect(report()).toContain("xero-success-after-resolution:op-1:voided-before-receipt:inv-1");
       world.reconcile.mockClear();
       world.alert.mockClear();
@@ -408,6 +409,10 @@ describe("an invoice made again after it was voided in Xero (ALP-1160)", () => {
   const onRecord = refusal(/another number can replace it only once the app has heard that it was voided/);
   /** What a finished row keeps, whatever is recorded beside it. */
   const FINISHED = { status: "SUCCEEDED", xeroObjectType: "INVOICE", xeroObjectId: "inv-app", xeroObjectNumber: "INV-1", manuallyResolvedAt: null, manuallyResolvedReason: null };
+
+  it("MUTATION: says a reversal voided and not made again leaves Xero over-credited, wherever it is met", () => {
+    for (const said of [REPLACE_REVERSAL_NOTICE, REPLACE_REVERSAL_NONE_REFUSED_MESSAGE]) expect(said).toMatch(/Xero stays over-credited by that refund: make a new reversal invoice .* or ask the treasurer\.$/);
+  });
 
   it.each(["FAILED", "PARTIAL", "SUCCEEDED"])("asks a %s row for its replacement, resolved or not, and takes a number only", async (status) => {
     Object.assign(row(), { status });

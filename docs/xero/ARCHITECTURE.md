@@ -3237,6 +3237,18 @@ on `manuallyResolvedAt`.
   | --- | --- | --- | --- |
   | Made again and not recorded | $80 | $110 | gets no note, so Xero ends $30 short |
   | Made again and recorded | $80 | $80 | gets its $30 note |
+  | Not made again | $110 | $110 | gets no note: the $30 note covers it, and Xero is right again |
+
+  Until such a refund, a reversal voided and not made again leaves Xero
+  over-credited by $30 against the $80 paid back, and its Stripe account $30
+  short. The button's notice, the refusal of "none was made" and the alert all
+  say to make a new one and record it, or to ask the treasurer
+  (`NO_LIVE_REVERSAL_ADVICE`). Making one is right after such a refund too: it
+  uncovers that refund, whose own note is then raised.
+
+  A finished or part-finished row keeps the voided invoice as its own, so the
+  list names the live one beside it, "Replaced by INV-2"
+  (`reversalReplacedByInvoiceNumber`, read from the links).
 
   A FAILED or PARTIAL row is marked resolved, so no Retry puts a second Stripe
   receipt on the officer's invoice; a SUCCEEDED one keeps its status, its own
@@ -3247,8 +3259,9 @@ on `manuallyResolvedAt`.
   "raised", the largest link for each close). No alert is sent for a voided
   reversal nobody replaces. While one made again is not recorded, the
   reconciliation report can list the payment under "Stripe refund coverage above
-  the refunded total". The answer is then "Record its replacement": voiding a
-  note there would leave Xero short.
+  the refunded total". While the job offers "Record its replacement", that comes
+  first: voiding a note there would leave Xero short. Once no job offers it, a
+  note still listed is a duplicate to void.
 
   The app's own run can stall in Xero past the stale reset, or past "Mark
   failed", and come back with its invoice after the row was resolved.
@@ -3660,9 +3673,8 @@ document automatically** — that judgement stays with the operator.
 2. **Fix the Xero side manually.** In Xero, void the surplus duplicate credit
    notes (and remove their refund payments) so exactly the notes matching the
    real refund deltas survive. **No code path ever does this for you.** Void
-   none on a payment with a failed card refund whose reversal invoice was voided
-   and made again until **Record its replacement** has been pressed for it
-   (ALP-1160): until then the coverage reads too high.
+   none on a payment while a failed card refund's job there still offers **Record
+   its replacement** (ALP-1160): until that is done the coverage reads too high.
 3. **Re-run `--record-statuses` and review again**: the voided notes are now
    recorded VOIDED (their still-active mirrors land inactive on recording,
    exactly as the inbound webhook would record them) and the previously

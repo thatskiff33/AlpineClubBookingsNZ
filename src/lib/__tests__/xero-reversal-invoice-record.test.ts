@@ -189,14 +189,16 @@ describe("recording the reversal invoice Xero just made (ALP-1102)", () => {
     expect(world.alert).not.toHaveBeenCalled();
   });
 
+  /** With two live, Xero ends short: the one kept is recorded, whichever it is, then the other is voided. */
+  const KEEP_ONE = 'give the number of the one you are keeping: this one, or another you made in its place. Then void any other that is still live';
   it.each([
     ["live", [linkOf("inv-other")], "another-invoice", "void this one"],
     ["live, its link off", [linkOf("inv-other", { active: false })], "another-invoice", "void this one"],
-    ["voided", [linkOf("inv-other", { active: false, metadata: VOIDED })], "voided-invoice", "and give this one's number"],
-    ["voided, its link on again", [linkOf("inv-other", { metadata: VOIDED })], "voided-invoice", "and give this one's number"],
+    ["voided", [linkOf("inv-other", { active: false, metadata: VOIDED })], "voided-invoice", KEEP_ONE],
+    ["voided, its link on again", [linkOf("inv-other", { metadata: VOIDED })], "voided-invoice", KEEP_ONE],
     // ALP-1160: made again by an officer, and that one voided too or not.
     ["one voided and one live", [linkOf("inv-first", { active: false, metadata: VOIDED }), linkOf("inv-other")], "another-invoice", "void this one"],
-    ["two voided", [linkOf("inv-first", { active: false, metadata: VOIDED }), linkOf("inv-other", { active: false, metadata: { closeTaskId: "close-1", status: "DELETED" } })], "voided-invoice", "and give this one's number"],
+    ["two voided", [linkOf("inv-first", { active: false, metadata: VOIDED }), linkOf("inv-other", { active: false, metadata: { closeTaskId: "close-1", status: "DELETED" } })], "voided-invoice", KEEP_ONE],
   ])("MUTATION: stands down beside another of the close's (%s), and names itself to the officers", async (_state, held, outcome, advice) => {
     world.links = [...held];
     expect(await failure()).toMatchObject({ outcome, closeHasAnother: true });

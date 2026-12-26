@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { reconcileXeroInvoice } from "@/lib/xero-inbound/invoice";
 import { CARD_REFUND_REVERSAL_INVOICE_ROLE, CARD_REFUND_REVERSAL_PAYMENT_ROLE, reversalLinkOfClose } from "@/lib/xero-card-refund-reversal-outbox";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { REPLACE_REVERSAL_LABEL } from "@/lib/xero-resolve-reversal-copy";
+import { NO_LIVE_REVERSAL_ADVICE, REPLACE_REVERSAL_LABEL } from "@/lib/xero-resolve-reversal-copy";
 import { unrecordedLateSuccessAlert } from "@/lib/xero-success-after-resolution-alert";
 import { nameReversalInvoice } from "@/lib/xero-unrecorded-reversal-invoice";
 
@@ -71,7 +71,7 @@ interface RecordedReversalInvoice { operationId: string; invoiceId: string; book
 const reportVoided = (invoice: RecordedReversalInvoice) =>
   tellOfficersOnce(invoice, {
     later: "voided-before-receipt",
-    message: `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoice.invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoice.invoiceId)}. The app makes no other, and the refund's credit note counts again. If you made another invoice in its place, open the operation under Xero operations and press "${REPLACE_REVERSAL_LABEL}".`,
+    message: `The invoice the app made in Xero for a failed card refund, ${nameReversalInvoice(invoice.invoiceId)}, was voided or deleted there before its Stripe receipt was recorded. Open it in Xero: ${buildXeroInvoiceUrl(invoice.invoiceId)}. The app makes no other, and the refund's credit note counts again. If you made another invoice in its place, open the operation under Xero operations and press "${REPLACE_REVERSAL_LABEL}". ${NO_LIVE_REVERSAL_ADVICE}`,
     warning: "Failed card refund's reversal invoice was voided in Xero before its receipt (ALP-1102)",
   });
 

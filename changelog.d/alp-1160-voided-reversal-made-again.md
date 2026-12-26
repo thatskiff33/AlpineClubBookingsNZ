@@ -10,6 +10,8 @@
   The job now offers **Record its replacement** once every invoice recorded for
   it has been voided or deleted in Xero, whether the app or an officer made the
   first one. The app checks the new invoice as it did the first, then counts it
-  once. The button waits until the app has heard of the void. Record the new
+  once, and a succeeded or partial job shows which invoice replaced its own. The
+  button waits until the app has heard of the void. If no new invoice is made,
+  Xero stays over-credited by that refund, and the app now says so. Record the new
   invoice's payment into the Stripe account in Xero yourself. See
   [Payments](../docs/guides/payments.md#when-the-reversal-invoice-was-voided-and-made-again).

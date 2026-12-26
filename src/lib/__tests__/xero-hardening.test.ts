@@ -1045,7 +1045,8 @@ describe("buildXeroReconciliationReport", () => {
     expect(section?.items?.[0]?.detail).toContain("$1.90");
     expect(section?.items?.[0]?.detail).toContain("$1.00");
     // ALP-1160: a reversal made again and not recorded reads the same, and voiding a note for it leaves Xero short.
-    expect(section?.howToFix).toMatch(/^If a failed card refund's reversal invoice was voided in Xero and made again, void no note: press "Record its replacement"/);
+    // Only while a job still asks for it: after that a surplus note is a duplicate, to be voided.
+    expect(section?.howToFix).toMatch(/^If a Xero operation for a failed card refund on the payment still offers "Record its replacement", do that first, .*void no note until then\. Otherwise verify the notes in Xero and void the surplus duplicates THERE/);
   });
 
   it("lists a refund note whose row completed with neither its payment nor a skip, and never an account-credit note (#3548)", async () => {
