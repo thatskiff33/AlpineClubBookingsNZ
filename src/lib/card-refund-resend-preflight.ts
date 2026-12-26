@@ -80,7 +80,7 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
 }
 
 /**
- * ALP-1129 (`INV-PAY-187`): the hold for refunds that come to more than the debts they were for, where what is left over falls on this
+ * ALP-1129 (`INV-PAY-186`): the hold for refunds that come to more than the debts they were for, where what is left over falls on this
  * row (`refundsBeyondDebtsOn`). It names no figure: which debt the money was for is what the officer settles.
  */
 export class RefundsBeyondDebtsBeforeResendError extends UnattributedCardRefundBeforeResendError {
@@ -99,7 +99,7 @@ type Charge = Pick<PaymentTransaction, "id" | "stripePaymentIntentId" | "source"
 type PreflightInput = {
   operation: Pick<PaymentRecoveryOperation, "id" | "paymentId" | "bookingId" | "createdAt" | "allocationPlan" | "attempts" | "processingStartedAt">;
   plan: readonly RefundAllocationSlice[];
-  /** Every charge of the payment: those the plan does not refund can hold a refund that paid its debt (`INV-PAY-187`). */
+  /** Every charge of the payment: those the plan does not refund can hold a refund that paid its debt (`INV-PAY-186`). */
   transactions: readonly Charge[];
   stripeKeyPrefix: string;
 };
@@ -252,7 +252,7 @@ export async function preflightCardRefundResend({
 const CLAIM_CHANGED = "Refund preflight plan or claim changed (INV-PAY-147)";
 
 /**
- * ALP-1129 (`INV-PAY-187`): holds the row where the payment's debts, taken together, are already covered by refunds that have gone out
+ * ALP-1129 (`INV-PAY-186`): holds the row where the payment's debts, taken together, are already covered by refunds that have gone out
  * and what is left over falls on it (`refundsBeyondDebtsOn`). A refund can have paid a debt twice on any of the payment's charges, so
  * the caller has listed and recorded every one.
  *
@@ -268,7 +268,7 @@ async function holdRowCoveredByRefundsOfOtherDebts(operation: PreflightInput["op
       where: { id: operation.paymentId },
       include: { recoveryOperations: { where: CARD_REFUND_OPERATION_WHERE }, refunds: true, dashboardRefundAnswers: LIVE_DASHBOARD_ANSWERS_READ },
     });
-    if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-187)");
+    if (!payment) throw new Error("Refund preflight could not read the payment (INV-PAY-186)");
     const closes = await tx.manualRefundTask.findMany({
       where: cardRefundPaidAnotherWayClosesWhere(payment.recoveryOperations.map((row) => row.id)),
       select: { kind: true, occurrenceKey: true, createdAt: true },

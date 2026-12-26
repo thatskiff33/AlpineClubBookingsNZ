@@ -2014,7 +2014,7 @@ async function processRefundSupersededPaymentOperation(
     operation,
     stripeKeyPrefix: operation.idempotencyKey,
     plan: persistedPlan ?? [{ paymentTransactionId: refreshedTransaction.id, amountCents: operation.amountCents }],
-    // The payment's other charges too: a refund on one of them can have paid this debt (`INV-PAY-187`).
+    // The payment's other charges too: a refund on one of them can have paid this debt (`INV-PAY-186`).
     transactions: [refreshedTransaction, ...(await prisma.paymentTransaction.findMany({ where: { paymentId: operation.paymentId, id: { not: refreshedTransaction.id } } }))],
   });
 

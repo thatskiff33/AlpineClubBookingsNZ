@@ -467,7 +467,7 @@ describe("card refund preflight", () => {
 });
 
 /*
-  ALP-1129 (`INV-PAY-187`): the payment's debts taken together. An earlier 40.00 debt on another of the payment's
+  ALP-1129 (`INV-PAY-186`): the payment's debts taken together. An earlier 40.00 debt on another of the payment's
   charges has been paid twice: it closed on `re_marked`, and `re_app` had been made for it too. What is left over
   covers this row. The rule's own cases are `card-refund-debts-covered.test.ts`; here, what it is given and what it stops.
 */
@@ -508,7 +508,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
 
   it("MUTATION: says which refunds to check first, why, what to count, never Paid another way where all is paid, and no amount", async () => {
     const { message } = (await checkCardRefundResend(both).then(() => null, (reason: unknown) => reason)) as Error;
-    expect(message).toMatch(/^Stripe refund to check: re_app\. Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid \(INV-PAY-187\)\. The app sent nothing and stopped automatic retries\./);
+    expect(message).toMatch(/^Stripe refund to check: re_app\. Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid \(INV-PAY-186\)\. The app sent nothing and stopped automatic retries\./);
     expect(message).toContain("Count everything the member has had back");
     expect(message).toMatch(/if they have already had it all, .* never use Paid another way: /);
     expect(message).toContain("Made outside the app, not by it: re_app. If that could have paid more than one debt, record which one it paid on Stuck States.");
@@ -568,7 +568,7 @@ describe("a debt the payment's other refunds already cover is held (ALP-1129)", 
   it("sends nothing, and holds nothing, where the payment cannot be read", async () => {
     paymentFindUnique.mockResolvedValue(null);
     const checked = checkCardRefundResend(both);
-    await expect(checked).rejects.toThrow("could not read the payment (INV-PAY-187)");
+    await expect(checked).rejects.toThrow("could not read the payment (INV-PAY-186)");
     await expect(checked).rejects.not.toBeInstanceOf(UnattributedCardRefundBeforeResendError);
   });
 

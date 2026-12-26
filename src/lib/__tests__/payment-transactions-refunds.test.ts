@@ -917,7 +917,7 @@ describe("multi-transaction refund allocation (#1097)", () => {
     // The slice-key check reads the ledger and marks in one transaction (#5535); its reads are this store's own rows.
     const tx = { ...ctx.store, paymentRecoveryOperation: recoveryStore, payment: { ...ctx.store.payment,
       findUnique: vi.fn(async () => ({ ...ctx.payment, transactions: ctx.transactions, refunds: [...ctx.refunds.values()], recoveryOperations: [row], dashboardRefundAnswers: [] })) },
-      // The payment's debts taken together (INV-PAY-187): none closed by bank, no cancellation, none moved.
+      // The payment's debts taken together (INV-PAY-186): none closed by bank, no cancellation, none moved.
       manualRefundTask: { findMany: vi.fn(async () => []) }, bookingEvent: { findFirst: vi.fn(async () => null) }, cardRefundDashboardAnswer: { findMany: vi.fn(async () => []) } };
     Object.assign(mocks.prisma, ctx.store, { paymentRecoveryOperation: recoveryStore, $transaction: vi.fn(async (run: (store: typeof tx) => unknown) => run(tx)) });
     const made: Array<ReturnType<typeof stripeRefund> & { metadata: Record<string, string> }> = [];

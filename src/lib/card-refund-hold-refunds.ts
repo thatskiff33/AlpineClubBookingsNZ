@@ -16,7 +16,7 @@ export const APP_REFUND_HOLD_REASON =
 
 /** ALP-1129: what only the hold for a payment's debts taken together says (`refundsBeyondDebtsOn`); `heldOnRefundsBeyondDebts` reads it back. */
 export const REFUNDS_BEYOND_DEBTS_HOLD_REASON =
-  "Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid (INV-PAY-187).";
+  "Refunds already made on this payment come to more than the other debts they were for, so some or all of this debt may already be paid (INV-PAY-186).";
 
 /** What both of those holds tell an officer to count before paying, and to do if money is still owed. */
 export const COUNT_EVERYTHING_BEFORE_PAYING =
@@ -68,7 +68,7 @@ export function heldOnAppRefund(lastError: string | null): boolean {
   return lastError?.includes(APP_REFUND_HOLD_REASON) ?? false;
 }
 
-/** Whether it is the hold for a payment's debts taken together (`INV-PAY-187`). */
+/** Whether it is the hold for a payment's debts taken together (`INV-PAY-186`). */
 export function heldOnRefundsBeyondDebts(lastError: string | null): boolean {
   return lastError?.includes(REFUNDS_BEYOND_DEBTS_HOLD_REASON) ?? false;
 }

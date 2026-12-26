@@ -9673,7 +9673,7 @@ the app makes (a script calling Stripe could), reads as made outside the app.
 If it fails later and nothing recorded which debt it paid, the row raised for it
 does not know the row before it, so an earlier refund by that row is not found.
 
-**A payment's debts taken together** (ALP-1129, `INV-PAY-187`). Each reading
+**A payment's debts taken together** (ALP-1129, `INV-PAY-186`). Each reading
 above is about one row, so a payment with one debt paid twice could still send
 another debt its refunds had covered. After every provider read, and just before
 the claim is read again, `holdRowCoveredByRefundsOfOtherDebts` opens one more

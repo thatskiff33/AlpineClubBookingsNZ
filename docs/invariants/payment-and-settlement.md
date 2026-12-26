@@ -1959,7 +1959,7 @@ release).
 
 **Related: `INV-PAY-103`** (the one refund writer), **`INV-PAY-128`**
 (refused and failed-later debts), **`INV-PAY-147`** (slice evidence),
-**`INV-PAY-187`**.
+**`INV-PAY-186`**.
 
 - Before an ordinary charge-backed recovery re-sends an unmarked slice, it
   reads Stripe's refunds for that slice's intent outside every transaction:
@@ -2034,7 +2034,7 @@ and **`INV-PAY-147`** (slice evidence).
 ## INV-PAY-147
 
 **Related: `INV-PAY-130`** (refusal generations), **`INV-PAY-145`** (preflight),
-**`INV-PAY-146`** (frozen edit allocation), **`INV-PAY-187`**.
+**`INV-PAY-146`** (frozen edit allocation), **`INV-PAY-186`**.
 
 - Every slice sent by `refundPaymentTransactions` with `idempotencyKeyPrefix`
   carries Stripe metadata `refundSliceKey`, exactly
@@ -5301,7 +5301,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   could close it.
 - A moved debt is owed once: the old row's late refund marks the new, even
   bank-closed; failed: `whereMovedDebtIs`. Refunded twice: `INV-PAY-185`,
-  `INV-PAY-187`.
+  `INV-PAY-186`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
@@ -5464,7 +5464,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-185
 
-**Related: `INV-PAY-128`**, **`INV-PAY-176`**, **`INV-PAY-187`**.
+**Related: `INV-PAY-128`**, **`INV-PAY-176`**, **`INV-PAY-186`**.
 
 - **A card debt refunded twice is owed at most once** (#5535): by the app,
   its reply lost, and in the Stripe dashboard. It is owed again only once both
@@ -5497,7 +5497,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
 
-## INV-PAY-187
+## INV-PAY-186
 
 **Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
 

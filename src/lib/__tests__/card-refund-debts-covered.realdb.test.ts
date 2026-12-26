@@ -11,7 +11,7 @@ import { backendPid, raiseRaceTransactionBudget, untilBlockedBy } from "./suppor
 import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
- * ALP-1129 (INV-PAY-187): a payment whose card refund debts, TAKEN TOGETHER, refunds have already covered. One debt was paid twice:
+ * ALP-1129 (INV-PAY-186): a payment whose card refund debts, TAKEN TOGETHER, refunds have already covered. One debt was paid twice:
  * by the app's own refund, whose reply was lost, or one an officer made in the Stripe dashboard (Y), and by a dashboard refund meant
  * for another debt (X). Every row by itself reads as owed, so before this the app sent the other debt too: $240.00 for $160.00. Here
  * it sends nothing and asks an officer, and it still sends every debt nothing has paid. Every case goes through the real runner

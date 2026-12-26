@@ -279,7 +279,7 @@ describe("what the held row says then", () => {
     expect(said(["re_own"], ["re_own"])).not.toContain("Check each of the others");
   });
 
-  it("MUTATION: keeps the reason of a hold for the payment's debts taken together, once however often it is written (INV-PAY-187)", () => {
+  it("MUTATION: keeps the reason of a hold for the payment's debts taken together, once however often it is written (INV-PAY-186)", () => {
     const covered = `${refundsToCheckSentence(["re_own"])} ${REFUNDS_BEYOND_DEBTS_HOLD_REASON}`;
     const once = said(["re_own"], ["re_own"], covered);
     for (const text of [once, said(["re_own"], ["re_own"], once), stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), covered, ["re_paid"])]) {

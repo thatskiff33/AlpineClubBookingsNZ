@@ -1,5 +1,5 @@
 /**
- * ALP-1129 (`INV-PAY-187`): which refunds hold a card refund before the app sends it by itself, by the payment's debts taken
+ * ALP-1129 (`INV-PAY-186`): which refunds hold a card refund before the app sends it by itself, by the payment's debts taken
  * together (`refundsBeyondDebtsOn`). Every debt is 40.00 unless a case says otherwise. The real-PostgreSQL proof, with the
  * dollars that leave, is `card-refund-debts-covered.realdb.test.ts`; what the preflight gives the rule and says of its answer
  * is `card-refund-resend-preflight.test.ts`.

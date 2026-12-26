@@ -199,7 +199,7 @@ vi.mock("@/lib/prisma", () => {
     },
     payment: {
       // #4858: the superseded runner's hold reads the attribution's relations; a fixture that names none has none.
-      // The resend preflight's reading of the payment's debts (INV-PAY-187) includes them, and a fixture sees one shape for both.
+      // The resend preflight's reading of the payment's debts (INV-PAY-186) includes them, and a fixture sees one shape for both.
       findUnique: async (query?: { select?: { refunds?: unknown }; include?: { refunds?: unknown } }) => {
         const select = query?.select ?? (query?.include?.refunds ? query.include : undefined);
         const row = (await mockPaymentFindUnique(select ? { ...query, select } : query)) as Record<string, unknown> | null | undefined;
@@ -219,7 +219,7 @@ vi.mock("@/lib/prisma", () => {
     bookingEvent: {
       create: (...args: unknown[]) => mockBookingEventCreate(...args),
       findMany: (...args: unknown[]) => mockBookingEventFindMany(...args),
-      // INV-PAY-187: no cancellation and no debt closed by bank; the reading itself is `card-refund-debts-covered.realdb.test.ts`'s.
+      // INV-PAY-186: no cancellation and no debt closed by bank; the reading itself is `card-refund-debts-covered.realdb.test.ts`'s.
       findFirst: async () => null,
     },
     manualRefundTask: { findMany: async () => [] },
@@ -1660,7 +1660,7 @@ describe("payment recovery worker", () => {
 
       expect(result).toMatchObject({ failed: 0 });
       expect(mockRefundPaymentTransactions).toHaveBeenCalledTimes(1);
-      // Two reads of the payment's refunds, the slice evidence's (#5535) and its debts' (INV-PAY-187): the superseded row's hold makes none of its own.
+      // Two reads of the payment's refunds, the slice evidence's (#5535) and its debts' (INV-PAY-186): the superseded row's hold makes none of its own.
       expect(mockPaymentFindUnique.mock.calls.filter(([args]) => args?.select?.refunds)).toHaveLength(2);
     });
   });
@@ -3410,7 +3410,7 @@ describe("payment recovery worker", () => {
     );
     // The anchor payment is never read and no refund is derived from it.
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
-    // Nor do the refund preflight and its reading of a payment's debts taken together (INV-PAY-187) run on it.
+    // Nor do the refund preflight and its reading of a payment's debts taken together (INV-PAY-186) run on it.
     expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
     expect(mockPaymentRecoveryUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({

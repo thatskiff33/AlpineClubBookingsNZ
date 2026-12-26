@@ -323,7 +323,7 @@ export function rowsRaisedFor(rows: ReadonlyArray<Row>, makerIds: ReadonlyArray<
 }
 
 /**
- * ALP-1129 (`INV-PAY-187`): A PAYMENT'S CARD REFUND DEBTS TAKEN TOGETHER. The refunds that hold this row before the app sends it by
+ * ALP-1129 (`INV-PAY-186`): A PAYMENT'S CARD REFUND DEBTS TAKEN TOGETHER. The refunds that hold this row before the app sends it by
  * itself: they have really gone out, they come to more than the debts they were for still needed, and the money left over falls on
  * this row. None where it is still owed. The caller reads the payment under its row lock, after recording what Stripe lists.
  *
