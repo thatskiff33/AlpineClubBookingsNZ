@@ -1857,35 +1857,27 @@ export async function approveSchoolBookingRequest(input: {
         );
       }
     } else {
-      // Decision 3 (issue #1255 residual risk): name the party actually being
-      // invoiced — the booking owner (the mapped contact when the request was
-      // mapped), which can differ from the raw request school/contact. On the
-      // non-mapped path the owner's name/email equal schoolName/contactEmail, so
-      // this resolves to the same values (no behaviour change).
-      //
-      // #3367: where an ORGANISATION is linked, IT is the invoiced party, so the
-      // officer is told to invoice the school by its own recorded name rather
-      // than by whatever the invented member row happens to be called. This is
-      // the manual half of the same change the Xero path makes by resolving the
-      // organisation's contact; a booking with no organisation is unchanged.
-      const invoiceOwner = conversion.schoolMemberId
+      // The school's own ORGANISATION record is the party invoiced, so it names the
+      // email (#3367). The address quoted is the contact this approval mapped,
+      // kept or substituted (#1255 decision 3). With no such contact, or when it
+      // cannot be read, it is the request's own (ALP-1130). The approval is saved: a
+      // throw here would skip this email and the audits below, and approving again
+      // cannot make up for them, because it is refused or replays without them.
+      const invoiceContact = conversion.schoolMemberId
         ? await prisma.member.findUnique({
             where: { id: conversion.schoolMemberId },
-            select: { firstName: true, lastName: true, email: true },
+            select: { email: true },
+          }).catch((err) => {
+            logger.error(
+              { err, bookingId: conversion.bookingId, memberId: conversion.schoolMemberId },
+              "Failed to read the school's contact for the manual-invoice email; using the request's contact address"
+            );
+            return null;
           })
-        : // #3369: an organisation-owned booking has no member row to read; the
-          // organisation's own name is what the invoice carries, resolved below.
-          null;
-      const ownerName =
-        [invoiceOwner?.firstName, invoiceOwner?.lastName]
-          .filter(Boolean)
-          .join(" ")
-          .trim() || schoolName;
-      const invoiceName = conversion.organisation?.name ?? ownerName;
-      const invoiceEmail = invoiceOwner?.email ?? request.contactEmail;
+        : null;
       sendAdminSchoolManualInvoiceEmail({
-        schoolName: invoiceName,
-        contactEmail: invoiceEmail,
+        schoolName: conversion.organisation?.name ?? schoolName,
+        contactEmail: invoiceContact?.email ?? request.contactEmail,
         checkIn: request.checkIn,
         checkOut: request.checkOut,
         guestCount: guests.length,
