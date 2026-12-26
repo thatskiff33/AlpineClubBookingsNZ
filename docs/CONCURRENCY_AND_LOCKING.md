@@ -7659,15 +7659,19 @@ transaction taking `lock(1)`, then the children's lodge locks in sorted order,
 then a guarded `updateMany` per child. The first re-reads the group and
 settlement and releases only the ids it claimed, unless the group is cancelled,
 paid, on a payment its claim did not see or on an outstanding one, or an invoice
-not yet raised, for the confirmed total (a card declined since the claim
+nobody has started on, for the confirmed total (a card declined since the claim
 included). A closed settlement with no card payment on it has nothing to pay, so
-it never stops the release. When the invoice worker has bound an invoice since the
-claim, it reads the joiners that invoice's queued request names, keeps those and
-releases the rest; a request that names nobody releases nobody. After a release it writes a FAILED or REFUNDED row
+it never stops the release. When the invoice worker has started or bound an
+invoice since the claim, it reads the joiners that invoice's request names, keeps
+those and releases the rest; a bound one whose request names nobody releases
+nobody. The worker writes those names on its own row in its first fence, under
+`lock(1)`, so no lock is held while Xero is asked (ALP-1144). It names them only
+when they total the settlement, and raises nothing if the lines it then builds bill
+a joiner it did not name. After a release it writes a FAILED or REFUNDED row
 back as it is, which restarts the expiry clock. It never throws, and the reaper
 is its backstop. The second re-reads that there is still no settlement and that
 the latest claim is past the deadline. The reaper's own release asks
-`groupSettlementReapDeadline` again of the row it has locked, leaves a group
+`groupSettlementReleaseDeadline` again of the row it has locked, leaves a group
 whose latest claim is under two hours old, and cancels the payment on that
 locked row, so a settle that got the lock first keeps its beds. It asks about the
 latest claim once before the lock as well, so its invoice alerts do not announce a
@@ -7681,7 +7685,12 @@ refuses.
 
 A press is handed the outstanding payment it read only if its claim transaction
 saw the settlement still PENDING on it and the CONFIRMED children still matching
-it. That writes nothing to the row, so it does not restart the reaper's clock.
+it. The claim transaction then stamps `cardPaymentReusedAt` on the settlement,
+guarded on that status and payment, and writes `updatedAt` back as it was: the
+press does not restart the reaper's clock, but the release waits two hours from it,
+never more than two past the deadline (ALP-1144). The reaper reads the stamp on
+the row it has locked, so whichever of the two is first at `lock(1)` decides: a
+release first leaves the row FAILED, and the press is given a new payment.
 
 The counterpart writers are the card apply, the card attach, the bank-transfer
 settle, the refunded and failed marks, the failed-claim release and the reaper,
