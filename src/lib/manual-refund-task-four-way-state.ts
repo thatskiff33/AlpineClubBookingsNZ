@@ -8,11 +8,14 @@ import type { ManualRefundTaskDismissalOutcome } from "@prisma/client";
  *   officer deferred. Every claim that closes the task (completion, dismissal) and every reopen clears it, so a row
  *   never reads as both closed and set aside; the set-aside audit entry keeps what it said.
  * - `CLEARED_FOUR_WAY_STATE`: also the dismissal's outcome (`dismissalOutcome`), which only a DISMISSED row carries.
- *   A completion and a reopen clear it; a dismissal writes its own.
+ *   A completion and a reopen clear it; a dismissal writes its own. With it goes `neverArrivedReceiptCents`, which a
+ *   late bank transfer's dismissal as money that never arrived sets (ALP-1136, `late-cash-never-arrived.ts`).
  *
  * AN UNFINISHED REOPEN (review MEDIUM 2). During a blue-green deploy the old colour's reopen knows nothing of
  * `dismissalOutcome`: it sets the task OPEN and leaves the outcome set, and for a kept hand-back (`CLUB_KEEPS`) it
- * leaves the close-out live, so the journal still says the club kept money the queue says is owed. Every closure door
+ * leaves the close-out live, so the journal still says the club kept money the queue says is owed. One that knows
+ * nothing of `neverArrivedReceiptCents` (ALP-1136) clears the outcome and leaves that set, with the receipt still at 0:
+ * either one left on an OPEN task marks the reopen unfinished. Every closure door
  * (`resolveManualRefundTask` for Mark paid and Dismiss, the "not now" set-aside, the dispute reduction and the
  * imported booking's credit) asks `assertNoUnfinishedReopen` under its own locks, before its claim. The error rolls the
  * door back; `finishingUnfinishedReopen` (`manual-refund-task-reopen.ts`) then finishes the reopen under the reopen's
@@ -20,7 +23,7 @@ import type { ManualRefundTaskDismissalOutcome } from "@prisma/client";
  */
 export const CLEARED_SET_ASIDE = { setAsideAt: null, setAsideNote: null, setAsideByMemberId: null } as const;
 
-export const CLEARED_FOUR_WAY_STATE = { dismissalOutcome: null, ...CLEARED_SET_ASIDE } as const;
+export const CLEARED_FOUR_WAY_STATE = { dismissalOutcome: null, neverArrivedReceiptCents: null, ...CLEARED_SET_ASIDE } as const;
 
 /** What a dismissal recorded (#5355): Prisma's enum under the name the client-safe label map, the queue and the UI import. */
 export type HandBackDismissalOutcome = ManualRefundTaskDismissalOutcome;
@@ -28,9 +31,11 @@ export type HandBackDismissalOutcome = ManualRefundTaskDismissalOutcome;
 /** #5355: what four-way dismissals closed on a booking, as its member's page reads them (`CardShortfallTaskStatuses`). */
 export type FourWayDismissedParts = { bankPart: boolean; handBackCents: number };
 
-/** An OPEN task still carrying a dismissal's outcome: a reopen the old colour made and did not finish. */
-export function hasUnfinishedReopen(task: { status: string; dismissalOutcome: HandBackDismissalOutcome | null }): boolean {
-  return task.status === "OPEN" && Boolean(task.dismissalOutcome);
+type DismissalState = { status: string; dismissalOutcome: HandBackDismissalOutcome | null; neverArrivedReceiptCents: number | null };
+
+/** An OPEN task still carrying what a dismissal recorded: a reopen the old colour made and did not finish. */
+export function hasUnfinishedReopen(task: DismissalState): boolean {
+  return task.status === "OPEN" && (Boolean(task.dismissalOutcome) || task.neverArrivedReceiptCents !== null);
 }
 
 /** Thrown by a closure door before its claim; never shown to an officer (the door finishes the reopen and retries). */
@@ -41,6 +46,6 @@ export class UnfinishedReopenError extends Error {
   }
 }
 
-export function assertNoUnfinishedReopen(task: { id: string; status: string; dismissalOutcome: HandBackDismissalOutcome | null }): void {
+export function assertNoUnfinishedReopen(task: DismissalState & { id: string }): void {
   if (hasUnfinishedReopen(task)) throw new UnfinishedReopenError(task.id);
 }

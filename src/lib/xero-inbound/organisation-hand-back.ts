@@ -27,6 +27,7 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import type { BookingCancelledRefundMethod } from "@/lib/booking-modified-email-copy";
 import type { ClubFormat } from "@/lib/club-format";
 import { hasInvoiceClearingNote, retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
+import { ORGANISATION_LATE_CASH_MARK } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CANCELLATION_HAND_BACK_WHERE } from "@/lib/manual-refund-task-settlement-rules";
@@ -35,7 +36,7 @@ import { postHandBackObligation, type resolveBookingMoneyPostingContext } from "
 import type { PartPaymentReviewRouting } from "@/lib/part-payment-review-cover";
 import { formatCents } from "@/lib/utils";
 import { foldCorrectionBesideHandBack, refundedCentsNoRowShows } from "@/lib/xero-inbound/organisation-hand-back-fold";
-import type { AppliedCreditNote } from "@/lib/xero-inbound/settle-from-cash";
+import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 /** Which settle owes the money back: cash after the cancel, or cash that finds no beds left and cancels. */
 export type OrganisationHandBackArm = "alreadyCancelled" | "noBedsLeft";
@@ -61,20 +62,13 @@ export type OrganisationHandBack =
     };
 
 /** What an officer checks before trusting a figure Xero did not give in full: the task and the alert say it alike. */
-const CHECK_THE_FIGURE = ` Check the bank statement before paying or closing the task. If a different amount arrived, dismiss the task as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}", pay back what did arrive and raise its credit note in Xero by hand.`;
+const CHECK_THE_FIGURE = ` Check the bank statement first. If nothing arrived, dismiss this as "${HAND_BACK_DISMISS_REASON_COPY["never-arrived"].label}". If another amount did, dismiss it as "${HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label}", return that and raise its Xero credit note by hand.`;
 
 const FIGURE_CAUTION: Readonly<Record<FigureRead, string>> = {
   read: "",
   partlyRead: ` Xero did not say in full how much arrived, so nobody has confirmed the amount.${CHECK_THE_FIGURE}`,
   assumed: ` Xero did not say how much arrived: the amount is the payment's, less any corrections the app could match to this payment.${CHECK_THE_FIGURE}`,
 };
-
-/**
- * The words in every late-cash task, and only those: what says a payment settled after its booking could not be kept
- * (`later-cash-hand-back.ts`). Tasks raised before ALP-1111 (v0.15.0 and older) say it in another sentence that also
- * holds these words, so they are matched, never the whole sentence. Never change them.
- */
-export const ORGANISATION_LATE_CASH_MARK = "by hand (#3369)";
 
 function taskReason(arm: OrganisationHandBackArm, bookingId: string, figure: FigureRead): string {
   const what = arm === "alreadyCancelled" ? "was cancelled before its bank transfer arrived" : "was cancelled: its bank transfer arrived when the lodge had no beds left";
@@ -114,7 +108,8 @@ export async function handBackOrganisationLateCash(
     arm: OrganisationHandBackArm;
     payment: { id: string; bookingId: string; xeroRefundCreditNoteId: string | null; booking: { organisationId: string | null } };
     journal: Awaited<ReturnType<typeof resolveBookingMoneyPostingContext>> | null;
-    invoiceId: string;
+    /** The invoice Xero reported, its cash, and the receipts this delivery captured. */
+    delivery: { invoiceId: string; cash: InvoiceCash; newReceiptIds: readonly string[] };
     /** This delivery brought the cash: a replay, or a payment settled before its cancel, owes nothing. */
     owed: boolean;
     /** What arrived, as `lateCashCents` decided it. */
@@ -123,7 +118,7 @@ export async function handBackOrganisationLateCash(
     review: PartPaymentReviewRouting;
   },
 ): Promise<OrganisationHandBack> {
-  const { arm, payment, owed, cents, mint, review } = input;
+  const { arm, payment, delivery, owed, cents, mint, review } = input;
   if (!owed) return { outcome: "notOwed" };
 
   const figure: FigureRead = mint.cashUnread ? "assumed" : mint.cashUnverified ? "partlyRead" : "read";
@@ -151,6 +146,9 @@ export async function handBackOrganisationLateCash(
         // Fixed at creation, like every other hand-back: not amendable at completion.
         raisedAmountCents: cents,
         reason: taskReason(arm, payment.bookingId, figure),
+        // Only a full reading's list says which payments this task is for (`late-cash-closed-tasks.ts`).
+        lateCashXeroPaymentIds: delivery.cash.complete ? [...(delivery.cash.listedIds ?? [])] : [],
+        lateCashReceiptId: delivery.newReceiptIds[0] ?? null,
       },
       select: { id: true },
     });
@@ -170,7 +168,7 @@ export async function handBackOrganisationLateCash(
   logger.warn(
     {
       arm,
-      invoiceId: input.invoiceId,
+      invoiceId: delivery.invoiceId,
       paymentId: payment.id,
       bookingId: payment.bookingId,
       organisationId: payment.booking.organisationId,

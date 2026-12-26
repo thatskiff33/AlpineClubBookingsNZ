@@ -1,6 +1,6 @@
 /**
  * THE OFFICERS' NOTICE THAT A CANCELLED BOOKING'S INVOICE HOLDS MONEY THE APP
- * CANNOT PLACE (ALP-1131, `INV-PAY-184`).
+ * CANNOT PLACE (ALP-1131, ALP-1136, `INV-PAY-184`).
  *
  * `later-cash-hand-back.ts` owes a later bank transfer back only where it can
  * prove what the invoice held before. Where it cannot, and the cash is more than
@@ -10,13 +10,20 @@
  * (`owed-marker-alerts.ts`), by a later delivery or the inbound cron if that
  * send is lost.
  *
- * ONCE for each payment, invoice and higher cash total. The marker is looked up and
+ * THE SAME NOTICE, A SECOND REASON (ALP-1136). The cash rests on a task closed as
+ * "Raised in error", and the payments on the invoice have changed since, or were
+ * never recorded (`late-cash-closed-tasks.ts`). The snapshot's `closedTask` says
+ * so. Neither reason reads the other's notices as its own.
+ *
+ * ONCE for each payment, invoice and higher cash total, or, for the second
+ * reason, each payment on the invoice no notice has listed. The marker is looked up and
  * written under the settle's locks (`lock(1)` and the Payment row), so two
  * deliveries of one report take turns and the second finds the first's.
  *
  * THE AMOUNT is what no earlier notice asked about: the cash above the highest
  * total already told of for the invoice, or above the receipts on a first notice
- * (`lateCashNewMoneyCents`). The notice names both totals and never says the
+ * (`lateCashNewMoneyCents`); for the second reason, all the cash that rests on
+ * the closed task. The notice names both totals and never says the
  * earlier one was read or acted on.
  */
 import { BookingEventType, Prisma } from "@prisma/client";
@@ -27,6 +34,7 @@ import logger from "@/lib/logger";
 import {
   asIbLateCashUnprovedSnapshot,
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  IB_LATE_CASH_CLOSED_TASK_EVENT_REASON,
   IB_LATE_CASH_UNPROVED_EVENT_KIND,
   IB_LATE_CASH_UNPROVED_EVENT_REASON,
   type IbLateCashUnprovedEventSnapshot,
@@ -49,19 +57,19 @@ export async function lateCashNoticesOf(tx: Prisma.TransactionClient, payment: {
   return markers.flatMap((marker) => asIbLateCashUnprovedSnapshot(marker.snapshot) ?? []);
 }
 
-type LateCashFigures = Pick<IbLateCashUnprovedEventSnapshot, "invoiceCashCents" | "receiptCents" | "toldOfCents">;
+type LateCashFigures = Pick<IbLateCashUnprovedEventSnapshot, "invoiceCashCents" | "receiptCents" | "toldOfCents" | "closedTask">;
 
 /** What the officers are asked to check, on the marker and in the email. */
-export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCents }: LateCashFigures): number {
-  return invoiceCashCents - (toldOfCents ?? receiptCents);
+export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCents, closedTask }: LateCashFigures): number {
+  return closedTask?.restingCents ?? invoiceCashCents - (toldOfCents ?? receiptCents);
 }
 
 /** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
 export async function recordLateCashNoticeInTransaction(
   tx: Prisma.TransactionClient,
-  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean },
+  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean; closedTask: NonNullable<IbLateCashUnprovedEventSnapshot["closedTask"]> | null },
 ): Promise<void> {
-  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice } = input;
+  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice, closedTask } = input;
   const snapshot: IbLateCashUnprovedEventSnapshot = {
     kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
     paymentId: payment.id,
@@ -73,6 +81,7 @@ export async function recordLateCashNoticeInTransaction(
     justRecordedCents,
     otherInvoice,
     sharedInvoice,
+    closedTask,
     alertClaimedAt: null,
     alertSentAt: null,
   };
@@ -82,13 +91,15 @@ export async function recordLateCashNoticeInTransaction(
       type: BookingEventType.CANCELLED,
       actorMemberId: null,
       amountCents: lateCashNewMoneyCents(snapshot),
-      reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
+      reason: closedTask ? IB_LATE_CASH_CLOSED_TASK_EVENT_REASON : IB_LATE_CASH_UNPROVED_EVENT_REASON,
       snapshot: snapshot as unknown as Prisma.InputJsonValue,
     },
   });
   logger.warn(
-    { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents },
-    "A cancelled booking's invoice holds more Internet Banking cash than its receipts, and what it held before the cancel is not proved; no task is raised and the officers are told once (ALP-1131).",
+    { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, closedTask },
+    closedTask
+      ? "A cancelled booking's invoice holds Internet Banking cash that rests on a hand-back task closed as raised in error, and its payments may have changed since; no task is raised for that part and the officers are told once (ALP-1136)."
+      : "A cancelled booking's invoice holds more Internet Banking cash than its receipts, and what it held before the cancel is not proved; no task is raised and the officers are told once (ALP-1131).",
   );
 }
 
@@ -112,6 +123,7 @@ const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedE
         newMoneyCents: lateCashNewMoneyCents(snapshot),
         otherInvoice: snapshot.otherInvoice ?? false,
         sharedInvoice: snapshot.sharedInvoice ?? false,
+        closedTask: snapshot.closedTask ? { count: snapshot.closedTask.taskIds.length, cents: snapshot.closedTask.taskCents, raisedCents: snapshot.closedTask.raisedCents } : null,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),
       },

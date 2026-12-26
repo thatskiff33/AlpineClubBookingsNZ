@@ -1,12 +1,15 @@
 /**
  * #5355 (`INV-PAY-175`, owner decisions of 14 and 15 Nov 2026 on #4516): THE FOUR-WAY DISMISS of a bank or cash
- * hand-back, as the officer reads it. Dismissing one asks why, and each answer is recorded as what it is:
+ * hand-back, as the officer reads it, and the fifth answer a late bank transfer's has (ALP-1136). Dismissing one asks
+ * why, and each answer is recorded as what it is:
  *
  * - `paid-another-way`: the member already has the money, by bank transfer or in cash. Recorded as a payment, exactly
  *   as Mark paid records one (the task is COMPLETED).
  * - `club-keeps`: the member declined it, so the club keeps it. Its refund debt is closed out to booking revenue.
  * - `raised-in-error`: a duplicate, or a refund recorded elsewhere. Its refund debt is withdrawn exactly. A refund
  *   the member was never owed is refused here (Q2): the cancellation's figure is corrected instead.
+ * - `never-arrived` (`INV-PAY-184`, a late bank transfer's hand-back only): Xero showed a payment that was a mistake.
+ *   Its refund debt is withdrawn exactly and its receipt is set to 0 (`late-cash-never-arrived.ts`).
  * - `not-now`: nothing is recorded in the money records and the task stays open; the reason and note are audited
  *   and shown on the queue.
  *
@@ -17,11 +20,11 @@
 
 import type { HandBackDismissalOutcome } from "@/lib/manual-refund-task-four-way-state";
 
-/** The four reasons, in the order the dialog lists them. */
-export const HAND_BACK_DISMISS_REASONS = ["paid-another-way", "club-keeps", "raised-in-error", "not-now"] as const;
+/** The reasons, in the order the dialog lists them. */
+export const HAND_BACK_DISMISS_REASONS = ["paid-another-way", "club-keeps", "raised-in-error", "never-arrived", "not-now"] as const;
 export type HandBackDismissReason = (typeof HAND_BACK_DISMISS_REASONS)[number];
-/** The two reasons that close the task as DISMISSED, each with what it records (`dismissalOutcome`). */
-export type HandBackDismissalReason = Extract<HandBackDismissReason, "club-keeps" | "raised-in-error">;
+/** The reasons that close the task as DISMISSED, each with what it records (`dismissalOutcome`). */
+export type HandBackDismissalReason = Extract<HandBackDismissReason, "club-keeps" | "raised-in-error" | "never-arrived">;
 
 /** Each reason's choice in the dialog: its label and what choosing it records. */
 export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReason, { label: string; description: string }>> = {
@@ -37,6 +40,10 @@ export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReaso
     label: "Raised in error",
     description: "A duplicate, or a refund already recorded elsewhere: the refund owed is cancelled exactly. If the member was never owed it, don't use this: correct the cancellation instead.",
   },
+  "never-arrived": {
+    label: "The money never arrived",
+    description: "Xero showed a payment that was a mistake, so the club never received this money. The refund owed is cancelled, and the payment is taken out of this booking's records. Fix the mistake in Xero as well. If the money did arrive and you have already given it back as account credit, choose Raised in error instead.",
+  },
   "not-now": {
     label: "Not now",
     description: "Nothing is recorded in the money records and the refund stays on this list as owed. Your note is kept with the task so the next person can see it was looked at.",
@@ -45,11 +52,22 @@ export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReaso
 
 /** Said when a bank or cash hand-back's dismissal arrives with no reason: an older screen, or a hand-made request. */
 export const HAND_BACK_DISMISS_REASON_REQUIRED =
-  "Choose why this refund is being dismissed: already paid another way, the member declined it, raised in error, or not now.";
+  "Choose why this refund is being dismissed: already paid another way, the member declined it, raised in error, the money never arrived (late bank transfers only), or not now.";
 
 /** Said when a reason arrives for a task that is not a bank or cash hand-back, which keeps its own Dismiss. */
 export const HAND_BACK_DISMISS_REASON_NOT_THIS_TASK =
   "This item is not a bank or cash refund, so it is closed without a reason. Reload the page and try again.";
+
+/** ALP-1136 (`INV-PAY-184`): why a refund can't be closed as money that never arrived, one message for each reason. */
+export const HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH =
+  "This refund is not for a late bank transfer, so it can't be closed as money that never arrived. Reload the page and choose another reason.";
+export const HAND_BACK_NEVER_ARRIVED_PAID_BACK =
+  "Some of this transfer is already recorded as paid back, so it can't be closed as money that never arrived. Check the booking's payments, or choose Not now.";
+export const HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN =
+  "The app can't tell which recorded payment this refund is for. Ask the treasurer to check the booking's payments, or choose Not now.";
+/** ...and why one can't be put back on the queue: its money may be the newer task's. */
+export const REOPEN_NEWER_LATE_CASH_TASK_MESSAGE =
+  "A newer refund task already covers this booking's later bank transfer, so this one can't be put back. Work from the newer task.";
 
 /**
  * Why "the club keeps it" is not offered on a task (`clubKeepsExclusion`), one message each, so no refusal names a
@@ -90,6 +108,7 @@ export const HAND_BACK_DISMISS_NOTE_REQUIRED = "Say why — a note is required."
 export const HAND_BACK_DISMISS_REASON_MESSAGE: Readonly<Record<HandBackDismissalReason | "not-now", string>> = {
   "club-keeps": "Refund closed: the member declined it, so the club keeps it.",
   "raised-in-error": "Refund cancelled as raised in error.",
+  "never-arrived": "Refund cancelled: the money never arrived, so the payment is out of the booking's records.",
   "not-now": "Noted. The refund stays on the list as owed.",
 };
 
@@ -98,11 +117,16 @@ export function setAsideLine(input: { on: string; byName: string | null; note: s
   return `Set aside ${input.on}${input.byName ? ` by ${input.byName}` : ""}: ${input.note}`;
 }
 
-/** How the recently dismissed list names what a four-way dismissal recorded, by its outcome. */
-export const DISMISSAL_OUTCOME_LABEL: Readonly<Record<HandBackDismissalOutcome, string>> = {
+const DISMISSAL_OUTCOME_LABEL: Readonly<Record<HandBackDismissalOutcome, string>> = {
   CLUB_KEEPS: "Member declined: the club kept it",
-  RAISED_IN_ERROR: "Raised in error",
+  RAISED_IN_ERROR: HAND_BACK_DISMISS_REASON_COPY["raised-in-error"].label,
 };
+
+/** How the recently dismissed list names what a dismissal's reason recorded, or null when it asked for none. */
+export function dismissalOutcomeLabel(task: { dismissalOutcome: HandBackDismissalOutcome | null; neverArrived: boolean }): string | null {
+  if (task.neverArrived) return HAND_BACK_DISMISS_REASON_COPY["never-arrived"].label;
+  return task.dismissalOutcome && DISMISSAL_OUTCOME_LABEL[task.dismissalOutcome];
+}
 
 /**
  * Q1 (owner decision, 14 Nov 2026): the member's booking page for a refund they declined and the club kept, a

@@ -119,6 +119,8 @@ export async function recordManualRefundTaskClosureAudit({
             ? "Bank or cash refund closed: the member declined it, so the club keeps it"
           : dismissReason === "raised-in-error"
             ? "Bank or cash refund cancelled as raised in error"
+          : dismissReason === "never-arrived"
+            ? "Late bank transfer refund cancelled: the money never arrived, so its payment was taken out of the booking's records"
           : isPartPaymentReviewTask(task)
             ? "Part payment settled in Xero closed as dealt with, no money moved here"
             : manualRefundTaskKindAllowsSettlement(task.kind, false)

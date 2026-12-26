@@ -328,6 +328,26 @@ export const IB_LATE_CASH_UNPROVED_EVENT_KIND = "ib_late_cash_unproved" as const
 export const IB_LATE_CASH_UNPROVED_EVENT_REASON =
   "Xero shows more bank transfer money on this cancelled booking's invoice than the app's receipts hold, and the app can't tell how much was paid before the cancellation, so it raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. This note cancels nothing.";
 
+/**
+ * ALP-1136 (`INV-PAY-184`): the same marker's second reason. The cash rests on a
+ * refund task an officer closed as "Raised in error", and the payments on the
+ * invoice have changed since, or were never recorded. The snapshot's `closedTask`
+ * says which it is.
+ */
+export const IB_LATE_CASH_CLOSED_TASK_EVENT_REASON =
+  "Xero shows bank transfer money on this cancelled booking's invoice that rests on a refund task closed as Raised in error, and the payments on the invoice may have changed since. No new refund task was raised for it, because the money may already have been given back. Check the bank statement. This note cancels nothing.";
+
+/** What a notice about a task closed as "Raised in error" keeps, in integer cents (`late-cash-closed-tasks.ts`). */
+export type LateCashClosedTaskNotice = {
+  /** The closed tasks the cash rests on, and what they were raised for in all. */
+  taskIds: string[];
+  taskCents: number;
+  /** The part of the invoice's cash that rests on them: what the officers check. */
+  restingCents: number;
+  /** The Xero payments the invoice listed, or null when they could not be read. A later report is told only for another. */
+  listedIds: string[] | null;
+};
+
 export interface IbLateCashUnprovedEventSnapshot {
   kind: typeof IB_LATE_CASH_UNPROVED_EVENT_KIND;
   paymentId: string;
@@ -344,6 +364,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   otherInvoice?: boolean;
   /** Another booking's payment is on this invoice, so its cash may be that booking's. Absent likewise: read as no. */
   sharedInvoice?: boolean;
+  /** The closed task this notice is about, and the cents the same delivery raised a new task for. Null or absent: ALP-1131's notice of cash nothing proves. */
+  closedTask?: (LateCashClosedTaskNotice & { raisedCents: number }) | null;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;
@@ -401,6 +423,13 @@ const IB_SETTLEMENT_FIGURE_CHECK_MARKER = {
   tone: "warning",
 } as const;
 
+/** What the late-cash marker is under either of its reasons (ALP-1131, ALP-1136). */
+const IB_LATE_CASH_MARKER = {
+  kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
+  adminTitle: "Bank-transfer money to check on a cancelled booking",
+  tone: "warning",
+} as const;
+
 /**
  * THE ONE LIST of admin-only settlement markers (#3638, `INV-SSOT`). Each is a
  * CANCELLED BookingEvent that cancels nothing, so every consumer that
@@ -443,12 +472,8 @@ export const SETTLEMENT_MARKERS = [
     adminTitle: "Bank-transfer refunds kept above what Xero shows",
     tone: "warning",
   },
-  {
-    kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
-    reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
-    adminTitle: "Bank-transfer money to check on a cancelled booking",
-    tone: "warning",
-  },
+  { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_UNPROVED_EVENT_REASON },
+  { ...IB_LATE_CASH_MARKER, reason: IB_LATE_CASH_CLOSED_TASK_EVENT_REASON },
   {
     kind: GROUP_JOINER_PAYS_OWN_EVENT_KIND,
     reason: GROUP_JOINER_PAYS_OWN_EVENT_REASON,

@@ -11,6 +11,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
@@ -236,6 +237,9 @@ const REOPEN_TASK_SELECT = Prisma.validator<Prisma.ManualRefundTaskSelect>()({
   completedByMemberId: true,
   // #5355: what a four-way dismissal recorded, which the reopen undoes (a kept hand-back's close-out).
   dismissalOutcome: true,
+  // ALP-1136: the receipt a dismissal as money that never arrived set to 0, and its cents, which the reopen puts back.
+  lateCashReceiptId: true,
+  neverArrivedReceiptCents: true,
   // #3827: whether a cancellation has since counted this task out.
   // #3949: and whether the group organiser paid for it, whom its money goes back to.
   booking: { select: { memberId: true, status: true, organiserSettled: true, parentBookingId: true, payment: { select: { source: true } }, organisation: { select: { name: true, email: true } } } },
@@ -336,11 +340,14 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
 
 /**
  * #5355: what the old colour's reopen skipped, done under the reopen's own locks and order (`lock(1)`, the task read,
- * the booking row, the task re-read under it, then a kept hand-back's Payment row; `INV-LOCK-002`) and no new key. A
- * guarded claim (`where: { id, status: OPEN, dismissalOutcome }`) clears the outcome and any set-aside, so of two
+ * the booking row, the task re-read under it, then the Payment row of a kept hand-back or of a receipt still at 0;
+ * `INV-LOCK-002`) and no new key. A
+ * guarded claim (`where: { id, status: OPEN, dismissalOutcome, neverArrivedReceiptCents }`) clears the outcome and any set-aside, so of two
  * doors finishing at once one claims and the other finds it done; then the dismissal's journal record is undone
  * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
  * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
+ * ALP-1136: a late transfer's receipt gets its cents back too, and that never refuses for a newer task: this one is on
+ * the queue already.
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
   const { journal } = await resolveBookingDoorClock();
@@ -352,12 +359,13 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     await lockBookingRowForOwnerRead(tx, head.bookingId);
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
     if (!hasUnfinishedReopen(task)) return;
-    if (task.dismissalOutcome === "CLUB_KEEPS" && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
+    if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents !== null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
     const claimed = await tx.manualRefundTask.updateMany({
-      where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome },
+      where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents },
       data: CLEARED_FOUR_WAY_STATE,
     });
     if (claimed.count === 0) return;
+    await putNeverArrivedReceiptBack(tx, journal, task);
     await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
     await recordManualRefundTaskReopenAudit({
       task,
@@ -365,7 +373,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
       actingMemberId,
       summary: "Put back on the queue by an older server: the app finished undoing the dismissal",
       details: "An older server put this refund back on the queue during an upgrade and did not undo what its dismissal recorded. The app undid it before the officer's next action on the task.",
-      extraMetadata: { dismissalOutcome: task.dismissalOutcome, finishesOlderReopen: "true" },
+      extraMetadata: { dismissalOutcome: task.dismissalOutcome, ...neverArrivedMetadata(task), finishesOlderReopen: "true" },
       store: tx,
     });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
@@ -420,7 +428,7 @@ async function reopenInTransaction(
   if (reopenBy.by === "late-win" && !disputeLoss) {
     throw new ManualBookingPaymentError(LATE_WIN_REOPEN_NOT_DISPUTE_LOSS_MESSAGE, 409);
   }
-  // #5197: the Payment row (the dismissal's order), then the disputes re-read under every lock above. #5355: so does
+  // #5197: the Payment row (the dismissal's order; ALP-1136: every late bank transfer's hand-back is a dispute-loss one here), then the disputes re-read under every lock above. #5355: so does
   // a hand-back the club kept, whose close-out the reopen reverses (the keep's own order).
   if ((disputeLoss || task.dismissalOutcome === "CLUB_KEEPS") && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
   if (reopenBy.by === "late-win") await assertLateWinDisputeWon(tx, task, reopenBy.disputeId);
@@ -442,6 +450,11 @@ async function reopenInTransaction(
     if (dismissal === "counted") {
       throw new ReopenCountedByCancellationError((voidFollowUp ? bankRefundVoidFollowUpReopenAfterCancelMessage : editRefundHandBackReopenAfterCancelMessage)(task.booking)); // #3949
     }
+  }
+  // ALP-1136 (`INV-PAY-184`): the money did arrive after all, so its receipt holds it again before the cash is read.
+  if (task.neverArrivedReceiptCents !== null) {
+    await refuseIfNewerLateCashTask(tx, task);
+    await putNeverArrivedReceiptBack(tx, journal, task);
   }
   // #3827 (`INV-PAY-117`, `INV-PAY-118`): never promise back more cash than the payment still has free.
   const forLess = reopenForLess(task, await reopenCashCeiling(tx, task), reopenBy);
@@ -503,6 +516,7 @@ async function reopenInTransaction(
           details: reopenBy.note,
           extraMetadata: {
             ...(task.dismissalOutcome ? { dismissalOutcome: task.dismissalOutcome } : {}),
+            ...neverArrivedMetadata(task),
             ...(forLess ? { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents } : {}),
           },
         }
@@ -515,6 +529,10 @@ async function reopenInTransaction(
   });
   return { task, forLess };
 }
+
+/** ALP-1136: the cents a reopen put back on a receipt set to 0 because its money never arrived. */
+const neverArrivedMetadata = (task: Pick<ReopenTask, "neverArrivedReceiptCents">) =>
+  task.neverArrivedReceiptCents === null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
 
 /** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */
 type ReopenedForLess = { dismissedCents: number; reopenedCents: number; raisedCents: number | null };

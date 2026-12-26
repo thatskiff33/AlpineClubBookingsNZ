@@ -19,6 +19,7 @@ import { giveBackCancelledShareCredit, writeEditReviewAccountCredit, type EditRe
 import { cancelledBookingRefundInvoiceId, queueCancelledBookingHandBackNoteInTransaction, queueRefundRequestCreditNoteInTransaction, refundMethodForEditReviewRoute } from "@/lib/edit-financial-review-xero-leg";
 import { releaseOrganiserExtraRefundNotes } from "@/lib/organiser-extra-netting";
 import { applyGroupSettlementMirrorRefund, isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back"; // #3949
+import { findNeverArrivedReceipt, takeNeverArrivedReceiptOut } from "@/lib/late-cash-never-arrived";
 import { MANUAL_PAYMENT_NOTE_MAX, normaliseManualPaymentNote } from "@/lib/manual-subscription-payment";
 import { lockBookingOwnerCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -193,6 +194,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       throw new ManualBookingPaymentError(editRefundHandBackDismissAfterCancelMessage(task.booking), 409); // #3949: names the organiser on a group child
     }
     const groupRefusal = groupOrganiserHandBackRefusal(task, resolution, confirmedAmountCents, format); if (groupRefusal) throw new ManualBookingPaymentError(groupRefusal, 409); if (journalDismissal.refusal) throw new ManualBookingPaymentError(journalDismissal.refusal, 409); // #4042; #4516
+    const neverArrived = resolution === "dismissed" && input.dismissReason === "never-arrived" ? await findNeverArrivedReceipt(tx, task) : null; // ALP-1136 (`INV-PAY-184`): under the Payment row the dismissal took, before the claim, so a refusal leaves the task open
     const laterRemoval = resolution === "completed" && input.refuseIfGuestRemovedSinceRaised === true ? await editReviewLaterRemovalRefusal(tx, task, resolution) : null; if (laterRemoval) throw new ManualBookingPaymentError(laterRemoval, 409); // #4343: the clean-up's opt-in, under lock(1), which a consent removal also holds; an officer is warned instead (owner, 24 Oct)
     const isEditReview = task.kind === ManualRefundTaskKind.EDIT_FINANCIAL_REVIEW;
 
@@ -345,6 +347,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
         completedByMemberId: actingMemberId,
         completedAt: now,
         note: trimmedNote, ...CLEARED_SET_ASIDE, dismissalOutcome: journalDismissal.outcome, // #5355: what a dismissal's reason recorded (null on a completion), and no "not now" left
+        ...(neverArrived ? { neverArrivedReceiptCents: neverArrived.cents, lateCashReceiptId: neverArrived.receiptId } : {}),
         // #3030: only a completion writes an amount. A dismissal deliberately
         // leaves it exactly as it was — including null — because DISMISSED means
         // "reviewed, and this system moved no money for this occurrence", and
@@ -366,7 +369,8 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       },
     });
     if (claimed.count === 0) throw new ManualBookingPaymentError(TASK_CHANGED_WHILE_CLOSING_MESSAGE, 409);
-    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
+    await recordHandBackDismissal(tx, journal, { task, dismissal: journalDismissal, neverArrived: neverArrived !== null, actingMemberId }); // #4516 (owner, 15 Nov 2026), #5355: with the claim, so a lost claim leaves the debt
+    if (neverArrived) await takeNeverArrivedReceiptOut(tx, journal, { task, receipt: neverArrived });
     let handBackFunding: readonly string[] = [];
     if (settlement && settlementRoute) {
       // #3835: the credit part goes back FIRST: member ledger lock before any Payment row (INV-LOCK-002).

@@ -42,8 +42,8 @@ import { decideLinkedRefundedTotalCents } from "./linked-refunded-total";
 import { type BankTransferFloorAlert } from "./credit-note-bank-transfer-floor";
 import { decideXeroRefundedColumns } from "./xero-refunded-columns";
 
-/** The paid invoice's cash, as `quantifyXeroInvoiceCashCents` measures it. */
-export type InvoiceCash = { knownCents: number; complete: boolean };
+/** The paid invoice's cash, as `quantifyXeroInvoiceCashCents` measures it, and the ids it is listed under (`listedCashIds`), null when they cannot say. */
+export type InvoiceCash = { knownCents: number; complete: boolean; listedIds?: readonly string[] | null };
 
 /**
  * Why a settle kept the stored figure instead of the invoice's cash: the

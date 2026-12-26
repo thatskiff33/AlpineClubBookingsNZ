@@ -28,6 +28,7 @@ const CONFIRM_LABEL: Readonly<Record<HandBackDismissReason, string>> = {
   "paid-another-way": "Record as paid back",
   "club-keeps": "The club keeps it",
   "raised-in-error": "Cancel the refund",
+  "never-arrived": "Cancel the refund",
   "not-now": "Leave it open",
 };
 

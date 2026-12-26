@@ -51,7 +51,7 @@ import { enqueueXeroAccountCreditNoteOperation, kickQueuedXeroOutboxOperationsIf
 
 const TASK_SELECT = {
   id: true, bookingId: true, paymentId: true, kind: true, occurrenceKey: true, partPaymentReviewPaymentId: true, reason: true,
-  status: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true, createdAt: true,
+  status: true, amountCents: true, raisedAmountCents: true, dismissalOutcome: true, neverArrivedReceiptCents: true, createdAt: true,
   booking: {
     select: {
       memberId: true, lodgeId: true, checkIn: true, checkOut: true,

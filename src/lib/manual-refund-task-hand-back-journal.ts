@@ -1,7 +1,7 @@
 import { ManualRefundTaskKind, type ManualRefundTaskDismissalOutcome, type Prisma, type StripeDisputeStatus } from "@prisma/client";
 import type { EditReviewSettlementRoute } from "@/lib/edit-financial-review-settlement";
 import { isBankTransferHandBackRoute } from "@/lib/group-settlement-mirror-hand-back";
-import { isCancellationOwnHandBack, isJournalHandBackTask, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
+import { isCancellationOwnHandBack, isJournalHandBackTask, isLateCashHandBack, type HandBackFacts } from "@/lib/manual-refund-task-hand-back-population";
 import { cancelCardShortfallPart, isEditRefundHandBackTask, isNonCancellationHandBackTask, isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
 import { lockMemberCreditLedger, requireMemberCreditRecipient } from "@/lib/member-credit";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@/lib/manual-refund-task-copy";
 import {
   HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
+  HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH,
   type ClubKeepsExclusion, type HandBackDismissalReason, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -221,6 +222,7 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  *   bank part (a lane decision, #5355; the owner's question is #5740): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
+ * - "The money never arrived": only on a late bank transfer's hand-back (`INV-PAY-184`), whose receipt it sets to 0.
  */
 export function handBackDismissReasons(task: PaymentHandBackTask, context: HandBackDisputeContext, bookingCancelled: boolean): HandBackDismissReason[] {
   return dismissReasonsOf(task, journalHandBackDismissal(task, context), bookingCancelled);
@@ -240,6 +242,7 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
   return HAND_BACK_DISMISS_REASONS.filter((reason) => {
     if (reason === "club-keeps") return clubKeepsExclusion(task) === null;
     if (reason === "raised-in-error") return !(isEditRefundHandBackTask(task) && bookingCancelled);
+    if (reason === "never-arrived") return isLateCashHandBack(task);
     return true;
   });
 }
@@ -296,7 +299,7 @@ export async function decideJournalHandBackDismissal(tx: Prisma.TransactionClien
 /**
  * #5355 (`INV-PAY-175`): the officer's reason, checked against that decision under the same locks. A bank or cash
  * hand-back (`asksReason`) is dismissed only with a reason that records something: "the member declined, so the club
- * keeps it" where `dismissReasonsOf` offers it, or "raised in error". "Paid another way" is its completion, and
+ * keeps it" or "the money never arrived" where `dismissReasonsOf` offers it, or "raised in error". "Paid another way" is its completion, and
  * "not now" never reaches a claim (`manual-refund-task-dismiss-reason.ts`). A reason on any other task, or a missing
  * one here, is refused (400) before the claim. "Raised in error" on a cancelled booking's edit refund falls to the
  * door's own after-cancel refusal (`INV-PAY-117`), which `dismissReasonsOf` mirrors.
@@ -311,16 +314,19 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
     if (reason !== null) throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, 400);
     return dismissal;
   }
-  if (reason !== "club-keeps" && reason !== "raised-in-error") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
+  if (reason === null || reason === "paid-another-way" || reason === "not-now") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
+  if (reason === "never-arrived" && !isLateCashHandBack(task)) throw new ManualBookingPaymentError(HAND_BACK_NEVER_ARRIVED_NOT_LATE_CASH, 400);
   const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
   if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
-  return { ...dismissal, withdraws: reason === "raised-in-error", outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
+  return { ...dismissal, withdraws: reason !== "club-keeps", outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 
 /** #5355: what each reason that closes a task as DISMISSED writes in its `dismissalOutcome`. */
 const DISMISSAL_OUTCOME_OF_REASON: Readonly<Record<HandBackDismissalReason, ManualRefundTaskDismissalOutcome>> = {
   "club-keeps": "CLUB_KEEPS",
   "raised-in-error": "RAISED_IN_ERROR",
+  // Told apart by `neverArrivedReceiptCents`, which the same claim writes; an older server reads it as raised in error.
+  "never-arrived": "RAISED_IN_ERROR",
 };
 
 /** Whether the completion takes `lock(1)` and the booking row first: a late-capture approval or a journal hand-back. */
@@ -353,13 +359,15 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  *   money another way, so the debt the raise posted is withdrawn exactly, as the 14 Nov 2026 decisions treat a refund
  *   debt raised for money that already went back ("raised in error or a duplicate": cancelled exactly). Raised then
  *   dismissed, the journal is left as it was before the raise.
- * - #5355 "raised in error" (`RAISED_IN_ERROR`): the same exact withdrawal, under the same key.
+ * - #5355 "raised in error" (`RAISED_IN_ERROR`), and ALP-1136 "the money never arrived": the same exact withdrawal,
+ *   under the same key. What the latter does to the receipt is `late-cash-never-arrived.ts`'s.
  * - #5355 "the member declined, so the club keeps it" (`CLUB_KEEPS`): the debt is closed out to booking revenue
  *   (`postHandBackCloseOut`), at the task's amount; refused (409, rolling the claim back) when the open debt differs.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
   dismissal: JournalHandBackDismissal;
+  neverArrived: boolean;
   actingMemberId: string;
 }): Promise<void> {
   const { task, dismissal } = input;
@@ -372,7 +380,9 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   if (!dismissal.withdraws) return;
   await withdrawRefundObligation(tx, journal, {
     bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId,
-    reason: dismissal.outcome === "RAISED_IN_ERROR"
+    reason: input.neverArrived
+      ? "Late bank transfer's hand-back dismissed: the money never arrived, so nothing is owed back"
+      : dismissal.outcome === "RAISED_IN_ERROR"
       ? "Hand-back dismissed as raised in error: a duplicate, or a refund recorded elsewhere"
       : dismissal.disputeLost
         ? "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money"

@@ -4,8 +4,8 @@ import { nonNegativeCentsSchema } from "@/lib/cents-schema";
 
 /**
  * ALP-1117: HOW A `ManualRefundTask` SAYS A BANK TRANSFER CAME AFTER THE CANCEL.
- * The key a later transfer's own hand-back carries, and the cash noted on a
- * part-payment review. Beside `manual-refund-task-settlement-rules.ts`, which
+ * The key a later transfer's own hand-back carries, the words in an
+ * organisation's, and the cash noted on a part-payment review. Beside `manual-refund-task-settlement-rules.ts`, which
  * has no room for them.
  */
 
@@ -17,12 +17,30 @@ import { nonNegativeCentsSchema } from "@/lib/cents-schema";
  */
 export const LATER_CASH_HAND_BACK_KEY_PREFIX = "later-cash-hand-back:";
 
+/** What a key says when its task was raised after another was closed because its money never arrived. */
+export const LATE_CASH_AFTER_NEVER_ARRIVED_MARK = ":after:";
+
 /**
  * One per payment and cash total: the same total reported again, by a repeated
  * delivery or after an officer closed the task, finds this key and raises nothing.
+ * Once a task was closed because its money never arrived (`INV-PAY-184`), the
+ * same total can be real money: the key then also names the latest such task.
  */
-export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number): string {
-  return `${LATER_CASH_HAND_BACK_KEY_PREFIX}${paymentId}:${invoiceCashCents}`;
+export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCents: number, afterNeverArrivedTaskId: string | null): string {
+  const key = `${LATER_CASH_HAND_BACK_KEY_PREFIX}${paymentId}:${invoiceCashCents}`;
+  return afterNeverArrivedTaskId === null ? key : `${key}${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${afterNeverArrivedTaskId}`;
+}
+
+/**
+ * The words in every organisation's late-cash task, and only those: what says a payment settled after its booking could
+ * not be kept (`organisation-hand-back.ts`). Tasks raised before ALP-1111 (v0.15.0 and older) say it in another sentence
+ * that also holds these words, so they are matched, never the whole sentence. Never change them.
+ */
+export const ORGANISATION_LATE_CASH_MARK = "by hand (#3369)";
+
+/** A task raised because a transfer arrived too late: a later one's, by its key, or an organisation's first, by its words. */
+export function isLateCashTask(task: { occurrenceKey: string | null; reason: string | null }): boolean {
+  return (task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false) || (task.reason?.includes(ORGANISATION_LATE_CASH_MARK) ?? false);
 }
 
 /** The late cash a part-payment review says Xero reported (`INV-PAY-108`). */

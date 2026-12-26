@@ -33,10 +33,33 @@ function listedCashDocuments(invoice: Invoice, appAllocated: AppCashAllocations)
     ...(invoice.overpayments ?? []).map((allocation) => ({ allocation, id: allocation.overpaymentID })),
     ...(invoice.prepayments ?? []).map((allocation) => ({ allocation, id: allocation.prepaymentID })),
   ].map(({ allocation, id }) => ({
+    id,
     appliedCents: providerAmountToCents(allocation.appliedAmount),
     totalCents: providerAmountToCents(allocation.total),
     appCents: id ? Math.max(0, appAllocated.get(id) ?? 0) : everyAppCent,
   }));
+}
+
+/** A listed document that is, or may be, cash beyond what the app itself allocated from it. */
+const holdsCashBeyondTheAppsOwn = (document: ReturnType<typeof listedCashDocuments>[number]) =>
+  document.appCents === 0 || (document.appliedCents !== null && document.appliedCents > document.appCents);
+
+/**
+ * ALP-1136 (`INV-PAY-184`): the Xero ids of everything the invoice lists as its
+ * cash: each payment not reversed, and each overpayment or prepayment that is
+ * not wholly the app's own credit. They say whether two reports list the same
+ * money, which their totals cannot. Null when the list cannot say so: an item
+ * carries no id, or cash is reported with nothing listed for it.
+ */
+export function listedCashIds(invoice: Invoice, appAllocated: AppCashAllocations): string[] | null {
+  const payments = (invoice.payments ?? []).filter((payment) => !isDeletedXeroPaymentStatus(payment.status));
+  if (payments.length === 0 && (providerAmountToCents(invoice.amountPaid) ?? 0) > 0) return null;
+  const ids = [
+    ...payments.map((payment) => payment.paymentID),
+    ...listedCashDocuments(invoice, appAllocated).filter(holdsCashBeyondTheAppsOwn).map((document) => document.id),
+  ];
+  const known = ids.filter((id): id is string => Boolean(id));
+  return known.length > 0 && known.length === ids.length ? [...new Set(known)] : null;
 }
 
 // A PAID invoice event alone is not cash (#1357/#1435): Xero also reports
@@ -67,9 +90,7 @@ export function classifyXeroInvoiceCashEvidence(
   invoice: Invoice,
   appAllocated: AppCashAllocations
 ): XeroInvoiceCashEvidence {
-  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated).some(
-    (document) => document.appCents === 0 || (document.appliedCents !== null && document.appliedCents > document.appCents)
-  );
+  const beyondTheAppsOwn = listedCashDocuments(invoice, appAllocated).some(holdsCashBeyondTheAppsOwn);
   if (beyondTheAppsOwn) {
     return "cash";
   }

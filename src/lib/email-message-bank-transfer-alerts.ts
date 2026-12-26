@@ -3,7 +3,7 @@
  * money on a booking's Xero invoice: the recorded amount needs checking
  * (`admin-bank-transfer-settlement-figure`, #3979), and a cancelled booking's
  * invoice holds money the app cannot place (`admin-late-cash-after-cancel`,
- * ALP-1131, `INV-PAY-184`). Defined here, beside each other, so
+ * ALP-1131, ALP-1136, `INV-PAY-184`). Defined here, beside each other, so
  * `email-message-registry.ts`, past its size ceiling, spreads each kind once
  * (the `email-message-external-alerts.ts` pattern). Each sample is the sender's
  * own wording.
@@ -21,7 +21,7 @@ export const BANK_TRANSFER_ALERT_DEFAULTS = {
   // ALP-1131 (`INV-PAY-184`): money on a cancelled booking's invoice the app can't place.
   "admin-late-cash-after-cancel": {
     "defaultSubject": "Money on a cancelled booking's invoice: {{memberName}}",
-    "defaultBody": "Money on a Cancelled Booking's Invoice\n\nThis booking's invoice holds bank transfer money the app can't place. Nothing was refunded or credited, so a person needs to check it.\n\n{{lateCashNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nAmount to check: {{amount}}\nInvoice shows: {{paidAmount}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
+    "defaultBody": "Money on a Cancelled Booking's Invoice\n\nThis booking's invoice holds bank transfer money the app can't place. The app has not refunded or credited that money, so a person needs to check it.\n\n{{lateCashNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nAmount to check: {{amount}}\nInvoice shows: {{paidAmount}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
   },
 } as const;
 
@@ -35,8 +35,8 @@ export const BANK_TRANSFER_ALERT_REQUIRED_TOKENS = {
     "settlementFigureNote",
     "xeroObjectUrl",
   ],
-  // ALP-1131: {{lateCashNote}} says what the invoice and the receipts hold, what
-  // an earlier notice covered, and that nothing was refunded or credited.
+  // ALP-1131, ALP-1136: {{lateCashNote}} says why the app can't place the money,
+  // what an earlier notice covered, and what to do about it.
   "admin-late-cash-after-cancel": [
     "bookingReference",
     "lateCashNote",
@@ -57,9 +57,9 @@ export const BANK_TRANSFER_ALERT_TRIGGERS = {
   },
   "admin-late-cash-after-cancel": {
     triggerSummary:
-      "Xero reported a cancelled booking's bank-transfer invoice paid, the invoice shows more money than the app's receipts hold, and the app cannot tell how much was paid before the cancellation - so it raised no refund task and credited nothing",
+      "Xero reported a cancelled booking's bank-transfer invoice paid, and the app cannot place some of the money on it - the invoice shows more than the app's receipts hold and the app cannot tell how much was paid before the cancellation, or the money rests on a refund task closed as Raised in error and the payments on the invoice may have changed since - so it raised no refund task for that money and credited none of it",
     frequency:
-      "Once for each invoice and higher total. If nobody received it, it is sent again on a later Xero delivery or by the Xero inbound job, up to three times in all; after that the Stuck states page shows the booking",
+      "Once for each invoice and higher total, and again when a new payment appears on the invoice after a refund task was closed as Raised in error. If nobody received it, it is sent again on a later Xero delivery or by the Xero inbound job, up to three times in all; after that the Stuck states page shows the booking",
   },
 };
 
@@ -80,7 +80,7 @@ export function bankTransferAlertSampleValue(token: string): string | undefined 
   }
   // ALP-1131: previewed as a second notice, the arm that names every figure.
   if (token === "lateCashNote") {
-    return lateCashAfterCancelParagraph({ invoiceCash: "$170.00", receipts: "$100.00", justRecorded: null, toldOf: "$150.00", newMoney: "$20.00", otherInvoice: false, sharedInvoice: false });
+    return lateCashAfterCancelParagraph({ invoiceCash: "$170.00", receipts: "$100.00", justRecorded: null, toldOf: "$150.00", sinceTold: "$20.00", newMoney: "$20.00", otherInvoice: false, sharedInvoice: false, closedTask: null });
   }
   return undefined;
 }
