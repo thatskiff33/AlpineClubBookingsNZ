@@ -159,9 +159,9 @@ export async function POST(
         };
       }
 
-      // Claimed on what was read above (ALP-1190): the group clean-up and the
-      // organiser's group cancel take lock(1), not this lodge's key, so either
-      // can cancel the booking after that read. A lost claim is not audited.
+      // Claimed on what was read above (ALP-1190): the group clean-up cancels
+      // under lock(1), not this lodge's key, so it can cancel the booking after
+      // that read. A lost claim is not audited.
       const heldAt = new Date();
       const claimed = await tx.booking.updateMany({
         where: { id: booking.id, deletedAt: null, status: BookingStatus.PAYMENT_PENDING, adminCapacityHoldAt: null },
