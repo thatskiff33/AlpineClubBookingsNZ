@@ -5577,10 +5577,11 @@ later sweep -> kind this release does not know -> left in place
 A message whose retry belongs entirely to something else keeps no body
 (`NON_RETRYABLE_EMAIL_LOG_TEMPLATES`), so its `FAILED` row is never replayed.
 
-Four unmuteable admin alerts are retried by their owner when nobody received
+Five unmuteable admin alerts are retried by their owner when nobody received
 them (`isCallerRetriedAlertTemplate`): the settlement-figure alert and the
-late-cash notice by their markers (#4446, ALP-1131), and the unrecognised and unmatched Stripe payment alerts (#4647,
-`INV-INT-032`, `INV-INT-033`) by Stripe's redelivery, after the delivery gives
+late-cash notice by their markers (#4446, ALP-1131), and the unrecognised and
+unmatched Stripe payment alerts (#4647, `INV-INT-032`, `INV-INT-033`) and the
+dispute alert (#4911, `INV-PAY-154`) by Stripe's redelivery, after the delivery gives
 its once-ever claim back and fails the webhook. They keep their bodies, so the
 retry is split by who received the alert (#4669):
 

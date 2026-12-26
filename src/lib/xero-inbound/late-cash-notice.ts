@@ -15,9 +15,9 @@
  * deliveries of one report take turns and the second finds the first's.
  *
  * THE AMOUNT is what no earlier notice asked about: the cash above the highest
- * total already told of for the invoice, or above the receipts where they hold
- * more (`lateCashNewMoneyCents`). The notice names both totals and never says
- * the earlier one was read or acted on.
+ * total already told of for the invoice, or above the receipts on a first notice
+ * (`lateCashNewMoneyCents`). The notice names both totals and never says the
+ * earlier one was read or acted on.
  */
 import { BookingEventType, Prisma } from "@prisma/client";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
@@ -53,15 +53,15 @@ type LateCashFigures = Pick<IbLateCashUnprovedEventSnapshot, "invoiceCashCents" 
 
 /** What the officers are asked to check, on the marker and in the email. */
 export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCents }: LateCashFigures): number {
-  return invoiceCashCents - Math.max(toldOfCents ?? 0, receiptCents);
+  return invoiceCashCents - (toldOfCents ?? receiptCents);
 }
 
 /** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
 export async function recordLateCashNoticeInTransaction(
   tx: Prisma.TransactionClient,
-  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean },
+  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean; sharedInvoice: boolean },
 ): Promise<void> {
-  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice } = input;
+  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice, sharedInvoice } = input;
   const snapshot: IbLateCashUnprovedEventSnapshot = {
     kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
     paymentId: payment.id,
@@ -72,6 +72,7 @@ export async function recordLateCashNoticeInTransaction(
     toldOfCents,
     justRecordedCents,
     otherInvoice,
+    sharedInvoice,
     alertClaimedAt: null,
     alertSentAt: null,
   };
@@ -110,6 +111,7 @@ const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedE
         toldOfCents: snapshot.toldOfCents ?? null,
         newMoneyCents: lateCashNewMoneyCents(snapshot),
         otherInvoice: snapshot.otherInvoice ?? false,
+        sharedInvoice: snapshot.sharedInvoice ?? false,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),
       },

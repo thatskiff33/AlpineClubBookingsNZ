@@ -80,7 +80,7 @@ export function bankTransferAlertSampleValue(token: string): string | undefined 
   }
   // ALP-1131: previewed as a second notice, the arm that names every figure.
   if (token === "lateCashNote") {
-    return lateCashAfterCancelParagraph({ invoiceCash: "$170.00", receipts: "$100.00", justRecorded: null, toldOf: "$150.00", newMoney: "$20.00", otherInvoice: false });
+    return lateCashAfterCancelParagraph({ invoiceCash: "$170.00", receipts: "$100.00", justRecorded: null, toldOf: "$150.00", newMoney: "$20.00", otherInvoice: false, sharedInvoice: false });
   }
   return undefined;
 }

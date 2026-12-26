@@ -270,10 +270,12 @@ describe("owing a later transfer back (ALP-1117)", () => {
       wroteNothing();
       expect(told()).toEqual([{ cents, invoiceCashCents: 30_000, receiptCents: 12_000 }]);
       expect(recorded()).toEqual([{ toldOfCents: toldOfCents ?? null, justRecordedCents: 0 }]);
+      // Only another booking on the invoice is named as one whose money this may be.
+      expect(noticeCreate.mock.calls[0][0].data.snapshot).toMatchObject({ sharedInvoice: (given.delivery?.invoicePaymentIds?.length ?? 1) > 1 });
       expect(noticeCreate.mock.calls[0][0].data).toMatchObject({ bookingId: "booking-1", type: "CANCELLED", actorMemberId: null, snapshot: { paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", alertClaimedAt: null, alertSentAt: null } });
     });
 
-    it("MUTATION TOLD BEFORE: a second notice asks only for what is new since the first, above the larger of what was told and what the receipts hold", async () => {
+    it("MUTATION TOLD BEFORE: a second notice asks for all that is new since the first, whatever the receipts hold by then", async () => {
       receiptFindMany.mockResolvedValue([receipt(10_000, IB_RECEIPT_KEPT_REASON)]);
       await owe(15_000);
       noticeFindMany.mockResolvedValue([notice(13_000), notice(15_000), notice(90_000, "invoice-2")]);
@@ -283,7 +285,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(told()).toEqual([
         { cents: 5_000, invoiceCashCents: 15_000, receiptCents: 10_000 },
         { cents: 2_000, invoiceCashCents: 17_000, receiptCents: 10_000 },
-        { cents: 1_000, invoiceCashCents: 17_000, receiptCents: 16_000 },
+        { cents: 2_000, invoiceCashCents: 17_000, receiptCents: 16_000 },
       ]);
       expect(recorded().map((row) => row.toldOfCents)).toEqual([null, 15_000, 15_000]);
     });

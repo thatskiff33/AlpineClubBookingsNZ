@@ -497,7 +497,7 @@ describe("a caller-retried admin alert has one retry owner per lost copy (#4669)
       id: LATE_CASH_MARKER_ID,
       snapshot: {
         kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment_4669", invoiceId: "invoice_4669", invoiceNumber: "INV-4669",
-        invoiceCashCents: 15000, receiptCents: 10000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false,
+        invoiceCashCents: 15000, receiptCents: 10000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, sharedInvoice: false,
         alertClaimedAt: null, alertSentAt: null,
       },
     });

@@ -386,7 +386,7 @@ const CASES = [
       expect(await noticesNow()).toMatchObject([{ invoiceCashCents: 40_000, alertSentAt: expect.any(String) }]);
       expect(noticesSent()).toEqual([{
         memberName: "Queued Cancel", checkIn: expect.any(Date), checkOut: expect.any(Date), bookingId: BOOKING_ID,
-        invoiceCashCents: 40_000, receiptCents, justRecordedCents, toldOfCents: null, newMoneyCents: 40_000 - receiptCents, otherInvoice,
+        invoiceCashCents: 40_000, receiptCents, justRecordedCents, toldOfCents: null, newMoneyCents: 40_000 - receiptCents, otherInvoice, sharedInvoice: false,
         xeroInvoiceNumber: expect.any(String), xeroInvoiceUrl: expect.stringContaining(INVOICE_ID),
       }]);
       // Never the "Payment Failed" email, which a club can switch off.

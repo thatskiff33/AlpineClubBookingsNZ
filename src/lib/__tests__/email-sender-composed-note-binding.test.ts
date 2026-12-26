@@ -572,6 +572,7 @@ describe("#2320 review — senders supply the composed notes their defaults rend
       toldOfCents: null,
       newMoneyCents: 5000,
       otherInvoice: false,
+      sharedInvoice: false,
       xeroInvoiceNumber: "INV-9",
       // No link, so the send-time organisation stamp is not exercised here.
       xeroInvoiceUrl: null,
@@ -607,6 +608,10 @@ describe("#2320 review — senders supply the composed notes their defaults rend
 
     // Moved from another invoice: the receipts may be that one's, so the whole total needs checking.
     expect(await rendered({ otherInvoice: true })).toContain("This payment has also been on another invoice, so the receipts may hold that invoice's money. Check everything this invoice shows, not only that amount.");
+
+    // Another booking on the invoice: the amount may be its money, so nobody returns it unchecked.
+    expect(second).not.toContain("Another booking");
+    expect(await rendered({ sharedInvoice: true })).toContain("Another booking is on this invoice too, so some of this may be its money. Check whose it is before you return any.");
 
     // The receipt this same report made: the payment shows it, so the notice says when it was recorded.
     const justRecorded = await rendered({ invoiceCashCents: 40000, receiptCents: 0, justRecordedCents: 30000, newMoneyCents: 40000, xeroInvoiceNumber: null });

@@ -52,8 +52,9 @@ markers older than ten minutes, using the same claim as invoice deliveries. Afte
 three failed sends it stops emailing; the item remains visible in Stuck States.
 Each row under the signal names the booking and its owner (#4959): open the
 booking, check the amount against Xero, and read its staff timeline for the
-marker, which holds the figures. For a cancelled booking, return by hand anything
-that arrived after the cancellation. **Open** goes to Payments. No payment amount
+marker. The timeline gives the amount to check and the invoice, not everything the
+email said, so for a cancelled booking check everything its invoice shows in Xero
+and return by hand what arrived after the cancellation. **Open** goes to Payments. No payment amount
 or booking status is changed by the retry (#4446).
 
 ### Close a card refund Stripe gave up on

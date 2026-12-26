@@ -27,7 +27,7 @@ const sendOwed = () => sendOwedLateCashNotices({ paymentId: "payment-1" }, CLUB_
 
 beforeEach(() => {
   vi.resetAllMocks();
-  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, alertClaimedAt: null, alertSentAt: null };
+  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, sharedInvoice: false, alertClaimedAt: null, alertSentAt: null };
   mocks.findMany.mockImplementation(async () => (snapshot.alertSentAt ? [] : [{ id: "marker-1", bookingId: "booking-1", snapshot: { ...snapshot } }]));
   // The database's own rule: the write lands only on the marker exactly as the sender last saw it.
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -43,19 +43,19 @@ describe("the late-cash notice (ALP-1131)", () => {
   it.each([
     ["the first notice: above the receipts", { invoiceCashCents: 15_000, receiptCents: 10_000, toldOfCents: null }, 5_000],
     ["a second one: above what the first named", { invoiceCashCents: 17_000, receiptCents: 10_000, toldOfCents: 15_000 }, 2_000],
-    ["receipts that hold more than the first named", { invoiceCashCents: 17_000, receiptCents: 16_000, toldOfCents: 15_000 }, 1_000],
+    ["receipts that hold more than the first named: still all that is new since it", { invoiceCashCents: 35_000, receiptCents: 30_000, toldOfCents: 20_000 }, 15_000],
     ["a marker written before the told total was kept", { invoiceCashCents: 15_000, receiptCents: 10_000 }, 5_000],
   ])("MUTATION: asks for the new money only, %s", (_name, figures, expected) => {
     expect(lateCashNewMoneyCents(figures)).toBe(expected);
   });
 
   it("goes to the officers with the booking, its owner, the invoice and the figures, and is recorded sent", async () => {
-    snapshot = { ...snapshot, toldOfCents: 35_000, justRecordedCents: 2_000, otherInvoice: true };
+    snapshot = { ...snapshot, toldOfCents: 35_000, justRecordedCents: 2_000, otherInvoice: true, sharedInvoice: true };
     await expect(sendOwed()).resolves.toBe(1);
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
       {
         memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
-        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true,
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true, sharedInvoice: true,
         xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
       },
       CLUB_FORMAT_TEST,
@@ -68,7 +68,7 @@ describe("the late-cash notice (ALP-1131)", () => {
   it("MUTATION: a marker written before those figures were kept still goes out, as a first notice", async () => {
     snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: null, invoiceCashCents: 40_000, receiptCents: 30_000, alertClaimedAt: null, alertSentAt: null };
     await expect(sendOwed()).resolves.toBe(1);
-    expect(mocks.send.mock.calls[0][0]).toMatchObject({ toldOfCents: null, justRecordedCents: 0, newMoneyCents: 10_000, otherInvoice: false, xeroInvoiceNumber: null });
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ toldOfCents: null, justRecordedCents: 0, newMoneyCents: 10_000, otherInvoice: false, sharedInvoice: false, xeroInvoiceNumber: null });
     expect(snapshot.alertSentAt).toEqual(expect.any(String));
   });
 

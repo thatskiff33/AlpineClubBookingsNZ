@@ -342,6 +342,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   justRecordedCents?: number;
   /** The payment is, or was once, on another invoice too, so its receipts may hold that one's cash. Absent likewise: read as no. */
   otherInvoice?: boolean;
+  /** Another booking's payment is on this invoice, so its cash may be that booking's. Absent likewise: read as no. */
+  sharedInvoice?: boolean;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;
@@ -444,7 +446,7 @@ export const SETTLEMENT_MARKERS = [
   {
     kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
     reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
-    adminTitle: "More bank-transfer money after a cancellation",
+    adminTitle: "Bank-transfer money to check on a cancelled booking",
     tone: "warning",
   },
   {

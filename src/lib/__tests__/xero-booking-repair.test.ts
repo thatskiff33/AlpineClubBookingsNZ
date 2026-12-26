@@ -1515,7 +1515,7 @@ describe("runBookingXeroRepair", () => {
         expect.objectContaining({
           code: "MANUAL_REVIEW_REQUIRED",
           severity: "info",
-          summary: expect.stringContaining("a task for this booking in Money to settle still needs doing"),
+          summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
           actions: [],
         }),
       );
@@ -2510,7 +2510,7 @@ describe("runBookingXeroRepair", () => {
       expect.objectContaining({
         severity: "info",
         safeToAutoApply: false,
-        summary: expect.stringContaining("a task for this booking in Money to settle still needs doing"),
+        summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
       })
     );
     // One home for the sentence (delta D2): it appears once.
@@ -2908,7 +2908,7 @@ describe("runBookingXeroRepair", () => {
       expect(bookingReport.findings).toContainEqual(
         expect.objectContaining({
           severity: "info",
-          summary: expect.stringContaining("a task for this booking in Money to settle still needs doing"),
+          summary: expect.stringContaining("if Money to settle has an open task for this booking, it still needs doing"),
         })
       );
       expect(

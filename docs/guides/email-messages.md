@@ -951,8 +951,8 @@ Two consequences worth knowing before you edit one:
 - **`{{lateCashNote}}` on *Money on a cancelled booking's invoice* is what to
   check (ALP-1131).** It gives what the invoice shows, what the app's receipts
   hold, the total an earlier notice covered and what is new since, whether the
-  app recorded a receipt only now, and whether the payment has been on another
-  invoice. `{{amount}}` is the amount to check and `{{paidAmount}}` what the
+  app recorded a receipt only now, whether the payment has been on another
+  invoice, and whether another booking is on this one. `{{amount}}` is the amount to check and `{{paidAmount}}` what the
   invoice shows. The message is locked to always send.
 - **One card payment dispute message serves all three of its alerts (#4911).**
   It goes once when a cardholder disputes a payment, once when the dispute

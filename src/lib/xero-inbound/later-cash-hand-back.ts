@@ -118,6 +118,9 @@ export function lateCashHandledCents(input: { creditedCents: number; tasks: read
   return receipts.some(isStoredFigureBankReceipt) ? recorded : Math.max(recorded, receivedCents(receipts));
 }
 
+/** Whether another booking's payment is matched to this invoice too, so its cash may be that booking's. */
+const sharesInvoice = (delivery: LateCashDelivery, paymentId: string) => delivery.invoicePaymentIds.some((id) => id !== paymentId);
+
 const receivedCents = (receipts: readonly ReceiptRow[]) => sumCents(receipts.filter(isCapturedInternetBankingPrimary).map((row) => row.amountCents));
 
 /**
@@ -181,7 +184,7 @@ async function invoiceProvesReceipts(
   input: { payment: { id: string; bookingId: string }; invoiceId: string; delivery: LateCashDelivery; receipts: readonly ReceiptRow[] },
 ): Promise<boolean> {
   const { payment, delivery, receipts } = input;
-  if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
+  if (sharesInvoice(delivery, payment.id) || delivery.newReceiptIds.length > 0) return false;
   if (await onAnotherInvoice(tx, input)) return false;
   const cancelsForBeds = await tx.bookingEvent.count({
     where: { bookingId: payment.bookingId, type: BookingEventType.CANCELLED, reason: IB_LATE_CAPACITY_CANCEL_REASON },
@@ -271,6 +274,7 @@ export async function oweLaterCashAfterCancel(
           // Left out of the figure above, but the payment shows them: the notice says why.
           justRecordedCents: receivedCents(receipts.filter((row) => delivery.newReceiptIds.includes(row.id))),
           otherInvoice: await onAnotherInvoice(tx, { payment, invoiceId: invoice.id, delivery }),
+          sharedInvoice: sharesInvoice(delivery, payment.id),
         });
       }
       return null;
