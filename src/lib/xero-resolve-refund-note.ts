@@ -245,7 +245,8 @@ export async function claimResolveRecordingRefundNote(input: {
       });
       // #5233 (`INV-PAY-172`, PR #5648 review): a note an operator retired on this payment because Xero did not hold
       // it - this row's own withdrawn link or another's - is refused with its own sentence, under the same locks as
-      // the answer's, before the already-recorded check and the claim, so nothing is written.
+      // the answer's, before the already-recorded check and the claim, so nothing is written. Its refusal points to Finance Undo retirement
+      // on the open item or booking sync list (#5678), which restores the original note without creating a second.
       refuseRetiredOwnRefundNote(links, { paymentId: input.paymentId, creditNoteNumber: input.note.creditNoteNumber, door: "resolve" });
       // The link this row wrote and a withdrawal retired is this row's own,
       // taken back below; any other link records the note for something else.

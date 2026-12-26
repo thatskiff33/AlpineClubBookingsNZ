@@ -155,6 +155,7 @@ the legacy `hashtext(<memberId>)` contact-link key's in
 [resolve by hand (#4421)](#resolve-by-hand-records-the-refund-note-lock1-then-the-payment-row-4421) ·
 [racing a void (#4195)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [retiring a note Xero cannot find (#5233)](#retiring-a-refund-note-xero-cannot-find-5233) ·
+[undoing its retirement (#5678)](#undoing-a-refund-note-retirement-5678) ·
 [account-credit notes (#4347)](#refund-note-link-writes-racing-a-void-4195-4223) ·
 [metadata merge (#4445)](#the-link-funnels-metadata-merge-one-statement-no-lock-4445).
 
@@ -10703,9 +10704,9 @@ decided. `judgeRefundNoteWrite` applies DELETED over any stored status. A retry
 repeats the same writes and recount; nothing new is claimed. A retry whose
 recount is owed may confirm another tenant after a reconnect; it takes the
 same live read there first and the same locks. Once the recount
-finishes, the closing write repeats the same DELETED writes for every link the
-retirement marked, through `writeCreditNoteLinks` with the same locks per
-role, flagged recounted.
+finishes, the closing write marks only links still carrying the retirement
+and stored DELETED, through a guarded `markRecounted` (#5678). A concurrent
+Undo that removed the marker wins: this closing write cannot re-retire it.
 
 A later write of a marked modification link (`keepRetiredModificationNote`,
 called from the funnel's normaliser) reads the row, and only for a marked one
@@ -10716,6 +10717,62 @@ that lock, so a live reading racing the retirement's own first write can
 still land; it would contradict the not-found read the retirement just made.
 Two operators retiring the same note at once both write the same DELETED
 links; the marker keeps the later one's actor.
+
+## Undoing a refund-note retirement (#5678)
+
+Finance's **Undo retirement** restores the original note and closes any open
+re-confirmation items, without another payout or Xero create
+(`undoRefundNoteRetirement`, `src/lib/xero-refund-note-undo-retirement.ts`,
+`INV-PAY-188`). Its live note and invoice reads are pinned to the confirmed
+organisation, outside every transaction (`INV-INT-003`). It shares the
+hand-made-note verifier and post-commit recount, not copies (`INV-SSOT-001`).
+
+**Global-cohort writer (`INV-LOCK-001`).** It must exclude the nightly
+follow-up, an officer's answer, a second Undo and replacement/spare decisions,
+which change the same refund detail and note cover. No new advisory key,
+lodge key or member key. Order (`INV-LOCK-002`):
+
+1. For each open follow-up, in id order, `resolveManualRefundTask` takes
+   `lock(1)`, then the Payment row, then links. Its internal
+   `retirement-undone` answer re-reads the retirement and replacement cover
+   under those locks. Refund allocation, bank line, total, completion and
+   link restoration commit together. With several picks the last restores
+   the shared note; earlier completions keep it retired.
+2. Each completed follow-up frees its unique occurrence key with
+   `#undone:<taskId>`. A retire, undo, retire sequence can claim a new follow-up;
+   readers still count the completed refund while its note is live.
+3. Links no open follow-up holds are restored in one transaction:
+   `restoreLinksWithoutFollowUp` takes `lock(1)`, Payment rows in sorted id
+   order, then re-reads all links and checks replacements before touching them.
+   A newly discovered payment or open follow-up restarts discovery. Payment
+   links precede other models, ordered by model, local id and role
+   (`inRestoreOrder`).
+4. Both paths use `claimRetiredRefundNoteLink`: a guarded update requiring
+   `retiredNotFoundInXero` and stored DELETED, then the live write through
+   `upsertXeroObjectLink`. It removes retirement and void-answer metadata.
+   A lost claim aborts that transaction with no side effect.
+
+**Counterparts.** The nightly follow-up and ordinary answer wait on `lock(1)`
+and re-read: follow-up first means Undo closes its item; Undo first leaves
+no retired note to unwind. An answer that replaced the note first makes Undo
+refuse; an answer arriving after Undo finds the item closed. A second Undo
+finds no standing retirement. Card answers and spare decisions also take
+`lock(1)`, with link locks last and NOWAIT. Retirement and an explicit inbound
+void take the Payment row then links: the later waits there. A real void
+received after Undo can deactivate the note again; one received first overtakes
+the guarded claim. A live inbound write takes its link row and applies the
+ordinary reading rules. Retirement's closing `markRecounted` cannot recreate
+a marker Undo removed.
+
+After any committed change, `reconcileHandMadeNoteAfterRecording` re-reads
+outside locks and runs the existing inbound recount, including previously
+allocated payments. Each follow-up is atomic, not the whole multi-payment
+undo; marked links and open items left after interruption allow retry.
+A failed closing read is reported, not rolled back across earlier commits.
+Registered direct site (`INV-LOCK-003`): `restoreLinksWithoutFollowUp#1`;
+follow-up completions reuse the resolver's registered site. Pinned by
+`xero-refund-note-undo-retirement.realdb.test.ts` and the refund-note race
+contracts in `concurrency-lock-races.realdb.test.ts`.
 
 ## Retiring a deleted Xero payment's link (#4531)
 

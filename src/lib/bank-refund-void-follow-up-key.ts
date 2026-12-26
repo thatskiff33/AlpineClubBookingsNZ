@@ -39,6 +39,29 @@ export function bankRefundVoidPickOccurrenceKey(paymentId: string, creditNoteId:
   return `${bankRefundVoidPickKeyPrefix(paymentId, creditNoteId)}${lineId}`;
 }
 
+/** What marks a follow-up whose note's retirement was undone (#5678), after the note's own key. */
+const UNDONE_KEY_MARK = "#undone:";
+
+/**
+ * #5678: the key an Undo leaves on a follow-up it closes. The claim belongs to
+ * the note's retirement, and that no longer stands, so the note's own key (and
+ * its picks') is free again: were it kept, retiring the note a second time
+ * would read as already handled and leave the refund counted with no note.
+ * Built on the NOTE's key even for a pick, since `<pick key>#...` would still
+ * match the picks' prefix. The prefix stays, so it is still a follow-up.
+ */
+export function bankRefundVoidUndoneOccurrenceKey(paymentId: string, creditNoteId: string, taskId: string): string {
+  return `${bankRefundVoidFollowUpOccurrenceKey(paymentId, creditNoteId)}${UNDONE_KEY_MARK}${taskId}`;
+}
+
+/** #5678: the note an undone follow-up's key names (`bankRefundVoidUndoneOccurrenceKey`), or null for any other key. */
+export function undoneFollowUpCreditNoteId(occurrenceKey: string | null, paymentId: string): string | null {
+  const prefix = `${BANK_REFUND_VOID_FOLLOW_UP_KEY_PREFIX}${paymentId}:`;
+  if (!occurrenceKey?.startsWith(prefix)) return null;
+  const mark = occurrenceKey.indexOf(UNDONE_KEY_MARK, prefix.length);
+  return mark === -1 ? null : occurrenceKey.slice(prefix.length, mark);
+}
+
 /** #4162: is this task a bank refund to re-confirm after its note's void? The kind and the key prefix together. */
 export function isBankRefundVoidFollowUpTask(task: {
   kind: ManualRefundTaskKind | string | null;

@@ -4002,32 +4002,46 @@ It needs Finance edit access. If the recount could not finish, **Sync from
 Xero now** lists the note again with **Finish recount**; confirm it the same
 way.
 
-Retiring is final: a later reading cannot bring back the note's refund-note or
-modification links, and the app has no undo. If the note turns up in the
-connected organisation afterwards (you retired against the wrong one), stop
-and ask a maintainer (#5678); do not raise a replacement note. **No procedure
-to restore the links exists yet**: it is the open question of #5678, and
-anything waiting on the note stays open until #5678 is decided.
+**Undo a mistaken retirement (#5678).** A later sync cannot lift a retirement
+by itself. If the note turns up after reconnecting the right organisation,
+a Finance editor can undo it in the app; no maintainer command or second
+officer is needed. Do not pay the member again or raise a replacement note.
 
-By then, on a bank transfer, the nightly voided-note follow-up (#4162, with
-`XERO_ENABLE_BANK_REFUND_VOID_WRITES` on) may already have taken the bank
-refund back out of the payment's records and put a **Refund to re-confirm**
-item on the treasurer's refund list. It says the note "was retired ...
-because Xero does not hold it" and asks whether the money has gone to the
-member. The member was paid once: do not pay them again, and leave the item
-open. Neither answer fits yet. **Yes, raise a fresh credit note** would put a
-second credit note in Xero for the one refund. **Yes, I already recorded it in
-Xero myself** with the original note's number is refused, and so is
-**Resolve by hand** on a failed refund-note job of the same payment given that
-number. Each says the credit note "was retired here because Xero did not hold
-it when it was checked, but Xero holds it now, so it cannot record this refund
-and nothing was recorded", tells you not to make a new credit note, to leave
-the item open (or the job unresolved) and to "ask a maintainer (#5678), who can
-check MAINTENANCE.md for a refund note Xero cannot find". On **Stuck States**
-the note's row says "Do not raise another credit note for it". Which answer is
-right once the links are restored is the open question of #5678: ask the
-maintainer, giving the booking and note number privately, and leave the item
-open until #5678 is decided.
+1. Check the organisation at **Admin → Finance → Xero Sync** and reconnect
+   the club's own organisation if necessary.
+2. Open the booking and use **Sync from Xero now**, then **Undo retirement**
+   beside the retired note. The same action is on its **Refund to re-confirm**
+   item under **Money to settle**, and on retired bank or card notes on
+   **Stuck States**, including when bank follow-up is report-only.
+3. Read the confirmation, check the named organisation and give a reason.
+   Confirm **Undo retirement**; sign in again if asked. Finance view-only
+   officers see the button disabled.
+4. Check the result. Undo restores the note's links on every payment reached,
+   closes its open re-confirmation items itself and recounts the figures.
+   For example, a $120 refund taken back out of the bank-payment records by
+   the nightly follow-up counts as $120 refunded once again, backed by the
+   original Xero note. No money moves and no second Xero note is made.
+
+The live check requires an approved or paid sales credit note matching the
+recorded contact, currency, amount and invoices. A missing, voided, deleted,
+never-retired or already-undone note is refused. So is a retirement overtaken
+by replacement cover or another note still waiting to be made: settle that
+operation and check the records before trying again. An item dismissed as
+**the club keeps it** must first go back on the queue. Do not bypass these
+refusals with another credit note.
+
+An unfinished retirement recount does not prevent Undo. If Undo stops part
+way, refresh and retry to finish the marked links and open items left behind.
+If the records were restored but the closing Xero check failed, use **Sync
+from Xero now** as the result instructs. A real void received meanwhile still
+applies. Audit action `xero.refund_note.retirement_undone` records who, when,
+why, the organisation and the figures. Card cash stays refunded; Undo restores
+its note cover. Account-credit notes are outside retirement and Undo.
+
+The ordinary **I already recorded it in Xero myself** and **Resolve by hand**
+answers still refuse the retired original note while its retirement stands.
+Their refusal points to **Undo retirement**; use that action rather than
+recording the same refund again.
 
 **Privacy.** The output names members' payments and refunds by id and amount.
 It goes to your terminal only. Never post it in an issue, a pull request or

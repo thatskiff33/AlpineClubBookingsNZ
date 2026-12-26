@@ -236,11 +236,13 @@ export type NoteAllocationOfPayment = { link: StoredNoteAllocationLink; invoiceI
 export async function bankTransferPaymentsOfNoteAllocations(
   creditNoteId: string,
   db: Db = prisma,
+  /** #5678: an undone retirement also asks which invoices the note was allocated to before. */
+  options: { includeInactive?: boolean } = {},
 ): Promise<NoteAllocationOfPayment[]> {
   const links = await db.xeroObjectLink.findMany({
     where: {
       xeroObjectType: "ALLOCATION",
-      active: true,
+      ...(options.includeInactive ? {} : { active: true }),
       role: { in: [NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE] },
       metadata: { path: ["creditNoteId"], equals: creditNoteId },
     },

@@ -5153,8 +5153,9 @@ call in a transaction).
   `retiredNotFoundInXero`. Every #4162 sentence about such a note says it was
   retired because Xero does not hold it, never voided
   (`bankRefundVoidNoteEnded`). No new lock key.
-- **It is final**: a later live reading leaves a marked link retired; the app
-  has no undo. A sync passes over the note, or offers Finish recount.
+- **Only an explicit Undo lifts it** (`INV-PAY-188`, owner decision #5678):
+  a later live reading leaves a marked link retired. Sync offers Undo retirement,
+  or Finish recount when owed; the closing recount cannot restore a cleared marker.
 - Each attempt reaching the retirement writes an important `xero` audit row: ids, role, counted cents,
   both tenants on a Finish recount after a reconnect, and the totals and cover
   before and after of the operator's payment and each other payment whose
@@ -5494,3 +5495,39 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `card-refund-debt-still-paid.test.ts`,
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
+
+
+## INV-PAY-188
+
+**Related:** **`INV-PAY-172`** (retirement), **`INV-ADDPAY-042`** (follow-up).
+
+- **Finance can undo a mistaken retirement** (#5678, owner decision
+  26 Dec 2026, option C), without a second officer. Finance edit, fresh
+  sign-in, a reason and confirmation of the connected organisation are required;
+  view-only controls stay visible and disabled.
+- **Read Xero first, outside transactions**, pinned to that organisation.
+  Require a live AUTHORISED or PAID sales credit note, matching recorded
+  contact, currency, amount and invoice allocations. Refuse missing evidence,
+  a changed connection, a never-retired or already-undone note, a real void,
+  replacement cover or a create that could still mint. A dismissed follow-up
+  goes back on the queue first. An unfinished retirement recount is eligible.
+- **Restore through the existing writers** (`undoRefundNoteRetirement`), never
+  move money or create a Xero note. Complete open follow-ups in id order through
+  `resolveManualRefundTask`, using internal answer `retirement-undone`:
+  refund detail, bank line, total, closure and link restoration commit together.
+  Several picks share one note, restored by the last, naming no single task.
+- **Claim under `lock(1)`, Payment rows in sorted order, then links**
+  (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`). Re-read replacements and
+  standing retirements under lock. A guarded claim requires the retirement
+  marker and DELETED status; losing it writes nothing. Restore remaining marked
+  links through the link funnel. Free completed follow-up keys with
+  `#undone:<taskId>`, so retire, undo, retire can ask again.
+- **Recount after commit** through `reconcileHandMadeNoteAfterRecording`,
+  including previously allocated payments; a late void still applies.
+  Partial progress can be finished by retrying. Card refunds regain note
+  cover without changing cash; account-credit notes are excluded.
+- Audit attempts as `xero.refund_note.retirement_undone`, with actor, time,
+  reason, organisation, before/after figures and closed items.
+- Pinned by `xero-refund-note-undo-retirement.test.ts`,
+  `xero-refund-note-undo-retirement.realdb.test.ts` and
+  `xero-refund-note-undo-retirement-route.test.ts`.

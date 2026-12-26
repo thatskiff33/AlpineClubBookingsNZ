@@ -81,14 +81,11 @@ export const CARD_REFUND_VOIDS_TITLE = "Voided or retired card refund notes to a
 /** #6010: the chip on a refund note operation that waits for that list's answer, wherever operations are listed. */
 export const AWAITS_REFUND_NOTE_ANSWER_LABEL = "Waiting for an officer";
 
-/**
- * #5233 (PR #5648 review): where a retired note goes next. No restore exists yet (#5678), so nothing says to raise
- * another note: the one refund would then have two.
- */
-export const RETIRED_NOTE_ASK_MAINTAINER = "ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note Xero cannot find";
+/** #5678: explicit Finance Undo replaces the maintainer-only route; syncing alone keeps the retirement. */
+export const RETIRED_NOTE_UNDO_GUIDANCE = "If Xero holds the original note after all, use Undo retirement on this item or the booking's Sync from Xero now list. The app checks it and closes any open re-confirmation item for you.";
 
-/** A retired row's line in place of a voided row's "raise its credit note again" (the Stuck States list). */
-export const RETIRED_NOTE_NO_NEW_NOTE = `Do not raise another credit note for it: ${RETIRED_NOTE_ASK_MAINTAINER}.`;
+/** A retired note must never prompt a second note for the same refund. */
+export const RETIRED_NOTE_NO_NEW_NOTE = `Do not raise another credit note for it. ${RETIRED_NOTE_UNDO_GUIDANCE}`;
 
 function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value : null;
@@ -147,7 +144,7 @@ export function handMadeNoteAlreadyRecordedMessage(creditNoteNumber: string): st
  * neither. Names the note by number, never its id.
  */
 export function handMadeNoteRetiredMessage(creditNoteNumber: string, door: HandMadeNoteDoor): string {
-  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${KEEP_RETIRED_NOTE[door]} and ${RETIRED_NOTE_ASK_MAINTAINER}.`;
+  return `Credit note ${creditNoteNumber} ${RETIRED_NOTE_HELD_IN_XERO_NOW}, so it cannot record this refund and nothing was recorded. ${KEEP_RETIRED_NOTE[door]}. ${RETIRED_NOTE_UNDO_GUIDANCE}`;
 }
 
 /** Where an officer types the number of a credit note they made in Xero. */

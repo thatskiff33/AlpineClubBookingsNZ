@@ -549,6 +549,7 @@ import "./xero-supplementary-invoice-races.realdb.test";
 // Skipped unless RUN_CONCURRENCY_RACE_TESTS=1; it owns and cleans its own
 // `race-4046-` fixtures.
 import "./xero-refund-note-void-pointer.realdb.test";
+import "./xero-refund-note-undo-retirement.realdb.test";
 // #4195 reuses it to prove a refund request's own Xero note, voided in Xero, is
 // written inactive by the inbound reconcile and never re-adopted: no retry
 // re-raises it (#4214), a re-raise takes a fresh note under a key naming the

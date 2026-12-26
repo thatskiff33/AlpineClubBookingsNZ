@@ -832,12 +832,15 @@ may also have stood for the refund sent in its place: check whether that
 refund has a credit note of its own in Xero for its full amount, and if not,
 raise one by hand for what is missing.
 A **retired** note (an operator retired it because Xero did not hold it, #5233)
-is always called retired on its row, never voided. Its rows never ask you to
-raise a note again: a card refund's row says "Do not raise another credit note
-for it: ask a maintainer (#5678), who can check MAINTENANCE.md for a refund note
-Xero cannot find", and a refund that still has a live note in part says only to
-record the answer. Leave the row until the maintainer answers; no way to restore
-the note's links exists yet (#5678).
+is always called retired on its row, never voided. If the original note is now
+in the connected organisation, choose **Undo retirement** (#5678). Check the
+organisation, give a reason and confirm; a fresh sign-in may be required.
+Finance edit is needed; view-only officers see the button disabled. Undo checks
+the original note live, restores its links and closes its open **Refund to
+re-confirm** items itself, without another payout or credit note. A replaced
+note or a replacement still being made is refused. If the club kept the
+refund, put its item back on the queue first. See the
+[recovery procedure](../MAINTENANCE.md#find-refund-notes-xero-voided-that-the-app-still-counts-4336).
 
 Any other row with nothing to pick says why in one line -
 no bank refund left that the note could have recorded, the payment's records no
@@ -849,7 +852,8 @@ shown so it cannot hide: check that payment's Xero operations.
 
 Until the club switches the follow-up on (`XERO_ENABLE_BANK_REFUND_VOID_WRITES`,
 see [`UPGRADING.md`](../UPGRADING.md)) the list is for information only and no
-action is offered.
+follow-up action is offered. **Undo retirement** remains available for a
+mistaken retirement even in report-only mode.
 
 ### Card refunds whose Xero credit note was voided
 
@@ -939,8 +943,10 @@ What the app still does by itself:
   way is judged on its own: it is set aside once a new note covers that refund.
 
 A **retired** note's row says not to raise another credit note for it, and does
-not offer **Make a new credit note**: ask a maintainer (#5678), as for a bank
-refund's. The other two answers are there. A refund the club paid back another
+not offer **Make a new credit note**. If the original note is live in the
+connected organisation, use **Undo retirement**, as for a bank refund's.
+It restores note cover; the card refund's cash stays recorded. The other two
+answers remain available for the cases they describe. A refund the club paid back another
 way on a card payment is listed too when its own note was voided.
 
 Somebody is told in two places: this list, with the signal **Voided or retired

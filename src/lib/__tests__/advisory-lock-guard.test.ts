@@ -103,6 +103,10 @@ const TWO_TIER_LOCK_INVARIANTS = ["INV-LOCK-001", "INV-LOCK-002", "INV-LOCK-003"
  */
 const GLOBAL_LOCK_SITE_REGISTRY: readonly RegisteredGlobalLockSite[] = [
   {
+    site: "restoreLinksWithoutFollowUp#1", tier: "GLOBAL", invariant: "INV-LOCK-001",
+    reason: "#5678: excludes the nightly bank refund follow-up, officers' answers and a second undo. Re-read retired links and tasks after sorted Payment rows, then claim the links before restoring cover.",
+  },
+  {
     site: "anonymiseFormerMember#1", tier: "GLOBAL", invariant: "INV-LOCK-002",
     reason: "Retention tests open booking money before erasing identity, excluding capture/cancel/refund; global then member lifecycle and credit, then the Xero Member row fence. Preserves all money and booking references.",
   },

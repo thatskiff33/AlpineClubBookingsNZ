@@ -66,6 +66,7 @@ import {
   BANK_REFUND_VOID_FOLLOW_UP_TASK_WHERE,
   bankRefundVoidFollowUpOccurrenceKey,
   bankRefundVoidPickKeyPrefix,
+  undoneFollowUpCreditNoteId,
 } from "@/lib/bank-refund-void-follow-up-key";
 import {
   BANK_REFUND_VOID_MARKER_KEY,
@@ -456,13 +457,16 @@ const NOTE_TASK_KEYS = ["handBackTaskId", "reviewTaskId", "paidAnotherWayTaskId"
  * never a row resolved by hand whose own note Xero voided, nor a row closed as
  * covered by another hand-back's note, `countsTowardRefundNoteCoverage`), plus a note made by
  * hand and linked to it (`handBackTaskId` on an active link whose create row,
- * if any, does not already name it). A line those notes still cover was not
- * the voided note's, so it is never picked.
+ * if any, does not already name it), or named by the task's own freed key where
+ * several undone follow-ups share one note (#5678, `undoneFollowUpCreditNoteId`).
+ * A line those notes still cover was not the voided note's, so it is never picked.
  */
 async function taskNoteCoverageCents(db: Reader, paymentId: string, taskId: string): Promise<number> {
   const namesTask: Prisma.XeroSyncOperationWhereInput = { OR: NOTE_TASK_KEYS.map((key) => ({ requestPayload: { path: [key], equals: taskId } })) };
   // A row closed as covered by another hand-back's note minted nothing: the shared sum leaves it out (#4265).
   const fromRows = await sumRefundCreditNoteCoverageOfRowsCents(paymentId, namesTask, db);
+  const task = await db.manualRefundTask.findUnique({ where: { id: taskId }, select: { occurrenceKey: true } });
+  const undoneNoteId = undoneFollowUpCreditNoteId(task?.occurrenceKey ?? null, paymentId);
   const handMade =
     (await db.xeroObjectLink.findMany({
       where: {
@@ -471,7 +475,7 @@ async function taskNoteCoverageCents(db: Reader, paymentId: string, taskId: stri
         xeroObjectType: "CREDIT_NOTE",
         role: "REFUND_CREDIT_NOTE",
         active: true,
-        metadata: { path: ["handBackTaskId"], equals: taskId },
+        OR: [{ metadata: { path: ["handBackTaskId"], equals: taskId } }, ...(undoneNoteId ? [{ xeroObjectId: undoneNoteId }] : [])],
       },
       select: { xeroObjectId: true },
     })) ?? [];

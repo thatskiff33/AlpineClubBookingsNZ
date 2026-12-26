@@ -65,6 +65,7 @@ export async function reconcileXeroCreditNote(creditNoteId: string) {
   // #4288: each stamped with its UpdatedDateUTC; F4 (#1354): merged over the outbound inputs.
   let canonicalAccountCreditPayments: Awaited<ReturnType<typeof resolveAccountCreditPaymentsFromMemberCredits>> = [];
   const creditNoteLinks = await creditNoteReadingLinks({
+    includeRetirements: !isIncludedRefundCreditNoteStatus(creditNote.status),
     creditNoteId: creditNote.creditNoteID,
     creditNoteNumber: creditNote.creditNoteNumber ?? null,
     snapshotFor: () => xeroCreditNoteSnapshotMetadata(creditNote),

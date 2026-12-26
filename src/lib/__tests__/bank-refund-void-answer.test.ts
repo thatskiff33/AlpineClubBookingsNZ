@@ -562,7 +562,7 @@ describe("reconcileHandMadeNoteAfterRecording (#4162, #4421)", () => {
 
   it("alerts a person when the re-read fails, never the caller", async () => {
     reconcileXeroCreditNote.mockRejectedValue(new Error("Xero down"));
-    await expect(reconcileHandMadeNoteAfterRecording(note, context)).resolves.toBeUndefined();
+    await expect(reconcileHandMadeNoteAfterRecording(note, context)).resolves.toBe(false);
     expect(notifyXeroSyncError).toHaveBeenCalledWith(expect.objectContaining({ operation: "bank-refund-void-hand-made-note:cn-hand" }));
   });
 });

@@ -19,12 +19,14 @@ export interface MissingRefundNote {
 /** The metadata key the retirement writes on a link it retired (#5233). */
 export const RETIRED_NOT_FOUND_IN_XERO_KEY = "retiredNotFoundInXero";
 
-/** Who retired a link, for which tenant, and whether its recount has finished. */
+/** Who retired a link, when, for which tenant, and whether its recount has finished. */
 export interface RetiredNotFoundInXero {
   tenantId: string;
   organisationName: string | null;
   actorId: string;
   recounted: boolean;
+  /** When it was retired, as an ISO instant; null on a link retired before #5678, which recorded none. */
+  retiredAt: string | null;
 }
 
 /** The retirement's record on a link's metadata, or null when it was never retired as not found. */
@@ -39,6 +41,7 @@ export function readRetiredNotFoundInXero(metadata: unknown): RetiredNotFoundInX
     organisationName: typeof record.organisationName === "string" ? record.organisationName : null,
     actorId: record.actorId,
     recounted: record.recounted === true,
+    retiredAt: typeof record.retiredAt === "string" ? record.retiredAt : null,
   };
 }
 
@@ -51,10 +54,10 @@ export function retiredNotFoundInXero(link: { metadata: unknown }): boolean {
 }
 
 /**
- * #5233 (`INV-PAY-172`): a retirement is final for a modification note's link too. Its role is outside the refund-note
- * rule (`keepStoredRefundNoteVoid` judges Payment rows only), so a live reading of the note (after a reconnect to an
- * organisation that holds it, say) would otherwise turn the link and its allocations back on while the refund-note
- * link stays retired. A row the retirement marked takes that rule here; any other modification link is written as
+ * #5233 (`INV-PAY-172`): no sync undoes a retirement, on a modification note's link either: only an officer's Undo
+ * does (#5678, `claimRetiredRefundNoteLink`). Its role is outside the refund-note rule (`keepStoredRefundNoteVoid`
+ * judges Payment rows only), so a live reading of the note (after a reconnect to an organisation that holds it, say)
+ * would otherwise turn the link and its allocations back on while the refund-note link stays retired. A row the retirement marked takes that rule here; any other modification link is written as
  * before. The marker is read before `keepStoredRefundNoteVoid` takes the row lock, so a retirement that marks the row
  * between that read and the lock is not seen by this write (the stated limit in `docs/CONCURRENCY_AND_LOCKING.md`).
  */

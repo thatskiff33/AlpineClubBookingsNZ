@@ -133,6 +133,17 @@ describe("missing refund notes (#5233)", () => {
     h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "missing", { active: false, metadata: { total: 25, ...retired } })]);
     expect(await syncBookingFromXeroNow("booking")).toMatchObject({ missingRefundNotes: [{ creditNoteId: "missing", recountOwed: true }] });
   });
+  it.each([true, false])("lists a retired note by link id even when its recount is complete=%s", async (recounted) => {
+    h.refundLinks.mockResolvedValue([refundLink("REFUND_CREDIT_NOTE", "returned", {
+      id: "retired-link", active: false, metadata: { total: 120, retiredNotFoundInXero: {
+        tenantId: "wrong-tenant", actorId: "officer", recounted, retiredAt: "2026-06-30T00:00:00.000Z",
+      } },
+    })]);
+    const result = await syncBookingFromXeroNow("booking");
+    expect(result).toMatchObject({ retiredRefundNotes: [{ linkId: "retired-link", creditNoteId: "returned", number: "CN-returned", countedCents: 12000, retiredAt: "2026-06-30T00:00:00.000Z" }] });
+    expect(h.note).toHaveBeenCalledWith("returned");
+    expect(result.message).toContain("Undo retirement");
+  });
   it("still fails on a missing note nobody linked to this payment or retired", async () => {
     h.links.mockResolvedValue([{ xeroObjectId: "missing", xeroObjectType: "CREDIT_NOTE", role: "MODIFICATION_CREDIT_NOTE" }]);
     await expect(syncBookingFromXeroNow("booking")).rejects.toThrow("not found");
