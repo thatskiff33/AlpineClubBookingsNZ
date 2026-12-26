@@ -10,7 +10,7 @@
  * (`owed-marker-alerts.ts`), by a later delivery or the inbound cron if that
  * send is lost.
  *
- * ONCE for each payment and invoice cash total. The marker is looked up and
+ * ONCE for each payment and higher invoice cash total. The marker is looked up and
  * written under the settle's locks (`lock(1)` and the Payment row), so two
  * deliveries of one report take turns and the second finds the first's.
  */

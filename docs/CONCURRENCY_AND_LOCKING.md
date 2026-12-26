@@ -9941,7 +9941,9 @@ against the matrix. No advisory key is added, and no order changes
   also reads the payment's invoice links, the booking's supplementary invoice
   links, the receipts of other payments on the invoice, and the notices already
   on record, all plainly, and may write a notice marker (`BookingEvent`) instead
-  of a task. Two deliveries of one report queue on `lock(1)` and the second finds
+  of a task. Which payments share the invoice is read before the transaction, as
+  for the rest of the settle: a link written since is missed, exactly as by a
+  delivery that finished just before it was written. Two deliveries of one report queue on `lock(1)` and the second finds
   the first's task or marker. The paid cancel holds `lock(1)` too: a delivery
   after it reads the receipts it left, and a cancel after a delivery reads the
   settled payment, or answers 409 where its claim has gone stale. The email goes

@@ -1374,18 +1374,21 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   `invoiceProvesReceipts`): every captured one is a bank-transfer PRIMARY sized
   from cash; no other payment shares the invoice, and the payment is on no other;
   this delivery captured none; a part payment recognised at the cancel had no
-  supplementary invoice to read; and no notice below is on record.
+  supplementary invoice to read; the settle did not itself cancel the booking for
+  want of beds (once, that owed an organisation nothing); and no notice below is on
+  record.
 - **Otherwise it owes nothing and says so once.** Cash beyond what the bank
   receipts hold writes a marker (`ib_late_cash_unproved`) in the settle's
-  transaction, one per payment and invoice cash total, and officers are emailed
-  after it commits. A lost send is retried by a replay or the inbound cron
+  transaction, one per payment and rising invoice cash total, and officers are
+  emailed after it commits. A lost send is retried by a replay or the inbound cron
   (`late-cash-notice.ts`). A payment told of once is never proved again: what an
   officer then did by hand is not on its receipts.
 - A reading that is not complete decides nothing. A part-payment review answers
   first ([INV-PAY-108]).
-- **Limit.** The notice stays silent, never wrong, where receipts may overstate
-  this invoice's cash: a shared invoice with corrections, or a recognised part
-  payment that included a supplementary invoice's.
+- **Limits.** The notice stays silent where receipts may overstate this
+  invoice's cash: a stored figure, a shared invoice's corrections, a recognised
+  part payment with a supplementary invoice's. Cash paid before the cancel that
+  no receipt took is owed too.
 - Pinned by `late-cash-paid-before-cancel.realdb.test.ts`,
   `later-cash-hand-back.test.ts` and `late-cash-notice.test.ts`.
 

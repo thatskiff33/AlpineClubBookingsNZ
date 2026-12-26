@@ -105,15 +105,18 @@ already dealt with that money under your cancellation policy, so only what
 arrives afterwards is owed back. For example, $300 was paid, the booking was
 cancelled, and another $100 arrived: the task is for $100, whatever the policy
 kept of the $300. The same goes for the rest of a part payment that arrives after
-the cancellation. If Xero sends an old invoice again, a task can appear for extra
-money somebody already returned, so check before you pay.
+the cancellation. The task counts everything the invoice took beyond what the app
+had recorded, so it can include extra money that came before the cancellation but
+was never recorded. If Xero sends an old invoice again, a task can appear for
+extra money somebody already returned, so check before you pay.
 
 Sometimes the app cannot tell how much was paid before the cancellation, for
-example because an officer corrected the receipt, or two bookings share the
-invoice. It then raises no task and credits nothing. It emails admins once for
-each new invoice total, with what the invoice shows and what the app's receipts
-hold. Check the invoice in Xero and the bank statement, and return by hand
-anything that arrived after the cancellation.
+example because it kept the amount it had instead of the invoice's, or two
+bookings share the invoice. It then raises no task and credits nothing. If the
+invoice shows more than the app's receipts hold, it emails admins once for each
+booking and higher invoice total, with both figures. Check the invoice in Xero
+and the bank statement, and return by hand anything that arrived after the
+cancellation.
 
 **The booking records what the invoice collected** (#3979). When Xero shows a
 booking's invoice paid, the app records the money the invoice actually took, so
@@ -289,7 +292,7 @@ Operations**: fix it in Xero, then choose **Resolve (fixed in Xero)**.
 | An expired hold was not cancelled and an **Internet banking hold needs attention** email arrived | Xero shows part (or all) of the invoice paid, or the invoice could not be read | Follow the email: wait for the rest, or cancel the booking in the app (the part payment is credited under the policy); reconnect Xero if it could not be read |
 | A member is told a payment "the club needs to settle by hand" stops them cancelling online | The booking has a payment recorded that the app cannot credit (an organisation's booking, or Xero could not give the amount exactly) | An officer cancels it; the treasurer is emailed to settle the payment in Xero |
 | A **Bank transfer amount needs checking** email arrived | The app kept the amount it had recorded (the payment could not be tied to this booking alone), or the member paid more or less than the booking owes (#3979), or a credit note that was taking money off the transfer was cancelled in Xero, taken off the invoice or cut, and left the recorded amount above the booking (#5561) | Check the invoice in Xero. Refund or credit an overpayment, or collect a shortfall. For a credit note, check first that the money has not already gone back. If the recorded amount is wrong, the owner or a developer corrects it with the refunded total, in the database (see the settled-cash audit in MAINTENANCE.md) |
-| An email says "The invoice of a cancelled booking now shows …" and that the app has raised no refund task | More bank transfer money is on the invoice than the app's receipts hold, and the app cannot tell how much came before the cancellation (ALP-1131) | Check the invoice in Xero and the bank statement. Return by hand anything that arrived after the cancellation. The email is sent once for each invoice total |
+| An email says "The invoice of a cancelled booking now shows …" and that the app has raised no refund task | More bank transfer money is on the invoice than the app's receipts hold, and the app cannot tell how much came before the cancellation (ALP-1131) | Check the invoice in Xero and the bank statement. Return by hand anything that arrived after the cancellation. The email is sent once for each booking and higher invoice total |
 | Cancelling says the booking's payment changed while it was being cancelled | A further payment reached Xero after the cancel checked it | Cancel again; it re-reads Xero |
 | Members aren't offered Internet Banking at checkout | The module is off, or the booking is inside the minimum lead time | Turn the module on and check the **Minimum lead time** value |
 | An admin alert says "Booking may have been paid twice — card and Xero" | A card payment had already settled the booking, and Xero then reported its Internet Banking invoice paid too (#3638). The bank payment is recorded; nothing was refunded | Check the invoice's payment in Xero: if it is separate money from the member, agree with them which payment to refund; if it is the card money matched to the invoice by hand, correct the match in Xero |

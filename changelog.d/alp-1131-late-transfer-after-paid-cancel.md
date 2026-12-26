@@ -4,7 +4,8 @@
   same Xero invoice. The extra now raises one task in **Money to settle**, for
   the extra only, never for what the cancellation policy kept. Where the app
   cannot tell how much was paid before the cancellation, it raises no task and
-  emails admins once for each new invoice total. If Xero sends an old invoice
-  again, a task or an email can appear for extra money somebody already returned
-  by hand, so check the invoice and the bank statement before paying: dismiss the
-  task as **Already paid another way** if the money was sent back.
+  emails admins once for each booking and higher invoice total. If Xero sends an
+  old invoice again, a task or an email can appear for extra money somebody
+  already returned by hand, so check the invoice and the bank statement before
+  paying: dismiss the task as **Already paid another way** if the money was sent
+  back.

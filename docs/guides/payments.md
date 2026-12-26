@@ -214,7 +214,8 @@ statement first, because Xero can send an old invoice again: if the extra was
 already sent back, dismiss the task as **Already paid another way**, and if it
 was already added as account credit by hand, as **Raised in error**. Otherwise
 return the money and click **Mark paid back**. When the app cannot tell how much
-was paid before the cancellation it raises no task and emails admins instead; see
+was paid before the cancellation it raises no task and emails admins instead,
+once for each booking and higher invoice total; see
 [Internet Banking](internet-banking.md).
 
 ### Pay back a refund for a cash booking

@@ -2468,12 +2468,15 @@ the refund's own note is in Xero, so approve no refund appeal before then.
 When the earlier transfer came before the cancel, which settled it under the
 policy, no late credit or task is on record, and the payment's own receipts say
 what was dealt with, if they prove it (ALP-1131, `INV-PAY-184`). Where they do
-not, because one was recorded at the stored figure, by card or by an officer,
+not, because one was recorded at the stored figure or is not a bank transfer's,
 two bookings share the invoice, or the payment names another one, nothing is
-owed: officers are emailed once for each invoice total, and a send that is lost
-is retried. The same applies to a first transfer that left nothing to credit or
-hand back, and to an organisation's booking cancelled for want of beds in
-v0.15.0 or older, which has no task (the ALP-1111 report lists it). An invoice
+owed. If the invoice then holds more than the receipts do, officers are emailed,
+once for each higher invoice total, and a send that is lost is retried; a receipt
+stored above the real cash keeps that quiet. The same applies to a first transfer
+that left nothing to credit or hand back, and to an organisation's booking
+cancelled for want of beds in v0.15.0 or older, which has no task (the ALP-1111
+report lists it). Money the invoice took before the cancel that never reached a
+receipt cannot be told from later money, so the task covers it too. An invoice
 that Xero reports again may raise a task for money somebody already returned by
 hand, so the task says to check first.
 Two never-settled payments on one invoice each mint no more than the invoice's
