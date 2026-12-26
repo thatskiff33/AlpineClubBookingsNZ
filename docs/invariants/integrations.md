@@ -1518,15 +1518,15 @@ Pinned by `xero-reversal-invoice-record.test.ts`,
 ### INV-INT-056
 
 Deleting the stored refresh token (`INV-INT-052`) does not end a Google grant:
-a copy in an old backup, with its key, would still work. So a turn-off, a
-password save, or a finished sign-in to another account or to Microsoft, that
-drops a stored Google grant asks Google to revoke it.
+an old backup's copy, with its key, would still work. So a turn-off, password
+save, or finished sign-in to another account or Microsoft that drops a stored
+Google grant asks Google to revoke it.
 
 - **Only the live site** (`INV-CONFIG-003`). A restored copy holds the live
-  site's grant, so a copy or an undeclared site never asks, and says so.
+  site's grant, so a copy or undeclared site never asks, and says so.
 - **After the commit.** The token is read under the settings row's lock before
   deletion. Google is asked once, holding no lock, five seconds at most.
-- **The change stands whatever Google answers.** Only an HTTP 200 is confirmed.
+- **The change stands whatever Google answers.** Only HTTP 200 is confirmed.
   The change's audit row names the account; a second, and the screen, give the
   answer; no second row means not confirmed. Unless confirmed, the screen says
   to remove the access at Google; where Google was not asked, only if no other
@@ -1541,7 +1541,7 @@ drops a stored Google grant asks Google to revoke it.
   and may share a live grant), and a grant a database restore replaces. A new
   access may be cancelled, until signing in again, when Google has renamed the
   account, or it reconnects during a revocation.
-- **Microsoft** offers no equivalent, so the club removes that itself.
+- **Microsoft** offers no equivalent: the club removes that itself.
 
 Google's rule:
 ["Token revocation"](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
