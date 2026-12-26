@@ -166,9 +166,14 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     }
   });
 
-  it("MUTATION: a row whose only send was kept back, then claimed again and lost before its next, was never in Xero", async () => {
-    store.operations.push(row("op_kept_back", { status: "FAILED", completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload: { ...body, ...stamp({ sentAt: null, firstSentAt: null }) } }));
-    await expect(pass()).resolves.toBe("send");
+  it.each([
+    ["its own claim says it was kept back", { ...body, ...stamp({ claimStartedAt: STARTED.toISOString(), sentAt: null, firstSentAt: null }) }, false],
+    ["an earlier claim was kept back, and this one was lost before it stored a body", stamp({ sentAt: null, firstSentAt: null }), false],
+    ["an earlier claim was kept back, and the previous version then ran it with its body stored", { ...body, ...stamp({ sentAt: null, firstSentAt: null }) }, true],
+  ])("MUTATION: a row reset as stale may be in Xero only where a send of it can have gone out: %s", async (_which, requestPayload, stops) => {
+    store.operations.push(row("op_reset", { status: "FAILED", completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, requestPayload }));
+    if (stops) await expect(pass()).rejects.toThrow(/may already be in Xero.*op_reset|op_reset.*may already be in Xero/);
+    else await expect(pass()).resolves.toBe("send");
   });
 
   it("MUTATION: a refusal of the last send does not answer for an earlier one that never got an answer", async () => {

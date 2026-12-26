@@ -310,6 +310,7 @@ describe("ALP-1125: the re-issued ask's invoice was not queued, because another 
     });
     expect(h.audits[0]!.summary).toContain("$30.00");
     expect(h.audits[0]!.details).toMatch(/Check the Xero invoices for this booking\..*bill what is missing by hand\. Only once everything owed for this booking change is billed, mark every failed operation for it resolved/);
+    expect(h.audits[0]!.details).toContain("already paid this charge by card");
   });
 
   it("MUTATION: the mint and its replay both ask: one record", async () => {

@@ -221,15 +221,16 @@ export function isSendingToXero(row: AttemptRow): boolean {
 
 /**
  * Whether Xero never answered a send of this failed row, so its invoice may be
- * there. A stamp of any claim says whether one went out; only a row with none
- * is judged by its Xero body. Not where the same request reached Xero later,
+ * there. A stamp of any claim says that one went out, but only the claim it was
+ * written under can say that none did: the previous version keeps a stamp it
+ * does not know as it sends, so any other row is judged by its Xero body. Not where the same request reached Xero later,
  * and not where Xero refused it and every send before that was answered. The
  * answer stored beside a stale reset is an earlier claim's, so it proves nothing.
  */
 function hasUnansweredSend(row: AttemptRow, rows: readonly AttemptRow[]): boolean {
   if (row.status !== "FAILED") return false;
   const stamp = readCreateSendingStamp(row.requestPayload);
-  if (stamp ? !stamp.firstSentAt : !holdsXeroBody(row)) return false;
+  if (!stamp?.firstSentAt && (stampOfClaim(row) !== null || !holdsXeroBody(row))) return false;
   if (row.lastErrorCode !== XERO_ORPHANED_STALE_RUNNING_ERROR_CODE && !stamp?.earlierSendUnanswered && responseProvesXeroRefusedCreate(row.responsePayload)) return false;
   return !rows.some(
     (other) => other.id !== row.id && row.correlationKey !== null && other.correlationKey === row.correlationKey && reachedXero(other) && (other.completedAt ?? new Date(0)) > (row.startedAt ?? new Date(0)),
