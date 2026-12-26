@@ -178,6 +178,20 @@ export function bounceMailboxClientSecretProblem(secret: string): string | null 
   return null;
 }
 
+/** Where a person removes an app's access to their own Google account. */
+const GOOGLE_APP_ACCESS_PAGE = "myaccount.google.com/permissions";
+
+const NO_ADDRESS = "The provider did not say which mailbox signed in. Check the app registration asks for the account's email address.";
+const CHANGED = "Someone else changed the bounce mailbox at the same time.";
+
+/**
+ * Shown beside a sign-in's own message when Google had already given it
+ * access and it was then not saved (ALP-1172, `leavesGoogleAccess`): the site
+ * holds no token to cancel that with. Google cancels a grant for every site
+ * and sign-in that uses it, hence the conditions.
+ */
+export const UNSAVED_GOOGLE_ACCESS = `Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}.`;
+
 /**
  * Why a sign-in did not finish, as the callback tells the screen. A closed
  * list: the screen shows its own sentence for each and never text from the
@@ -191,10 +205,14 @@ export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
   "token-refused":
     "The provider would not finish the sign-in. Check the client id, client secret and redirect address in your app registration.",
   "unreachable": "The provider could not be reached. Try again in a few minutes.",
-  "no-address": "The provider did not say which mailbox signed in. Check the app registration asks for the account's email address.",
+  "no-address": NO_ADDRESS,
+  "no-address-google": NO_ADDRESS,
   "no-refresh-token":
-    "The provider did not grant lasting access. Remove this app's access from the account, then sign in again.",
-  "changed": "Someone else changed the bounce mailbox at the same time. Reload the page and try again.",
+    "The provider did not grant lasting access. If no other site uses that access, remove this app's access from the account, then sign in again.",
+  "changed": `${CHANGED} Reload the page and try again.`,
+  // Lost after Google had given access; "changed" alone is a loss before that, or at Microsoft.
+  // It does not say to reload: that would take UNSAVED_GOOGLE_ACCESS off the page.
+  "changed-google": `${CHANGED} Try again.`,
   // The same sign-in returned twice (a reload while the first was connecting): the first one carries on.
   "in-progress": "This sign-in is already finishing. Reload the page to see the result.",
   "not-allowed": "Only a Full Admin can connect the bounce mailbox.",
@@ -206,5 +224,56 @@ export function isBounceMailboxSignInError(value: unknown): value is BounceMailb
   return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_SIGN_IN_ERRORS, value);
 }
 
+/** Whether Google goes on allowing the access given to a sign-in that ended this way, so UNSAVED_GOOGLE_ACCESS is shown too. */
+export function leavesGoogleAccess(error: BounceMailboxSignInError): boolean {
+  return error === "no-address-google" || error === "changed-google";
+}
+
+/** The audit entry that names the account an administrator must remove access from; the instruction below quotes it. */
+export const GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY = "Could not confirm the bounce mailbox's earlier access is cancelled at Google";
+
+/**
+ * What became of the Google access a mailbox had before it was turned off or
+ * changed (ALP-1172), in the screen's words. A closed list, for the same
+ * reason. "not-confirmed" always asks the administrator to act: it covers a
+ * refusal, no answer, and a saved access that could not be read. The card may
+ * by then show another account, a second change may have followed, and the
+ * callback puts no address in the page's own, so the instruction names the
+ * audit entry that says which account to look in.
+ */
+export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
+  "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
+  "not-confirmed":
+    `Google did not confirm that this site's earlier access to a mailbox is cancelled. Remove it yourself: find “${GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY}” in the audit log, sign in to the Google account it names, go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app if it is listed. Leave it if another site uses that access, or if this card shows a Google sign-in with that account. If there is a second new entry, do the same for its account.`,
+  // A copy of the live site's data holds the live site's access, so only the declared live site asks (`INV-CONFIG-003`).
+  // Also the answer on a live site that is undeclared or could not read which installation it is, where someone must act.
+  "not-live-site":
+    `Google was not asked to cancel the earlier access, because this site is not confirmed as your club's live site, and cancelling could stop the live site reading the mailbox. If no other site uses that access and this card does not show a Google sign-in with that account, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}. The audit log names the account.`,
+  // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
+  // It may stand beside a later "cancelled", so it says which change it is about.
+  "kept-same-account":
+    `Signing in again did not cancel this Google account's earlier access, because that could cancel the new sign-in too. If you changed to an app in a different Google Cloud project and no other site uses that access, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,
+} as const;
+
+export type BounceMailboxGoogleAccess = keyof typeof BOUNCE_MAILBOX_GOOGLE_ACCESS;
+
+export function isBounceMailboxGoogleAccess(value: unknown): value is BounceMailboxGoogleAccess {
+  return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_GOOGLE_ACCESS, value);
+}
+
+/** Whether an answer may leave access at Google that someone must remove by hand, so the card shows it as an alert. */
+export function mayNeedRemovalAtGoogle(access: BounceMailboxGoogleAccess): boolean {
+  return access === "not-confirmed" || access === "not-live-site";
+}
+
+/** Whether an answer says what to do at Google, so it stays on the card until dismissed. "kept-same-account" rarely applies, so it is no alert. */
+export function staysUntilDismissed(access: BounceMailboxGoogleAccess): boolean {
+  return mayNeedRemovalAtGoogle(access) || access === "kept-same-account";
+}
+
 /** The query parameters the callback adds to the deliverability page. */
-export const BOUNCE_MAILBOX_SIGN_IN_QUERY = { connected: "bounceMailboxConnected", error: "bounceMailboxError" } as const;
+export const BOUNCE_MAILBOX_SIGN_IN_QUERY = {
+  connected: "bounceMailboxConnected",
+  error: "bounceMailboxError",
+  googleAccess: "bounceMailboxGoogleAccess",
+} as const;

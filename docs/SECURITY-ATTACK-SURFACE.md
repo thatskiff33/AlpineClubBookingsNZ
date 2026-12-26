@@ -618,8 +618,25 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   stored, and with no mailbox named the card offers the turn-off, under the
   same Full Admin and recent-auth gate, as a cancel. The code is exchanged
   once: a second callback for it loses a version claim first and is told the
-  sign-in is already finishing. The token is only ever
-  sent to the provider's fixed IMAP server.
+  sign-in is already finishing. The refresh token is only ever sent to the
+  provider's fixed token endpoint and, for Google, to its fixed revocation
+  endpoint (`https://oauth2.googleapis.com/revoke`) when a turn-off, a password
+  save or a sign-in to another mailbox drops it (`INV-INT-056`); the access token it
+  gives goes only to the provider's fixed IMAP server. That revocation follows
+  the committed deletion, posts the token in the body, never an address, and
+  is audited as confirmed or not, so a token copied from an old backup stops
+  working once Google confirms. It does not when Google does not confirm, or
+  when the same Google account signed in again, which keeps its grant; nor for
+  Microsoft, which offers no equivalent. The club removes those at the
+  provider. Only the declared live site asks (`INV-CONFIG-003`): a restored copy
+  holds the live site's grant and must not be able to end it. More cases leave
+  a Google grant live with nothing asked or no answer recorded: a sign-in
+  that lost its claim after Google had given access, one Google gave no verified
+  address for (neither token is stored, and the screen says how to remove the
+  access), one that failed here after the code was sent for exchange, a grant a
+  database restore replaced, and a server that stopped before Google answered.
+  The change's own audit row names the dropped account, so the last is found by
+  its missing answer row.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).
