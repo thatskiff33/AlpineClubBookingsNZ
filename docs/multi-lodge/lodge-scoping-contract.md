@@ -180,7 +180,8 @@ operational documents (which may carry door/emergency access details).
   availability/pricing surfaces so a restricted member cannot discover a
   forbidden lodge's data: `/api/availability`, `/api/availability/check`,
   `/api/bookings/quote`, and `/api/bookings/rooms` return `403` when a
-  restricted lodge is named. `/api/bookings/rooms` also has a no-`lodgeId`
+  restricted lodge is named, except for the officers described at the end of
+  this entry. `/api/bookings/rooms` also has a no-`lodgeId`
   mode that lists room config across lodges; that listing is **filtered** to
   the member's eligible lodges **and to lodges that are still `active`** (empty
   when none match) rather than returning
@@ -227,9 +228,10 @@ operational documents (which may carry door/emergency access details).
   invitation to delete a branch a fork depends on.) No client in `src/` may use
   the mode, which is a separate rule and is pinned by a test; see
   `INV-INT-016`. Admin on-behalf bookings and quotes
-  bypass it as the audited override path. So does `/api/availability/check` for
-  an officer holding `bookings:view` (ALP-1184): the booking desk does not go
-  past the dates without that answer, and the officer's own restriction says
+  bypass it as the audited override path. `/api/availability/check` also skips
+  it, as a plain read that writes no audit row, for anyone holding
+  `bookings:view`, whoever the stay is for (ALP-1184): the booking desk does not
+  go past the dates without that answer, and the officer's own restriction says
   nothing about where they may book others. An AI app connection acts as the
   member only, so it is still refused. `STAFF` rows bind a kiosk account to its lodge;
   exactly one grant binds, zero grants fall back to the default lodge, and

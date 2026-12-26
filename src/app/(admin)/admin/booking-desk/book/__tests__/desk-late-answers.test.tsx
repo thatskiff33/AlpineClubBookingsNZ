@@ -552,6 +552,23 @@ describe("a refused check of the dates", () => {
     await release()
     expect(banner()).toBeEmptyDOMElement()
   })
+
+  it("drops an answer whose body arrives after the officer has moved to another member", async () => {
+    let arrive = (_body: unknown) => {}
+    const late = Response.json({})
+    const readBody = vi
+      .spyOn(late, "json")
+      .mockReturnValue(new Promise<unknown>((resolve) => (arrive = resolve)))
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesAnswer = () => late
+    await click("Two nights")
+    await waitFor(() => expect(readBody).toHaveBeenCalled())
+    await click("Pick Bo")
+    await act(async () => arrive({ minAvailable: 0, lodgeCapacity: 30, nightDetails: [] }))
+    expect(await datesStep()).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
+  })
 })
 
 const LATE_CONTACT = "Robin Visitor was saved as a non-member contact"
