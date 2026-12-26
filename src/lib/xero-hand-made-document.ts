@@ -6,10 +6,12 @@
  * recorded is the text Xero was asked for (`xero-where.ts`).
  */
 import type { ClubFormat } from "@/lib/club-format";
+import logger from "@/lib/logger";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { formatCents } from "@/lib/utils";
 import { XeroDailyLimitError } from "@/lib/xero-api-client";
 import { getXeroErrorStatusCode } from "@/lib/xero-error-shape";
+import { getXeroConnectedOrganisation, normaliseXeroCurrencyCode } from "@/lib/xero-organisation";
 import { xeroWhereEquals, XeroWhereValueError } from "@/lib/xero-where";
 
 type HandMadeDocumentKind = "credit note" | "invoice";
@@ -81,6 +83,30 @@ export function theLiveHandMadeDocument<T>(
     throw new ManualBookingPaymentError(`${named(asked)} is ${status.toLowerCase() || "not approved"} in Xero, not approved or paid, so it does not ${purpose}.`, 409);
   }
   return { document, status };
+}
+
+/**
+ * ALP-1123: refuse a document in another currency than the refund, where US$30
+ * would pass as NZ$30. `paymentInvoice` is the Xero invoice the check read, or
+ * null when the payment has none; only then is it the organisation's base
+ * currency. Never the club's own setting: differing from Xero there is only a
+ * warning (`xero-base-currency.ts`), and would refuse every right document.
+ * A currency nobody can read refuses nothing. Reads Xero, so never in a transaction.
+ */
+export async function refuseHandMadeDocumentInAnotherCurrency(asked: HandMadeDocumentAsked, document: { currencyCode?: unknown }, paymentInvoice: { currencyCode?: unknown } | null): Promise<void> {
+  const currency = normaliseXeroCurrencyCode(document.currencyCode);
+  if (currency === null) return;
+  const expected = paymentInvoice ? normaliseXeroCurrencyCode(paymentInvoice.currencyCode) : await organisationCurrency(asked);
+  if (expected === null || currency === expected) return;
+  throw new ManualBookingPaymentError(`${named(asked)} is in ${currency} in Xero, not ${expected}, so it does not ${asked.purpose}. Check the number. If it is the right one, void it in Xero and make one in ${expected}.`, 409);
+}
+
+/** The connected organisation's base currency, or null, logged, when it could not be read now. */
+async function organisationCurrency({ number, kind }: HandMadeDocumentAsked): Promise<string | null> {
+  const { baseCurrency, readFailure } = await getXeroConnectedOrganisation();
+  if (baseCurrency !== null && readFailure === null) return baseCurrency;
+  logger.warn({ number, kind, readFailure }, "Xero did not give the organisation's base currency, so a hand-made document's currency was not checked (ALP-1123)");
+  return null;
 }
 
 /**

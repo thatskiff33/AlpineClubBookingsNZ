@@ -54,7 +54,7 @@ import {
   type QueuedCardRefundReversalInvoiceOutboxPayload,
 } from "@/lib/xero-card-refund-reversal-outbox";
 import { cancelledInvoiceStatus } from "@/lib/xero-cancelled-invoice-status";
-import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, refuseHandMadeDocumentInAnotherCurrency, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import { buildXeroInvoiceUrl, stripXeroOrgShortCode } from "@/lib/xero-links";
 import { XERO_REVERSAL_INVOICE_UNRECORDED_ERROR_CODE } from "@/lib/xero-operation-error-codes";
 import { findRetryRunningOrSince, resolvePrecheckRefusal } from "@/lib/xero-operation-resolve-guards";
@@ -130,8 +130,8 @@ export async function readResolveReversalPrompts(
 
 /**
  * Read the officer's invoice from Xero and check it. No transaction is open.
- * It must be a sales invoice, approved or paid, for exactly the reversed cents,
- * and not the booking's own. Its contact is the payment's invoice's or the
+ * It must be a sales invoice, approved or paid, for exactly the reversed cents
+ * in the refund's currency, and not the booking's own. Its contact is the payment's invoice's or the
  * booking owner's: the worker bills the owner, so an invoice it made before its
  * job failed carries that one. Refuses with a 400/409 the officer reads.
  */
@@ -145,6 +145,7 @@ export async function verifyHandMadeReversalInvoice(input: { paymentId: string; 
   const target = await readPaymentHandMadeNoteExpectation(input.paymentId);
   if (!target) throw new ManualBookingPaymentError("The payment this reversal belongs to no longer exists, so there is nothing to check the invoice against.", 409);
   let invoices: Invoice[];
+  let paymentInvoice: Pick<Invoice, "currencyCode"> | null = null;
   const contactIds = new Set<string>(target.ownerXeroContactId ? [target.ownerXeroContactId] : []);
   try {
     const { xero, tenantId } = await getAuthenticatedXeroClient();
@@ -153,6 +154,7 @@ export async function verifyHandMadeReversalInvoice(input: { paymentId: string; 
     invoices = response.body.invoices ?? [];
     if (target.xeroInvoiceId) {
       const own = await callXeroApi(() => xero.accountingApi.getInvoice(tenantId, target.xeroInvoiceId!), { operation: "getInvoice", context: `verifyHandMadeReversalInvoice(${number}) invoice`, ...call });
+      paymentInvoice = own.body.invoices?.[0] ?? {};
       const contactId = own.body.invoices?.[0]?.contact?.contactID;
       if (contactId) contactIds.add(contactId);
     }
@@ -161,16 +163,18 @@ export async function verifyHandMadeReversalInvoice(input: { paymentId: string; 
     throw new ManualBookingPaymentError(xeroReadFailureMessage(error, "invoice"), 409);
   }
   const refuse = (message: string) => new ManualBookingPaymentError(message, 409);
+  const asked = { number, kind: "invoice", purpose: "reverse this refund" } as const;
   const { document: invoice } = theLiveHandMadeDocument(
     invoices.map((found) => ({ document: found, id: found.invoiceID, number: found.invoiceNumber, status: found.status })),
-    { number, kind: "invoice", purpose: "reverse this refund" },
+    asked,
   );
   if (String(invoice.type ?? "") !== "ACCREC") throw refuse(`Invoice ${number} is not a sales invoice in Xero, so it does not reverse this refund.`);
   if (invoice.invoiceID === target.xeroInvoiceId) throw refuse(`Invoice ${number} is the booking's own invoice, so it does not reverse this refund.`);
   if (contactIds.size === 0) throw refuse(`Invoice ${number} cannot be checked: neither this booking's Xero invoice nor its owner has a Xero contact to check it against.`);
   if (!invoice.contact?.contactID || !contactIds.has(invoice.contact.contactID)) throw refuse(`Invoice ${number} is for a different contact in Xero than this booking, so it does not reverse this refund.`);
+  await refuseHandMadeDocumentInAnotherCurrency(asked, invoice, paymentInvoice);
   const amountCents = providerAmountToCents(invoice.total);
-  if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage({ number, kind: "invoice", purpose: "reverse this refund" }, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));
+  if (amountCents !== input.expectedAmountCents) throw refuse(wrongHandMadeAmountMessage(asked, amountCents, formatCents(input.expectedAmountCents, input.format), input.format));
   return { invoiceId: invoice.invoiceID!, invoiceNumber: number, amountCents, documentDate: xeroCalendarDateText(invoice.date) };
 }
 

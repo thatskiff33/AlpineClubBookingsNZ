@@ -24,11 +24,18 @@ const notifyXeroSyncError = vi.fn();
 vi.mock("@/lib/xero-inbound/credit-note", () => ({ reconcileXeroCreditNote: (id: string) => reconcileXeroCreditNote(id) }));
 vi.mock("@/lib/xero-error-alert", () => ({ notifyXeroSyncError: (input: unknown) => notifyXeroSyncError(input) }));
 
+const connectedOrganisation = vi.fn();
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/xero-organisation")>()), getXeroConnectedOrganisation: () => connectedOrganisation() }));
+/** Read only by a check that compares with the club's own setting, which this one never does. */
+const clubFormatValues = vi.fn();
+vi.mock("@/lib/club-format-server", () => ({ clubFormatValues, getClubFormat: clubFormatValues }));
+
 const { prepareBankRefundVoidAnswer, reconcileHandMadeNoteAfterRecording, recordBankRefundVoidAnswerInTransaction, recordHandMadeRefundNoteLink, verifyHandMadeRefundNote } = await import(
   "@/lib/bank-refund-void-answer"
 );
 const { CLUB_FORMAT_TEST } = await import("@/lib/__tests__/support/club-format-fixture");
 const copy = await import("@/lib/bank-refund-void-follow-up-copy");
+const { default: logger } = await import("@/lib/logger");
 
 const live = {
   creditNoteID: "cn-hand", creditNoteNumber: "CN-0123", status: "AUTHORISED", type: "ACCRECCREDIT", total: 200,
@@ -146,6 +153,103 @@ describe("verifyHandMadeRefundNote (#4162)", () => {
     }
     expect(callXeroApi).not.toHaveBeenCalled();
     expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  describe("the note's currency (ALP-1123)", () => {
+    const THIRTY = { ...live, total: 30 };
+    const verifyThirty = (over: Partial<Parameters<typeof verifyHandMadeRefundNote>[0]> = {}) =>
+      verifyHandMadeRefundNote({ creditNoteNumber: "CN-0123", expectedAmountCents: 3_000, xeroInvoiceId: "inv-1", ownerXeroContactId: null, format: CLUB_FORMAT_TEST, ...over });
+    const noteIn = (currencyCode: unknown, over: object = {}) => getCreditNotes.mockResolvedValue({ body: { creditNotes: [{ ...THIRTY, currencyCode, ...over }] } });
+    const invoiceIn = (currencyCode: unknown) => getInvoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-sam" }, currencyCode }] } });
+    const organisationIn = (baseCurrency: string | null, readFailure: object | null = null) => connectedOrganisation.mockResolvedValue({ baseCurrency, readFailure });
+    const WITHOUT_INVOICE = { xeroInvoiceId: null, ownerXeroContactId: "contact-sam" };
+    const recorded = { creditNoteId: "cn-hand", amountCents: 3_000 };
+    const REFUSED = {
+      status: 409,
+      message: "Credit note CN-0123 is in USD in Xero, not NZD, so it does not record this refund. Check the number. If it is the right one, void it in Xero and make one in NZD.",
+    };
+    beforeEach(() => organisationIn("USD"));
+
+    it("MUTATION: refuses a US$30 note for an NZ$30 refund, naming both currencies, before its amount", async () => {
+      invoiceIn("NZD");
+      noteIn("USD");
+      await expect(verifyThirty()).rejects.toMatchObject(REFUSED);
+      await expect(verifyThirty({ amountRule: "at-most" })).rejects.toMatchObject(REFUSED);
+      noteIn("USD", { total: 45 });
+      await expect(verifyThirty()).rejects.toMatchObject(REFUSED);
+    });
+
+    it("still says first that a note is for another contact", async () => {
+      invoiceIn("NZD");
+      noteIn("USD", { contact: { contactID: "contact-other" } });
+      await expect(verifyThirty()).rejects.toMatchObject({ message: expect.stringContaining("different contact") });
+    });
+
+    it("MUTATION: goes by the invoice's currency, never the organisation's or the club's own setting", async () => {
+      clubFormatValues.mockResolvedValue({ ...CLUB_FORMAT_TEST, currencyCode: "NZD" });
+      invoiceIn("AUD");
+      noteIn("AUD");
+      await expect(verifyThirty()).resolves.toMatchObject(recorded);
+      noteIn("NZD");
+      await expect(verifyThirty()).rejects.toMatchObject({ status: 409, message: expect.stringContaining("is in NZD in Xero, not AUD") });
+      expect(connectedOrganisation).not.toHaveBeenCalled();
+      expect(clubFormatValues).not.toHaveBeenCalled();
+    });
+
+    it("reads nzd and NZD as one currency", async () => {
+      invoiceIn("NZD");
+      noteIn("nzd");
+      await expect(verifyThirty()).resolves.toMatchObject(recorded);
+    });
+
+    it.each([undefined, null, "", "  ", "dollars", 3])("MUTATION: takes the note when either side's currency is %j, and still checks its amount", async (unknown) => {
+      invoiceIn("NZD");
+      noteIn(unknown);
+      await expect(verifyThirty()).resolves.toMatchObject(recorded);
+      // An invoice that does not say its currency is not replaced by the organisation (USD here).
+      invoiceIn(unknown);
+      noteIn("NZD");
+      await expect(verifyThirty()).resolves.toMatchObject(recorded);
+      expect(connectedOrganisation).not.toHaveBeenCalled();
+      noteIn("NZD", { total: 45 });
+      await expect(verifyThirty()).rejects.toMatchObject({ message: expect.stringContaining("is for $45.00 in Xero, not $30.00") });
+    });
+
+    it("goes by the organisation's base currency when the payment has no invoice", async () => {
+      organisationIn("NZD");
+      noteIn("USD", { allocations: [] });
+      await expect(verifyThirty(WITHOUT_INVOICE)).rejects.toMatchObject(REFUSED);
+      noteIn("NZD", { allocations: [] });
+      await expect(verifyThirty(WITHOUT_INVOICE)).resolves.toMatchObject(recorded);
+      connectedOrganisation.mockClear();
+      noteIn(undefined, { allocations: [] });
+      await expect(verifyThirty(WITHOUT_INVOICE)).resolves.toMatchObject(recorded);
+      expect(connectedOrganisation).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["has no readable base currency", null, null],
+      ["could not be read", null, { kind: "unavailable" }],
+      ["could not be read again, so its last known currency is not relied on", "NZD", { kind: "unavailable" }],
+    ])("MUTATION: never refuses the officer because the organisation %s", async (_why, baseCurrency, readFailure) => {
+      organisationIn(baseCurrency, readFailure);
+      noteIn("USD", { allocations: [] });
+      await expect(verifyThirty(WITHOUT_INVOICE)).resolves.toMatchObject(recorded);
+      expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(expect.objectContaining({ readFailure, number: "CN-0123" }), expect.stringContaining("currency was not checked"));
+    });
+
+    it("refuses it through a bank refund's follow-up", async () => {
+      invoiceIn("NZD");
+      noteIn("USD");
+      findUnique.mockResolvedValue({
+        kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: "bank-refund-void:pay-1:cn-1", amountCents: 3_000, payment: { xeroInvoiceId: "inv-1" },
+        booking: { member: { xeroContactId: "contact-sam" }, organisation: null },
+        reviewContext: copy.bankRefundVoidFollowUpReviewContext({
+          voidedCreditNoteId: "cn-1", voidedCreditNoteNumber: "CN-1", voidedAt: "2026-06-30T00:00:00.000Z", originalTaskId: "t", reversedLineId: "l", retiredNotFoundInXero: false,
+        }),
+      });
+      await expect(prepareBankRefundVoidAnswer({ taskId: "f", answer: { answer: "recorded-in-xero", creditNoteNumber: "CN-0123" }, format: CLUB_FORMAT_TEST })).rejects.toMatchObject(REFUSED);
+    });
   });
 
   it("says Xero could not be reached, is busy on a rate limit, or has spent its daily limit, rather than guessing", async () => {

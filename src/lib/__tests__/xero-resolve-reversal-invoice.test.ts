@@ -20,6 +20,7 @@ const world = vi.hoisted(() => ({
   target: null as unknown,
   invoices: vi.fn(),
   invoice: vi.fn(),
+  organisation: vi.fn(),
   retrying: false,
   precheck: null as string | null,
   askedAgainCents: 0,
@@ -74,6 +75,7 @@ vi.mock("@/lib/xero-api-client", async (importOriginal) => ({
   getAuthenticatedXeroClient: async () => ({ tenantId: "tenant", xero: { accountingApi: { getInvoices: (...args: unknown[]) => world.invoices(...args), getInvoice: (...args: unknown[]) => world.invoice(...args) } } }),
   callXeroApi: async (run: () => Promise<unknown>) => run(),
 }));
+vi.mock("@/lib/xero-organisation", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/xero-organisation")>()), getXeroConnectedOrganisation: async () => world.organisation() }));
 vi.mock("@/lib/admin-alert-once-replayable", () => ({ sendReplayableAdminAlertOnceEver: async (...args: unknown[]) => world.alert(...args) }));
 vi.mock("@/lib/xero-inbound/invoice", () => ({ reconcileXeroInvoice: async (...args: unknown[]) => world.reconcile(...args) }));
 vi.mock("@/lib/xero-operation-resolve-guards", () => ({ findRetryRunningOrSince: async () => (world.retrying ? { id: "retry" } : null), resolvePrecheckRefusal: async () => world.precheck }));
@@ -121,6 +123,7 @@ beforeEach(() => {
   world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: null };
   world.invoices.mockReset().mockResolvedValue({ body: { invoices: [MADE] } });
   world.invoice.mockReset();
+  world.organisation.mockReset().mockResolvedValue({ baseCurrency: "USD", readFailure: null });
   world.reconcile.mockReset().mockResolvedValue(undefined);
   world.alert.mockReset();
 });
@@ -245,6 +248,69 @@ describe("the officer's invoice, read from Xero (ALP-1102)", () => {
     world.invoices.mockRejectedValue(new Error("socket hang up"));
     expect(await number()).toEqual(refusal(/could not reach Xero to check that invoice/));
     untouched();
+  });
+});
+
+describe("the currency of the officer's invoice (ALP-1123)", () => {
+  const madeIn = (currencyCode: unknown, over: object = {}) => world.invoices.mockResolvedValue({ body: { invoices: [{ ...MADE, currencyCode, ...over }] } });
+  const bookingIn = (currencyCode: unknown) => {
+    world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
+    world.invoice.mockResolvedValue({ body: { invoices: [{ contact: { contactID: "contact-owner" }, currencyCode }] } });
+  };
+  const organisationIn = (baseCurrency: string | null, readFailure: object | null = null) => world.organisation.mockResolvedValue({ baseCurrency, readFailure });
+  const REFUSED = refusal("Invoice INV-7 is in USD in Xero, not NZD, so it does not reverse this refund. Check the number. If it is the right one, void it in Xero and make one in NZD.");
+  const recorded = { metadata: { reversalInvoiceId: "inv-hand" } };
+
+  it("MUTATION: refuses a US$30 invoice for an NZ$30 refund, naming both currencies, before its amount", async () => {
+    bookingIn("NZD");
+    madeIn("USD");
+    expect(await number()).toEqual(REFUSED);
+    madeIn("USD", { total: 45 });
+    expect(await number()).toEqual(REFUSED);
+    madeIn("USD", { contact: { contactID: "someone-else" } });
+    expect(await number()).toEqual(refusal(/different contact/));
+    untouched();
+  });
+
+  it("MUTATION: takes one in the booking invoice's currency, whatever the organisation's is", async () => {
+    bookingIn("NZD");
+    madeIn("nzd");
+    expect(await number()).toMatchObject(recorded);
+    expect(world.organisation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the invoice's", "NZD", undefined],
+    ["the booking invoice's", undefined, "NZD"],
+    ["the booking invoice's, not a code,", "dollars", "NZD"],
+  ])("MUTATION: skips the check when %s currency is unknown, without asking for the organisation's", async (_whose, booking, made) => {
+    bookingIn(booking);
+    madeIn(made);
+    expect(await number()).toMatchObject(recorded);
+    expect(world.organisation).not.toHaveBeenCalled();
+  });
+
+  it("does not take the organisation's currency for a booking invoice Xero did not return", async () => {
+    world.target = { ownerXeroContactId: "contact-owner", xeroInvoiceId: "inv-booking" };
+    world.invoice.mockResolvedValue({ body: { invoices: [] } });
+    madeIn("NZD");
+    expect(await number()).toMatchObject(recorded);
+    expect(world.organisation).not.toHaveBeenCalled();
+  });
+
+  it("goes by the organisation's base currency when the payment has no invoice", async () => {
+    organisationIn("NZD");
+    madeIn("USD");
+    expect(await number()).toEqual(REFUSED);
+    untouched();
+    madeIn("NZD");
+    expect(await number()).toMatchObject(recorded);
+  });
+
+  it("MUTATION: never refuses the officer because the organisation could not be read", async () => {
+    organisationIn(null, { kind: "unavailable" });
+    madeIn("USD");
+    expect(await number()).toMatchObject(recorded);
   });
 });
 

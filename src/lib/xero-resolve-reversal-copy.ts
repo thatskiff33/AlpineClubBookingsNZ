@@ -18,7 +18,7 @@ export function resolveReversalAnswerCopy(amount: string): Record<"made" | "none
   return {
     made: {
       label: RESOLVE_REVERSAL_MADE_LABEL,
-      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its number, contact and amount.`,
+      help: `It must be for exactly ${amount} and approved, and paid into the club's Stripe account in Xero. The app checks its number, contact, currency and amount.`,
     },
     none: {
       label: RESOLVE_REVERSAL_NONE_LABEL,

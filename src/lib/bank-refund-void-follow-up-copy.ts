@@ -285,7 +285,7 @@ export function cardRefundVoidAnswerCopy(parts: { amount: string; retiredNotFoun
     "fresh-note": { label: "Make a new credit note", help: `Queues one new note for ${parts.amount}, dated today.` },
     "recorded-in-xero": {
       label: CARD_REFUND_VOID_ALREADY_MADE_LABEL,
-      help: `${parts.retiredNotFoundInXero ? "A different note. " : ""}It must be for exactly ${parts.amount}. The app checks its number, contact and amount in Xero.`,
+      help: `${parts.retiredNotFoundInXero ? "A different note. " : ""}It must be for exactly ${parts.amount}. The app checks its number, contact, currency and amount in Xero.`,
     },
     "none-needed": {
       label: "None is needed",

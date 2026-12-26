@@ -617,15 +617,16 @@ function normaliseShortCode(value: unknown): string | null {
 }
 
 /**
- * Normalise Xero's `Organisation.baseCurrency` to an upper-case ISO 4217 code
- * or null (#3633), by the same shape rule the club's own currency is judged by.
+ * Normalise a currency Xero sent (`Organisation.baseCurrency`, #3633, or a
+ * document's own `currencyCode`) to an upper-case ISO 4217 code or null, by the
+ * same shape rule the club's own currency is judged by.
  *
  * Takes `unknown` on purpose: xero-node declares `CurrencyCode` as an ambient
  * enum, which TypeScript types as numeric, although the SDK deserialises it as
  * the string Xero sent (`"NZD"`). Anything that is not a currency-code string
- * degrades to null, which the base-currency warning reads as "unknown".
+ * degrades to null, which its readers take as "unknown".
  */
-function normaliseBaseCurrency(value: unknown): string | null {
+export function normaliseXeroCurrencyCode(value: unknown): string | null {
   return typeof value === "string" ? normaliseClubCurrencyCode(value) : null;
 }
 
@@ -701,7 +702,7 @@ async function readXeroConnectedOrganisation(): Promise<XeroConnectedOrganisatio
           name: mock.name,
           financialYearEndMonth: mock.financialYearEndMonth,
           shortCode: normaliseShortCode(mock.shortCode),
-          baseCurrency: normaliseBaseCurrency(mock.baseCurrency),
+          baseCurrency: normaliseXeroCurrencyCode(mock.baseCurrency),
           paysTax: typeof mock.paysTax === "boolean" ? mock.paysTax : null,
           readFailure: null,
         },
@@ -758,7 +759,7 @@ async function readXeroConnectedOrganisation(): Promise<XeroConnectedOrganisatio
             ? rawMonth
             : null,
         shortCode: normaliseShortCode(org?.shortCode),
-        baseCurrency: normaliseBaseCurrency(org?.baseCurrency),
+        baseCurrency: normaliseXeroCurrencyCode(org?.baseCurrency),
         paysTax: typeof org?.paysTax === "boolean" ? org.paysTax : null,
         readFailure: null,
       },
