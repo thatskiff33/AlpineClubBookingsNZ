@@ -127,6 +127,7 @@ afterEach(() => {
 const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }))
 const creditBox = () => screen.getByRole("checkbox", { name: "Apply credit to this booking" })
 const notice = () => screen.queryByText("The price was worked out again for these guests and dates")
+const noticeTakesFocus = () => waitFor(() => expect(notice()?.closest("[role=status]")).toHaveFocus())
 const CODE_CAME_OFF = "Promo code EARLY10 was taken off. Apply it again below if this booking should still have it."
 const CREDIT_CAME_OFF = "Account credit was unticked. Tick it again below to use it."
 
@@ -170,7 +171,7 @@ describe("what the member is told about a promo code and account credit (ALP-113
     await toReview()
     expectBothCameOff("$400.00")
     // The page keeps its scroll from the long guest form, so the note must come to the member.
-    await waitFor(() => expect(notice()?.closest("[role=status]")).toHaveFocus())
+    await noticeTakesFocus()
   })
 
   it("names both once the dates change", async () => {
@@ -188,6 +189,8 @@ describe("what the member is told about a promo code and account credit (ALP-113
     await press("Two guests")
     await toReview()
 
+    // The note takes focus just after the review appears, so the member can only move on from it then.
+    await noticeTakesFocus()
     creditBox().focus()
     fireEvent.click(creditBox())
     expect(screen.queryByText(CREDIT_CAME_OFF)).not.toBeInTheDocument()
