@@ -6,9 +6,10 @@
   deadline now has two hours to do it before the beds are released. That can add
   at most two hours to the deadline, however often they go back.
 
-  When a group is paid by bank transfer, a joiner whose place is not on the
-  invoice is now given their place back to pay for sooner, even if the invoice
-  was still being raised in Xero when the organiser's request failed.
+  When an organiser's bank-transfer request fails while the invoice is still being
+  raised in Xero, a joiner who is not on that invoice no longer has their bed held
+  until the deadline. The bed is released straight away and the organiser can ask
+  again.
 
   On Stuck States, the count of overdue groups now matches the groups the
   clean-up still has something to do for. It now includes beds held for a group
