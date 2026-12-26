@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { declareEnvironmentRole, expectEnvironmentRolePremise } from "@/lib/__tests__/helpers/environment-role";
@@ -412,6 +413,15 @@ describe("completeBounceMailboxSignIn", () => {
     await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
     expect(state.credentials["oauth-refresh-token"]).toBeUndefined();
     expect(tx.bounceMailboxSettings.update).not.toHaveBeenCalled();
+  });
+
+  it("says how to remove the access when another first-ever setup made the settings row during the exchange", async () => {
+    const { state: signInState } = await started();
+    tx.bounceMailboxSettings.upsert.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" }),
+    );
+    await expect(finish({ state: signInState, fetchImpl: grants() })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
+    expect(state.credentials["oauth-refresh-token"]).toBeUndefined();
   });
 
   it("says nothing of Google when a Microsoft sign-in is lost during the exchange", async () => {

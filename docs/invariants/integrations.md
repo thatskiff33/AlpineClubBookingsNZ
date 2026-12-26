@@ -1536,8 +1536,11 @@ Microsoft, that drops a stored Google grant asks Google to revoke it.
   in again nothing is revoked, and the screen says so.
 - **The token** goes in the request body only: never an address, a log, an
   audit row or an error.
-- **Limits.** Not revoked: a sign-in that lost its claim here (its token may
-  X
+- **Limits.** Not revoked: a sign-in that lost its claim here or gave no
+  verified address (its token was never stored, and may share a live grant), and
+  a grant a database restore replaces. A new access may be cancelled, until
+  signing in again, when Google has renamed the account, or it reconnects while
+  a revocation is under way.
 - **Microsoft** offers no equivalent, so the club removes that access itself.
 
 Google's rule:
