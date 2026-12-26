@@ -3032,7 +3032,8 @@ Nobody should be paid or charged because of the alert alone.
    They may have been overpaid. Include any bank payment an officer wrote only in
    **Comments** on the member's record, as
    [some held refunds](#a-card-refund-held-after-a-stripe-check-4359) require: no
-   command or list shows it.
+   command or list shows it. Do not count that payment twice where a later
+   **Paid another way** close already includes it; the bank statement shows which.
 
    Two checks help to explain the row. They never replace adding up, because the
    journal cannot show a payment it does not hold:
