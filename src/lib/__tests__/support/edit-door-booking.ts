@@ -193,6 +193,7 @@ export function editDoorBooking(overrides: EditDoorBookingOverrides = {}): Loade
     nonMemberHoldUntil: null,
     parentBookingId: null,
     organiserSettled: false,
+    groupPlaceSince: null,
     draftExpiresAt: null,
     notes: null,
     expectedArrivalTime: null,

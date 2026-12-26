@@ -13,9 +13,11 @@ import { CHILD_FEE_SELECT, SETTLEABLE_CHILD_WHERE } from "@/lib/group-settlement
 import {
   claimedMomentsAgo,
   claimsWithNoSettlementWhere,
+  GROUP_PLACE_SELECT,
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
   joinerHasHadTheirTime,
+  latestClaim,
   liveGroupWhere,
 } from "@/lib/group-settlement-clean-up";
 import { groupSettlementTotalCents } from "@/lib/group-settlement-invoice-binding";
@@ -24,7 +26,7 @@ import { compareOrdinal } from "@/lib/ordinal-order";
 const JOINER_SELECT = {
   status: true,
   createdAt: true,
-  updatedAt: true,
+  ...GROUP_PLACE_SELECT,
   finalPriceCents: true,
   payment: CHILD_FEE_SELECT,
 } satisfies Prisma.BookingSelect;
@@ -71,13 +73,6 @@ function unsettledWhere(now: Date): Prisma.GroupBookingSettlementWhereInput {
 function owingJoiners(joiners: Joiner[]): Joiner[] {
   return joiners.filter(
     (joiner) => joiner.status === BookingStatus.CONFIRMED && groupSettlementTotalCents([joiner]) > 0
-  );
-}
-
-function latestClaim(owing: Joiner[]): Date | null {
-  return owing.reduce<Date | null>(
-    (latest, { updatedAt }) => (latest && latest >= updatedAt ? latest : updatedAt),
-    null
   );
 }
 

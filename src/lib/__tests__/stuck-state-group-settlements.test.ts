@@ -20,7 +20,9 @@ type Row = Record<string, unknown>;
 const joiner = (status: BookingStatus, over: Row = {}) => ({
   status,
   createdAt: hoursAgo(200),
-  updatedAt: LONG_AGO,
+  groupPlaceSince: LONG_AGO as Date | null,
+  // Saved since by their member, which changes no answer here (ALP-1164).
+  updatedAt: NOW,
   finalPriceCents: 4500,
   payment: null,
   ...over,
@@ -74,10 +76,11 @@ describe("loadOverdueGroups", () => {
   it.each([
     ["an unpaid settlement inside its time", settlement(PENDING, [holding()], { updatedAt: hoursAgo(47) })],
     ["one whose payment was handed back an hour ago", settlement(PENDING, [holding()], { updatedAt: hoursAgo(49), cardPaymentReusedAt: hoursAgo(1) })],
-    ["one whose beds were claimed a moment ago", settlement(PENDING, [holding(), holding({ updatedAt: hoursAgo(1) })])],
+    ["one whose beds were claimed a moment ago by the only clock an unstamped joiner has", settlement(PENDING, [holding({ groupPlaceSince: null })])],
+    ["one whose beds were claimed a moment ago", settlement(PENDING, [holding(), holding({ groupPlaceSince: hoursAgo(1) })])],
     ["a declined payment with nobody left on it", settlement(FAILED, [])],
     ["a declined payment with only a free joiner confirmed", settlement(FAILED, [holding({ finalPriceCents: 0 })])],
-    ["a declined payment with only a recent joiner", settlement(FAILED, [waiting({ updatedAt: hoursAgo(1) })])],
+    ["a declined payment with only a recent joiner", settlement(FAILED, [waiting({ groupPlaceSince: hoursAgo(1) })])],
     ["a declined payment closed an hour ago", settlement(FAILED, [waiting()], { updatedAt: hoursAgo(1) })],
     ["a cancelled group's old invoice", settlement(FAILED, [], { xeroInvoiceId: "inv-1", groupBooking: { status: GroupBookingStatus.CANCELLED, organiserBooking: organiser([]) } })],
     ["a refunded group joined since", settlement(REFUNDED, [waiting({ createdAt: hoursAgo(99) })])],
@@ -90,8 +93,8 @@ describe("loadOverdueGroups", () => {
     const claim = (id: string, ...joiners: Row[]) => ({ id, organiserBooking: organiser(joiners) });
     await expect(
       load([], [
-        claim("group-due", holding(), holding({ finalPriceCents: 0, updatedAt: hoursAgo(1) }), waiting()),
-        claim("group-claimed-again", holding(), holding({ updatedAt: hoursAgo(47) })),
+        claim("group-due", holding(), holding({ finalPriceCents: 0, groupPlaceSince: hoursAgo(1) }), waiting()),
+        claim("group-claimed-again", holding(), holding({ groupPlaceSince: hoursAgo(47) })),
       ])
     ).resolves.toEqual([
       {
