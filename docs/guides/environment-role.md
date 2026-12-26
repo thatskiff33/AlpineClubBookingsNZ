@@ -162,7 +162,8 @@ and the **Admin → Club settings → Environment Safety** page itself. There is
 area, no notice on the dashboard, and no marker on the pages whose behaviour is
 actually affected, with one exception: the **Bounce mailbox** card at
 **Admin → Help & system → Email Deliverability**, where the mailbox is named, says
-when this site is not reading it and why.
+when this site is not reading it and why, to any administrator who can see the
+page.
 
 That is a decision rather than an omission, and it is worth saying so plainly
 because the absence of a warning on a booking screen is otherwise easy to read as
@@ -371,7 +372,8 @@ handled is marked as read. So only the club's live site reads it.
 - **While the role is "not configured"**, or could not be read, the job does
   not connect either, but each run is recorded as **Failed**, because a live
   site in this state is not reading its bounces. They wait in the mailbox. Once
-  the role is declared, the next run reads those from the last 30 days.
+  the role is declared, the next run starts on those from the last 30 days, up
+  to 200 messages a run.
 
 Either way the **Bounce mailbox** card says so. Naming a mailbox, signing in and
 turning it off still work on a copy.
@@ -563,7 +565,7 @@ non-production, the declaration decided the answer and the warning still shows.
 | The deploy says the value **disagrees between this shell and `.env`** | Something exported `APP_ENVIRONMENT_ROLE` into the shell you ran the deploy from — a wrapper script, a systemd unit, a restore rehearsal. Compose would use the shell's value, not the file's | Run `unset APP_ENVIRONMENT_ROLE`, remove it from whatever exported it, then run the deploy again |
 | The deploy says a container reported the wrong **environmentRole** at step 14 | The container received a different value from the one `.env` holds, so the two checks above are worth re-reading | Nothing was switched — the previous release is still serving. Fix the shell or the file and run the deploy again |
 | Who put this site into "copy" mode? | — | **Admin → Help & system → Audit Log**, action `ENVIRONMENT_SAFETY_OVERRIDE_UPDATED`. The entry names the administrator and the value before and after |
-| Bounces are not being read, and the **Bounce mailbox** card says this site is not confirmed as the club's live site | The role is *not configured*, or the safer override could not be read, and only the live site reads the mailbox | Do what the card says: declare the role as above, or check the database and that every migration has been applied. The next run, within 30 minutes, reads the bounces of the last 30 days |
+| Bounces are not being read, and the **Bounce mailbox** card says this site is not confirmed as the club's live site | The role is *not configured*, or the safer override could not be read, and only the live site reads the mailbox | Do what the card says: declare the role as above, or check the database and that every migration has been applied. The next run, within 30 minutes, starts on the bounces waiting from the last 30 days, up to 200 messages a run |
 | A copy stopped raising Xero invoices, saying it cannot tell what installation this is | The role is *not configured*, and Xero writing fails closed until it is | Declare `APP_ENVIRONMENT_ROLE`, then re-drive the refused operations from **Admin → Finance → Xero Sync**. Nothing was half-written |
 | The **live site** stopped writing to Xero, and it *does* declare itself production | The role still resolves *not configured*, because the safer override could not be read from the database — deliberate fail-closed behaviour, since an administrator may already have forced this instance safer and there is no way to tell. Declaring the role again fixes nothing | Run `prisma migrate deploy` (or restore database access), then reload **Admin → Club settings → Environment Safety**. Xero writing resumes on its own |
 | Xero contacts on our REAL organisation now hold `contained-…@xero-sandbox.invalid` | A copy was connected to the live Xero organisation, and containment did what it is for | Read the list on the copy's **Admin → Club settings → Environment Safety**, then follow "Putting a replaced address back" above — it is a manual per-contact repair in Xero, and the section says why no button can do it |

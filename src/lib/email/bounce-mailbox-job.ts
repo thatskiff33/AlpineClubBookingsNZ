@@ -283,6 +283,7 @@ export async function runBounceMailboxJob(deps?: Partial<JobDeps>): Promise<Boun
   };
   const resolution = await resolveBounceMailboxConnection();
   if (resolution.state === "not-configured") return { status: "SKIPPED", reason: "no-mailbox" };
+  // After "no mailbox", so a site that names none never fails; before the secret is used or its state recorded.
   const notReadBecause = await whyNotTheLiveSite();
   if (notReadBecause === "copy") return { status: "SKIPPED", reason: "not-live-site" };
   if (notReadBecause !== null) throw new BounceMailboxNotReadError(notReadBecause);

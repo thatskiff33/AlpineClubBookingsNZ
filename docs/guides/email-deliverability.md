@@ -372,8 +372,8 @@ does not read the mailbox, the **Bounce mailbox** card says so and why:
   **Failed** on [Background Jobs](background-jobs.md), because if this is the
   live site its bounces are waiting. Follow the card:
   [declare the live site](environment-role.md#declare-a-live-site) or, for the
-  safety setting, check the database. The next run then reads the bounces
-  still inside the 30-day limit above.
+  safety setting, check the database. The next run then starts on the bounces
+  waiting inside the 30-day limit above, up to 200 messages a run.
 
 You can still name a mailbox, sign in and turn it off on either. Signing in on
 a copy gives that copy its own access. Google allows 100 such accesses for each
