@@ -629,11 +629,11 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   when the same Google account signed in again, which keeps its grant; nor for
   Microsoft, which offers no equivalent. The club removes those at the
   provider. Only the declared live site asks (`INV-CONFIG-003`): a restored copy
-  holds the live site's grant and must not be able to end it. Four more cases
+  holds the live site's grant and must not be able to end it. More cases
   leave a Google grant live with nothing asked or no answer recorded: a sign-in
   that lost its claim after Google had given access, one Google gave no verified
   address for (neither token is stored, and the screen says how to remove the
-  access), a grant a database restore replaced, and a server that stopped before
+  access), one that failed here after the code was sent for exchange, a grant a database restore replaced, and a server that stopped before
   Google answered. The change's own audit row names the dropped account, so the
   last is found by its missing answer row.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).

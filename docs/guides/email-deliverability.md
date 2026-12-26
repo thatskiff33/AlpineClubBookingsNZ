@@ -272,22 +272,26 @@ mailbox instead. What happens at the provider differs:
   whether Google confirmed. If it did not, sign in to the Google account that
   was connected before, which may not be the one the card shows now, go to
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions)
-  and remove your club's app if it is listed. Bounce reading is off, or changed,
-  either way.
+  and remove your club's app if it is listed. Leave it if another site uses that
+  access, or if the card shows a Google sign-in with that account: removing it
+  stops that mailbox being read. Bounce reading is off, or changed, either way.
   Google cancels everything that account allowed under the same Google Cloud
   project, so an app of yours that shares the project asks that account to sign
   in again.
 - **Google, the lasting record.** The card's message is gone once you dismiss it
   or reload the page. The [audit log](audit-log.md) keeps it: the entry for the
   change names the Google account that was dropped, and the entry after it says
-  whether Google confirmed. No entry after it means not confirmed, so remove the
-  app as above. If the card says no answer came back, look there too.
-- **Google, access the site cannot cancel.** Four cases leave the club's app with
+  whether Google confirmed. No entry after it means not confirmed: remove the
+  app as above, with the same two exceptions. If the card says the site could not
+  confirm whether the change was made, look there too.
+- **Google, access the site cannot cancel.** These leave the club's app with
   access at Google that the site does not cancel. In each, remove the app at the
   address above only if no other site uses that access and the card does not show
   that mailbox:
   - a sign-in that someone else's change overtook, which the card says;
   - a sign-in where Google gave no verified address, which the card says;
+  - a sign-in that failed on this site after you allowed it at Google, for
+    example because the connection dropped;
   - a sign-in that a [database restore](backups.md#restore-a-backup-full-admin)
     replaced;
   - a change after which the server stopped before Google answered, so the audit
@@ -296,7 +300,8 @@ mailbox instead. What happens at the provider differs:
   copy, or a site not yet
   [declared as the live site](environment-role.md#declare-a-live-site), removes
   what it saved and says Google was not asked, because the live site may be
-  using the same access. Do not remove the app at Google for a copy either.
+  using the same access. For a copy, do not remove the app at Google either,
+  unless no other site uses that access.
 - **Google, when you sign in again.** Signing in as a different Google account,
   or with Microsoft instead, cancels the earlier Google access in the same way.
   Signing in again as the same account does not, because Google could cancel
@@ -513,8 +518,8 @@ shows:
 | The **Bounce mailbox** card says it could not reach the server | Wrong server name or port, the server is down, or the name points at a private network address, which is refused | Check the details with your mail host |
 | The **Bounce mailbox** card says a Google or Microsoft mailbox could not sign in | The app's access was removed or ran out, or its client secret expired | Choose **Edit** and sign in again; enter a new client secret if it expired |
 | Signing in with Google or Microsoft returns "The provider would not finish the sign-in" | The client id, client secret or redirect URI in the app registration does not match the card | Copy the redirect URI from the card into the app registration exactly, and enter the client id and secret again |
-| The **Bounce mailbox** card says Google did not confirm that the earlier access is cancelled | Google refused the request (the access may already have been removed there), did not answer in time, or the saved access could no longer be read | Sign in to the Google account that was connected before (the [audit log](audit-log.md) names it, and still does after the message has gone), go to [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and remove your club's app if it is listed |
-| The **Bounce mailbox** card says no answer came back | The connection dropped, or the server did not answer in time, so the change may or may not have been made | Reload the page and check what the card shows. If a Google sign-in was removed, the [audit log](audit-log.md) says whether Google confirmed; no entry saying so means it did not |
+| The **Bounce mailbox** card says Google did not confirm that the earlier access is cancelled | Google refused the request (the access may already have been removed there), did not answer in time, or the saved access could no longer be read | Sign in to the Google account that was connected before (the [audit log](audit-log.md) names it, and still does after the message has gone), go to [myaccount.google.com/permissions](https://myaccount.google.com/permissions) and remove your club's app if it is listed. Leave it if another site uses that access, or if the card shows a Google sign-in with that account |
+| The **Bounce mailbox** card says the site could not confirm whether a change was made | The connection dropped, or the server did not answer in time or reported an error, so the change may or may not have been made | Reload the page and check what the card shows. If a Google sign-in was removed, the [audit log](audit-log.md) says whether Google confirmed; no entry saying so means it did not, so follow the row above for that account |
 | A Google sign-in was not saved, and the card says Google still allows the access you gave | Someone else changed the mailbox during the sign-in, or Google gave no verified address | Sign in again. If you will not, remove your club's app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), unless another site uses that access or the card shows that mailbox |
 | The **Bounce mailbox** card says Google was not asked to cancel the earlier access | This site is a copy, or has not been declared as the club's live site | On a copy, nothing to do unless no other site uses that access; then remove your club's app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions). On the live site, remove it there too, and [declare the site as live](environment-role.md#declare-a-live-site) |
 | A bounce arrived but nothing changed | It was a delay warning, was not a standard delivery-failure report, or was about an email sent more than 30 days ago or to a different address | Nothing to fix; clear or block the address by hand if needed |

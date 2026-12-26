@@ -298,17 +298,15 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ["the proxy times out", async () => new Response("<html>504</html>", { status: 504 })],
     ["the answer is cut short", async () => new Response('{"googleAc', { status: 200 })],
   ] as const;
-  const IN_AUDIT_LOG =
-    "If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed.";
+  const UNANSWERED =
+    "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Reload the page and check what this card shows before you try again.";
 
   it.each(LOST)("reads the card again and points to the audit log when %s during a turn-off", async (_label, answer) => {
     loseTheAnswer(answer);
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    expect(
-      await screen.findByText(`No answer came back, so this change may already have been made. Check what this card now shows before you try again. ${IN_AUDIT_LOG}`),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
     // The mailbox is gone, so there is nothing to turn off a second time.
     expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
     expect(screen.queryByText(/Failed to turn off|Bounce reading turned off/)).not.toBeInTheDocument();
@@ -319,7 +317,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
-    await screen.findByText(/^No answer came back/);
+    await screen.findByText(UNANSWERED);
     expect(screen.getByRole("button", { name: "Turn off bounce reading" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
   });
@@ -330,10 +328,44 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(
-      await screen.findByText(`No answer came back, so this change may already have been made. Reload the page and check what is saved before you try again. ${IN_AUDIT_LOG}`),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
     expect(screen.queryByText(/Failed to save|Bounce mailbox saved/)).not.toBeInTheDocument();
+  });
+
+  /** Back from a Google sign-in that replaced another account, with Google's answer about that one on screen. */
+  async function returnFromSignIn(googleAccess: "cancelled" | "not-confirmed") {
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=${googleAccess}`);
+    loseTheAnswer(LOST[0][1]);
+    renderSection();
+    await screen.findByText(BOUNCE_MAILBOX_GOOGLE_ACCESS[googleAccess]);
+  }
+  async function turnOffUnanswered() {
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await screen.findByText(UNANSWERED);
+  }
+  async function saveUnanswered() {
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(UNANSWERED);
+  }
+
+  it.each([
+    ["turn-off", turnOffUnanswered],
+    ["save", saveUnanswered],
+  ])("does not leave an earlier 'Google confirmed' beside a %s that got no answer", async (_label, change) => {
+    await returnFromSignIn("cancelled");
+    await change();
+    expect(screen.queryByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Signed in with/)).not.toBeInTheDocument();
+  });
+
+  it("keeps an earlier instruction to remove access when the next change gets no answer", async () => {
+    await returnFromSignIn("not-confirmed");
+    await turnOffUnanswered();
+    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"])).toBeInTheDocument();
   });
 
   it.each(["changed-google", "no-address-google"] as const)("shows how to remove the access Google gave to a sign-in that ended %s", async (code) => {

@@ -55,11 +55,8 @@ const SAVE_FALLBACK = "Failed to save the bounce mailbox";
 const SAVED_NOT_READ = "The bounce mailbox was saved, but this card could not be read again. Follow any Google instruction shown here, then reload the page.";
 const TURN_OFF_FALLBACK = "Failed to turn off bounce reading";
 /** A lost reply also loses what Google answered, and a retry has nothing left to say of it (ALP-1172). */
-const CHANGE_UNANSWERED = "No answer came back, so this change may already have been made.";
-const GOOGLE_ANSWER_IN_AUDIT_LOG =
-  "If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed.";
-const SAVE_UNANSWERED = `${CHANGE_UNANSWERED} Reload the page and check what is saved before you try again. ${GOOGLE_ANSWER_IN_AUDIT_LOG}`;
-const TURN_OFF_UNANSWERED = `${CHANGE_UNANSWERED} Check what this card now shows before you try again. ${GOOGLE_ANSWER_IN_AUDIT_LOG}`;
+const CHANGE_UNANSWERED =
+  "The site could not confirm whether this change was made. If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed. Reload the page and check what this card shows before you try again.";
 const SIGN_IN_ENDPOINT = BOUNCE_MAILBOX_SIGN_IN_PATH;
 const SIGN_IN_FALLBACK = "Failed to start the sign-in";
 // A bare 403 on the load: a sentence about viewing, not the raw word (#5347).
@@ -74,12 +71,12 @@ class UnansweredChangeError extends ApiRefusalError {}
  * removed. A dropped connection, a reply cut short and a server or proxy error
  * can each follow a change that was made, so none is reported as a failure.
  */
-async function sendChange(init: RequestInit, wording: { refused: string; unanswered: string }): Promise<unknown> {
+async function sendChange(init: RequestInit, refused: string): Promise<unknown> {
   const res = await fetchWithRecentAuth(ENDPOINT, init).catch(() => null);
-  if (res === null || res.status >= 500) throw new UnansweredChangeError(wording.unanswered);
-  if (!res.ok) throw await saveRefusalFromResponse(res, wording.refused);
+  if (res === null || res.status >= 500) throw new UnansweredChangeError(CHANGE_UNANSWERED);
+  if (!res.ok) throw await saveRefusalFromResponse(res, refused);
   const answer = (await res.json().catch(() => null)) as { googleAccess?: unknown } | null;
-  if (answer === null) throw new UnansweredChangeError(wording.unanswered);
+  if (answer === null) throw new UnansweredChangeError(CHANGE_UNANSWERED);
   return answer.googleAccess;
 }
 
@@ -255,11 +252,25 @@ export function BounceMailboxSection() {
     return toDraft(payload);
   }
 
+  /**
+   * Send a save or a turn-off and show Google's answer in place of the last
+   * one. With no answer the last one goes too, or it would read as this one's.
+   */
+  async function changeMailbox(init: RequestInit, refused: string): Promise<void> {
+    try {
+      signInResult.showGoogleAccess(await sendChange(init, refused));
+    } catch (err) {
+      if (err instanceof UnansweredChangeError) signInResult.showGoogleAccess(null);
+      throw err;
+    }
+  }
+
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
     load: loadStatus,
     save: async (draft) => {
-      const googleAccess = await sendChange(
+      // Google's answer is shown before the status is read again: a read that fails must not lose it.
+      await changeMailbox(
         {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -272,10 +283,8 @@ export function BounceMailboxSection() {
             ...(draft.password ? { password: draft.password } : {}),
           }),
         },
-        { refused: SAVE_FALLBACK, unanswered: SAVE_UNANSWERED },
+        SAVE_FALLBACK,
       );
-      // Shown before the status is read again: a read that fails must not lose it.
-      signInResult.showGoogleAccess(googleAccess);
       return loadStatus().catch(() => {
         throw new ApiRefusalError(SAVED_NOT_READ);
       });
@@ -302,12 +311,8 @@ export function BounceMailboxSection() {
     turnOffFailure.clear();
     setTurningOff(true);
     try {
-      const googleAccess = await sendChange(
-        { method: "DELETE" },
-        { refused: TURN_OFF_FALLBACK, unanswered: TURN_OFF_UNANSWERED },
-      );
+      await changeMailbox({ method: "DELETE" }, TURN_OFF_FALLBACK);
       setConfirmingTurnOff(false);
-      signInResult.showGoogleAccess(googleAccess);
       await section.reload();
       section.setSuccess(
         cancelSignInOnly

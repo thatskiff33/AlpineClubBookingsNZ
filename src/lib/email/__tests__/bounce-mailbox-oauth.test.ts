@@ -144,6 +144,10 @@ describe("what a sign-in that was not saved tells the administrator (ALP-1172)",
 
   it("asks for the app to be removed only if it is still listed, when Google did not confirm", () => {
     expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain("myaccount.google.com/permissions and remove your club's app if it is listed.");
+    // Removing it ends every site's and sign-in's access under that account and project, a working one included.
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain(
+      "Leave it if another site uses that access, or if this card shows a Google sign-in with that account.",
+    );
   });
 });
 
