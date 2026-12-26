@@ -1,0 +1,10 @@
+- **The booking desk no longer moves on when the check for free beds fails
+  (ALP-1184).** On **Book on Behalf**, if the site answered that check with an
+  error, the page opened the guests step anyway and said nothing. Its warning
+  about beds running short, and the block on **Save as Draft**, then went by the
+  dates looked at before. No booking could go over capacity without being asked
+  about, because the server checks again on **Confirm Booking**. The page now
+  says the free beds could not be checked and stays on the dates, as it already
+  did for a dropped connection. An officer whose own membership limits them to
+  certain lodges is now given the free beds at every lodge there; until now that
+  check was always refused for them at the others. Nothing to do after upgrading.

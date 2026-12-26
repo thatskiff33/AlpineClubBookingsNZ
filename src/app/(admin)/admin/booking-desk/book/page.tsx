@@ -468,23 +468,26 @@ export default function AdminBookPage() {
         { signal: controller.signal },
       );
       if (!ownsCurrentLodge()) return;
-      if (res.ok) {
-        const data = await res.json();
-        if (!ownsCurrentLodge()) return;
-        setAvailableBeds(data.minAvailable);
-        // #2930: read the lodge's capacity from the field the route now states,
-        // rather than re-deriving it from the first night's
-        // `occupiedBeds + availableBeds`. The derivation was correct — the #155
-        // payload contract guarantees that sum on every night — but it was a
-        // SECOND way of answering "how many beds has this lodge", computed from
-        // a row that is absent whenever `nightDetails` is empty, which left the
-        // previous lodge's capacity standing (`INV-SSOT-001`).
-        if (typeof data.lodgeCapacity === "number") {
-          setResolvedCapacity(data.lodgeCapacity);
-        }
+      // ALP-1184: without an answer the free-bed number is about other dates, so
+      // the guests step, which warns from it, is not opened on a refusal either.
+      if (!res.ok) {
+        actionFailure.fail(DATES_NOT_CHECKED);
+        return;
+      }
+      const data = await res.json();
+      if (!ownsCurrentLodge()) return;
+      setAvailableBeds(data.minAvailable);
+      // #2930: read the lodge's capacity from the field the route now states,
+      // rather than re-deriving it from the first night's
+      // `occupiedBeds + availableBeds`. The derivation was correct — the #155
+      // payload contract guarantees that sum on every night — but it was a
+      // SECOND way of answering "how many beds has this lodge", computed from
+      // a row that is absent whenever `nightDetails` is empty, which left the
+      // previous lodge's capacity standing (`INV-SSOT-001`).
+      if (typeof data.lodgeCapacity === "number") {
+        setResolvedCapacity(data.lodgeCapacity);
       }
 
-      if (!ownsCurrentLodge()) return;
       // Admin bypasses minimum stay — skip policy check
       setStep("guests");
     } catch (requestError) {

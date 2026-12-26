@@ -227,7 +227,11 @@ operational documents (which may carry door/emergency access details).
   invitation to delete a branch a fork depends on.) No client in `src/` may use
   the mode, which is a separate rule and is pinned by a test; see
   `INV-INT-016`. Admin on-behalf bookings and quotes
-  bypass it as the audited override path. `STAFF` rows bind a kiosk account to its lodge;
+  bypass it as the audited override path. So does `/api/availability/check` for
+  an officer holding `bookings:view` (ALP-1184): the booking desk does not go
+  past the dates without that answer, and the officer's own restriction says
+  nothing about where they may book others. An AI app connection acts as the
+  member only, so it is still refused. `STAFF` rows bind a kiosk account to its lodge;
   exactly one grant binds, zero grants fall back to the default lodge, and
   **two or more grants are ambiguous and denied** (`getStaffLodgeBinding`
   returns `{ kind: "ambiguous" }`; `resolveKioskLodgeId` throws
