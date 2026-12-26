@@ -661,8 +661,15 @@ this row does not offer Paid another way" under
 
 The app asks this only when it retries a card refund, or when you use **Try the
 card again**. A refund it sends at once, as part of a booking change or a
-cancellation, goes without the check. If a member had already been refunded
+cancellation, goes without the check. So does a refund out of a group
+organiser's card payment. If a member had already been refunded
 twice, check what they have had before you make a change that refunds them again.
+
+The app compares amounts. A dashboard refund in an amount that matches none of
+the payment's debts is read as goodwill and stops nothing. If a debt was paid a
+second time that way, say $50.00 and then $30.00 for an $80.00 debt, the app does
+not see it, and still sends a later refund that is owed. Count what the member
+has had yourself before the next change that refunds them.
 
 The app can also stop a refund that is still owed, because it cannot see what
 another one was for:

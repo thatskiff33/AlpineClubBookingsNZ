@@ -5505,29 +5505,33 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 - **Before the recovery runner sends a card refund, it asks whether the
   payment's debts, taken together, are already covered** (ALP-1129,
-  `refundsBeyondDebtsOn`). Two $80.00 debts, one refunded twice, are $160.00
-  back: the second is held, never sent.
-- **Cover is a refund that**: Stripe lists now and counts; is marked on no slice;
+  `refundsBeyondDebtsOn`). Two $80.00 debts, one refunded twice: the second is
+  held.
+- **Cover is a refund that**: Stripe lists and counts; is marked on no slice;
   no officer said paid none; and is placed by the owed figure on nothing, on this
-  row, on a row bank-closed before it was recorded, or on one being sent now.
+  row, on a row bank-closed before it was recorded, or on one being sent now and
+  not held on it.
 - **It pays first any debt it could have been for that is still owed**
-  (`debtEnds`). One fitting no debt, or already counted by a cancellation that
-  kept nothing, covers none.
+  (`debtEnds`). One fitting no debt, or counted by a cancellation that kept
+  nothing, covers none.
 - **No cent of a refund holds two rows.** A row held on it keeps what it owes, or
   once closed what the club kept. The rest holds the first row to ask since,
-  whole: one left to another could go unasked.
-- The preflight first lists and records the payment's other captured charges.
+  whole.
+- The preflight first records the payment's other captured charges.
 - The reading takes the Payment row alone, and writes the hold's reason on this
   run's claim before letting go (`INV-LOCK-001` to `INV-LOCK-003`). The hold is
   `INV-PAY-145`'s.
-- **Try the card again meets it too.** An answer in **Record the Stripe refund**
-  is the officer's authority: that refund is not counted again.
+- **Try the card again meets it too.** An officer's answer in **Record the Stripe
+  refund** stands: its refund is not counted again.
 - **Limits:**
-  - A refund sent at once by the action that raised it never asks.
-  - What commits between this reading and Stripe's reply is not seen.
+  - Never asks: a refund sent at once by the action that raised it, or a group's
+    organiser-card refund.
+  - Sent though covered: a debt's second refund in another amount reads as
+    goodwill.
+  - What commits between this reading and Stripe's reply goes unseen.
   - Held though owed: goodwill of an earlier debt's amount on its charge, made
-    between that debt's payment and this debt; and an unanswered dashboard refund
-    on another charge.
+    between that debt's payment and this debt; an unanswered dashboard refund on
+    another charge.
   - A held row can read as owed when nothing is (`INV-PAY-185`).
 - Pinned by `card-refund-debts-covered.test.ts`,
   `card-refund-debts-covered.realdb.test.ts` and

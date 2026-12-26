@@ -9740,6 +9740,12 @@ refund named has failed since, it queues the row like any other. Its fence also
 holds `lastError` to what it read, so a hold a slow worker writes meanwhile is
 left for the next sweep.
 
+"Paid another way" keeps the refunds a held row names (`closedAfterHold`). It
+reads the row before it holds the Payment row, and a failure recorded in between
+can rewrite a held row's words, so its claim (`deadRowClaimWhere`) is also held
+to the `lastError` it read: a row whose words have changed is refused, and the
+officer reads it again.
+
 Forced on real PostgreSQL in `card-refund-debts-covered.realdb.test.ts`: each
 writer waiting for the reading, both row orders, a second worker reading after the
 first has written its reason and before it has failed, the stale sweep finishing
@@ -9752,12 +9758,15 @@ Limits. What commits between this reading and Stripe's reply is not seen,
 including a refund by another worker already past its own reading: the next
 debt's reading sees it. A refund that the action raising it sends at once, before
 any recovery (the direct callers of `refundPaymentTransactions`), never takes
-this reading.
+this reading. Nor does a group's organiser-card refund: see below. The reading
+compares amounts: a second refund of a debt in an amount that fits no debt is
+read as goodwill and covers nothing, so a later debt is still sent.
 
 Counterparts reconciled for ALP-1129: #6088, #6049, #6047, #6045, #6027, #5949,
-#5918, #5906, #5887 and #5799. None of their locks, orders or guarded writes
-changes. The organiser-child and whole-group executors dispatch before the
-preflight, and the reading covers one booking's payment.
+#5918, #5906, #5887 and #5799, and by file also #6022, #5981 and #5939. None of
+their locks, orders or guarded writes changes. The organiser-child and
+whole-group executors dispatch before the preflight, and the reading covers one
+booking's payment.
 
 Counterparts reconciled for #5535: #6027, #5981, #5949, #5939, #5918, #5906,
 #5887, #5799, #5793 and #5627. The runner's claim, the failed-later writer, the

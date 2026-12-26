@@ -9,9 +9,12 @@
   the app cannot tell, it sends nothing, emails the finance officers and lists the
   refund under **Card refunds Stripe gave up on**. **Try the card again** checks
   the same way. A refund that failed or was cancelled never counts as cover, nor
-  does one an officer has said paid none of these debts. Three things to know. A
+  does one an officer has said paid none of these debts. Five things to know. A
   card refund sent at once, as part of a booking change or a cancellation, does not
-  get this check yet. A goodwill refund that looks like a second payment of an
+  get this check yet. Nor does a refund out of a group organiser's card payment. A
+  dashboard refund in an amount that matches none of the payment's debts is read as
+  goodwill, so it never stops a later refund, even where it paid a debt a second
+  time. A goodwill refund that looks like a second payment of an
   earlier debt can stop a refund that is still owed. And a stopped refund that turns
   out to be paid can still show an amount owed until a later release can close it.
   [Stuck States](../docs/guides/stuck-states.md#one-debt-paid-twice-and-another-still-listed)
