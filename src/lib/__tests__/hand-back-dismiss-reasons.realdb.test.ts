@@ -161,6 +161,9 @@ async function balances(bookingId: string): Promise<Record<string, number>> {
   return Object.fromEntries(Object.entries(out).filter(([, cents]) => cents !== 0).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/** What the old colour's reopen writes: OPEN, the closure cleared, the outcome (and any close-out) left as they were. */
+const oldColourReopen = (taskId: string) => db.manualRefundTask.update({ where: { id: taskId },
+  data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
 /** The audit entries saying a door finished a reopen an older server left. */
 const finishAudits = async (taskId: string) => (await db.auditLog.findMany({ where: { entityId: taskId, action: "booking-payment.manual-refund-task.reopen" }, select: { metadata: true } }))
   .filter((row) => (row.metadata as { finishesOlderReopen?: string } | null)?.finishesOlderReopen === "true").length;
@@ -236,6 +239,7 @@ async function bookingPaidByReceipts(receipts: ReadonlyArray<readonly ["INTERNET
 }
 
 async function cleanup() {
+  await db.stripeDispute.deleteMany({ where: { stripeDisputeId: { startsWith: `dp_${PREFIX}` } } });
   await cleanHistories(db, PREFIX);
   await db.auditLog.deleteMany({ where: { OR: [{ actorMemberId: APPEAL_OFFICER }, { memberId: APPEAL_OFFICER }] } });
   await db.memberAccessRole.deleteMany({ where: { memberId: APPEAL_OFFICER } });
@@ -810,33 +814,38 @@ async function cleanup() {
       await expectConsistent(id, fixtureApart);
     });
 
-    it("put back by an older server, which restored the debt and left the answer on the task, then marked paid: it ends where a straight Mark paid does", async () => {
+    it.each([
+      ["which restored the debt (#5480 on)", true],
+      ["which restored nothing (v0.15.0)", false],
+    ])("put back by an older server, %s, and left the answer on the task, then marked paid: it ends where a straight Mark paid does", async (_label, restoredDebt) => {
       const straight = await approvedOnCancelled();
       await markPaid(straight.taskId);
       const expected = await balances(straight.id);
-      const { id, requestId, taskId } = await approvedOnCancelled();
+      const { id, requestId, taskId, before } = await approvedOnCancelled();
       await answer(taskId, "club-keeps");
-      await reopen(taskId);
-      await db.manualRefundTask.update({ where: { id: taskId }, data: { dismissalOutcome: "CLUB_KEEPS" } });
+      if (restoredDebt) {
+        await reopen(taskId);
+        await db.manualRefundTask.update({ where: { id: taskId }, data: { dismissalOutcome: "CLUB_KEEPS" } });
+      } else {
+        await oldColourReopen(taskId);
+        expect(await balances(id)).toEqual(before);
+      }
       const batchesBefore = await batches(id);
 
       await markPaid(taskId);
 
-      // MUTATION: finishing the reopen by reversing a close-out it never had, or restoring a debt already live, posts more than R14.
-      expect(await batches(id)).toBe(batchesBefore + 1);
+      // MUTATION: dropping `assertNoUnfinishedReopen` from the resolution door writes no finish audit, and where the debt
+      // was not restored it posts the payment against no debt.
+      expect(await finishAudits(taskId)).toBe(1);
+      expect(await batches(id)).toBe(batchesBefore + (restoredDebt ? 1 : 2));
       expect(await taskRow(taskId)).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
       expect(await balances(id)).toEqual(expected);
       expect(await appealReads(requestId)).toEqual({ officer: APPEAL_CENTS, member: APPEAL_CENTS, declined: 0 });
-      expect(await finishAudits(taskId)).toBe(1);
       await expectConsistent(id);
     });
   });
 
   describe("a reopen an older server left unfinished (review MEDIUM 2)", () => {
-    /** What the old colour's reopen writes: OPEN, the closure cleared, the outcome (and any close-out) left as they were. */
-    const oldColourReopen = (taskId: string) => db.manualRefundTask.update({ where: { id: taskId },
-      data: { status: "OPEN", completedAt: null, completedByMemberId: null } });
-
     it("kept, reopened by the old colour, then marked paid: the door finishes the reopen first and ends equal to a straight Mark paid", async () => {
       const straight = await cashCancel();
       await markPaid(straight.taskId);

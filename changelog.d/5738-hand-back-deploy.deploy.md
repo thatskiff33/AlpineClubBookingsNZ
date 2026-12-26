@@ -4,7 +4,7 @@ operator
 
 ## What to do
 
-During the upgrade, until the previous application version has stopped serving requests and running jobs, ask finance officers not to use **The member declined it, so the club keeps it** (**The member declined it** on an approved appeal's refund) or **Raised in error** on a bank or cash refund. An older server can put such a refund back on the queue without undoing what the answer recorded. The new version finishes that the next time an officer acts on the refund, but if an older server marks it paid back first, a refund the club kept stays recorded as kept and its payment is recorded without a refund to pay. An approved appeal's payment is recorded correctly, but its task keeps the old answer.
+During the upgrade, until the previous application version has stopped serving requests and running jobs, ask finance officers not to use **The member declined it, so the club keeps it** (**The member declined it** on an approved appeal's refund) or **Raised in error** on a bank or cash refund. An older server can put such a refund back on the queue without undoing what the answer recorded. The new version finishes that the next time an officer acts on the refund. If an older server marks it paid back first, the payment can be recorded without a refund to pay, and a refund the club kept also stays recorded as kept.
 
 After the old version has drained, run `pnpm run booking-ledger:census` on the server. It only reads, and it is the dependable check: it compares what each refund still owes with what the money records hold, whoever acted on it.
 
