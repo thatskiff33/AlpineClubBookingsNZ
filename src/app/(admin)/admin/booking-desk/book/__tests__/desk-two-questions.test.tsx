@@ -481,6 +481,7 @@ describe("Save as Draft", () => {
     await start()
     await click("Save as Draft")
     await asked(HOSTING)
+    expect(screen.getByText(/^You can still save this draft\. Say why/)).toBeInTheDocument()
     first = [refusedOtherwise]
     await giveReason(REASON, "Record the reason and save the draft")
     await waitFor(() => expect(banner()).toHaveTextContent(CARD_REFUSED))

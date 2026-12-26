@@ -7,8 +7,9 @@ import type { RefusedBookingReply } from "./booking-create-refusals";
 /** The button that was pressed, and the email choice made for a Confirm. */
 export type DeskPress = { action: "confirm"; notifyMember: boolean } | { action: "draft" };
 
-/** An officer's answer, as `POST /api/bookings` takes it. */
-export type DeskAnswer = { confirmOverCapacity: true } | { adultMemberHostingReason: string };
+/** An officer's answers, as `POST /api/bookings` takes them. */
+export type CapacityAnswer = { confirmOverCapacity: true };
+export type HostingAnswer = { adultMemberHostingReason: string };
 
 /**
  * A question the create was refused with. `facts` is what the question was asked

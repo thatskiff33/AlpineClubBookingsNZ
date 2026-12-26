@@ -554,12 +554,15 @@ describe("the buttons while an earlier booking is still being answered", () => {
     const release = await pressAndHold(refused("Not this weekend."), button)
     expect(await screen.findByRole("button", { name: busy })).toBeDisabled()
     expect(screen.queryByText(new RegExp(waiting))).not.toBeInTheDocument()
+    const regions = screen.getAllByRole("status")
 
     await reachReview("Bo")
     expect(screen.queryByRole("button", { name: busy })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Confirm Booking" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Save as Draft" })).toBeDisabled()
-    expect(screen.getByText(new RegExp(waiting))).toBeInTheDocument()
+    const words = screen.getByText(new RegExp(waiting))
+    // Said in a region the page already had, or a screen reader may miss it.
+    expect(regions.some((region) => region.contains(words))).toBe(true)
 
     await release()
     await waitFor(() => expect(screen.getByRole("button", { name: "Confirm Booking" })).toBeEnabled())

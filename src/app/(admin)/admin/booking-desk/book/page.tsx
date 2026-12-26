@@ -1355,13 +1355,6 @@ export default function AdminBookPage() {
             )}
           </div>
 
-          {inFlight && !inFlight.onPage && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Still waiting for an answer about the earlier {inFlight.action === "draft" ? "draft" : "booking"} for{" "}
-              {inFlight.bookedFor}. You cannot confirm or save this one until it arrives.
-            </p>
-          )}
-
           {/* On a phone, the space below keeps the row clear of the floating Help and Report buttons. */}
           <div className="flex flex-wrap justify-between gap-3 pb-8 sm:pb-0">
             <Button
@@ -1407,6 +1400,16 @@ export default function AdminBookPage() {
           </div>
         </div>
       )}
+
+      {/* On the page before its words are, so that a screen reader reads them out. */}
+      <div role="status">
+        {step === "review" && inFlight && !inFlight.onPage && (
+          <p className="pb-8 text-sm text-muted-foreground sm:pb-0">
+            Still waiting for an answer about the earlier {inFlight.action === "draft" ? "draft" : "booking"} for{" "}
+            {inFlight.bookedFor}. You cannot confirm or save this one until it arrives.
+          </p>
+        )}
+      </div>
 
       {/* Per-create member-email choice (#1695 / #1685 pattern). Shown for every
           on-behalf confirm; both choices create the booking. */}

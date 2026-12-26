@@ -63,8 +63,9 @@ export function DeskQuestionPanel({
             {changed}
             <p className="mt-2">{question.message}</p>
             <p className="mt-2">
-              You can still make this booking. Say why it is alright. Your reason and your name are recorded against
-              the booking, so the club can see later who accepted it.
+              You can still {question.press.action === "draft" ? "save this draft" : "make this booking"}. Say why it
+              is alright. Your reason and your name are recorded against the booking, so the club can see later who
+              accepted it.
             </p>
           </div>
           <Label htmlFor="adult-member-hosting-reason" className="mt-3 block">

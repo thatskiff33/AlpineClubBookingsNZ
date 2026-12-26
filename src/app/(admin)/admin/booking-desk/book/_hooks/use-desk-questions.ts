@@ -3,16 +3,16 @@
 import { useRef, useState } from "react";
 import type { BookingAttemptInput } from "@/lib/booking-create-attempt";
 import type { BookingReply, RefusedBookingReply } from "../_lib/booking-create-refusals";
-import { readQuestion, type AskedQuestion, type DeskAnswer, type DeskPress } from "../_lib/desk-questions";
+import { readQuestion, type AskedQuestion, type CapacityAnswer, type DeskPress, type HostingAnswer } from "../_lib/desk-questions";
 import { useDeskBookingPress } from "./use-desk-booking-press";
 
 /** The question on the page. `changed`: the officer has answered it, about other facts. */
 export type DeskQuestion = AskedQuestion & { changed: boolean };
 
-export interface GivenAnswer {
-  question: DeskQuestion;
-  answer: DeskAnswer;
-}
+/** A question with its own kind of answer: neither can be given for the other. */
+export type GivenAnswer =
+  | { question: Extract<DeskQuestion, { kind: "capacity" }>; answer: CapacityAnswer }
+  | { question: Extract<DeskQuestion, { kind: "hosting" }>; answer: HostingAnswer };
 
 /**
  * The questions a create can be refused with, and the officer's answers to them
@@ -29,7 +29,7 @@ export function useDeskQuestions() {
   const pressCreate = useDeskBookingPress();
   const [question, setQuestion] = useState<DeskQuestion | null>(null);
   const [reason, setReason] = useState("");
-  const answersRef = useRef<Partial<Record<AskedQuestion["kind"], { facts: string | null; answer: DeskAnswer }>>>({});
+  const answersRef = useRef<Partial<Record<AskedQuestion["kind"], { facts: string | null; answer: GivenAnswer["answer"] }>>>({});
 
   /**
    * Sends a press and answers for the officer what they have already answered.
