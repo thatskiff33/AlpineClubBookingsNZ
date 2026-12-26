@@ -10234,9 +10234,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   reads its receipt before the claim, so a refusal leaves the task open, and
   after the withdrawal sets that receipt to 0 and recounts the payment and the
   journal, under the Payment row it holds. A lost claim posts and audits
-  nothing. A completion reads the receipts of the payment's other open tasks
-  under `lock(1)`, which every close, reopen and raise of one holds, and places
-  its refund on them last.
+  nothing. A completion reads the receipts of the payment's other unpaid tasks,
+  open or dismissed, under `lock(1)`, which every close, reopen and raise of one
+  holds, and places its refund on them last.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
   the set-aside columns, no advisory lock, on `LOCK1_HOLDER_TRANSACTION_BUDGET`
@@ -10265,9 +10265,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   neverArrivedReceiptCents }` clearing the outcome, those cents and the set-aside,
   restores the receipt (ALP-1136), reverses the close-out and audits, and the door runs once more. When a newer
   task has replaced a never-arrived one, the same claim closes it again, withdraws
-  the debt and audits, so the door then finds it closed (409); it is dated when
-  that newer task was raised, so a later reopen still finds it, and the invoice is
-  read again after the commit. Doing it
+  the debt and audits, so the door then finds it closed (409); it names no officer
+  as closing it, so no server puts it back again, and the invoice is read again
+  after the commit. Doing it
   inside the door would take the Payment row out of a completion's order (a
   cancellation's after its member-credit key), so it is never inlined. Two
   doors finishing at once: one claims, the other finds it done. A door that

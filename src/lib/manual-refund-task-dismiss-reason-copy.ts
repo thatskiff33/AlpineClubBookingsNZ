@@ -42,7 +42,7 @@ export const HAND_BACK_DISMISS_REASON_COPY: Readonly<Record<HandBackDismissReaso
   },
   "never-arrived": {
     label: "The money never arrived",
-    description: "Xero showed a payment that was a mistake, so the club never received this money. The refund owed is cancelled, and the payment is taken out of this booking's records. Fix the mistake in Xero as well. If the money did arrive and you have already given it back as account credit, choose Raised in error instead.",
+    description: "Xero showed a payment that was a mistake, so the club never received this money. The refund owed is cancelled, and any payment recorded with this refund is taken out of this booking's records. Fix the mistake in Xero as well. If the money did arrive and you have already given it back as account credit, choose Raised in error instead.",
   },
   "not-now": {
     label: "Not now",
@@ -108,9 +108,13 @@ export const HAND_BACK_DISMISS_NOTE_REQUIRED = "Say why — a note is required."
 export const HAND_BACK_DISMISS_REASON_MESSAGE: Readonly<Record<HandBackDismissalReason | "not-now", string>> = {
   "club-keeps": "Refund closed: the member declined it, so the club keeps it.",
   "raised-in-error": "Refund cancelled as raised in error.",
-  "never-arrived": "Refund cancelled: the money never arrived, so the payment is out of the booking's records.",
+  "never-arrived": "Refund cancelled: the money never arrived.",
   "not-now": "Noted. The refund stays on the list as owed.",
 };
+
+/** ALP-1136: added to "The money never arrived" when the invoice was not read again after the close. */
+export const HAND_BACK_NEVER_ARRIVED_NOT_READ =
+  "The app has not checked the invoice for another payment. Once the mistake is out of Xero, open the booking and choose Sync from Xero now.";
 
 /** The line the queue shows for a task an officer set aside. */
 export function setAsideLine(input: { on: string; byName: string | null; note: string }): string {

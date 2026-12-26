@@ -2434,7 +2434,8 @@ already dealt with = what was credited or handed back as late, or, when an earli
        as never arrived holds that key, :after:<the holder>
      + after one closed as never arrived, a holder of that key whose recorded payments are no longer all listed gives
        :changed:<the holder>: the total came round again as other money
-  same cash total again, the holder's payments all still listed -> nothing, whatever that task's status
+  same cash total again -> nothing, whatever that task's status: with no task closed as never arrived, even when the
+     payments changed; after one, while the holder's payments are all still listed
   cash not read in full, or no more than was handled -> nothing
   settled by the cancel, not proved by the receipts, more cash than they hold
   -> no task; a notice marker (`ib_late_cash_unproved`), one per payment, invoice and rising cash total
@@ -3138,11 +3139,12 @@ Reduce, the imported booking's credit) checks for that under its own locks
 before its claim and rolls back; a separate transaction then finishes the
 reopen under the reopen's own order (`lock(1)`, booking row, task re-read, a
 kept hand-back's Payment row, or a late transfer's whose receipt is still at 0,
-which gets its cents back; ALP-1136), with a claim guarded on OPEN and the
-outcome it read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
+which gets its cents back; ALP-1136), with a claim guarded on OPEN, the
+outcome and `neverArrivedReceiptCents` it read: the outcome and set-aside cleared, the close-out reversed, a reopen audit
 entry written. A never-arrived task a newer one has replaced goes back to
-DISMISSED instead, its debt withdrawn again and its receipt left at 0. The door then runs once more; if it finds another, the officer
-is asked to refresh and try again (409). See
+DISMISSED instead, its debt withdrawn again and its receipt left at 0; it names no
+officer as closing it, so no server puts it back again. The door then runs once
+more; if it finds another, the officer is asked to refresh and try again (409). See
 [`INV-PAY-175`](invariants/payment-and-settlement.md#inv-pay-175). Every other
 kind keeps its dismissal.
 

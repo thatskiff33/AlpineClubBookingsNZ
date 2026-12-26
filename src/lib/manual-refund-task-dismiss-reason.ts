@@ -4,7 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { completionMessage } from "@/lib/manual-refund-task-copy";
 import {
-  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_PAID_WAY_REQUIRED, type HandBackDismissReason,
+  HAND_BACK_DISMISS_NOTE_REQUIRED, HAND_BACK_DISMISS_REASON_MESSAGE, HAND_BACK_NEVER_ARRIVED_NOT_READ, HAND_BACK_PAID_WAY_REQUIRED, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { resolveManualRefundTask } from "@/lib/manual-refund-task-resolution";
 import { setAsideManualRefundTask } from "@/lib/manual-refund-task-set-aside";
@@ -55,10 +55,10 @@ export async function dismissHandBackWithReason(request: HandBackDismissRequest,
         recordedNightPrices: null, handedBackInCash: request.handedBackInCash, dismissReason: "paid-another-way" }, format);
       return { task, message: completionMessage(task, format) };
     }
-    default:
-      return {
-        task: await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format),
-        message: HAND_BACK_DISMISS_REASON_MESSAGE[request.reason],
-      };
+    default: {
+      const task = await resolveManualRefundTask({ taskId, resolution: "dismissed", note, actingMemberId, recordedNightPrices: null, dismissReason: request.reason }, format);
+      const message = HAND_BACK_DISMISS_REASON_MESSAGE[request.reason];
+      return { task, message: task.invoiceReadAgain === false ? `${message} ${HAND_BACK_NEVER_ARRIVED_NOT_READ}` : message };
+    }
   }
 }

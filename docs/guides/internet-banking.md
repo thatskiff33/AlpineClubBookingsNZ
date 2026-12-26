@@ -98,18 +98,20 @@ If the money was already sent back, dismiss it as **Already paid another way**;
 if you already added it as account credit by hand, as **Raised in error**. If the
 money was never there, because someone typed a payment in Xero by mistake,
 dismiss it as **The money never arrived** and fix the mistake in Xero too: the
-refund is cancelled and the payment comes out of the booking's records, so Net
-Collected no longer counts it. If a real payment arrives later, the app raises a
+refund is cancelled, and any payment recorded with it comes out of the booking's
+records, so Net Collected no longer counts it. If a real payment arrives later, the app raises a
 new task for it. If you have marked any of that transfer as paid back, the app
 refuses. You can put the task back if the money does turn up, unless a newer task
 already covers it.
 
 When you close the task the app reads the invoice from Xero again, so a real
-payment that has already replaced the mistake gets its task straight away. If
-Xero can't be reached at that moment, open the booking and choose **Sync from Xero
-now** later. For an older task, raised before the app recorded which payments it
-was for, the app waits until Xero next reports the invoice, or until you choose
-**Sync from Xero now**: take the mistake out of Xero first. The mistake may also
+payment that has already replaced the mistake gets its task straight away. The app
+tells you when it has not read the invoice: because Xero couldn't be reached, or
+because the task is an older one, raised before the app recorded which payments it
+was for. Take the mistake out of Xero, then open the booking and choose **Sync from
+Xero now**. If the first payment is also deleted and typed in again while the
+mistake is still in Xero, a new task for the mistake may appear: take the mistake
+out of Xero, then close that task the same way. The mistake may also
 have stopped the app clearing what the invoice still owed after the
 cancellation. The app doesn't try that again, so if the cancelled booking's
 invoice still shows an amount due, raise the credit note in Xero by hand.

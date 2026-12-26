@@ -11,7 +11,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, recordHandBackDismissal, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
-import { putNeverArrivedReceiptBack, refuseIfNewerLateCashTask, replacementLateCashTaskRaisedAt } from "@/lib/late-cash-never-arrived";
+import { newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
 import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
@@ -24,6 +24,7 @@ import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import { isBankRefundVoidFollowUpTask } from "@/lib/bank-refund-void-follow-up-key";
 import { bankTransferRefundPayee } from "@/lib/group-organiser-paid";
+import { REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { bankRefundVoidFollowUpReopenAfterCancelMessage, editRefundHandBackReopenAfterCancelMessage } from "@/lib/manual-refund-task-copy";
 import {
   MANUAL_PAYMENT_NOTE_MAX,
@@ -366,8 +367,8 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     if (!hasUnfinishedReopen(task)) return null;
     if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents != null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
     const unfinished = { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents };
-    const replacedAt = task.neverArrivedReceiptCents != null ? await replacementLateCashTaskRaisedAt(tx, task) : null;
-    if (replacedAt) return recloseReplacedLateCash(tx, journal, { task, unfinished, replacedAt, actingMemberId });
+    const replaced = task.neverArrivedReceiptCents != null && await newerLateCashTaskMayHoldMoneyOf(tx, task);
+    if (replaced) return recloseReplacedLateCash(tx, journal, { task, unfinished, actingMemberId });
     const claimed = await tx.manualRefundTask.updateMany({ where: unfinished, data: CLEARED_FOUR_WAY_STATE });
     if (claimed.count === 0) return null;
     await putNeverArrivedReceiptBack(tx, journal, task);
@@ -390,16 +391,17 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
  * ALP-1136 (`INV-PAY-186`): an older server put back a task closed as never arrived although a newer one may hold the
  * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
  * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
- * It is dated when that newer task was raised, not now: a later reopen looks for tasks raised since the close, and has
- * to find that one. The audit entry keeps the real time. Answers the task it closed, or null when another run did.
+ * No officer is named as closing it, because none did: no server, an older one included, puts such a task back again
+ * (`REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE`). The audit entry names who was acting. Answers the task it closed, or null
+ * when another run did.
  */
-async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, replacedAt, actingMemberId }: {
-  task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; replacedAt: Date; actingMemberId: string;
+async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, actingMemberId }: {
+  task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; actingMemberId: string;
 }): Promise<ReopenTask | null> {
   const outcome = ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR;
   const claimed = await tx.manualRefundTask.updateMany({
     where: unfinished,
-    data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: replacedAt, completedByMemberId: actingMemberId, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
+    data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date(), completedByMemberId: null, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
   });
   if (claimed.count === 0) return null;
   await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
@@ -452,7 +454,7 @@ async function reopenInTransaction(
   }
   if (task.completedByMemberId === null) {
     throw new ManualBookingPaymentError(
-      REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE,
+      task.neverArrivedReceiptCents == null ? REOPEN_ONLY_OFFICER_DISMISSAL_MESSAGE : REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, // ALP-1136: `recloseReplacedLateCash`
       409,
     );
   }

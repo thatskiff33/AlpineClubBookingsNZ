@@ -267,12 +267,13 @@ member is told the club will arrange their refund.
      checked the refund and closed it, never that it is being refunded.
    - **The money never arrived** (ALP-1136): only for a bank transfer that
      arrived after a cancellation. Xero showed a payment that was a mistake. The
-     refund owed is cancelled and the payment is set to nothing in this booking's
-     records, so Net Collected drops it. The app then checks the invoice in Xero
-    again. Fix the mistake in Xero as well. If the
-     money did arrive and you gave it back as account credit, choose **Raised in
-     error** instead. Refused once any of that transfer is marked paid back, or
-     when the app can't tell which payment the refund was for.
+     refund owed is cancelled, and any payment recorded with it is set to nothing
+     in this booking's records, so Net Collected drops it. The app then checks
+     the invoice in Xero again and tells you if it could not, or if the task is
+     too old for it to try. Fix the mistake in Xero as well. If the money did
+     arrive and you gave it back as account credit, choose **Raised in error**
+     instead. Refused once any of that transfer is marked paid back, or when the
+     app can't tell which payment the refund was for.
    - **Not now**: nothing is recorded in the money records and the task stays
      open, still counted as owed. The card shows "Set aside <date> by <name>:
      <note>" so the next person can see it was looked at.

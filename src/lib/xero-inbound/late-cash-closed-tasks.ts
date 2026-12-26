@@ -20,7 +20,7 @@
  * none was recorded, the cash may be new money, and the officers are told once.
  */
 import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus, type ManualRefundTaskKind } from "@prisma/client";
-import { type LateCashKeyAfter, laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
+import { isLaterTransfersTask, type LateCashKeyAfter, laterCashHandBackOccurrenceKey, listsEveryPaymentOf } from "@/lib/late-cash-task-marks";
 import type { LateCashClosedTaskNotice } from "@/lib/manual-settlement-reversal-event";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
 import { hasUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
@@ -81,14 +81,26 @@ export const approvedAppeals = (tasks: readonly LateCashTaskRow[]) => tasks.filt
 
 /** Whether the invoice still lists every payment it did when the task was raised. False when either list is unknown. */
 function stillListed(task: LateCashTaskRow, listedIds: readonly string[] | null): boolean {
-  return listedIds !== null && task.lateCashXeroPaymentIds.length > 0 && task.lateCashXeroPaymentIds.every((id) => listedIds.includes(id));
+  return listedIds !== null && listsEveryPaymentOf(task, listedIds);
 }
 
 const listedIdsOf = (cash: InvoiceCash) => cash.listedIds ?? null;
 
+/**
+ * The cents of a transfer that never arrived. Never less than its receipt held: a reopen may have lowered the task
+ * (`reopenForLess`), and the receipt left the books whole. An organisation's first receipt also held the invoice's
+ * corrections, which are no cash.
+ */
+function mistakeCents(task: LateCashTaskRow, listedCorrectionCents: number): number {
+  const receiptCents = (task.neverArrivedReceiptCents ?? 0) - (isLaterTransfersTask(task) ? 0 : listedCorrectionCents);
+  return Math.max(handBackRaisedCents(task), receiptCents);
+}
+
 /** Cents on the invoice that officers said never arrived, their payments all still listed: the mistake is still in Xero. */
-export function mistakeStillListedCents(tasks: readonly LateCashTaskRow[], cash: InvoiceCash): number {
-  return raisedCentsOf(tasks.filter((task) => isClosedAsNeverArrived(task) && stillListed(task, listedIdsOf(cash))));
+export function mistakeStillListedCents(tasks: readonly LateCashTaskRow[], cash: InvoiceCash, listedCorrectionCents: number): number {
+  return tasks
+    .filter((task) => isClosedAsNeverArrived(task) && stillListed(task, listedIdsOf(cash)))
+    .reduce((sum, task) => sum + mistakeCents(task, listedCorrectionCents), 0);
 }
 
 const closedAt = (task: LateCashTaskRow) => ({ id: task.id, createdAt: task.completedAt ?? task.createdAt });
@@ -104,6 +116,7 @@ function latestNeverArrivedTaskId(tasks: readonly LateCashTaskRow[]): string | n
 /** What the next key names when `holder` has this one, or null when the holder answers for the cash there now. */
 function pastHolder(holder: LateCashTaskRow, listedIds: readonly string[] | null): LateCashKeyAfter | null {
   if (isClosedAsNeverArrived(holder)) return { neverArrived: holder.id };
+  // One with no payments recorded cannot say, so it answers: owing nothing is the safe reading.
   return listedIds !== null && holder.lateCashXeroPaymentIds.length > 0 && !stillListed(holder, listedIds) ? { paymentsChanged: holder.id } : null;
 }
 

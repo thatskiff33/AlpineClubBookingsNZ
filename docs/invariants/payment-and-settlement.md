@@ -1416,9 +1416,9 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   captured), payment and journal recounted. Refused on other tasks, or when any
   of that receipt was paid back or it cannot be told. Then the invoice is read
   again, unless no ids were kept.
-- **The next full reading** takes the task's cents off the cash while all its
-  payments are listed. After that all the cash is owed, the key gaining `:after:`
-  and the task closed last, or that key's holder if never arrived too;
+- **The next full reading** takes the task's cents, or its receipt's if more, off
+  the cash while all its payments are listed. Then all is owed, the key gaining
+  `:after:` and the task closed last, or that key's holder if never arrived too;
   `:changed:` and the holder if its payments are not all listed. If only another
   recorded payment went, the mistake is owed again.
 - **"Raised in error" stays dealt with for ever**: credit may have been given by
@@ -1427,10 +1427,11 @@ the rule: it names sibling IDs so a change to one prompts checking the others.
   reason; again only for a payment no notice listed or, unlisted, a higher total.
 - **Reopening** restores the receipt before free cash is read. It is refused once
   a newer task no longer lists this one's payments; an older server's reopen is
-  then closed again, never paid.
+  closed again.
 - **Limits.** No backfill. A clearing note the mistake retired is not sent again.
-  An overpayment lowered and raised keeps its id. Deploy overlap: the migration's
-  row in `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
+  An overpayment lowered and raised keeps its id. A reading without ids owes a
+  listed mistake again. Deploy overlap: the migration's row in
+  `BLUE_GREEN_MIGRATION_SAFETY.tsv`.
 - Pinned by `late-cash-never-arrived.realdb.test.ts`,
   `late-cash-never-arrived.test.ts`, `late-cash-closed-tasks.test.ts`,
   `late-cash-reread.test.ts` and `listed-cash-ids.test.ts`.

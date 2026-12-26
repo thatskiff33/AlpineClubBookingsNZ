@@ -246,7 +246,8 @@ export async function oweLaterCashAfterCancel(
   const { payment, journal, invoice, cash, delivery } = input;
   if (!cash.complete) return null;
   const tasks = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
-  const bookingCashCents = cash.knownCents - input.otherBookingsCents - mistakeStillListedCents(tasks, cash);
+  const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
+  const bookingCashCents = cash.knownCents - input.otherBookingsCents - mistakeStillListedCents(tasks, cash, listedCorrectionCents);
   const receiptRows = await tx.paymentTransaction.findMany({
     where: { paymentId: payment.id },
     select: RECEIPT_SELECT,
@@ -254,7 +255,6 @@ export async function oweLaterCashAfterCancel(
   });
   const receipts = receiptsAsPutBack(tasks, receiptRows);
   const creditedCents = await sumInternetBankingMintedCentsForBookings(tx, [payment.bookingId]);
-  const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
   let alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
   if (alreadyHandledCents === null) {
     const noticed = (await lateCashNoticesOf(tx, payment)).filter((notice) => !notice.closedTask);

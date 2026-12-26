@@ -25,6 +25,10 @@ export const LATE_CASH_AFTER_NEVER_ARRIVED_MARK = ":after:";
  */
 const LATE_CASH_PAYMENTS_CHANGED_MARK = ":changed:";
 
+/** Whether an invoice's listed payments include every one a task recorded. False when the task recorded none. */
+export const listsEveryPaymentOf = (task: { lateCashXeroPaymentIds: readonly string[] }, listedIds: readonly string[]): boolean =>
+  task.lateCashXeroPaymentIds.length > 0 && task.lateCashXeroPaymentIds.every((id) => listedIds.includes(id));
+
 /** The task a key names, and why. */
 export type LateCashKeyAfter = { neverArrived: string } | { paymentsChanged: string };
 
