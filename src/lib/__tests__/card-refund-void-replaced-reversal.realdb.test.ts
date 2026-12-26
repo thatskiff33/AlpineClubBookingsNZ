@@ -25,6 +25,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { cardRefundVoidRaceFixture, type CardRefundVoidRaceFixture } from "./support/card-refund-void-race-fixture";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { backendPid, untilBlockedBy } from "./support/race-lock-waits";
 import { raceSession } from "./support/race-session-double";
 
 // The harness's one `@/lib/auth` double: the resolve route reads the officer's session from it.
@@ -353,6 +354,22 @@ let notesInXero: Map<string, { cents: number; live: boolean }>;
       expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", xeroObjectId: FIRST });
       expect(await rowOf(rowId)).toMatchObject({ status, xeroObjectId, xeroObjectNumber, manuallyResolvedAt, manuallyResolvedReason });
       expect(await audits(rowId)).toContainEqual({ outcome: "success", metadata: expect.objectContaining({ previousStatus: "SUCCEEDED", replacesVoidedInvoice: true }) });
+    });
+
+    it("MUTATION: another writer changes the finished row, its status and mark as they were, between the claim's read and its write: nothing is recorded", async () => {
+      const { rowId } = await madeByTheApp();
+      await voided(FIRST);
+      const second = madeInXero(SECOND);
+      let pressed!: ReturnType<typeof answer>;
+      await f.prisma.$transaction(async (tx) => {
+        await tx.xeroSyncOperation.update({ where: { id: rowId }, data: { correlationKey: `${P}-other-writer`, updatedAt: new Date(FROZEN_AT.getTime() + 5_000) } });
+        pressed = answer(rowId, second);
+        await untilBlockedBy(f.prisma, [await backendPid(tx)]);
+      }, { timeout: 20_000 });
+      expect(await pressed).toMatchObject({ status: 409, text: expect.stringContaining("changed while it was being resolved") });
+      expect(await onRecord()).toEqual([{ xeroObjectId: FIRST, active: false, status: "VOIDED" }]);
+      expect(await rowOf(rowId)).toMatchObject({ status: "SUCCEEDED", correlationKey: `${P}-other-writer`, manuallyResolvedAt: null });
+      expect(await audits(rowId)).not.toContainEqual(expect.objectContaining({ outcome: "success" }));
     });
 
     it("MUTATION: a live one takes no number, a voided one no \"none was made\", and the ordinary resolve still refuses a finished row", async () => {
