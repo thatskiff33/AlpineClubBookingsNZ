@@ -23,7 +23,7 @@ import { asRecord } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
 import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
-import { sendThroughSupplementaryInvoiceGate, unsentStamp, stopIfOwnSendIsTooOld } from "@/lib/xero-supplementary-invoice-send-gate";
+import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import {
   buildXeroIdempotencyKey,
   completeXeroSyncOperation,

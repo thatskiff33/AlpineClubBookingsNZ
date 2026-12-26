@@ -156,7 +156,7 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
   const decide = async (tx: Prisma.TransactionClient) => {
     const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
     await lockSupplementaryInvoiceAnchors(tx, { bookingId: send.bookingId, billedChangeIds: send.billedChangeIds, mayRecordUnnamedCapture: false });
-    const row = await tx.xeroSyncOperation.findFirst({ where: own, });
+    const row = await tx.xeroSyncOperation.findFirst({ where: own });
     if (!row) return { stop: CLAIM_ENDED_REASON };
 
     if (send.organiserExtraChangeId && (await organiserExtraWaivedBeforeRaised(tx, send.organiserExtraChangeId))) {
