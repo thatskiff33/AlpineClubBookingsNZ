@@ -1521,25 +1521,25 @@ a copy in an old database backup, with its key, would go on working. So a
 turn-off, a password save, or a finished sign-in to another account or to
 Microsoft, that drops a stored Google grant asks Google to revoke it.
 
-- **After the commit.** The token is read under the settings row's lock, before
-  it is deleted. Google is asked once, only when that transaction has committed,
-  with no lock held and five seconds at most.
-- **The change stands whatever Google answers.** Only an HTTP 200 counts as
-  confirmed. The audit row, which names the account, and the screen say which.
-  Not confirmed, or a token that could not be read, tells the administrator to
-  remove the access at Google. No audit row of the answer means not confirmed.
+- **Only the live site** (`INV-CONFIG-003`). A restored copy holds the live
+  site's grant, so a copy or an undeclared site never asks, and says so.
+- **After the commit.** The token is read under the settings row's lock before
+  it is deleted. Google is asked once, with no lock held and five seconds at
+  most.
+- **The change stands whatever Google answers.** Only an HTTP 200 is confirmed.
+  The audit row, which names the account, and the screen say which. Otherwise,
+  or if the token is unreadable, the administrator is told to remove the access
+  at Google. No audit row means not confirmed.
 - **Never for the same account.** Google revokes an account's whole grant to a
-  Google Cloud project, whichever app holds it, so when the same address signed
-  in again nothing is revoked and the screen says so.
+  Google Cloud project, whichever app holds it, so when the same address signs
+  in again nothing is revoked, and the screen says so.
 - **The token** goes in the request body only: never an address, a log, an
   audit row or an error.
-- **Limits.** Not revoked: a sign-in that lost its claim here (its token was
-  never stored, and may share a live grant), and a grant a database restore
-  replaces. A new access may be cancelled, until signing in again, when Google
-  has renamed the account, or it reconnects while a revocation is under way.
+- **Limits.** Not revoked: a sign-in that lost its claim here (its token may
+  X
 - **Microsoft** offers no equivalent, so the club removes that access itself.
 
-Google's rule is in
-[its OAuth guide, "Revoking a token"](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
+Google's rule:
+["Token revocation"](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
 Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-config.test.ts`,
 `bounce-mailbox-sign-in.test.ts` and `bounce-mailbox.realdb.test.ts`.

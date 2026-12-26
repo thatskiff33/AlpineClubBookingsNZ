@@ -4,5 +4,6 @@
   turned off, or a password, another Google account or Microsoft replaces the
   Google sign-in, the site asks Google to cancel the earlier access and says
   whether Google confirmed. If Google does not confirm, the change still goes
-  ahead and the card says how to remove the access yourself. Microsoft offers
-  no way to do this, so its steps are unchanged. Nothing to do after upgrading.
+  ahead and the card says how to remove the access yourself. A copy of the live
+  site never asks, so it cannot cut the live site off. Microsoft offers no way
+  to do this, so its steps are unchanged. Nothing to do after upgrading.

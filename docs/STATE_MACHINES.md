@@ -5083,7 +5083,8 @@ any -> (turn-off) no mailbox
 A step out of `GOOGLE`, or to another Google account, asks Google to cancel the
 earlier access once the change has committed. The answer never undoes the
 change; it is only audited and shown. The same Google account signing in again
-asks nothing (`INV-INT-056`).
+asks nothing, and neither does a site not declared as the club's live one
+(`INV-INT-056`).
 
 Starting a sign-in changes none of these: it stores a pending sign-in beside
 whatever is read now, which keeps working until the finish. The pending

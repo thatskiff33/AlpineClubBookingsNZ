@@ -211,9 +211,12 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
   });
 
-  it("says Google confirmed, without an alert", async () => {
-    await turnOff("cancelled");
-    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled)).toBeInTheDocument();
+  it.each([
+    ["Google confirmed", "cancelled"],
+    ["Google was not asked, because this may be a copy", "not-live-site"],
+  ] as const)("says %s, without an alert", async (_label, access) => {
+    await turnOff(access);
+    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS[access])).toBeInTheDocument();
     expect(alerts()).toEqual([]);
   });
 

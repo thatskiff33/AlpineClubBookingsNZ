@@ -3,10 +3,11 @@ import "server-only";
 import type { BounceMailboxSettings, Prisma } from "@prisma/client";
 
 import { createAuditLog } from "@/lib/audit";
+import { getEnvironmentRole } from "@/lib/environment-role";
 import { readIntegrationCredentialRow } from "@/lib/integration-credentials";
 import logger from "@/lib/logger";
 import { revokeGoogleGrant, type ProviderFetch } from "./bounce-mailbox-oauth";
-import { GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY, type BounceMailboxGoogleAccess } from "./bounce-mailbox-oauth-shared";
+import { GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY } from "./bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_PROVIDER,
   BOUNCE_MAILBOX_REFRESH_TOKEN_KEY,
@@ -26,12 +27,16 @@ import {
  *    with no lock held. The stored token is already gone, so nothing Google
  *    does or fails to do can bring it back or undo the change.
  *
+ * Only the club's declared live site asks (`INV-CONFIG-003`). A copy restored
+ * from the live database holds the live site's own grant, and Google cancels a
+ * grant for every site that uses it.
+ *
  * The token stays in this process's memory between the two, and goes nowhere
  * but the body of the one request.
  */
 
-/** Said in the change's own audit row, which commits before Google is asked; `cancelGoogleGrant` writes the answer. */
-export const GOOGLE_ACCESS_CANCEL_NEXT = "earlier Google sign-in removed, asking Google to cancel its access next";
+/** Said in the change's own audit row, which commits before `cancelGoogleGrant` runs and writes a row of its own. */
+export const GOOGLE_ACCESS_CANCEL_NEXT = "earlier Google sign-in removed, what became of its access at Google is recorded next";
 
 export type StoredGoogleGrant = {
   /** The mailbox it reads: which Google account to look in, for a person. */
@@ -56,38 +61,62 @@ export async function readStoredGoogleGrant(
   return { address: row.username, refreshToken: stored.status === "configured" ? stored.value : null };
 }
 
+/** What each result writes in the audit log. */
+const AUDITED = {
+  "cancelled": {
+    severity: "info",
+    outcome: "success",
+    summary: "Cancelled the bounce mailbox's earlier access at Google",
+  },
+  "not-confirmed": { severity: "important", outcome: "failure", summary: GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY },
+  "not-live-site": {
+    severity: "important",
+    outcome: "blocked",
+    summary: "Did not ask Google to cancel the bounce mailbox's earlier access",
+  },
+} as const;
+
+/** The result, and the reason the audit row gives for it. */
+async function askGoogle(
+  { refreshToken }: StoredGoogleGrant,
+  fetchImpl?: ProviderFetch,
+): Promise<{ access: keyof typeof AUDITED; reason: string }> {
+  // Asked first, so a copy that cannot read the token does not send anyone to Google to remove the live site's access.
+  if ((await getEnvironmentRole()) !== "PRODUCTION") {
+    return { access: "not-live-site", reason: "not asked: this site is not confirmed as the club's live site" };
+  }
+  if (refreshToken === null) return { access: "not-confirmed", reason: "not asked: the saved access could not be read" };
+  return (await revokeGoogleGrant(refreshToken, fetchImpl))
+    ? { access: "cancelled", reason: "Google confirmed" }
+    : { access: "not-confirmed", reason: "Google did not confirm" };
+}
+
 /**
- * Ask Google to cancel a grant whose stored token is already deleted, and
- * record whether it confirmed. Never throws: the change it follows has
- * committed, and must not be reported as failed.
+ * On the live site, ask Google to cancel a grant whose stored token is already
+ * deleted, and record whether it confirmed. Never throws: the change it
+ * follows has committed, and must not be reported as failed.
  */
 export async function cancelGoogleGrant(params: {
   grant: StoredGoogleGrant;
   memberId: string;
   fetchImpl?: ProviderFetch;
-}): Promise<BounceMailboxGoogleAccess> {
+}): Promise<keyof typeof AUDITED> {
   const { grant, memberId } = params;
-  const confirmed = grant.refreshToken !== null && (await revokeGoogleGrant(grant.refreshToken, params.fetchImpl));
-  const result = confirmed
-    ? "Google confirmed"
-    : grant.refreshToken === null
-      ? "not asked: the saved access could not be read"
-      : "Google did not confirm";
+  const { access, reason } = await askGoogle(grant, params.fetchImpl);
+  const { severity, outcome, summary } = AUDITED[access];
   await createAuditLog({
     action: "email.bounce_mailbox.google_access_cancel",
     category: "admin",
-    severity: confirmed ? "info" : "important",
-    outcome: confirmed ? "success" : "failure",
+    severity,
+    outcome,
     memberId,
     actorMemberId: memberId,
     entityType: "BounceMailboxSettings",
     entityId: BOUNCE_MAILBOX_SETTINGS_ID,
-    summary: confirmed
-      ? "Cancelled the bounce mailbox's earlier access at Google"
-      : GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY,
-    details: `mailbox ${grant.address ?? "unknown"}; ${result}`,
+    summary,
+    details: `mailbox ${grant.address ?? "unknown"}; ${reason}`,
   }).catch((err: unknown) => {
-    logger.error({ err, confirmed }, "Failed to record whether Google cancelled a bounce mailbox's access (ALP-1172)");
+    logger.error({ err, access }, "Failed to record what became of a bounce mailbox's access at Google (ALP-1172)");
   });
-  return confirmed ? "cancelled" : "not-confirmed";
+  return access;
 }

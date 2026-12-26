@@ -44,8 +44,9 @@
  */
 import { readFileSync } from "node:fs";
 import type { Prisma } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ENVIRONMENT_ROLE_ENV_VAR } from "@/lib/environment-role-declaration";
 import { assertSafeRaceDbUrl } from "../../__tests__/support/race-db-url";
 
 vi.mock("server-only", () => ({}));
@@ -158,6 +159,9 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     resetCache();
   });
 
+  // Undoes `asLiveSite`, so no other test runs as the club's live site.
+  afterEach(() => vi.unstubAllEnvs());
+
   afterAll(async () => {
     await cleanUp();
     await prisma.auditLog.deleteMany({ where: { memberId: adminId } });
@@ -166,6 +170,8 @@ let oauth: typeof import("../bounce-mailbox-oauth");
     else process.env.AUTH_SECRET = savedAuthSecret;
   });
 
+  /** Declare the club's live site: only it asks Google to cancel an access (`INV-CONFIG-003`). */
+  const asLiveSite = () => vi.stubEnv(ENVIRONMENT_ROLE_ENV_VAR, "production");
   /** Google's revocation endpoint, stubbed: it confirms. */
   const googleConfirms = () => vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 200 }));
 
@@ -412,6 +418,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("connects a Google mailbox once through the real credential store, and a password save removes it (#5518)", async () => {
+    asLiveSite();
     const actor = { kind: "admin", memberId: adminId } as const;
     await nameMailbox();
     const idToken = `e30.${Buffer.from(JSON.stringify({ email: `${P}-bounces@club.example.org`, email_verified: true })).toString("base64url")}.sig`;
@@ -595,6 +602,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("asks Google once when two administrators turn one mailbox off together, holding no lock while it answers (ALP-1172)", async () => {
+    asLiveSite();
     const actor = { kind: "admin", memberId: adminId } as const;
     await (await startedSignIn(actor))();
     const release = await holdSettingsRow();
@@ -621,6 +629,7 @@ let oauth: typeof import("../bounce-mailbox-oauth");
   });
 
   it("stores nothing when a turn-off lands while the job is refreshing the access (ALP-1172)", async () => {
+    asLiveSite();
     const actor = { kind: "admin", memberId: adminId } as const;
     await (await startedSignIn(actor))();
     resetCache();

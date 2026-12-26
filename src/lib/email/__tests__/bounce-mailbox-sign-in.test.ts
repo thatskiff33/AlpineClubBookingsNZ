@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { declareEnvironmentRole, expectEnvironmentRolePremise } from "@/lib/__tests__/helpers/environment-role";
 
 /**
  * #5518 (INV-INT-052): connecting a Google or Microsoft bounce mailbox, with
@@ -40,7 +42,7 @@ const tx = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/prisma", () => ({ prisma: { environmentSafetySettings: { findUnique: async () => null } } }));
 vi.mock("@/lib/integration-credentials", () => ({
   withCredentialTransaction: async (_providers: unknown, work: (client: typeof tx) => Promise<unknown>) => work(tx),
   readIntegrationCredentialRow: async (_db: unknown, _provider: string, key: string) =>
@@ -422,6 +424,13 @@ describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
   const REVOKE = "https://oauth2.googleapis.com/revoke";
   const MICROSOFT = { provider: "MICROSOFT", clientId: "ms-app", tenant: null, folder: "INBOX" } as const;
 
+  // Only the club's declared live site asks Google (INV-CONFIG-003).
+  beforeEach(async () => {
+    declareEnvironmentRole("production");
+    await expectEnvironmentRolePremise("PRODUCTION");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   function connectedAs(address: string) {
     state.row = { signIn: "GOOGLE", username: address, folder: "INBOX", oauthClientId: DRAFT.clientId, oauthTenant: null };
     state.credentials["oauth-refresh-token"] = { status: "configured", value: EARLIER, version: "r1" };
@@ -483,6 +492,15 @@ describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
     await expect(reconnect(DRAFT, fetchImpl)).resolves.toMatchObject({ googleAccess: "not-confirmed" });
     expect(state.row).toMatchObject({ signIn: "GOOGLE", username: "new@club.example.org" });
     expect(JSON.stringify(mocks.createAuditLog.mock.calls.map(([row]) => row))).not.toContain(EARLIER);
+  });
+
+  it("connects on a copy without asking Google, which may be the live site's access too", async () => {
+    declareEnvironmentRole("non-production");
+    connectedAs("old@club.example.org");
+    const { revoked, fetchImpl } = provider("new@club.example.org");
+    await expect(reconnect(DRAFT, fetchImpl)).resolves.toMatchObject({ googleAccess: "not-live-site" });
+    expect(revoked).toEqual([]);
+    expect(state.row).toMatchObject({ signIn: "GOOGLE", username: "new@club.example.org" });
   });
 
   it("cancels nothing for a finish that lost to another change", async () => {

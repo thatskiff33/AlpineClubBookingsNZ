@@ -628,7 +628,8 @@ for recipients, data flows and enablement; they do not keep recipient lists.
   working once Google confirms. It does not when Google does not confirm, or
   when the same Google account signed in again, which keeps its grant; nor for
   Microsoft, which offers no equivalent. The club removes those at the
-  provider.
+  provider. Only the declared live site asks (`INV-CONFIG-003`): a restored copy
+  holds the live site's grant and must not be able to end it.
 - `stripe` — secret key, publishable key, webhook signing secret (#2082).
 - `google` — OAuth client id and secret, plus a non-secret `verified_at`
   marker (#2087).

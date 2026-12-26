@@ -225,6 +225,9 @@ export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
   "not-confirmed":
     `Google did not confirm that this site's earlier access to a mailbox is cancelled. Remove it yourself: find “${GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY}” in the audit log, sign in to the Google account it names, go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app. If there is a second new entry, do the same for its account.`,
+  // A copy of the live site's data holds the live site's access, so only the declared live site asks (`INV-CONFIG-003`).
+  "not-live-site":
+    `Google was not asked to cancel the earlier access, because this site is not confirmed as your club's live site, and cancelling could stop the live site reading the mailbox. If no other site uses that access, remove your club's app at ${GOOGLE_APP_ACCESS_PAGE}.`,
   // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
   "kept-same-account":
     `The earlier access for this Google account was not cancelled, because that could cancel this new sign-in too. If you changed to an app in a different Google Cloud project, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,

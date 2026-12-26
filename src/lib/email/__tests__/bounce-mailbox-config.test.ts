@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { declareEnvironmentRole, expectEnvironmentRolePremise } from "@/lib/__tests__/helpers/environment-role";
 
 /**
  * #5517 (INV-INT-048): the bounce mailbox's server and password move as one
@@ -56,6 +58,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     $transaction: vi.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     bounceMailboxSettings: { findUnique: tx.bounceMailboxSettings.findUnique, updateMany: mocks.updateMany },
+    environmentSafetySettings: { findUnique: async () => null },
   },
 }));
 vi.mock("@/lib/integration-credentials", () => ({
@@ -442,9 +445,16 @@ describe("a Google or Microsoft mailbox (#5518)", () => {
 /**
  * ALP-1172 (INV-INT-056): a turn-off, or a password saved over a Google
  * sign-in, asks Google to cancel the access once everything stored has gone,
- * and says whether Google confirmed. Google is stubbed throughout.
+ * and says whether Google confirmed. Google is stubbed throughout. Only the
+ * club's declared live site asks, so that is what these tests declare.
  */
 describe("cancelling a Google mailbox's access at Google (ALP-1172)", () => {
+  beforeEach(async () => {
+    declareEnvironmentRole("production");
+    await expectEnvironmentRolePremise("PRODUCTION");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   const TOKEN = ["1", "/", "/0fake", "-stored-token"].join("");
   const ACCESS_CANCEL = "email.bounce_mailbox.google_access_cancel";
 
@@ -519,6 +529,29 @@ describe("cancelling a Google mailbox's access at Google (ALP-1172)", () => {
     expect(state.credentials).toEqual({});
     expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: ACCESS_CANCEL, outcome: "failure", details: expect.stringContaining("not asked") }),
+    );
+  });
+
+  // A restored copy holds the live site's own access, readable or not (INV-CONFIG-003).
+  it.each([
+    ["a copy", "non-production", "configured"],
+    ["a copy that cannot read the saved access", "non-production", "needs_reentry"],
+    ["a site nobody has declared", "", "configured"],
+  ])("removes everything on %s without asking Google, and does not say the access must be removed", async (_label, role, status) => {
+    declareEnvironmentRole(role);
+    connected();
+    state.credentials["oauth-refresh-token"] = { status, value: TOKEN };
+    const { asked, fetchImpl } = google(confirms);
+    await expect(turnOff(fetchImpl)).resolves.toEqual({ googleAccess: "not-live-site" });
+    expect(asked).toEqual([]);
+    expect(state.row).toBeNull();
+    expect(state.credentials).toEqual({});
+    expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: ACCESS_CANCEL,
+        outcome: "blocked",
+        details: `mailbox ${DRAFT.username}; not asked: this site is not confirmed as the club's live site`,
+      }),
     );
   });
 

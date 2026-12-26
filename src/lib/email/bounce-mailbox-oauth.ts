@@ -261,7 +261,7 @@ const GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
 
 /**
  * Ask Google to cancel the grant behind a refresh token (ALP-1172), as
- * "Revoking a token" describes:
+ * "Token revocation" describes:
  * https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke
  * True only for its documented success, an HTTP 200. Never throws, and reads
  * nothing of the answer but its status.

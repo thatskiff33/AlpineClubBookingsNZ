@@ -294,9 +294,10 @@ async function isBeingFinished(state: string | null): Promise<boolean> {
 
 /**
  * Finish a sign-in the provider sent back. Returns the provider, the account
- * now read and what became of any Google access it replaced; throws `BounceMailboxSignInFailure` with the screen's
- * reason. `providerError` is the provider's own `error` parameter, present
- * when the person cancelled or the provider refused.
+ * now read and what became of any Google access it replaced; throws
+ * `BounceMailboxSignInFailure` with the screen's reason. `providerError` is
+ * the provider's own `error` parameter, present when the person cancelled or
+ * the provider refused.
  */
 export async function completeBounceMailboxSignIn(params: {
   state: string | null;
