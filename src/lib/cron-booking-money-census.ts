@@ -21,8 +21,9 @@
  *   summary keeps known-class instances apart from drift
  *   (`booking-money-census-summary.ts`), and the Stuck States page shows them
  *   as an info item awaiting acknowledgement, not as an emergency;
- * - each drift finding (a census class on a booking) is alerted ONCE, the
- *   first night it is seen, under a once-ever key;
+ * - each drift finding (a census class on a booking, or one refund debt below
+ *   zero or out of balance between its members) is alerted ONCE, the first night it is seen,
+ *   under a once-ever key;
  * - a night with no new drift sends nothing.
  *
  * ONE EMAIL PER NIGHT. The new drift findings go out together under a digest key

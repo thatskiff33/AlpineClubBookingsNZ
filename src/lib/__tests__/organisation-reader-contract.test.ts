@@ -468,6 +468,9 @@ const DECLARED_FILES: Record<string, string> = {
     "writes the debtor columns the plan built and checks a leg names its earlier obligation's debtor; it decides nothing about a school",
   "src/lib/member-money/internal/application-state.ts":
     "matches a source's currency and member or organisation debtor to its obligation's before applying money",
+  // #5668: the nightly check reads a page of refund debts as `readMemberMoneyApplicationState` gives them, debtor included.
+  "src/lib/member-money/internal/application-read.ts":
+    "carries each refund debt's member or organisation debtor column as it is stored, to fill the shared ApplicationObligation shape; it decides nothing about a school",
   // #4516 (Ledger M4b): receipts name the booking's owner as debtor, as the doors do.
   "src/lib/member-money/internal/booking-journal-read.ts":
     "bookingOwnerDebtor maps the booking's owner, member or organisation, through bookingOwnerProviderMetadata onto the receivable's debtor; one helper for the doors and the receipts",
