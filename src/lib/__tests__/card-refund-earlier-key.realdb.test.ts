@@ -844,7 +844,7 @@ async function resentTwice(debt: Debt) {
       ] as const)("while a booking of a group that is %s, paid for by the organiser: %s, is not cancelled and no refund is stored for it, owes %j when the app's own fails", async (status, organiserSettled, owed) => {
         const { debt, provider, own } = await refundedTwice("before");
         const [host, group] = [`${debt.id}-host`, `${debt.id}-group`];
-        await createHistoryBooking(db, names, host, {});
+        await createHistoryBooking(db, names, host, { payment: null });
         await db.groupBooking.create({ data: { id: group, organiserBookingId: host, organiserMemberId: names.memberId, joinCode: group, paymentMode: organiserSettled ? "ORGANISER_PAYS" : "EACH_PAYS_OWN", status } });
         if (organiserSettled) await db.groupBookingSettlement.create({ data: { id: `${debt.id}-settlement`, groupBookingId: group, source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: CHARGED } });
         await db.booking.update({ where: { id: debt.id }, data: { parentBookingId: host, organiserSettled, status: "PAID" } });
