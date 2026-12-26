@@ -724,7 +724,7 @@ attempt's claim. Two callers can share one row (#1354).
   (#4374): the mark stays; a recorded object alerts once per
   operation after commit, re-sent until out (`INV-INT-042`).
   Late notes under `INV-INT-028` and `INV-INT-034` keep out: audited and
-  alerted. A reversal's skip and PARTIAL do too (`keepResolvedByHand`).
+  alerted. A reversal's skip and PARTIAL keep out (`keepResolvedByHand`).
 - **A refused write leaves the row:** null; the outbox counts refused
   failures skipped. A missing row throws, or logs if guarded. A
   success refused for a later claim records its links, warned.

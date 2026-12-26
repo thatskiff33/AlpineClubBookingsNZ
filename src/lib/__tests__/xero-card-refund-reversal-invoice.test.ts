@@ -394,7 +394,8 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     expect(said.map((message) => message.includes("Record its replacement"))).toEqual([false, true]);
     // There the invoice Xero gave this run may be the live one: it is named, and Retry is offered only once none is.
     expect(said.map((message) => message.includes("(Xero id inv-late, "))).toEqual([false, true]);
-    expect(said[1]).toMatch(/only if none is live, press Retry/i);
+    // The panel shows only a message's first 200 characters.
+    expect(said[1].slice(0, 200)).toMatch(/Record its replacement.*only if none is live, press Retry/i);
 
     mocks.fail.mockClear();
     for (const outcome of ["same-invoice", "resolved-by-hand"] as const) {

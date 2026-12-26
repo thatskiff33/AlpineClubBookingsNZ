@@ -2352,12 +2352,8 @@ export async function processQueuedXeroOutboxOperations(options?: {
           syncOperation: claimed,
           createdByMemberId: queuedOperation.createdByMemberId ?? undefined,
         });
-      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) { // #4369: a failed card refund's money back in the Stripe account.
-        const ran = await createXeroCardRefundReversalInvoice({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined });
-        if (ran === REVERSAL_RUN_STOOD_DOWN) { // ALP-1160: an officer answered the row while this run was out, and it wrote nothing.
-          result.skipped += 1;
-          continue;
-        }
+      } else if (payload?.queueType === XERO_OUTBOX_CARD_REFUND_REVERSAL_INVOICE_TYPE) { // #4369: a failed card refund's money back in the Stripe account. ALP-1160: skipped where the row was an officer's or another run's by then.
+        if ((await createXeroCardRefundReversalInvoice({ syncOperation: claimed, createdByMemberId: queuedOperation.createdByMemberId ?? undefined })) === REVERSAL_RUN_STOOD_DOWN) { result.skipped += 1; continue; }
       } else if (isStripeXeroPostingPayload(payload) && queuedOperation.localId) { // #4997: a Stripe fee, payout or return, read from its posting record.
         await runStripeXeroPostingOperation(claimed, payload, queuedOperation.localId);
       } else if (payload?.queueType === XERO_OUTBOX_ADDITIONAL_CAPTURE_RECEIPT_TYPE) {
