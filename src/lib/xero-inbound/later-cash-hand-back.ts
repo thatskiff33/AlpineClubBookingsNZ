@@ -43,7 +43,7 @@ import { storedShortBookingId } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
 import { retirePendingClearingNote } from "@/lib/invoice-clearing-note-evidence";
-import { isLateCashTask, laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
+import { isLateCashTask } from "@/lib/late-cash-task-marks";
 import logger from "@/lib/logger";
 import { HAND_BACK_DISMISS_REASON_COPY } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { isCancellationOwnHandBack } from "@/lib/manual-refund-task-hand-back-population";
@@ -71,11 +71,13 @@ import {
   isDismissed,
   LATE_CASH_TASK_SELECT,
   type LateCashTaskRow,
-  latestNeverArrivedTaskId,
+  nextLaterCashOccurrenceKey,
   mistakeStillListedCents,
   raisedCentsOf,
+  receiptsAsPutBack,
   restingOnClosedTasks,
   restingStillToTell,
+  toldPaymentGone,
 } from "@/lib/xero-inbound/late-cash-closed-tasks";
 import { lateCashNoticesOf, recordLateCashNoticeInTransaction } from "@/lib/xero-inbound/late-cash-notice";
 import type { AppliedCreditNote, InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
@@ -244,11 +246,12 @@ export async function oweLaterCashAfterCancel(
   if (!cash.complete) return null;
   const tasks = await tx.manualRefundTask.findMany({ where: { bookingId: payment.bookingId, paymentId: payment.id }, select: LATE_CASH_TASK_SELECT });
   const bookingCashCents = cash.knownCents - input.otherBookingsCents - mistakeStillListedCents(tasks, cash);
-  const receipts = await tx.paymentTransaction.findMany({
+  const receiptRows = await tx.paymentTransaction.findMany({
     where: { paymentId: payment.id },
     select: RECEIPT_SELECT,
     orderBy: [...LEDGER_ROWS_OLDEST_FIRST],
   });
+  const receipts = receiptsAsPutBack(tasks, receiptRows);
   const creditedCents = await sumInternetBankingMintedCentsForBookings(tx, [payment.bookingId]);
   const listedCorrectionCents = sumCents(input.listedCorrections.map((note) => note.appliedCents));
   let alreadyHandledCents = lateCashHandledCents({ creditedCents, tasks, receipts });
@@ -276,7 +279,7 @@ export async function oweLaterCashAfterCancel(
     }
     alreadyHandledCents = held.provedCents;
   }
-  const occurrenceKey = laterCashHandBackOccurrenceKey(payment.id, cash.knownCents, latestNeverArrivedTaskId(tasks));
+  const occurrenceKey = nextLaterCashOccurrenceKey(tasks, payment.id, cash.knownCents);
   const cents = tasks.some((task) => task.occurrenceKey === occurrenceKey) ? 0 : Math.max(0, bookingCashCents - alreadyHandledCents);
   const resting = restingOnClosedTasks({ tasks, cash, cashCents: bookingCashCents, handledCents: alreadyHandledCents });
   if (resting) {
@@ -291,7 +294,7 @@ export async function oweLaterCashAfterCancel(
         justRecordedCents: 0,
         otherInvoice: false,
         sharedInvoice: sharesInvoice(delivery, payment.id),
-        closedTask: { ...resting, raisedCents: cents },
+        closedTask: { ...resting, raisedCents: cents, toldPaymentGone: toldPaymentGone(resting, told) },
       });
     }
   }

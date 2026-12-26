@@ -20,7 +20,7 @@
  * the reconcile re-takes the Payment row it holds.
  */
 import { ManualRefundTaskStatus, PaymentStatus, PaymentTransactionKind, PaymentSource, type Prisma } from "@prisma/client";
-import { LATE_CASH_AFTER_NEVER_ARRIVED_MARK, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
+import { isLaterTransfersTask, LATE_CASH_AFTER_NEVER_ARRIVED_MARK, LATER_CASH_HAND_BACK_KEY_PREFIX } from "@/lib/late-cash-task-marks";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { handBackRaisedCents } from "@/lib/manual-refund-task-hand-back-journal";
@@ -43,8 +43,6 @@ type LateCashTask = {
 
 /** What the task's claim records: the receipt's cents before they are taken out, or 0 when the task wrote none. */
 export type NeverArrivedReceipt = { receiptId: string | null; cents: number };
-
-const isLaterTransfersTask = (task: Pick<LateCashTask, "occurrenceKey">) => task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false;
 
 const receiptUnknown = () => new ManualBookingPaymentError(HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, 409);
 
@@ -130,19 +128,32 @@ export async function putNeverArrivedReceiptBack(
 }
 
 /**
- * Refuses to put a task back when one raised since it was closed may be for the
- * same money. A task raised after a close as never arrived says so in its key; one
- * raised before it was sized with this task counted, so both can stand.
+ * Whether a task raised since this one was closed as never arrived may hold the
+ * same money, so the two can't both be owed. One that lists every payment this
+ * task recorded was sized with this task's cents taken off, so both can stand.
+ * One that does not, or that an older server raised (it records none), may be the
+ * real transfer. Its key naming this task counts whatever the two clocks say. An
+ * older server's reopen clears `completedAt`: then every task raised after this
+ * one is asked.
  */
-export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, task: { id: string; paymentId: string | null; completedAt: Date | null }): Promise<void> {
-  if (task.paymentId === null || task.completedAt === null) return;
-  const newer = await tx.manualRefundTask.count({
+export async function hasReplacementLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<boolean> {
+  if (task.paymentId === null) return false;
+  const since = await tx.manualRefundTask.findMany({
     where: {
       paymentId: task.paymentId,
       id: { not: task.id },
-      createdAt: { gte: task.completedAt },
-      occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX, contains: LATE_CASH_AFTER_NEVER_ARRIVED_MARK },
+      occurrenceKey: { startsWith: LATER_CASH_HAND_BACK_KEY_PREFIX },
+      OR: [{ occurrenceKey: { endsWith: `${LATE_CASH_AFTER_NEVER_ARRIVED_MARK}${task.id}` } }, { createdAt: { gte: task.completedAt ?? task.createdAt } }],
     },
+    select: { lateCashXeroPaymentIds: true },
   });
-  if (newer > 0) throw new ManualBookingPaymentError(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, 409);
+  const recorded = task.lateCashXeroPaymentIds;
+  return since.some((newer) => recorded.length === 0 || !recorded.every((id) => newer.lateCashXeroPaymentIds.includes(id)));
+}
+
+type ClosedNeverArrivedTask = { id: string; paymentId: string | null; createdAt: Date; completedAt: Date | null; lateCashXeroPaymentIds: readonly string[] };
+
+/** The reopen's refusal while a newer task may hold this one's money. */
+export async function refuseIfNewerLateCashTask(tx: Prisma.TransactionClient, task: ClosedNeverArrivedTask): Promise<void> {
+  if (await hasReplacementLateCashTask(tx, task)) throw new ManualBookingPaymentError(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE, 409);
 }

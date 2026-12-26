@@ -130,18 +130,26 @@ describe("taking the receipt out, and putting it back", () => {
 });
 
 describe("putting a task back beside a newer one", () => {
-  const closed = { id: "task-1", paymentId: "payment-1", completedAt: new Date("2026-06-20T00:00:00.000Z") };
+  const closed = { id: "task-1", paymentId: "payment-1", createdAt: new Date("2026-06-10T00:00:00.000Z"), completedAt: new Date("2026-06-20T00:00:00.000Z") as Date | null, lateCashXeroPaymentIds: ["first", "mistake"] };
 
-  it("is refused once a task was raised for the same money since the close", async () => {
-    taskCount.mockResolvedValue(1);
-    await expect(refuseIfNewerLateCashTask(tx, closed)).rejects.toMatchObject({ status: 409, message: REOPEN_NEWER_LATE_CASH_TASK_MESSAGE });
-    // Only one raised after this close, whose key says it followed a never-arrived one.
-    expect(taskCount).toHaveBeenCalledExactlyOnceWith({
-      where: { paymentId: "payment-1", id: { not: "task-1" }, createdAt: { gte: closed.completedAt }, occurrenceKey: { startsWith: "later-cash-hand-back:", contains: ":after:" } },
-    });
+  it.each<[string, string[], string[][], boolean]>([
+    ["no newer task", ["first", "mistake"], [], false],
+    ["a newer one listing every payment this one recorded: it was sized with this one taken off", ["first", "mistake"], [["first", "mistake", "real"]], false],
+    ["a newer one without the mistake: it may be the real transfer", ["first", "mistake"], [["first", "real"]], true],
+    ["two newer ones, and one of them without the mistake", ["first", "mistake"], [["first", "mistake", "real"], ["first", "real"]], true],
+    ["a newer one an older server raised, which records none", ["first", "mistake"], [[]], true],
+    ["none recorded on this one", [], [["first", "real"]], true],
+  ])("MUTATION: %s", async (_name, recorded, newer, refused) => {
+    taskFindMany.mockResolvedValue(newer.map((lateCashXeroPaymentIds) => ({ lateCashXeroPaymentIds })));
+    const asked = refuseIfNewerLateCashTask(tx, { ...closed, lateCashXeroPaymentIds: recorded });
+    await (refused ? expect(asked).rejects.toMatchObject({ status: 409, message: REOPEN_NEWER_LATE_CASH_TASK_MESSAGE }) : expect(asked).resolves.toBeUndefined());
   });
 
-  it("is allowed otherwise", async () => {
-    await expect(refuseIfNewerLateCashTask(tx, closed)).resolves.toBeUndefined();
+  it.each([["the close", closed.completedAt], ["the raise, once an older server's reopen cleared the close", null]] as const)("asks the payment's later-transfer tasks raised since %s, or whose key names this one", async (_name, completedAt) => {
+    await refuseIfNewerLateCashTask(tx, { ...closed, completedAt });
+    expect(taskFindMany.mock.calls[0][0].where).toEqual({
+      paymentId: "payment-1", id: { not: "task-1" }, occurrenceKey: { startsWith: "later-cash-hand-back:" },
+      OR: [{ occurrenceKey: { endsWith: ":after:task-1" } }, { createdAt: { gte: completedAt ?? closed.createdAt } }],
+    });
   });
 });

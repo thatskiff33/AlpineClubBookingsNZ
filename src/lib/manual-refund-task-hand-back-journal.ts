@@ -366,7 +366,7 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
-  dismissal: JournalHandBackDismissal;
+  dismissal: Pick<JournalHandBackDismissal, "withdraws" | "outcome" | "disputeLost">;
   neverArrived: boolean;
   actingMemberId: string;
 }): Promise<void> {

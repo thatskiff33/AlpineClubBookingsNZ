@@ -29,8 +29,10 @@ type LateCashClosedTaskWords = {
   several: boolean;
   /** What the closed tasks were raised for. */
   taskAmount: string;
-  /** Whether the total is above the highest an earlier notice named. */
-  aboveTold: boolean;
+  /** The money to check is exactly what the closed tasks were raised for, so one put back is paid at the right amount. */
+  wholeAmount: boolean;
+  /** The total is above the highest an earlier notice named, and every payment that notice listed is still there. */
+  onTopOfTold: boolean;
   /** Other money on the invoice that the same report raised a new task for, or null. */
   raisedNow: string | null;
 };
@@ -41,16 +43,18 @@ const SHARED_INVOICE = "Another booking is on this invoice too, so some of this 
 const joined = (sentences: ReadonlyArray<string | null>) => sentences.filter((sentence) => sentence !== null).join(" ");
 
 /** ALP-1136: the money rests on a closed task. It may have been given back by hand, so the officers check before anything is paid. */
-function closedTaskParagraph(input: LateCashAfterCancelWords & { sinceTold: string }, { several, taskAmount, aboveTold, raisedNow }: LateCashClosedTaskWords): string {
+function closedTaskParagraph(input: LateCashAfterCancelWords & { sinceTold: string }, { several, taskAmount, wholeAmount, onTopOfTold, raisedNow }: LateCashClosedTaskWords): string {
   return joined([
     `The invoice of a cancelled booking shows ${input.invoiceCash} of bank transfer money. ${several ? `Refund tasks for ${taskAmount} in all were` : `A refund task for ${taskAmount} was`} closed as Raised in error, and the payments on the invoice may have changed since, so check ${input.newMoney} of this money.`,
-    input.toldOf ? earlierNotice(input.toldOf, aboveTold ? `${input.sinceTold} is new since then.` : "The payments on it have changed since then.") : null,
+    input.toldOf ? earlierNotice(input.toldOf, onTopOfTold ? `${input.sinceTold} is new since then.` : "The payments on it have changed since then.") : null,
     input.sharedInvoice ? SHARED_INVOICE : null,
     raisedNow
       ? `A new refund task covers another ${raisedNow} on this invoice. None has been raised for the money to check, because it may already have been given back.`
       : "No new task has been raised, because this money may already have been given back.",
-    `Check the bank statement. If money has arrived that nobody has returned, put ${several ? "the task it matches" : "that task"} back on the list (listed for 30 days after it was closed) and pay it there. After that, return the money and raise its Xero credit note by hand.`,
-    input.toldOf && !aboveTold ? "This is sent once for these payments." : "This is sent once for this amount.",
+    wholeAmount
+      ? `Check the bank statement. If money has arrived that nobody has returned, put ${several ? "the task it matches" : "that task"} back on the list (listed for 30 days after it was closed) and pay it there. After that, return the money and raise its Xero credit note by hand.`
+      : `Check the bank statement. If money has arrived that nobody has returned, return it and raise its Xero credit note by hand. Leave ${several ? "those tasks" : "that task"} closed: the amounts are different.`,
+    input.toldOf && !onTopOfTold ? "This is sent once for these payments." : "This is sent once for this amount.",
   ]);
 }
 
@@ -90,8 +94,8 @@ export type LateCashAfterCancelAmounts = {
   otherInvoice: boolean;
   /** Whether another booking is on this invoice too. */
   sharedInvoice: boolean;
-  /** The closed refund tasks the money rests on, what they were raised for, and what the same report raised a new task for; null for ALP-1131's notice. */
-  closedTask: { count: number; cents: number; raisedCents: number } | null;
+  /** The closed refund tasks the money rests on, what they were raised for, what the same report raised a new task for, and whether a payment an earlier notice listed is gone; null for ALP-1131's notice. */
+  closedTask: { count: number; cents: number; raisedCents: number; toldPaymentGone: boolean } | null;
 };
 
 /** The one sentence set the HTML and the {{lateCashNote}} token render (#2268); `money` formats an amount for the club. */
@@ -109,7 +113,8 @@ export function lateCashAfterCancelNote(amounts: LateCashAfterCancelAmounts, mon
     closedTask: closedTask && {
       several: closedTask.count > 1,
       taskAmount: money(closedTask.cents),
-      aboveTold: invoiceCashCents > (toldOfCents ?? 0),
+      wholeAmount: amounts.newMoneyCents === closedTask.cents,
+      onTopOfTold: invoiceCashCents > (toldOfCents ?? 0) && !closedTask.toldPaymentGone,
       raisedNow: closedTask.raisedCents > 0 ? money(closedTask.raisedCents) : null,
     },
   });

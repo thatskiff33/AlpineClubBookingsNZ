@@ -1,6 +1,6 @@
 import "server-only";
 
-import { BookingEventType, BookingStatus, ManualRefundTaskKind, ManualRefundTaskStatus, Prisma } from "@prisma/client";
+import { BookingEventType, BookingStatus, ManualRefundTaskDismissalOutcome, ManualRefundTaskKind, ManualRefundTaskStatus, Prisma } from "@prisma/client";
 
 import { bookingOwner } from "@/lib/booking-owner";
 import { hasCapturedPayment } from "@/lib/booking-payment-state";
@@ -10,13 +10,14 @@ import {
   isNonCancellationHandBackTask,
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
-import { isDisputeLossHandBack, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
-import { putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
+import { isDisputeLossHandBack, recordHandBackDismissal, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
+import { hasReplacementLateCashTask, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
 import { resolveBookingDoorClock, type BookingJournalContext } from "@/lib/member-money/doors";
 import { readDisputesByBookingId } from "@/lib/stripe-dispute-hold";
 import { stripeDisputeLateWinReopenKey } from "@/lib/stripe-dispute-keys";
+import { recordManualRefundTaskClosureAudit } from "@/lib/manual-refund-task-audit";
 import { recordManualRefundTaskReopenAudit } from "@/lib/manual-refund-task-reopen-audit";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
@@ -32,7 +33,7 @@ import { GROUP_CANCEL_SETTLED_REFUND_EVENT_REASON } from "@/lib/cancel-card-refu
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { setTransactionLockTimeout } from "@/lib/member-merge-booking-lock";
-import { CLEARED_FOUR_WAY_STATE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
+import { CLEARED_FOUR_WAY_STATE, CLEARED_SET_ASIDE, hasUnfinishedReopen, UnfinishedReopenError } from "@/lib/manual-refund-task-four-way-state";
 
 /**
  * #3498 (owner decision D2, epic #2797): put a DISMISSED money task back in the
@@ -233,12 +234,14 @@ const REOPEN_TASK_SELECT = Prisma.validator<Prisma.ManualRefundTaskSelect>()({
   amountCents: true,
   raisedAmountCents: true,
   note: true,
+  createdAt: true,
   completedAt: true,
   completedByMemberId: true,
   // #5355: what a four-way dismissal recorded, which the reopen undoes (a kept hand-back's close-out).
   dismissalOutcome: true,
   // ALP-1136: the receipt a dismissal as money that never arrived set to 0, and its cents, which the reopen puts back.
   lateCashReceiptId: true,
+  lateCashXeroPaymentIds: true,
   neverArrivedReceiptCents: true,
   // #3827: whether a cancellation has since counted this task out.
   // #3949: and whether the group organiser paid for it, whom its money goes back to.
@@ -346,8 +349,8 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
  * doors finishing at once one claims and the other finds it done; then the dismissal's journal record is undone
  * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
  * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
- * ALP-1136: a late transfer's receipt gets its cents back too, and that never refuses for a newer task: this one is on
- * the queue already.
+ * ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
+ * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`).
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<void> {
   const { journal } = await resolveBookingDoorClock();
@@ -360,10 +363,9 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
     const task = await tx.manualRefundTask.findUniqueOrThrow({ where: { id: taskId }, select: REOPEN_TASK_SELECT });
     if (!hasUnfinishedReopen(task)) return;
     if ((task.dismissalOutcome === "CLUB_KEEPS" || task.neverArrivedReceiptCents != null) && task.paymentId !== null) await lockPaymentForRefundedTotal(tx, task.paymentId);
-    const claimed = await tx.manualRefundTask.updateMany({
-      where: { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents },
-      data: CLEARED_FOUR_WAY_STATE,
-    });
+    const unfinished = { id: task.id, status: ManualRefundTaskStatus.OPEN, dismissalOutcome: task.dismissalOutcome, neverArrivedReceiptCents: task.neverArrivedReceiptCents };
+    if (task.neverArrivedReceiptCents != null && (await hasReplacementLateCashTask(tx, task))) return recloseReplacedLateCash(tx, journal, { task, unfinished, actingMemberId });
+    const claimed = await tx.manualRefundTask.updateMany({ where: unfinished, data: CLEARED_FOUR_WAY_STATE });
     if (claimed.count === 0) return;
     await putNeverArrivedReceiptBack(tx, journal, task);
     await restoreReopenedHandBackDebt(tx, journal, { task, origin: "OFFICER", actorMemberId: actingMemberId });
@@ -377,6 +379,27 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
       store: tx,
     });
   }, LOCK1_HOLDER_TRANSACTION_BUDGET);
+}
+
+/**
+ * ALP-1136 (`INV-PAY-186`): an older server put back a task closed as never arrived although a newer one may hold the
+ * same money, so the member would be owed it twice. Closed again as it was, under the same locks and claim: the debt
+ * that reopen restored is withdrawn and the receipt stays at 0. The door that found it then answers that it is closed.
+ */
+async function recloseReplacedLateCash(tx: Prisma.TransactionClient, journal: BookingJournalContext, { task, unfinished, actingMemberId }: {
+  task: ReopenTask; unfinished: Prisma.ManualRefundTaskWhereInput; actingMemberId: string;
+}): Promise<void> {
+  const outcome = ManualRefundTaskDismissalOutcome.RAISED_IN_ERROR;
+  const claimed = await tx.manualRefundTask.updateMany({
+    where: unfinished,
+    data: { status: ManualRefundTaskStatus.DISMISSED, completedAt: new Date(), completedByMemberId: actingMemberId, dismissalOutcome: outcome, ...CLEARED_SET_ASIDE },
+  });
+  if (claimed.count === 0) return;
+  await recordHandBackDismissal(tx, journal, { task, dismissal: { withdraws: true, outcome, disputeLost: false }, neverArrived: true, actingMemberId });
+  await recordManualRefundTaskClosureAudit({
+    task, resolution: "dismissed", actingMemberId, settlement: null, settlementRoute: null, settlementDirection: "REFUND_TO_MEMBER", dismissReason: "never-arrived", store: tx,
+    note: "Closed again by the app: an older server put this refund back on the queue during an upgrade, but a newer refund task may be for the same money.",
+  });
 }
 
 /**

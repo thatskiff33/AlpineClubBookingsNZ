@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
-import { isClosedAsNeverArrived, type LateCashTaskRow, latestNeverArrivedTaskId, mistakeStillListedCents, restingOnClosedTasks, restingStillToTell } from "@/lib/xero-inbound/late-cash-closed-tasks";
+import { isClosedAsNeverArrived, type LateCashTaskRow, mistakeStillListedCents, nextLaterCashOccurrenceKey, receiptsAsPutBack, restingOnClosedTasks, restingStillToTell, toldPaymentGone } from "@/lib/xero-inbound/late-cash-closed-tasks";
 
 const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCashTaskRow => ({
   id: "task-1",
@@ -19,8 +19,10 @@ const task = (cents: number, overrides: Partial<LateCashTaskRow> = {}): LateCash
   raisedAmountCents: cents,
   reason: "More money.",
   createdAt: new Date("2026-06-01T00:00:00.000Z"),
+  completedAt: new Date("2026-06-05T00:00:00.000Z"),
   dismissalOutcome: "RAISED_IN_ERROR",
   lateCashXeroPaymentIds: ["first", "false"],
+  lateCashReceiptId: "receipt-2",
   neverArrivedReceiptCents: null,
   ...overrides,
 });
@@ -49,11 +51,30 @@ describe("closed as money that never arrived", () => {
     expect(mistakeStillListedCents([neverArrived(18_000, { lateCashXeroPaymentIds: recorded }), task(5_000)], cash(48_000, listedIds))).toBe(expected);
   });
 
-  it("MUTATION: the latest one names the next task, and one closed another way does not", () => {
-    const older = neverArrived(18_000, { id: "older" });
-    const later = neverArrived(18_000, { id: "later", createdAt: new Date("2026-06-02T00:00:00.000Z") });
-    expect(latestNeverArrivedTaskId([later, older, task(5_000, { id: "error", createdAt: new Date("2026-06-03T00:00:00.000Z") })])).toBe("later");
-    expect(latestNeverArrivedTaskId([task(5_000)])).toBeNull();
+  const nextKey = (...tasks: LateCashTaskRow[]) => nextLaterCashOccurrenceKey(tasks, "payment-1", 48_000);
+  const day = (date: number) => new Date(Date.UTC(2026, 5, date));
+
+  it("MUTATION: the one closed last names the next task, whichever was raised first, and one closed another way does not", () => {
+    const raisedFirst = neverArrived(18_000, { id: "raised-first", createdAt: day(1), completedAt: day(9) });
+    const raisedLater = neverArrived(18_000, { id: "raised-later", createdAt: day(2), completedAt: day(8) });
+    expect(nextKey(raisedLater, raisedFirst, task(5_000, { id: "error", completedAt: day(10) }))).toBe("later-cash-hand-back:payment-1:48000:after:raised-first");
+    expect(nextKey(task(5_000))).toBe("later-cash-hand-back:payment-1:48000");
+  });
+
+  it("MUTATION: a key that a never-arrived task holds is not used again, and one that any other task holds is", () => {
+    const first = neverArrived(18_000, { id: "first", completedAt: day(9) });
+    const second = neverArrived(18_000, { id: "second", completedAt: day(8), occurrenceKey: "later-cash-hand-back:payment-1:48000:after:first" });
+    expect(nextKey(first, second)).toBe("later-cash-hand-back:payment-1:48000:after:second");
+    expect(nextKey(first, { ...second, neverArrivedReceiptCents: null })).toBe("later-cash-hand-back:payment-1:48000:after:first");
+  });
+
+  it("MUTATION: a receipt an older server's reopen left at 0 reads as holding its cents, and no other does", () => {
+    const zeroed = { id: "receipt-2", amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" };
+    const other = { id: "receipt-1", amountCents: 12_000, reason: null };
+    const putBack = neverArrived(18_000, { status: "OPEN", dismissalOutcome: null });
+    expect(receiptsAsPutBack([putBack], [other, zeroed])).toEqual([other, { id: "receipt-2", amountCents: 18_000, reason: "xero_invoice_later_cash" }]);
+    expect(receiptsAsPutBack([neverArrived(18_000)], [other, zeroed])).toEqual([other, zeroed]);
+    expect(receiptsAsPutBack([{ ...putBack, lateCashReceiptId: "receipt-1" }], [other, zeroed])).toEqual([other, zeroed]);
   });
 });
 
@@ -103,5 +124,16 @@ describe("cash that rests on a task closed as raised in error", () => {
     ["Xero naming none, for a higher total", true, 35_000, 18_000, null, [notice(30_000, 18_000, SWAPPED)]],
   ])("MUTATION: %s: told again is %s", (_name, expected, invoiceCashCents, restingCents, listedIds, told) => {
     expect(stillToTell(invoiceCashCents, restingCents, listedIds, told)).toBe(expected);
+  });
+
+  it.each<[string, boolean, string[] | null, ReturnType<typeof notice>[]]>([
+    ["nothing told yet", false, SWAPPED, []],
+    ["more beside the same payments", false, [...SWAPPED, "more"], [notice(30_000, 18_000, SWAPPED)]],
+    ["one of them gone", true, ["first", "third"], [notice(30_000, 18_000, SWAPPED)]],
+    ["one an earlier notice of two listed gone", true, ["first", "third"], [notice(30_000, 18_000, SWAPPED), notice(35_000, 18_000, ["first", "third"])]],
+    ["Xero naming none now", false, null, [notice(30_000, 18_000, SWAPPED)]],
+    ["Xero naming none then", false, SWAPPED, [notice(30_000, 18_000, null)]],
+  ])("MUTATION: a payment already told of is gone, %s: %s", (_name, expected, listedIds, told) => {
+    expect(toldPaymentGone({ taskIds: ["task-1"], taskCents: 18_000, restingCents: 18_000, listedIds }, told)).toBe(expected);
   });
 });

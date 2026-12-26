@@ -123,7 +123,7 @@ const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedE
         newMoneyCents: lateCashNewMoneyCents(snapshot),
         otherInvoice: snapshot.otherInvoice ?? false,
         sharedInvoice: snapshot.sharedInvoice ?? false,
-        closedTask: snapshot.closedTask ? { count: snapshot.closedTask.taskIds.length, cents: snapshot.closedTask.taskCents, raisedCents: snapshot.closedTask.raisedCents } : null,
+        closedTask: snapshot.closedTask ? { count: snapshot.closedTask.taskIds.length, cents: snapshot.closedTask.taskCents, raisedCents: snapshot.closedTask.raisedCents, toldPaymentGone: snapshot.closedTask.toldPaymentGone } : null,
         xeroInvoiceNumber: snapshot.invoiceNumber,
         xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),
       },

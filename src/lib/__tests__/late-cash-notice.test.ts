@@ -73,9 +73,9 @@ describe("the late-cash notice (ALP-1131)", () => {
   });
 
   it("MUTATION: one about closed tasks asks for the money that rests on them, whatever the receipts or an earlier notice say (ALP-1136)", async () => {
-    snapshot = { ...snapshot, toldOfCents: 40_000, closedTask: { taskIds: ["task-1", "task-2"], taskCents: 18_000, restingCents: 15_000, raisedCents: 2_000, listedIds: ["payment-a"] } };
+    snapshot = { ...snapshot, toldOfCents: 40_000, closedTask: { taskIds: ["task-1", "task-2"], taskCents: 18_000, restingCents: 15_000, raisedCents: 2_000, toldPaymentGone: true, listedIds: ["payment-a"] } };
     await expect(sendOwed()).resolves.toBe(1);
-    expect(mocks.send.mock.calls[0][0]).toMatchObject({ newMoneyCents: 15_000, toldOfCents: 40_000, closedTask: { count: 2, cents: 18_000, raisedCents: 2_000 } });
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ newMoneyCents: 15_000, toldOfCents: 40_000, closedTask: { count: 2, cents: 18_000, raisedCents: 2_000, toldPaymentGone: true } });
   });
 
   it("MUTATION: two senders of one notice: only the one whose claim lands sends", async () => {

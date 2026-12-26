@@ -10,8 +10,9 @@
  * CLOSED AS "THE MONEY NEVER ARRIVED" (`neverArrivedReceiptCents` set). The task
  * dealt with no money. While its payments are still listed the mistake is still
  * in Xero, so its cents come off the invoice's cash. Once one is gone, or none
- * was recorded, nothing comes off and what is there is owed like any other: at
- * worst one more task to close, never a second payment by itself.
+ * was recorded, nothing comes off and what is there is owed like any other. If
+ * only another recorded payment went, that owes the mistake's cents again: one
+ * more task, for an officer to close. The app pays nothing by itself.
  *
  * CLOSED AS "RAISED IN ERROR". It counts as dealt with for ever, because officers
  * are told to choose it when they gave the member credit by hand. So cash that
@@ -19,10 +20,13 @@
  * none was recorded, the cash may be new money, and the officers are told once.
  */
 import { ManualRefundTaskDismissalOutcome, ManualRefundTaskStatus, type ManualRefundTaskKind } from "@prisma/client";
+import { laterCashHandBackOccurrenceKey } from "@/lib/late-cash-task-marks";
 import type { LateCashClosedTaskNotice } from "@/lib/manual-settlement-reversal-event";
 import { handBackRaisedCents, olderThan } from "@/lib/manual-refund-task-hand-back-journal";
+import { hasUnfinishedReopen } from "@/lib/manual-refund-task-four-way-state";
 import { isCancellationOwnHandBack, isLateCashHandBack } from "@/lib/manual-refund-task-hand-back-population";
 import { isRefundRequestHandBackTask } from "@/lib/manual-refund-task-settlement-rules";
+import { isNeverArrivedReceipt, reasonBeforeNeverArrived } from "@/lib/xero-inbound/ib-receipt-reasons";
 import type { InvoiceCash } from "@/lib/xero-inbound/settle-from-cash";
 
 /** The payment's tasks, as the settle reads them to size a later transfer. */
@@ -36,8 +40,10 @@ export const LATE_CASH_TASK_SELECT = {
   raisedAmountCents: true,
   reason: true,
   createdAt: true,
+  completedAt: true,
   dismissalOutcome: true,
   lateCashXeroPaymentIds: true,
+  lateCashReceiptId: true,
   neverArrivedReceiptCents: true,
 } as const;
 
@@ -51,8 +57,10 @@ export type LateCashTaskRow = {
   raisedAmountCents: number | null;
   reason: string;
   createdAt: Date;
+  completedAt: Date | null;
   dismissalOutcome: ManualRefundTaskDismissalOutcome | null;
   lateCashXeroPaymentIds: string[];
+  lateCashReceiptId: string | null;
   neverArrivedReceiptCents: number | null;
 };
 
@@ -82,9 +90,38 @@ export function mistakeStillListedCents(tasks: readonly LateCashTaskRow[], cash:
   return raisedCentsOf(tasks.filter((task) => isClosedAsNeverArrived(task) && stillListed(task, listedIdsOf(cash))));
 }
 
-/** The task latest closed as never arrived is named in the next task's key, so the same total can raise one again. */
-export function latestNeverArrivedTaskId(tasks: readonly LateCashTaskRow[]): string | null {
-  return tasks.filter(isClosedAsNeverArrived).reduce<LateCashTaskRow | null>((latest, task) => (latest === null || olderThan(latest, task) ? task : latest), null)?.id ?? null;
+const closedAt = (task: LateCashTaskRow) => ({ id: task.id, createdAt: task.completedAt ?? task.createdAt });
+
+/**
+ * The task closed as never arrived LAST, whichever was raised first, is named in the next task's key: that close is
+ * what made its cents unaccounted for, so the same total can raise one again.
+ */
+function latestNeverArrivedTaskId(tasks: readonly LateCashTaskRow[]): string | null {
+  return tasks.filter(isClosedAsNeverArrived).map(closedAt).reduce<ReturnType<typeof closedAt> | null>((latest, task) => (latest === null || olderThan(latest, task) ? task : latest), null)?.id ?? null;
+}
+
+/**
+ * The next task's key. A task put back and closed again can be the last closed although a later one, never arrived too,
+ * already took the key that names it: then the key names that one, so real money is never silent for a key in use.
+ */
+export function nextLaterCashOccurrenceKey(tasks: readonly LateCashTaskRow[], paymentId: string, invoiceCashCents: number): string {
+  const keyAfter = (taskId: string | null) => laterCashHandBackOccurrenceKey(paymentId, invoiceCashCents, taskId);
+  let key = keyAfter(latestNeverArrivedTaskId(tasks));
+  for (let holder; (holder = tasks.find((task) => task.occurrenceKey === key && isClosedAsNeverArrived(task))); ) key = keyAfter(holder.id);
+  return key;
+}
+
+/**
+ * The payment's receipts as the finished reopen will leave them. An older server that puts a never-arrived task back
+ * leaves its receipt at 0 (`hasUnfinishedReopen`) until the next officer's action restores it, so a delivery between
+ * the two reads that receipt as holding its cents: otherwise it would write them on a second receipt.
+ */
+export function receiptsAsPutBack<R extends { id: string; amountCents: number; reason: string | null }>(tasks: readonly LateCashTaskRow[], receipts: readonly R[]): R[] {
+  const owedBack = new Map(tasks.filter(hasUnfinishedReopen).map((task) => [task.lateCashReceiptId, task.neverArrivedReceiptCents]));
+  return receipts.map((row) => {
+    const cents = isNeverArrivedReceipt(row) ? owedBack.get(row.id) : null;
+    return cents ? { ...row, amountCents: cents, reason: reasonBeforeNeverArrived(row.reason) } : row;
+  });
 }
 
 /**
@@ -103,6 +140,11 @@ export function restingOnClosedTasks(input: { tasks: readonly LateCashTaskRow[];
   const restingCents = Math.min(cashCents, handledCents) - (handledCents - uncoveredCents);
   if (restingCents <= 0) return null;
   return { taskIds: changed.map((task) => task.id), taskCents: raisedCentsOf(changed), restingCents, listedIds: cash.listedIds ? [...cash.listedIds] : null };
+}
+
+/** Whether a payment an earlier notice listed is gone now, so a higher total is not simply more money on top. */
+export function toldPaymentGone(resting: LateCashClosedTaskNotice, told: readonly LateCashClosedTaskNotice[]): boolean {
+  return told.some((notice) => notice.listedIds?.some((id) => resting.listedIds?.includes(id) === false) ?? false);
 }
 
 /**

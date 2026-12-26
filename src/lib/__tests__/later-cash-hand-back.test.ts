@@ -401,10 +401,19 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(noticeCreate).not.toHaveBeenCalled();
       await expect(owe(30_000, listing(30_000, "first", "real"))).resolves.toBeNull();
       wroteNothing();
-      expect(resting()).toEqual([{ cents: 18_000, told: null, closedTask: { taskIds: ["task-false"], taskCents: 18_000, restingCents: 18_000, raisedCents: 0, listedIds: ["first", "real"] } }]);
+      expect(resting()).toEqual([{ cents: 18_000, told: null, closedTask: { taskIds: ["task-false"], taskCents: 18_000, restingCents: 18_000, raisedCents: 0, toldPaymentGone: false, listedIds: ["first", "real"] } }]);
       noticeFindMany.mockResolvedValue([{ snapshot: noticeCreate.mock.calls[0][0].data.snapshot }]);
       await owe(30_000, listing(30_000, "first", "real"));
       expect(noticeCreate).toHaveBeenCalledTimes(1);
+      await owe(35_000, listing(35_000, "first", "third"));
+      expect(resting()[1]).toMatchObject({ told: 30_000, closedTask: { toldPaymentGone: true } });
+    });
+
+    it("MUTATION: a receipt an older server's reopen left at 0 is not written a second time", async () => {
+      taskFindMany.mockResolvedValue([task(12_000), neverArrived({ status: "OPEN", dismissalOutcome: null, lateCashReceiptId: "receipt-zeroed" })]);
+      receiptFindMany.mockResolvedValue([receipt(12_000), { ...receipt(0, "xero_invoice_cash_never_arrived:xero_invoice_later_cash"), id: "receipt-zeroed" }]);
+      await expect(owe(48_000, listing(48_000, "first", "false", "real"))).resolves.toMatchObject({ cents: 18_000 });
+      expect(receiptCreate.mock.calls[0][0]).toMatchObject({ data: { amountCents: 18_000 } });
     });
 
     it("MUTATION: the money above everything dealt with is owed by a task, beside the notice", async () => {

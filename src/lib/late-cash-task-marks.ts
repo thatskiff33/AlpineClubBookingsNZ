@@ -38,9 +38,12 @@ export function laterCashHandBackOccurrenceKey(paymentId: string, invoiceCashCen
  */
 export const ORGANISATION_LATE_CASH_MARK = "by hand (#3369)";
 
+/** A later transfer's own task: an earlier payment was dealt with before it came. */
+export const isLaterTransfersTask = (task: { occurrenceKey: string | null }) => task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false;
+
 /** A task raised because a transfer arrived too late: a later one's, by its key, or an organisation's first, by its words. */
 export function isLateCashTask(task: { occurrenceKey: string | null; reason: string | null }): boolean {
-  return (task.occurrenceKey?.startsWith(LATER_CASH_HAND_BACK_KEY_PREFIX) ?? false) || (task.reason?.includes(ORGANISATION_LATE_CASH_MARK) ?? false);
+  return isLaterTransfersTask(task) || (task.reason?.includes(ORGANISATION_LATE_CASH_MARK) ?? false);
 }
 
 /** The late cash a part-payment review says Xero reported (`INV-PAY-108`). */

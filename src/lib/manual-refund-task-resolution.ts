@@ -398,7 +398,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
           handBackFunding = (await applyLocalRefundAllocation({ // #4516 (M4d): the receipts it consumed fund the R14
             paymentId: settlementRoute.paymentId,
             amountCents: settlementRoute.refundCents, ...(noCardRefundWillPost && !settlementRoute.cardShortfall ? { preferNonCardCharges: true } : {}), // #5290 (PR #5650 review)
-            store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds, onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154
+            store: tx, preferTransactionIds: settlementRoute.cardShortfall?.preferTransactionIds ?? (task.lateCashReceiptId ? [task.lateCashReceiptId] : undefined), onlyTransactionIds: settlementRoute.cardShortfall?.onlyTransactionIds, // #4097, #4154; ALP-1136: a late transfer's own receipt, so another can still be closed as never arrived
             heldBackByTransaction: heldBack.byTransaction, journal, // #5290: an intentless row's receipt posts before R14
           })).map((placed) => placed.transactionId);
         }

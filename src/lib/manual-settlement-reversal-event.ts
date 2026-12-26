@@ -364,8 +364,8 @@ export interface IbLateCashUnprovedEventSnapshot {
   otherInvoice?: boolean;
   /** Another booking's payment is on this invoice, so its cash may be that booking's. Absent likewise: read as no. */
   sharedInvoice?: boolean;
-  /** The closed task this notice is about, and the cents the same delivery raised a new task for. Null or absent: ALP-1131's notice of cash nothing proves. */
-  closedTask?: (LateCashClosedTaskNotice & { raisedCents: number }) | null;
+  /** The closed task this notice is about, and the cents the same delivery raised a new task for, and whether a payment an earlier notice listed is gone. Null or absent: ALP-1131's notice of cash nothing proves. */
+  closedTask?: (LateCashClosedTaskNotice & { raisedCents: number; toldPaymentGone: boolean }) | null;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;

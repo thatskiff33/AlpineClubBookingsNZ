@@ -620,14 +620,14 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     expect(justRecorded).toContain("Xero invoice: unknown");
 
     // ALP-1136, the second reason: the money rests on a closed refund task.
-    const closedTask = { count: 1, cents: 18000, raisedCents: 0 };
+    const closedTask = { count: 1, cents: 18000, raisedCents: 0, toldPaymentGone: false };
     const closed = await rendered({ invoiceCashCents: 30000, receiptCents: 30000, newMoneyCents: 18000, closedTask });
     expect(closed).toContain("The invoice of a cancelled booking shows $300.00 of bank transfer money. A refund task for $180.00 was closed as Raised in error, and the payments on the invoice may have changed since, so check $180.00 of this money. No new task has been raised, because this money may already have been given back. Check the bank statement. If money has arrived that nobody has returned, put that task back on the list (listed for 30 days after it was closed) and pay it there. After that, return the money and raise its Xero credit note by hand. This is sent once for this amount.");
     expect(closed).toContain("Amount to check: $180.00");
     // Only the other reason says nothing proves what was paid before the cancel.
     expect(closed).not.toContain("how much was paid before the cancellation");
 
-    const later = await rendered({ invoiceCashCents: 35000, toldOfCents: 30000, newMoneyCents: 18000, sharedInvoice: true, closedTask: { count: 2, cents: 18000, raisedCents: 5000 } });
+    const later = await rendered({ invoiceCashCents: 35000, toldOfCents: 30000, newMoneyCents: 18000, sharedInvoice: true, closedTask: { count: 2, cents: 18000, raisedCents: 5000, toldPaymentGone: false } });
     expect(later).toContain("Refund tasks for $180.00 in all were closed as Raised in error");
     expect(later).toContain("An earlier notice covered this invoice up to $300.00. $50.00 is new since then. Check whether the earlier amount was dealt with. Another booking is on this invoice too");
     // The same report raised a task as well, so it never says that none was.
@@ -638,6 +638,16 @@ describe("#2320 review — senders supply the composed notes their defaults rend
     const swapped = await rendered({ invoiceCashCents: 30000, toldOfCents: 30000, newMoneyCents: 18000, closedTask });
     expect(swapped).toContain("An earlier notice covered this invoice up to $300.00. The payments on it have changed since then.");
     expect(swapped).toContain("This is sent once for these payments.");
+    // More in all, but a payment already told of is gone: the difference is not all that is new.
+    const replaced = await rendered({ invoiceCashCents: 32000, toldOfCents: 30000, newMoneyCents: 18000, closedTask: { ...closedTask, toldPaymentGone: true } });
+    expect(replaced).toContain("The payments on it have changed since then.");
+    expect(replaced).not.toContain("is new since then");
+    expect(replaced).toContain("This is sent once for these payments.");
+    // Another amount than the task's: putting that task back would pay the wrong amount.
+    const part = await rendered({ invoiceCashCents: 22000, newMoneyCents: 10000, closedTask });
+    expect(part).toContain("so check $100.00 of this money.");
+    expect(part).toContain("If money has arrived that nobody has returned, return it and raise its Xero credit note by hand. Leave that task closed: the amounts are different. This is sent once for this amount.");
+    expect(part).not.toContain("back on the list");
   });
 
   it("admin-late-capture-refunded-outside-app: {{outsideAppRefundNote}} says what the app did not do (#4170)", async () => {
