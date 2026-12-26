@@ -26,7 +26,7 @@ vi.mock("@/components/admin/admin-preview-provider", async (importOriginal) => (
 }));
 
 import { itWordsABareForbiddenLoad } from "@/lib/__tests__/support/failed-write-cases";
-import { BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR } from "@/lib/email/bounce-mailbox-oauth-shared";
+import { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_NO_REDIRECT_URI_ERROR } from "@/lib/email/bounce-mailbox-oauth-shared";
 import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
@@ -188,6 +188,64 @@ describe("BounceMailboxSection", () => {
     await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
     expect(calls.some((call) => call.method === "DELETE")).toBe(true);
     expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
+  });
+});
+
+/** ALP-1172: what became of a Google sign-in's access once it was removed or replaced. */
+describe("BounceMailboxSection after a Google sign-in is removed", () => {
+  const REMOVE_IT_YOURSELF = /^Google did not confirm .* Remove it yourself: .*myaccount\.google\.com\/permissions/;
+
+  /** What the card is announcing as an alert: its live regions are always there, empty until used. */
+  const alerts = () => screen.getAllByRole("alert").flatMap((region) => region.textContent || []);
+
+  async function turnOff(googleAccess: unknown) {
+    stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess } }]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+  }
+
+  it("says bounce reading is off, and as an alert that the access must be removed at Google by hand", async () => {
+    await turnOff("not-confirmed");
+    expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
+  });
+
+  it("says Google confirmed, without an alert", async () => {
+    await turnOff("cancelled");
+    expect(screen.getByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled)).toBeInTheDocument();
+    expect(alerts()).toEqual([]);
+  });
+
+  it.each([null, "<b>anything</b>"])("says nothing of Google for %s", async (googleAccess) => {
+    await turnOff(googleAccess);
+    expect(screen.queryByText(/earlier access|anything/)).not.toBeInTheDocument();
+  });
+
+  it("says so after a password save replaces the sign-in", async () => {
+    stubApi(CONFIGURED, [{ status: 200, body: { ...CONFIGURED, googleAccess: "not-confirmed" } }]);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
+  });
+
+  it.each([
+    ["shows it beside a sign-in this tab started", true, "kept-same-account", BOUNCE_MAILBOX_GOOGLE_ACCESS["kept-same-account"]],
+    ["ignores a crafted link's", false, "kept-same-account", null],
+    ["ignores a code it does not know,", true, "%3Cb%3Eanything%3C%2Fb%3E", null],
+  ])("%s callback result", async (_label, startedHere, code, shown) => {
+    if (startedHere) window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    else window.sessionStorage.clear();
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=${code}`);
+    stubApi(CONFIGURED);
+    renderSection();
+    await screen.findByDisplayValue("mail.club.example.org");
+    if (shown) expect(screen.getByText(shown)).toBeInTheDocument();
+    else expect(screen.queryByText(/earlier access|anything/)).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
   });
 });
 

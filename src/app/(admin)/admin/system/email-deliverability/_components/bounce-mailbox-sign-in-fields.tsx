@@ -18,8 +18,10 @@ import {
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
   BOUNCE_MAILBOX_SIGN_IN_QUERY,
+  isBounceMailboxGoogleAccess,
   isBounceMailboxOAuthProvider,
   isBounceMailboxSignInError,
+  type BounceMailboxGoogleAccess,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInMethod,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
@@ -78,6 +80,15 @@ export function markSignInStarted(): void {
   window.sessionStorage.setItem(SIGN_IN_STARTED_KEY, "1");
 }
 
+type SignInResult = {
+  success: string;
+  error: string;
+  /** What became of the Google access the sign-in replaced (ALP-1172). */
+  googleAccess: BounceMailboxGoogleAccess | null;
+};
+
+const NO_SIGN_IN_RESULT: SignInResult = { success: "", error: "", googleAccess: null };
+
 /**
  * The result the sign-in callback put in the address (#5518), read once and
  * then taken out of it, so a reload does not show it again. It is shown only
@@ -87,8 +98,8 @@ export function markSignInStarted(): void {
  * sign-in this tab started and never came back from, so a crafted link opened
  * later in the tab is not taken for its result.
  */
-export function useSignInResult(): { success: string; error: string; clear: () => void } {
-  const [result, setResult] = useState({ success: "", error: "" });
+export function useSignInResult(): SignInResult & { clear: () => void; clearGoogleAccess: () => void } {
+  const [result, setResult] = useState<SignInResult>(NO_SIGN_IN_RESULT);
   useEffect(() => {
     const url = new URL(window.location.href);
     const connected = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
@@ -97,8 +108,8 @@ export function useSignInResult(): { success: string; error: string; clear: () =
       window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
       return;
     }
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.connected);
-    url.searchParams.delete(BOUNCE_MAILBOX_SIGN_IN_QUERY.error);
+    const googleAccess = url.searchParams.get(BOUNCE_MAILBOX_SIGN_IN_QUERY.googleAccess);
+    for (const name of Object.values(BOUNCE_MAILBOX_SIGN_IN_QUERY)) url.searchParams.delete(name);
     window.history.replaceState(window.history.state, "", url.toString());
     const startedHere = window.sessionStorage.getItem(SIGN_IN_STARTED_KEY) !== null;
     window.sessionStorage.removeItem(SIGN_IN_STARTED_KEY);
@@ -108,9 +119,14 @@ export function useSignInResult(): { success: string; error: string; clear: () =
         ? `Signed in with ${BOUNCE_MAILBOX_PROVIDER_LABEL[connected]}. The mailbox is read within 30 minutes.`
         : "",
       error: isBounceMailboxSignInError(error) ? BOUNCE_MAILBOX_SIGN_IN_ERRORS[error] : "",
+      googleAccess: isBounceMailboxGoogleAccess(googleAccess) ? googleAccess : null,
     });
   }, []);
-  return { ...result, clear: () => setResult({ success: "", error: "" }) };
+  return {
+    ...result,
+    clear: () => setResult(NO_SIGN_IN_RESULT),
+    clearGoogleAccess: () => setResult((current) => ({ ...current, googleAccess: null })),
+  };
 }
 
 /**

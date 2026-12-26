@@ -16,6 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { createOAuthState, getOAuthStateCookieOptions, isSameOAuthState } from "@/lib/xero-oauth-state";
 import { BounceMailboxChangedError, lockBounceMailboxSettingsRow } from "./bounce-mailbox-config";
+import { cancelGoogleGrant, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
 import {
   bounceMailboxAuthorizationUrl,
   BounceMailboxSignInFailure,
@@ -29,6 +30,7 @@ import {
   BOUNCE_MAILBOX_SIGN_IN_PATH,
   isBounceMailboxOAuthProvider,
   isSameBounceMailboxApp,
+  type BounceMailboxGoogleAccess,
   type BounceMailboxOAuthDraft,
   type BounceMailboxOAuthProvider,
 } from "./bounce-mailbox-oauth-shared";
@@ -69,6 +71,11 @@ import {
  * server, the account that signed in, the app), the client secret and the
  * refresh token, removes any password, and records the audit row. A finish
  * that lost to another (a second tab, a save, a turn-off) changes nothing.
+ *
+ * Once that has committed, a Google grant it replaced is cancelled at Google
+ * (`cancelGoogleGrant`), but never when the same Google account signed in
+ * again: Google cancels every token of an account's grant to a project at
+ * once, the one just stored included (ALP-1172).
  *
  * The client secret is never sent back to the screen. A sign-in again with
  * the same app may leave it out: the stored one is used.
@@ -286,8 +293,8 @@ async function isBeingFinished(state: string | null): Promise<boolean> {
 }
 
 /**
- * Finish a sign-in the provider sent back. Returns the provider and the
- * account now read; throws `BounceMailboxSignInFailure` with the screen's
+ * Finish a sign-in the provider sent back. Returns the provider, the account
+ * now read and what became of any Google access it replaced; throws `BounceMailboxSignInFailure` with the screen's
  * reason. `providerError` is the provider's own `error` parameter, present
  * when the person cancelled or the provider refused.
  */
@@ -301,7 +308,7 @@ export async function completeBounceMailboxSignIn(params: {
   request?: CredentialRequestContext;
   now: Date;
   fetchImpl?: ProviderFetch;
-}): Promise<{ provider: BounceMailboxOAuthProvider; address: string }> {
+}): Promise<{ provider: BounceMailboxOAuthProvider; address: string; googleAccess: BounceMailboxGoogleAccess | null }> {
   const { state, cookieState, actor } = params;
   if (!isSameOAuthState(cookieState, state)) throw new BounceMailboxSignInFailure("not-started");
 
@@ -349,7 +356,7 @@ export async function completeBounceMailboxSignIn(params: {
     throw error;
   }
 
-  await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+  const { replacedGrant, sameGoogleAccount } = await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     // The settings row first, created if there is none, the order a save and
     // a turn-off take their rows in, so a finish racing either queues behind
     // it rather than deadlocking, even on a first-ever setup.
@@ -375,6 +382,9 @@ export async function completeBounceMailboxSignIn(params: {
     if (!claimed) throw new BounceMailboxSignInFailure("changed");
 
     const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
+    const replacedGrant = await readStoredGoogleGrant(tx, row);
+    // Whichever app it signed in through: two apps may share a Google project.
+    const sameGoogleAccount = pending.provider === "GOOGLE" && replacedGrant?.address === granted.address;
     const imap = BOUNCE_MAILBOX_OAUTH_IMAP[pending.provider];
     // The same account and folder through the same provider is the same
     // mailbox: its read position stands. Anything else is read from its start.
@@ -436,10 +446,21 @@ export async function completeBounceMailboxSignIn(params: {
         details:
           `mailbox ${granted.address} at ${imap.host}, folder ${pending.folder}; app client id ${pending.clientId}` +
           (pending.tenant ? `, directory ${pending.tenant}` : "") +
-          (sameMailbox ? "" : "; read position reset"),
+          (sameMailbox ? "" : "; read position reset") +
+          (!replacedGrant
+            ? ""
+            : sameGoogleAccount
+              ? "; earlier Google access not cancelled, as that would cancel this sign-in too"
+              : "; earlier Google sign-in replaced, asking Google to cancel its access next"),
       },
       tx,
     );
+    return { replacedGrant, sameGoogleAccount };
   });
-  return { provider: pending.provider, address: granted.address };
+  const googleAccess = !replacedGrant
+    ? null
+    : sameGoogleAccount
+      ? ("kept-same-account" as const)
+      : await cancelGoogleGrant({ grant: replacedGrant, memberId: actor.memberId, fetchImpl: params.fetchImpl });
+  return { provider: pending.provider, address: granted.address, googleAccess };
 }

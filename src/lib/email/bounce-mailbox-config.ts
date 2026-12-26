@@ -14,9 +14,11 @@ import {
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
-import { bounceMailboxRedirectUri } from "./bounce-mailbox-oauth";
+import { cancelGoogleGrant, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
+import { bounceMailboxRedirectUri, type ProviderFetch } from "./bounce-mailbox-oauth";
 import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
+  type BounceMailboxGoogleAccess,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInMethod,
 } from "./bounce-mailbox-oauth-shared";
@@ -192,7 +194,13 @@ export class BounceMailboxChangedError extends Error {
 }
 
 /** What a save changed, for the audit row and the screen. */
-export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplaced: boolean; readPositionReset: boolean };
+export type BounceMailboxSaveResult = {
+  changedFields: string[];
+  passwordReplaced: boolean;
+  readPositionReset: boolean;
+  /** What became of the Google access this save replaced, or null when there was none. */
+  googleAccess: BounceMailboxGoogleAccess | null;
+};
 
 /**
  * Save a validated draft and, when given, a new password, as one transaction
@@ -209,15 +217,19 @@ export type BounceMailboxSaveResult = { changedFields: string[]; passwordReplace
  * (`lockBounceMailboxSettingsRow`) before the claim and before any
  * credential, created if there was none, so a first save is claimed on "no
  * mailbox" in the same way.
+ *
+ * A save over a Google sign-in asks Google to cancel that access once the
+ * transaction has committed (`cancelGoogleGrant`).
  */
 export async function saveBounceMailboxSettings(params: {
   draft: BounceMailboxDraft;
   password: string | null;
   actor: AdminActor;
   request?: CredentialRequestContext;
+  fetchImpl?: ProviderFetch;
 }): Promise<BounceMailboxSaveResult> {
   const { draft, password, actor } = params;
-  return withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+  const { droppedGrant, ...saved } = await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     const before = storedDraft(row);
     const stored = await readIntegrationCredentialRow(tx, BOUNCE_MAILBOX_PROVIDER, BOUNCE_MAILBOX_PASSWORD_KEY);
@@ -272,6 +284,7 @@ export async function saveBounceMailboxSettings(params: {
     }
     // One sign-in method at a time: a password mailbox keeps no OAuth access,
     // and a sign-in started before this save cannot finish over it.
+    const droppedGrant = await readStoredGoogleGrant(tx, row);
     await deleteOAuthSecrets(tx, actor, params.request);
 
     await createAuditLog(
@@ -289,27 +302,41 @@ export async function saveBounceMailboxSettings(params: {
         // goes is what a reader of this row needs to know.
         details:
           `changed: ${changedFields.join(", ") || "none"}; mailbox ${draft.username} at ${draft.host}:${draft.port}, folder ${draft.folder}` +
-          (password !== null ? "; password replaced" : ""),
+          (password !== null ? "; password replaced" : "") +
+          (droppedGrant ? "; Google sign-in removed, asking Google to cancel its access next" : ""),
       },
       tx,
     );
-    return { changedFields, passwordReplaced: password !== null, readPositionReset };
+    return { changedFields, passwordReplaced: password !== null, readPositionReset, droppedGrant };
   });
+  return {
+    ...saved,
+    googleAccess: droppedGrant
+      ? await cancelGoogleGrant({ grant: droppedGrant, memberId: actor.memberId, fetchImpl: params.fetchImpl })
+      : null,
+  };
 }
 
 /**
  * Stop reading bounces: the settings row and every stored secret (the
  * password, or a Google or Microsoft sign-in, finished or not) go together,
- * with an audit row. The provider's own grant is revoked by the club at the
- * provider; the guide says where.
+ * with an audit row. Google is then asked to cancel its grant, once they have
+ * gone and whatever it answers (`cancelGoogleGrant`). Microsoft offers no way
+ * to ask: the club removes that access itself, and the guide says where.
  */
-export async function turnOffBounceMailbox(params: { actor: AdminActor; request?: CredentialRequestContext }): Promise<void> {
-  await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
+export async function turnOffBounceMailbox(params: {
+  actor: AdminActor;
+  request?: CredentialRequestContext;
+  fetchImpl?: ProviderFetch;
+}): Promise<{ googleAccess: BounceMailboxGoogleAccess | null }> {
+  const droppedGrant = await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     // The settings row first, then the credentials, the order a save and a
     // sign-in's finish take them in, so none of the three can deadlock. Locked
     // even when there is no row (the lock makes one, deleted at once), so a
     // turn-off racing a first-ever setup queues behind it, or it behind this.
     await lockBounceMailboxSettingsRow(tx, params.actor.memberId);
+    const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
+    const grant = await readStoredGoogleGrant(tx, row);
     await tx.bounceMailboxSettings.deleteMany({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     for (const key of BOUNCE_MAILBOX_CREDENTIAL_KEYS) {
       await deleteIntegrationCredentialInTransaction({
@@ -332,10 +359,17 @@ export async function turnOffBounceMailbox(params: { actor: AdminActor; request?
         entityType: "BounceMailboxSettings",
         entityId: BOUNCE_MAILBOX_SETTINGS_ID,
         summary: "Turned off bounce mailbox reading and removed its password or sign-in",
+        details: grant ? "Google sign-in removed, asking Google to cancel its access next" : undefined,
       },
       tx,
     );
+    return grant;
   });
+  return {
+    googleAccess: droppedGrant
+      ? await cancelGoogleGrant({ grant: droppedGrant, memberId: params.actor.memberId, fetchImpl: params.fetchImpl })
+      : null,
+  };
 }
 
 /** How the job signs in: the password, or the OAuth app and refresh token it turns into an access token. */

@@ -206,5 +206,30 @@ export function isBounceMailboxSignInError(value: unknown): value is BounceMailb
   return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_SIGN_IN_ERRORS, value);
 }
 
+/**
+ * What became of the Google access a mailbox had before it was turned off or
+ * changed (ALP-1172), in the screen's words. A closed list, for the same
+ * reason. Only "not-confirmed" asks the administrator to do something: it
+ * covers a refusal, no answer, and a saved access that could not be read.
+ */
+export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
+  "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
+  "not-confirmed":
+    "Google did not confirm that this site's earlier access to the mailbox is cancelled. Remove it yourself: sign in to that mailbox's Google account, go to myaccount.google.com/permissions and remove your club's app.",
+  // Google cancels per account and project, so cancelling the old would cancel the new.
+  "kept-same-account":
+    "The earlier access for this Google account was not cancelled, because that would cancel this new sign-in too. If you changed to a different Google app, remove the old app at myaccount.google.com/permissions.",
+} as const;
+
+export type BounceMailboxGoogleAccess = keyof typeof BOUNCE_MAILBOX_GOOGLE_ACCESS;
+
+export function isBounceMailboxGoogleAccess(value: unknown): value is BounceMailboxGoogleAccess {
+  return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_GOOGLE_ACCESS, value);
+}
+
 /** The query parameters the callback adds to the deliverability page. */
-export const BOUNCE_MAILBOX_SIGN_IN_QUERY = { connected: "bounceMailboxConnected", error: "bounceMailboxError" } as const;
+export const BOUNCE_MAILBOX_SIGN_IN_QUERY = {
+  connected: "bounceMailboxConnected",
+  error: "bounceMailboxError",
+  googleAccess: "bounceMailboxGoogleAccess",
+} as const;

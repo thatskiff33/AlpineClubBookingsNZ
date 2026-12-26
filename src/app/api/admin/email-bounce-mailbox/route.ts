@@ -34,6 +34,10 @@ import { requireAdmin } from "@/lib/session-guards";
  *          Microsoft sign-in, finished or not (#5518). The same gate. With
  *          no mailbox named it cancels an unfinished sign-in.
  *
+ * PUT and DELETE also answer `googleAccess`: whether Google confirmed that a
+ * Google sign-in they removed is cancelled there too, or null when there was
+ * none (ALP-1172).
+ *
  * WHY FULL ADMIN, as for the video-meeting server: the server named here is
  * where the stored password is sent, so whoever can name it could collect the
  * password, and the mailbox may hold the club's other mail. `support: edit`
@@ -91,7 +95,11 @@ export async function PUT(request: Request) {
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
     });
-    return NextResponse.json({ ...(await getBounceMailboxStatus()), readPositionReset: saved.readPositionReset });
+    return NextResponse.json({
+      ...(await getBounceMailboxStatus()),
+      readPositionReset: saved.readPositionReset,
+      googleAccess: saved.googleAccess,
+    });
   } catch (error) {
     if (error instanceof BounceMailboxPasswordRequiredError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
@@ -111,10 +119,11 @@ export async function DELETE(request: Request) {
   const recent = await requireRecentAuth();
   if (!recent.ok) return recent.response;
   try {
-    await turnOffBounceMailbox({
+    const { googleAccess } = await turnOffBounceMailbox({
       actor: { kind: "admin", memberId: guard.session.user.id },
       request: getAuditRequestContext(request),
     });
+    return NextResponse.json({ ...(await getBounceMailboxStatus()), googleAccess });
   } catch (error) {
     // A first-ever setup racing this turn-off made the settings row first.
     if (error instanceof BounceMailboxChangedError) {
@@ -122,5 +131,4 @@ export async function DELETE(request: Request) {
     }
     throw error;
   }
-  return NextResponse.json(await getBounceMailboxStatus());
 }

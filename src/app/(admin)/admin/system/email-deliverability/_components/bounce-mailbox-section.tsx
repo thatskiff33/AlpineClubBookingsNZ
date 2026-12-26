@@ -30,10 +30,13 @@ import {
   type BounceMailboxTlsMode,
 } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
+  BOUNCE_MAILBOX_GOOGLE_ACCESS,
   BOUNCE_MAILBOX_PROVIDER_LABEL,
   BOUNCE_MAILBOX_SIGN_IN_PATH,
+  isBounceMailboxGoogleAccess,
   isBounceMailboxOAuthProvider,
   isSameBounceMailboxApp,
+  type BounceMailboxGoogleAccess,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
 
 import {
@@ -218,6 +221,19 @@ export function BounceMailboxSection() {
   const [startingSignIn, setStartingSignIn] = useState(false);
   const signInFailure = useActionFailure();
   const signInResult = useSignInResult();
+  /** What became of the Google access a save or turn-off removed (ALP-1172). */
+  const [removedAccess, setRemovedAccess] = useState<BounceMailboxGoogleAccess | null>(null);
+  const googleAccess = removedAccess ?? signInResult.googleAccess;
+  const clearGoogleAccess = () => {
+    setRemovedAccess(null);
+    signInResult.clearGoogleAccess();
+  };
+
+  /** A write's answer replaces whatever an earlier one, or a sign-in, said. */
+  function showRemovedAccess(answer: unknown) {
+    signInResult.clear();
+    setRemovedAccess(isBounceMailboxGoogleAccess(answer) ? answer : null);
+  }
 
   const section = useSectionEditState<Draft>({
     initial: EMPTY_DRAFT,
@@ -244,8 +260,9 @@ export function BounceMailboxSection() {
         }),
       });
       if (!res.ok) throw await saveRefusalFromResponse(res, SAVE_FALLBACK);
-      const payload = (await res.json()) as BounceMailboxStatus;
+      const payload = (await res.json()) as BounceMailboxStatus & { googleAccess?: unknown };
       setStatus(payload);
+      showRemovedAccess(payload.googleAccess);
       return toDraft(payload);
     },
     successMessage: "Bounce mailbox saved. It is read within 30 minutes.",
@@ -272,7 +289,9 @@ export function BounceMailboxSection() {
     try {
       const res = await fetchWithRecentAuth(ENDPOINT, { method: "DELETE" });
       if (!res.ok) throw await saveRefusalFromResponse(res, TURN_OFF_FALLBACK);
+      const answer = (await res.json().catch(() => null)) as { googleAccess?: unknown } | null;
       setConfirmingTurnOff(false);
+      showRemovedAccess(answer?.googleAccess);
       await section.reload();
       section.setSuccess(
         cancelSignInOnly
@@ -295,6 +314,7 @@ export function BounceMailboxSection() {
     if (!isBounceMailboxOAuthProvider(current.method)) return;
     signInFailure.clear();
     signInResult.clear();
+    setRemovedAccess(null);
     setStartingSignIn(true);
     try {
       const res = await fetchWithRecentAuth(SIGN_IN_ENDPOINT, {
@@ -349,6 +369,12 @@ export function BounceMailboxSection() {
         success={signInResult.success}
         onClearError={signInResult.clear}
         onClearSuccess={signInResult.clear}
+      />
+      <PolicyFeedback
+        error={googleAccess === "not-confirmed" ? BOUNCE_MAILBOX_GOOGLE_ACCESS[googleAccess] : ""}
+        success={googleAccess && googleAccess !== "not-confirmed" ? BOUNCE_MAILBOX_GOOGLE_ACCESS[googleAccess] : ""}
+        onClearError={clearGoogleAccess}
+        onClearSuccess={clearGoogleAccess}
       />
       <FocusedActionError
         id="bounce-mailbox-turn-off-error"

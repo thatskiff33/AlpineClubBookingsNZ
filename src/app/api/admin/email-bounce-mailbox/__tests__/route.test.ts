@@ -78,7 +78,8 @@ beforeEach(() => {
   asAdmin(true);
   mocks.requireRecentAuth.mockResolvedValue({ ok: true });
   mocks.getBounceMailboxStatus.mockResolvedValue({ settings: null, password: "not-set" });
-  mocks.saveBounceMailboxSettings.mockResolvedValue({ changedFields: [], passwordReplaced: true, readPositionReset: true });
+  mocks.saveBounceMailboxSettings.mockResolvedValue({ changedFields: [], passwordReplaced: true, readPositionReset: true, googleAccess: null });
+  mocks.turnOffBounceMailbox.mockResolvedValue({ googleAccess: null });
 });
 
 describe("GET /api/admin/email-bounce-mailbox", () => {
@@ -179,5 +180,17 @@ describe("DELETE /api/admin/email-bounce-mailbox", () => {
     asAdmin(false);
     expect((await DELETE(request("DELETE"))).status).toBe(403);
     expect(mocks.turnOffBounceMailbox).not.toHaveBeenCalled();
+  });
+});
+
+describe("the answer after a Google sign-in is removed (ALP-1172)", () => {
+  it.each([
+    ["PUT", () => mocks.saveBounceMailboxSettings.mockResolvedValue({ changedFields: [], passwordReplaced: true, readPositionReset: true, googleAccess: "not-confirmed" }), () => PUT(request("PUT", VALID))],
+    ["DELETE", () => mocks.turnOffBounceMailbox.mockResolvedValue({ googleAccess: "not-confirmed" }), () => DELETE(request("DELETE"))],
+  ])("%s succeeds, and says Google did not confirm", async (_method, arrange, send) => {
+    arrange();
+    const response = await send();
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ settings: null, googleAccess: "not-confirmed" });
   });
 });

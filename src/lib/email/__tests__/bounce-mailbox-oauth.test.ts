@@ -16,6 +16,7 @@ const {
   createPkcePair,
   exchangeBounceMailboxCode,
   refreshBounceMailboxAccessToken,
+  revokeGoogleGrant,
   signedInAddress,
 } = await import("../bounce-mailbox-oauth");
 
@@ -148,5 +149,50 @@ describe("refreshBounceMailboxAccessToken", () => {
     ["an answer with no access token", provider(200, {}), "unreachable"],
   ])("reads %s as %s", async (_label, fetchImpl, kind) => {
     await expect(refreshBounceMailboxAccessToken(stored, fetchImpl)).rejects.toEqual(new BounceMailboxRefreshFailure(kind as never));
+  });
+});
+
+describe("revokeGoogleGrant (ALP-1172)", () => {
+  // A refresh token's shape, built from parts so no scanner takes it for one.
+  const TOKEN = ["1", "/", "/0fake", "+refresh&token"].join("");
+
+  it("posts the token in the body to Google's revocation endpoint, and never in the address", async () => {
+    const fetchImpl = provider(200, {});
+    await expect(revokeGoogleGrant(TOKEN, fetchImpl)).resolves.toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("https://oauth2.googleapis.com/revoke");
+    expect(init).toMatchObject({ method: "POST", redirect: "error", headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    expect(Object.fromEntries(new URLSearchParams(String(init.body)))).toEqual({ token: TOKEN });
+  });
+
+  it.each([
+    ["a refusal", provider(400, { error: "invalid_token" })],
+    ["a provider error", provider(503, "down")],
+    ["a success that is not the documented 200", provider(202, {})],
+    ["no connection", vi.fn(async () => Promise.reject(new TypeError("fetch failed")))],
+  ])("does not call %s confirmed, and does not throw", async (_label, fetchImpl) => {
+    await expect(revokeGoogleGrant(TOKEN, fetchImpl)).resolves.toBe(false);
+  });
+
+  it("gives up on a slow answer within a few seconds", async () => {
+    const limits: number[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      limits.push(ms);
+      return AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
+    });
+    // A provider that never answers: only the signal ends the wait.
+    const silent = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          if (init.signal?.aborted) reject(init.signal.reason);
+        }),
+    );
+    try {
+      await expect(revokeGoogleGrant(TOKEN, silent)).resolves.toBe(false);
+    } finally {
+      timeout.mockRestore();
+    }
+    expect(limits).toEqual([5_000]);
   });
 });

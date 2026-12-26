@@ -22,6 +22,9 @@ const state = vi.hoisted(() => ({
 }));
 
 const mocks = vi.hoisted(() => ({
+  /** Whether a transaction is open, so a call to Google inside one is seen. */
+  transactionOpen: false,
+  loggerError: vi.fn(),
   setCredential: vi.fn(),
   deleteCredential: vi.fn(),
   createAuditLog: vi.fn(),
@@ -56,12 +59,20 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 vi.mock("@/lib/integration-credentials", () => ({
-  withCredentialTransaction: async (_providers: unknown, work: (client: typeof tx) => Promise<unknown>) => work(tx),
+  withCredentialTransaction: async (_providers: unknown, work: (client: typeof tx) => Promise<unknown>) => {
+    mocks.transactionOpen = true;
+    try {
+      return await work(tx);
+    } finally {
+      mocks.transactionOpen = false;
+    }
+  },
   readIntegrationCredentialRow: async (_db: unknown, _provider: string, key: string) =>
     key === "password" ? state.password : (state.credentials[key] ?? { status: "not_configured" }),
   setIntegrationCredentialInTransaction: mocks.setCredential,
   deleteIntegrationCredentialInTransaction: mocks.deleteCredential,
 }));
+vi.mock("@/lib/logger", () => ({ default: { error: mocks.loggerError, warn: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: mocks.createAuditLog }));
 vi.mock("@/config/app-origin", () => ({ configuredAppOrigin: () => state.origin }));
 
@@ -89,6 +100,8 @@ function storedMailbox(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.createAuditLog.mockReset().mockResolvedValue(undefined);
+  mocks.deleteCredential.mockReset();
   state.row = null;
   state.origin = "https://bookings.example.org";
   state.password = { status: "not_configured" };
@@ -193,6 +206,7 @@ describe("saveBounceMailboxSettings", () => {
       changedFields: ["port", "tls"],
       passwordReplaced: false,
       readPositionReset: false,
+      googleAccess: null,
     });
     expect(state.row).toMatchObject({ port: 143, uidValidity: 7n, lastSeenUid: 42n, nonBounceMessagesSeen: 12 });
     expect(mocks.setCredential).not.toHaveBeenCalled();
@@ -416,12 +430,124 @@ describe("a Google or Microsoft mailbox (#5518)", () => {
     await expect(saveBounceMailboxSettings({ draft: GMAIL, password: null, actor: ACTOR })).rejects.toBeInstanceOf(
       BounceMailboxPasswordRequiredError,
     );
-    await saveBounceMailboxSettings({ draft: GMAIL, password: "app password", actor: ACTOR });
+    await saveBounceMailboxSettings({ draft: GMAIL, password: "app password", actor: ACTOR, fetchImpl: async () => new Response(null, { status: 200 }) });
     expect(state.row).toMatchObject({ signIn: "PASSWORD", oauthClientId: null, oauthTenant: null });
     expect(mocks.deleteCredential.mock.calls.map(([params]) => params.key).sort()).toEqual(
       ["oauth-client-secret", "oauth-pending-sign-in", "oauth-refresh-token"],
     );
     expect(mocks.deleteCredential).toHaveBeenCalledWith(expect.objectContaining({ tx, cause: { kind: "oauth-disconnect" } }));
+  });
+});
+
+/**
+ * ALP-1172 (INV-INT-052): a turn-off, or a password saved over a Google
+ * sign-in, asks Google to cancel the access once everything stored has gone,
+ * and says whether Google confirmed. Google is stubbed throughout.
+ */
+describe("cancelling a Google mailbox's access at Google (ALP-1172)", () => {
+  const TOKEN = ["1", "/", "/0fake", "-stored-token"].join("");
+  const ACCESS_CANCEL = "email.bounce_mailbox.google_access_cancel";
+
+  function connected(overrides: Record<string, unknown> = {}) {
+    state.row = {
+      id: "default", host: "imap.gmail.com", port: 993, tls: "IMPLICIT", username: DRAFT.username, folder: "INBOX",
+      signIn: "GOOGLE", oauthClientId: "client-id", oauthTenant: null, ...overrides,
+    };
+    state.credentials = {
+      "oauth-client-secret": { status: "configured", value: "client secret", version: "s1" },
+      "oauth-refresh-token": { status: "configured", value: TOKEN, version: "r1" },
+    };
+    mocks.deleteCredential.mockImplementation(async ({ key }: { key: string }) => {
+      const stored = key in state.credentials;
+      delete state.credentials[key];
+      return stored;
+    });
+  }
+
+  /** Google's answer, noting what was still stored, and whether a transaction was open, when it was asked. */
+  function google(answer: () => Promise<Response>) {
+    const asked: Array<{ body: string; url: string; stored: string[]; row: unknown; inTransaction: boolean }> = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      asked.push({ body: String(init.body), url, stored: Object.keys(state.credentials), row: state.row, inTransaction: mocks.transactionOpen });
+      return answer();
+    };
+    return { asked, fetchImpl };
+  }
+  const confirms = async () => new Response(null, { status: 200 });
+
+  const turnOff = (fetchImpl: (url: string, init: RequestInit) => Promise<Response>) => turnOffBounceMailbox({ actor: ACTOR, fetchImpl });
+  const switchToPassword = (fetchImpl: (url: string, init: RequestInit) => Promise<Response>) =>
+    saveBounceMailboxSettings({ draft: DRAFT, password: "new password", actor: ACTOR, fetchImpl });
+
+  it.each([
+    ["a turn-off", turnOff],
+    ["a switch to a password", switchToPassword],
+  ])("%s asks Google once, after everything stored has gone and outside the transaction", async (_label, change) => {
+    connected();
+    const { asked, fetchImpl } = google(confirms);
+    await expect(change(fetchImpl)).resolves.toMatchObject({ googleAccess: "cancelled" });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ url: "https://oauth2.googleapis.com/revoke", stored: [], inTransaction: false });
+    expect(new URLSearchParams(asked[0]!.body).get("token")).toBe(TOKEN);
+    // Its audit row is its own, after the transaction's: it says Google confirmed, and for which mailbox.
+    expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: ACCESS_CANCEL, outcome: "success", memberId: "admin-1", details: `mailbox ${DRAFT.username}; Google confirmed` }),
+    );
+  });
+
+  it.each([
+    ["refuses", async () => new Response(JSON.stringify({ error: "invalid_token", error_description: TOKEN }), { status: 400 })],
+    ["cannot be reached", async () => Promise.reject(new TypeError(`fetch failed for ${TOKEN}`))],
+    ["runs out of time", async () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
+  ])("still removes everything when Google %s, and says it was not confirmed", async (_label, answer) => {
+    connected();
+    await expect(turnOff(google(answer).fetchImpl)).resolves.toEqual({ googleAccess: "not-confirmed" });
+    expect(state.row).toBeNull();
+    expect(state.credentials).toEqual({});
+    expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: ACCESS_CANCEL, outcome: "failure", details: `mailbox ${DRAFT.username}; Google did not confirm` }),
+    );
+    expect(JSON.stringify([mocks.createAuditLog.mock.calls.map(([row]) => row), mocks.loggerError.mock.calls])).not.toContain(TOKEN);
+  });
+
+  it("removes a saved access it cannot read, and says Google was not asked", async () => {
+    connected();
+    state.credentials["oauth-refresh-token"] = { status: "needs_reentry" };
+    const { asked, fetchImpl } = google(confirms);
+    await expect(turnOff(fetchImpl)).resolves.toEqual({ googleAccess: "not-confirmed" });
+    expect(asked).toEqual([]);
+    expect(state.credentials).toEqual({});
+    expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ action: ACCESS_CANCEL, outcome: "failure", details: expect.stringContaining("not asked") }),
+    );
+  });
+
+  it.each([
+    ["a Microsoft mailbox", () => connected({ signIn: "MICROSOFT" })],
+    ["a password mailbox", () => storedMailbox()],
+    ["no mailbox", () => undefined],
+  ])("asks nobody when %s is turned off", async (_label, arrange) => {
+    arrange();
+    const { asked, fetchImpl } = google(confirms);
+    await expect(turnOff(fetchImpl)).resolves.toEqual({ googleAccess: null });
+    expect(asked).toEqual([]);
+    expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ action: ACCESS_CANCEL }));
+  });
+
+  it("asks nothing when the change itself did not happen", async () => {
+    connected();
+    mocks.createAuditLog.mockRejectedValueOnce(new Error("the transaction failed"));
+    const { asked, fetchImpl } = google(confirms);
+    await expect(turnOff(fetchImpl)).rejects.toThrow("the transaction failed");
+    expect(asked).toEqual([]);
+  });
+
+  it("does not report a finished turn-off as failed when its own audit row cannot be written", async () => {
+    connected();
+    mocks.createAuditLog.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("database gone"));
+    await expect(turnOff(google(confirms).fetchImpl)).resolves.toEqual({ googleAccess: "cancelled" });
+    expect(mocks.loggerError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.loggerError.mock.calls)).not.toContain(TOKEN);
   });
 });
 
