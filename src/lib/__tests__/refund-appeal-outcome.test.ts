@@ -2,8 +2,8 @@
 // as the refund-requests screen reads it - so "Refunded" is what went back.
 import { describe, expect, it, vi } from "vitest";
 
-import { readApprovedAppealOutcomes, readDeclinedAppealCents } from "@/lib/refund-appeal-outcome";
-import { approvedAppealRefundedCents, declinedAppealRefundLine, memberAppealRefundedCents, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
+import { readApprovedAppealOutcomes, readMemberAppealOutcomes, readMemberRefundAppeals } from "@/lib/refund-appeal-outcome";
+import { approvedAppealRefundedCents, memberAppealLines, refundAppealOutstandingLines } from "@/lib/refund-request-card-refund-copy";
 import { cardRefundPaidAnotherWayOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 
 const AT = new Date("2026-06-20T00:00:05.000Z");
@@ -355,28 +355,92 @@ describe("the bank-transfer part", () => {
   });
 });
 
-describe("#5740: what the member's own screens read of a declined appeal", () => {
-  const TASK = { occurrenceKey: "refund-request-hand-back:rq-1", status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS", amountCents: 8_000 };
+// ALP-1192 (`INV-PAY-118`): the member reads the officers' outcome. Each case is an $80.00 bank part beside $120.00 by
+// card. MUTATION: a rule removed from `memberAppealOutcome` or `memberAppealLines` fails its own case here.
+describe("what has become of an approved appeal, as the member's own screens read it", () => {
+  const amount = (cents: number) => `$${cents / 100}`;
+  const APPEAL = { id: "rq-1", status: "APPROVED", approvedAmountCents: 20_000 };
+  const task = (overrides: object) => ({ occurrenceKey: "refund-request-hand-back:rq-1", amountCents: 8_000, ...overrides });
+  const cardMade = operation({ status: "SUCCEEDED", amountCents: 12_000, allocationPlan: [{ paymentTransactionId: "txn-new", amountCents: 12_000, madeRefundId: "re_made" }], succeededAt: AT });
+  const CARD_REFUND = [{ stripeRefundId: "re_made", paymentTransactionId: "txn-new", amountCents: 12_000, status: "succeeded", createdAt: MADE_AT, stripeCreatedAt: MADE_AT }];
+  async function read(store: ReturnType<typeof db>, appeal: typeof APPEAL = APPEAL) {
+    const outcome = (await readMemberAppealOutcomes(store as never, "p-1", [appeal])).get("rq-1")!;
+    return { outcome, ...memberAppealLines(outcome, amount) };
+  }
+  const NOTHING_LEFT = { cardPendingAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0 };
 
-  it("reads only declined tasks, by each approved request, and nothing when none is approved", async () => {
-    const store = db({ tasks: [TASK] });
-    expect(await readDeclinedAppealCents(store as never, [approved, { id: "rq-2", status: "REJECTED" }])).toEqual(new Map([["rq-1", 8_000]]));
-    expect(store.manualRefundTask.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      where: { occurrenceKey: { in: ["refund-request-hand-back:rq-1"] }, status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" },
-    }));
-    const none = db();
-    expect((await readDeclinedAppealCents(none as never, [{ id: "rq-1", status: "PENDING" }])).size).toBe(0);
-    expect(none.manualRefundTask.findMany).not.toHaveBeenCalled();
+  it.each([
+    ["owed", [task({ status: "OPEN" })], { refundedAmountCents: 0, bankOrCashOwedAmountCents: 8_000 }, ["$80 is still to be refunded by bank transfer or in cash."], []],
+    ["paid", [task({ status: "COMPLETED" })], { refundedAmountCents: 8_000 }, [], []],
+    ["raised in error", [task({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" })], { refundedAmountCents: 0, closedUnpaidAmountCents: 8_000 }, [], ["$80 will not be refunded: the club checked this refund and closed it."]],
+    ["dismissed before the club said why", [task({ status: "DISMISSED", dismissalOutcome: null })], { refundedAmountCents: 0, closedUnpaidAmountCents: 8_000 }, [], ["$80 will not be refunded: the club checked this refund and closed it."]],
+    ["declined", [task({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" })], { refundedAmountCents: 0, declinedAmountCents: 8_000 }, [], ["$80 was not refunded because the person it was owed to declined it."]],
+  ])("bank or cash only, %s", async (_state, tasks, expected, stillToPay, notRefunded) => {
+    expect(await read(db({ operations: [], refunds: [], refundedAmountCents: 0, tasks }), { ...APPEAL, approvedAmountCents: 8_000 }))
+      .toEqual({ outcome: { ...NOTHING_LEFT, ...expected }, stillToPay, notRefunded });
   });
 
-  it("Refunded is what was approved less what was declined, with a line that never says who", () => {
-    const amount = (cents: number) => `$${cents / 100}`;
-    expect(memberAppealRefundedCents(20_000, 8_000)).toBe(12_000);
-    expect(memberAppealRefundedCents(8_000, 8_000)).toBe(0);
-    expect(memberAppealRefundedCents(8_000, undefined)).toBe(8_000);
-    expect(declinedAppealRefundLine(8_000, amount)).toBe("$80 was not refunded because the person it was owed to declined it.");
-    expect(declinedAppealRefundLine(0, amount)).toBeNull();
-    expect(declinedAppealRefundLine(undefined, amount)).toBeNull();
+  it("card only: refunded once made, and what Stripe has not made is still to be confirmed", async () => {
+    const card = { ...APPEAL, approvedAmountCents: 2_500 };
+    expect(await read(db({ operations: [], refunds: [] }), card)).toEqual({ outcome: { ...NOTHING_LEFT, refundedAmountCents: 2_500 }, stillToPay: [], notRefunded: [] });
+    // Retrying and stopped read the same to the member: nothing here promises when, or names Stripe.
+    for (const row of [operation(), operation({ status: "FAILED", attempts: 5, nextRetryAt: null })]) {
+      expect(await read(db({ operations: [row] }), card)).toEqual({
+        outcome: { ...NOTHING_LEFT, refundedAmountCents: 1_500, cardPendingAmountCents: 1_000 },
+        stillToPay: ["$10 of the card refund is still to be confirmed."],
+        notRefunded: [],
+      });
+    }
+  });
+
+  it("card plus bank: each part says what happened to it", async () => {
+    const both = { operations: [cardMade], refunds: CARD_REFUND, refundedAmountCents: 12_000 };
+    expect(await read(db({ ...both, tasks: [task({ status: "OPEN" })] }))).toEqual({
+      outcome: { ...NOTHING_LEFT, refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 },
+      stillToPay: ["$80 is still to be refunded by bank transfer or in cash."],
+      notRefunded: [],
+    });
+    expect(await read(db({ tasks: [task({ status: "OPEN" })] }), { ...APPEAL, approvedAmountCents: 10_500 })).toMatchObject({
+      outcome: { refundedAmountCents: 1_500, cardPendingAmountCents: 1_000, bankOrCashOwedAmountCents: 8_000 },
+      stillToPay: ["$10 of the card refund is still to be confirmed.", "$80 is still to be refunded by bank transfer or in cash."],
+    });
+  });
+
+  it("a card refund closed as paid another way for less: the unpaid rest is not going to be refunded", async () => {
+    const store = db({
+      operations: [operation({ status: "SUCCEEDED", succeededAt: AT })],
+      tasks: [{ occurrenceKey: cardRefundPaidAnotherWayOccurrenceKey("op-1", { xeroRefundNote: "now" }), status: "COMPLETED", amountCents: 400, raisedAmountCents: 1_000 }],
+    });
+    expect(await read(store, { ...APPEAL, approvedAmountCents: 2_500 })).toEqual({
+      outcome: { ...NOTHING_LEFT, refundedAmountCents: 1_900, closedUnpaidAmountCents: 600 },
+      stillToPay: [],
+      notRefunded: ["$6 will not be refunded: the club checked this refund and closed it."],
+    });
+  });
+
+  it("agrees with the officers' Refunded in every state, and names nobody", async () => {
+    const stores = [
+      db(),
+      db({ operations: [], refunds: [], tasks: [task({ status: "OPEN" })] }),
+      db({ operations: [], refunds: [], tasks: [task({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }), task({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", amountCents: 700 })] }),
+    ];
+    for (const store of stores) {
+      const { outcome, stillToPay, notRefunded } = await read(store);
+      expect(outcome.refundedAmountCents).toBe(approvedAppealRefundedCents(20_000, (await outcomeOf(store)) ?? {}));
+      expect(Object.values(outcome).reduce((sum, cents) => sum + cents, 0)).toBe(20_000);
+      expect([...stillToPay, ...notRefunded].join(" ")).not.toMatch(/\b(you|your|Stripe)\b/i);
+    }
+  });
+
+  it("the list carries each outcome beside the request as it was approved, newest first, and shares the payment's cap", async () => {
+    const row = { id: "rq-1", status: "APPROVED", approvedAmountCents: 2_500, booking: { payment: { id: "p-1" } } };
+    const older = { ...row, id: "rq-0", status: "REJECTED", approvedAmountCents: null };
+    const store = { ...db(), refundRequest: { findMany: vi.fn(async () => [row, older]) } };
+    expect(await readMemberRefundAppeals(store as never, "b-1")).toEqual([
+      { id: "rq-1", status: "APPROVED", approvedAmountCents: 2_500, ...NOTHING_LEFT, refundedAmountCents: 1_500, cardPendingAmountCents: 1_000 },
+      { id: "rq-0", status: "REJECTED", approvedAmountCents: null, ...NOTHING_LEFT, refundedAmountCents: 0 },
+    ]);
+    expect(store.refundRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { bookingId: "b-1" }, orderBy: { createdAt: "desc" } }));
   });
 });
 

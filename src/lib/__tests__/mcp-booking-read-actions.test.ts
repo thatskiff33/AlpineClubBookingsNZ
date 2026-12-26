@@ -31,6 +31,9 @@ const h = vi.hoisted(() => ({
     bookingChangeRequest: { findMany: vi.fn() },
     refundRequest: { findMany: vi.fn() },
     manualRefundTask: { findMany: vi.fn() },
+    payment: { findMany: vi.fn(async () => []) },
+    auditLog: { findMany: vi.fn(async () => []) },
+    cardRefundDashboardAnswer: { findMany: vi.fn(async () => []) },
   },
 }));
 
@@ -363,18 +366,27 @@ describe("list_my_refund_reviews", () => {
     updatedAt: new Date("2026-06-30T00:00:00.000Z"),
   };
 
-  it("answers with each review and its outcome, never the officer's or member's ids", async () => {
+  it.each([
+    ["still owed by bank or cash", { status: "OPEN" }, { bankOrCashOwedAmountCents: 2000 }],
+    ["paid", { status: "COMPLETED" }, { refundedAmountCents: 5000 }],
+    ["raised in error", { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }, { closedUnpaidAmountCents: 2000 }],
+    ["declined", { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }, { declinedAmountCents: 2000 }],
+  ])("answers with each review and its outcome, %s, never the officer's or member's ids", async (_state, task, expected) => {
     h.prisma.booking.findUnique.mockResolvedValue({ memberId: "officer-1", deletedAt: null });
-    h.prisma.refundRequest.findMany.mockResolvedValue([REVIEW]);
-    h.prisma.manualRefundTask.findMany.mockResolvedValue([{ occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 2000 }]);
+    h.prisma.refundRequest.findMany.mockResolvedValue([{ ...REVIEW, booking: { payment: null } }]);
+    h.prisma.manualRefundTask.findMany.mockResolvedValue([{ occurrenceKey: "refund-request-hand-back:rr-1", amountCents: 2000, ...task }]);
     const { connection, browser } = await expectActionContract({
       actionId: "list_my_refund_reviews",
       handler: listRefundReviews,
       args: { id: "booking-1" },
     });
-    expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, declinedAmountCents: 2000 }] });
-    // #5740: what was declined is added beside the approved amount, which is not rewritten.
-    expect(browser).toEqual([{ ...JSON.parse(JSON.stringify(REVIEW)), declinedAmountCents: 2000 }]);
+    // ALP-1192 (`INV-PAY-118`): every field is said, each zero included, beside the approved amount, which is not rewritten.
+    const outcome = { refundedAmountCents: 3000, cardPendingAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...expected };
+    expect(connection).toMatchObject({ refundReviews: [{ id: "rr-1", status: "APPROVED", approvedAmountCents: 5000, ...outcome }] });
+    expect(browser).toEqual([{ ...JSON.parse(JSON.stringify(REVIEW)), ...outcome }]);
+    // The summary tells the assistant what each figure means.
+    const summary = findMcpAction("list_my_refund_reviews")?.summary ?? "";
+    for (const field of Object.keys(outcome)) expect(summary).toContain(`\`${field}\``);
     expect(objectKeysAndLeaves(connection).keys.includes("reviewedBy")).toBe(false);
     expect(objectKeysAndLeaves(connection).keys.includes("memberId")).toBe(false);
   });

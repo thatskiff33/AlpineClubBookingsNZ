@@ -11,6 +11,7 @@ import { resolveBookingDetailPayment } from "@/app/(authenticated)/bookings/[id]
 import type { BookingDetailRecord } from "@/app/(authenticated)/bookings/[id]/_lib/load-booking-detail";
 import { bindClubFormat } from "@/lib/club-format-bound";
 import { summarizeCollectedCash } from "@/lib/payment-net-collected";
+import type { MemberAppealOutcome } from "@/lib/refund-request-card-refund-copy";
 import { CLUB_FORMAT_TEST } from "@/lib/__tests__/support/club-format-fixture";
 
 const money = bindClubFormat(CLUB_FORMAT_TEST);
@@ -97,7 +98,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        history={{ declinedAppealCents: 0 }}
+        history={{ latestAppealOutcome: null }}
       />,
     );
     expect(html).toContain("Non-refundable amount retained:");
@@ -120,7 +121,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        history={{ declinedAppealCents: 0 }}
+        history={{ latestAppealOutcome: null }}
       />,
     );
     expect(html).toContain("$30.00");
@@ -135,7 +136,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking, viewer)}
-          history={{ declinedAppealCents: 0 }}
+          history={{ latestAppealOutcome: null }}
         />,
       );
     expect(render(OWNER)).toContain("(after $60.00 still being paid back by hand)");
@@ -146,21 +147,46 @@ describe("the cancellation outcome's retained line (#3811)", () => {
     expect(project(booking, LINKED_GUEST).retainedAfterCancellationCents).toBe(3_000);
   });
 
-  // #5740 (`INV-PAY-118`): the approved amount stays as approved, and what was declined is said after it.
-  it("says what was declined of the latest appeal after what was approved, and nothing when none was", () => {
+  // ALP-1192 (`INV-PAY-118`): the approved amount stays as approved, and what became of it is said after it, in the
+  // appeal list's words.
+  describe("what has become of the latest appeal", () => {
     const booking = { ...cancelledMarkedPaid([]), refundRequests: [{ id: "rr-1", status: "APPROVED", requestedAmountCents: null, approvedAmountCents: 20_000 }] };
-    const render = (declinedAppealCents: number) =>
-      renderToStaticMarkup(
+    const linesFor = (outcome: Partial<MemberAppealOutcome> | null, viewer: typeof OFFICER = OWNER) => {
+      const html = renderToStaticMarkup(
         <BookingCancellationOutcome
           booking={booking as unknown as BookingDetailRecord}
           money={money}
-          payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, OWNER)}
-          history={{ declinedAppealCents }}
+          payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
+          history={{
+            latestAppealOutcome: outcome && { refundedAmountCents: 0, cardPendingAmountCents: 0, bankOrCashOwedAmountCents: 0, closedUnpaidAmountCents: 0, declinedAmountCents: 0, ...outcome },
+          }}
         />,
       );
-    expect(render(8_000)).toMatch(/Approved \$200\.00<\/span><span[^>]*>\$80\.00 was not refunded because the person it was owed to declined it\.<\/span>/);
-    expect(render(0)).toContain("Approved $200.00");
-    expect(render(0)).not.toContain("declined");
+      return [...html.slice(html.indexOf("Latest refund appeal:")).matchAll(/<span class="ml-2[^>]*>([^<]*)<\/span>/g)].map((match) => match[1]);
+    };
+    const OWED = "$80.00 is still to be refunded by bank transfer or in cash.";
+    const CLOSED = "$80.00 will not be refunded: the club checked this refund and closed it.";
+    const DECLINED = "$80.00 was not refunded because the person it was owed to declined it.";
+
+    it.each([
+      ["paid", { refundedAmountCents: 20_000 }, ["Refunded $200.00"]],
+      ["part owed", { refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, ["Refunded $120.00", OWED]],
+      ["part raised in error", { refundedAmountCents: 12_000, closedUnpaidAmountCents: 8_000 }, ["Refunded $120.00", CLOSED]],
+      ["part declined", { refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, ["Refunded $120.00", DECLINED]],
+    ])("%s, to the booker and officers", (_state, outcome, lines) => {
+      expect(linesFor(outcome)).toEqual(["Approved $200.00", ...lines]);
+      expect(linesFor(outcome, OFFICER)).toEqual(["Approved $200.00", ...lines]);
+    });
+
+    // #3991: money still being handed back is the owner's, as the hand-back note above. What will not be paid is not.
+    it("a linked guest is not told what is still owed, nor a Refunded figure that would leave it unexplained", () => {
+      expect(linesFor({ refundedAmountCents: 12_000, bankOrCashOwedAmountCents: 8_000 }, LINKED_GUEST)).toEqual(["Approved $200.00"]);
+      expect(linesFor({ refundedAmountCents: 12_000, declinedAmountCents: 8_000 }, LINKED_GUEST)).toEqual(["Approved $200.00", DECLINED]);
+    });
+
+    it("CONTROL: with no outcome read, only what was approved", () => {
+      expect(linesFor(null)).toEqual(["Approved $200.00"]);
+    });
   });
 
   // #3991: the cancellation's account-credit lines are the owner's money — the
@@ -189,7 +215,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
-          history={{ declinedAppealCents: 0 }}
+          history={{ latestAppealOutcome: null }}
         />,
       );
     for (const viewer of [OWNER, OFFICER]) {
@@ -229,7 +255,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        history={{ declinedAppealCents: 0 }}
+        history={{ latestAppealOutcome: null }}
       />,
     );
     expect(html).toContain("No original payment captured");

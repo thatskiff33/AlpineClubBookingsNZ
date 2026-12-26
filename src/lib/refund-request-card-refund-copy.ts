@@ -76,8 +76,8 @@ export function refundAppealApprovedNotice(
  * by card (queued, dead, not queued, or closed as paid another way for less)
  * and by bank transfer while this request's own task is open or once it is
  * dismissed. The one sum, read by
- * the screen's "Refunded" and by the booking-ledger census's
- * `REFUND_APPEAL_PAID` (#4120).
+ * the screen's "Refunded", the member's (`memberAppealOutcome`) and the
+ * booking-ledger census's `REFUND_APPEAL_PAID` (#4120).
  */
 export function approvedAppealRefundedCents(approvedAmountCents: number, outcome: Partial<ApprovedAppealOutcome>): number {
   const stillOwedCents =
@@ -114,16 +114,53 @@ export function refundAppealOutstandingLines(
 }
 
 /**
- * #5740 (`INV-PAY-118`): an approved appeal on the member's own screens, where its "Refunded" is what was approved less
- * what was declined, and this line says so. Never "you": a linked guest or an officer may be the reader. The line
- * is null when nothing was declined, or on an answer that does not carry the figure (a request just sent).
+ * ALP-1192 (`INV-PAY-118`): what has become of an approved appeal, as its member's screens and an AI app connection
+ * carry it. Projected from the officers' own reading, so the two cannot disagree; each approved cent is in one field.
+ * It leaves out what only an officer acts on: whether a card refund is being retried, was refused or got no answer.
  */
-export function memberAppealRefundedCents(approvedAmountCents: number, declinedAmountCents: number | undefined): number {
-  return Math.max(0, approvedAmountCents - (declinedAmountCents ?? 0))
+export interface MemberAppealOutcome {
+  refundedAmountCents: number
+  /** By card, not confirmed as made: retrying, stopped, refused, or unanswered by Stripe. */
+  cardPendingAmountCents: number
+  /** By bank transfer or in cash, not yet paid. The open refund task does not say which. */
+  bankOrCashOwedAmountCents: number
+  /** Closed by the club without being paid: raised in error, dismissed with no reason kept, or a card refund part closed. */
+  closedUnpaidAmountCents: number
+  /** #5740: declined by the person it was owed to. */
+  declinedAmountCents: number
 }
 
-export function declinedAppealRefundLine(declinedAmountCents: number | undefined, formatAmount: (cents: number) => string): string | null {
-  return declinedAmountCents ? `${formatAmount(declinedAmountCents)} was not refunded because the person it was owed to declined it.` : null
+export function memberAppealOutcome(approvedAmountCents: number | null, outcome: Partial<ApprovedAppealOutcome>): MemberAppealOutcome {
+  const declinedAmountCents = outcome.handBackDeclinedCents ?? 0
+  return {
+    refundedAmountCents: approvedAppealRefundedCents(approvedAmountCents ?? 0, outcome),
+    cardPendingAmountCents: outcome.cardRefundOwedCents ?? 0,
+    bankOrCashOwedAmountCents: outcome.handBackOwedCents ?? 0,
+    closedUnpaidAmountCents: (outcome.handBackDismissedCents ?? 0) - declinedAmountCents + (outcome.cardRefundClosedUnpaidCents ?? 0),
+    declinedAmountCents,
+  }
+}
+
+/**
+ * The lines under an approved appeal's "Refunded", wherever the member reads it. Never "you": a linked guest, a group
+ * organiser or an officer may be the reader. `stillToPay` is apart because it is the owner's money still being handed
+ * back, which the booking page keeps from a linked guest (#3991).
+ */
+export function memberAppealLines(
+  outcome: Partial<MemberAppealOutcome>,
+  formatAmount: (cents: number) => string,
+): { stillToPay: string[]; notRefunded: string[] } {
+  const line = (cents: number | undefined, words: string) => (cents ? [`${formatAmount(cents)} ${words}`] : [])
+  return {
+    stillToPay: [
+      ...line(outcome.cardPendingAmountCents, "of the card refund is still to be confirmed."),
+      ...line(outcome.bankOrCashOwedAmountCents, "is still to be refunded by bank transfer or in cash."),
+    ],
+    notRefunded: [
+      ...line(outcome.closedUnpaidAmountCents, "will not be refunded: the club checked this refund and closed it."),
+      ...line(outcome.declinedAmountCents, "was not refunded because the person it was owed to declined it."),
+    ],
+  }
 }
 
 /**

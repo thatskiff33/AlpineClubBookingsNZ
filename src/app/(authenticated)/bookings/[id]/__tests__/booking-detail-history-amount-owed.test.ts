@@ -41,6 +41,7 @@ vi.mock("@/lib/prisma", async () => ({
     manualRefundTask: { findMany: mocks.record, count: vi.fn().mockResolvedValue(0), findFirst: mocks.closeRecord },
     paymentRecoveryOperation: { findUnique: mocks.recoveryRow, findMany: mocks.recoveryRows },
     payment: { findMany: mocks.payments },
+    cardRefundDashboardAnswer: { findMany: vi.fn().mockResolvedValue([]) },
   }),
 }));
 vi.mock("@/lib/booking-cash-evidence", async (importOriginal) => ({
@@ -197,21 +198,30 @@ describe("booking page history narrative reads a cancelled card refund's row (#4
   });
 });
 
-// #5740 (`INV-PAY-118`): read in the page's snapshot, so a refund put back on the queue restores the page by itself.
-describe("what the member declined of the latest appeal (#5740)", () => {
+// ALP-1192 (`INV-PAY-118`): read in the page's snapshot, so a refund paid, or put back on the queue, shows by itself.
+describe("what has become of the latest appeal", () => {
   const cancelled = (refundRequests: object[]) =>
     ({ ...(bookingWith({ changeFeeCents: null, capturedCents: 20000 }) as object), status: "CANCELLED", refundRequests }) as never;
-  const declined = (requestId: string) =>
-    mocks.record.mockImplementation(async (args: { where?: { dismissalOutcome?: string; occurrenceKey?: { in?: string[] } } }) =>
-      args.where?.dismissalOutcome === "CLUB_KEEPS" && args.where.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
-        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000 }]
+  const appeal = (id: string, status = "APPROVED") => ({ id, status, approvedAmountCents: 8000 });
+  const handBack = (requestId: string, row: object) =>
+    mocks.record.mockImplementation(async (args: { where?: { occurrenceKey?: { in?: string[] } } }) =>
+      args.where?.occurrenceKey?.in?.includes(`refund-request-hand-back:${requestId}`)
+        ? [{ occurrenceKey: `refund-request-hand-back:${requestId}`, amountCents: 8000, dismissalOutcome: null, ...row }]
         : []);
 
-  it("is the latest approved appeal's own, and nothing for an older one or a booking with none", async () => {
-    declined("rr-2");
-    expect((await historyFor(cancelled([{ id: "rr-2", status: "APPROVED" }, { id: "rr-1", status: "APPROVED" }]))).declinedAppealCents).toBe(8000);
-    expect((await historyFor(cancelled([{ id: "rr-3", status: "PENDING" }, { id: "rr-2", status: "APPROVED" }]))).declinedAppealCents).toBe(0);
-    expect((await historyFor(cancelled([]))).declinedAppealCents).toBe(0);
+  it.each([
+    ["owed", { status: "OPEN" }, { refundedAmountCents: 0, bankOrCashOwedAmountCents: 8000 }],
+    ["declined", { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" }, { refundedAmountCents: 0, declinedAmountCents: 8000 }],
+    ["raised in error", { status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR" }, { refundedAmountCents: 0, closedUnpaidAmountCents: 8000 }],
+  ])("%s: the officers' reading of the latest approved appeal", async (_state, row, expected) => {
+    handBack("rr-2", row);
+    expect((await historyFor(cancelled([appeal("rr-2"), appeal("rr-1")]))).latestAppealOutcome).toMatchObject(expected);
+  });
+
+  it("is never an older appeal's, and is null with no appeal", async () => {
+    handBack("rr-2", { status: "OPEN" });
+    expect((await historyFor(cancelled([appeal("rr-3"), appeal("rr-2")]))).latestAppealOutcome).toMatchObject({ refundedAmountCents: 8000, bankOrCashOwedAmountCents: 0 });
+    expect((await historyFor(cancelled([]))).latestAppealOutcome).toBeNull();
   });
 });
 
