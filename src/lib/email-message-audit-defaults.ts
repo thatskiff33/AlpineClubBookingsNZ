@@ -3,6 +3,7 @@
 import { BOOKING_URL_TEMPLATE_NAMES } from "@/lib/booking-email-template-contract";
 
 import { adminHref } from "@/lib/admin-hubs";
+import { BANK_TRANSFER_ALERT_DEFAULTS } from "@/lib/email-message-bank-transfer-alerts";
 import { EXTERNAL_ALERT_DEFAULTS } from "@/lib/email-message-external-alerts";
 import { BOOKING_CHANGE_INVOICE_NOTICE_DEFAULTS } from "@/lib/email-message-invoice-notices";
 
@@ -341,16 +342,7 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Booking may have been paid twice — card and Xero: {{memberName}}",
     "defaultBody": "Booking May Have Been Paid Twice - Card and Xero\n\nA card payment and an Internet Banking payment have both been recorded against this booking. Nothing was refunded or credited automatically - please reconcile.\n\n{{secondInstrumentConflictNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking: {{bookingId}}\nBooking status: {{status}}\nInvoice amount: {{amount}}\nCard payment still held: {{paidAmount}}\nStripe PI: {{paymentIntentId}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
   },
-  // #3979 (`INV-PAY-125`): a recorded bank-transfer amount that needs a person.
-  "admin-bank-transfer-settlement-figure": {
-    "defaultSubject": "Bank transfer amount needs checking: {{memberName}}",
-    "defaultBody": "Bank Transfer Amount Needs Checking\n\nThe amount recorded for this booking's bank transfer needs a person to check it.\n\n{{settlementFigureNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking: {{bookingId}}\nAmount recorded: {{amount}}\nCash Xero shows: {{paidAmount}}\nBooking owes: {{amountOwing}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
-  },
-  // ALP-1131 (`INV-PAY-184`): money on a cancelled booking's invoice the app can't place.
-  "admin-late-cash-after-cancel": {
-    "defaultSubject": "Money on a cancelled booking's invoice: {{memberName}}",
-    "defaultBody": "Money on a Cancelled Booking's Invoice\n\nThis booking's invoice holds bank transfer money the app can't place. Nothing was refunded or credited, so a person needs to check it.\n\n{{lateCashNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nAmount to check: {{amount}}\nInvoice shows: {{paidAmount}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
-  },
+  ...BANK_TRANSFER_ALERT_DEFAULTS,
   // #4211 (`INV-PAY-043`): a card capture kept on a paid booking with no usable
   // record of which payment settled it; nothing refunded, a person decides.
   "admin-duplicate-capture-kept": {
