@@ -2491,8 +2491,9 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
 
             const placeSince = async (id: string) => (await prisma.booking.findUniqueOrThrow({ where: { id }, select: { groupPlaceSince: true } })).groupPlaceSince;
 
-            // PAID is the one other status a joiner can be edited in, and the clean-up
-            // never reads a paid joiner, so only the column can show it.
+            // PAID stands for the other statuses a joiner can be edited in: it is what a
+            // free joiner becomes when the group is paid. The clean-up reads none of them,
+            // so only the column can show it.
             it("a first charge on a joiner whose free place the group's payment settled is not timed", async () => {
               await child(CHILD_A, "CONFIRMED", 0);
               await prisma.booking.update({ where: { id: CHILD_A }, data: { status: "PAID", updatedAt: new Date() } });

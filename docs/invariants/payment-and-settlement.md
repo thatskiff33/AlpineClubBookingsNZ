@@ -2169,9 +2169,10 @@ and **`INV-PAY-147`** (slice evidence).
   under the shared lock.
 - **Each joiner has a full window of their own first** (ALP-1144): the row keeps its
   old clock while people go on joining, so a new joiner would otherwise be cancelled
-  at the next run. It runs from when they joined or were last given back, or, while
-  they wait for payment, from an officer's approval or capacity hold; the clean-up
-  clears a hold with the place it cancels. Releasing a hold starts no window.
+  at the next run. It runs from when they joined, were last given back or were
+  released from review by an officer's approval, or, while they wait for payment,
+  from an approval or an officer's capacity hold; the clean-up clears a hold with
+  the place it cancels. Releasing a hold starts no window.
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
   included: the organiser pays. The exception is an edit that first charges for a
   free place, held or waited for.
