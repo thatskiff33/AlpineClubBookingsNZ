@@ -32,7 +32,7 @@ import type { Prisma } from "@prisma/client";
 import { loadFreeCreditLots } from "@/lib/xero-applied-credit-lots";
 import { compareOrdinal } from "@/lib/ordinal-order";
 import { CASH_CREDIT_DEDUCTION_WHERE, CONVERTED_LOT_WHERE } from "@/lib/xero-cash-credit-deductions";
-import { earlierOwnMoneyGrantsByDocument, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
+import { earlierOwnMoneyGrantsByDocument, unmarkedAdviceCents, type EarlierGrant } from "@/lib/xero-cash-credit-earlier-grants";
 import { PENDING_RECEIPT_LOT_WHERE } from "@/lib/own-money-receipt";
 import { possibleReceiptDuplicateIds } from "@/lib/own-money-receipt-findings";
 
@@ -132,8 +132,10 @@ export interface DuplicateAdvice {
  * the room holds back, a grant may be the same money as the converted credit
  * Xero still backs, up to that credit. A grant whose approver confirmed on the
  * record it was different money (#5527) is left out: the stored confirmation
- * is read, never re-derived. Nothing is judged for the app's own receipt, or
- * while credit is on its way back.
+ * is read, never re-derived. So are the cents finance marked as sorted in
+ * Xero (`INV-PAY-186`); the mark's own approval reads this figure too.
+ * Nothing is judged for the app's own receipt, or while credit is on its way
+ * back.
  *
  * A pending request counted here (one from before #5527) cannot be approved
  * and can only be rejected, which removes its cents. So pending requests are
@@ -144,7 +146,7 @@ export interface DuplicateAdvice {
 export function duplicateAdvice(room: ConversionRoom, backing: XeroCashCreditBacking): DuplicateAdvice {
   if (room.limitedBy === "RETURNING" || room.limitedBy === "APP_RECEIPT") return { approvedCents: 0, pendingCents: 0, approvedGrants: [] };
   const open = backing.earlierGrants.flatMap((grant) => {
-    const cents = grant.confirmedDifferent ? 0 : grant.adviceCents;
+    const cents = grant.confirmedDifferent ? 0 : unmarkedAdviceCents(grant);
     return cents > 0 ? [{ grant, cents }] : [];
   });
   const sum = (grants: readonly DuplicateGrant[]) => grants.reduce((total, { cents }) => total + cents, 0);

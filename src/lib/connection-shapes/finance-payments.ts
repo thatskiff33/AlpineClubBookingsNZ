@@ -171,6 +171,11 @@ export const CREDIT_APPROVALS_CONNECTION_SHAPE = connectionShapeFor<{ requests: 
     xeroCashCredit: { kind: true },
     ownMoneyReceiptAccount: true,
     ownMoneyDocumentNotice: OWN_MONEY_DOCUMENT_NOTICE_SHAPE,
+    // #5682: set only on a mark that an overlap was sorted in Xero, which adds no credit.
+    overlapGrantRequestId: true,
+    overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
+    overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
+    overlapWithdrawnAt: true,
     status: true,
     requestedById: true,
     reviewedById: true,
@@ -218,6 +223,10 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     grantAccount: string | null;
     xeroCashCredit: { kind: string } | null;
     ownMoneyReceiptAccount: string | null;
+    /** #5682: the grant a mark that an overlap was sorted in Xero names, with the document beside it; null on any other request. */
+    overlapGrantRequestId: string | null;
+    overlapGrantRequest: { amountCents: number; createdAt: Date; reviewedAt: Date | null } | null;
+    overlapXeroCashCredit: { kind: string; documentDate: Date | null; totalCents: number } | null;
     status: string;
     requestedById: string;
     createdAt: Date;
@@ -246,6 +255,9 @@ export const MEMBER_CREDITS_CONNECTION_SHAPE = connectionShapeFor<{
     grantAccount: true,
     xeroCashCredit: { kind: true },
     ownMoneyReceiptAccount: true,
+    overlapGrantRequestId: true,
+    overlapGrantRequest: { amountCents: true, createdAt: true, reviewedAt: true },
+    overlapXeroCashCredit: { kind: true, documentDate: true, totalCents: true },
     status: true,
     requestedById: true,
     createdAt: true,

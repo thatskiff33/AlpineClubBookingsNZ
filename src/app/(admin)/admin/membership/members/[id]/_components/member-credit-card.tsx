@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { OwnMoneyGrantDocuments } from "@/components/admin/own-money-grant-documents"
+import { OverlapMarkDetails } from "@/components/admin/overlap-mark-details"
 import type { OwnMoneyDocumentNotice, OwnMoneyGrantConfirmation } from "@/lib/admin-credit-grant-account"
 import { useSession } from "next-auth/react"
 import { formatStayDateOrNull } from "@/lib/club-time"
@@ -16,6 +17,7 @@ import { MoneyInput } from "@/components/ui/money-input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   adjustmentApprovalBlock,
+  adjustmentIsOverlapMark,
   adjustmentSourceLabel,
   ownMoneyConfirmationForNotice,
   OWN_MONEY_RECEIPT_STATUS_LABEL,
@@ -203,7 +205,7 @@ export function MemberCreditCard({
                 <div className="mb-3">
                   <p className="text-sm font-medium text-warning-11">Pending manual adjustments</p>
                   <p className="text-xs text-warning-11">
-                    Each request needs approval from a different admin before it becomes account credit.
+                    Each request needs approval from a different admin before it takes effect.
                   </p>
                 </div>
                 <Table>
@@ -223,17 +225,20 @@ export function MemberCreditCard({
                       const isReviewing = reviewingAdjustmentId === item.id
                       // #5527: a request from before receipts, or one with no account, can only be rejected.
                       const approvalBlock = adjustmentApprovalBlock(item)
+                      // #5682: a mark that an overlap was sorted in Xero adds no credit.
+                      const isMark = adjustmentIsOverlapMark(item)
                       return (
                         <TableRow key={item.id}>
                           <TableCell className="text-sm">{formatPayloadInstantDate(clubTime, item.createdAt)}</TableCell>
                           <TableCell
                             className={`font-medium ${
-                              item.amountCents > 0 ? "text-success-11" : "text-danger-11"
+                              isMark ? "" : item.amountCents > 0 ? "text-success-11" : "text-danger-11"
                             }`}
-                          >{formatSignedCents(item.amountCents, format)}</TableCell>
+                          >{isMark ? formatCents(item.amountCents, format) : formatSignedCents(item.amountCents, format)}</TableCell>
                           <TableCell className="text-sm text-muted-foreground max-w-[260px] truncate">{item.description}</TableCell>
                           <TableCell className="text-sm max-w-[220px]">
                             {adjustmentSourceLabel(item) ?? "—"}
+                            <OverlapMarkDetails request={item} />
                             {approvalBlock && approvalBlock !== adjustmentSourceLabel(item) ? (
                               <span className="block text-xs text-warning-11">{approvalBlock}</span>
                             ) : null}

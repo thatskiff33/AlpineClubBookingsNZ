@@ -36,9 +36,11 @@ const DOCUMENT_LOCK_NAMESPACE = "xero-cash-credit-document";
 
 /**
  * The per-document key: `hashtext('xero-cash-credit-document'), hashtext(<XeroCashCredit.id>)`.
- * Taken by a conversion's approval and by the stamp of the app's own receipt
- * (#5527, `xero-own-money-overpayment.ts`), each after the member's
- * credit-ledger key, so it is always the last key either transaction takes.
+ * Taken by a conversion's approval, by the approval of a mark that an overlap
+ * was sorted in Xero (#5682, `xero-cash-credit-overlap-mark.ts`) and by the
+ * stamp of the app's own receipt (#5527, `xero-own-money-overpayment.ts`), each
+ * after the member's credit-ledger key, so it is always the last key any of
+ * these transactions takes.
  */
 export async function lockXeroCashCreditDocument(tx: Prisma.TransactionClient, xeroCashCreditId: string): Promise<void> {
   await tx.$executeRaw`
@@ -106,7 +108,8 @@ function conversionRefusal(word: string, room: ReturnType<typeof conversionRoom>
     : `Only ${formatCents(room.cents, format)} of this ${word} is left to convert.`;
 }
 
-async function documentRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
+/** The app's snapshot row of a document; refuses one it does not hold. */
+export async function xeroCashCreditRow(db: Pick<Prisma.TransactionClient, "xeroCashCredit">, xeroCashCreditId: string) {
   const row = await db.xeroCashCredit.findUnique({
     where: { id: xeroCashCreditId },
     select: { id: true, kind: true, xeroDocumentId: true, xeroContactId: true, currencyCode: true, remainingCents: true },
@@ -124,7 +127,7 @@ export async function assertConversionRequestable(
   input: { memberId: string; xeroCashCreditId: string; amountCents: number },
   format: ClubFormat,
 ): Promise<void> {
-  const row = await documentRow(tx, input.xeroCashCreditId);
+  const row = await xeroCashCreditRow(tx, input.xeroCashCreditId);
   await assertConversionFits(tx, { ...input, kind: row.kind, reading: row }, format);
 }
 
@@ -141,13 +144,16 @@ export interface ConversionReading {
 
 export const CONVERSION_READ_FAILED_MESSAGE =
   "Xero could not be read, so this conversion was not approved. Nothing was changed; try again.";
+export const OVERLAP_MARK_READ_FAILED_MESSAGE =
+  "Xero could not be read, so this mark was not approved. Nothing was changed; try again.";
 
 /**
- * Before the approval's transaction: the request's document, read now from
- * Xero. Null for a request that converts nothing, or one this admin cannot
- * approve for this member as it stands (the transaction then refuses it with
- * its own message, and Xero is not called). A provider failure refuses the
- * approval, changing nothing.
+ * Before the approval's transaction: the document a conversion turns into
+ * credit, or one finance marks an overlap with as sorted in Xero
+ * (`xero-cash-credit-overlap-mark.ts`), read now from Xero. Null for a request
+ * that names neither, or one this admin cannot approve for this member as it
+ * stands (the transaction then refuses it with its own message, and Xero is
+ * not called). A provider failure refuses the approval, changing nothing.
  */
 export async function readConversionBeforeApproval(
   approval: { requestId: string; memberId: string; adminId: string },
@@ -156,17 +162,18 @@ export async function readConversionBeforeApproval(
   const db = deps.db ?? prisma;
   const request = await db.adminCreditAdjustmentRequest.findUnique({
     where: { id: approval.requestId },
-    select: { xeroCashCreditId: true, memberId: true, status: true, requestedById: true },
+    select: { xeroCashCreditId: true, overlapXeroCashCreditId: true, memberId: true, status: true, requestedById: true },
   });
-  if (!request?.xeroCashCreditId) return null;
+  const xeroCashCreditId = request?.xeroCashCreditId ?? request?.overlapXeroCashCreditId;
+  if (!request || !xeroCashCreditId) return null;
   if (request.memberId !== approval.memberId || request.status !== "PENDING" || request.requestedById === approval.adminId) return null;
-  const row = await documentRow(db, request.xeroCashCreditId);
+  const row = await xeroCashCreditRow(db, xeroCashCreditId);
   const readStartedAt = (deps.now ?? (() => new Date()))();
   let document: XeroCashCreditDocument | null;
   try {
     document = await readXeroCashCreditDocument(row.kind, row.xeroDocumentId, deps.reader);
   } catch {
-    throw new MemberCreditValidationError(CONVERSION_READ_FAILED_MESSAGE);
+    throw new MemberCreditValidationError(request.xeroCashCreditId ? CONVERSION_READ_FAILED_MESSAGE : OVERLAP_MARK_READ_FAILED_MESSAGE);
   }
   return { xeroCashCreditId: row.id, kind: row.kind, xeroDocumentId: row.xeroDocumentId, readStartedAt, document };
 }

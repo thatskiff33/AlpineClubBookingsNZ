@@ -1,3 +1,4 @@
+import type { OverlapMarkDetailFields } from "@/components/admin/overlap-mark-details";
 import type { OwnMoneyReceiptAccount, OwnMoneyReceiptStatus } from "@/lib/admin-credit-grant-account";
 export type { OwnMoneyReceiptAccountCodes } from "@/lib/admin-credit-grant-account";
 import type {
@@ -391,7 +392,7 @@ export interface CreditHistoryItem {
   appliedToBooking: { id: string; checkIn: string; checkOut: string } | null;
 }
 
-export interface PendingCreditAdjustmentItem {
+export interface PendingCreditAdjustmentItem extends OverlapMarkDetailFields {
   id: string;
   amountCents: number;
   description: string;
@@ -401,6 +402,8 @@ export interface PendingCreditAdjustmentItem {
   xeroCashCredit?: { kind: "OVERPAYMENT" | "PREPAYMENT" } | null;
   /** #5527: where a member's own money arrived, for a credit recorded as a Xero receipt. */
   ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
+  /** #5682: the grant a mark that an overlap was sorted in Xero names; such a request adds no credit. */
+  overlapGrantRequestId?: string | null;
   requestedBy: AdminActor;
 }
 

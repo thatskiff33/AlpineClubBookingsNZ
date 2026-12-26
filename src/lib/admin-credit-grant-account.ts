@@ -215,14 +215,24 @@ export interface AdjustmentSourceFields {
   ownMoneyReceiptAccount?: OwnMoneyReceiptAccount | null;
   xeroCashCreditId?: string | null;
   xeroCashCredit?: { kind: XeroCashCreditKind } | null;
+  /** #5682: the grant's request a mark names. */
+  overlapGrantRequestId?: string | null;
+}
+
+/** #5682: what the approval screens show as the account of a mark that an overlap was sorted in Xero. */
+export const OVERLAP_MARK_SOURCE_LABEL = "No credit is added: overlap sorted in Xero";
+
+/** Whether a request is such a mark. It adds no credit, so its amount never carries a plus sign. */
+export function adjustmentIsOverlapMark(request: Pick<AdjustmentSourceFields, "overlapGrantRequestId">): boolean {
+  return Boolean(request.overlapGrantRequestId);
 }
 
 /**
- * A positive request stored with neither an account nor a document: it cannot
- * be approved. The approval refuses it and the screens withhold Approve on it.
+ * A positive request stored with neither an account nor a document, and no
+ * mark that an overlap was sorted in Xero: it cannot be approved. The approval refuses it and the screens withhold Approve on it.
  */
 export function adjustmentAwaitsAccount(request: AdjustmentSourceFields): boolean {
-  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId && !request.xeroCashCredit && !request.ownMoneyReceiptAccount;
+  return request.amountCents > 0 && !request.grantAccount && !request.xeroCashCreditId && !request.xeroCashCredit && !request.ownMoneyReceiptAccount && !adjustmentIsOverlapMark(request);
 }
 
 /** #5527: a "Member's own money" request from before receipts, which cannot be approved now. */
@@ -240,6 +250,7 @@ export function adjustmentApprovalBlock(request: AdjustmentSourceFields): string
 /** What the approval screens show as a request's account: the account, the document, or why it cannot be approved. */
 export function adjustmentSourceLabel(request: AdjustmentSourceFields): string | null {
   if (request.amountCents <= 0) return null;
+  if (adjustmentIsOverlapMark(request)) return OVERLAP_MARK_SOURCE_LABEL;
   if (request.xeroCashCredit) return XERO_CASH_CREDIT_SOURCE_LABEL[request.xeroCashCredit.kind];
   if (request.ownMoneyReceiptAccount) {
     return `${ADMIN_CREDIT_GRANT_ACCOUNT_LABEL.MEMBER_OWN_MONEY}, received in: ${OWN_MONEY_RECEIPT_ACCOUNT_LABEL[request.ownMoneyReceiptAccount]} (recorded in Xero as an overpayment)`;

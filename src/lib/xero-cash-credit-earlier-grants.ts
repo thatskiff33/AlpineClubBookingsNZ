@@ -24,6 +24,13 @@
  * those are not the member's money yet. It errs toward holding back: finance
  * applies what the cap holds back by hand in Xero, as before #5204.
  *
+ * Finance can mark a grant's overlap with a document as sorted in Xero
+ * (`INV-PAY-186`, `xero-cash-credit-overlap-mark.ts`). A mark is a request
+ * like these, but adds no credit, so it is never counted as a grant. An
+ * approved one that was not withdrawn ends the advice to deduct for its cents
+ * on every document, because one grant is one payment's money; it never frees
+ * room to convert.
+ *
  * A grant with its own Xero receipt still counts against older documents on
  * the contact. Its own receipt is protected separately by APP_RECEIPT.
  */
@@ -43,16 +50,34 @@ export interface EarlierGrantDocument {
 /** The grant account for a member's own money, as grants before #5527 named it. */
 const OWN_MONEY_ACCOUNT = "MEMBER_OWN_MONEY" as const satisfies AdminCreditGrantAccount;
 
-/** Approved or pending grants that may be for money a document holds: not a conversion, own money or no account chosen. */
+/** Approved or pending grants that may be for money a document holds: not a conversion or a mark, own money or no account chosen. */
 export const EARLIER_OWN_MONEY_GRANT_WHERE = {
   status: { in: ["APPROVED", "PENDING"] },
   amountCents: { gt: 0 },
   xeroCashCreditId: null,
+  overlapGrantRequestId: null,
   NOT: { status: "APPROVED", ownMoneyReceiptAccount: { not: null }, approvedCredit: { is: null } },
   OR: [{ grantAccount: OWN_MONEY_ACCOUNT }, { grantAccount: null }],
 } as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
 
+/** The marks that count: approved and never withdrawn, or still waiting for a second officer. */
+const LIVE_OVERLAP_MARK_WHERE = {
+  amountCents: { gt: 0 },
+  status: { in: ["PENDING", "APPROVED"] },
+  overlapWithdrawnAt: null,
+} as const satisfies Prisma.AdminCreditAdjustmentRequestWhereInput;
+
 type EarlierGrantDb = Prisma.TransactionClient & { clubTimeSettings?: ClubTimeSettingsDelegate };
+
+/** Finance's mark that a grant's overlap with a document was sorted in Xero, while it is waiting for approval or in force. */
+export interface GrantOverlapMark {
+  requestId: string;
+  amountCents: number;
+  /** Waiting for a second officer: it changes nothing yet. */
+  pending: boolean;
+  /** The document it was recorded against. */
+  xeroCashCreditId: string;
+}
 
 /** One ordinary grant that may already be a document's money, and what is left of it to count. */
 export interface EarlierGrant {
@@ -70,6 +95,13 @@ export interface EarlierGrant {
   roomCents: number;
   /** What may still need deducting: that, less its deductions whose Xero correction is still queued. */
   adviceCents: number;
+  /** #5682: finance's marks on it. The approved ones come off `adviceCents` ({@link unmarkedAdviceCents}), never off `roomCents`. */
+  marks: readonly GrantOverlapMark[];
+}
+
+/** The cents of a grant that may still need deducting, once finance's approved marks are taken off. */
+export function unmarkedAdviceCents(grant: Pick<EarlierGrant, "adviceCents" | "marks">): number {
+  return Math.max(0, grant.adviceCents - grant.marks.reduce((sum, mark) => sum + (mark.pending ? 0 : mark.amountCents), 0));
 }
 
 /** Per document id, the ordinary grants that may already be its money. */
@@ -84,7 +116,12 @@ export async function earlierOwnMoneyGrantsByDocument(
   if (members.length === 0) return byDocument;
   const grants = await db.adminCreditAdjustmentRequest.findMany({
     where: { ...EARLIER_OWN_MONEY_GRANT_WHERE, memberId: { in: members.map((member) => member.id) } },
-    select: { ...GRANT_OWN_CREDIT_SELECT, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true },
+    select: { ...GRANT_OWN_CREDIT_SELECT, status: true, reviewedAt: true, createdAt: true, ownMoneyGrantConfirmation: true,
+      overlapMarks: {
+        where: LIVE_OVERLAP_MARK_WHERE,
+        select: { id: true, amountCents: true, status: true, overlapXeroCashCreditId: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      } },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
   if (grants.length === 0) return byDocument;
@@ -110,6 +147,9 @@ export async function earlierOwnMoneyGrantsByDocument(
         confirmedDifferent: confirmedDifferentFrom.has(document.id),
         roomCents: grant.amountCents - (deducted?.settledCents ?? 0),
         adviceCents: grant.amountCents - (deducted?.withReservedCents ?? 0),
+        marks: grant.overlapMarks.flatMap((mark) => mark.overlapXeroCashCreditId === null ? [] : [{
+          requestId: mark.id, amountCents: mark.amountCents, pending: mark.status === "PENDING", xeroCashCreditId: mark.overlapXeroCashCreditId,
+        }]),
       });
     }
   }
