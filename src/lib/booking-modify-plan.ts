@@ -79,13 +79,13 @@ import {
 import {
   resolveGuestRateMembershipTypes,
   assertMembershipTypeBookingAllowed,
-  MembershipTypeBookingPolicyError,
   priceBookingGuestsWithMembershipTypePolicy,
 } from "@/lib/membership-type-policy";
 import {
   toEditTimeGroupDiscountConfig,
   toSeasonRateData,
 } from "@/lib/policies/booking-route-decisions";
+import { isPricingRefusal } from "@/lib/booking-pricing-refusal";
 import {
   deletePromoRedemptionAndAdjustCount,
   lockAndRefreshPromoCodeUsage,
@@ -1346,8 +1346,8 @@ function resolveModifyReviewUpdate({
   };
 }
 
-/** No ACTIVE season prices a night; exported so #3750's approval can explain it (`INV-SSOT-001`). */
-export const NO_SEASON_RATE_MESSAGE = "No season rate found for the requested dates";
+/** An unexpected pricing fault. A night with no rate is `MissingNightlyRateError`, thrown on for the caller to answer. */
+const NO_SEASON_RATE_MESSAGE = "No season rate found for the requested dates";
 
 export async function loadActiveSeasonRates(
   tx: Prisma.TransactionClient,
@@ -1703,15 +1703,11 @@ export async function calculateModifiedPricing(
   // forbids, refuses the edit before anything is priced or written.
   refuseNegativeStoredGuestTotals(logger, { bookingId, site: "calculateModifiedPricing" }, booking.guests);
   if (isInProgressEdit && editableFrom) {
-    // #2756: the same mapping the QUOTE route already applies around its own call
-    // to this planner (`modify-quote/route.ts`, "Unable to price the requested
-    // future-night changes", 400). The plan can fail for the one reason the
-    // ordinary pricing pass below can — no season rate covers a night it has to
-    // price — and that pass has been mapped to a 400 all along, from inside the
-    // `try` further down. This call sits outside it because the capacity check
-    // needs the plan first, so the same failure surfaced as an unmapped error on
-    // apply while the preview returned a clean 400. Preview and apply now agree on
-    // the refusal as well as on the price.
+    // #2756: the plan can fail for the reason the ordinary pricing pass below
+    // can (a night it has to price has no rate), but this call sits outside that
+    // pass's `try` because the capacity check needs the plan first. Both throw
+    // the missing rate on and turn any other fault into a 400, as the QUOTE route
+    // does, so preview and apply agree on the refusal as well as on the price.
     let planResult: InProgressGuestRangePlanResult;
     try {
       planResult = buildInProgressGuestRangePlan({
@@ -1735,8 +1731,9 @@ export async function calculateModifiedPricing(
     } catch (error) {
       // An ApiError is already a decided refusal with its own wording and status
       // (the plan's own guards do not raise one today, but re-throwing keeps this
-      // from ever swallowing one that is added later).
-      if (error instanceof ApiError) {
+      // from ever swallowing one that is added later). A night with no rate is
+      // the caller's to answer, in its reader's words.
+      if (error instanceof ApiError || isPricingRefusal(error)) {
         throw error;
       }
       logger.error(
@@ -1881,9 +1878,7 @@ export async function calculateModifiedPricing(
       };
     }
   } catch (error) {
-    if (error instanceof MembershipTypeBookingPolicyError) {
-      throw error;
-    }
+    if (isPricingRefusal(error)) throw error;
     throw new ApiError(NO_SEASON_RATE_MESSAGE, 400);
   }
   // #4317 review H1: the headline moves only by what the edit changed on its
