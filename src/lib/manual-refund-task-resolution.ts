@@ -341,10 +341,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
     const claimed = await tx.manualRefundTask.updateMany({
       where: { id: task.id, status: ManualRefundTaskStatus.OPEN },
       data: {
-        status:
-          resolution === "completed"
-            ? ManualRefundTaskStatus.COMPLETED
-            : ManualRefundTaskStatus.DISMISSED,
+        status: resolution === "completed" ? ManualRefundTaskStatus.COMPLETED : ManualRefundTaskStatus.DISMISSED,
         completedByMemberId: actingMemberId,
         completedAt: now,
         note: trimmedNote, ...CLEARED_SET_ASIDE, dismissalOutcome: journalDismissal.outcome, // #5355: what a dismissal's reason recorded (null on a completion), and no "not now" left
@@ -645,10 +642,7 @@ export async function resolveManualRefundTask(input: ManualRefundTaskResolution,
       nonCancellationHandBackSnapshot: isNonCancellationHandBackTask(task)
         ? nonCancellationHandBackCompletedSnapshot({ id: task.id, kind: task.kind, occurrenceKey: task.occurrenceKey })
         : null,
-      status:
-        resolution === "completed"
-          ? ManualRefundTaskStatus.COMPLETED
-          : ManualRefundTaskStatus.DISMISSED,
+      status: resolution === "completed" ? ManualRefundTaskStatus.COMPLETED : ManualRefundTaskStatus.DISMISSED,
       keptLateCaptureXeroPlan, chargeInvoice, // #3947: the invoice route's queued invoice
       neverArrivedTask: neverArrived ? { id: task.id, paymentId: task.paymentId, lateCashXeroPaymentIds: task.lateCashXeroPaymentIds } : null, // ALP-1136: its invoice is read again below
     };

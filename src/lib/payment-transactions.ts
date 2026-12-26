@@ -1882,10 +1882,8 @@ export async function applyLocalRefundAllocation({
 }: {
   paymentId: string;
   amountCents: number;
-  /** #3372 ("Paid another way"): placed FIRST, in order - the charges an unsent card refund was for. */
-  preferTransactionIds?: readonly string[];
-  /** ALP-1136: placed LAST, in order, unless preferred - the receipts other unpaid refund tasks were raised with. */
-  deferTransactionIds?: readonly string[];
+  /** #3372 ("Paid another way"): placed FIRST, in order - the charges an unsent card refund was for. */ preferTransactionIds?: readonly string[];
+  /** ALP-1136: placed LAST, in order, unless preferred - the receipts other unpaid refund tasks were raised with. */ deferTransactionIds?: readonly string[];
   /** #4154: placed on these charges and no other; short of headroom there, it throws as any shortfall does. */ onlyTransactionIds?: readonly string[];
   heldBackByTransaction?: ReadonlyMap<string, number>; // #4866, ALP-1048, ALP-1056: a cancellation's or an edit credit's (`readCardPlanHeldBack`)
   /**

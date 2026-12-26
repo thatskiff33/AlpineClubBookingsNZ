@@ -11,7 +11,7 @@ import {
   isRefundRequestHandBackTask,
 } from "@/lib/manual-refund-task-settlement-rules";
 import { isDisputeLossHandBack, recordHandBackDismissal, restoreReopenedHandBackDebt } from "@/lib/manual-refund-task-hand-back-journal";
-import { newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
+import { newerLateCashTaskMayHoldMoneyOf, putNeverArrivedReceiptBack, receiptPutBackMetadata, refuseIfNewerLateCashTask } from "@/lib/late-cash-never-arrived";
 import { rereadInvoiceOfNeverArrivedTask } from "@/lib/late-cash-reread";
 import { isCancellationOwnHandBack, isJournalHandBackTask } from "@/lib/manual-refund-task-hand-back-population";
 import { lockBookingRowForOwnerRead } from "@/lib/booking-row-lock";
@@ -346,17 +346,16 @@ export async function finishingUnfinishedReopen<T>(taskId: string, actingMemberI
 }
 
 /**
- * #5355: what the old colour's reopen skipped, done under the reopen's own locks and order (`lock(1)`, the task read,
- * the booking row, the task re-read under it, then the Payment row of a kept hand-back or of a receipt still at 0;
- * `INV-LOCK-002`) and no new key. A
- * guarded claim (`where: { id, status: OPEN, dismissalOutcome, neverArrivedReceiptCents }`) clears the outcome and any set-aside, so of two
- * doors finishing at once one claims and the other finds it done; then the dismissal's journal record is undone
- * exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's close-out reversed; a
- * debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry says so.
- * ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
- * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`),
- * and its invoice is read again after the commit, as after an officer's own such close. Answers whether it was read,
- * or null when none was due.
+ * #5355: what the old colour's reopen skipped, done under the reopen's own locks and order (`lock(1)`, the task read, the
+ * booking row, the task re-read under it, then the Payment row of a kept hand-back or of a receipt still at 0; `INV-LOCK-002`)
+ * and no new key. A guarded claim (`where: { id, status: OPEN, dismissalOutcome, neverArrivedReceiptCents }`) clears the
+ * outcome and any set-aside, so of two doors finishing at once one claims and the other finds it done; then the dismissal's
+ * journal record is undone exactly as a new-colour reopen undoes it (`restoreReopenedHandBackDebt`: a kept hand-back's
+ * close-out reversed; a debt the old reopen already restored is found restored and posts nothing), and a reopen audit entry
+ * says so. ALP-1136: a late transfer's receipt gets its cents back too. But where a newer task may hold the same money, which
+ * this release's own reopen refuses, the task is closed again as never arrived instead (`recloseReplacedLateCash`), and its
+ * invoice is read again after the commit, as after an officer's own such close. Answers whether it was read, or null when none
+ * was due.
  */
 async function finishUnfinishedReopen(taskId: string, actingMemberId: string): Promise<boolean | null> {
   const { journal } = await resolveBookingDoorClock();
@@ -382,7 +381,7 @@ async function finishUnfinishedReopen(taskId: string, actingMemberId: string): P
       actingMemberId,
       summary: "Put back on the queue by an older server: the app finished undoing the dismissal",
       details: "An older server put this refund back on the queue during an upgrade and did not undo what its dismissal recorded. The app undid it before the officer's next action on the task.",
-      extraMetadata: { dismissalOutcome: task.dismissalOutcome, ...neverArrivedMetadata(task), finishesOlderReopen: "true" },
+      extraMetadata: { dismissalOutcome: task.dismissalOutcome, ...receiptPutBackMetadata(task), finishesOlderReopen: "true" },
       store: tx,
     });
     return null;
@@ -552,7 +551,7 @@ async function reopenInTransaction(
           details: reopenBy.note,
           extraMetadata: {
             ...(task.dismissalOutcome ? { dismissalOutcome: task.dismissalOutcome } : {}),
-            ...neverArrivedMetadata(task),
+            ...receiptPutBackMetadata(task),
             ...(forLess ? { dismissedAmountCents: forLess.dismissedCents, reopenedAmountCents: forLess.reopenedCents } : {}),
           },
         }
@@ -565,10 +564,6 @@ async function reopenInTransaction(
   });
   return { task, forLess };
 }
-
-/** ALP-1136: the cents a reopen put back on a receipt set to 0 because its money never arrived. */
-const neverArrivedMetadata = (task: Pick<ReopenTask, "neverArrivedReceiptCents">): Record<string, number> =>
-  task.neverArrivedReceiptCents == null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
 
 /** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */
 type ReopenedForLess = { dismissedCents: number; reopenedCents: number; raisedCents: number | null };
