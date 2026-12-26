@@ -32,7 +32,7 @@ import { xeroInstant } from "@/lib/xero-provider-dates";
 import { upsertXeroObjectLink } from "@/lib/xero-sync";
 import { enqueueXeroRefundCreditNoteOperation } from "@/lib/xero-operation-outbox";
 import type { RefundNoteWording } from "@/lib/xero-refund-method";
-import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
+import { HAND_MADE_DOCUMENT_READ, handMadeDocumentNumberWhere, refuseHandMadeDocumentInAnotherCurrency, theLiveHandMadeDocument, wrongHandMadeAmountMessage, xeroReadFailureMessage } from "@/lib/xero-hand-made-document";
 import logger from "@/lib/logger";
 
 /**
@@ -149,7 +149,8 @@ export interface HandMadeNoteExpectation {
  * caller passes the result into the completion. The note must be AUTHORISED
  * or PAID, a sales credit note for the amount (`amountRule`, exact unless the
  * caller says at most), for the payment's contact (its Xero invoice's, else
- * the booking owner's), and allocated to no other invoice (review, money 3).
+ * the booking owner's), allocated to no other invoice (review, money 3), and
+ * in the refund's currency (`refuseHandMadeDocumentInAnotherCurrency`).
  * Refuses with a 400/409 whose message the treasurer reads.
  */
 export async function verifyHandMadeRefundNote(
@@ -165,11 +166,13 @@ export async function verifyHandMadeRefundNote(
     status?: unknown;
     type?: unknown;
     total?: number;
+    currencyCode?: unknown;
     updatedDateUTC?: unknown;
     contact?: { contactID?: string };
     allocations?: Array<{ invoice?: { invoiceID?: string } }>;
   }>;
   let expectedContactId = input.ownerXeroContactId;
+  let paymentInvoice: { currencyCode?: unknown } | null = null;
   try {
     const { xero, tenantId } = await getAuthenticatedXeroClient();
     const response = await callXeroApi(
@@ -182,6 +185,7 @@ export async function verifyHandMadeRefundNote(
         () => xero.accountingApi.getInvoice(tenantId, input.xeroInvoiceId!),
         { operation: "getInvoice", resourceType: "INVOICE", workflow: "verifyHandMadeRefundNote", context: `verifyHandMadeRefundNote(${number}) invoice`, ...HAND_MADE_DOCUMENT_READ },
       );
+      paymentInvoice = invoice.body.invoices?.[0] ?? {};
       expectedContactId = invoice.body.invoices?.[0]?.contact?.contactID ?? null;
     }
   } catch (error) {
@@ -211,6 +215,7 @@ export async function verifyHandMadeRefundNote(
   if ((note.allocations ?? []).some((allocation) => allocation.invoice?.invoiceID && allocation.invoice.invoiceID !== input.xeroInvoiceId)) {
     throw new ManualBookingPaymentError(`Credit note ${number} is allocated to another invoice in Xero, so it does not record this refund.`, 409);
   }
+  await refuseHandMadeDocumentInAnotherCurrency(asked, note, paymentInvoice);
   const amountCents = providerAmountToCents(note.total);
   const amountRule = input.amountRule ?? "exact";
   const amountFits =

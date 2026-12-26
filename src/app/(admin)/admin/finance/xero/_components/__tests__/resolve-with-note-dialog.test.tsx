@@ -21,14 +21,14 @@ function Harness({ submit }: { submit: (answer: ResolveWithNoteAnswer) => Promis
 }
 
 describe("the refund credit note's resolve dialog (#4421)", () => {
-  it("requires the number, names the amount and the contact, and sends the number and reason", async () => {
+  it("requires the number, names the amount, the contact and the currency, and sends the number and reason", async () => {
     const submit = vi.fn(async () => null)
     render(<Harness submit={submit} />)
     fireEvent.click(screen.getByText("open"))
 
     const resolveButton = await screen.findByRole("button", { name: "Resolve" })
     expect(resolveButton).toHaveProperty("disabled", true)
-    expect(screen.getByText(/for \$200\.00, for the booking's Xero contact \(the member's, or the organisation's\), and not allocated to\s+another invoice/)).toBeDefined()
+    expect(screen.getByText(/for \$200\.00, for the booking's Xero contact \(the member's, or the organisation's\), in the refund's currency,\s+and not allocated to another invoice/)).toBeDefined()
     expect(screen.getByLabelText("Xero credit note number").getAttribute("placeholder")).toBe("CN-0123")
 
     fireEvent.change(screen.getByLabelText("Xero credit note number"), { target: { value: "CN-0123" } })
