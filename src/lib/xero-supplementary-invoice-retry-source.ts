@@ -15,13 +15,30 @@ import {
   hasStampedUnansweredSend,
   isActiveAttempt,
   isStandingInvoiceLink,
-  isSupplementaryInvoiceCreate,
   mayHaveBeenSentSlowly,
   reachedXero,
   readSupplementaryInvoiceAttempts,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, isXeroSupplementaryInvoiceKeyForAnchor, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
+import {
+  ALREADY_ON_ITS_WAY_REASON,
+  WAITING_FOR_CARD_PAYMENT_REASON,
+  MADE_BY_HAND_REASON,
+  ALREADY_IN_XERO_REASON,
+  SENT_BEFORE_REASON,
+  WITHDRAWN_REASON,
+  MAY_BE_IN_XERO_REASON,
+  withOtherChanges,
+  LARGER_SENT_REASON,
+  CLOSED_WITHOUT_INVOICE_REASON,
+  type OtherRequest,
+  RETRY_THE_OTHER_REASON,
+  OTHER_NOT_REPLAYABLE_REASON,
+  AMOUNT_LOST_REASON,
+  withCard,
+  SECOND_ASK_AMOUNTS_LOST_REASON,
+} from "@/lib/xero-supplementary-invoice-refusals";
+import { isSupplementaryInvoiceCreate, SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 /**
  * ALP-1119 (`INV-PAY-183`): WHAT AN OFFICER'S RETRY OF A
@@ -55,54 +72,9 @@ export type SupplementaryRetryPlan =
   | { kind: "rebuild" }
   | { kind: "refused"; reason: string; source: SupplementaryRetrySource | null; alreadyInXero: boolean };
 
-export const ALREADY_ON_ITS_WAY_REASON = (operationId: string) =>
-  `Another Xero invoice for this booking change is already on its way (operation ${operationId}), so retrying this one could bill the member twice. Wait for it to finish. If it has been running for a long time, use Mark failed on it first.`;
-const WAITING_FOR_CARD_PAYMENT_REASON = (operationId: string) =>
-  `Another Xero invoice for this booking change is waiting for the member's card payment (operation ${operationId}), so retrying this one could bill the member twice. It can go to Xero only once that payment is made.`;
-const MADE_BY_HAND_REASON = (operationId: string) =>
-  `An invoice for this booking change was already marked as made by hand in Xero (operation ${operationId}), so retrying this one could bill the member twice. Check it in Xero. If it covers this charge, mark this operation resolved too. If it does not, invoice the rest by hand in Xero and then mark this operation resolved.`;
-// Never to void a PAID invoice: the retry records the card payment itself, so it could be recorded twice.
-export const ALREADY_IN_XERO_REASON =
-  "An invoice for this booking change is already in Xero, so retrying this operation could bill the member twice. Check it in Xero. If it bills the full amount, mark this operation resolved. If it bills less and a payment is recorded on it, leave it, invoice the rest by hand in Xero and then mark this operation resolved. If it bills less and no payment is recorded on it, you can instead void it in Xero and retry this operation once the app has recorded the void.";
-const SENT_BEFORE_REASON = (operationId: string) =>
-  `This same invoice already reached Xero on an earlier attempt (operation ${operationId}), so it is not sent again. If that invoice has since been voided and the member still owes the money, raise it by hand in Xero and then mark this operation resolved.`;
-const WITHDRAWN_REASON =
-  "The request this invoice was first queued with was withdrawn or marked non-replayable, so there is nothing to retry. If the member still owes money for this booking change, raise the invoice by hand in Xero and then mark this operation resolved.";
-/** ALP-1125: no retry can settle it, so the way out is by hand, for every failed operation of the change. */
-export const MAY_BE_IN_XERO_REASON = (operationId: string) =>
-  `Xero never answered an earlier attempt to send an invoice for this booking change (operation ${operationId}), so that invoice may already be in Xero and retrying this one could bill the member twice. The app will not send another invoice for this booking change. Check Xero for that one. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.`;
-/** Added where one invoice bills several changes: what was found may be only one change's, so it says nothing of the rest. */
-const BILLS_SEVERAL_CHANGES =
-  "This operation bills more than one booking change on one invoice, so the invoice you find may cover only part of it. Compare the two amounts before you raise anything by hand.";
-export const withOtherChanges = (reason: string, billedChangeIds: readonly string[]) => (new Set(billedChangeIds).size > 1 ? `${reason} ${BILLS_SEVERAL_CHANGES}` : reason);
-const LARGER_SENT_REASON = (operationId: string) =>
-  `A larger Xero invoice for this booking change was already sent (operation ${operationId}), so retrying this one could bill the wrong amount. Check that invoice in Xero. If it was voided and the member still owes money for this change, check that no other invoice there bills it, raise one by hand for what they owe, and then mark this operation resolved. If they owe nothing more, mark this operation resolved.`;
-const CLOSED_WITHOUT_INVOICE_REASON = (operationId: string) =>
-  `A larger request for this booking change (operation ${operationId}) finished without raising an invoice, so retrying this smaller one could leave part of the money unbilled. Check what the member still owes, raise one invoice by hand in Xero for that amount if needed, and then mark this operation resolved.`;
-/** How the other request compares with this one: known to bill more, or only known to be the one still stored. */
-const OTHER_REQUEST = {
-  larger: { why: "This attempt bills less than another request for this booking change, so retrying it could leave part of the money unbilled.", which: "bills more" },
-  stored: { why: "No queued request for this attempt's own amount is stored, so retrying it could bill the wrong amount.", which: "bills an amount that is still stored" },
-} as const;
-type OtherRequest = keyof typeof OTHER_REQUEST;
-const RETRY_THE_OTHER_REASON = (operationId: string, other: OtherRequest) =>
-  `${OTHER_REQUEST[other].why} Retry operation ${operationId} instead, which ${OTHER_REQUEST[other].which}. Do not mark this one resolved first: that means the invoice was made by hand, and it would stop the other operation.`;
-const OTHER_NOT_REPLAYABLE_REASON = (operationId: string, other: OtherRequest) =>
-  `${OTHER_REQUEST[other].why} Operation ${operationId}, which ${OTHER_REQUEST[other].which}, was marked non-replayable, so nothing here can be retried. Check what the member owes, raise the invoice by hand in Xero, and then mark both operations resolved.`;
-const AMOUNT_LOST_REASON =
-  "This invoice was first queued for a different amount from the booking change it is recorded against, and that amount is no longer stored, so retrying it could bill the wrong amount. Check what the member owes, raise the invoice by hand in Xero, and then mark this operation resolved.";
-/** Added wherever an officer is sent to raise an invoice by hand: no card payment receipt follows an invoice the app did not raise. */
-const CARD_ALREADY_TAKEN =
-  "If the member has already paid this charge by card and has not been refunded, do not ask them to pay it again. Check Xero for that payment, and Xero Operations for a card payment receipt still on its way. Unless a receipt is on its way, record only the part Xero does not show, each part against the invoice that bills it.";
-export const withCard = (reason: string) => `${reason} ${CARD_ALREADY_TAKEN}`;
 /** The card sentences, unless every request concerned survives and records no payment. */
 const withCardUnlessUnpaid = (reason: string, requests: Array<SupplementaryRetrySource | null>) =>
   requests.every((request) => request !== null && !request.recordPayment) ? reason : withCard(reason);
-export const SUPPLEMENTARY_INVOICE_ALREADY_SENDING_REASON =
-  "This invoice is already queued or being sent again, so marking this attempt would not stop it. Wait for that to finish, then check Xero.";
-export const SECOND_ASK_AMOUNTS_LOST_REASON =
-  "This second supplementary invoice cannot be replayed from this screen: the amounts it was queued with were overwritten by an earlier attempt. Check Xero for an invoice against this booking review before raising one by hand.";
-
 function readSupplementaryPayload(requestPayload: unknown): QueuedSupplementaryInvoiceOutboxPayload | null {
   const payload = readQueuedOutboxPayload(requestPayload);
   return payload?.queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE ? payload : null;

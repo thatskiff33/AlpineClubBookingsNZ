@@ -5,10 +5,10 @@ import { XERO_ACTIVE_OPERATION_STATUSES } from "@/lib/xero-active-operation-stat
 import { isInvoiceLinkCancelledInXero } from "@/lib/xero-cancelled-invoice-status";
 import { asRecord, readNumber, readString, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
-import { readQueueType, supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { supplementaryInvoiceBilledCents, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import { STALE_RUNNING_XERO_OPERATION_MINUTES } from "@/lib/xero-stale-operations";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
+import { isSupplementaryInvoiceCreate, SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 
 /**
  * ALP-1125 (`INV-PAY-183`): EVERY ATTEMPT TO BILL A BOOKING CHANGE, read one way.
@@ -58,7 +58,6 @@ export interface CreateSendingStamp {
 }
 
 type AttemptRow = Pick<XeroSyncOperation, "id" | "status" | "correlationKey" | "startedAt" | "completedAt" | "requestPayload" | "responsePayload" | "lastErrorCode" | "xeroObjectId">;
-type AttemptKind = Pick<XeroSyncOperation, "direction" | "entityType" | "operationType" | "localModel" | "localId" | "requestPayload"> & { queueType?: string | null };
 
 const stringsOf = (value: unknown): string[] | null => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : null);
 
@@ -80,17 +79,18 @@ export function readCreateSendingStamp(requestPayload: unknown): CreateSendingSt
 }
 
 /**
- * An invoice create of a booking change, of a review share's second ask, or of
- * the booking itself; never the kept late capture's own invoice. A retry's row
- * has no queue type. On a `Booking` such a row could be any invoice, so there
- * the type must say so.
+ * The request a supplementary row waits in the queue with. Where its stamp says
+ * nothing was ever sent, the stamp and the body it describes both go: the
+ * previous version keeps a stamp it does not know as it sends, so "never sent"
+ * would then hide that send. Null where there is nothing to drop: another
+ * queue type, a send that may have reached Xero, or a row with no stamp.
  */
-export function isSupplementaryInvoiceCreate(operation: AttemptKind): boolean {
-  if (operation.direction !== "OUTBOUND" || operation.entityType !== "INVOICE" || operation.operationType !== "CREATE" || !operation.localId) return false;
-  const queueType = operation.queueType ?? readQueueType(operation.requestPayload);
-  if (operation.localModel === "Booking") return queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE;
-  if (operation.localModel !== "BookingModification" && operation.localModel !== "ManualRefundTask") return false;
-  return !queueType || queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE;
+export function withoutUnsentCreate(queueType: string | null, requestPayload: unknown): Record<string, unknown> | null {
+  if (queueType !== XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE) return null;
+  const stamp = readCreateSendingStamp(requestPayload);
+  if (!stamp || stamp.firstSentAt !== null) return null;
+  const { [CREATE_SENDING_KEY]: _stamp, invoices: _body, ...request } = asRecord(requestPayload)!;
+  return request;
 }
 
 /** The booking changes a row says it bills, or null where it says nothing (a row the previous version wrote). */

@@ -39,11 +39,11 @@ import { prisma } from "@/lib/prisma";
 import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
+import { SECOND_ASK_AMOUNTS_LOST_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { SUPPLEMENTARY_INVOICE_CREATE_WHERE } from "@/lib/xero-supplementary-invoice-statuses";
 import {
   findSupplementaryRetrySource,
   planSupplementaryInvoiceRetry,
-  SECOND_ASK_AMOUNTS_LOST_REASON,
   secondAskMayBeRetried,
   sourceLeavesCardPaymentOut,
   supplementaryInvoiceIsSending,
@@ -403,7 +403,7 @@ describe("a send Xero never answered (ALP-1125)", () => {
     const slow = attempt("slow", FIRST, 5_000, unanswered(5_000, 14));
     const reason = await refusal(slow);
     expect(reason).toContain("operation slow");
-    expect(reason).toContain("The app will not send another invoice for this booking change. Check Xero for that one. Raise by hand only what is missing there, and then mark every failed operation for this booking change resolved.");
+    expect(reason).toContain("Check Xero for that one. Raise by hand only what is missing there. Once the full amount is billed, mark every failed operation for this booking change resolved.");
     expect(reason).toContain(CARD);
     db.operations = [];
     queued("queued", FIRST, 5_000);

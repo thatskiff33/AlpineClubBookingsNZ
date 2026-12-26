@@ -1,7 +1,7 @@
 import { XERO_ACTIVE_OPERATION_STATUSES } from "./xero-active-operation-statuses";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, XeroSyncOperation } from "@prisma/client";
 
-import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { readQueueType, XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 
@@ -27,6 +27,22 @@ export const SUPPLEMENTARY_INVOICE_ATTEMPT_WHERE = {
   entityType: "INVOICE",
   operationType: "CREATE",
 } as const satisfies Prisma.XeroSyncOperationWhereInput;
+
+/**
+ * An invoice create of a booking change, of a review share's second ask, or of
+ * the booking itself; never the kept late capture's own invoice. A retry's row
+ * has no queue type. On a `Booking` such a row could be any invoice, so there
+ * the type must say so. Safe in a browser: the two Xero panels ask it too.
+ */
+export function isSupplementaryInvoiceCreate(
+  operation: Pick<XeroSyncOperation, "direction" | "entityType" | "operationType" | "localModel" | "localId"> & { requestPayload: unknown; queueType?: string | null },
+): boolean {
+  if (operation.direction !== "OUTBOUND" || operation.entityType !== "INVOICE" || operation.operationType !== "CREATE" || !operation.localId) return false;
+  const queueType = operation.queueType ?? readQueueType(operation.requestPayload);
+  if (operation.localModel === "Booking") return queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE;
+  if (operation.localModel !== "BookingModification" && operation.localModel !== "ManualRefundTask") return false;
+  return !queueType || queueType === XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE;
+}
 
 /**
  * A supplementary-invoice create, any anchor and status: the outbox columns

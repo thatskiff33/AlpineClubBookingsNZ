@@ -12,14 +12,14 @@
  * changes and its settled shares. FAKE: Xero, held at a latch where a case needs
  * a call to still be running (no provider call).
  */
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FROZEN_TEST_CLOCK_BASE_ISO } from "./helpers/clock";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
-import { fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
+import { breakerRefusal, fakeXero, officerRetry, runOutboxRow, xeroRefusal, type SentDocument } from "./support/xero-queued-request-fixtures";
 
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
@@ -493,6 +493,17 @@ function latch() {
 
         expect(invoicesCents()).toEqual([]);
         expect((await attemptsOn(anchor)).map((each) => each.status)).toEqual(["FAILED", "FAILED"]);
+        // Both the retry's own row and the officer's request carry the app's own code and its whole words.
+        const { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } = await import("@/lib/xero-operation-error-codes");
+        const { explainXeroFailure } = await import("@/lib/xero-failure-explanation");
+        const { ALREADY_IN_XERO_REASON } = await import("@/lib/xero-supplementary-invoice-refusals");
+        const stopped = await prisma.xeroSyncOperation.findMany({ where: { localId: anchor, lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } });
+        expect(stopped.map((each) => each.operationType).sort()).toEqual(["CREATE", "REQUEUE"]);
+        for (const each of stopped) {
+          const shown = explainXeroFailure({ code: each.lastErrorCode, message: each.lastErrorMessage });
+          expect(shown).toMatchObject({ kind: "INVOICE_STOPPED" });
+          expect(shown!.whatItMeans).toContain(ALREADY_IN_XERO_REASON);
+        }
       });
 
       it("MUTATION: another writer holds the change's key: the send waits for it, and then finds the invoice it recorded", async () => {
@@ -520,6 +531,36 @@ function latch() {
         expect(invoicesCents()).toEqual([]);
       });
 
+      it("MUTATION: the change's key is held for longer than the gate may wait: nothing is sent, and the row says so in plain words", async () => {
+        const { anchor, row } = await refusedNinety();
+        const { lockSupplementaryInvoiceAnchor } = await import("@/lib/xero-supplementary-invoice-enqueue");
+        const { GATE_NOT_PASSED_REASON } = await import("@/lib/xero-supplementary-invoice-refusals");
+        const lookup = holdAtLookup();
+        const running = retry(row);
+        await lookup.arrived;
+        const holding = latch();
+        opened.push(holding.open);
+        const writer = prisma.$transaction(
+          async (tx) => {
+            await lockSupplementaryInvoiceAnchor(tx, anchor);
+            await holding.wait();
+          },
+          { timeout: 30_000 },
+        );
+        await holding.arrived;
+
+        lookup.open();
+        await waitingForAKey(1);
+        // Past the gate transaction's own limit, on the database's clock.
+        await prisma.$queryRaw`SELECT pg_sleep(6)::text AS slept`;
+        holding.open();
+        await writer;
+        expect(await running).toMatchObject({ succeeded: 0, failed: 1 });
+        expect(invoicesCents()).toEqual([]);
+        const retried = (await attemptsOn(anchor)).find((each) => each.id !== row)!;
+        expect(retried).toMatchObject({ status: "FAILED", lastErrorMessage: GATE_NOT_PASSED_REASON });
+      });
+
       it("MUTATION: the previous version is sending the same change's invoice: nothing is sent beside it", async () => {
         const { anchor, row } = await refusedNinety();
         const lookup = holdAtLookup();
@@ -533,6 +574,95 @@ function latch() {
         lookup.open();
         expect(await running).toMatchObject({ succeeded: 0, failed: 1 });
         expect(invoicesCents()).toEqual([]);
+      });
+    });
+
+    describe("a cooldown refuses the send before it leaves", () => {
+      /** The change's $90.00 invoice, let through its gate and then refused by our own breaker: back in the queue, never sent. */
+      async function keptBack() {
+        const bookingId = await invoicedBooking();
+        const anchor = await change(bookingId, "only", 0);
+        const row = (await settleShare(bookingId, anchor, 9_000)).queueOperationId!;
+        refuse.set("createInvoices", await breakerRefusal());
+        expect(await runOutboxRow(prisma, row, PREFIX)).toMatchObject({ skipped: 1, cooldownDeferred: 1 });
+        expect(sent).toEqual([]);
+        return { bookingId, anchor, row };
+      }
+      const readRow = (id: string) => prisma.xeroSyncOperation.findUniqueOrThrow({ where: { id } });
+      const claimAsAnotherRun = async (id: string) => {
+        pass(1);
+        expect(await prisma.xeroSyncOperation.updateMany({ where: { id, status: "PENDING" }, data: { status: "RUNNING", startedAt: new Date() } })).toEqual({ count: 1 });
+      };
+
+      it("MUTATION: the previous version then claims the row, sends it and dies: no retry, larger share or other send goes out beside it", async () => {
+        const { bookingId, anchor, row } = await keptBack();
+        const other = (await queueInvoice({ bookingId, anchor: await change(bookingId, "other", 3_000), cents: 3_000 })).queueOperationId!;
+        await claimAsAnotherRun(row);
+        // The merge base's own write just before its send: every key the row held, and the body.
+        const held = (await readRow(row)).requestPayload as Record<string, never>;
+        await prisma.xeroSyncOperation.update({ where: { id: row }, data: { requestPayload: { ...held, invoices: [{ type: "ACCREC" }], priceLines: { source: "fallback" } } } });
+
+        // While it is there, a second invoice for the change is stopped at its gate.
+        const { passSupplementaryInvoiceSendGate, SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
+        await claimAsAnotherRun(other);
+        const askGate = async () =>
+          passSupplementaryInvoiceSendGate({ claim: await readRow(other), bookingId, localModel: "BookingModification", billedChangeIds: [anchor], recordPayment: false, organiserExtraChangeId: null });
+        await expect(askGate()).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
+
+        pass(16);
+        await markStaleFailed(row);
+        await expect(askGate()).rejects.toThrow("may already be in Xero");
+        expect(await refusedRetry(row)).toContain("may already be in Xero");
+        expect(await settleShare(bookingId, anchor, 3_000)).toMatchObject({ outcome: "short-in-flight" });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([]);
+        expect(await recordedForAnOfficer(bookingId)).toBe(1);
+      });
+
+      it("MUTATION: this version claims it again and dies before it stores its body: never sent, so the larger share bills $120.00 once", async () => {
+        const { bookingId, anchor, row } = await keptBack();
+        await claimAsAnotherRun(row);
+        pass(16);
+        await markStaleFailed(row);
+
+        expect(await settleShare(bookingId, anchor, 3_000)).toMatchObject({ outcome: "covers-total", totalCents: 12_000 });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([12_000]);
+      });
+
+      it("MUTATION: an officer's Retry takes the key before the row goes back: the row stays failed and listed, and the rest of the batch is sent", async () => {
+        const { anchor, row } = await refusedNinety();
+        pass(1);
+        await prisma.xeroSyncOperation.update({ where: { id: row }, data: { status: "PENDING", startedAt: null, completedAt: null, lastErrorCode: null, lastErrorMessage: null, responsePayload: Prisma.JsonNull } });
+        const nextBooking = await invoicedBooking();
+        const next = (await queueInvoice({ bookingId: nextBooking, anchor: await change(nextBooking, "next", 3_000), cents: 3_000 })).queueOperationId!;
+        await prisma.xeroSyncOperation.update({ where: { id: row }, data: { createdAt: new Date("2015-01-01T00:00:00.000Z") } });
+        await prisma.xeroSyncOperation.update({ where: { id: next }, data: { createdAt: new Date("2015-01-02T00:00:00.000Z") } });
+
+        const pending = await import("@/lib/xero-outbox-pending-request");
+        const giveBack = pending.returnOutboxRowToPending;
+        const lookup = latch();
+        opened.push(lookup.open);
+        let retrying: ReturnType<typeof retry> | null = null;
+        vi.spyOn(pending, "returnOutboxRowToPending").mockImplementationOnce(async (params) => {
+          expect(await readRow(row)).toMatchObject({ status: "FAILED" });
+          atLookup = lookup.wait;
+          retrying = retry(row);
+          await lookup.arrived;
+          return giveBack(params);
+        });
+        refuse.set("createInvoices", await breakerRefusal());
+        const { processQueuedXeroOutboxOperations } = await import("@/lib/xero-operation-outbox");
+
+        expect(await processQueuedXeroOutboxOperations({ limit: 2 })).toMatchObject({ processed: 2, failed: 1, succeeded: 1 });
+        expect(await readRow(row)).toMatchObject({ status: "FAILED", manuallyResolvedAt: null, replayable: true });
+        expect(await readRow(next)).toMatchObject({ status: "SUCCEEDED" });
+        expect(invoicesCents()).toEqual([3_000]);
+
+        lookup.open();
+        expect(await retrying!).toMatchObject({ succeeded: 1 });
+        await sendWhatIsQueued(anchor);
+        expect(invoicesCents()).toEqual([3_000, 9_000]);
       });
     });
 

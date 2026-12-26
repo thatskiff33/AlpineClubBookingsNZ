@@ -7,6 +7,7 @@ import { asRecord } from "@/lib/xero-json";
 import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey, type XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
+import { CHANGED_MEANWHILE_REASON, STARTED_MEANWHILE_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { planSupplementaryInvoiceRetry, retriedChangeIds, type SupplementaryRetryPlan, type SupplementaryRetrySource } from "@/lib/xero-supplementary-invoice-retry-source";
 import { startXeroSyncOperation } from "@/lib/xero-sync";
 import { NOT_AN_UNRECORDED_REVERSAL_INVOICE } from "@/lib/xero-unrecorded-reversal-invoice";
@@ -20,11 +21,6 @@ import { NOT_AN_UNRECORDED_REVERSAL_INVOICE } from "@/lib/xero-unrecorded-revers
  * now plans again under the keys the enqueue takes, and writes its RUNNING row
  * in that same short transaction. No Xero call is made here.
  */
-
-const CHANGED_MEANWHILE_REASON =
-  "What this invoice bills changed while the retry was starting, so nothing was sent. Refresh the list and retry it again if it is still there.";
-const STARTED_MEANWHILE_REASON =
-  "This invoice was already queued or being sent again when the retry started, so nothing was sent. Wait for that to finish, then check Xero.";
 
 /** `refused` says why to the officer; `lost` names the row another writer moved first. Neither wrote a row. */
 export type SupplementaryRetryClaimRefusal = { outcome: "refused"; reason: string } | { outcome: "lost"; operationId: string };

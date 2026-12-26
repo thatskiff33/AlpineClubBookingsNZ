@@ -11,12 +11,18 @@ const store = vi.hoisted(() => ({
   locked: [] as string[],
   /** Runs once the keys are held, as a writer that got there first would have. */
   whileWaiting: null as null | (() => void),
+  /** Thrown once the transaction's work is done, as a commit whose answer was lost. */
+  atCommit: null as null | Error,
 }));
 
 vi.mock("@/lib/prisma", () => {
   const match = (rows: Record<string, unknown>[], where: Record<string, unknown>) => rows.filter((row) => matchesWhere(row, where));
   const prisma = {
-    $transaction: async (run: (tx: unknown) => unknown) => run(prisma),
+    $transaction: async (run: (tx: unknown) => unknown) => {
+      const answer = await run(prisma);
+      if (store.atCommit) throw store.atCommit;
+      return answer;
+    },
     $executeRaw: async (_sql: unknown, _namespace: string, key: string) => {
       store.locked.push(key);
       store.whileWaiting?.();
@@ -37,9 +43,11 @@ vi.mock("@/lib/prisma", () => {
   return { prisma };
 });
 
-import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE } from "@/lib/xero-operation-error-codes";
-import { readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import { XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
+import { readCreateSendingStamp, readSupplementaryInvoiceAttempts } from "@/lib/xero-supplementary-invoice-attempts";
+import { GATE_NOT_PASSED_REASON } from "@/lib/xero-supplementary-invoice-refusals";
 import { passSupplementaryInvoiceSendGate, sendThroughSupplementaryInvoiceGate, SupplementaryInvoiceSendStoppedError, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
+import { xeroSyncErrorFields } from "@/lib/xero-sync-error-text";
 
 const STARTED = new Date("2026-07-01T00:00:00.000Z");
 const EARLIER = new Date("2026-06-30T00:00:00.000Z");
@@ -66,6 +74,24 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
     store.links = [];
     store.locked = [];
     store.whileWaiting = null;
+    store.atCommit = null;
+  });
+
+  it("MUTATION: a wait for the keys that timed out is a stop in plain words, and says nothing was sent", async () => {
+    store.whileWaiting = () => {
+      throw new Error("Transaction API error: Unable to start a transaction in the given time.");
+    };
+    const stopped = await pass().catch((error: unknown) => error);
+    expect(stopped).toBeInstanceOf(SupplementaryInvoiceSendStoppedError);
+    const recorded = xeroSyncErrorFields(stopped);
+    expect(recorded).toEqual({ lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE, lastErrorMessage: GATE_NOT_PASSED_REASON });
+    expect(recorded.lastErrorMessage).toContain("nothing was sent");
+    expect(readCreateSendingStamp(mine().requestPayload)?.sentAt).toBeNull();
+  });
+
+  it("MUTATION: a failure as the gate commits is never called not sent", async () => {
+    store.atCommit = new Error("The connection was lost");
+    await expect(pass()).rejects.toBe(store.atCommit);
   });
 
   it("MUTATION: takes every billed change's key sorted, and writes the send on the row before it answers", async () => {
@@ -128,6 +154,7 @@ describe("passSupplementaryInvoiceSendGate (ALP-1125)", () => {
   it.each([
     ["was reset as stale after its send", { completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE }, true],
     ["ran 14 minutes before its own timeout overwrote the reset's code", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 14 * 60_000), lastErrorCode: "TIMEOUT" }, true],
+    ["ran 14 minutes before its own stop overwrote the reset's code", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 14 * 60_000), lastErrorCode: XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE }, true],
     ["was resolved by an officer since", { completedAt: STARTED, lastErrorCode: XERO_ORPHANED_STALE_RUNNING_ERROR_CODE, manuallyResolvedAt: STARTED }, true],
     ["failed inside Xero's own six minutes (ALP-1154)", { startedAt: EARLIER, completedAt: new Date(EARLIER.getTime() + 5 * 60_000), lastErrorCode: "TIMEOUT" }, false],
     ["was refused by Xero, however long it ran", { startedAt: EARLIER, completedAt: STARTED, lastErrorCode: "400", responsePayload: { response: { statusCode: 400 } } }, false],

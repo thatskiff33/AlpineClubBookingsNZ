@@ -5,6 +5,7 @@ import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { isXeroCooldownRefusal } from "@/lib/xero-cooldown-refusal";
 import { asRecord, responseProvesXeroRefusedCreate } from "@/lib/xero-json";
+import { XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE } from "@/lib/xero-operation-error-codes";
 import { outcomeWriteGuard, ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import {
   CREATE_SENDING_KEY,
@@ -16,7 +17,7 @@ import {
   type CreateSendingStamp,
 } from "@/lib/xero-supplementary-invoice-attempts";
 import type { XeroSupplementaryInvoiceAnchorModel } from "@/lib/xero-supplementary-invoice-key";
-import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, MAY_BE_IN_XERO_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-retry-source";
+import { ALREADY_IN_XERO_REASON, ALREADY_ON_ITS_WAY_REASON, CLAIM_ENDED_REASON, GATE_NOT_PASSED_REASON, MAY_BE_IN_XERO_REASON, withCard, withOtherChanges } from "@/lib/xero-supplementary-invoice-refusals";
 import { sanitizeForJson } from "@/lib/xero-sync";
 
 /**
@@ -24,14 +25,12 @@ import { sanitizeForJson } from "@/lib/xero-sync";
  * moment. Nothing was sent; the message is the officer's, on the failed row.
  */
 export class SupplementaryInvoiceSendStoppedError extends Error {
+  readonly code = XERO_SUPPLEMENTARY_INVOICE_STOPPED_CODE;
   constructor(message: string) {
     super(message);
     this.name = "SupplementaryInvoiceSendStoppedError";
   }
 }
-
-const CLAIM_ENDED_REASON =
-  "This attempt was ended, or marked failed, before it reached Xero, so it sent nothing. Retry the operation if it is still on the failures list.";
 
 /**
  * What a create's row says as its body is stored: not sent under this claim.
@@ -89,11 +88,15 @@ interface SupplementaryInvoiceSend {
  * beside the run that replaced it.
  *
  * `waived` closed the row SKIPPED (#4299 S1): nothing is owed. Every other stop
- * throws, so the row fails and the money stays on the failures list.
+ * throws, so the row fails and the money stays on the failures list. So does a
+ * failure before the commit, most often a wait for the keys that ran out. One
+ * as it commits is thrown as it is, never as "not sent": the row may say it was.
  */
 export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoiceSend): Promise<"send" | "waived"> {
   const own = { id: send.claim.id, ...ownRunningClaim(send.claim) };
-  const answer = await prisma.$transaction(async (tx) => {
+  // Set as the last thing before the commit: past it, a failure may have left the send written on the row.
+  let decided = false;
+  const decide = async (tx: Prisma.TransactionClient) => {
     const { lockSupplementaryInvoiceAnchors } = await import("@/lib/xero-supplementary-invoice-enqueue");
     await lockSupplementaryInvoiceAnchors(tx, { bookingId: send.bookingId, billedChangeIds: send.billedChangeIds, mayRecordUnnamedCapture: false });
     const row = await tx.xeroSyncOperation.findFirst({ where: own, select: { requestPayload: true } });
@@ -117,7 +120,18 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
     const sending = { ...stamp, claimStartedAt: send.claim.startedAt?.toISOString() ?? null, sentAt, firstSentAt: stamp?.firstSentAt ?? sentAt };
     const sent = await tx.xeroSyncOperation.updateMany({ where: own, data: { requestPayload: sanitizeForJson({ ...payload, [CREATE_SENDING_KEY]: sending }) } });
     return sent.count === 1 ? ("send" as const) : { stop: CLAIM_ENDED_REASON };
-  });
+  };
+  const answer = await prisma
+    .$transaction(async (tx) => {
+      const made = await decide(tx);
+      decided = true;
+      return made;
+    })
+    .catch((error: unknown) => {
+      if (decided) throw error;
+      logger.warn({ err: error, operationId: send.claim.id }, "The last check before a supplementary invoice's send failed, so it was not sent (INV-PAY-183)");
+      return { stop: GATE_NOT_PASSED_REASON };
+    });
   if (typeof answer === "string") return answer;
   throw new SupplementaryInvoiceSendStoppedError(answer.stop);
 }
