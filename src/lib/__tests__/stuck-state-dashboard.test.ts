@@ -140,6 +140,7 @@ function buildDeps(overrides?: Partial<StuckStateDashboardDependencies>) {
       groupBookingSettlement: {
         findMany: vi.fn().mockResolvedValue([]),
       },
+      groupBooking: { findMany: vi.fn().mockResolvedValue([]) },
       issueReport: {
         count: vi.fn().mockResolvedValue(0),
       },
@@ -207,6 +208,7 @@ function buildDeps(overrides?: Partial<StuckStateDashboardDependencies>) {
     listExhaustedCashSettlementAlerts: vi.fn().mockResolvedValue([]),
     listDeadCardRefundOperationIds: vi.fn().mockResolvedValue(new Set()),
     loadDetailFormat: vi.fn().mockResolvedValue(detailFormat),
+    loadClubToday: vi.fn(async (now: Date) => now),
     // #4910: the nightly booking money check and the two credit faults; quiet by default.
     readLatestBookingMoneyCensusRun: vi.fn().mockResolvedValue({ problem: null, checkedAt: null, summary: null }),
     listNegativeCreditBalances: vi.fn().mockResolvedValue([]),
@@ -284,6 +286,7 @@ describe("getStuckStateDashboard", () => {
         groupBookingSettlement: {
           findMany: vi.fn().mockResolvedValue([]),
         },
+        groupBooking: { findMany: vi.fn().mockResolvedValue([]) },
         issueReport: {
           count: vi.fn().mockResolvedValue(17),
         },
@@ -689,6 +692,7 @@ describe("getStuckStateDashboard", () => {
           count: vi.fn().mockResolvedValue(0),
         },
         groupBookingSettlement: { findMany: settlementFindMany },
+        groupBooking: { findMany: vi.fn().mockResolvedValue([]) },
         issueReport: { count: vi.fn().mockResolvedValue(0) },
       },
     });
@@ -734,6 +738,7 @@ describe("getStuckStateDashboard", () => {
           count: bookingCount,
         },
         groupBookingSettlement: { findMany: vi.fn().mockResolvedValue([]) },
+        groupBooking: { findMany: vi.fn().mockResolvedValue([]) },
         issueReport: { count: vi.fn().mockResolvedValue(0) },
       },
     });
@@ -1267,8 +1272,14 @@ describe("named rows behind the stuck-state signals (#4959)", () => {
             {
               id: "settlement-stale",
               amountCents: 75_000,
+              status: "PENDING",
+              xeroInvoiceId: null,
+              cardPaymentReusedAt: null,
               updatedAt: new Date("2026-05-01T00:00:00.000Z"),
-              groupBooking: { organiserBooking: { ...owned("organiser-stale"), checkIn: new Date("2026-05-10T00:00:00.000Z") } },
+              groupBooking: {
+                status: "OPEN",
+                organiserBooking: { ...owned("organiser-stale"), checkIn: new Date("2026-05-10T00:00:00.000Z"), linkedBookings: [] },
+              },
             },
           ],
     );
@@ -1278,6 +1289,7 @@ describe("named rows behind the stuck-state signals (#4959)", () => {
         hostingCoverageIncident: { count: vi.fn().mockResolvedValue(0), findMany: vi.fn().mockResolvedValue([]) },
         booking: { count: bookingCount, findMany: bookingFindMany },
         groupBookingSettlement: { findMany: settlementFindMany },
+        groupBooking: { findMany: vi.fn().mockResolvedValue([]) },
         issueReport: { count: vi.fn().mockResolvedValue(0) },
       },
       countExhaustedCashSettlementAlerts: vi.fn().mockResolvedValue(1),

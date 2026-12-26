@@ -200,8 +200,9 @@ export function offerReleasedBeds(released: ReleasedChild[], format: ClubFormat)
  * An invoice that names its joiners settles it whatever the total now is, and
  * whether or not it has reached Xero (ALP-1144): this keeps the ones it names and
  * gives back the rest. Left claimed, the bank transfer it asks for would settle
- * nobody. A cancelled group is the cancellation's to clean up. Never throws: the settle's own failure is the answer
- * the organiser is given, and the clean-up cron releases whatever this could not.
+ * nobody. A cancelled group is the cancellation's to clean up. Never throws: the
+ * settle's own failure is the answer the organiser is given, and the clean-up cron
+ * releases whatever this could not.
  *
  * A FAILED or REFUNDED settlement is written back as it is, to restart the clock
  * its joiners expire by: the organiser has just tried to pay, so the clean-up

@@ -319,14 +319,14 @@ export async function createGroupSettlementIntent(
   // #101: below the card minimum, refused before any child is committed to CONFIRMED.
   refuseBelowCardMinimum(format, preLockAmountCents);
 
+  const outstandingPayment = reusableCardIntent(existingIntent, format);
   // Lock, re-read and claim before deriving provider amount. Repricing writers
   // share lock(1), so this returned snapshot is authoritative for this attempt.
-  const outstandingPayment = reusableCardIntent(existingIntent, format);
   const claim = await commitChildrenToConfirmed(group.id, children, {
     method: "stripe",
     format,
     settlementRead: group.settlement,
-    outstandingIntentId: outstandingPayment?.paymentIntentId ?? null,
+    outstandingPayment,
   });
   if (claim.paidCents !== null) {
     return { outcome: "already_settled", amountCents: claim.paidCents, childCount: 0 };
@@ -772,7 +772,7 @@ async function commitChildrenToConfirmed(
           "status" | "stripePaymentIntentId" | "updatedAt"
         > | null;
         /** ALP-1144: the payment this press may be handed back, if it read one. */
-        outstandingIntentId: string | null;
+        outstandingPayment: ReturnType<typeof reusableCardIntent>;
       }
     | {
         method: "internet_banking";
@@ -997,7 +997,7 @@ async function commitChildrenToConfirmed(
     );
     if (intent.method === "stripe") {
       await recordPaymentHandedBack(tx, currentSettlement, {
-        paymentIntentId: intent.outstandingIntentId,
+        paymentIntentId: intent.outstandingPayment?.paymentIntentId ?? null,
         amountCents: groupSettlementTotalCents(committed),
         confirmedTotalCents,
       });
