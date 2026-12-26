@@ -24,7 +24,7 @@ import {
 import { isRecordedRefundStatus } from "@/lib/payment-transaction-status";
 import { refundHeadroomIncrementCents } from "@/lib/refund-headroom";
 import { refundIdsMarkedOnRows } from "@/lib/card-refund-marks";
-import { saysWaitingWillNotHelp, refundsToCheckIn } from "@/lib/card-refund-hold-refunds";
+import { lastErrorSuggestsStripeMayHaveRefunded, refundsToCheckIn, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
 import { compareOrdinal } from "@/lib/ordinal-order";
 
 /**
@@ -167,31 +167,6 @@ export interface LaterStripeRefund {
   amountCents: number;
   /** When Stripe made it (its own time where recorded, else when the app recorded it), ISO instant. */
   madeAt: string;
-}
-
-/**
- * #3924 round 4 (M7): whether a refund's last failure looks like a timeout, a
- * network error, a Stripe server error, or Stripe saying the money is already
- * back - the failures where the refund may have gone through with its answer
- * lost. The panel then tells the treasurer to check the Stripe dashboard before
- * paying the member again. A hint only: it reads the worker's wording, and
- * decides nothing.
- *
- * #3924 round 5 (money F5, concurrency F3): a 5xx is matched only beside a
- * status word ("status 502", "statusCode: 503"), never any three digits
- * starting with 5 - "$500.00" is an amount, not a server error.
- *
- * #4101: Stripe refusing a reused idempotency key ("Keys for idempotent requests
- * can only be used with the same parameters...", `idempotency_error`) means an
- * earlier request under that key reached Stripe, and a refund replay's earlier
- * request is the refund itself. A guest-acceptance re-price refund's replay
- * died this way before #4101 although Stripe had made the refund.
- */
-export function lastErrorSuggestsStripeMayHaveRefunded(lastError: string | null): boolean {
-  if (!lastError) return false;
-  return /time[- ]?out|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|network|connection (?:error|reset|closed|refused)|StripeConnectionError|StripeAPIError|status(?:Code)?\D{0,3}5\d\d\b|has already been refunded|greater than (?:the )?unrefunded amount|idempotent requests can only be used with the same parameters|idempotency_error/i.test(
-    lastError,
-  );
 }
 
 /** What a dead row's last failure (`lastError`) tells the officer reading Stuck States. */
@@ -375,7 +350,7 @@ export function paidAnotherWayRefusal(
   if (failedLater.length === 0) return null;
   // #5535: nothing sends a row held on the app's own refund, or on one that has failed since, so its officer is told what to do instead of waiting.
   return saysWaitingWillNotHelp(operation.lastError)
-    ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. Pay only that, write it in Comments on the member's record, and tell whoever looks after the site."
+    ? "A refund Stripe failed later is on this payment, and it may be the same money. Paid another way is not offered here, and waiting will not bring it back. Work out what the member is still short, counting Stripe refunds and bank transfers already paid, including a transfer made for another row on this list. If a transfer already made is not in Comments on the member's record, write it there and do not pay it again. Pay only what is short, write that there too, and tell whoever looks after the site."
     : "A refund Stripe failed later is on this payment, and it may be the same money. The card is asked for it again, so this row cannot be closed as paid another way. If you have already paid the member, do not pay it a second time because it is still listed: tell whoever looks after the site.";
 }
 

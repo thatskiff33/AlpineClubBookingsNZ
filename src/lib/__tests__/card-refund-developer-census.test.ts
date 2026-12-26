@@ -132,6 +132,20 @@ describe("the guide: the census table in docs/guides/stuck-states.md", () => {
     expect(census).toMatch(/never writes to Xero/);
   });
 
+  it("MUTATION: never says not to use Paid another way before it says to record a bank transfer nobody has recorded (#5535)", () => {
+    expect(copy.HELD_ROW_ALREADY_PAID_ADVICE).toMatch(/is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, .*never use Paid another way/);
+    // A list's bullets, each on one line: both lists of the guide that say when never to use it, and the repair's own text.
+    const flat = (document: string) => document.replace(/\n(?![\n|#-])\s*/g, " ").split("\n");
+    const bullets = flat(guide).filter((line) => line.startsWith("- "));
+    const never = bullets.flatMap((line, at) => (line.includes("never use **Paid another way**") ? [at] : []));
+    expect(never).toHaveLength(2);
+    for (const at of never) {
+      expect(bullets[at]).toContain("including by a transfer another row records:");
+      expect(bullets.slice(at - 2, at).join(" ")).toMatch(/no row records it:\*\* do not pay it again\. Record that transfer with \*\*Paid another way\*\*, once, on one row only/);
+    }
+    expect(flat(read("docs/MAINTENANCE.md")).find((line) => line.includes("never **Paid another way**: it stays in Refunds owed"))).toContain("no row records it, the officer records it with **Paid another way**");
+  });
+
   it("MUTATION: quotes every sentence on a row that names the same procedure and says whether it can still happen", () => {
     for (const [name, { quoted, procedure }] of Object.entries(CENSUS)) {
       const row = rows.find((line) => line.includes(quoted));

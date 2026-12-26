@@ -460,7 +460,7 @@ async function owedOnOpenRow(
     ? failedLaterPaidByAnother(refund.id, paidBy.stripeRefundId)
     : stillPaidBy !== undefined && !exhausted ? failedLaterCheckedBeforeSending(refund.id, stillPaidBy)
     : outcome === "owed-on-held-row" ? row.lastError
-    : heldOn.length > 0 ? stillHeldLastError(failedLaterLastError(refund.id, outcome), row.lastError, paidAlready?.paidBy) : failedLaterLastError(refund.id, outcome);
+    : heldOn.length > 0 ? stillHeldLastError(failedLaterLastError(refund.id, outcome), row.lastError, paidAlready ? [paidAlready.paidBy] : []) : failedLaterLastError(refund.id, outcome);
   // Compare-and-set on what the plan and the outcome were read from (#4104
   // review, CL2): a write in between - a re-plan, a claim, a re-arm - means
   // this read is stale.

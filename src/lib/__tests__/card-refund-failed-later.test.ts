@@ -21,6 +21,7 @@ import {
 } from "@/lib/card-refund-failed-later";
 import { alertFailedLaterCardRefunds } from "@/lib/card-refund-failed-later-alert";
 import { failedLaterLastError, type FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
+import { escapeRegExp } from "@/lib/escape-regexp";
 import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence } from "@/lib/card-refund-hold-refunds";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 import {
@@ -530,11 +531,12 @@ describe("each refund the ledger writer saw fail later", () => {
 
 /**
  * How the words for a refund held on its own row must end: a row that still owes something is refused by procedure B
- * (`docs/MAINTENANCE.md`), so an officer who finds the member has had it all is not sent there for it.
+ * (`docs/MAINTENANCE.md`), so an officer who finds the member has had it all is not sent there for it. Nor is one who paid it
+ * by bank and has not recorded that told to leave the row as it is: it would read as owed to the next officer, who pays again.
  */
 const endsAsHeld = (reference = "") =>
   new RegExp(
-    `${String.raw`If they have already had it all, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there while the app shows an amount owed on it\. What follows is only for one the app shows as owing nothing\. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs/MAINTENANCE\.md`}${reference.replace(/[()]/g, "\\$&")}\\.$`,
+    `${escapeRegExp('If a bank transfer has already been made for this card refund and is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, on one card refund. Where Stuck States does not offer that, write it in Comments on the member\'s record. If it was for only part and they are still short, record both transfers together once the rest is paid. Otherwise, if they have already had it all, including by a transfer another card refund records, never use Paid another way: close it with Nothing left owed where Stuck States offers that, and otherwise leave it there while the app shows an amount owed on it. What follows is only for one the app shows as owing nothing. If nothing is left owed, there is nothing to close there: ask a developer to follow procedure B of "Repair a card refund Stuck States cannot settle" in docs/MAINTENANCE.md')}${escapeRegExp(reference)}\\.$`,
   );
 
 describe("the officers' alert", () => {

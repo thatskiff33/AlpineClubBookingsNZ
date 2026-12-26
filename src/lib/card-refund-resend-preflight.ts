@@ -64,7 +64,7 @@ export class AppRefundBeforeResendError extends UnattributedCardRefundBeforeRese
     const outsideOnly = outsideAppRefundIds.filter((id) => !appRefundIds.includes(id));
     super(
       [...appRefundIds, ...outsideOnly],
-      APP_REFUND_HOLD_REASON + " The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. If it has already been paid, " + HELD_ROW_ALREADY_PAID_ADVICE + `. ${HELD_ROW_NO_BANK_CLOSE_ADVICE}`
+      APP_REFUND_HOLD_REASON + " The app sent nothing and stopped automatic retries. Check the Stripe refunds named here and the booking before paying anything else. Count everything the member has had back, in Stripe and by bank transfer, including a transfer made for another refund on Stuck States. If money is still owed, use Paid another way in Stuck States; do not make a new Stripe dashboard refund. " + HELD_ROW_ALREADY_PAID_ADVICE + `. ${HELD_ROW_NO_BANK_CLOSE_ADVICE}`
         + (outsideOnly.length === 0 ? "" : ` Made outside the app, not by it: ${outsideOnly.join(", ")}. If that could have paid more than one debt, record which one it paid on Stuck States.`),
     );
   }

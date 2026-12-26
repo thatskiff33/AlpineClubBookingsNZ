@@ -9,10 +9,11 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import type { FailedLaterCardRefundDebt } from "@/lib/card-refund-failed-later-copy";
-import { failedLaterLastError, heldRowRefundFailedLastError } from "@/lib/card-refund-failed-later-copy";
+import { failedLaterLastError, heldRowRefundFailedLastError, stillHeldLastError } from "@/lib/card-refund-failed-later-copy";
 import { type FailureDecided, paymentBeforeFailures, tellOfHeldRows, whyNoRowIsRaised } from "@/lib/card-refund-failed-later-held";
-import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp } from "@/lib/card-refund-hold-refunds";
+import { APP_REFUND_HOLD_REASON, heldOnAppRefund, refundsToCheckIn, refundsToCheckSentence, saysWaitingWillNotHelp, STRIPE_MAY_HAVE_REFUNDED_BEFORE } from "@/lib/card-refund-hold-refunds";
 import { lastErrorSuggestsStripeMayHaveRefunded } from "@/lib/card-refund-paid-another-way";
+import { tryCardAgainRefusal } from "@/lib/card-refund-dead-row";
 import { MAX_PAYMENT_RECOVERY_ATTEMPTS } from "@/lib/payment-recovery-constants";
 
 const OWED = 4_000;
@@ -104,10 +105,32 @@ describe("the refund a held row was held for fails too", () => {
     expect(await tell(heldTx([]), [OWN], [ON_HELD])).toEqual([ON_HELD]);
   });
 
-  it("MUTATION: where another refund pays the row the failure moved, tells a person to add up, and not that it still owes", async () => {
-    const tx = heldTx([held({ allocationPlan: [slice({ madeRefundId: "re_paid" })] as never })], [refund("re_own"), refund("re_paid", "succeeded", 7)]);
-    expect(await tell(tx, [OWN], [ON_HELD])).toEqual([debt("re-planned-may-be-paid")]);
-    expect(tx.paymentRecoveryOperation.updateMany).not.toHaveBeenCalled();
+  describe("another refund pays the row whose slice the failure moved", () => {
+    const paidRow = () => held({ allocationPlan: [slice({ madeRefundId: "re_paid" })] as never });
+    const refunds = [refund("re_own"), refund("re_paid", "succeeded", 7)];
+
+    it("MUTATION: tells a person to add up, and not that it still owes, in the email and on the row alike", async () => {
+      const tx = heldTx([paidRow()], refunds);
+      expect(await tell(tx, [OWN], [ON_HELD])).toEqual([debt("re-planned-may-be-paid")]);
+      expect(words(tx)).toEqual([{ lastError: stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), HOLD, ["re_paid"]) }]);
+      const text = String(words(tx)[0]?.lastError);
+      expect(refundsToCheckIn(text)).toEqual(["re_own", "re_paid"]);
+      expect(text).toContain("Stripe reported refund re_own failed. Another refund on this booking may already have paid the member what it was for");
+      expect(text).not.toContain("still reads as owed");
+      expect(heldOnAppRefund(text)).toBe(true);
+    });
+
+    it("MUTATION: writes that only over the row it read, and says so when someone wrote it meanwhile", async () => {
+      const tx = heldTx([paidRow()], refunds, 0);
+      expect(await tell(tx, [OWN], [ON_HELD])).toEqual({ lost: { stripeRefundId: "re_own", operationId: "op-held" } });
+      expect(tx.paymentRecoveryOperation.updateMany.mock.calls[0]?.[0].where).toEqual({ id: "op-held", status: "FAILED", attempts: MAX_PAYMENT_RECOVERY_ATTEMPTS, nextRetryAt: null, lastError: HOLD, allocationPlan: { equals: [slice({ madeRefundId: "re_paid" })] } });
+    });
+
+    it("MUTATION: two of its slices moved in one delivery are one write, which names both failures", async () => {
+      const tx = heldTx([paidRow()], refunds);
+      await tell(tx, [OWN, { stripeRefundId: "re_dash", owedOn: ["op-held"] }], [ON_HELD, debt("owed-on-held-row", { stripeRefundId: "re_dash" })]);
+      expect(words(tx)).toEqual([{ lastError: expect.stringContaining("Stripe reported refund re_own and re_dash failed.") }]);
+    });
   });
 
   it("MUTATION: one delivery with both failures names one row once, whether it was just raised or was held before", async () => {
@@ -257,7 +280,30 @@ describe("what the held row says then", () => {
   });
 
   it("MUTATION: says it may have been paid already, and what to add up before paying", () => {
-    expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If they have already had it all, never use Paid another way: /);
+    expect(said(["re_own"], ["re_own"])).toMatch(/An officer may have paid it already, so it is not asked for again automatically\. Add up what the member has had back, by card and by bank transfer, .*before paying\. If they are still short, pay them another way and close it under .* If a bank transfer has already been made for this card refund and is not recorded on any card refund yet, do not pay it again: record that transfer with Paid another way, once, .* Otherwise, if they have already had it all, .* never use Paid another way: /);
+  });
+
+  it("MUTATION: tells the officer of a row that offers no Paid another way where to write a transfer already made", () => {
+    expect(said(["re_own"], ["re_own"])).toContain("If a transfer already made is not in Comments, write it there too, and do not pay it again.");
+  });
+
+  describe("on a row whose own request to Stripe had timed out", () => {
+    const rewrites = {
+      "still owed": (before: string | null) => said(["re_own"], ["re_own"], before),
+      "paid by another refund": (before: string | null) => stillHeldLastError(failedLaterLastError("re_own", "re-planned-may-be-paid"), before, ["re_paid"]),
+    };
+    it.each(Object.entries(rewrites))("MUTATION: keeps that Stripe may have refunded it, so the card is still not tried again, once however often it is written (%s)", (_what, rewrite) => {
+      for (const before of ["Request timed out", `${HOLD} Request timed out`, "StripeConnectionError: socket hang up"]) {
+        const once = rewrite(before);
+        expect(lastErrorSuggestsStripeMayHaveRefunded(once)).toBe(true);
+        const twice = rewrite(once);
+        for (const text of [once, twice]) expect(text.split(STRIPE_MAY_HAVE_REFUNDED_BEFORE)).toHaveLength(2);
+        expect(tryCardAgainRefusal({ recoveryOperations: [] }, { ...held({ lastError: twice }), idempotencyKey: "booking_modification_refund_1", paymentTransaction: null }, { ownCents: OWED, owedCents: OWED })).toMatch(/^Stripe may have made this refund after all/);
+      }
+    });
+    it.each(Object.entries(rewrites))("adds no such warning where nothing said so (%s)", (_what, rewrite) => {
+      for (const before of [HOLD, "Stripe: card_declined", null]) expect(lastErrorSuggestsStripeMayHaveRefunded(rewrite(rewrite(before)))).toBe(false);
+    });
   });
 
   // The close of a superseded refund with no plan comes back once the failed refund does (#4858, #4492), so its officer waits.
