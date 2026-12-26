@@ -695,6 +695,7 @@ describe("list_manual_refund_tasks", () => {
     note: "Member kept it as credit",
     dismissedAt: "2026-06-26T00:00:00.000Z",
     dismissalOutcome: "CLUB_KEEPS",
+    refundRequestHandBack: true,
     bookingDeleted: false,
     memberName: "Aroha Ngata",
     checkIn: "2026-07-10T00:00:00.000Z",
@@ -771,6 +772,7 @@ describe("list_refund_requests", () => {
     cardRefundUnansweredCents: 0,
     handBackOwedCents: 0,
     handBackDismissedCents: 0,
+    handBackDeclinedCents: 0,
     cardRefundClosedUnpaidCents: 0,
   };
 

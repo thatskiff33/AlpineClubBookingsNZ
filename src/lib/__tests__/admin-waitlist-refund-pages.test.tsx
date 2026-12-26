@@ -1422,6 +1422,8 @@ describe("an approved appeal whose card refund is still partly owed (#4117)", ()
     ],
     [{ cardRefundState: "made", cardRefundOwedCents: 0, handBackOwedCents: 500 }, "$20.00", "$5.00 is still to be refunded by bank transfer."],
     [{ cardRefundState: "made", cardRefundOwedCents: 0, handBackDismissedCents: 700 }, "$18.00", "$7.00 was not refunded: its bank-transfer task was dismissed."],
+    // #5740: the member declined it, said once.
+    [{ cardRefundState: "made", cardRefundOwedCents: 0, handBackDismissedCents: 700, handBackDeclinedCents: 700 }, "$18.00", "$7.00 was declined by the person it was owed to, so its bank transfer was not sent."],
   ])("an appeal %o: Refunded %s, and says what is still owed", async (outcome, refunded, line) => {
     openAt("status=APPROVED");
     serve("APPROVED", [appeal({ status: "APPROVED", approvedAmountCents: 2500, reviewedAt: "2026-07-02T00:00:00.000Z", ...outcome })]);

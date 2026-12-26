@@ -10227,7 +10227,9 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
   only after a won claim the journal (`recordHandBackDismissal`): the close-out
   (`postHandBackCloseOut`) or the exact withdrawal (`withdrawRefundObligation`),
   each re-taking the Payment row it holds. A lost claim posts and audits
-  nothing.
+  nothing. An approved appeal's bank part the member declined (#5740) takes the
+  same order and the same claim, writing `CLUB_KEEPS`, and posts the withdrawal,
+  never the close-out; no lock, key or order is new.
 - **"Not now"** (`setAsideManualRefundTask`) moves no money and changes no state
   another writer reads: one `updateMany where { id, status: OPEN }` writing
   the set-aside columns, no advisory lock, on `LOCK1_HOLDER_TRANSACTION_BUDGET`
@@ -10238,7 +10240,8 @@ takes the reopen's own order (`INV-LOCK-001`, `INV-LOCK-002`, `INV-LOCK-003`).
 - **The reopen** (`reopenInTransaction#1`) keeps its #5197/#5480 order and also
   takes the Payment row for a `CLUB_KEEPS` task, after `lock(1)` and the booking
   row and before the claim, then reverses the close-out
-  (`reverseHandBackCloseOut`) before the debt restore.
+  (`reverseHandBackCloseOut`) before the debt restore. A declined appeal's has
+  no close-out, so only its restore posts (#5740).
 - **The unfinished reopen's finish** (`finishUnfinishedReopen#1`, blue-green
   overlap). An older server's reopen leaves the task OPEN with
   `dismissalOutcome` set and a kept hand-back's close-out live. Every closure
