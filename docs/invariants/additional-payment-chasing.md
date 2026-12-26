@@ -435,8 +435,8 @@ role changed), approval still succeeds with a fresh non-login contact
 substituted, and a durable admin-attention audit row
 (`booking_request.owner_substituted`) and an active `admin-owner-substitution`
 email alert (gated by `adminXeroSyncError`, #1377) are raised post-commit. With
-the Xero module off, the manual-invoice admin notification names the resolved
-booking owner, not the raw request school/contact.
+the Xero module off, the manual-invoice notification names the school's record
+and the resolved contact's address, else the request's.
 
 Headcount or tier changes go through the admin re-quote flow, and unconfirmed
 lists inside the prompt window surface on the stuck-state dashboard. Standard
@@ -1398,7 +1398,7 @@ _Legacy: settles tasks raised before #4317._
   own run, the nightly check and its list (before its limit), the repair tool,
   and an officer's Retry (409). A run held in full closes `CANCELLED` with `skippedAwaitingOfficer`.
 - **Somebody is told.** Stuck States lists each note and the nightly check
-  alerts (counts and payment ids only). A note retired as missing in Xero
+  alerts (counts and payment ids only). A note missing in Xero
   is held too, never replaced.
 - **One answer, once** (`answerVoidedCardRefundNote`): a new note, one already
   made, or none needed. It moves no money and covers only the amount shown,
@@ -1406,8 +1406,9 @@ _Legacy: settles tasks raised before #4317._
   "none needed" back: the officer is asked again. The nightly run settles one
   an older release missed.
 - **Holding nothing is not being covered.** Each night a voided note is marked
-  spare, for good, only when live notes cover every refund, failed ones too (a
-  close's note: when the close's own do), and no reversal is pending.
+  spare only when live notes cover every refund, failed ones too (a close's
+  note: when the close's own do), and no reversal is pending. Nothing undoes
+  that mark.
 - **A "Paid another way" close's voided note** is listed, sized by its own
   record (`INV-PAY-122`), holds back that close alone, and never comes off the
   card ask.
@@ -1460,10 +1461,11 @@ _Legacy: settles tasks raised before #4317._
   (`paidAnotherWayTaskId`, as a close is, `INV-PAY-122`) when the payment has
   that note linked or on its way (a create row PENDING, RUNNING, FAILED or
   unreadable, so equal hand-backs never dedupe into one row), or has any
-  STRIPE transaction row (any status) or card refund row (a wrong "own" is
-  harmless; `cancellationHandBackNotedOnItsOwnRecord`). Sized from its task less its
+  STRIPE transaction row (any status) or card refund row, or the booking has
+  late-cash credit, which the refunded total never held (ALP-1117)
+  (`cancellationHandBackNotedOnItsOwnRecord`). Sized from its task less its
   own notes (`readPaidAnotherWayCloseShare`), never payment-wide cash less all
-  coverage, which floors at nothing once card refunds exist.
+  coverage.
 - **Its cash counts while its refund stands.** Once a note row
   names it (any status), it - or a re-confirmed `bank-refund-void:` follow-up
   (#4315 item 2), also once a hand-made note is linked to it - is noted bank

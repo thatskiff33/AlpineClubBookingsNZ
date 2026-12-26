@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BookingRequestStatus,
   BookingRequestType,
@@ -2114,7 +2114,7 @@ describe("approveSchoolBookingRequest", () => {
     );
   });
 
-  it("names the mapped contact (not the raw request) on the manual-invoice notification (#1255 decision 3)", async () => {
+  it("quotes the mapped contact's address (not the raw request's) on the manual-invoice notification (#1255 decision 3)", async () => {
     mockedFindUnique.mockResolvedValue(schoolRequest() as never);
     mockedModuleEnabled.mockResolvedValue(false); // Xero off → manual invoice
     // Map to an existing SCHOOL contact whose name/email differ from the request.
@@ -2149,11 +2149,11 @@ describe("approveSchoolBookingRequest", () => {
       Before this stage the invoiced party was a Member row, so the mapped
       contact's name was the best available stand-in for the school. The school
       now has a record of its own, and that record is the invoiced party, so it
-      names the notification. The mapping still decides who OWNS the booking
-      locally, and that is unchanged and asserted above.
+      names the notification. The mapping still decides who the school's contact
+      is, and that is unchanged and asserted above.
 
-      The contact ADDRESS still comes from the booking owner, because that is
-      who the club actually writes to about this booking.
+      The ADDRESS still comes from that contact, because that is who the club
+      actually writes to about this booking.
     */
     expect(mockedSendManualInvoice).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2162,6 +2162,132 @@ describe("approveSchoolBookingRequest", () => {
       }),
       CLUB_FORMAT_TEST,
     );
+  });
+
+  // ALP-1130. Mutation: drop the `.catch` on the contact read and both cases go red.
+  describe("when the school's contact cannot be read after the approval is saved", () => {
+    const contactReadError = new Error("connection lost");
+
+    // `clearAllMocks` keeps implementations, so the failing read would outlive its case.
+    afterEach(() => {
+      vi.mocked(prisma.member.findUnique).mockReset();
+    });
+
+    /** Answers the in-transaction guard, then fails the read the manual invoice makes. */
+    function failContactReadAfterCommit(guardAnswer: Record<string, unknown>) {
+      mockedModuleEnabled.mockResolvedValue(false); // Xero off, so the invoice is manual
+      vi.mocked(prisma.member.findUnique).mockResolvedValue(guardAnswer as never);
+      mockedTransaction.mockImplementationOnce(
+        async (fn: (tx: typeof prisma) => Promise<unknown>) => {
+          const committed = await fn(prisma);
+          vi.mocked(prisma.member.findUnique).mockRejectedValue(contactReadError);
+          return committed;
+        },
+      );
+    }
+
+    /** What the officer and the club are still owed, whichever contact it had. */
+    function expectInvoiceRequestedFromRequestDetails(bookingId: string, schoolMemberId: string) {
+      expect(mockedSendManualInvoice).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          schoolName: "New Plymouth Primary School",
+          contactEmail: "office@school.test",
+          totalCents: 20000,
+        }),
+        CLUB_FORMAT_TEST,
+      );
+      expect(mockedLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "booking_request.school_approved",
+          metadata: expect.objectContaining({ bookingId, invoiceMode: "manual" }),
+        }),
+      );
+      expect(logger.error).toHaveBeenCalledWith(
+        { err: contactReadError, bookingId, memberId: schoolMemberId },
+        expect.stringContaining("Failed to read the school's contact"),
+      );
+    }
+
+    it("answers as saved, asks for the invoice with the request's details, and records the approval and its hold", async () => {
+      mockedFindUnique.mockResolvedValue(
+        schoolRequest({ exclusivityRequested: true }) as never,
+      );
+      failContactReadAfterCommit({
+        id: "mapped-school",
+        canLogin: false,
+        role: "SCHOOL",
+        archivedAt: null,
+        active: true,
+        firstName: "Mapped College",
+        lastName: "",
+        email: "accounts@mappedcollege.test",
+      });
+
+      await expect(
+        approveSchoolBookingRequest({
+          requestId: "req-school",
+          adminMemberId: "admin-1",
+          ownerContactMemberId: "mapped-school",
+        }),
+      ).resolves.toMatchObject({
+        type: "approved",
+        bookingId: "booking-1",
+        schoolMemberId: "mapped-school",
+        invoiceMode: "manual",
+        alreadyConverted: false,
+      });
+
+      expectInvoiceRequestedFromRequestDetails("booking-1", "mapped-school");
+      expect(mockedLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "booking.exclusiveHold.set" }),
+      );
+    });
+
+    it("still records and alerts that the held owner was substituted", async () => {
+      mockedFindUnique.mockResolvedValue(
+        schoolRequest({ heldBookingId: "held-1" }) as never,
+      );
+      serveBooking({
+        id: "held-1",
+        lodgeId: "lodge-1",
+        memberId: "held-invalid-school",
+        status: BookingStatus.AWAITING_REVIEW,
+      });
+      vi.mocked(prisma.bookingGuest.findMany).mockResolvedValue([] as never);
+      vi.mocked(prisma.bookingGuest.deleteMany).mockResolvedValue({ count: 0 } as never);
+      vi.mocked(prisma.bookingGuest.create).mockResolvedValue({
+        id: "recreated-guest",
+        memberId: null,
+      } as never);
+      vi.mocked(prisma.booking.update).mockResolvedValue({ id: "held-1" } as never);
+      // The held owner can log in now, so the guard replaces it with a fresh contact.
+      failContactReadAfterCommit({
+        id: "held-invalid-school",
+        canLogin: true,
+        role: "USER",
+        archivedAt: null,
+        active: true,
+      });
+
+      await expect(
+        approveSchoolBookingRequest({ requestId: "req-school", adminMemberId: "admin-1" }),
+      ).resolves.toMatchObject({ type: "approved", bookingId: "held-1", invoiceMode: "manual" });
+
+      expectInvoiceRequestedFromRequestDetails("held-1", "school-member");
+      expect(mockedLogAudit).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "booking_request.owner_substituted" }),
+      );
+      // Its own name reads fail too, so the alert goes out carrying the ids alone.
+      expect(mockedSendOwnerSubstitution).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          bookingId: "held-1",
+          intendedMemberId: "held-invalid-school",
+          intendedMemberName: null,
+          substituteMemberId: "school-member",
+          substituteMemberName: null,
+        }),
+      );
+    });
   });
 
   it("substitutes a fresh SCHOOL contact when the held owner is invalid at conversion, and the accept still succeeds (#1255 decision 1)", async () => {

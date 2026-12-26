@@ -180,6 +180,11 @@ vi.mock("@/lib/booking-policies", () => ({
 }));
 
 import { POST } from "@/app/api/bookings/[id]/modify-quote/route";
+import {
+  MISSING_NIGHTLY_RATE_MESSAGE,
+  MissingNightlyRateError,
+  missingNightlyRateOfficerMessage,
+} from "@/lib/policies/missing-nightly-rate";
 
 const D = (s: string) => new Date(`${s}T00:00:00.000Z`);
 
@@ -571,5 +576,49 @@ describe("POST /api/bookings/[id]/modify-quote ordinary-edit Xero lock guard (is
 
     expect(h.getXeroLockDates).not.toHaveBeenCalled();
     expect(res.status).toBe(200);
+  });
+});
+
+// ALP-1138: the preview is refused in its reader's words, and both pricing passes
+// (nights still to come on a stay under way, and a stay not yet started) say so.
+describe("POST /api/bookings/[id]/modify-quote for a guest with no nightly rate", () => {
+  const READERS = [
+    { reader: "the member", user: "m1", role: "USER", words: MISSING_NIGHTLY_RATE_MESSAGE },
+    { reader: "an officer", user: "admin1", role: "ADMIN", words: missingNightlyRateOfficerMessage() },
+  ];
+  const readAs = ({ user, role }: { user: string; role: string }) => {
+    h.auth.mockResolvedValue({ user: { id: user } });
+    h.authorizationRole.mockReturnValue(role);
+  };
+
+  it.each(READERS)("tells $reader on a stay under way", async (reader) => {
+    readAs(reader);
+    // The season covers the added nights; the guest's rate type has no rate in it.
+    h.seasonFindMany.mockResolvedValue([
+      {
+        id: "season-1",
+        startDate: D("2026-06-01"),
+        endDate: D("2026-10-31"),
+        membershipTypeRates: [{ membershipTypeId: "type-full", ageTier: "ADULT", pricePerNightCents: 7500 }],
+      },
+    ]);
+
+    const res = await POST(req({ checkOut: "2026-08-20" }), { params });
+
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: reader.words });
+    // The in-progress plan prices for itself; this is not the ordinary pass.
+    expect(h.priceGuests).not.toHaveBeenCalled();
+  });
+
+  it.each(READERS)("tells $reader on a stay that has not started", async (reader) => {
+    readAs(reader);
+    vi.setSystemTime(new Date("2026-08-01T06:00:00.000Z"));
+    h.priceGuests.mockRejectedValue(new MissingNightlyRateError("ADULT", "type-nonmember", D("2026-08-18")));
+
+    const res = await POST(req({ checkOut: "2026-08-20" }), { params });
+
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toEqual({ error: reader.words });
   });
 });

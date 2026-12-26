@@ -314,7 +314,9 @@ import {
   recordingBookingDouble,
 } from "@/lib/__tests__/support/hosting-participant-fence-double";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { expectNothingWritten } from "./support/expect-nothing-written";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
+import { MISSING_NIGHTLY_RATE_MESSAGE, missingNightlyRateOfficerMessage } from "@/lib/policies/missing-nightly-rate";
 
 const mockedAuth = vi.mocked(auth);
 const mockedCheckCapacity = vi.mocked(checkCapacity);
@@ -1018,5 +1020,85 @@ describe("group discount on edit-path repricing (#1095)", () => {
       .find((data: any) => data.totalPriceCents !== undefined);
     expect(bookingUpdate.totalPriceCents).toBe(26000 + 34000);
     expect(bookingUpdate.totalPriceCents).toBeGreaterThan(26000 + 28000);
+  });
+});
+
+/**
+ * ALP-1138: a season covers the nights but holds no rate for one guest. Each edit
+ * is refused in its reader's words before anything is written, and the reader is
+ * never told a season is missing.
+ */
+describe("an edit that meets a guest with no nightly rate (ALP-1138)", () => {
+  /** The season as it stands with only `membershipTypeId`'s rates filled in. */
+  const seasonWithRatesFor = (...membershipTypeIds: string[]) => [{
+    ...CURRENT_SEASON[0],
+    membershipTypeRates: CURRENT_SEASON[0].membershipTypeRates.filter((rate) => membershipTypeIds.includes(rate.membershipTypeId)),
+  }];
+  const READERS = [
+    { reader: "the member", accessRole: "USER", words: MISSING_NIGHTLY_RATE_MESSAGE },
+    { reader: "an officer", accessRole: "ADMIN", words: missingNightlyRateOfficerMessage() },
+  ];
+
+  it.each(READERS)("refuses an added guest and tells $reader why, writing nothing", async ({ accessRole, words }) => {
+    mockedAuth.mockResolvedValue({ user: { ...makeSession().user, accessRoles: [{ role: accessRole }] } } as any);
+    const tx = makeTx(makeBooking());
+    // The members on the booking have a rate; the non-member being added has none.
+    tx.season.findMany.mockResolvedValue(seasonWithRatesFor("type-full"));
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { POST } = await import("@/app/api/bookings/[id]/guests/route");
+
+    const req = new NextRequest("http://localhost/api/bookings/bk1/guests", {
+      method: "POST",
+      body: JSON.stringify({ guests: [{ firstName: "Bob", lastName: "Jones", ageTier: "ADULT", isMember: false }] }),
+    });
+    const res = await POST(req, { params: Promise.resolve({ id: "bk1" }) });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: words });
+    expectNothingWritten(tx);
+  });
+
+  it.each(READERS)("refuses a date change onto an unpriced night and tells $reader why, writing nothing", async ({ accessRole, words }) => {
+    mockedAuth.mockResolvedValue({ user: { ...makeSession().user, accessRoles: [{ role: accessRole }] } } as any);
+    const tx = makeTx(makeBooking());
+    tx.season.findMany.mockResolvedValue(seasonWithRatesFor("type-nonmember"));
+    mockTransaction.mockImplementation((fn: any) => fn(tx));
+    const { PUT } = await import("@/app/api/bookings/[id]/modify-dates/route");
+
+    const req = new NextRequest("http://localhost/api/bookings/bk1/modify-dates", {
+      method: "PUT",
+      body: JSON.stringify({ checkIn: "2026-08-01", checkOut: "2026-08-06" }),
+    });
+    const res = await PUT(req, { params: Promise.resolve({ id: "bk1" }) });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: words });
+    expectNothingWritten(tx);
+  });
+
+  // A removal keeps every remaining guest's booked nights at their stored prices,
+  // so it reads no rate and has nothing to refuse.
+  it("still removes a guest when nobody left on the booking has a rate", async () => {
+    const tx = makeTx(makeBooking());
+    tx.season.findMany.mockResolvedValue([]);
+    const { removeBookingGuestInTransaction } = await import("@/lib/booking-guest-removal-service");
+
+    await removeBookingGuestInTransaction({
+      format: CLUB_FORMAT_TEST,
+      journal: memberMoneyTestContext(),
+      today: CLUB_TODAY_DATE_ONLY,
+      tx: tx as any,
+      bookingId: "bk1",
+      guestId: "g1",
+      actorMemberId: "m1",
+      actorRole: "ADMIN",
+      settlementMethod: "CREDIT" as any,
+      yearEndMonth: 3,
+    });
+
+    const bookingUpdate = tx.booking.update.mock.calls
+      .map(([args]: any[]) => args.data)
+      .find((data: any) => data.totalPriceCents !== undefined);
+    expect(bookingUpdate.totalPriceCents).toBe(10000);
   });
 });

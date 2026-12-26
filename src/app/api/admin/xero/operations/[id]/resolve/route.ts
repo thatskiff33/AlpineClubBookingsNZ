@@ -19,6 +19,7 @@ import {
   resolveRecordingRefundNote,
   withdrawRecordedNoteOrAlert,
 } from "@/lib/xero-resolve-refund-note";
+import { answerReversalResolve } from "@/lib/xero-resolve-reversal-invoice";
 import { offeredHandMadeNoteNumber, RESOLVE_NOTE_NOT_ASKED_MESSAGE } from "@/lib/bank-refund-void-follow-up-copy";
 import {
   claimResolvedInXeroMark,
@@ -103,13 +104,15 @@ export async function POST(
     // #4421 review (concurrency F1): the instant the row was read. A retry of
     // it that started or finished since is refused under the claim's lock.
     const readAt = new Date();
-    const operation = await prisma.xeroSyncOperation.findUnique({
-      where: { id },
-    });
+    const operation = await prisma.xeroSyncOperation.findUnique({ where: { id } });
 
     if (!operation) {
       return NextResponse.json({ error: "Xero operation not found." }, { status: 404 });
     }
+
+    // ALP-1102 (`INV-INT-054`): a failed card refund's reversal asks whether its invoice was made.
+    const reversal = await answerReversalResolve({ operation, offered: parsed.data, readAt, reason: parsed.data.reason, resolvedById: session.user.id }, { audit, auditFailure });
+    if (reversal) return "refused" in reversal ? NextResponse.json({ error: reversal.refused.message }, { status: reversal.refused.status }) : connectionJson(request, { ok: true, message: reversal.message }, XERO_OPERATION_MARKED_CONNECTION_SHAPE);
 
     // #4421 (owner decision 26 Oct 2026, `INV-INT-028`): a FAILED payment
     // refund note's create that names no note of its own is resolved only with

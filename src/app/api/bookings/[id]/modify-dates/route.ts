@@ -25,10 +25,7 @@ import { getClientIp } from "@/lib/rate-limit-http";
 import { clubTime } from "@/lib/club-time/server";
 import { adminShiftBookingDates } from "@/lib/booking-date-modification-service";
 import { OverCapacityConfirmationRequiredError } from "@/lib/over-capacity-confirmation";
-import {
-  BookingGuestValidationError,
-  getBookingGuestValidationErrorResponse,
-} from "@/lib/booking-guests";
+import { BookingGuestValidationError, getBookingGuestValidationErrorResponse } from "@/lib/booking-guests";
 import {
   handleMemberGuestAddRefusal,
   startMemberGuestRefusalClock,
@@ -39,6 +36,7 @@ import {
 } from "@/lib/booking-member-night-conflicts";
 import { isBookingEnvelopeInvariantViolation } from "@/lib/booking-envelope-invariants";
 import logger from "@/lib/logger";
+import { missingNightlyRateResponse } from "@/lib/missing-nightly-rate-response";
 import {
   TRANSACTION_CONTENDED_STATUS_CHECK_MESSAGE,
   transactionContendedResponse,
@@ -240,8 +238,9 @@ export async function PUT(
 
     return NextResponse.json(result);
   } catch (err) {
-    const retry = dateModificationContended(err, bookingId) ?? hostingCoverageParticipantRetryResponse(err);
-    if (retry) return retry;
+    const refused = dateModificationContended(err, bookingId) ?? hostingCoverageParticipantRetryResponse(err)
+      ?? missingNightlyRateResponse(err, "Booking date change refused: no nightly rate; nothing was saved", { forOfficer: actorRole === "ADMIN" });
+    if (refused) return refused;
     if (err instanceof OverCapacityConfirmationRequiredError) {
       return NextResponse.json(
         {

@@ -31,6 +31,8 @@ files=(
   src/lib/__tests__/card-refund-void-queued-note.realdb.test.ts
   # #6010: the officer's answer about it, once only and for that refund alone.
   src/lib/__tests__/card-refund-void-answer.realdb.test.ts
+  # ALP-1102: a failed refund's reversal resolved by hand, its invoice made or not, and what the officer is then asked.
+  src/lib/__tests__/card-refund-void-hand-resolved-reversal.realdb.test.ts
   src/lib/__tests__/resolved-voided-refund-note-coverage.realdb.test.ts
   # #4069: cash-cover evidence and snapshot coherence over the real writers.
   src/lib/__tests__/booking-cash-evidence.realdb.test.ts

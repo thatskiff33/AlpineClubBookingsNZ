@@ -1038,9 +1038,9 @@ export function buildInProgressGuestRangePlan(
     //
     // This string is a LOG line, not operator copy: the quote route replaces it
     // with "Unable to price the requested future-night changes" and the save
-    // route with "Failed to modify booking" (#1888 keeps raw messages off the
-    // wire). Making the edit panel explain this properly is a UI change, not
-    // this function's to make.
+    // with "No season rate found for the requested dates" (#1888 keeps raw
+    // messages off the wire). Making the edit panel explain this properly is a
+    // UI change, not this function's to make.
     const remainingEnvelope = deriveStayEnvelopeFromNightKeys(
       existingNightPlans
         .filter((entry) => !entry.removedFromFuture)

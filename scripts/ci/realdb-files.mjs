@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// The real-PostgreSQL test files the `realdb-all` CI job runs (#4458), and
-// each shard's share of them (#5670).
+// The real-PostgreSQL test files the `realdb-all` CI job runs (#4458), each
+// shard's share of them (#5670), and the files a required job of their own runs
+// instead (ALP-1137).
 //
-// ONE SOURCE (INV-SSOT): this module is both the job's file list and what
-// `src/lib/__tests__/realdb-ci-coverage-census.test.ts` measures the job
+// ONE SOURCE (INV-SSOT): this module is both the jobs' file list and what
+// `src/lib/__tests__/realdb-ci-coverage-census.test.ts` measures the jobs
 // against. Each shard passes its printed paths to one `vitest run`; the census
-// walks the tree on its own and fails when a `*.realdb.test.*` file exists
-// that neither exactly one shard nor `realdb-quarantine.txt` accounts for.
+// walks the tree on its own and fails when a `*.realdb.test.*` file is not in
+// exactly one of: one shard, `realdb-quarantine.txt`, `OWN_JOB_FILES` below.
 //
-// Usage: node scripts/ci/realdb-files.mjs [--shard <i>/<n>]
-//   (one repo-relative path per line; with --shard, only shard i of n)
+// Usage: node scripts/ci/realdb-files.mjs [--shard <i>/<n> | --job <job id>]
+//   (one repo-relative path per line: every file the shards run; with --shard,
+//   only shard i of n; with --job, the files that job runs instead of a shard)
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -21,6 +23,23 @@ export const REALDB_FILE = /\.realdb\.test\.[cm]?[jt]sx?$/;
 export const QUARANTINE_FILE = "scripts/ci/realdb-quarantine.txt";
 // The only place Vitest collects tests from (vitest.config.mts excludes e2e/).
 const SEARCH_ROOT = "src";
+
+/** The `ci.yml` job that runs the advisory-lock race protocol (#5672), and nothing else. */
+export const RACE_PROTOCOL_JOB_ID = "advisory-lock-races";
+
+/**
+ * Files a required job of their own runs, so no shard runs them again
+ * (ALP-1137). The race protocol imports about 180 of the suites the shards run,
+ * so a second run of it made its shard twice as long as any other.
+ *
+ * `job` is the `ci.yml` job id. The census fails unless that job runs the file,
+ * checks with `check-realdb-ran.mjs --job <job>` that it really ran, and is
+ * required through `verify`'s poll. A suite that is red, or that no required
+ * job proves this way, belongs in the quarantine instead.
+ */
+export const OWN_JOB_FILES = Object.freeze([
+  Object.freeze({ file: "src/lib/__tests__/concurrency-lock-races.realdb.test.ts", job: RACE_PROTOCOL_JOB_ID }),
+]);
 
 /** Every `*.realdb.test.ts` under `src/`, repo-relative with `/` separators. */
 export function findRealdbFiles(repoRoot = REPO_ROOT) {
@@ -51,10 +70,17 @@ export function readQuarantine(repoRoot = REPO_ROOT) {
     .filter(Boolean);
 }
 
-/** What the job runs: every realdb file minus the quarantine. */
+/** What the shards run between them: every realdb file minus the quarantine and `OWN_JOB_FILES`. */
 export function realdbFilesToRun(repoRoot = REPO_ROOT) {
-  const quarantined = new Set(readQuarantine(repoRoot));
-  return findRealdbFiles(repoRoot).filter((file) => !quarantined.has(file));
+  const elsewhere = new Set([...readQuarantine(repoRoot), ...OWN_JOB_FILES.map(({ file }) => file)]);
+  return findRealdbFiles(repoRoot).filter((file) => !elsewhere.has(file));
+}
+
+/** The `OWN_JOB_FILES` one job runs. Throws on a job that has none: checking no files would pass. */
+export function realdbFilesForJob(job) {
+  const files = OWN_JOB_FILES.filter((entry) => entry.job === job).map(({ file }) => file);
+  if (files.length === 0) throw new Error(`No realdb file has a job of its own called ${JSON.stringify(job)} (OWN_JOB_FILES)`);
+  return files;
 }
 
 /**
@@ -94,13 +120,15 @@ export function realdbFilesForShard(shard, repoRoot = REPO_ROOT) {
 }
 
 /**
- * The CLI's file list: every file to run with no arguments, one shard's share
- * with `--shard <i>/<n>`. Any other argument throws.
+ * The CLI's file list: every file the shards run with no arguments, one shard's
+ * share with `--shard <i>/<n>`, one job's own files with `--job <job id>`. Any
+ * other argument throws.
  */
 export function realdbFilesForArgs(argv, repoRoot = REPO_ROOT) {
   if (argv.length === 0) return realdbFilesToRun(repoRoot);
   if (argv.length === 2 && argv[0] === "--shard") return realdbFilesForShard(parseRealdbShard(argv[1]), repoRoot);
-  throw new Error(`Unexpected arguments: ${argv.join(" ")} (usage: realdb-files.mjs [--shard <i>/<n>])`);
+  if (argv.length === 2 && argv[0] === "--job") return realdbFilesForJob(argv[1]);
+  throw new Error(`Unexpected arguments: ${argv.join(" ")} (usage: realdb-files.mjs [--shard <i>/<n> | --job <job id>])`);
 }
 
 if (isMainModule(import.meta.url)) {

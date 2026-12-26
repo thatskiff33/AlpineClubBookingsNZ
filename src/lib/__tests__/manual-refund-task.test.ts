@@ -3994,6 +3994,9 @@ describe("recording per-night amounts while settling (#3191)", () => {
       // booking row. Each is written at creation and never updated.
       "lateCaptureApprovalIntentId",
       "partPaymentReviewPaymentId",
+      // ALP-1117: the late cash noted on a part-payment review, compared with the read under lock(1).
+      "partPaymentReviewXeroPaidAt",
+      "partPaymentReviewXeroPaidCents",
       "reason",
     ]);
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
@@ -6072,6 +6075,59 @@ describe("#3643 - a part-payment review is dismiss-only", () => {
       }),
       expect.anything(),
     );
+  });
+
+  const dismiss = (shownLateCash?: { partPaymentReviewXeroPaidAt: Date; partPaymentReviewXeroPaidCents: number } | null) =>
+    resolveManualRefundTask({ taskId: "task-review", resolution: "dismissed", note: "Settled in Xero", actingMemberId: "admin-1", recordedNightPrices: null, shownLateCash }, CLUB_FORMAT_TEST);
+
+  // ALP-1117 (`INV-PAY-108`): the settle notes late cash on the review under lock(1).
+  it("MUTATION: a dismissal takes lock(1) before it reads the review it closes (ALP-1117)", async () => {
+    reviewTask();
+
+    await dismiss();
+
+    expect(String((mocks.executeRaw.mock.calls[0]![0] as TemplateStringsArray).join(""))).toContain("pg_advisory_xact_lock(1)");
+    const [, reRead] = mocks.manualRefundTaskFindUnique.mock.invocationCallOrder;
+    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(reRead!);
+  });
+
+  it.each([
+    ["the first cash noted", { partPaymentReviewXeroPaidAt: null, partPaymentReviewXeroPaidCents: null }],
+    ["more cash noted", { partPaymentReviewXeroPaidAt: new Date("2026-06-30T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 12_000 }],
+  ])("MUTATION: refuses 409 when %s while it waited for lock(1), before any claim (ALP-1117)", async (_name, seen) => {
+    reviewTask();
+    const review = await mocks.manualRefundTaskFindUnique();
+    mocks.manualRefundTaskFindUnique.mockReset();
+    mocks.manualRefundTaskFindUnique
+      .mockResolvedValueOnce({ ...review, ...seen })
+      .mockResolvedValueOnce({ ...review, partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"), partPaymentReviewXeroPaidCents: 30_000 });
+
+    await expect(dismiss()).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+  });
+
+  const noted = (cents: number) => ({ partPaymentReviewXeroPaidAt: new Date("2026-07-01T00:00:00.000Z"), partPaymentReviewXeroPaidCents: cents });
+  const notedReview = async (cents: number) => {
+    reviewTask();
+    const review = await mocks.manualRefundTaskFindUnique();
+    mocks.manualRefundTaskFindUnique.mockResolvedValue({ ...review, ...noted(cents) });
+  };
+
+  it.each([
+    ["showed no cash", null],
+    ["showed less cash", noted(12_000)],
+  ])("MUTATION: refuses 409 a dismissal from a screen that %s, though the note was there when the request arrived (ALP-1117)", async (_name, shownLateCash) => {
+    await notedReview(30_000);
+
+    await expect(dismiss(shownLateCash)).rejects.toMatchObject({ status: 409, message: TASK_CHANGED_WHILE_CLOSING_MESSAGE });
+    expect(mocks.manualRefundTaskUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("closes a review whose noted cash the screen showed, or whose older page said nothing of it (ALP-1117)", async () => {
+    await notedReview(30_000);
+    await dismiss(noted(30_000));
+    await dismiss();
+    expect(mocks.manualRefundTaskUpdateMany).toHaveBeenCalledTimes(2);
   });
 });
 

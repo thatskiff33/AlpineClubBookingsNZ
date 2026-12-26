@@ -1432,3 +1432,80 @@ Pinned by `stripe-xero-posting-plan.test.ts`,
 `stripe-xero-posting-settings.test.ts`,
 `xero-stripe-provider-postings.test.ts`, `xero-period-lock-guard.test.ts` and
 `xero-stripe-provider-postings.realdb.test.ts`.
+
+## A failed card refund's reversal resolved by hand (ALP-1102)
+
+### INV-INT-054
+
+**Related: `INV-PAY-151`** (the reversal), **`INV-INT-025`**,
+**`INV-INT-028`** and **`INV-ADDPAY-069`** (the voided notes it uncovers).
+
+"Resolved by hand" does not say whether a failed card refund's reversal invoice
+was made in Xero, so an officer says so.
+
+- **One of two answers.** The invoice's number, or that none was made. A number
+  links the invoice as the worker does, so the failed refund's credit note stops
+  covering other refunds. None made: that note still stands, and goes on
+  covering.
+- **Unsaid is pending.** A row resolved without saying, as older releases did,
+  counts as a reversal still on its way. It stays on the active failure list and
+  in its counts, and no voided note on that payment is answered.
+- **Checked first.** `verifyHandMadeReversalInvoice`, before any transaction:
+  approved or paid, a sales invoice, the booking's contact, exactly the reversed
+  cents, not the booking's own, and recorded here for nothing else.
+- **Uncovered money is asked about, not raised** (limits: `card-refund-void-settle.ts`). In the same transaction the
+  payment's voided notes take it (`askAgainForReturnedMoney`), whatever was
+  answered, each up to its own amount less what earlier answers noted
+  (`cardRefundVoidSettledCents`, which never comes down). "None needed" is asked
+  again whole; a new or recorded note, for the rest only. Other money is raised
+  as any missing note.
+- **Once.** Under `lock(1)`, then the Payment row; any change to the row since
+  it was read refuses with a 409, and so does one since the officer opened it
+  (`operationUpdatedAt`). "None" may give way to a number; a number is
+  final, voided since or not. A resolved row keeps its first officer, time and
+  reason. Refusals are audited.
+- **The app's own late invoice is never linked over an answer**:
+  `INV-INT-055`.
+
+Pinned by `card-refund-void-hand-resolved-reversal.realdb.test.ts`,
+`xero-resolve-reversal-invoice.test.ts`, `card-refund-void-settle.test.ts` and
+`xero-operation-routes.test.ts`.
+
+### INV-INT-055
+
+**Related: `INV-INT-054`**, **`INV-INT-029`** and **`INV-INT-025`**.
+
+A failed card refund's reversal invoice that Xero made and the app did not
+record is named on its row, and no run of the app makes another.
+
+- **When.** Its record failed; an officer answered first (a "none was made" is
+  taken back); or it is on record as another failed refund's reversal: one
+  invoice reverses one refund.
+- **How it is named.** Code `REVERSAL_INVOICE_UNRECORDED`, a message, and
+  `unrecordedReversalInvoiceId` in the response payload; never `xeroObjectId`,
+  which says recorded. Texts give the Xero id and link, never the number: the
+  redactor blanks a text with eight digits.
+- **Written at once.** An unresolved row becomes FAILED in the same
+  guarded write, and loses any other run's claim, so nothing later lands on it
+  unless that run records first.
+- **Not run again.** Retry, Requeue and Retry all refuse it, in
+  `getXeroOperationRetryMeta` and in the write that queues the row. Mark failed
+  and the stale reset keep the code.
+- **An officer ends it.** The named invoice's own number is accepted, unless it
+  is another refund's. "None was made", or another number, only once Xero shows
+  the named one voided or deleted, or it is another refund's.
+  Unread is refused.
+- **Cleared** by the officer's claim, or by a run that records its invoice, which
+  takes the FAILED row back. A run that replaces a different name reports it;
+  another refund's invoice never replaces one.
+- **Read in Xero before every receipt**, or a resolve without one: a voided one
+  takes none; officers are told.
+- **A run whose close has another reversal on record** links nothing, reports
+  its invoice and fails its row; Retry then finishes the one on record.
+
+Limits: `docs/CONCURRENCY_AND_LOCKING.md`.
+
+Pinned by `xero-reversal-invoice-record.test.ts`,
+`xero-resolve-reversal-invoice.test.ts`, `xero-operation-retry.test.ts`,
+`xero-failure-explanation.test.ts` and
+`card-refund-void-hand-resolved-reversal.realdb.test.ts`.

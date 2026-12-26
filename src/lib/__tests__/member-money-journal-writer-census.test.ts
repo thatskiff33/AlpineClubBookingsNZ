@@ -167,6 +167,7 @@ const DOORS: Record<string, string> = {
   "src/lib/saved-card-charge-settle.ts": "R06 newly captured attempts held",
   "src/lib/stripe-webhook-service.ts": "R06 cancelled-primary capture held",
   "src/lib/xero-inbound/invoice-paid-effects.ts": "R07 bank receipts and second-instrument holds",
+  "src/lib/xero-inbound/later-cash-hand-back.ts": "R05 for a further bank transfer on a cancelled booking's invoice, a member's or an organisation's (ALP-1117)",
   "src/lib/xero-inbound/organisation-hand-back.ts": "R05 for an organisation's late bank cash, whichever settle finds it (ALP-1111)",
   "src/lib/credit-release-ask-close.ts": "R07 Xero-paid release receipts",
   "src/lib/internet-banking-part-payment-at-cancel.ts": "R07 recognised part bank cash",

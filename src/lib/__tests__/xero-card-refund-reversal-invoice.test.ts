@@ -8,7 +8,8 @@ import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 const mocks = vi.hoisted(() => ({
   operationFindUnique: vi.fn(),
-  operationUpdate: vi.fn(),
+  record: vi.fn(),
+  voided: vi.fn(),
   linkFindFirst: vi.fn(),
   linkFindMany: vi.fn(),
   operationFindMany: vi.fn(),
@@ -26,7 +27,6 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     xeroSyncOperation: {
       findUnique: (...args: unknown[]) => mocks.operationFindUnique(...args),
-      update: (...args: unknown[]) => mocks.operationUpdate(...args),
       findFirst: async () => null,
       findMany: (...args: unknown[]) => mocks.operationFindMany(...args),
     },
@@ -39,13 +39,27 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/xero-sync", () => ({
   buildXeroIdempotencyKey: (...parts: unknown[]) => parts.filter((part) => part !== null && part !== undefined && part !== "").join(":"),
-  sanitizeForJson: (value: unknown) => value,
   startXeroSyncOperation: (...args: unknown[]) => mocks.start(...args),
   completeXeroSyncOperation: (...args: unknown[]) => mocks.complete(...args),
   failXeroSyncOperation: (...args: unknown[]) => mocks.fail(...args),
 }));
 vi.mock("@/lib/xero-tax-anchors", () => import("./support/xero-tax-anchors-baseline"));
 vi.mock("@/lib/logger", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
+// ALP-1102: its transaction is proven on real PostgreSQL (`card-refund-void-hand-resolved-reversal.realdb.test.ts`).
+vi.mock("@/lib/xero-reversal-invoice-record", () => ({
+  ReversalInvoiceNotRecordedError: class ReversalInvoiceNotRecordedError extends Error {
+    constructor(readonly outcome: string) {
+      super(outcome);
+    }
+    get closeHasAnother() {
+      return this.outcome === "another-invoice" || this.outcome === "voided-invoice";
+    }
+  },
+  recordCreatedReversalInvoice: (...args: unknown[]) => mocks.record(...args),
+}));
+vi.mock("@/lib/xero-reversal-invoice-reread", () => ({
+  reversalVoidedBeforeReceipt: (...args: unknown[]) => mocks.voided(...args),
+}));
 // #4525 (M13): the recorder never throws (its own suite proves it); here, only what the sender hands it.
 vi.mock("@/lib/member-money/doors", () => ({
   recordFailedLaterRefundReversalManifest: (...args: unknown[]) => mocks.recordManifest(...args),
@@ -59,6 +73,8 @@ import {
   createXeroCardRefundReversalInvoice,
   enqueueCardRefundReversalInvoiceOperation,
 } from "@/lib/xero-card-refund-reversal-invoice";
+import { ReversalInvoiceNotRecordedError } from "@/lib/xero-reversal-invoice-record";
+import { ReversalInvoiceRecordFailedError } from "@/lib/xero-unrecorded-reversal-invoice";
 
 const CLOSED_ON = "2026-07-01";
 const PAYLOAD = {
@@ -92,7 +108,8 @@ const providers = () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.operationFindUnique.mockResolvedValue({ requestPayload: PAYLOAD });
-  mocks.operationUpdate.mockResolvedValue({});
+  mocks.record.mockResolvedValue(undefined);
+  mocks.voided.mockResolvedValue(false);
   mocks.linkFindFirst.mockResolvedValue(null);
   mocks.linkFindMany.mockResolvedValue([]);
   mocks.operationFindMany.mockResolvedValue([]);
@@ -148,13 +165,18 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
         invoiceId: "inv-1",
       }),
     );
-    const completion = mocks.complete.mock.calls[0]![1] as { status: string; extraLinks: Array<{ role: string; metadata: { amountCents: number } }> };
-    expect(completion.status).toBe("SUCCEEDED");
-    expect(completion.extraLinks[0]).toMatchObject({
-      role: "CARD_REFUND_REVERSAL_INVOICE",
-      localId: "pay-1",
-      metadata: { amountCents: 8_000, closeTaskId: "close-1", documentDate: CLOSED_ON },
+    expect(mocks.record).toHaveBeenCalledWith({
+      claim: xeroClaim("op-1"),
+      reversal: PAYLOAD,
+      invoiceId: "inv-1",
+      invoiceNumber: "INV-1",
+      documentDate: CLOSED_ON,
+      requestPayload: { ...PAYLOAD, invoices: [invoice] },
     });
+    const completion = mocks.complete.mock.calls[0]![1] as Record<string, unknown>;
+    expect(completion).toMatchObject({ status: "SUCCEEDED", xeroObjectId: "inv-1", xeroObjectNumber: "INV-1" });
+    // The record writes the link; a completion writing it again would undo a void made in between.
+    expect(completion).not.toHaveProperty("extraLinks");
   });
 
   it("#5235 review: copies the card note's coding, not today's mapping, after Hut Fee Refunds moved to an expense account", async () => {
@@ -230,6 +252,8 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     mocks.linkFindFirst.mockResolvedValue({ xeroObjectId: "inv-void", active: false, metadata: { status: "VOIDED" } });
     await createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-2") }, providers() as never);
     expect(mocks.createInvoices).not.toHaveBeenCalled();
+    // A run that stopped, or Xero's own notice, retired it before anyone was told (ALP-1102).
+    expect(mocks.voided).toHaveBeenLastCalledWith("op-2", expect.objectContaining({ closeTaskId: "close-1" }));
     expect(mocks.complete).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ status: "SUCCEEDED", responsePayload: expect.objectContaining({ skipped: true }) }),
@@ -247,18 +271,89 @@ describe("the failed-card-refund reversal invoice (#4369)", () => {
     expect(mocks.createPayment).toHaveBeenCalledWith(expect.objectContaining({ invoiceId: "inv-1", date: CLOSED_ON }));
   });
 
-  it("a Stripe receipt that fails leaves the invoice link and completes partial", async () => {
+  it("a Stripe receipt that fails leaves the invoice recorded and completes partial", async () => {
     mocks.createPayment.mockRejectedValue(new Error("payment refused"));
     await createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never);
     expect(mocks.createInvoices).toHaveBeenCalledTimes(1);
     expect(mocks.complete).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({
-        status: "PARTIAL",
-        extraLinks: [expect.objectContaining({ role: "CARD_REFUND_REVERSAL_INVOICE", xeroObjectId: "inv-1" })],
-      }),
+      expect.objectContaining({ status: "PARTIAL", xeroObjectId: "inv-1" }),
     );
     expect(mocks.fail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { when: "made by this run", onRecord: false },
+    { when: "found on record by a Retry", onRecord: true },
+  ])("MUTATION: an invoice $when is checked before its receipt, and once voided takes none (ALP-1102, `INV-INT-055`)", async ({ onRecord }) => {
+    const send = () => createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never);
+    let link = onRecord ? { xeroObjectId: "inv-1", xeroObjectNumber: "INV-1", active: true, metadata: { closeTaskId: "close-1" } } : null;
+    mocks.linkFindFirst.mockImplementation(async ({ where }: { where: { role: string } }) => (where.role === "CARD_REFUND_REVERSAL_INVOICE" ? link : null));
+    mocks.record.mockImplementation(async () => void (link = { xeroObjectId: "inv-1", xeroObjectNumber: "INV-1", active: true, metadata: { closeTaskId: "close-1" } }));
+
+    // Live, or not read: paid as any other. Xero itself refuses a receipt on a voided one.
+    await send();
+    expect(mocks.voided).toHaveBeenCalledWith("op-1", expect.objectContaining({ bookingId: PAYLOAD.bookingId, paymentId: "pay-1", closeTaskId: "close-1" }));
+    expect(mocks.voided.mock.invocationCallOrder[0]!).toBeLessThan(mocks.createPayment.mock.invocationCallOrder[0]!);
+
+    if (!onRecord) link = null;
+    mocks.createPayment.mockClear();
+    mocks.complete.mockClear();
+    mocks.voided.mockResolvedValue(true);
+    expect(await send()).toBeNull();
+    expect(mocks.createPayment).not.toHaveBeenCalled();
+    expect(mocks.complete).toHaveBeenCalledWith(xeroClaim("op-1"), expect.objectContaining({ status: "SUCCEEDED", responsePayload: expect.objectContaining({ skipped: true }) }));
+    expect(mocks.fail).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: an invoice it could not record is not paid or completed; its row is failed only when the record itself failed", async () => {
+    mocks.record.mockRejectedValue(new ReversalInvoiceNotRecordedError("resolved-by-hand", {} as never));
+    await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBeInstanceOf(ReversalInvoiceNotRecordedError);
+    expect(mocks.fail).not.toHaveBeenCalled();
+
+    const lost = new Error("Xero made reversal invoice INV-1");
+    mocks.record.mockRejectedValue(lost);
+    await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(lost);
+    // Never over what an officer who resolved the row meanwhile said.
+    expect(mocks.fail).toHaveBeenCalledWith(xeroClaim("op-1"), lost, undefined, { keepResolvedByHand: true });
+
+    expect(mocks.createPayment).not.toHaveBeenCalled();
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.recordManifest).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a run whose close has another reversal fails its own row, saying Retry finishes it; one already on record or answered is left alone (ALP-1102)", async () => {
+    for (const outcome of ["another-invoice", "voided-invoice"] as const) {
+      const lost = new ReversalInvoiceNotRecordedError(outcome, {} as never);
+      mocks.record.mockRejectedValue(lost);
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(lost);
+      expect(mocks.fail).toHaveBeenLastCalledWith(xeroClaim("op-1"), lost, undefined, { keepResolvedByHand: true, lastErrorMessage: expect.stringContaining("Press Retry to finish this job") });
+    }
+    // "voided" would read as Xero refusing the invoice.
+    const said = (mocks.fail.mock.lastCall![3] as { lastErrorMessage: string }).lastErrorMessage;
+    expect(said).not.toMatch(/void/i);
+    expect(said).toContain("no second invoice");
+
+    mocks.fail.mockClear();
+    for (const outcome of ["same-invoice", "resolved-by-hand"] as const) {
+      mocks.record.mockRejectedValue(new ReversalInvoiceNotRecordedError(outcome, {} as never));
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toMatchObject({ outcome });
+    }
+    expect(mocks.fail).not.toHaveBeenCalled();
+    expect(mocks.createPayment).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: a failure it cannot write leaves the outbox the error that names an unrecorded invoice; any other error gives way to the write's own (ALP-1102)", async () => {
+    const down = new Error("Can't reach database server");
+    mocks.fail.mockRejectedValue(down);
+    const unrecorded = new ReversalInvoiceRecordFailedError("inv-1", false);
+    // The outbox passes over a run that lost to another reversal: thrown on, its row would stay RUNNING with nobody to fail it.
+    const lostToAnother = new ReversalInvoiceNotRecordedError("another-invoice", {} as never);
+    for (const [error, thrown] of [[unrecorded, unrecorded], [lostToAnother, down], [new Error("Xero timed out"), down]]) {
+      mocks.record.mockRejectedValue(error);
+      await expect(createXeroCardRefundReversalInvoice({ syncOperation: xeroClaim("op-1") }, providers() as never)).rejects.toBe(thrown);
+    }
+    expect(mocks.fail).toHaveBeenCalledTimes(3);
   });
 
   it("records the reversal's export manifest after completing: the sent line on a send, the stored request on a replay, nothing when voided", async () => {

@@ -8,6 +8,7 @@ import {
   resolveGuestRateMembershipTypes,
   resolveMembershipTypePoliciesForMembers,
 } from "@/lib/membership-type-policy";
+import { isPricingRefusal } from "@/lib/booking-pricing-refusal";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 
 // The club enforces subscriptions; each test may set its liability rule (#5190).
@@ -652,11 +653,9 @@ describe("membership type booking policy route integration", () => {
     ];
 
     for (const path of sources) {
-      const source = readRepoFile(path);
-
-      expect(source).toContain("MembershipTypeBookingPolicyError");
-      expect(source).toContain("error instanceof MembershipTypeBookingPolicyError");
-      expect(source).toContain("throw error;");
+      expect(readRepoFile(path)).toContain("if (isPricingRefusal(error)) throw error;");
     }
+    expect(isPricingRefusal(Object.create(MembershipTypeBookingPolicyError.prototype))).toBe(true);
+    expect(isPricingRefusal(new Error("a fault"))).toBe(false);
   });
 });

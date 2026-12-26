@@ -8,6 +8,7 @@ import { changeRequestProposalBatchInput } from "@/lib/booking-change-request-st
 import { mergeChangeRequestGuests, type ChangeRequestDelta } from "@/lib/booking-change-request-input";
 import { seasonYearOfStoredDate } from "@/lib/financial-year";
 import { clubFinancialYearEndMonth } from "@/lib/financial-year-server";
+import { missingNightlyRateReason } from "@/lib/policies/missing-nightly-rate";
 import { calculateBookingPrice, getStayNights, type GuestInput } from "@/lib/pricing";
 import { loadActiveSeasonRates } from "@/lib/booking-modify-plan";
 import { toEditTimeGroupDiscountConfig } from "@/lib/policies/booking-route-decisions";
@@ -51,7 +52,7 @@ import type {
  */
 
 export const CHANGE_REQUEST_ESTIMATE_NO_RATE_MESSAGE =
-  "These nights can't be priced at the moment (no active season covers them). You can still send the request; the booking officer confirms the price when they approve it.";
+  `${missingNightlyRateReason("These nights can't be priced at the moment")} You can still send the request; the booking officer confirms the price when they approve it.`;
 
 interface EstimateBooking {
   checkIn: Date;
@@ -174,7 +175,7 @@ export async function estimateChangeRequestAddedGuests(
       groupDiscount,
     );
   } catch {
-    // The engine's only throw here is a night no active season prices.
+    // The engine's only throw here is a night with no rate for one of the guests.
     return { outcome: "unpriced", message: CHANGE_REQUEST_ESTIMATE_NO_RATE_MESSAGE };
   }
   const addedRows = priced.guests.slice(countedParty.length);

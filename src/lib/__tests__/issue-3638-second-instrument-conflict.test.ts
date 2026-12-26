@@ -253,6 +253,8 @@ const tx = {
     findFirst: vi.fn().mockResolvedValue(null),
     updateMany: vi.fn().mockResolvedValue({ count: 0 }),
   },
+  // ALP-1117: a settled payment's part-payment review and late-cash tasks; none here.
+  manualRefundTask: { findUnique: async () => null, findMany: async () => [] },
   // The cancelled case's idempotency read: this invoice's marker, in the
   // settle loop's transaction.
   bookingEvent: {

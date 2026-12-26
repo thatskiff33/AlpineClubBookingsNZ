@@ -35,10 +35,11 @@ import {
 /**
  * The once-ever claim key of one operation's alert. #4426: a late Xero object
  * the app did not record is keyed by its own id too, so each one is told.
+ * ALP-1102: `later` keys a second thing to say of one object, which its first
+ * alert would otherwise keep from being sent.
  */
-export function xeroSuccessAfterResolutionAlertKey(operationId: string, unrecordedObjectId?: string): string {
-  const key = `xero-success-after-resolution:${operationId}`;
-  return unrecordedObjectId ? `${key}:${unrecordedObjectId}` : key;
+export function xeroSuccessAfterResolutionAlertKey(operationId: string, unrecordedObjectId?: string, later?: string): string {
+  return ["xero-success-after-resolution", operationId, later, unrecordedObjectId].filter((part) => part !== undefined).join(":");
 }
 
 /** The alert's body: what happened, and what an officer should check in Xero. */
@@ -99,10 +100,11 @@ function objectLabel(type: string | null | undefined): string {
 /**
  * The late object as an officer reads it: "credit note CN-B for $200.00
  * (Xero id cn-b, booking b-1)". #4656: also the refund note a record that
- * could not get its locks left unrecorded (`recordCreatedRefundNote`).
+ * could not get its locks left unrecorded (`recordCreatedRefundNote`). One
+ * given no number is named by its Xero id alone.
  */
 export function describeUnrecordedObject(late: UnrecordedXeroObject): string {
-  return `${objectLabel(late.xeroObjectType)} ${late.xeroObjectNumber ?? late.xeroObjectId}${late.amount ? ` for ${late.amount}` : ""} (Xero id ${late.xeroObjectId}${late.bookingId ? `, booking ${late.bookingId}` : ""})`;
+  return `${objectLabel(late.xeroObjectType)}${late.xeroObjectNumber ? ` ${late.xeroObjectNumber}` : ""}${late.amount ? ` for ${late.amount}` : ""} (Xero id ${late.xeroObjectId}${late.bookingId ? `, booking ${late.bookingId}` : ""})`;
 }
 
 /** The sentence every late-object alert opens its story with: a stalled attempt came back and made it. */
@@ -130,10 +132,11 @@ export function unrecordedLateSuccessAlert(
   late: UnrecordedXeroObject,
   errorMessage: string = refundNoteLateMessage(operation, late),
   warning: string = LATE_SUCCESS_NOT_RECORDED_WARNING,
+  later?: string,
 ): () => Promise<void> {
   return alertOnce(
     operation,
-    xeroSuccessAfterResolutionAlertKey(operation.id, late.xeroObjectId),
+    xeroSuccessAfterResolutionAlertKey(operation.id, late.xeroObjectId, later),
     { unrecordedXeroObjectId: late.xeroObjectId, unrecordedXeroObjectNumber: late.xeroObjectNumber, recordedXeroObjectId: operation.xeroObjectId, bookingId: late.bookingId ?? null },
     errorMessage,
     warning,
