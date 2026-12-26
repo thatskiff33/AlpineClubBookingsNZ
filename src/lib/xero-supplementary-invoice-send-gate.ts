@@ -200,7 +200,8 @@ export async function passSupplementaryInvoiceSendGate(send: SupplementaryInvoic
  * holds it now. A refusal can come back after the stale reset failed this claim's
  * row, so it lands there too, or that row would say for good that Xero never
  * answered. A stamp that cannot be written leaves the row saying it was sent, and
- * never hides Xero's own answer.
+ * never hides Xero's own answer; the creator marks its error too, so no later
+ * refusal reads as the answer to this send (`markXeroErrorAfterUnansweredTry`).
  */
 async function storeStampAfterFailure(send: SupplementaryInvoiceSend, stamp: CreateSendingStamp): Promise<void> {
   const own = { id: send.claim.id, ...outcomeWriteGuard(send.claim, "FAILED", {}) };

@@ -19,9 +19,9 @@ import { sendSupplementaryInvoiceNotices } from "@/lib/xero-supplementary-invoic
 import { bookingOwner } from "@/lib/booking-owner";
 import logger from "@/lib/logger";
 import { buildXeroInvoiceUrl } from "@/lib/xero-links";
-import { asRecord } from "@/lib/xero-json";
+import { asRecord, markXeroErrorAfterUnansweredTry } from "@/lib/xero-json";
 import { invoicePaymentLinkMetadata } from "@/lib/xero-payment-link-metadata";
-import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
+import { billedChangeIdsOfPayload, CREATE_SENDING_KEY, supplementaryRetryFields, type CreateSendingStamp, type SupplementaryRetryRecord } from "@/lib/xero-supplementary-invoice-attempts";
 import { buildXeroSupplementaryInvoiceKey } from "@/lib/xero-supplementary-invoice-key";
 import { sendThroughSupplementaryInvoiceGate, stopIfOwnSendIsTooOld, unsentStamp } from "@/lib/xero-supplementary-invoice-send-gate";
 import {
@@ -65,6 +65,18 @@ import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-o
 import { planSupplementaryInvoiceLines, recordCaptureReceiptManifest, recordSupplementaryInvoiceManifest } from "@/lib/member-money/doors";
 import { recordXeroTaxOverrideMismatch } from "@/lib/xero-tax-override-safeguard";
 import { planXeroLineTaxSend } from "@/lib/xero-line-tax-send";
+
+/**
+ * Fails the claimed row and gives back the error to throw. After a send Xero
+ * never answered, an error from a later call, a contact repair most often, is
+ * not Xero's answer to it, so it is marked: even where the stamp could not be
+ * stored on the row, nothing may read it as a refusal (ALP-1154).
+ */
+async function failSend(claim: XeroOperationClaim, stamp: CreateSendingStamp, caught: unknown): Promise<unknown> {
+  const error = stamp.earlierSendUnanswered ? markXeroErrorAfterUnansweredTry(caught) : caught;
+  await failXeroSyncOperation(claim, error);
+  return error;
+}
 
 export async function createXeroSupplementaryInvoice(params: {
   bookingId: string;
@@ -586,8 +598,7 @@ export async function createXeroSupplementaryInvoice(params: {
       ],
     });
   } catch (error) {
-    await failXeroSyncOperation(operationClaim!, error);
-    throw error;
+    throw await failSend(operationClaim!, createSending, error);
   }
 
   // #4525 (ALP-436): what this invoice bills of the journal, recorded once the

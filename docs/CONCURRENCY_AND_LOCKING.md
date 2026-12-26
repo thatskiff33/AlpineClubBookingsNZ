@@ -1449,11 +1449,13 @@ inside. No new key and no new raw site.
   once five minutes old, a minute before Xero forgets the key (ALP-1154). That
   age is asked again before every try inside `callXeroApi`, from the time the
   gate read, with no key and no transaction (`onlyWhileXeroKnowsKey`). The
-  organiser-extra waiver check (#4299 S1) is asked inside it. Where Xero or our
-  cooldown refused the send, a second such transaction under the same keys puts
-  the row's earlier `createSending` back, and nothing else of its payload. A
-  gate transaction that fails before its commit (most often waiting for a key)
-  is a plain stop, nothing sent; a failed commit is not called unsent.
+  organiser-extra waiver check (#4299 S1) is asked inside it. After every failed
+  send, a second such transaction under the same keys (`storeStampAfterFailure`)
+  writes `createSending` alone: what it said before, where Xero or our cooldown
+  refused the send, or else that Xero never answered (ALP-1154). It lands on this
+  claim's RUNNING or FAILED row only. A gate transaction that fails before its
+  commit (most often waiting for a key) is a plain stop, nothing sent; a failed
+  commit is not called unsent.
 
 Rows are written after the keys, so a run waiting for a key holds no row, and a
 run holding rows waits for no key. Proven against real PostgreSQL by

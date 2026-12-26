@@ -1309,7 +1309,9 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
     retryClaim: { ...claim, retry },
   };
   const createInvoices = vi.fn();
-  const refusedByXero = Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } });
+  /** A new one each time: the sender marks the error it is given. */
+  const refusal = (over: Record<string, unknown> = {}) => Object.assign(new Error("Account code 200 has been archived"), { response: { statusCode: 400, body: {} } }, over);
+  const refusedByXero = refusal();
   /** Every payload the row was given outside the gate, first to last. */
   const stored = () => mocks.xeroSyncOperationUpdate.mock.calls.map(([args]) => args.data.requestPayload);
 
@@ -1382,11 +1384,29 @@ describe("an officer's claimed retry, and what its row says of the send (ALP-112
       return run({ contactId: "contact_2" });
     });
     // The first try got no answer; the one after it said the contact is archived.
-    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusedByXero);
-    await expect(createXeroSupplementaryInvoice(params)).rejects.toBe(refusedByXero);
+    createInvoices.mockRejectedValueOnce(Object.assign(new Error("Contact archived"), { response: { statusCode: 400, body: {} }, earlierTryUnanswered: true })).mockRejectedValueOnce(refusal());
+    await expect(createXeroSupplementaryInvoice(params)).rejects.toMatchObject({ response: { statusCode: 400 } });
     const unanswered = { sentAt: expect.any(String), firstSentAt: expect.any(String), earlierSendUnanswered: true };
     expect(stored().at(-1)).toMatchObject({ createSending: unanswered, invoices: [{ contact: { contactID: "contact_2" } }] });
     expect(mocks.xeroSyncOperationUpdateMany.mock.calls.at(-1)![0].data.requestPayload.createSending).toMatchObject(unanswered);
+  });
+
+  it.each([
+    ["after a try Xero never answered, is not read as its answer", { earlierTryUnanswered: true }, false],
+    ["after a send Xero refused, is a refusal", {}, true],
+  ])("MUTATION: a contact repair Xero refuses %s, even where the stamp could not be stored (ALP-1154)", async (_which, over, refused) => {
+    const { responseProvesXeroRefusedCreate } = await import("@/lib/xero-json");
+    mocks.retryXeroWriteWithContactRepair.mockImplementation(async ({ run }) => {
+      await run({ contactId: "contact_1" }).catch(() => undefined);
+      throw refusal();
+    });
+    createInvoices.mockRejectedValueOnce(refusal(over));
+    // The gate gets its keys; the write after the failed send runs out of time waiting for them.
+    mocks.lockAnchors.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("lock timeout"));
+    const thrown = await createXeroSupplementaryInvoice(params).catch((error: unknown) => error);
+    expect(mocks.xeroSyncOperationUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.failXeroSyncOperation).toHaveBeenCalledWith(expect.objectContaining({ id: "op_retry" }), thrown);
+    expect(responseProvesXeroRefusedCreate(thrown)).toBe(refused);
   });
 
   it.each([
