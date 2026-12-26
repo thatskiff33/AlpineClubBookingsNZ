@@ -531,7 +531,7 @@ async function reopenInTransaction(
 }
 
 /** ALP-1136: the cents a reopen put back on a receipt set to 0 because its money never arrived. */
-const neverArrivedMetadata = (task: Pick<ReopenTask, "neverArrivedReceiptCents">) =>
+const neverArrivedMetadata = (task: Pick<ReopenTask, "neverArrivedReceiptCents">): Record<string, number> =>
   task.neverArrivedReceiptCents === null ? {} : { receiptPutBackCents: task.neverArrivedReceiptCents };
 
 /** ALP-907: a reopen for less than the task was dismissed at, and the raised amount that keeps its reductions as they were. */

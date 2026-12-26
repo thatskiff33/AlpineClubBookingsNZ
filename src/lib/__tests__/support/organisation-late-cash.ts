@@ -17,6 +17,9 @@ import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
  */
 export type ReportedCash = number | null | { cents: number; besideUnreadable: true };
 
+/** A payment Xero lists on the invoice, by its Xero id. */
+export type ListedPayment = { id: string; cents: number };
+
 /** What an organisation's late-cash task said in v0.15.0 and older. Such tasks are still on record, so this never changes. */
 export const ORGANISATION_LATE_CASH_REASON_V0_15 =
   "Booking RACE1117 was cancelled and an Internet Banking payment arrived for it. The booking belongs to an organisation, which has no member account for the money to be held as credit, so it must be returned to the organisation by hand (#3369).";
@@ -50,9 +53,13 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
 
   /**
    * Xero's report of the cash, first or again. `alsoFor` names other payments on the same invoice, settled in the
-   * same delivery; `listedNotes` the credit notes the invoice itself says are applied to it.
+   * same delivery; `listedNotes` the credit notes the invoice itself says are applied to it; `payments` the payments
+   * it lists, where which ones they are matters (`deliverPayments`).
    */
-  async function deliverCash(cash: ReportedCash, { alsoFor = [], listedNotes = [] }: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }> } = {}) {
+  async function deliverCash(
+    cash: ReportedCash,
+    { alsoFor = [], listedNotes = [], payments }: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }>; payments?: readonly ListedPayment[] } = {},
+  ) {
     const { syncInternetBankingPaymentsForPaidInvoice } = await import("@/lib/xero-inbound/invoice-paid-effects");
     const cents = typeof cash === "object" ? (cash?.cents ?? null) : cash;
     const listed = (paymentID: string, amount: number | string) => ({ paymentID, amount, status: "AUTHORISED" });
@@ -62,7 +69,7 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
       status: "PAID",
       total: 300,
       ...(typeof cash === "number" ? { amountPaid: cash / 100 } : {}),
-      payments: [
+      payments: payments?.map((payment) => listed(payment.id, payment.cents / 100)) ?? [
         ...(cents === null ? [] : [listed(`${prefix}-late-cash`, cents / 100)]),
         ...(typeof cash === "number" ? [] : [listed(`${prefix}-unread-cash`, "unreadable")]),
       ],
@@ -70,6 +77,10 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     } as unknown as Invoice;
     return syncInternetBankingPaymentsForPaidInvoice(invoice, [PAYMENT_ID, ...alsoFor], CLUB_FORMAT_TEST);
   }
+
+  /** Xero's report of these payments, and their total. */
+  const deliverPayments = (payments: readonly ListedPayment[], options: { alsoFor?: string[]; listedNotes?: Array<{ id: string; cents: number }> } = {}) =>
+    deliverCash(payments.reduce((sum, payment) => sum + payment.cents, 0), { ...options, payments });
 
   /** The cash settled at the stored $300: an older refund on the payment that no note explains keeps the cash from being written. */
   async function lateCash(cash: ReportedCash, stored: PaymentWrite = { refundedAmountCents: 2_500 }): Promise<void> {
@@ -100,5 +111,5 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     return task.id;
   }
 
-  return { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, lateCash, withNoBedsLeft, closeHandBackTask };
+  return { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, lateCash, withNoBedsLeft, closeHandBackTask };
 }

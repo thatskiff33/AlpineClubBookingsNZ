@@ -42,8 +42,11 @@ export const neverArrivedReceiptReason = (reason: string | null) => (reason === 
 /** Whether a receipt was set to 0 because its money never arrived. */
 export const isNeverArrivedReceipt = (row: { reason: string | null }) => row.reason?.split(":")[0] === IB_NEVER_ARRIVED_REASON;
 
-/** The reason a receipt had before it was set to 0. */
-export const reasonBeforeNeverArrived = (reason: string) => (reason === IB_NEVER_ARRIVED_REASON ? null : reason.slice(IB_NEVER_ARRIVED_REASON.length + 1));
+/** The reason a receipt had before it was set to 0, or its own when it never was. */
+export function reasonBeforeNeverArrived(reason: string | null): string | null {
+  if (reason === IB_NEVER_ARRIVED_REASON) return null;
+  return isNeverArrivedReceipt({ reason }) ? reason!.slice(IB_NEVER_ARRIVED_REASON.length + 1) : reason;
+}
 
 /**
  * The CANCELLED event's `reason` when a bank transfer arrived with no beds left
