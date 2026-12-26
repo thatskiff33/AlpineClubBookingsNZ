@@ -174,6 +174,8 @@ export function useAdminDependantIdentity(params: {
         : answers.heldDeclarations;
       if (declarationInvalid) answers.clearDeclarations();
       void reloadFamily().then((fresh) => {
+        // Nothing is said about this family once the booking is for somebody else.
+        if (lastBookingForMemberId.current !== bookingForMemberId) return;
         if (!fresh) {
           setError(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE);
           return;
@@ -188,7 +190,7 @@ export function useAdminDependantIdentity(params: {
         }
       });
     },
-    [answers, guests, reloadFamily, sendBackToGuestStep, setError],
+    [answers, bookingForMemberId, guests, reloadFamily, sendBackToGuestStep, setError],
   );
 
   const handledRefusal: AdminDependantIdentity["handledRefusal"] = (data) => {
