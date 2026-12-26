@@ -1208,7 +1208,7 @@ async function refundSupersededGroupSettlementIntent(
     await alertSupersededGroupSettlementIntent(
       paymentIntent,
       groupBookingId,
-      `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe.`,
+      `Group settlement payment ${SETTLED_NOTHING[outcome]} and the automatic refund failed. The organiser has been charged with nothing settled; refund PaymentIntent ${paymentIntent.id} manually in Stripe. First check that the group is still unpaid: if it now shows as paid, do not refund it.`,
       format
     );
     throw refundErr;

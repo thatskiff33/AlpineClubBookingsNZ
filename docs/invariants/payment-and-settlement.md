@@ -2086,7 +2086,8 @@ and **`INV-PAY-147`** (slice evidence).
 - The webhook asks the apply again just before that refund, and refunds nothing
   if the group settles or has settled (ALP-1126). A group paid during the Stripe
   call itself is alerted once per payment, by whichever delivery finds it: marked
-  paid, but refunded. If that refund failed, staff are not told to make it. Pinned by
+  paid, but refunded. If that refund failed and the group is already paid, staff
+  are not told to make it; otherwise they are told to check first. Pinned by
   `stripe-webhook-alerts.test.ts` and
   `group-settlement-invoice-binding-races.realdb.test.ts`.
 

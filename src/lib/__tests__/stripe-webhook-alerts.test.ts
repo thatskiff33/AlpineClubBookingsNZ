@@ -2408,7 +2408,7 @@ describe("Stripe webhook Xero alerting", () => {
       mockGroupSettlementFindUnique.mockRejectedValue(new Error("database restarting"));
       mockProcessRefund.mockRejectedValue(new Error("timed out"));
       expect((await deliver("amount_mismatch")).status).toBe(500);
-      expect(told()).toEqual([expect.stringContaining("the automatic refund failed")]);
+      expect(told()).toEqual([expect.stringMatching(/the automatic refund failed.*First check that the group is still unpaid/)]);
     });
 
     it.each([
