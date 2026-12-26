@@ -52,11 +52,12 @@ export function bankTransferPaymentsOfInvoiceWhere(invoiceId: string, linkedPaym
 
 /**
  * The order the settle takes an invoice's payments in (ALP-1153): the one
- * holding the invoice (its own `xeroInvoiceId`) first, then by id. The settle
- * stamps the invoice on each payment and the column is unique, so a payment
- * taken before the holder is refused, the event fails there, and the holder is
- * never reached. A linked payment can hold another invoice, so holding any id
- * is not enough. When none holds it, the lowest id settles and holds it from then on.
+ * holding the invoice (its own `xeroInvoiceId`) first, then by id. The column
+ * is unique, so a payment the settle has to stamp is refused while another
+ * holds the invoice, and the event fails there: taken before the holder, it
+ * kept the holder from ever being reached. A linked payment can hold another
+ * invoice, so holding any id is not enough. When none holds it, the first one
+ * stamped, in id order, holds it from then on.
  */
 export function inInvoiceSettleOrder<T extends { id: string; xeroInvoiceId: string | null }>(payments: readonly T[], invoiceId: string): T[] {
   const rank = (payment: T) => (payment.xeroInvoiceId === invoiceId ? 0 : 1);

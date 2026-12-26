@@ -252,6 +252,7 @@ async function chargedOnTheJournal(): Promise<void> {
    *
    * ALP-1153: the payment holding the invoice settles first, whichever row PostgreSQL returns first. Both orders are
    * forced: read in the other order, the other payment was refused first and this booking's cash was owed to nobody.
+   * The failed event is retried, so it is delivered twice: the second is refused the same way and owes nothing more.
    */
   it.each(ARMS.flatMap((arm) => [{ arm, readFirst: PAYMENT_ID }, { arm, readFirst: OTHER_PAYMENT_ID }]))("MUTATION SHARED INVOICE, $arm, $readFirst read first: with another booking on the invoice its cash is still owed back once", async ({ arm, readFirst }) => {
     await organisationBooked(arm);
@@ -268,9 +269,14 @@ async function chargedOnTheJournal(): Promise<void> {
       },
     });
     const readOrders = await settleReadsFirst(readFirst, () =>
-      arrives(arm, () => expect(deliverCash(30_000, { alsoFor: [OTHER_PAYMENT_ID] })).rejects.toMatchObject({ code: "P2002" })),
+      arrives(arm, async () => {
+        for (const delivery of ["first", "retry"]) {
+          await expect(deliverCash(30_000, { alsoFor: [OTHER_PAYMENT_ID] }), delivery).rejects.toMatchObject({ code: "P2002" });
+        }
+      }),
     );
-    expect(readOrders).toEqual([readFirst === PAYMENT_ID ? [PAYMENT_ID, OTHER_PAYMENT_ID] : [OTHER_PAYMENT_ID, PAYMENT_ID]]);
+    const readOrder = readFirst === PAYMENT_ID ? [PAYMENT_ID, OTHER_PAYMENT_ID] : [OTHER_PAYMENT_ID, PAYMENT_ID];
+    expect(readOrders).toEqual([readOrder, readOrder]);
     expect(await tasksNow()).toMatchObject([{ bookingId: BOOKING_ID, amountCents: 30_000, status: "OPEN" }]);
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: OTHER_PAYMENT_ID }, select: { status: true } })).toEqual({ status: "PENDING" });
   });
