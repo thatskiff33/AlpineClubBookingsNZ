@@ -19,6 +19,7 @@ import {
   liveGroupWhere,
 } from "@/lib/group-settlement-clean-up";
 import { groupSettlementTotalCents } from "@/lib/group-settlement-invoice-binding";
+import { compareOrdinal } from "@/lib/ordinal-order";
 
 /** A joiner the organiser has yet to pay for, holding a bed or waiting for one. */
 const UNPAID_JOINER_WHERE = {
@@ -185,6 +186,6 @@ export async function loadOverdueGroups<Owner>(
     }
   }
   return overdue.sort(
-    (a, b) => a.deadline.getTime() - b.deadline.getTime() || a.id.localeCompare(b.id)
+    (a, b) => a.deadline.getTime() - b.deadline.getTime() || compareOrdinal(a.id, b.id)
   );
 }
