@@ -3526,7 +3526,8 @@ enum ManualRefundTaskStatus {
 
 /// #5355 (`INV-PAY-175`): what an officer's dismissal of a bank or cash hand-back
 /// recorded in the member-money journal. `CLUB_KEEPS`: the member declined the
-/// refund, so its debt is closed out to booking revenue. `RAISED_IN_ERROR`: a
+/// refund, so its debt is closed out to booking revenue; on an approved appeal's
+/// bank part (#5740) its goodwill and debt are reversed instead. `RAISED_IN_ERROR`: a
 /// duplicate or a refund recorded elsewhere, so its debt is withdrawn exactly.
 enum ManualRefundTaskDismissalOutcome {
   CLUB_KEEPS
@@ -3767,9 +3768,10 @@ model ManualRefundTask {
   /// #5355 (`INV-PAY-175`, owner decision 14 Nov 2026 on #4516): why an officer
   /// dismissed a bank or cash hand-back, where the answer records something in
   /// the member-money journal: the member declined it so the club keeps it (a
-  /// close-out), or it was raised in error (its debt withdrawn exactly). NULL on
-  /// every other row, including every dismissal before #5355; "paid another way"
-  /// is a COMPLETED task and "not now" leaves the task OPEN, so neither sets it.
+  /// close-out; an approved appeal's is withdrawn with its goodwill, #5740), or it
+  /// was raised in error (its debt withdrawn exactly). NULL on every other row,
+  /// including every dismissal before #5355; "paid another way" is a COMPLETED
+  /// task and "not now" leaves the task OPEN, so neither sets it.
   /// Written in the dismissal's status claim and cleared in the reopen's. No
   /// CHECK during the colour overlap: the previous app version never names it.
   dismissalOutcome    ManualRefundTaskDismissalOutcome?

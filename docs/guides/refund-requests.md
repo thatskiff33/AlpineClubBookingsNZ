@@ -84,7 +84,10 @@ payment not yet made (being retried, or stopped and listed on [Stuck States](stu
    part (a card refund's note is still queued at approval). Each appeal gets
    its own note, so a second appeal on the same booking gets one too. Until
    the task is done its amount counts as already promised, so a second appeal
-   on the same booking can only be approved for what is left. See
+   on the same booking can only be approved for what is left. If the member
+   then says they do not want it, dismiss the task with **The member declined
+   it**: that part of the refund is cancelled, the appeal's "Refunded" leaves it
+   out and a line under it says it was declined (#5740). See
    [Payments](payments.md#pay-back-a-refund-for-a-cash-booking).
 
    **Money already returned another way is not offered again.** The most you

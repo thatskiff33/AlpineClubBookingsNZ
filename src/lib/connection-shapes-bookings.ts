@@ -211,7 +211,8 @@ const REFUND_APPEAL_SHAPE = connectionShapeFor<RefundRequest>({
 
 export const REFUND_APPEAL_CONNECTION_SHAPE: ConnectionShape = REFUND_APPEAL_SHAPE;
 
-export const REFUND_APPEAL_LIST_CONNECTION_SHAPE: ConnectionShape = { refundReviews: REFUND_APPEAL_SHAPE };
+/** The list adds what the member declined of each approved amount (#5740); a request just sent has none. */
+export const REFUND_APPEAL_LIST_CONNECTION_SHAPE: ConnectionShape = { refundReviews: { ...REFUND_APPEAL_SHAPE, declinedAmountCents: true } };
 
 /**
  * A stay's price, each guest's share and nights, the member's credit, and

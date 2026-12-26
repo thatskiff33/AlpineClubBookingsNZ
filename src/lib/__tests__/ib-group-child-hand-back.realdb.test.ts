@@ -81,6 +81,14 @@ function journalHandBackChecks(report: BookingLedgerCensusReport, bookingId: str
   ];
 }
 
+/** The booking's member-money journal by account, in cents: debits positive, credits negative, settled accounts left out. */
+async function journalBalances(bookingId: string): Promise<Record<string, number>> {
+  const lines = await prisma.memberMoneyLine.findMany({ where: { bookingId }, select: { account: true, side: true, amountCents: true } });
+  const out: Record<string, number> = {};
+  for (const line of lines) out[line.account] = (out[line.account] ?? 0) + (line.side === "DEBIT" ? 1 : -1) * line.amountCents;
+  return Object.fromEntries(Object.entries(out).filter(([, cents]) => cents !== 0));
+}
+
 /** Everything the census says about one booking, the journal's hand-back checks aside. */
 function about(report: BookingLedgerCensusReport, bookingId: string) {
   return {
@@ -157,7 +165,7 @@ const complete = (taskId: string) =>
     { taskId, resolution: "completed", note: null, actingMemberId: NAMES.officerId, confirmedAmountCents: null, direction: "REFUND_TO_MEMBER", recordedNightPrices: null },
     CLUB_FORMAT_TEST,
   );
-const dismiss = (taskId: string, dismissReason: "raised-in-error" | null = null) =>
+const dismiss = (taskId: string, dismissReason: "raised-in-error" | "club-keeps" | null = null) =>
   resolution.resolveManualRefundTask({ taskId, resolution: "dismissed", note: "settled another way", actingMemberId: NAMES.officerId, recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
 /**
  * #4516, #5355 (owner decisions, 14 and 15 Nov 2026): an officer's dismissal of a journal hand-back needs its reason.
@@ -340,6 +348,26 @@ const money = async (bookingId: string) =>
     expect(found.classes.filter((name) => name.startsWith("IN_FLIGHT"))).toEqual([]);
     // #5480: the appeal's debt, posted with its concession at the approval, is paid by the mirror completion's R14.
     expect(journalHandBackChecks(report, child!)).toEqual([]);
+  }, 300_000);
+
+  it("an approved appeal's the group organiser declined (#5740): the reversal takes back the debt the approval posted, whoever it names, and put back it is owed again", async () => {
+    const g = await settledGroup("appeal-declined");
+    const [child] = g.children;
+    await cancelGroupHistory(NAMES, g);
+    const before = await journalBalances(child!);
+    const taskId = await appealHandBack(child!, 2_000);
+    const approved = await journalBalances(child!);
+    expect([(approved.GOODWILL ?? 0) - (before.GOODWILL ?? 0), (approved.REFUND_PAYABLE ?? 0) - (before.REFUND_PAYABLE ?? 0)]).toEqual([2_000, -2_000]);
+
+    await dismiss(taskId, "club-keeps");
+
+    expect(await prisma.manualRefundTask.findUniqueOrThrow({ where: { id: taskId } })).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+    expect(await journalBalances(child!)).toEqual(before);
+    expect(journalHandBackChecks(await census(), child!)).toEqual([]);
+
+    await reopen(taskId);
+    expect(await journalBalances(child!)).toEqual(approved);
+    expect(journalHandBackChecks(await census(), child!)).toEqual([]);
   }, 300_000);
 
   it("a hand-back past what the child's payment still holds is refused before the claim; the task stays OPEN", async () => {

@@ -1465,7 +1465,7 @@ what it is (owner decisions, 14 and 15 Nov 2026, #4516; #5355, `INV-PAY-175`):
 it" claims the task and closes the debt out (`refund-close-out:<task>`, chain
 tip: Dr refund payable, Cr booking revenue gross on the booking's tax anchor,
 collected from the receipts on the task's payment), never on an edit's
-hand-back (Q3) or, by a lane decision (#5740), an appeal's; a pre-M4d task
+hand-back (Q3); a pre-M4d task
 with no debt but the booking's R01 closes out unapplied (Dr the owner's
 receivable, Cr booking revenue), and without R01 nothing posts; a second keep
 after a reopen repeats the first close-out's tax split at the same gross;
@@ -1482,7 +1482,10 @@ part of it, exactly (a part is a Dr refund payable, Cr receivable batch paying
 the debt). An officer who puts any such dismissed hand-back back on the queue
 posts its debt again, as the dismissal withdrew it (#5197, #5480). An
 approved appeal's bank part posts its concession against goodwill first, as
-its card part does, so once paid the member owes nothing. A late capture the treasurer keeps closes the capture-return debt,
+its card part does, so once paid the member owes nothing. One the member declined
+is withdrawn, never closed out (owner decision, 26 Dec 2026, #5740): one reversal
+of its R05 takes back the concession and the debt together, the card part stays
+as given, and revenue is untouched. A late capture the treasurer keeps closes the capture-return debt,
 then records the keep: collected against the booking for the cents an invoice
 already bills, and a retained component (`kept-capture:<intent>`) for the rest.
 Approving that keep later reverses the component before the return posts. The
