@@ -1012,6 +1012,13 @@ describe("redact-sensitive-json", () => {
       [`"token": Bearer 'ab ${VALUE}' x`, '"token":[REDACTED] x'],
       [`"secret": \\"ab\\"|${VALUE} x`, '"secret":[REDACTED] x'],
       [`"secret": \`ab\`\\n${VALUE} x`, '"secret":[REDACTED] x'],
+      // The whole of a quoted value goes, and what the provider said after it stays.
+      [`401 "token": "ab ${VALUE}" code 400`, '401 "token":[REDACTED] code 400'],
+      [`"secret":'ab '${VALUE} x`, '"secret":[REDACTED] x'],
+      // A value that ends in a scheme goes on after it.
+      [`"token":password=:Basic ${VALUE} x`, '"token":[REDACTED] x'],
+      [`"token":password=:Bearer 'ab ${VALUE}' x`, '"token":[REDACTED] x'],
+      [`"token": Bearer Basic ${VALUE} x`, '"token":[REDACTED] x'],
     ])("hides the value after a name in double quotes and a colon: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
@@ -1048,6 +1055,7 @@ describe("redact-sensitive-json", () => {
 
     it.each([
       ['401 "token": Bearer {"Message":"bad"} x', '401 "token":[REDACTED] {"Message":"bad"} x'],
+      ['401 "token":password=:Basic {"Message":"bad"} x', '401 "token":[REDACTED] {"Message":"bad"} x'],
       ['{\\"token\\":\\"ab\\"}|refused|400 x', '{\\"token\\":[REDACTED]}|refused|400 x'],
       ["<p>token: `ab`</p><p>Refused</p>", "<p>token:[REDACTED]</p><p>Refused</p>"],
     ])("keeps the reply after a value: %s", (line, redacted) => {
@@ -1106,14 +1114,27 @@ describe("redact-sensitive-json", () => {
       [`token: Bearer "secret=ab"+${VALUE}== x`, 'token:[REDACTED] "[REDACTED] x'],
       // What is added leaves the quote of the value around it, which would not close without it.
       [`password=\`ab ${VALUE} token: Bearer "ab"+\`cd x`, "password=[REDACTED] x"],
-      // What is added is the next name, which keeps its own value hidden.
+      // What is added is the next name, whose own value stays hidden, with or without a space.
       [`token: Bearer "secret=ab"+newPassword=${VALUE} x`, 'token:[REDACTED] "[REDACTED]"+newPassword=[REDACTED] x'],
+      [`token: Bearer "secret=ab"+newPassword= ${VALUE} x`, 'token:[REDACTED] "[REDACTED]newPassword=[REDACTED] x'],
+      [`token: Bearer "secret=ab"+newPassword : ${VALUE} x`, 'token:[REDACTED] "[REDACTED]newPassword:[REDACTED] x'],
     ])("hides what is added to a phrase after a scheme: %s", (line, redacted) => {
       expect(redactSensitiveText(line)).toBe(redacted);
     });
 
+    it.each(["Basic", "Bearer"])("still judges the line by an address added to a phrase after %s", (scheme) => {
+      // Only blanking the line hides the first value and the end of the address.
+      for (const phrase of ['"a b"', "'a b'", '"secret=ab"']) {
+        for (const start of ["Authorization: ", "token: "]) {
+          expect(
+            redactSensitiveText(`Key ${VALUE}, ${start}${scheme} ${phrase}+jane@mail,example.test used by Jane`)
+          ).toBe("[REDACTED]");
+        }
+      }
+    });
+
     it.each([
-      '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", "[REDACTED] = Basic ", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
+      '"token":Basic ', '"token":a=:Basic ', "Authorization: Basic 'a b'+c,", '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", "[REDACTED] = Basic ", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
       'password=\\"a\\"|', "password=`a`|", 'password=\\"a\\"\\n', '"secret=" = ', "a", "secret", "\\",
     ])("reads a long line of %j without stalling", (part) => {
       for (const start of ["", 'token: Bearer "a"+', 'newPassword="', '"secret": ', 'password=\\"ab\\"|']) {

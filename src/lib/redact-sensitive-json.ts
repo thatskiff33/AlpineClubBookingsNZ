@@ -389,8 +389,8 @@ const SCHEME_VALUE = `(?:(?!\\b(?:(?:Basic|Bearer)\\s|${NEXT_AUTHORIZATION}))${V
 const NEXT_NAME = `(?<![\\w.~+/-])${TEXT_CREDENTIAL_NAMES}\\s*${SEPARATOR}`;
 /** JSON after a scheme is a provider's reply (`401 token: Bearer {"Message":...}`). */
 const NOT_JSON = `(?![{[]+(?:["'\\\\\\s]|$))`;
-/** One word added to a quoted phrase with `+`, which may end in base64's `=`. */
-const ADDED_WORD = `\\+(?=[^\\s,;&:="'\`\\\\]+(?:(?<!${WHOLE_CREDENTIAL_NAMES})=+)?(?![^\\s,;&]|\\s*${SEPARATOR}))${JOINED_ON}`;
+/** One word added to a quoted phrase with `+`, which may end in base64's `=`. `JOINED_ON` leaves the next name. */
+const ADDED_WORD = `\\+(?=[^\\s,;&:="'\`\\\\]+=*(?![^\\s,;&]))${JOINED_ON}`;
 /**
  * A phrase in quotes, read from inside them, and what `+` adds to it. One ending in `:` or
  * `=` is the text between two.
@@ -427,7 +427,7 @@ const JSON_CREDENTIAL_PATTERN = new RegExp(
  */
 const schemeValuePattern = (scheme: string) =>
   new RegExp(
-    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES}|(?<=\\\\)${BREAK_LETTER}(?:\\\\${BREAK_LETTER})*["'\\\\]*${NEXT_AUTHORIZATION})${NOT_JSON}(?=(${WHOLE_WORD}))(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})`,
+    `(${AUTHORIZATION}|\\b)(${scheme}\\s+["'\\\\]*)(?!${HEADER_IN_QUOTES}|(?<=\\\\)${BREAK_LETTER}(?:\\\\${BREAK_LETTER})*["'\\\\]*${NEXT_AUTHORIZATION})${NOT_JSON}(${QUOTED_PHRASE}|(?=${VALUE_CHAR})${SCHEME_VALUE})(?=(${WHOLE_WORD}))`,
     "gi"
   );
 /** A scheme whose value is on the next line, with an `Authorization` name when there is one. */
@@ -453,12 +453,12 @@ const NAME_LEFT_BEHIND = `"${TEXT_CREDENTIAL_NAMES}"\\s*:|(?<=${MARK}\\s+\\\\*["
 /** Its value: in quotes, in double quotes with no closing one, or up to where a word ends. */
 const VALUE_LEFT_BEHIND = `(?:"(?:[^"\\\\]|\\\\.)*"|"[^\\n]*|(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})${VALUE_CLOSED}(?:${JOINING_MARK}${JOINED_ON})?|(?=[^,\\s;&])(?:${QUOTED_VALUE}|${ESCAPED_QUOTED_VALUE})?[^,\\s;&]*)`;
 /**
- * The two together, and the rest of the word, which may hold an address. An object or a
- * list is a reply about the name. This runs last, on what the other rules leave, so it
- * undoes nothing they hid.
+ * The two together, and the rest of the word, which may hold an address. Where the value
+ * ends in a scheme, what follows that goes too. An object or a list is a reply about the
+ * name. This runs last, on what the other rules leave, so it undoes nothing they hid.
  */
 const LEFT_BEHIND_PATTERN = new RegExp(
-  `(${NAME_LEFT_BEHIND})\\s*(?![{[]|"${MARK}")((?:(?:Basic|Bearer)\\s+${NOT_JSON})?${VALUE_LEFT_BEHIND})(?=(${WHOLE_WORD}))`,
+  `(${NAME_LEFT_BEHIND})\\s*(?![{[]|"${MARK}")(${VALUE_LEFT_BEHIND}(?:(?<=\\b(?:Basic|Bearer))\\s+${NOT_JSON}${VALUE_LEFT_BEHIND})*)(?=(${WHOLE_WORD}))`,
   "gi"
 );
 /** `membership`, `Oil`, `ACCESS`: a word, though its letters are base64 too. */
@@ -819,8 +819,8 @@ function redactSchemeValues(
   pattern: RegExp,
   isCredential: (value: string) => boolean
 ): string {
-  return text.replace(pattern, (_match, name: string, scheme: string, whole: string, value: string) => {
-    if (name || isCredential(value)) return `${name}${scheme}${markFor(value, whole)}`;
+  return text.replace(pattern, (_match, name: string, scheme: string, value: string, after: string) => {
+    if (name || isCredential(value)) return `${name}${scheme}${markFor(value + after)}`;
     // `Bearer "<value> has expired"`: the first word of a quoted phrase. The phrase may
     // hold another authorisation, so it is read again. It holds none of the quotes round
     // it, and there are two kinds of quote, so this goes no more than two phrases deep.
