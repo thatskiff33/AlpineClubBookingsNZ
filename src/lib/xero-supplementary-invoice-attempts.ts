@@ -89,7 +89,9 @@ export function withoutUnsentCreate(queueType: string | null, requestPayload: un
   if (queueType !== XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE) return null;
   const stamp = readCreateSendingStamp(requestPayload);
   if (!stamp || stamp.firstSentAt !== null) return null;
-  const { [CREATE_SENDING_KEY]: _stamp, invoices: _body, ...request } = asRecord(requestPayload)!;
+  const request = { ...asRecord(requestPayload) };
+  delete request[CREATE_SENDING_KEY];
+  delete request.invoices;
   return request;
 }
 

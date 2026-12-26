@@ -655,20 +655,15 @@ export async function queuePrimaryInvoiceWorthGap(input: {
     queueOperationId: queued.queueOperationId,
     enqueueOutcome: queued.outcome,
   };
-  // ALP-1125: the anchor's key was waited for, so another invoice may have got
-  // there first. One this gap queued itself, for at least the gap, is the gap's;
-  // any other leaves the remainder unbilled, which the treasurer is told.
+  // ALP-1125: another invoice may have got there while the anchor's key was waited for. One this gap
+  // queued itself, for at least the gap, is the gap's; any other leaves a remainder the treasurer is told of.
   if (queued.outcome === "short-sent" || queued.outcome === "short-in-flight") {
     const standing = await readQueuedGapInvoiceCovering(anchorIds, gapCents);
-    if (standing) {
-      return { ...NO_GAP, gapCents, queueOperationId: standing.id, alreadyQueued: true, cashTakenCents: cashTakenByQueuedInvoice(standing.requestPayload) };
-    }
+    if (standing) return { ...NO_GAP, gapCents, ...standing };
     return raiseReview(
       "UNDERBILLED",
       "The booking's primary Xero invoice bills less than the booking was worth when its link was saved, and another invoice for an edit that would carry the remainder is being sent or was sent, so the remainder was not queued; a Xero Operations task asks the treasurer to bill what is still due (#3980, ALP-1125)",
-      undefined,
-      undefined,
-      true,
+      undefined, undefined, true,
     );
   }
   // No earlier operation on any anchor, so "covers-total" is the fresh one

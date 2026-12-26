@@ -12,10 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  formatRedactedJson,
-  redactSensitiveText,
-} from "@/lib/redact-sensitive-json";
+import { formatRedactedJson, redactSensitiveText } from "@/lib/redact-sensitive-json";
 import { useAdminAreaEditAccess } from "@/hooks/use-admin-area-edit-access";
 import { loadRefusalFromResponse, saveErrorMessage, saveRefusalFromResponse } from "@/hooks/use-section-edit-state";
 import { refusalMessageOr } from "@/lib/api-error-message";

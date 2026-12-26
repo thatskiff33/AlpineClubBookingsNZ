@@ -215,7 +215,8 @@ export async function readGapInvoiceOnAnchors(
 export async function readQueuedGapInvoiceCovering(anchorIds: readonly string[], gapCents: number) {
   const { operation } = await readGapInvoiceOnAnchors(anchorIds);
   if (!operation || operation.status === "CANCELLED" || !isPrimaryInvoiceGapPayload(asRecord(operation.requestPayload))) return null;
-  return (supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0) >= gapCents ? operation : null;
+  if ((supplementaryInvoiceBilledCents(operation.requestPayload) ?? 0) < gapCents) return null;
+  return { queueOperationId: operation.id, alreadyQueued: true as const, cashTakenCents: cashTakenByQueuedInvoice(operation.requestPayload) };
 }
 
 /** What the invoice a gap run queued takes of the captured cash: all it bills where it records a payment, else nothing. */
