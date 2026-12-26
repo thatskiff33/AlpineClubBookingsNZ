@@ -20,7 +20,7 @@ export function DeskQuestionPanel({
   question: DeskQuestion;
   reason: string;
   onReasonChange: (reason: string) => void;
-  canEdit: boolean;
+  canEdit: boolean | undefined;
   disabled: boolean;
   onAnswer: (given: GivenAnswer) => void;
   /** The page's banner already says why a view-only admin cannot press these. */
