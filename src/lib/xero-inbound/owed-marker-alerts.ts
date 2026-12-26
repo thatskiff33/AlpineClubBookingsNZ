@@ -20,8 +20,10 @@
  *
  * An alert that sets `maxUndelivered` counts those failures and stops at that
  * many: an unmuteable send writes a new email row each time, so without a stop
- * a club whose every address is refused would gain one on every cron run. The
- * marker then shows on Stuck states (`countExhaustedCashSettlementAlerts`).
+ * a club whose every address is refused would gain one on every cron run. It
+ * keeps its claim after a failure, so its tries are at least one in-flight
+ * window apart: a burst of deliveries in a short mail outage uses one, not all.
+ * The marker then shows on Stuck states (`countExhaustedCashSettlementAlerts`).
  */
 import { BookingEventType, Prisma } from "@prisma/client";
 import { type AdminAlertRecipientsResult, adminAlertNeedsResend, type UnmuteableAdminAlertOutcome } from "@/lib/email/admin-alert-send-result";
@@ -74,7 +76,8 @@ function rewriteIfUnchanged(id: string, seen: OwedAlertSnapshot, next: OwedAlert
 /**
  * Send every alert of this kind still owed in `scope`, each claimed first and
  * sent only on a won claim. Returns how many it recorded sent. Never throws for
- * a failed send: it is logged and the claim given back.
+ * a failed send: it is logged, and the claim given back or, for a capped alert,
+ * left to age out.
  */
 export async function sendOwedMarkerAlerts<Snapshot extends OwedAlertSnapshot>(alert: OwedMarkerAlert<Snapshot>, scope: OwedAlertScope): Promise<number> {
   const rows = await prisma.bookingEvent.findMany({
@@ -106,8 +109,7 @@ export async function sendOwedMarkerAlerts<Snapshot extends OwedAlertSnapshot>(a
       logger.error({ err, markerId: row.id, paymentId: seen.paymentId }, `Failed to send ${alert.name}; the next delivery or the inbound cron sends it`);
       await rewriteIfUnchanged(row.id, claimed, {
         ...claimed,
-        alertClaimedAt: null,
-        ...(alert.maxUndelivered === undefined ? {} : { alertUndeliveredCount: undelivered + 1 }),
+        ...(alert.maxUndelivered === undefined ? { alertClaimedAt: null } : { alertUndeliveredCount: undelivered + 1 }),
       }).catch(() => undefined);
       continue;
     }

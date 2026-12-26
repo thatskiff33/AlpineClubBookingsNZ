@@ -19,6 +19,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { IB_LATE_CASH_UNPROVED_EVENT_KIND, IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON } from "@/lib/manual-settlement-reversal-event";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { syncFakeXeroCreditNote } from "./support/fake-xero-credit-note-sync";
 import { raiseQueuedNote } from "./support/fake-xero-note-worker";
@@ -606,6 +607,16 @@ const CASES = [
   });
 
   describe("an email lost after the commit", () => {
+    /** A failed send keeps its claim, so its next try waits for that to age out. */
+    async function ageTheClaim(): Promise<void> {
+      const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+      const longAgo = new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString();
+      for (const marker of await prisma.bookingEvent.findMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } } })) {
+        const snapshot = marker.snapshot as { alertClaimedAt: string | null };
+        if (snapshot.alertClaimedAt) await prisma.bookingEvent.update({ where: { id: marker.id }, data: { snapshot: { ...snapshot, alertClaimedAt: longAgo } } });
+      }
+    }
+
     async function noticedWithItsEmailLost(lost: "the send failed" | "it reached nobody" | "the process stopped before it"): Promise<void> {
       await bookInvoicedAndCutTo(30_000);
       await fixture.settleKept([]);
@@ -637,6 +648,7 @@ const CASES = [
       await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       expect(noticesSent()).toEqual([]);
       await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS) } });
+      await ageTheClaim();
       await Promise.all([retryCashSettlementAlerts(CLUB_FORMAT_TEST), retryCashSettlementAlerts(CLUB_FORMAT_TEST)]);
       // Before another delivery, which would send it too.
       expect(noticesSent()).toHaveLength(1);
@@ -654,19 +666,42 @@ const CASES = [
       expect(await noticesNow()).toHaveLength(1);
     });
 
+    it("MUTATION MAIL DOWN FOR A MOMENT: a burst of deliveries uses one try, and the notice goes out once mail is back", async () => {
+      await noticedWithItsEmailLost("the send failed");
+      notice.mockRejectedValue(new Error("mail is down") as never);
+      await Promise.all([deliverCash(40_000), deliverCash(40_000)]);
+      await deliverCash(40_000);
+      expect(noticesSent()).toEqual([]);
+      expect(await noticesNow()).toMatchObject([{ alertSentAt: null, alertUndeliveredCount: 1 }]);
+      notice.mockReset().mockResolvedValue("sent");
+      await ageTheClaim();
+      await deliverCash(40_000);
+      expect(noticesSent()).toHaveLength(1);
+      expect(await noticesNow()).toMatchObject([{ alertSentAt: expect.any(String) }]);
+    });
+
     it("MUTATION EVERY ADDRESS REFUSED: it is tried three times, then no more, and Stuck states counts the booking", async () => {
       const { countExhaustedCashSettlementAlerts, listExhaustedCashSettlementAlerts, retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
       const before = await countExhaustedCashSettlementAlerts();
       notice.mockResolvedValue("undelivered");
       await noticedWithItsEmailLost("it reached nobody");
       await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID }, data: { createdAt: new Date("2026-06-01T00:00:00.000Z") } });
+      await ageTheClaim();
       await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
       expect(await countExhaustedCashSettlementAlerts()).toBe(before);
-      for (let run = 0; run < 3; run += 1) await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+      for (let run = 0; run < 3; run += 1) {
+        await ageTheClaim();
+        await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+      }
+      await ageTheClaim();
       await deliverCash(40_000);
       expect(noticesSent()).toHaveLength(2);
       expect(await countExhaustedCashSettlementAlerts()).toBe(before + 1);
       expect((await listExhaustedCashSettlementAlerts(50)).map((row) => row.booking.id)).toContain(BOOKING_ID);
+      // An ask the recheck closed (#5561) is owed no email, so it is not listed however its sends went.
+      await prisma.bookingEvent.updateMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } }, data: { reason: IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON } });
+      expect(await countExhaustedCashSettlementAlerts()).toBe(before);
+      expect((await listExhaustedCashSettlementAlerts(50)).map((row) => row.booking.id)).not.toContain(BOOKING_ID);
     });
   });
 });

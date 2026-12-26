@@ -2426,8 +2426,9 @@ already dealt with = what was credited or handed back as late, or, when an earli
 
 That marker keeps the highest total an earlier one told of for the invoice. Its
 email is owed until sent, by the same claim, senders and retry as the floor alert
-above (`owed-marker-alerts.ts`), but stops after three sends that reached nobody
-and then shows on Stuck states, as the settlement figure alert does (#4446).
+above (`owed-marker-alerts.ts`), but a failed send keeps its claim, so tries are at
+least 10 minutes apart. It stops after three sends that reached nobody and then
+shows on Stuck states, as the settlement figure alert does (#4446).
 
 An invoice-correction note refunds nothing (`INV-PAY-126`): a $300 invoice
 corrected by $100 and paid $200 settles as $200 paid, $0 refunded, and

@@ -88,11 +88,12 @@ describe("the late-cash notice (ALP-1131)", () => {
     ["the send throws", () => mocks.send.mockRejectedValueOnce(new Error("mail is down"))],
     ["it reached nobody", () => mocks.send.mockResolvedValueOnce("undelivered")],
     ["the booking cannot be read", () => mocks.booking.mockRejectedValueOnce(new Error("db down"))],
-  ])("MUTATION: still owed when %s, and the next sender sends it", async (_name, fail) => {
+  ])("MUTATION: still owed when %s, and the first sender after its claim ages out sends it", async (_name, fail) => {
     fail();
     await expect(sendOwed()).resolves.toBe(0);
-    expect(snapshot).toMatchObject({ alertClaimedAt: null, alertSentAt: null, alertUndeliveredCount: 1 });
+    expect(snapshot).toMatchObject({ alertClaimedAt: expect.any(String), alertSentAt: null, alertUndeliveredCount: 1 });
     expect(mocks.loggerError).toHaveBeenCalled();
+    snapshot = { ...snapshot, alertClaimedAt: minutesAgo(11) };
     await expect(sendOwed()).resolves.toBe(1);
     expect(snapshot.alertSentAt).toEqual(expect.any(String));
   });
@@ -105,9 +106,21 @@ describe("the late-cash notice (ALP-1131)", () => {
 
   it("MUTATION: after three sends that reached nobody no more are tried, and the marker keeps the count Stuck states reads", async () => {
     mocks.send.mockResolvedValue("undelivered");
-    for (let run = 0; run < CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED + 2; run += 1) await expect(sendOwed()).resolves.toBe(0);
+    for (let run = 0; run < CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED + 2; run += 1) {
+      await expect(sendOwed()).resolves.toBe(0);
+      snapshot = { ...snapshot, alertClaimedAt: minutesAgo(11) };
+    }
     expect(mocks.send).toHaveBeenCalledTimes(3);
-    expect(snapshot).toMatchObject({ alertSentAt: null, alertClaimedAt: null, alertUndeliveredCount: 3 });
+    expect(snapshot).toMatchObject({ alertSentAt: null, alertUndeliveredCount: 3 });
+  });
+
+  it("MUTATION: a burst of deliveries while mail is down uses one try, so the notice still goes out once mail is back", async () => {
+    mocks.send.mockResolvedValueOnce("undelivered").mockResolvedValueOnce("undelivered").mockResolvedValueOnce("undelivered");
+    for (let delivery = 0; delivery < CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED; delivery += 1) await expect(sendOwed()).resolves.toBe(0);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    mocks.send.mockReset().mockResolvedValue("sent");
+    snapshot = { ...snapshot, alertClaimedAt: minutesAgo(11) };
+    await expect(sendOwed()).resolves.toBe(1);
   });
 
   it("reads only its own kind of marker, still owed, on that payment", async () => {
