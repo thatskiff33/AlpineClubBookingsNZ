@@ -162,6 +162,8 @@ files=(
   src/lib/__tests__/xero-stripe-provider-postings.realdb.test.ts
   # ALP-1131: a bank transfer after a cancel that settled an earlier one: owed once, or the officers told once, raced both ways.
   src/lib/__tests__/late-cash-paid-before-cancel.realdb.test.ts
+  # ALP-1136: a transfer that never arrived leaves the books, and the real one after it is owed once; raced against its close and its reopen.
+  src/lib/__tests__/late-cash-never-arrived.realdb.test.ts
 )
 # An explicit report plus the existing validator rejects green describe.skip.
 pnpm exec vitest run --maxWorkers=1 --reporter=json --outputFile="$race_dir/report.json" "${files[@]}"

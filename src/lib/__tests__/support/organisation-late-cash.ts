@@ -8,6 +8,7 @@
 import type { PrismaClient } from "@prisma/client";
 import type { Invoice } from "xero-node";
 import { expect, vi } from "vitest";
+import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { CLUB_FORMAT_TEST } from "./club-format-fixture";
 import type { keptBankSettleFixture } from "./kept-bank-settle-fixture";
 
@@ -111,5 +112,72 @@ export function organisationLateCash(prefix: string, fixture: ReturnType<typeof 
     return task.id;
   }
 
-  return { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, lateCash, withNoBedsLeft, closeHandBackTask };
+  /** The booking's charge on the journal: only then does a refund debt post, and do the journal's censuses check it. */
+  async function chargedOnTheJournal(): Promise<void> {
+    const { resolveBookingMoneyPostingContext } = await import("@/lib/member-money/doors");
+    const { postStoredBookingConfirmationLedgerLines } = await import("@/lib/booking-ledger-confirmation-sync");
+    const journal = await resolveBookingMoneyPostingContext();
+    await db().$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+      await postStoredBookingConfirmationLedgerLines(tx, BOOKING_ID, journal);
+    });
+  }
+
+  /** The REAL cancel where the club's policy gives `percentage` back, whatever the notice. Answers what it credited. */
+  async function cancelledAtPolicy(percentage: number): Promise<number> {
+    const cancellation = await import("@/lib/cancellation");
+    const policy = vi.spyOn(cancellation, "loadCancellationPolicy").mockResolvedValue([{ daysBeforeStay: 0, refundPercentage: percentage, creditRefundPercentage: percentage }]);
+    try {
+      return await fixture.cancelCredits();
+    } finally {
+      policy.mockRestore();
+    }
+  }
+
+  const holdPaymentRow = () => fixture.holdLocks((tx) => tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${PAYMENT_ID} FOR UPDATE`);
+
+  /** `first` stopped at the Payment row with `lock(1)` taken, and `second` seen queued behind it; then both let go. Answers how each ended. */
+  async function overlapping(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<PromiseSettledResult<unknown>[]> {
+    const row = await holdPaymentRow();
+    const runs: Array<Promise<unknown>> = [];
+    const start = (run: () => Promise<unknown>) => {
+      const started = run();
+      started.catch(() => undefined);
+      runs.push(started);
+    };
+    let overlapFailure: unknown = null;
+    try {
+      start(first);
+      const [firstPid] = await fixture.untilQueuedBehind(row.pid);
+      start(second);
+      await fixture.untilQueuedBehind(firstPid);
+    } catch (error) {
+      overlapFailure = error;
+    } finally {
+      row.release();
+      await Promise.allSettled([row.done, ...runs]);
+    }
+    if (overlapFailure) throw overlapFailure;
+    return Promise.allSettled(runs);
+  }
+
+  /** As `overlapping`, where both have to succeed. */
+  async function bothOverlapping(first: () => Promise<unknown>, second: () => Promise<unknown>): Promise<void> {
+    for (const ended of await overlapping(first, second)) if (ended.status === "rejected") throw ended.reason;
+  }
+
+  /** A failed notice keeps its claim, so its next try waits for that to age out: this ages it. */
+  async function ageTheNoticeClaims(): Promise<void> {
+    const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+    const longAgo = new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS).toISOString();
+    for (const marker of await db().bookingEvent.findMany({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } } })) {
+      const snapshot = marker.snapshot as { alertClaimedAt: string | null };
+      if (snapshot.alertClaimedAt) await db().bookingEvent.update({ where: { id: marker.id }, data: { snapshot: { ...snapshot, alertClaimedAt: longAgo } } });
+    }
+  }
+
+  return {
+    ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, lateCash, withNoBedsLeft, closeHandBackTask,
+    chargedOnTheJournal, cancelledAtPolicy, holdPaymentRow, overlapping, bothOverlapping, ageTheNoticeClaims,
+  };
 }

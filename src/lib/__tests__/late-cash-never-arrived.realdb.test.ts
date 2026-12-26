@@ -1,0 +1,546 @@
+/**
+ * Real-PostgreSQL proofs of a bank transfer that was a mistake in Xero, and of the
+ * real one that comes after it (ALP-1136, `INV-PAY-184`): through the REAL inbound
+ * settle, the REAL task door and the REAL reopen.
+ *
+ * An invoice's total cannot say whether it is the same money, so each delivery here
+ * lists its payments by id. An officer who closes the task as "The money never
+ * arrived" takes it out of the books, and the next real transfer is owed back once.
+ * One who gave the member the money by hand closes it as "Raised in error", and
+ * nothing is owed twice: the officers are told once, without a task.
+ *
+ * Every overlap here is proven: one side is held on the Payment row, and the other
+ * is seen queued behind it (`pg_blocking_pids`) before the first goes on.
+ *
+ * No provider is called: the alerts are spied on. Ordinary Vitest runs skip the
+ * whole file. The race harness (`concurrency-lock-races.realdb.test.ts`) imports it
+ * and runs it against a disposable loopback PostgreSQL; it cleans its own
+ * `race-1136-` fixtures.
+ */
+import type { PrismaClient } from "@prisma/client";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { HAND_BACK_NEVER_ARRIVED_PAID_BACK, HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN, REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } from "@/lib/manual-refund-task-dismiss-reason-copy";
+import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
+import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
+import { assertSafeKeptSettleRaceDbUrl, keptBankSettleFixture } from "./support/kept-bank-settle-fixture";
+import { type ListedPayment, organisationLateCash } from "./support/organisation-late-cash";
+
+/** The one shared double: the LAST file to register a factory wins, so every realdb file registers this same one. */
+vi.mock("@/lib/stripe", async (importOriginal) =>
+  (await import("./support/stripe-race-double")).stripeRaceDouble(await importOriginal()),
+);
+
+const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
+const RACE_DB_URL = process.env.CONCURRENCY_RACE_DATABASE_URL ?? "";
+
+const PREFIX = "race-1136";
+const OFFICER_ID = `${PREFIX}-officer`;
+const REVIEW_ID = `${PREFIX}-review`;
+const fixture = keptBankSettleFixture(PREFIX);
+const { MEMBER_ID, BOOKING_ID, PAYMENT_ID, CORRECTION, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
+
+let prisma: PrismaClient;
+const { ORGANISATION_ID, ownedByOrganisation, organisationUnpaid, deliverCash, deliverPayments, closeHandBackTask, chargedOnTheJournal, cancelledAtPolicy, overlapping, bothOverlapping, ageTheNoticeClaims } = organisationLateCash(PREFIX, fixture, () => prisma);
+
+type Owner = "MEMBER" | "ORGANISATION";
+const OWNERS: Owner[] = ["MEMBER", "ORGANISATION"];
+
+/** The payments Xero lists. The first is real; the mistake and the real one after it are the same size. */
+const FIRST: ListedPayment = { id: `${PREFIX}-first`, cents: 12_000 };
+const MISTAKE: ListedPayment = { id: `${PREFIX}-mistake`, cents: 18_000 };
+const REAL: ListedPayment = { id: `${PREFIX}-real`, cents: 18_000 };
+
+/** The $300 booking, invoiced in full, never paid and cancelled. */
+async function cancelledUnpaid(owner: Owner): Promise<void> {
+  await bookInvoicedAndCutTo(30_000);
+  if (owner === "ORGANISATION") await ownedByOrganisation("PAYMENT_PENDING");
+  await chargedOnTheJournal();
+  expect(await cancelledAtPolicy(100)).toBe(0);
+}
+
+/** $120 after the cancel, then $180 more that somebody typed into Xero by mistake. Answers the mistake's task. */
+async function mistakeRaised(owner: Owner): Promise<string> {
+  await cancelledUnpaid(owner);
+  await deliverPayments([FIRST]);
+  await deliverPayments([FIRST, MISTAKE]);
+  const task = await newestTask();
+  expect(task).toMatchObject({ status: "OPEN", amountCents: 18_000 });
+  return task.id;
+}
+
+const tasksNow = () =>
+  prisma.manualRefundTask.findMany({
+    where: { bookingId: BOOKING_ID },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, status: true, amountCents: true, raisedAmountCents: true, occurrenceKey: true, dismissalOutcome: true, neverArrivedReceiptCents: true, lateCashXeroPaymentIds: true, lateCashReceiptId: true },
+  });
+const newestTask = async () => (await tasksNow()).at(-1)!;
+const taskNow = async (id: string) => (await tasksNow()).find((task) => task.id === id)!;
+
+const receiptsNow = () =>
+  prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: [{ insertionSeq: "asc" }], select: { status: true, amountCents: true, refundedAmountCents: true, reason: true } });
+
+/** Every account credit the member holds, by the app or by an officer's hand. */
+const creditsNow = async () =>
+  (await prisma.memberCredit.findMany({ where: { memberId: MEMBER_ID }, orderBy: { amountCents: "asc" }, select: { amountCents: true } })).map((credit) => credit.amountCents);
+
+const creditedByHand = (cents: number) =>
+  prisma.memberCredit.create({ data: { memberId: MEMBER_ID, amountCents: cents, type: "ADMIN_ADJUSTMENT", description: "race-1136: bank transfer credited by hand" } });
+
+/** What Net Collected says the club holds. */
+async function netCollectedCents(): Promise<number> {
+  const { netCollectedPaymentSelect } = await import("@/lib/additional-ledger-gap");
+  const { summarizeCollectedCash } = await import("@/lib/payment-net-collected");
+  const payment = await prisma.payment.findUniqueOrThrow({ where: { id: PAYMENT_ID }, select: { ...netCollectedPaymentSelect, amountCents: true, refundedAmountCents: true, status: true, source: true } });
+  return summarizeCollectedCash([payment] as never).netCollectedCents;
+}
+
+/**
+ * Net Collected, the payment, the refunded total, the journal's refund debt and both
+ * journal censuses, which have to agree. `cancelCreditCents`: a cancel that gave
+ * account credit leaves the receipt it collected standing against the smaller charge,
+ * so the receipt census lists that credit and no other finding.
+ */
+async function expectBooks({ cancelCreditCents = 0, ...figures }: { netCents: number; receivedCents: number; refundedCents: number; owedCents: number; cancelCreditCents?: number }): Promise<void> {
+  const { readBookingReceiptCensus, readBookingHandBackJournal, classifyHandBacks } = await import("@/lib/member-money");
+  const payment = await paymentFigures();
+  const facts = (await readBookingHandBackJournal(prisma, [BOOKING_ID])).get(BOOKING_ID);
+  expect({
+    netCents: await netCollectedCents(),
+    receivedCents: payment.amountCents,
+    refundedCents: payment.refundedAmountCents,
+    owedCents: facts?.openRefundPayableCents ?? 0,
+  }).toEqual(figures);
+  expect(await prisma.$transaction((tx) => readBookingReceiptCensus(tx, PAYMENT_ID))).toMatchObject(
+    cancelCreditCents > 0 ? [{ kind: "OVER_COLLECTED", cents: cancelCreditCents }] : [],
+  );
+  expect(facts ? classifyHandBacks(BOOKING_ID, facts) : []).toEqual([]);
+}
+
+async function close(taskId: string, dismissReason: "raised-in-error" | "never-arrived" | "paid-another-way"): Promise<unknown> {
+  const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+  return resolveManualRefundTask({ taskId, resolution: "dismissed", note: "Checked the bank statement", actingMemberId: OFFICER_ID, recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
+}
+
+async function putBack(taskId: string): Promise<unknown> {
+  const { reopenManualRefundTask } = await import("@/lib/manual-refund-task-reopen");
+  return reopenManualRefundTask({ taskId, note: "The money is on the statement after all", actingMemberId: OFFICER_ID });
+}
+
+(RUN ? describe : describe.skip)("a bank transfer that never arrived, and the real one after it, against PostgreSQL (ALP-1136)", { timeout: 60_000 }, () => {
+  let alert: ReturnType<typeof vi.spyOn>;
+  let notice: ReturnType<typeof vi.spyOn>;
+  let cancelledEmail: ReturnType<typeof vi.spyOn>;
+  const DELIVERED = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
+  const alertedCents = () => (alert.mock.calls as unknown[][]).map((call) => (call[0] as { amountCents: number }).amountCents);
+  const noticesSent = () => (notice.mock.calls as unknown[][]).map((call) => call[0] as Parameters<typeof import("@/lib/email").sendAdminLateCashAfterCancelAlert>[0]);
+
+  beforeAll(async () => {
+    assertSafeKeptSettleRaceDbUrl(RACE_DB_URL);
+    process.env.DATABASE_URL = RACE_DB_URL;
+    ({ prisma } = await fixture.open());
+    await prisma.member.upsert({
+      where: { id: OFFICER_ID },
+      create: { id: OFFICER_ID, email: `${OFFICER_ID}@example.invalid`, firstName: "Race", lastName: "Officer", passwordHash: "x" },
+      update: {},
+    });
+  }, 60_000);
+
+  beforeEach(async () => {
+    await clean();
+    const email = await import("@/lib/email");
+    alert = vi.spyOn(email, "sendAdminPaymentFailureAlert").mockResolvedValue(DELIVERED as never);
+    notice = vi.spyOn(email, "sendAdminLateCashAfterCancelAlert").mockResolvedValue("sent");
+    cancelledEmail = vi.spyOn(email, "sendBookingCancelledEmail").mockResolvedValue(undefined as never);
+  });
+
+  afterEach(() => {
+    alert.mockRestore();
+    notice.mockRestore();
+    cancelledEmail.mockRestore();
+  });
+
+  afterAll(async () => {
+    await fixture.removeAll();
+    await prisma?.organisation.deleteMany({ where: { id: ORGANISATION_ID } });
+    await prisma?.member.deleteMany({ where: { id: OFFICER_ID } });
+  });
+
+  describe("closed as money that never arrived", () => {
+    it.each(OWNERS)("MUTATION MISTAKE THEN REAL, %s: the mistake leaves the books, and the real transfer of the same size is owed back once", async (owner) => {
+      const owedForTheFirst = owner === "ORGANISATION" ? 12_000 : 0;
+      const mistakeId = await mistakeRaised(owner);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: owedForTheFirst + 18_000 });
+
+      await close(mistakeId, "never-arrived");
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "RAISED_IN_ERROR", neverArrivedReceiptCents: 18_000, raisedAmountCents: 18_000 });
+      expect(await receiptsNow()).toMatchObject([{ amountCents: 12_000 }, { amountCents: 0, status: "SUCCEEDED", reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" }]);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: owedForTheFirst });
+
+      await deliverPayments([FIRST]);
+      expect(alertedCents()).toEqual([12_000, 18_000]);
+      await deliverPayments([FIRST, REAL]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000, occurrenceKey: `later-cash-hand-back:${PAYMENT_ID}:30000:after:${mistakeId}`, lateCashXeroPaymentIds: [FIRST.id, REAL.id] });
+      const raised = await tasksNow();
+      await deliverPayments([FIRST, REAL]);
+      expect(await tasksNow()).toEqual(raised);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
+      expect(noticesSent()).toEqual([]);
+      expect(await creditsNow()).toEqual(owner === "MEMBER" ? [12_000] : []);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: owedForTheFirst + 18_000 });
+    });
+
+    it.each(OWNERS)("MUTATION STILL LISTED, %s: while the mistake is still in Xero its cents are taken off, so a real 180 dollars beside it owes 180 once", async (owner) => {
+      await close(await mistakeRaised(owner), "never-arrived");
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(await tasksNow()).toHaveLength(owner === "MEMBER" ? 1 : 2);
+      await deliverPayments([FIRST, MISTAKE, REAL]);
+      await deliverPayments([FIRST, MISTAKE, REAL]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000 });
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 0, 18_000]);
+      // Then the treasurer takes the mistake off: what is left is all dealt with.
+      await deliverPayments([FIRST, REAL]);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
+      expect(noticesSent()).toEqual([]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 18_000 : 30_000 });
+    });
+
+    it("the first payment itself retyped as 300 dollars: the real 180 is still owed once the mistake is put right", async () => {
+      await cancelledUnpaid("MEMBER");
+      await deliverPayments([FIRST]);
+      await deliverPayments([{ id: `${PREFIX}-retyped`, cents: 30_000 }]);
+      await close((await newestTask()).id, "never-arrived");
+      await deliverPayments([FIRST]);
+      expect(await tasksNow()).toHaveLength(1);
+      await deliverPayments([FIRST, REAL]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 18_000 });
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION KEPT SHARE: 300 dollars settled by the cancel at half back stays settled, a mistaken 100 goes, and a real 100 is owed once", async () => {
+      const before = { id: `${PREFIX}-before`, cents: 30_000 };
+      const [mistake, real] = [{ ...MISTAKE, cents: 10_000 }, { ...REAL, cents: 10_000 }];
+      await bookInvoicedAndCutTo(30_000);
+      await chargedOnTheJournal();
+      await deliverPayments([before]);
+      expect(await cancelledAtPolicy(50)).toBe(15_000);
+      await deliverPayments([before, mistake]);
+      await close((await newestTask()).id, "never-arrived");
+      await expectBooks({ netCents: 15_000, receivedCents: 30_000, refundedCents: 15_000, owedCents: 0, cancelCreditCents: 15_000 });
+      await deliverPayments([before]);
+      expect(await tasksNow()).toHaveLength(1);
+      await deliverPayments([before, real]);
+      await deliverPayments([before, real]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 10_000], ["OPEN", 10_000]]);
+      await expectBooks({ netCents: 15_000, receivedCents: 40_000, refundedCents: 15_000, owedCents: 10_000, cancelCreditCents: 15_000 });
+    });
+
+    it("MUTATION UNREADABLE: an organisation's transfer Xero gave no amount for, never arrived; a full 300 later is owed once", async () => {
+      await cancelledUnpaid("ORGANISATION");
+      await deliverCash(null);
+      const assumed = await newestTask();
+      expect(assumed).toMatchObject({ amountCents: 30_000, lateCashXeroPaymentIds: [], lateCashReceiptId: expect.any(String) });
+      await close(assumed.id, "never-arrived");
+      await expectBooks({ netCents: 0, receivedCents: 0, refundedCents: 0, owedCents: 0 });
+      const real = { ...REAL, cents: 30_000 };
+      await deliverPayments([real]);
+      await deliverPayments([real]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 30_000], ["OPEN", 30_000]]);
+      expect(alertedCents()).toEqual([30_000, 30_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 30_000 });
+    });
+
+    it("MUTATION CORRECTION: an organisation's receipt goes out with the invoice correction folded into it, and comes back with it", async () => {
+      await organisationUnpaid({ status: "PAYMENT_PENDING" });
+      await chargedOnTheJournal();
+      expect(await cancelledAtPolicy(100)).toBe(0);
+      const listedNotes = [{ id: CORRECTION.noteId, cents: 10_000 }];
+      await deliverCash(null, { listedNotes });
+      const assumed = await newestTask();
+      expect(assumed).toMatchObject({ amountCents: 20_000 });
+      const [held] = await receiptsNow();
+      expect(held).toMatchObject({ amountCents: 30_000, refundedAmountCents: 10_000 });
+      const before = await paymentFigures();
+
+      await close(assumed.id, "never-arrived");
+      expect(await receiptsNow()).toMatchObject([{ amountCents: 0, refundedAmountCents: 0 }]);
+      await expectBooks({ netCents: 0, receivedCents: 0, refundedCents: 0, owedCents: 0 });
+
+      await putBack(assumed.id);
+      expect(await receiptsNow()).toEqual([held]);
+      expect(await paymentFigures()).toEqual(before);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 20_000, neverArrivedReceiptCents: null });
+    });
+
+    it("MUTATION NO RECEIPT: a task whose cash the receipts held already takes nothing out of the books but its debt", async () => {
+      await organisationUnpaid({ status: "PAYMENT_PENDING" });
+      await cancelledAtPolicy(100);
+      await deliverCash(null, { listedNotes: [{ id: CORRECTION.noteId, cents: 10_000 }] });
+      const assumed = await newestTask();
+      await deliverPayments([{ ...REAL, cents: 25_000 }]);
+      const later = await newestTask();
+      expect(later).toMatchObject({ status: "OPEN", amountCents: 5_000, lateCashReceiptId: null, lateCashXeroPaymentIds: [REAL.id] });
+      const receipts = await receiptsNow();
+      await close(later.id, "never-arrived");
+      expect(await taskNow(later.id)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 0 });
+      expect(await receiptsNow()).toEqual(receipts);
+      // With the first task settled, the receipts have room to owe this one again.
+      await close(assumed.id, "raised-in-error");
+      await putBack(later.id);
+      expect(await taskNow(later.id)).toMatchObject({ status: "OPEN", amountCents: 5_000, neverArrivedReceiptCents: null });
+      expect(await receiptsNow()).toEqual(receipts);
+    });
+
+    it("MUTATION OLDER TASK: one raised before receipts were recorded finds its own by the amount, and two alike are refused", async () => {
+      const forget = (id: string) => prisma.manualRefundTask.update({ where: { id }, data: { lateCashXeroPaymentIds: [], lateCashReceiptId: null } });
+      const older = await mistakeRaised("MEMBER");
+      await forget(older);
+      await deliverPayments([FIRST, MISTAKE, REAL]);
+      const second = (await newestTask()).id;
+      await forget(second);
+      await expect(close(older, "never-arrived")).rejects.toThrow(HAND_BACK_NEVER_ARRIVED_RECEIPT_UNKNOWN);
+      expect(await taskNow(older)).toMatchObject({ status: "OPEN", dismissalOutcome: null });
+      await expectBooks({ netCents: 0, receivedCents: 48_000, refundedCents: 0, owedCents: 36_000 });
+      // The second task names its receipt, so the older one's is the only other of that size.
+      await prisma.manualRefundTask.update({ where: { id: second }, data: { lateCashReceiptId: (await prisma.paymentTransaction.findFirstOrThrow({ where: { paymentId: PAYMENT_ID }, orderBy: { insertionSeq: "desc" } })).id } });
+      await close(older, "never-arrived");
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 0, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION PAID BACK: refused once some of the transfer is recorded as returned, and nothing changes", async () => {
+      await mistakeRaised("ORGANISATION");
+      // The first task is closed as paid, and its refund is recorded across the receipts, newest first.
+      const [first, mistake] = await tasksNow();
+      await prisma.manualRefundTask.update({ where: { id: mistake.id }, data: { status: "DISMISSED" } });
+      await closeHandBackTask(12_000);
+      await prisma.manualRefundTask.update({ where: { id: mistake.id }, data: { status: "OPEN" } });
+      await prisma.paymentTransaction.update({ where: { id: mistake.lateCashReceiptId! }, data: { refundedAmountCents: 2_000 } });
+      expect(await taskNow(first.id)).toMatchObject({ status: "COMPLETED" });
+      const receipts = await receiptsNow();
+      await expect(close(mistake.id, "never-arrived")).rejects.toThrow(HAND_BACK_NEVER_ARRIVED_PAID_BACK);
+      expect(await receiptsNow()).toEqual(receipts);
+      expect(await taskNow(mistake.id)).toMatchObject({ status: "OPEN", neverArrivedReceiptCents: null });
+    });
+  });
+
+  describe("closed as raised in error, the twin of each: nothing is owed twice", () => {
+    it.each(OWNERS)("MUTATION SETTLED BY HAND, %s: a transfer of the same size raises no task, and the officers are told once", async (owner) => {
+      const mistakeId = await mistakeRaised(owner);
+      if (owner === "MEMBER") await creditedByHand(18_000);
+      await close(mistakeId, "raised-in-error");
+      const settled = await tasksNow();
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(noticesSent()).toEqual([]);
+
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, REAL]);
+      await deliverPayments([FIRST, REAL]);
+      expect(await tasksNow()).toEqual(settled);
+      expect(await creditsNow()).toEqual(owner === "MEMBER" ? [12_000, 18_000] : []);
+      expect(alertedCents()).toEqual([12_000, 18_000]);
+      expect(noticesSent()).toMatchObject([{ invoiceCashCents: 30_000, newMoneyCents: 18_000, toldOfCents: null, closedTask: { count: 1, cents: 18_000, raisedCents: 0 } }]);
+      await expectBooks({ netCents: 18_000, receivedCents: 30_000, refundedCents: 0, owedCents: owner === "ORGANISATION" ? 12_000 : 0 });
+    });
+
+    it("MUTATION ANOTHER PAYMENT: the same total again tells the officers again only for a payment no notice has listed", async () => {
+      await close(await mistakeRaised("MEMBER"), "raised-in-error");
+      await deliverPayments([FIRST, REAL]);
+      await deliverPayments([FIRST]);
+      await deliverPayments([FIRST, REAL]);
+      expect(noticesSent()).toHaveLength(1);
+      await deliverPayments([FIRST, { id: `${PREFIX}-third`, cents: 18_000 }]);
+      await deliverPayments([FIRST, { id: `${PREFIX}-third`, cents: 18_000 }]);
+      expect(noticesSent()).toMatchObject([{ toldOfCents: null }, { toldOfCents: 30_000, invoiceCashCents: 30_000, newMoneyCents: 18_000 }]);
+      expect(await tasksNow()).toHaveLength(1);
+    });
+
+    it("MUTATION NEW MONEY TOO: cash above everything dealt with is owed by a task, beside the notice of the rest", async () => {
+      await close(await mistakeRaised("MEMBER"), "raised-in-error");
+      const more = { ...REAL, cents: 23_000 };
+      await deliverPayments([FIRST, more]);
+      await deliverPayments([FIRST, more]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 5_000]]);
+      expect(noticesSent()).toMatchObject([{ invoiceCashCents: 35_000, newMoneyCents: 18_000, closedTask: { raisedCents: 5_000 } }]);
+      await expectBooks({ netCents: 18_000, receivedCents: 35_000, refundedCents: 0, owedCents: 5_000 });
+    });
+
+    it("MUTATION UNREADABLE TWIN: an organisation paid back by hand is not owed the full 300 again; the officers are told once, and 50 more is owed", async () => {
+      await cancelledUnpaid("ORGANISATION");
+      await deliverCash(null);
+      await close((await newestTask()).id, "raised-in-error");
+      const full = { ...REAL, cents: 30_000 };
+      await deliverPayments([full]);
+      await deliverPayments([full]);
+      expect(await tasksNow()).toHaveLength(1);
+      expect(noticesSent()).toMatchObject([{ invoiceCashCents: 30_000, newMoneyCents: 30_000 }]);
+      await deliverPayments([full, { id: `${PREFIX}-more`, cents: 5_000 }]);
+      expect(await newestTask()).toMatchObject({ status: "OPEN", amountCents: 5_000 });
+      expect(noticesSent()).toHaveLength(1);
+    });
+
+    it("MUTATION LOST EMAIL: a notice whose email failed is sent once by the retry job, and a repeat sends no second", async () => {
+      const { retryCashSettlementAlerts } = await import("@/lib/xero-inbound/cash-settlement-alert-retry");
+      const { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } = await import("@/lib/xero-inbound/settle-from-cash-notice");
+      await close(await mistakeRaised("MEMBER"), "raised-in-error");
+      notice.mockRejectedValueOnce(new Error("mail is down") as never);
+      await deliverPayments([FIRST, REAL]);
+      expect(noticesSent()).toHaveLength(1);
+      notice.mockClear();
+      await prisma.bookingEvent.updateMany({
+        where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } },
+        data: { createdAt: new Date(new Date().getTime() - 2 * CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS) },
+      });
+      await ageTheNoticeClaims();
+      await Promise.all([retryCashSettlementAlerts(CLUB_FORMAT_TEST), retryCashSettlementAlerts(CLUB_FORMAT_TEST)]);
+      expect(noticesSent()).toMatchObject([{ invoiceCashCents: 30_000, closedTask: { cents: 18_000 } }]);
+      await retryCashSettlementAlerts(CLUB_FORMAT_TEST);
+      await deliverPayments([FIRST, REAL]);
+      expect(noticesSent()).toHaveLength(1);
+    });
+
+    it("a task closed before payments were recorded: any cash that rests on it is told once, and again only for a higher total", async () => {
+      const older = await mistakeRaised("MEMBER");
+      await prisma.manualRefundTask.update({ where: { id: older }, data: { lateCashXeroPaymentIds: [], lateCashReceiptId: null } });
+      await close(older, "raised-in-error");
+      await deliverPayments([FIRST, MISTAKE]);
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(noticesSent()).toHaveLength(1);
+      expect(await tasksNow()).toHaveLength(1);
+    });
+  });
+
+  describe("a part-payment review", () => {
+    const [OTHER_FIRST, SMALLER] = [{ id: `${PREFIX}-reviewed`, cents: 12_000 }, { id: `${PREFIX}-smaller`, cents: 10_000 }];
+    const reviewNow = () =>
+      prisma.manualRefundTask.findUniqueOrThrow({ where: { id: REVIEW_ID }, select: { status: true, partPaymentReviewXeroPaidCents: true, lateCashXeroPaymentIds: true } });
+
+    async function reviewClosedAt120(owner: Owner): Promise<void> {
+      await cancelledUnpaid(owner);
+      await prisma.manualRefundTask.create({ data: { id: REVIEW_ID, bookingId: BOOKING_ID, kind: "CANCELLED_BOOKING_HAND_BACK", partPaymentReviewPaymentId: PAYMENT_ID, reason: "race-1136 review" } });
+      await deliverPayments([OTHER_FIRST]);
+      const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
+      await resolveManualRefundTask({ taskId: REVIEW_ID, resolution: "dismissed", note: "Settled in Xero", actingMemberId: OFFICER_ID, recordedNightPrices: null }, CLUB_FORMAT_TEST);
+      expect(await reviewNow()).toMatchObject({ status: "DISMISSED", partPaymentReviewXeroPaidCents: 12_000 });
+    }
+
+    it.each(OWNERS)("MUTATION REVIEW, %s: a different 100 dollars after the 120 puts the closed review back on the queue, once", async (owner) => {
+      await reviewClosedAt120(owner);
+      const alerts = alertedCents().length;
+      await deliverPayments([OTHER_FIRST]);
+      expect(await reviewNow()).toMatchObject({ status: "DISMISSED" });
+      await deliverPayments([SMALLER]);
+      expect(await reviewNow()).toEqual({ status: "OPEN", partPaymentReviewXeroPaidCents: 10_000, lateCashXeroPaymentIds: [OTHER_FIRST.id, SMALLER.id] });
+      await deliverPayments([SMALLER]);
+      expect(alertedCents()).toHaveLength(alerts + 1);
+      expect(await tasksNow()).toHaveLength(1);
+      expect(await creditsNow()).toEqual([]);
+    });
+
+    it("MUTATION REVIEW TWIN: the 120 credited by hand, then taken off or repeated: nothing is said, and a different 100 is for a person, never paid by the app", async () => {
+      await reviewClosedAt120("MEMBER");
+      await creditedByHand(12_000);
+      const alerts = alertedCents().length;
+      await deliverPayments([OTHER_FIRST]);
+      expect(alertedCents()).toHaveLength(alerts);
+      expect(await reviewNow()).toMatchObject({ status: "DISMISSED" });
+      await deliverPayments([SMALLER]);
+      expect(await reviewNow()).toMatchObject({ status: "OPEN", partPaymentReviewXeroPaidCents: 10_000 });
+      expect(await creditsNow()).toEqual([12_000]);
+    });
+  });
+
+  describe("put back on the queue", () => {
+    it.each(OWNERS)("MUTATION REOPEN, %s: the receipt holds its 180 dollars again and the debt is owed again", async (owner) => {
+      const mistakeId = await mistakeRaised(owner);
+      const before = await receiptsNow();
+      await close(mistakeId, "never-arrived");
+      await putBack(mistakeId);
+      expect(await receiptsNow()).toEqual(before);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "OPEN", amountCents: 18_000, dismissalOutcome: null, neverArrivedReceiptCents: null });
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 18_000 : 30_000 });
+      // The same report again finds it dealt with, and it can be closed as never arrived once more.
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(alertedCents()).toEqual([12_000, 18_000]);
+      await close(mistakeId, "never-arrived");
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: owner === "MEMBER" ? 0 : 12_000 });
+    });
+
+    it("MUTATION NEWER TASK: refused once a newer task holds the later money, so one transfer is never owed twice", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await deliverPayments([FIRST, REAL]);
+      await expect(putBack(mistakeId)).rejects.toThrow(REOPEN_NEWER_LATE_CASH_TASK_MESSAGE);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION OLDER SERVER: a reopen from the release before leaves the receipt at 0, and the next door puts it right first", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      // What that release writes: the debt restored and the outcome cleared, by its own reopen; the new column it never knew stays.
+      await putBack(mistakeId);
+      const receiptId = (await taskNow(mistakeId)).lateCashReceiptId!;
+      await prisma.manualRefundTask.update({ where: { id: mistakeId }, data: { neverArrivedReceiptCents: 18_000 } });
+      await prisma.paymentTransaction.update({ where: { id: receiptId }, data: { amountCents: 0, reason: "xero_invoice_cash_never_arrived:xero_invoice_later_cash" } });
+      const { reconcilePaymentAggregates } = await import("@/lib/payment-transactions");
+      await prisma.$transaction((tx) => reconcilePaymentAggregates({ paymentId: PAYMENT_ID, store: tx }));
+      await closeHandBackTask(18_000);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "COMPLETED", neverArrivedReceiptCents: null });
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 18_000, owedCents: 0 });
+    });
+  });
+
+  describe("two at once", () => {
+    it("MUTATION TWO DELIVERIES: the real transfer reported twice at once raises one task and sends one email", async () => {
+      await close(await mistakeRaised("MEMBER"), "never-arrived");
+      await bothOverlapping(() => deliverPayments([FIRST, REAL]), () => deliverPayments([FIRST, REAL]));
+      expect(await tasksNow()).toHaveLength(2);
+      expect(alertedCents()).toEqual([12_000, 18_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("MUTATION TWO DELIVERIES, RAISED IN ERROR: one notice and one email", async () => {
+      await close(await mistakeRaised("MEMBER"), "raised-in-error");
+      await bothOverlapping(() => deliverPayments([FIRST, REAL]), () => deliverPayments([FIRST, REAL]));
+      expect(noticesSent()).toHaveLength(1);
+      expect(await prisma.bookingEvent.count({ where: { bookingId: BOOKING_ID, snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } } })).toBe(1);
+    });
+
+    it.each(["the close first", "the transfer first"] as const)("CLOSE AGAINST SETTLE, %s: they take turns, and the real transfer is owed once", async (order) => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      const runs = [() => close(mistakeId, "never-arrived"), () => deliverPayments([FIRST, REAL])] as const;
+      await (order === "the close first" ? bothOverlapping(runs[0], runs[1]) : bothOverlapping(runs[1], runs[0]));
+      // Delivered before the close, it was still counted as the open task's money: Xero's next report raises it.
+      expect(await tasksNow()).toHaveLength(order === "the close first" ? 2 : 1);
+      await deliverPayments([FIRST, REAL]);
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["DISMISSED", 18_000], ["OPEN", 18_000]]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("REOPEN AGAINST SETTLE, the reopen first: the transfer finds the task open again and owes nothing more", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await bothOverlapping(() => putBack(mistakeId), () => deliverPayments([FIRST, REAL]));
+      expect((await tasksNow()).map((task) => [task.status, task.raisedAmountCents])).toEqual([["OPEN", 18_000]]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("REOPEN AGAINST SETTLE, the transfer first: its task stands and the reopen is refused", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      const [settled, reopened] = await overlapping(() => deliverPayments([FIRST, REAL]), () => putBack(mistakeId));
+      expect(settled.status).toBe("fulfilled");
+      expect(reopened).toMatchObject({ status: "rejected", reason: { message: REOPEN_NEWER_LATE_CASH_TASK_MESSAGE } });
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
+    });
+
+    it("two officers closing at once: one closes it, and its receipt is taken out once", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      const ended = await overlapping(() => close(mistakeId, "never-arrived"), () => close(mistakeId, "raised-in-error"));
+      expect(ended.map((run) => run.status)).toEqual(["fulfilled", "rejected"]);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", neverArrivedReceiptCents: 18_000 });
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+    });
+  });
+});
