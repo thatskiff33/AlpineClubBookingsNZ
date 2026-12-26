@@ -10,8 +10,8 @@ import type { PromoResult } from "@/components/promo-code-input";
  *
  * A newer request supersedes an older one: each takes the next sequence number
  * and aborts the one in flight, and a response is applied only while it is
- * still the latest and `stillCurrent()` (the lodge it was asked for is still the
- * lodge on screen). Work parties bound to another lodge are filtered out
+ * still the latest and `stillCurrent()` (the lodge and the quote it was asked for
+ * are still the ones on screen). Work parties bound to another lodge are filtered out
  * server-side. A failed read empties the list; an aborted one does nothing.
  */
 export function fetchStayWorkParties({
