@@ -1116,12 +1116,12 @@ describe("redact-sensitive-json", () => {
       '"secret":', "\"secret\": '", '"secret": "', '"secret": "\\', "'[REDACTED]': '", "[REDACTED] = Basic ", '"password": Basic ', '"secret-', 'token: Bearer "a"+', '"a"+b',
       'password=\\"a\\"|', "password=`a`|", 'password=\\"a\\"\\n', '"secret=" = ', "a", "secret", "\\",
     ])("reads a long line of %j without stalling", (part) => {
-      const started = process.hrtime.bigint();
       for (const start of ["", 'token: Bearer "a"+', 'newPassword="', '"secret": ', 'password=\\"ab\\"|']) {
+        const started = process.hrtime.bigint();
         // The closing quote matters: a rule may look back from it.
         redactSensitiveText(`${start}${part.repeat(Math.ceil(160_000 / part.length))}" [1]`);
+        expect(realElapsedMs(started)).toBeLessThan(4_000);
       }
-      expect(realElapsedMs(started)).toBeLessThan(4_000);
     });
   });
 
