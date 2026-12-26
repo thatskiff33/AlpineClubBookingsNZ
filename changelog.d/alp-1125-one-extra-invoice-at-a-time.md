@@ -6,11 +6,19 @@
   change go to Xero at a time and checks again just before each one is sent. An
   amount that settles meanwhile is listed for an officer to bill.
 
-  Where an earlier attempt may already be in Xero, because it took a long time or
-  was cut off without an answer, the app no longer sends another beside it.
-  Pressing **Retry** under **Xero Operations** then says so and asks you to look
-  in Xero first: raise by hand only what is missing there, then mark the failed
-  operations resolved.
+  Where an earlier attempt ran for about 14 minutes or more without an answer, or
+  was reset or marked failed while still running, the app no longer sends another
+  beside it. Pressing **Retry** under **Xero Operations** then says so and asks you
+  to look in Xero first and raise by hand only what is missing there. Once the full
+  amount is billed, mark every failed operation for that change resolved.
+
+  A shorter time-out is not covered yet: the app can still send again after one.
+  When Xero did not answer in time, look for the document in Xero before you press
+  **Retry**.
+
+  An invoice the app stops now says why on its failed row, in full. When a price
+  reduction leaves the member a smaller amount to pay and its own invoice is held
+  back by another one, the booking's audit history now records the amount to check.
 
   While this version is being installed, an invoice the old version is still
   sending is not checked this way. Avoid pressing **Retry** on an extra invoice

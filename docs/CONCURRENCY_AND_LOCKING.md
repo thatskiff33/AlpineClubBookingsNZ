@@ -1050,6 +1050,10 @@ so of any two exactly one wins and the loser writes nothing:
 - an officer's Resolve (`manuallyResolvedAt`, `INV-INT-025`) and Retry
   (`runWithClaimedOriginal`, and the in-place requeues that are themselves
   through this write): the release and give-backs exclude a resolved row;
+- a supplementary Retry's own RUNNING row (ALP-1125), created between a
+  handler's FAILED write and the cooldown's give-back: the correlation key's
+  one-live-row index refuses the give-back, which is reported lost where it
+  holds no caller's transaction, so the row stays FAILED and listed;
 - the supplementary restate and the release of a waiting invoice, which
   rewrite a PENDING row's request or status: the stored-request half of the
   compare-and-set loses to the restate, the status half to the release;
@@ -1443,7 +1447,9 @@ inside. No new key and no new raw site.
   attempts, and writes the send on its row (`createSending`) or stops. The
   organiser-extra waiver check (#4299 S1) is asked inside it. Where Xero or our
   cooldown refused the send, a second such transaction under the same keys puts
-  the row's earlier `createSending` back, and nothing else of its payload.
+  the row's earlier `createSending` back, and nothing else of its payload. A
+  gate transaction that fails before its commit (most often waiting for a key)
+  is a plain stop, nothing sent; a failed commit is not called unsent.
 
 Rows are written after the keys, so a run waiting for a key holds no row, and a
 run holding rows waits for no key. Proven against real PostgreSQL by
