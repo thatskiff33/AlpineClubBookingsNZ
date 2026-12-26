@@ -1459,9 +1459,10 @@ JSON that is itself the value of a credential, as in `password={...}` or `passwo
 `password=abc[1]`, when it closes on the same line within 1,000 characters. The words
 inside it go too. Otherwise a value ends at its closing quote and most of what is
 joined on to that, or at its first space or comma, with or without a bracket. After a
-`"name":`, a value in double quotes whose closing quote is cut off is hidden to the end
-of its line. After a colon, JSON standing alone is a provider's reply about that name,
-and it stays.
+`"name":`, a value in double quotes goes whole, even over several lines. If its closing
+quote is cut off, everything up to the next double quote goes, which may be on a later
+line and take a stack trace with it, or to the end of its line when none follows. After
+a colon, JSON standing alone is a provider's reply about that name, and it stays.
 
 ### Operator checklist
 
