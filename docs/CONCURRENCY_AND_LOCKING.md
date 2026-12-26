@@ -7739,7 +7739,9 @@ release first leaves the row FAILED, and the press is given a new payment.
 
 The counterpart writers are the card apply, the card attach, the bank-transfer
 settle, the refunded and failed marks, the failed-claim release and the reaper,
-all on `lock(1)`. Two
+all on `lock(1)`. An officer's capacity hold is not: its route takes only the lodge
+key, so one placed after the reaper has read a joiner whose time is up can be
+cleared with the booking (ALP-1190). Two
 settlement writes take no `lock(1)`: the refund flips in
 `settleGroupBookingOnOrganiserCancel` and `executeGroupSettlementRefundPlan`
 (`group-cancel.ts`). They are safe because they act only on a SUCCEEDED

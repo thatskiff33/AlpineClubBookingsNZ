@@ -2390,6 +2390,12 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               await child(CHILD_A, "CONFIRMED", 0);
               await joinedAt(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
             };
+            const freeJoinerBehindAFailedPayment = async () => {
+              await onlyAFreeJoinerClaimed();
+              await prisma.groupBookingSettlement.create({
+                data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "FAILED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT, updatedAt: LONG_AGO },
+              });
+            };
             const anotherJoinerClaimed = async () => {
               await joins(prisma, CHILD_C, 2_000);
               await claimed(prisma, CHILD_C);
@@ -2465,6 +2471,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
               ["another joiner's bed claimed, with no settlement", claimedThenStopped, 47, anotherJoinerClaimed, 95, ["PAYMENT_PENDING", "CONFIRMED", "PAYMENT_PENDING"]],
               ["a bed claimed again, behind an open payment", anHourBeforeTheDeadline, 47, () => claimed(prisma, CHILD_A), 49, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
               ["an edit that gives a joiner confirmed free of charge something to pay", onlyAFreeJoinerClaimed, 100, costs(CHILD_A, 4_500), 148, ["PAYMENT_PENDING"]],
+              ["the same edit behind a payment that failed long ago, for the two hours of a new claim", freeJoinerBehindAFailedPayment, 100, costs(CHILD_A, 4_500), 102, ["PAYMENT_PENDING"]],
               ["an officer approving the joiner's booking", waitingForAnOfficer, 47, approved, 95, ["CANCELLED", "CANCELLED"]],
               ["an officer approving a booking flagged before its bed was given back", flaggedThenGivenBack, 0, approvedWhereTheyStand, 48, ["CANCELLED", "CANCELLED"]],
               ["an officer placing a capacity hold for a joiner waiting for payment", oneJoinerWaiting, 0, placesAHold, 48, ["CANCELLED", "CANCELLED"]],

@@ -2175,7 +2175,8 @@ and **`INV-PAY-147`** (slice evidence).
   the place it cancels. Releasing a hold starts no window.
 - **A save that does not move them on restarts no wait** (ALP-1164), a dearer edit
   included: the organiser pays. The exception is an edit that first charges for a
-  free place, held or waited for.
+  free place, held or waited for. Behind an expired settlement a held bed then has
+  only a new claim's two hours.
 - A REFUNDED settlement's joiners expire the same way (ALP-1126), but only those
   who joined before its clock last started: the row stays REFUNDED for good. Not
   once check-in day has passed ([INV-PAY-016]).

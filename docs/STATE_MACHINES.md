@@ -502,7 +502,8 @@ Saving a joiner's booking without moving them on, such as a new arrival time or 
 dearer edit, restarts neither wait (ALP-1164). Three things do without changing
 their status: an officer approving them, or placing a capacity hold for them, while
 they wait for payment, and an edit that first charges for a free place, held or
-waited for. Releasing the hold does not. A
+waited for (behind an expired settlement, a held bed then has the two hours of a
+new claim). Releasing the hold does not. A
 press given back the outstanding card payment puts the first of those off by at
 most two hours. A `REFUNDED`
 settlement expires the same way and stays `REFUNDED` (ALP-1126); so do children
