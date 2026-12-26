@@ -146,7 +146,7 @@ describe("the refund that would pay an open row's slice once the one marked on i
   });
 
   const marked = open({ allocationPlan: [slice("re_dash")] });
-  const equal = (id: string, minutesBefore: number, over: Partial<Row> = {}) => open({ id, idempotencyKey: `payment_recovery_modification_refund_${id}`, createdAt: new Date(at(0).getTime() - minutesBefore * 60_000), ...over });
+  const equal = (id: string, minutesBefore: number, over: Partial<PaymentRecoveryOperation> = {}) => open({ id, idempotencyKey: `payment_recovery_modification_refund_${id}`, createdAt: new Date(at(0).getTime() - minutesBefore * 60_000), ...over });
 
   it("is none where nothing would pay it", () => {
     expect(taking(payment([marked], [failed("re_dash", 6)]))).toBeNull();

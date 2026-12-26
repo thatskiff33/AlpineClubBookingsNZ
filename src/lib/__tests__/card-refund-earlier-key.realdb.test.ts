@@ -796,7 +796,7 @@ async function resentTwice(debt: Debt) {
         return { debt, provider, own, edit };
       }
 
-      it.each([[false, "alone"], [true, "beside a debt whose refund failed and was sent again"]] as const)("tells the officers that the app's own has failed, that they may have paid it already, and what to add up (%s %s)", async (withAnother) => {
+      it.each([[false, "alone"], [true, "beside a debt whose refund failed and was sent again"]] as const)("tells the officers that the app's own has failed, that they may have paid it already, and what to add up (%s %s)", async (withAnother, _where) => {
         const { debt, provider, own, edit } = await editHeldOnItsOwnRefund(withAnother);
         const refusal = (await listedRow(edit.id))?.paidAnotherWayRefusal;
         expect(await fails(debt, provider, own.id)).toEqual([toldOfHeldRow(edit.id, own.id)]);
