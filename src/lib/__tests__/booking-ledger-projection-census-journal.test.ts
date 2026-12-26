@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { journalChargeComparison, withJournalInactiveFinding } from "@/lib/booking-ledger-projection-census-journal";
 import { summarizeBookingLedgerCensus } from "@/lib/booking-ledger-projection-census-report";
 import type { BookingLedgerCensusRow, CensusLedgerLine } from "@/lib/booking-ledger-projection-census-row";
+import { refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { bookingChargeIdentity, type BookingJournalCharges } from "@/lib/member-money";
 
 const B = "census-4627";
@@ -93,6 +94,19 @@ describe("the JOURNAL comparison (#4627)", () => {
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(9000)), tasks: [kept] }).identity).toMatchObject({ status: "AGREE", columnCents: 21000 });
     const reopened = { ...task, status: "OPEN" as const, dismissalOutcome: null, amountCents: 6000, raisedAmountCents: 9000 };
     expect(journalChargeComparison({ ...row([nightA, nightB], charges(0)), tasks: [reopened] }).identity).toMatchObject({ status: "AGREE", columnCents: 12000 });
+  });
+
+  // #5740: an approved appeal's refund the member declined is cancelled, never kept. MUTATION: reading it as kept agrees
+  // with a close-out that recorded $90 of booking income nobody earned.
+  it("#5740: a declined appeal's hand-back keeps nothing, so a close-out posted for it disagrees", () => {
+    const declined = { id: "task-1", kind: "CANCELLED_BOOKING_HAND_BACK" as const, settlementDirection: null, paymentId: null, lateCaptureApprovalIntentId: null,
+      occurrenceKey: refundRequestHandBackOccurrenceKey("rr-1"), reason: "", status: "DISMISSED" as const, dismissalOutcome: "CLUB_KEEPS" as const, amountCents: 9000, raisedAmountCents: 9000 };
+    const charge = { account: "BOOKING_REVENUE" as const, chargeIdentity: CHARGE, liveGrossCents: 12000 };
+    const closeOut = { account: "BOOKING_REVENUE" as const, chargeIdentity: `booking:${B}:refund-close-out:task-1`, liveGrossCents: 9000 };
+    const compare = (components: Array<typeof charge>) =>
+      journalChargeComparison({ ...row([nightA, nightB], { charged: true, components, bridgedLineIds: all(["n1", "n2"]) }), tasks: [declined] }).identity;
+    expect(compare([charge])).toMatchObject({ status: "AGREE", columnCents: 12000 });
+    expect(compare([charge, closeOut])).toMatchObject({ status: "DISAGREE", columnCents: 21000, ledgerCents: 12000 });
   });
 
   it("counts a kept late capture on the ledger side as the gross the journal still carries (#4516 M4d)", () => {

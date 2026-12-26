@@ -514,8 +514,8 @@ to the member are both reversed, nothing is recorded as booking income, and the
 task leaves the queue. Only the bank or cash part is cancelled. On a $200 appeal
 with $120 refunded to the card and $80 to go by bank, declining the $80 leaves
 $120 given: **Refund Appeals** shows "Refunded: $120.00" and says the $80 was
-declined, and the member's booking page says "$80.00 was declined, so it was not
-refunded." No email is sent.
+declined, and the member's booking page says "$80.00 was not refunded
+because the person it was owed to declined it." No email is sent.
 
 If the member changes their mind, find the task under **Closed with no
 adjustment, lately** and click **Put back on the queue**: the refund is owed again as before, and you pay

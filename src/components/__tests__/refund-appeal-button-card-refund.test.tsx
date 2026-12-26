@@ -39,7 +39,7 @@ describe("an approved appeal whose bank refund was declined (#5740)", () => {
 
   it.each([[false], [true]])("in part: Refunded is what was given, and the rest is named (organiser's card %s)", async (organiser) => {
     expect(await refundedFor({ declinedAmountCents: 8_000 }, organiser)).toBe("Refunded: $120.00");
-    expect(screen.getByText("$80.00 was declined, so it was not refunded.")).toBeTruthy();
+    expect(screen.getByText("$80.00 was not refunded because the person it was owed to declined it.")).toBeTruthy();
   });
 
   it("whole: Refunded $0.00", async () => {

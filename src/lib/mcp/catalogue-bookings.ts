@@ -324,7 +324,7 @@ export const MCP_BOOKING_ACTIONS: readonly McpAction[] = [
   {
     id: "list_my_refund_reviews",
     title: "List refund reviews on a booking",
-    summary: "The refund reviews asked for on one of the signed-in member's own cancelled bookings, and the club's decisions.",
+    summary: "The refund reviews asked for on one of the signed-in member's own cancelled bookings, and the club's decisions. `declinedAmountCents` is the part of `approvedAmountCents` that was not refunded because the person it was owed to declined it, not because the club refused it. Amounts are integer cents.",
     method: "GET",
     path: "/api/bookings/[id]/refund-request",
     params: bookingIdParamsSchema,

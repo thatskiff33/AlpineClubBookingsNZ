@@ -189,7 +189,7 @@ export const FINANCE_MONEY_MCP_ACTIONS: readonly McpAction[] = [
     id: "list_manual_refund_tasks",
     title: "List money owed back by hand",
     summary:
-      "The open tasks for money the club owes back by hand (oldest first), what kind of hand-back each is and why it cannot simply be marked paid or dismissed; the late card captures Stripe refunded itself in the last 30 days; and the tasks dismissed lately. `autoRefundedUnavailable` or `dismissedUnavailable` true means that list could not be read, not that it is empty. Amounts are integer cents. Settling, dismissing and reopening a task are done on the website.",
+      "The open tasks for money the club owes back by hand (oldest first), what kind of hand-back each is and why it cannot simply be marked paid or dismissed; the late card captures Stripe refunded itself in the last 30 days; and the tasks dismissed lately. `autoRefundedUnavailable` or `dismissedUnavailable` true means that list could not be read, not that it is empty. A dismissed task's `dismissalOutcome` of `CLUB_KEEPS` means the member declined the money: the club kept it, unless `refundRequestHandBack` is true, when the approved refund was cancelled and nothing was kept. Amounts are integer cents. Settling, dismissing and reopening a task are done on the website.",
     method: "GET",
     path: "/api/admin/payments/manual-refund-tasks",
     kind: "read",

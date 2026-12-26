@@ -96,6 +96,16 @@ export function setAsideLine(input: { on: string; byName: string | null; note: s
   return `Set aside ${input.on}${input.byName ? ` by ${input.byName}` : ""}: ${input.note}`;
 }
 
+/**
+ * #5355, #5740 (`INV-PAY-175`): a hand-back the member declined. THE one definition, for a query and for a row. It says
+ * the member declined, not that the club kept anything: an approved appeal's (`isRefundRequestHandBackTask`) was
+ * cancelled with its goodwill, so a reader of money kept must ask that too.
+ */
+export const DECLINED_HAND_BACK_WHERE = { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" } as const;
+export function isDeclinedHandBackTask(task: { status: string; dismissalOutcome?: string | null }): boolean {
+  return task.status === DECLINED_HAND_BACK_WHERE.status && task.dismissalOutcome === DECLINED_HAND_BACK_WHERE.dismissalOutcome;
+}
+
 /** Everything the screens and the audit say when the member declined a refund. */
 type MemberDeclinedWords = { label: string; description: string; confirm: string; message: string; auditSummary: string; outcomeLabel: string };
 

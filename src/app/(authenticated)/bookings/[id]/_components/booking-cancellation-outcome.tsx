@@ -4,6 +4,7 @@ import type { BoundClubFormat } from "@/lib/club-format-bound";
 import { refundMethodWording } from "@/lib/payment-status-display";
 import { declinedAppealRefundLine } from "@/lib/refund-request-card-refund-copy";
 import { humanizeStatus, paymentStatusClass } from "@/lib/status-colors";
+import type { BookingDetailHistory } from "../_lib/booking-detail-history";
 import type { BookingDetailRecord } from "../_lib/load-booking-detail";
 import type { BookingDetailPayment } from "../_lib/booking-detail-payment";
 
@@ -36,13 +37,13 @@ export function BookingCancellationOutcome({
   booking,
   money,
   payment,
-  declinedAppealCents,
+  history,
 }: {
   booking: BookingDetailRecord;
   money: BoundClubFormat;
   payment: BookingDetailPayment;
   /** #5740: what was declined of the latest appeal (`loadBookingDetailHistory`). */
-  declinedAppealCents: number;
+  history: Pick<BookingDetailHistory, "declinedAppealCents">;
 }) {
   const {
     paymentDisplay,
@@ -57,7 +58,7 @@ export function BookingCancellationOutcome({
     showCancellationCreditLines,
     latestRefundAppeal,
   } = payment;
-  const declinedAppealLine = declinedAppealRefundLine(declinedAppealCents, money.cents);
+  const declinedAppealLine = declinedAppealRefundLine(history.declinedAppealCents, money.cents);
   return (
     <>
       {booking.status === "CANCELLED" && (

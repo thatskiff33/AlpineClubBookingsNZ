@@ -349,7 +349,7 @@ describe("the bank-transfer part", () => {
     expect(outcome).toMatchObject({ handBackOwedCents: 0, handBackDismissedCents: 8_700, handBackDeclinedCents: 8_000 });
     expect(approvedAppealRefundedCents(20_000, outcome ?? {})).toBe(11_300);
     expect(refundAppealOutstandingLines(outcome ?? {}, (cents) => `$${cents / 100}`)).toEqual([
-      "$80 was declined, so its bank transfer was not sent.",
+      "$80 was declined by the member, so its bank transfer was not sent.",
       "$7 was not refunded: its bank-transfer task was dismissed.",
     ]);
   });
@@ -374,7 +374,7 @@ describe("#5740: what the member's own screens read of a declined appeal", () =>
     expect(memberAppealRefundedCents(20_000, 8_000)).toBe(12_000);
     expect(memberAppealRefundedCents(8_000, 8_000)).toBe(0);
     expect(memberAppealRefundedCents(8_000, undefined)).toBe(8_000);
-    expect(declinedAppealRefundLine(8_000, amount)).toBe("$80 was declined, so it was not refunded.");
+    expect(declinedAppealRefundLine(8_000, amount)).toBe("$80 was not refunded because the person it was owed to declined it.");
     expect(declinedAppealRefundLine(0, amount)).toBeNull();
     expect(declinedAppealRefundLine(undefined, amount)).toBeNull();
   });

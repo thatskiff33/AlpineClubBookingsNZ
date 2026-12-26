@@ -107,7 +107,7 @@ export function refundAppealOutstandingLines(
     lines.push(`${formatAmount(outcome.cardRefundClosedUnpaidCents ?? 0)} of the card refund was closed without being paid back.`)
   }
   const declined = outcome.handBackDeclinedCents ?? 0
-  if (declined > 0) lines.push(`${formatAmount(declined)} was declined, so its bank transfer was not sent.`)
+  if (declined > 0) lines.push(`${formatAmount(declined)} was declined by the member, so its bank transfer was not sent.`)
   const otherwiseDismissed = (outcome.handBackDismissedCents ?? 0) - declined
   if (otherwiseDismissed > 0) lines.push(`${formatAmount(otherwiseDismissed)} was not refunded: its bank-transfer task was dismissed.`)
   return lines
@@ -123,7 +123,7 @@ export function memberAppealRefundedCents(approvedAmountCents: number, declinedA
 }
 
 export function declinedAppealRefundLine(declinedAmountCents: number | undefined, formatAmount: (cents: number) => string): string | null {
-  return declinedAmountCents ? `${formatAmount(declinedAmountCents)} was declined, so it was not refunded.` : null
+  return declinedAmountCents ? `${formatAmount(declinedAmountCents)} was not refunded because the person it was owed to declined it.` : null
 }
 
 /**

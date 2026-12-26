@@ -97,7 +97,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        declinedAppealCents={0}
+        history={{ declinedAppealCents: 0 }}
       />,
     );
     expect(html).toContain("Non-refundable amount retained:");
@@ -120,7 +120,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        declinedAppealCents={0}
+        history={{ declinedAppealCents: 0 }}
       />,
     );
     expect(html).toContain("$30.00");
@@ -135,7 +135,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking, viewer)}
-          declinedAppealCents={0}
+          history={{ declinedAppealCents: 0 }}
         />,
       );
     expect(render(OWNER)).toContain("(after $60.00 still being paid back by hand)");
@@ -155,10 +155,10 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, OWNER)}
-          declinedAppealCents={declinedAppealCents}
+          history={{ declinedAppealCents }}
         />,
       );
-    expect(render(8_000)).toMatch(/Approved \$200\.00<\/span><span[^>]*>\$80\.00 was declined, so it was not refunded\.<\/span>/);
+    expect(render(8_000)).toMatch(/Approved \$200\.00<\/span><span[^>]*>\$80\.00 was not refunded because the person it was owed to declined it\.<\/span>/);
     expect(render(0)).toContain("Approved $200.00");
     expect(render(0)).not.toContain("declined");
   });
@@ -189,7 +189,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
           booking={booking as unknown as BookingDetailRecord}
           money={money}
           payment={project(booking as unknown as ReturnType<typeof cancelledMarkedPaid>, viewer)}
-          declinedAppealCents={0}
+          history={{ declinedAppealCents: 0 }}
         />,
       );
     for (const viewer of [OWNER, OFFICER]) {
@@ -229,7 +229,7 @@ describe("the cancellation outcome's retained line (#3811)", () => {
         booking={booking as unknown as BookingDetailRecord}
         money={money}
         payment={payment}
-        declinedAppealCents={0}
+        history={{ declinedAppealCents: 0 }}
       />,
     );
     expect(html).toContain("No original payment captured");

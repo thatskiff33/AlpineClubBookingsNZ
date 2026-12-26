@@ -46,6 +46,7 @@ import { PaymentRecoveryOperationStatus, type PrismaClient } from "@prisma/clien
 
 import { netCollectedCardRefundSelect } from "@/lib/additional-ledger-gap";
 import { readCardRefundCarriedFrom } from "@/lib/card-refund-still-owed-origin";
+import { DECLINED_HAND_BACK_WHERE, isDeclinedHandBackTask } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import {
   cardRefundPaidAnotherWayClosesWhere,
   closeKeysOf,
@@ -106,11 +107,6 @@ function isAppealRefundRow(operation: { idempotencyKey: string }, requestId: str
   return key === buildRefundRequestRefundRecoveryIdempotencyKey(requestId) || key === buildOrganiserChildAppealRefundKey(requestId);
 }
 
-/** #5740 (`INV-PAY-118`): an appeal's bank part the member declined. THE one definition, for the query and a row. */
-const DECLINED_HAND_BACK = { status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" } as const;
-const isDeclinedHandBack = (task: { status: string; dismissalOutcome: string | null }): boolean =>
-  task.status === DECLINED_HAND_BACK.status && task.dismissalOutcome === DECLINED_HAND_BACK.dismissalOutcome;
-
 /**
  * #5740: what the member declined of each approved appeal, by request id (absent when nothing), for the member's own
  * booking page and appeal list. Read from the task, so putting it back on the queue restores the page by itself.
@@ -123,7 +119,7 @@ export async function readDeclinedAppealCents(
   const declined = new Map<string, number>();
   if (requestIdByKey.size === 0) return declined;
   const tasks = await db.manualRefundTask.findMany({
-    where: { occurrenceKey: { in: [...requestIdByKey.keys()] }, ...DECLINED_HAND_BACK },
+    where: { occurrenceKey: { in: [...requestIdByKey.keys()] }, ...DECLINED_HAND_BACK_WHERE },
     select: { occurrenceKey: true, amountCents: true },
   });
   for (const task of tasks) {
@@ -262,7 +258,7 @@ export async function readApprovedAppealOutcomes(
       ...(outcomes.get(request.id) ?? NOTHING_OWED),
       handBackOwedCents: cents((task) => task.status === "OPEN"),
       handBackDismissedCents: cents((task) => task.status === "DISMISSED"),
-      handBackDeclinedCents: cents(isDeclinedHandBack),
+      handBackDeclinedCents: cents(isDeclinedHandBackTask),
     });
   }
   return outcomes;
