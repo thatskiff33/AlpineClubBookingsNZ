@@ -133,6 +133,7 @@ import {
 } from "@/lib/xero-refund-note-status";
 import { adoptCanonicalRefundNote, newestLiveCanonicalRefundNoteId } from "@/lib/xero-refund-note-adoption";
 import { lockPaymentForRefundedTotal, PAYMENT_ROW_WAIT_TRANSACTION_OPTIONS } from "@/lib/payment-transactions";
+import { REPLACE_REVERSAL_BEFORE_VOIDING_NOTES } from "@/lib/xero-resolve-reversal-copy";
 import { recoverRefundCreditNoteLinkAmountCents } from "@/lib/xero-sync";
 import { XERO_REQUEUE_OPERATION_TYPE } from "@/lib/xero-hardening-shared";
 import { paymentCreditNoteOperationWhere } from "@/lib/xero-refund-note-in-flight";
@@ -453,7 +454,7 @@ function buildPlan(
     manualReviewReason =
       target === 0
         ? "This payment's refunded amount is an account-credit disposition, not Stripe cash (no provider-backed refund evidence), yet active refund notes exist — the #2902 fictitious cash documents. Verify in Xero and void those notes and their Stripe-bank refund payments THERE (nothing is voided automatically), record statuses (--record-statuses), then re-run."
-        : "Active, non-cancelled coverage exceeds the provider-backed cash refund target. Verify the notes in Xero and void the surplus duplicates THERE (nothing is voided automatically), record statuses (--record-statuses), then re-run. Until then Xero over-credits the member and further refund notes are suppressed.";
+        : `Active, non-cancelled coverage exceeds the provider-backed cash refund target. ${REPLACE_REVERSAL_BEFORE_VOIDING_NOTES} Otherwise verify the notes in Xero and void the surplus duplicates THERE (nothing is voided automatically), record statuses (--record-statuses), then re-run. Until then Xero over-credits the member and further refund notes are suppressed.`;
   } else if (plannedCoveredCents < target) {
     const remainderCents = target - plannedCoveredCents;
     manualReviewReason = repairable

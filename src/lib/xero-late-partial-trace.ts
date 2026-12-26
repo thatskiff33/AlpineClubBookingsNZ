@@ -248,5 +248,5 @@ function lostClaimPartialMessage(row: XeroSyncOperation, late: UnrecordedXeroObj
   const kept = partial.linksRecorded
     ? "Its links were recorded, but its outcome was not written over the operation: another run holds it."
     : "The app did not write it over the operation, so the operation's own outcome stands.";
-  return `This Xero operation was reset and then queued again by a Retry, withdrawn or ended by another attempt; then ${stalledAttemptCameBack(late)} It only partly succeeded. ${unfinished} ${kept} ${rowState(row, late)} Check Xero: if it holds two for one item, keep the one the operation records (once its run finishes, if it is queued). For what the late attempt left unfinished, ${CHECK_BEFORE_REDOING}.`;
+  return `This Xero operation was reset and then queued again by a Retry, withdrawn, resolved by hand or ended by another attempt; then ${stalledAttemptCameBack(late)} It only partly succeeded. ${unfinished} ${kept} ${rowState(row, late)} Check Xero: if it holds two for one item, keep the one the operation records (once its run finishes, if it is queued). For what the late attempt left unfinished, ${CHECK_BEFORE_REDOING}.`;
 }

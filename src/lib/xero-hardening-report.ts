@@ -42,6 +42,7 @@ import {
   sumRefundCreditNoteCoverageCents,
 } from "@/lib/xero-resolved-in-xero-fences";
 import { XERO_OUTBOX_REFUND_CREDIT_NOTE_TYPE } from "@/lib/xero-operation-outbox-payload";
+import { REPLACE_REVERSAL_BEFORE_VOIDING_NOTES } from "@/lib/xero-resolve-reversal-copy";
 import { formatCents } from "@/lib/utils";
 import type { ClubFormat } from "@/lib/club-format";
 import { compareOrdinal } from "@/lib/ordinal-order";
@@ -1007,7 +1008,7 @@ export async function buildXeroReconciliationReport(
             whatWentWrong:
               "A Stripe payment's active refund credit-note links total MORE than the money actually refunded, so Xero over-credits the member — and every later refund on that payment is silently capped to no credit note at all.",
             howToFix:
-              'Verify the notes in Xero and void the surplus duplicates THERE (nothing is ever voided automatically, and deleting local rows fixes nothing). Inbound reconciliation and the nightly link-cleanup then deactivate the voided mirrors and coverage returns to the refunded total. Runbook: docs/xero/ARCHITECTURE.md, "Repairing Stripe refund-note links (#2901)".',
+              `${REPLACE_REVERSAL_BEFORE_VOIDING_NOTES} Otherwise verify the notes in Xero and void the surplus duplicates THERE (nothing is ever voided automatically, and deleting local rows fixes nothing). Inbound reconciliation and the nightly link-cleanup then deactivate the voided mirrors and coverage returns to the refunded total. Runbook: docs/xero/ARCHITECTURE.md, "Repairing Stripe refund-note links (#2901)".`,
             items: overCoveredStripeRefundItems.slice(0, topLimit),
           },
         ]

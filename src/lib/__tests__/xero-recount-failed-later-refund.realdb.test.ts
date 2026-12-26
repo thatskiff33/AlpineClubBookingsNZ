@@ -22,6 +22,8 @@
  *   taken off, as #4369's net coverage reads it, and the failure record does
  *   not take its place; since #4444 the card total stays capped at Stripe's
  *   refunds and the ledger, the $110 that went back;
+ * - the reversal voided and made again (ALP-1160): the two invoices answered one
+ *   failure, so a second refund that fails later still comes off;
  * - never reversed: the failure record takes the $80 off once, and never more
  *   than its notes cover above the cash - nothing for a failure never noted;
  * - re-sent by the runner and made: the new refund's note covers cash that went
@@ -278,10 +280,10 @@ let refundCreatedSeconds = 0;
      * note covers the close, so it queues a #4369 reversal and a bank note; both
      * then reach Xero and are linked as the outbox links them.
      */
-    async function closeWithReversal(rowId: string) {
+    async function closeWithReversal(rowId: string, cents = FAILED_CENTS) {
       await prisma.paymentRecoveryOperation.update({ where: { id: rowId }, data: { status: "FAILED", attempts: 5, nextRetryAt: null } });
       const result = await closeCardRefundPaidAnotherWay({
-        operationId: rowId, amountCents: FAILED_CENTS, paidBack: "full", rest: null, expectedOwedCents: FAILED_CENTS,
+        operationId: rowId, amountCents: cents, paidBack: "full", rest: null, expectedOwedCents: cents,
         note: "Bank transfer, ref RACE 4370", actingMemberId: OFFICER_ID,
       });
       expect(result.xeroQueued).toBe("stripe-reversal-and-bank-note");
@@ -290,12 +292,12 @@ let refundCreatedSeconds = 0;
         data: {
           localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "INVOICE", xeroObjectId: `${P}-inv-reversal`,
           role: CARD_REFUND_REVERSAL_INVOICE_ROLE, active: true,
-          metadata: { closeTaskId: record.id, amountCents: FAILED_CENTS, bookingId: BOOKING_ID },
+          metadata: { closeTaskId: record.id, amountCents: cents, bookingId: BOOKING_ID },
         },
       });
-      await refundNote(`${P}-cn-bank`, FAILED_CENTS);
+      await refundNote(`${P}-cn-bank`, cents);
       // The close recorded the bank cash.
-      expect((await payment()).refundedAmountCents).toBe(FAILED_CENTS);
+      expect((await payment()).refundedAmountCents).toBe(cents);
     }
 
     // ---------------------------------------------------------------- proofs
@@ -338,6 +340,46 @@ let refundCreatedSeconds = 0;
       // (#4370 suite, cap set aside) proves it does not.
       expect(await payment()).toEqual({ refundedAmountCents: FAILED_CENTS + LATER_CENTS, status: "PARTIALLY_REFUNDED" });
       expect(divergenceAlerts).toEqual([]);
+    });
+
+    it("MUTATION (made again, ALP-1160): a $30 reversal voided and replaced hides no second failed $30 - the recount takes $60 off, not $30", async () => {
+      const [first, second] = ["re_race_4370_first", "re_race_4370_second"];
+      await seedPaymentAndRefundRow();
+      const seeded = await prisma.paymentRecoveryOperation.findUniqueOrThrow({ where: { id: OP_ID } });
+      /** A $30 refund the runner made, synced and noted, then failed by Stripe. Returns the row the failure raised. */
+      const madeThenFailed = async (id: string, noteId: string, beside: Stripe.Refund[]) => {
+        const maker = `${OP_ID}-${id}`;
+        await prisma.paymentRecoveryOperation.create({
+          data: {
+            id: maker, type: seeded.type, status: "SUCCEEDED", bookingId: BOOKING_ID, paymentId: PAYMENT_ID, paymentIntentId: INTENT, amountCents: LATER_CENTS,
+            allocationPlan: [{ paymentTransactionId: TXN_ID, amountCents: LATER_CENTS }], idempotencyKey: `${seeded.idempotencyKey}_${id}`,
+            attempts: 1, nextRetryAt: null, createdAt: RAISED_AT, succeededAt: seeded.succeededAt,
+          },
+        });
+        const made = await stripeRefund(id, LATER_CENTS, "succeeded", maker);
+        await syncCharge([...beside, made]);
+        await refundNote(noteId, LATER_CENTS);
+        expect(await recordRefusedCardRefund({ ...made, status: "failed" } as Stripe.Refund)).toBe("recorded");
+        return prisma.paymentRecoveryOperation.findFirstOrThrow({ where: { idempotencyKey: `card_refund_failed_later_${id}` } });
+      };
+      await closeWithReversal((await madeThenFailed(first, `${P}-cn-first`, [])).id, LATER_CENTS);
+      const closed = await prisma.xeroObjectLink.findFirstOrThrow({ where: { localId: PAYMENT_ID, role: CARD_REFUND_REVERSAL_INVOICE_ROLE } });
+      await upsertXeroObjectLink({
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "INVOICE", xeroObjectId: closed.xeroObjectId,
+        role: CARD_REFUND_REVERSAL_INVOICE_ROLE, ...retiredCardRefundReversalLink(CARD_REFUND_REVERSAL_INVOICE_ROLE, "VOIDED")!,
+      });
+      await upsertXeroObjectLink({
+        localModel: "Payment", localId: PAYMENT_ID, xeroObjectType: "INVOICE", xeroObjectId: `${P}-inv-again`,
+        role: CARD_REFUND_REVERSAL_INVOICE_ROLE, metadata: closed.metadata as { closeTaskId: string },
+      });
+      await madeThenFailed(second, `${P}-cn-second`, [await stripeRefund(first, LATER_CENTS, "failed", null)]);
+
+      const { readFailedCardRefundRecountCentsByPayment } = await import("@/lib/xero-inbound/failed-card-refund-recount");
+      const { centsByPayment } = await readFailedCardRefundRecountCentsByPayment([{ id: PAYMENT_ID, bookingId: BOOKING_ID, ...(await payment()) }], async () => null);
+
+      // Notes of $30 (failed), $30 (bank) and $30 (failed) in Xero; $30 by bank is all that went back.
+      expect(Object.fromEntries(centsByPayment)).toEqual({ [PAYMENT_ID]: 2 * LATER_CENTS });
+      expect((await payment()).refundedAmountCents).toBe(LATER_CENTS);
     });
 
     it("MUTATION (never reversed): the failure record takes the $80 off once - no write, no alert", async () => {
