@@ -1248,10 +1248,10 @@ only when it names an email the app sent, to that address.
   that mark moved the row, writes the suppression: a repeat read or
   overlapping run changes nothing.
 - **The job** (`email/bounce-mailbox-job.ts`, every 30 minutes) is SKIPPED
-  with no mailbox. Over TLS it lists only the window's mail and reads only
-  reports' first 256 KiB, 200 messages a run, under a session deadline. It
-  saves UIDVALIDITY and the last finished UID, guarded on the mailbox and
-  position read. A failure records a fixed outcome.
+  with no mailbox (also see `INV-INT-057`). Over TLS it lists the window's
+  mail and reads only reports' first 256 KiB, 200 messages a run, under a
+  session deadline. It saves UIDVALIDITY and the last finished UID, guarded on
+  the mailbox and position read. A failure records a fixed outcome.
 - **In the mailbox** it only flags each handled bounce report `\Seen`.
   Fetches peek: other mail is untouched and only counted, with the
   position.
@@ -1547,3 +1547,37 @@ Google's rule:
 ["Token revocation"](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke).
 Pinned by `bounce-mailbox-oauth.test.ts`, `bounce-mailbox-config.test.ts`,
 `bounce-mailbox-sign-in.test.ts` and `bounce-mailbox.realdb.test.ts`.
+
+## Only the live site reads the bounce mailbox (ALP-1181)
+
+### INV-INT-057
+
+A copy restored from the live database, with the live key, can open the club's
+bounce mailbox, and reading marks each report as read there. So the job reads it
+only on a site declared as the club's live one.
+
+- **One question.** `whyNotTheLiveSite()` (`email/bounce-mailbox-live-site.ts`)
+  answers it for the job, the card and `INV-INT-056`, from the environment role
+  (`INV-CONFIG-003`), never a guess.
+- **A copy** is SKIPPED, a normal outcome. **An unconfirmed role** (missing,
+  invalid, or its override unreadable) fails the run, as `INV-CONFIG-004` treats
+  email: it may be the live site, losing bounces. With no mailbox named, every
+  site is SKIPPED.
+- **Before anything else.** The role is asked before the stored secret is used:
+  no token is refreshed, nothing connects, no flag, position or check is written.
+- **The card says so**, with the reason and what to do. A last check may have come
+  with the restored database.
+- **Signing in, saving and turning off** work on any site, as an
+  administrator's own act.
+- **What a copy could have ended.** On the providers' published pages, using a
+  refresh token does not end it, so a copy's refresh would not have cut the live
+  site off. Signing in is different: Google keeps 100 refresh tokens for each
+  account and client id, and a new one past that ends the oldest.
+- **Limits.** The role is asked once a run. A copy declared `production` is the
+  live site to this rule. Neither provider was tested live.
+
+Providers' rules:
+[Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens),
+[Google](https://developers.google.com/identity/protocols/oauth2#expiration).
+Pinned by `bounce-mailbox-job.test.ts`, `bounce-mailbox-config.test.ts`,
+`bounce-mailbox-section.test.tsx` and `bounce-mailbox.realdb.test.ts`.

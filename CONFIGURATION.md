@@ -2950,7 +2950,10 @@ it was and only counted (`INV-INT-048`,
 [the guide](docs/guides/email-deliverability.md#read-bounces-from-your-mailbox)).
 The server must resolve to a public address, and the job's outbound IMAP
 connection (usually port 993) must be allowed from the cron container. With no
-mailbox named the job records SKIPPED and connects to nothing.
+mailbox named the job records SKIPPED and connects to nothing. Only the club's
+declared live site reads the mailbox (`INV-INT-057`): on a copy the job is
+SKIPPED, and where the [environment role](#environment-role) is `UNKNOWN` its
+run fails; neither connects.
 
 A Google Workspace or Gmail, or Microsoft 365 or Outlook, mailbox (#5518) signs
 in with OAuth through the club's own app registration instead of a password,

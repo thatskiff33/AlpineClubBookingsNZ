@@ -147,8 +147,8 @@ It is **not** production. It is also **not** confirmed non-production — those 
 different states with different consequences, and treating "we do not know" as
 "this is a copy" would be its own guess. So anything whose safety depends on
 knowing which installation this is is **held back** until you declare it. In
-practice that means email to members and writes into the club's Xero
-organisation.
+practice that means email to members, writes into the club's Xero
+organisation, and reading the club's bounce mailbox.
 
 If you meet this on a live site, the fix is one line in the deployment's `.env`
 (above) and a restart. The setup checklist reports it as a **blocked** step with
@@ -160,7 +160,9 @@ There are **three** places, deliberately, and they are the whole list: the
 **start-up log**, the **Production Or Non-Production** step on `/admin/settings/setup`,
 and the **Admin → Club settings → Environment Safety** page itself. There is no banner across the admin
 area, no notice on the dashboard, and no marker on the pages whose behaviour is
-actually affected.
+actually affected, with one exception: the **Bounce mailbox** card at
+**Admin → Help & system → Email Deliverability**, where the mailbox is named, says
+when this site is not reading it and why.
 
 That is a decision rather than an omission, and it is worth saying so plainly
 because the absence of a warning on a booking screen is otherwise easy to read as
@@ -357,6 +359,23 @@ Declare the role and Xero writing resumes. Anything that was refused can be
 re-driven from **Admin → Finance → Xero Sync**; nothing was half-written, because the refusal
 happens before the first call.
 
+## What a copy does with the club's bounce mailbox
+
+A copy restored from the live database can hold the live site's
+[bounce mailbox](email-deliverability.md#read-bounces-from-your-mailbox) and the
+password or access to open it. Reading a mailbox changes it: each bounce report
+handled is marked as read. So only the club's live site reads it.
+
+- **On a copy**, the job connects to nothing, asks Google or Microsoft for
+  nothing, and records each run as **Skipped**. Nothing needs doing.
+- **While the role is "not configured"**, or could not be read, the job does
+  not connect either, but each run is recorded as **Failed**, because a live
+  site in this state is not reading its bounces. They wait in the mailbox. Once
+  the role is declared, the next run reads those from the last 30 days.
+
+Either way the **Bounce mailbox** card says so. Naming a mailbox, signing in and
+turning it off still work on a copy.
+
 ## Letting a copy send into a capture mailbox
 
 A copy normally sends nothing at all. That is the point. But a test installation
@@ -544,6 +563,7 @@ non-production, the declaration decided the answer and the warning still shows.
 | The deploy says the value **disagrees between this shell and `.env`** | Something exported `APP_ENVIRONMENT_ROLE` into the shell you ran the deploy from — a wrapper script, a systemd unit, a restore rehearsal. Compose would use the shell's value, not the file's | Run `unset APP_ENVIRONMENT_ROLE`, remove it from whatever exported it, then run the deploy again |
 | The deploy says a container reported the wrong **environmentRole** at step 14 | The container received a different value from the one `.env` holds, so the two checks above are worth re-reading | Nothing was switched — the previous release is still serving. Fix the shell or the file and run the deploy again |
 | Who put this site into "copy" mode? | — | **Admin → Help & system → Audit Log**, action `ENVIRONMENT_SAFETY_OVERRIDE_UPDATED`. The entry names the administrator and the value before and after |
+| Bounces are not being read, and the **Bounce mailbox** card says this site is not confirmed as the club's live site | The role is *not configured*, or the safer override could not be read, and only the live site reads the mailbox | Do what the card says: declare the role as above, or check the database and that every migration has been applied. The next run, within 30 minutes, reads the bounces of the last 30 days |
 | A copy stopped raising Xero invoices, saying it cannot tell what installation this is | The role is *not configured*, and Xero writing fails closed until it is | Declare `APP_ENVIRONMENT_ROLE`, then re-drive the refused operations from **Admin → Finance → Xero Sync**. Nothing was half-written |
 | The **live site** stopped writing to Xero, and it *does* declare itself production | The role still resolves *not configured*, because the safer override could not be read from the database — deliberate fail-closed behaviour, since an administrator may already have forced this instance safer and there is no way to tell. Declaring the role again fixes nothing | Run `prisma migrate deploy` (or restore database access), then reload **Admin → Club settings → Environment Safety**. Xero writing resumes on its own |
 | Xero contacts on our REAL organisation now hold `contained-…@xero-sandbox.invalid` | A copy was connected to the live Xero organisation, and containment did what it is for | Read the list on the copy's **Admin → Club settings → Environment Safety**, then follow "Putting a replaced address back" above — it is a manual per-contact repair in Xero, and the section says why no button can do it |

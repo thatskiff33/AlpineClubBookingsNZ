@@ -177,6 +177,24 @@ export type DeliveryBlockReason =
   | "override_unreadable";
 
 /**
+ * Why a resolution whose role is UNKNOWN is not confirmed. Also asked by the
+ * bounce mailbox (`email/bounce-mailbox-live-site.ts`), so the two cannot name
+ * different causes for one site.
+ *
+ * THE ORDER MATTERS, and it mirrors the resolver's own precedence: an unreadable
+ * override resolves UNKNOWN even under a declared `production`, so it is checked
+ * FIRST. Reading the declaration first would report "you have not set the
+ * variable" to an operator who has set it correctly and whose database is the
+ * actual fault — sending them to fix the one thing that is already right.
+ */
+export function unconfirmedRoleReason(
+  resolution: Pick<EnvironmentRoleResolution, "declaration" | "databaseOverride">,
+): DeliveryBlockReason {
+  if (resolution.databaseOverride.kind === "unreadable") return "override_unreadable";
+  return resolution.declaration.kind === "invalid" ? "declaration_invalid" : "declaration_missing";
+}
+
+/**
  * The decision, WITHOUT a clearance.
  *
  * WHY THE SPLIT EXISTS, because it is a security boundary and not tidiness. This
@@ -223,13 +241,6 @@ export type DeliveryDecision =
  * IT MINTS NOTHING. See {@link DeliveryOutcome} for why that matters — it takes
  * caller-supplied input, so a clearance produced here would be a clearance
  * anybody could ask for.
- *
- * THE ORDER OF THE UNKNOWN BRANCHES MATTERS, and it mirrors the resolver's own
- * precedence: an unreadable override resolves UNKNOWN even under a declared
- * `production`, so it is checked FIRST. Reading the declaration first would
- * report "you have not set the variable" to an operator who has set it correctly
- * and whose database is the actual fault — sending them to fix the one thing that
- * is already right.
  */
 export function decideDeliveryPolicy(
   resolution: EnvironmentRoleResolution,
@@ -285,16 +296,7 @@ export function decideDeliveryPolicy(
     }
     return { kind: "suppress_non_production", decidedBy: resolution.decidedBy };
   }
-  if (resolution.databaseOverride.kind === "unreadable") {
-    return { kind: "block_environment_unknown", reason: "override_unreadable" };
-  }
-  return {
-    kind: "block_environment_unknown",
-    reason:
-      resolution.declaration.kind === "invalid"
-        ? "declaration_invalid"
-        : "declaration_missing",
-  };
+  return { kind: "block_environment_unknown", reason: unconfirmedRoleReason(resolution) };
 }
 
 /**

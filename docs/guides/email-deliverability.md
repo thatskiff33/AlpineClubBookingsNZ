@@ -151,9 +151,10 @@ service's own suppression list and clear the address there.
 If the club sends through an ordinary mailbox account or its web host's mail
 server, bounces come back as "delivery failed" emails to a mailbox (usually
 the address the site sends from). Name that mailbox in the **Bounce mailbox**
-card at the bottom of this page, and every 30 minutes the site reads it and
-handles each bounce as described in
-[Blocked addresses](#blocked-addresses-bounces-and-complaints).
+card at the bottom of this page, and every 30 minutes the club's live site
+reads it and handles each bounce as described in
+[Blocked addresses](#blocked-addresses-bounces-and-complaints). A
+[copy of the site](#on-a-copy-of-the-site-or-one-not-declared-as-live) does not.
 
 1. Choose **Set up** (a Full Admin only, after a recent sign-in: the password
    is sent to the server you name).
@@ -251,8 +252,9 @@ without it.
 4. The card then shows the provider, the mailbox, the app and whether its
    access is saved. The mailbox shown is the address the provider gave for the
    account, and the one the site signs in as; if it is not the mailbox's own
-   address, ask your administrator why. Bounces are read within 30 minutes and handled exactly as
-   in [Read bounces from your mailbox](#read-bounces-from-your-mailbox).
+   address, ask your administrator why. The club's live site reads bounces
+   within 30 minutes and handles them exactly as in
+   [Read bounces from your mailbox](#read-bounces-from-your-mailbox).
 
 The client secret and the access the provider grants are kept encrypted and
 never shown again. To sign in again with the same app, leave the secret empty.
@@ -353,6 +355,31 @@ Known limits:
 - A bounce counts only when it carries the id the site gave the email. Google
   also names that id in its reports, which the site reads when the copy of
   your email at the end of the report is missing.
+
+### On a copy of the site, or one not declared as live
+
+Only the club's live site reads the mailbox, because reading marks each bounce
+report as read there. Which site this is comes from
+[Environment Safety](environment-role.md), never from a guess. Where a site
+does not read the mailbox, the **Bounce mailbox** card says so and why:
+
+- **A copy** (a test site, or a restored backup) connects to nothing and asks
+  Google or Microsoft for nothing. Its runs are recorded as **Skipped** and
+  nothing needs doing. Any last check the card shows may be the live site's,
+  from before the copy was made.
+- **A site that has not said which it is, or could not read its own safety
+  setting**, does not read the mailbox either. Its runs are recorded as
+  **Failed** on [Background Jobs](background-jobs.md), because if this is the
+  live site its bounces are waiting. Follow the card:
+  [declare the live site](environment-role.md#declare-a-live-site) or, for the
+  safety setting, check the database. The next run then reads the bounces
+  still inside the 30-day limit above.
+
+You can still name a mailbox, sign in and turn it off on either. Signing in on
+a copy gives that copy its own access. Google allows 100 such accesses for each
+Google account and app, and a new one past that ends the oldest without warning
+([Google's page](https://developers.google.com/identity/protocols/oauth2#expiration)).
+So do not keep signing in on copies with the live site's app.
 
 ### Deal with an exhausted email failure
 
@@ -521,6 +548,7 @@ shows:
 | The list says it shows only the newest 200 | More than 200 exhausted failures exist | Work through and archive the newest; **Total exhausted** is the true figure |
 | Figures look stale | The page snapshots on load | Click **Refresh** |
 | Members' addresses that bounce keep being emailed, and the club does not use Amazon SES | No bounce mailbox is named | Name it in the **Bounce mailbox** card |
+| The **Bounce mailbox** card says this site does not read the mailbox, or bounces are not being read | This site is a copy, has not been declared as the club's live site, or could not read its safety setting | On a copy, nothing. On the live site, follow the card; see [On a copy of the site](#on-a-copy-of-the-site-or-one-not-declared-as-live) |
 | The **Bounce mailbox** card says the last check could not sign in | The password changed, or was stored under an encryption key the site no longer has | Choose **Edit** and enter the password again |
 | The **Bounce mailbox** card says it could not reach the server | Wrong server name or port, the server is down, or the name points at a private network address, which is refused | Check the details with your mail host |
 | The **Bounce mailbox** card says a Google or Microsoft mailbox could not sign in | The app's access was removed or ran out, or its client secret expired | Choose **Edit** and sign in again; enter a new client secret if it expired |

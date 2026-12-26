@@ -32,6 +32,7 @@ import {
   BOUNCE_MAILBOX_SIGN_IN_ERRORS,
   UNSAVED_GOOGLE_ACCESS,
 } from "@/lib/email/bounce-mailbox-oauth-shared";
+import { BOUNCE_MAILBOX_NOT_READ, type BounceMailboxNotReadReason } from "@/lib/email/bounce-mailbox-settings-shared";
 import {
   BOUNCE_MAILBOX_VIEW_FORBIDDEN_REASON,
   BounceMailboxSection,
@@ -51,6 +52,7 @@ const CONFIGURED = {
   lastCheckOutcome: "OK",
   lastBouncesApplied: 2,
   nonBounceMessagesSeen: 0,
+  notReadBecause: null,
 };
 const NOT_CONFIGURED = {
   settings: null,
@@ -63,6 +65,7 @@ const NOT_CONFIGURED = {
   lastCheckOutcome: null,
   lastBouncesApplied: null,
   nonBounceMessagesSeen: 0,
+  notReadBecause: null,
 };
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
@@ -108,7 +111,7 @@ describe("BounceMailboxSection", () => {
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
     fireEvent.click(save);
 
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       host: "mail.club.example.org",
       port: 993,
@@ -145,6 +148,66 @@ describe("BounceMailboxSection", () => {
     renderSection();
     await screen.findByText(/^Last checked /);
     expect(screen.queryByText(/not a bounce report|not bounce reports/)).not.toBeInTheDocument();
+  });
+
+  /** ALP-1181 (INV-INT-057): only the club's live site reads the mailbox, and any other says why it does not. */
+  describe("on a site that does not read the mailbox", () => {
+    const REASONS = Object.keys(BOUNCE_MAILBOX_NOT_READ) as BounceMailboxNotReadReason[];
+    const GOOGLE_MAILBOX = {
+      ...CONFIGURED,
+      signIn: "GOOGLE",
+      password: "not-set",
+      oauth: { clientId: "client-id", tenant: null, access: "set" },
+    };
+
+    it.each(REASONS)("says why beside a saved mailbox: %s", async (notReadBecause) => {
+      for (const mailbox of [CONFIGURED, GOOGLE_MAILBOX]) {
+        stubApi({ ...mailbox, notReadBecause });
+        const { unmount } = renderSection();
+        expect(await screen.findByText(BOUNCE_MAILBOX_NOT_READ[notReadBecause])).toBeInTheDocument();
+        expect(screen.getByText(/^Last checked /)).toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it("promises no check there, before a first one or after a save", async () => {
+      const mailbox = { ...CONFIGURED, lastCheckedAt: null, lastCheckOutcome: null, notReadBecause: "copy" };
+      stubApi(mailbox, [{ status: 200, body: mailbox }]);
+      renderSection();
+      expect(await screen.findByText("Not checked yet.")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      fireEvent.change(screen.getByLabelText("Folder"), { target: { value: "Bounces" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Bounce mailbox saved.")).toBeInTheDocument();
+      expect(screen.queryByText(/within 30 minutes/)).not.toBeInTheDocument();
+    });
+
+    it("says so while a first mailbox is being set up, and not on a card nobody uses", async () => {
+      stubApi({ ...NOT_CONFIGURED, notReadBecause: "copy" });
+      renderSection();
+      await screen.findByText("No bounce mailbox is set up, so bounces are not read.");
+      expect(screen.queryByText(BOUNCE_MAILBOX_NOT_READ.copy)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Set up" }));
+      expect(screen.getByText(BOUNCE_MAILBOX_NOT_READ.copy)).toBeInTheDocument();
+    });
+
+    it("says nothing on the live site", async () => {
+      stubApi(CONFIGURED);
+      renderSection();
+      await screen.findByText(/^Last checked /);
+      for (const reason of REASONS) expect(screen.queryByText(BOUNCE_MAILBOX_NOT_READ[reason])).not.toBeInTheDocument();
+    });
+
+    it("tells each site what to do, and the live site how to say it is one", () => {
+      expect(BOUNCE_MAILBOX_NOT_READ.copy).toContain("Nothing needs doing on a copy.");
+      expect(BOUNCE_MAILBOX_NOT_READ.copy).toContain("mark the live site's bounce reports as read");
+      for (const reason of ["declaration_missing", "declaration_invalid"] as const) {
+        expect(BOUNCE_MAILBOX_NOT_READ[reason]).toContain("APP_ENVIRONMENT_ROLE=production");
+      }
+      // The declaration may be right already, so this one does not send anyone to change it.
+      expect(BOUNCE_MAILBOX_NOT_READ.override_unreadable).not.toContain("APP_ENVIRONMENT_ROLE");
+      expect(BOUNCE_MAILBOX_NOT_READ.override_unreadable).toContain("tries again");
+    });
   });
 
   it("shows a failed check as a warning in plain words", async () => {
@@ -245,7 +308,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ]);
     renderSection();
     await savePassword();
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
     await turnOffNow();
     await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
@@ -261,7 +324,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ]);
     renderSection();
     await savePassword();
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     await turnOffNow();
     await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
     expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]));
@@ -275,7 +338,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     ]);
     renderSection();
     await savePassword();
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     await turnOffNow();
     await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
     expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"], BOUNCE_MAILBOX_GOOGLE_ACCESS["not-live-site"]));
@@ -295,7 +358,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
   });
 
@@ -311,7 +374,7 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await screen.findByText("Bounce mailbox saved.");
     fireEvent.click(screen.getByRole("button", { name: "Turn off bounce reading" }));
     fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
@@ -741,7 +804,7 @@ describe("BounceMailboxSection with a Google or Microsoft sign-in", () => {
     window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE`);
     stubApi(SIGNED_IN);
     renderSection();
-    expect(await screen.findByText("Signed in with Google Workspace or Gmail. The mailbox is read within 30 minutes.")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in with Google Workspace or Gmail.")).toBeInTheDocument();
     expect(window.sessionStorage.getItem("bounce-mailbox-sign-in-started")).toBeNull();
   });
 });

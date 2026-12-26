@@ -8,6 +8,7 @@ import {
   type BounceMailboxConnection,
   type BounceMailboxReadProgress,
 } from "./bounce-mailbox-config";
+import { whyNotTheLiveSite } from "./bounce-mailbox-live-site";
 import { BounceMailboxRefreshFailure, refreshBounceMailboxAccessToken } from "./bounce-mailbox-oauth";
 import {
   BounceMailboxOpenError,
@@ -16,6 +17,7 @@ import {
   type BounceMailboxSession,
   type OpenBounceMailbox,
 } from "./bounce-mailbox-reader";
+import { BOUNCE_MAILBOX_NOT_READ, type BounceMailboxNotReadReason } from "./bounce-mailbox-settings-shared";
 import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-feedback";
 
 /**
@@ -37,6 +39,12 @@ import { applyMailboxBounce, mailboxBounceWindowStart } from "./mailbox-bounce-f
  *   Google or Microsoft mailbox no finished sign-in): SKIPPED, with no
  *   connection made. A stored secret that can no longer be read records
  *   SIGN_IN_FAILED instead, so the screen asks for it again.
+ * - Only the club's confirmed live site reads it (ALP-1181, `INV-INT-057`).
+ *   Asked once a run, before anything leaves the site: a site restored from
+ *   the live database holds the live site's mailbox and sign-in, and reading
+ *   it there would mark the live site's reports as read. A copy is SKIPPED. A
+ *   site that cannot tell what it is fails the run instead, because it may be
+ *   the live site and its bounces are going unread. Neither records a check.
  * - A Google or Microsoft mailbox (#5518) first turns its refresh token into
  *   a short-lived access token at the provider. Access that was revoked or
  *   expired records SIGN_IN_FAILED, so the screen asks an administrator to
@@ -92,6 +100,8 @@ export type BounceMailboxJobResult =
   | { status: "SKIPPED"; reason: "no-mailbox" }
   /** #5518: an administrator changed the sign-in while this run refreshed it; theirs stands. */
   | { status: "SKIPPED"; reason: "mailbox-changed" }
+  /** ALP-1181: a confirmed copy of the live site, which is as it should be. */
+  | { status: "SKIPPED"; reason: "not-live-site" }
   | ({ status: "SUCCESS" } & BounceMailboxRunSummary);
 
 /** A failed run; its message, recorded on the cron run, names the outcome. */
@@ -99,6 +109,14 @@ export class BounceMailboxRunError extends Error {
   constructor(readonly outcome: Exclude<BounceMailboxCheckOutcome, "OK">) {
     super(`The bounce mailbox check failed: ${outcome}`);
     this.name = "BounceMailboxRunError";
+  }
+}
+
+/** ALP-1181: a run that read nothing because the site cannot tell whether it is the live one. */
+export class BounceMailboxNotReadError extends Error {
+  constructor(readonly reason: Exclude<BounceMailboxNotReadReason, "copy">) {
+    super(BOUNCE_MAILBOX_NOT_READ[reason]);
+    this.name = "BounceMailboxNotReadError";
   }
 }
 
@@ -265,6 +283,9 @@ export async function runBounceMailboxJob(deps?: Partial<JobDeps>): Promise<Boun
   };
   const resolution = await resolveBounceMailboxConnection();
   if (resolution.state === "not-configured") return { status: "SKIPPED", reason: "no-mailbox" };
+  const notReadBecause = await whyNotTheLiveSite();
+  if (notReadBecause === "copy") return { status: "SKIPPED", reason: "not-live-site" };
+  if (notReadBecause !== null) throw new BounceMailboxNotReadError(notReadBecause);
   if (resolution.state === "secret-unreadable") {
     // The key it was stored under changed: only an admin entering the
     // password, or signing in, again helps.
