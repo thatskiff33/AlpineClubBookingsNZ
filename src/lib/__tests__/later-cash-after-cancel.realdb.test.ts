@@ -70,14 +70,18 @@ const owedCents = async () => [...(await creditsNow()), ...(await tasksNow()).ma
 const receiptsNow = () =>
   prisma.paymentTransaction.findMany({ where: { paymentId: PAYMENT_ID }, orderBy: { id: "asc" }, select: { kind: true, status: true, amountCents: true, reason: true } });
 
-/** The notes the outbox would create in Xero for this payment: what kind, and for how much. */
+/**
+ * The notes the outbox would create in Xero for this payment: what kind, and for how much. Smallest first, not
+ * oldest: under the frozen test clock every row has one `createdAt`, so the order they were queued in cannot be read.
+ */
 async function queuedNotes() {
   const rows = await prisma.xeroSyncOperation.findMany({
     where: { localModel: "Payment", localId: PAYMENT_ID, entityType: "CREDIT_NOTE", operationType: "CREATE" },
-    orderBy: { createdAt: "asc" },
     select: { queueType: true, requestPayload: true },
   });
-  return rows.map((row) => ({ queueType: row.queueType, cents: (row.requestPayload as { refundAmountCents?: number }).refundAmountCents }));
+  return rows
+    .map((row) => ({ queueType: row.queueType, cents: (row.requestPayload as { refundAmountCents?: number }).refundAmountCents }))
+    .sort((a, b) => (a.cents ?? 0) - (b.cents ?? 0));
 }
 
 async function refundDebts(taskId: string) {
