@@ -26,6 +26,7 @@ import {
   isBounceMailboxSignInError,
   leavesGoogleAccess,
   mayNeedRemovalAtGoogle,
+  staysUntilDismissed,
   type BounceMailboxGoogleAccess,
   type BounceMailboxOAuthProvider,
   type BounceMailboxSignInMethod,
@@ -99,12 +100,13 @@ const NO_SIGN_IN_RESULT: SignInResult = { success: "", error: "", unsavedGoogleA
 /**
  * What is on show once `answer` arrives. An instruction to remove access by
  * hand stays until it is dismissed: the next change's answer is about another
- * access, or none. Anything else gives way to the new answer.
+ * access, or none. Confirmation gives way to the new answer, and is not shown
+ * beside an alert that says access may be left.
  */
 function withGoogleAnswer(shown: SignInResult["googleAccess"], answer: unknown): SignInResult["googleAccess"] {
-  const standing = shown.filter(mayNeedRemovalAtGoogle);
+  const standing = shown.filter(staysUntilDismissed);
   if (!isBounceMailboxGoogleAccess(answer) || standing.includes(answer)) return standing;
-  return standing.length > 0 && !mayNeedRemovalAtGoogle(answer) ? standing : [...standing, answer];
+  return standing.some(mayNeedRemovalAtGoogle) && !staysUntilDismissed(answer) ? standing : [...standing, answer];
 }
 
 /**

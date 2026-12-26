@@ -254,6 +254,20 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(alerts()).toEqual([]);
   });
 
+  it("does not say Google confirmed beside an alert that access may be left", async () => {
+    stubApi(CONFIGURED, [
+      { status: 200, body: { ...CONFIGURED, googleAccess: "not-confirmed" } },
+      { status: 200, body: { ...NOT_CONFIGURED, googleAccess: "cancelled" } },
+    ]);
+    renderSection();
+    await savePassword();
+    await screen.findByText("Bounce mailbox saved. It is read within 30 minutes.");
+    await turnOffNow();
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+    expect(alerts()).toEqual(announced(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]));
+    expect(screen.queryByText(BOUNCE_MAILBOX_GOOGLE_ACCESS.cancelled)).not.toBeInTheDocument();
+  });
+
   it("keeps both instructions when Google was not asked once and did not confirm the next time, each dismissed on its own", async () => {
     stubApi(CONFIGURED, [
       { status: 200, body: { ...CONFIGURED, googleAccess: "not-live-site" } },
@@ -490,6 +504,25 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     fireEvent.click(within(signedIn).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText(/^Signed in with/)).not.toBeInTheDocument();
     expect(alerts()).toEqual([expect.stringMatching(REMOVE_IT_YOURSELF)]);
+  });
+
+  // An app in another Google Cloud project keeps its access, whatever Google says of the one now dropped.
+  it.each([
+    ["Google confirmed", "cancelled", ["cancelled", "kept-same-account"], []],
+    ["Google did not confirm", "not-confirmed", ["not-confirmed", "kept-same-account"], ["not-confirmed"]],
+    ["nothing was at Google", null, ["kept-same-account"], []],
+  ] as const)("keeps what to do about the app before the last sign-in, without an alert, after a turn-off where %s", async (_label, answer, shown, alerted) => {
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=kept-same-account`);
+    stubApi(CONFIGURED, [{ status: 200, body: { ...NOT_CONFIGURED, googleAccess: answer } }]);
+    renderSection();
+    await turnOffNow();
+    await screen.findByText("Bounce reading turned off and the saved password or sign-in removed.");
+    const onShow = () => Object.entries(BOUNCE_MAILBOX_GOOGLE_ACCESS).flatMap(([code, text]) => (screen.queryByText(text) ? [code] : []));
+    expect(onShow()).toEqual(shown);
+    expect(alerts()).toEqual(announced(...alerted.map((code) => BOUNCE_MAILBOX_GOOGLE_ACCESS[code])));
+    dismiss(BOUNCE_MAILBOX_GOOGLE_ACCESS["kept-same-account"]);
+    expect(onShow()).toEqual(shown.filter((code) => code !== "kept-same-account"));
   });
 
   it.each([

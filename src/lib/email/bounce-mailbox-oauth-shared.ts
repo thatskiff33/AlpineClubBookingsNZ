@@ -250,8 +250,9 @@ export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   "not-live-site":
     `Google was not asked to cancel the earlier access, because this site is not confirmed as your club's live site, and cancelling could stop the live site reading the mailbox. If no other site uses that access and this card does not show a Google sign-in with that account, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}. The audit log names the account.`,
   // Google cancels per account and Cloud project, so where both share a project the old one takes the new with it.
+  // It may stand beside a later "cancelled", so it says which change it is about.
   "kept-same-account":
-    `The earlier access for this Google account was not cancelled, because that could cancel this new sign-in too. If you changed to an app in a different Google Cloud project and no other site uses that access, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,
+    `Signing in again did not cancel this Google account's earlier access, because that could cancel the new sign-in too. If you changed to an app in a different Google Cloud project and no other site uses that access, remove the old app at ${GOOGLE_APP_ACCESS_PAGE}.`,
 } as const;
 
 export type BounceMailboxGoogleAccess = keyof typeof BOUNCE_MAILBOX_GOOGLE_ACCESS;
@@ -260,9 +261,14 @@ export function isBounceMailboxGoogleAccess(value: unknown): value is BounceMail
   return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_GOOGLE_ACCESS, value);
 }
 
-/** Whether an answer may leave access at Google that someone must remove by hand, so it stays on the card until dismissed. */
+/** Whether an answer may leave access at Google that someone must remove by hand, so the card shows it as an alert. */
 export function mayNeedRemovalAtGoogle(access: BounceMailboxGoogleAccess): boolean {
   return access === "not-confirmed" || access === "not-live-site";
+}
+
+/** Whether an answer says what to do at Google, so it stays on the card until dismissed. "kept-same-account" rarely applies, so it is no alert. */
+export function staysUntilDismissed(access: BounceMailboxGoogleAccess): boolean {
+  return mayNeedRemovalAtGoogle(access) || access === "kept-same-account";
 }
 
 /** The query parameters the callback adds to the deliverability page. */

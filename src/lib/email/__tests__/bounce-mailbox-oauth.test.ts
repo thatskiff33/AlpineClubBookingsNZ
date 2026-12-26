@@ -195,7 +195,7 @@ describe("every message that says to remove an app's access (ALP-1172)", () => {
     const card = "src/app/(admin)/admin/system/email-deliverability/_components";
     const files = readdirSync(card).filter((name) => name.startsWith("bounce-mailbox-") && name.endsWith(".tsx"));
     expect(files).toContain("bounce-mailbox-sign-in-fields.tsx");
-    for (const name of files) expect(readFileSync(join(card, name), "utf8"), name).not.toContain("myaccount.google.com");
+    for (const name of files) expect(readFileSync(join(card, name), "utf8"), name).not.toMatch(/myaccount\.google\.com|\bremove (?:your club's|this|the old) app\b/i);
   });
 });
 

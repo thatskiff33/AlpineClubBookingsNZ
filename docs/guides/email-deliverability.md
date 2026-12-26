@@ -278,8 +278,8 @@ mailbox instead. What happens at the provider differs:
   Google cancels everything that account allowed under the same Google Cloud
   project, so an app of yours that shares the project asks that account to sign
   in again.
-- **Google, the lasting record.** The card's message is gone once you dismiss it
-  or reload the page. The [audit log](audit-log.md) keeps it: the entry for the
+- **Google, the lasting record.** The card's message is gone once you dismiss it,
+  or leave or reload the page. The [audit log](audit-log.md) keeps it: the entry for the
   change names the Google account that was dropped, and the entry after it says
   whether Google confirmed. No entry after it means not confirmed: remove the
   app as above, with the same two exceptions. If the card says the site could not
@@ -316,7 +316,7 @@ mailbox instead. What happens at the provider differs:
   removing it would stop the live site reading bounces.
 - **Microsoft.** Microsoft gives the site no way to cancel only its own access,
   so its app keeps its access until you remove it in the account's security
-  settings.
+  settings. On a copy of the site, leave it unless no other site uses that access.
 
 **When the card says it could not sign in,** the access was removed or has
 run out. Choose **Edit** and sign in again. This happens when someone removes
