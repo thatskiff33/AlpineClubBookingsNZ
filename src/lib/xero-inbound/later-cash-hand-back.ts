@@ -34,7 +34,7 @@
  * receipt kept at the stored figure may hold some of that cash already, so only
  * what the receipts lack is written.
  */
-import { ManualRefundTaskKind, ManualRefundTaskStatus, PaymentSource, PaymentStatus, PaymentTransactionKind, type Prisma } from "@prisma/client";
+import { BookingEventType, ManualRefundTaskKind, ManualRefundTaskStatus, PaymentSource, PaymentStatus, PaymentTransactionKind, type Prisma } from "@prisma/client";
 import { storedShortBookingId } from "@/lib/booking-reference";
 import type { ClubFormat } from "@/lib/club-format";
 import { sumInternetBankingMintedCentsForBookings } from "@/lib/internet-banking-late-cash-credit";
@@ -52,8 +52,10 @@ import { reconcilePaymentAggregates } from "@/lib/payment-transactions";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
 import { isCapturedTransactionStatus } from "@/lib/payment-transaction-status";
 import { formatCents } from "@/lib/utils";
+import { findBookingSupplementaryInvoiceIds } from "@/lib/xero-clearing-allocations";
 import { paymentHasAnotherInvoice } from "@/lib/xero-inbound/bank-transfer-payment-of-invoice";
 import {
+  IB_LATE_CAPACITY_CANCEL_REASON,
   IB_LATER_CASH_REASON,
   isCapturedInternetBankingPrimary,
   isCashSizedBankReceipt,
@@ -161,6 +163,9 @@ type HeldBefore = { provedCents: number } | { provedCents: null; receiptedCents:
  * Whether the payment's receipts can only hold THIS invoice's cash: it is on no
  * other invoice, no other payment shares this one, and a part payment the cancel
  * recognised (one row for all the booking's invoices) had only this one to read.
+ * Nor may the settle itself have cancelled the booking for want of beds: its
+ * credit or task would be on record, so an organisation's transfer that has
+ * neither (v0.15.0 and older, ALP-1111) was received and never dealt with.
  */
 async function invoiceProvesReceipts(
   tx: Prisma.TransactionClient,
@@ -170,13 +175,13 @@ async function invoiceProvesReceipts(
   if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
   if (delivery.stampedInvoiceId !== null && delivery.stampedInvoiceId !== invoiceId) return false;
   if (await paymentHasAnotherInvoice(payment.id, invoiceId, tx)) return false;
-  if (!receipts.some((row) => row.reason === PART_PAYMENT_RECOGNISED_REASON)) return true;
-  const edits = await tx.bookingModification.findMany({ where: { bookingId: payment.bookingId }, select: { id: true } });
-  const supplementary = await tx.xeroObjectLink.findFirst({
-    where: { localModel: "BookingModification", localId: { in: edits.map((edit) => edit.id) }, xeroObjectType: "INVOICE", role: "SUPPLEMENTARY_INVOICE" },
+  const cancelledForBeds = await tx.bookingEvent.findFirst({
+    where: { bookingId: payment.bookingId, type: BookingEventType.CANCELLED, reason: IB_LATE_CAPACITY_CANCEL_REASON },
     select: { id: true },
   });
-  return supplementary === null;
+  if (cancelledForBeds) return false;
+  if (!receipts.some((row) => row.reason === PART_PAYMENT_RECOGNISED_REASON)) return true;
+  return (await findBookingSupplementaryInvoiceIds(payment.bookingId, tx)).length === 0;
 }
 
 /** What the invoice held before this delivery, for a payment with no late cash on record: proved, or only what the receipts say. */
@@ -247,7 +252,8 @@ export async function oweLaterCashAfterCancel(
     const noticed = await lateCashTotalsNoticed(tx, payment);
     const held = await heldBeforeDelivery(tx, { payment, invoiceId: invoice.id, delivery, receipts, listedCorrectionCents, noticed: noticed.length > 0 });
     if (held.provedCents === null) {
-      if (cash.knownCents > held.spokenForCents && !noticed.includes(cash.knownCents)) {
+      // Only a total above every one already told of: a lower reading is an older one, delivered late.
+      if (cash.knownCents > Math.max(held.spokenForCents, ...noticed)) {
         await recordLateCashNoticeInTransaction(tx, { payment, invoice, invoiceCashCents: cash.knownCents, receiptCents: held.receiptedCents });
       }
       return null;

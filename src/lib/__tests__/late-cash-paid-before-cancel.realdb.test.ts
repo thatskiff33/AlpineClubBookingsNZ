@@ -39,7 +39,7 @@ const fixture = keptBankSettleFixture(PREFIX);
 const { MEMBER_ID, LODGE_ID, BOOKING_ID, PAYMENT_ID, PRIMARY_ID, OLD_INVOICE_ID, OTHER_BOOKING_ID, OTHER_PAYMENT_ID, RISE_MODIFICATION_ID, CORRECTION, REFUND, clean, bookInvoicedAndCutTo, paymentFigures } = fixture;
 
 let prisma: PrismaClient;
-const { ORGANISATION_ID, ownedByOrganisation, deliverCash, closeHandBackTask } = organisationLateCash(PREFIX, fixture, () => prisma);
+const { ORGANISATION_ID, ownedByOrganisation, deliverCash, withNoBedsLeft, closeHandBackTask } = organisationLateCash(PREFIX, fixture, () => prisma);
 
 const tasksNow = () =>
   prisma.manualRefundTask.findMany({
@@ -382,12 +382,28 @@ const CASES = [
       expect(await noticesNow()).toMatchObject([{ invoiceCashCents: 40_000, alertSentAt: expect.any(String) }]);
       expect(alertsNow().map((sent) => sent.errorMessage)).toEqual([noticeText("$400.00", receipts)]);
       expect(alertsNow()[0].memberName).toBe("Queued Cancel");
-      // More money again is told once more, for the new amount, and still never becomes a task.
+      // More money again is told once more, for the new amount, and still never becomes a task. An older, lower reading says nothing.
       await deliverCash(45_000);
       await deliverCash(40_000);
+      await deliverCash(42_000);
       expect(await tasksNow()).toEqual([]);
       expect((await noticesNow()).map((notice) => notice.invoiceCashCents)).toEqual([40_000, 45_000]);
       expect(alertsNow()).toHaveLength(2);
+    });
+
+    it("MUTATION NEVER DEALT WITH: an organisation's transfer that v0.15.0 cancelled for want of beds, and owed nobody, is not taken for money dealt with", async () => {
+      await bookInvoicedAndCutTo(30_000);
+      await ownedByOrganisation("PAYMENT_PENDING");
+      await prisma.payment.update({ where: { id: PAYMENT_ID }, data: { internetBankingHoldSlots: false } });
+      await withNoBedsLeft(() => deliverCash(30_000));
+      expect(await prisma.booking.findUniqueOrThrow({ where: { id: BOOKING_ID }, select: { status: true } })).toEqual({ status: "CANCELLED" });
+      // v0.15.0 raised no task here (ALP-1111): the receipt and the cancellation are all it left.
+      await prisma.manualRefundTask.deleteMany({ where: { bookingId: BOOKING_ID } });
+      alert.mockClear();
+      await deliverCash(40_000);
+      await deliverCash(40_000);
+      expect(await tasksNow()).toEqual([]);
+      expect(alertsNow().map((sent) => sent.errorMessage)).toEqual([noticeText("$400.00", "$300.00")]);
     });
 
     it("MUTATION STICKY: once the officers were told, a payment whose receipts later look proved still raises no task", async () => {
@@ -495,6 +511,7 @@ const CASES = [
       await chargedOnTheJournal();
       await deliverCash(30_000);
       await overlapping(() => cancelledAtPolicy(50), () => deliverCash(40_000));
+      expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
       await deliverCash(40_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 10_000 }]);
       await expectBooksAgree({ netCents: 15_000, refundedCents: 15_000, cancelCreditCents: 15_000 });
@@ -515,6 +532,7 @@ const CASES = [
       await bookInvoicedAndCutTo(30_000);
       await chargedOnTheJournal();
       await withInvoicePartPaid(15_000, () => overlapping(() => cancelledAtPolicy(50), () => deliverCash(30_000)));
+      expect(await tasksNow()).toMatchObject([{ amountCents: 15_000 }]);
       await deliverCash(30_000);
       expect(await tasksNow()).toMatchObject([{ amountCents: 15_000 }]);
       expect(await creditsNow()).toEqual([7_500]);

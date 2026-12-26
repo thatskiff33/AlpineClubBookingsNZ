@@ -30,7 +30,7 @@ import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-r
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
-import { IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { lateCashCents, ORGANISATION_LATE_CASH_MARK } from "@/lib/xero-inbound/organisation-hand-back";
@@ -144,13 +144,15 @@ describe("owing a later transfer back (ALP-1117)", () => {
   const receiptCreate = vi.fn();
   const noticeFindMany = vi.fn();
   const noticeCreate = vi.fn();
+  const cancelFindFirst = vi.fn();
   const linkFindFirst = vi.fn();
+  const linkFindMany = vi.fn();
   const editFindMany = vi.fn();
   const tx = {
     manualRefundTask: { findMany: taskFindMany, create: taskCreate },
     paymentTransaction: { findMany: receiptFindMany, create: receiptCreate },
-    bookingEvent: { findMany: noticeFindMany, create: noticeCreate },
-    xeroObjectLink: { findFirst: linkFindFirst },
+    bookingEvent: { findFirst: cancelFindFirst, findMany: noticeFindMany, create: noticeCreate },
+    xeroObjectLink: { findFirst: linkFindFirst, findMany: linkFindMany },
     bookingModification: { findMany: editFindMany },
   } as never;
   const journal = { journal: true } as never;
@@ -179,7 +181,9 @@ describe("owing a later transfer back (ALP-1117)", () => {
     taskFindMany.mockResolvedValue([task(12_000)]);
     receiptFindMany.mockResolvedValue([receipt(12_000)]);
     noticeFindMany.mockResolvedValue([]);
+    cancelFindFirst.mockResolvedValue(null);
     linkFindFirst.mockResolvedValue(null);
+    linkFindMany.mockResolvedValue([]);
     editFindMany.mockResolvedValue([]);
     taskCreate.mockResolvedValue({ id: "task-later" });
     receiptCreate.mockResolvedValue({ id: "receipt-later" });
@@ -249,7 +253,10 @@ describe("owing a later transfer back (ALP-1117)", () => {
       ["a part payment read across the booking's other invoices", () => {
         receiptFindMany.mockResolvedValue([receipt(12_000, PART_PAYMENT_RECOGNISED_REASON)]);
         editFindMany.mockResolvedValue([{ id: "edit-1" }]);
-        linkFindFirst.mockImplementation(async ({ where }) => (where.role === "SUPPLEMENTARY_INVOICE" ? { id: "link-2" } : null));
+        linkFindMany.mockImplementation(async ({ where }) => (where.role === "SUPPLEMENTARY_INVOICE" ? [{ xeroObjectId: "invoice-2" }] : []));
+      }],
+      ["the booking cancelled by the settle for want of beds, with no credit or task", () => {
+        cancelFindFirst.mockImplementation(async ({ where }) => (where.reason === IB_LATE_CAPACITY_CANCEL_REASON ? { id: "event-1" } : null));
       }],
       ["a receipt that is not sized from cash", () => void receiptFindMany.mockResolvedValue([receipt(12_000, IB_RECEIPT_KEPT_REASON)])],
       ["the officers told once before, for less", () => void noticeFindMany.mockResolvedValue([notice(20_000)])],
@@ -270,8 +277,8 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(told()).toEqual([{ cents: 30_000, invoiceCashCents: 30_000, receiptCents: 0 }]);
     });
 
-    it("MUTATION: tells the officers of one cash total once", async () => {
-      noticeFindMany.mockResolvedValue([notice(30_000)]);
+    it.each([[[30_000]], [[20_000, 40_000]]])("MUTATION: told of %s cents already, a report of 30000 cents says nothing", async (toldOf) => {
+      noticeFindMany.mockResolvedValue(toldOf.map(notice));
       await expect(owe(30_000)).resolves.toBeNull();
       wroteNothing();
       expect(noticeCreate).not.toHaveBeenCalled();
