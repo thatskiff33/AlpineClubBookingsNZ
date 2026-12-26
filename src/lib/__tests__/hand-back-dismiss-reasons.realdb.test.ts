@@ -525,7 +525,7 @@ async function cleanup() {
       const { readApprovedAppealOutcomes } = await import("@/lib/refund-appeal-outcome");
       const { approvedAppealRefundedCents, memberAppealRefundedCents } = await import("@/lib/refund-request-card-refund-copy");
       const request = await db.refundRequest.findUniqueOrThrow({ where: { id: requestId }, include: { booking: { include: { payment: true } } } });
-      const outcome = (await readApprovedAppealOutcomes(db, [request])).get(requestId) ?? {};
+      const outcome: Partial<import("@/lib/refund-request-card-refund-copy").ApprovedAppealOutcome> = (await readApprovedAppealOutcomes(db, [request])).get(requestId) ?? {};
       const approved = request.approvedAmountCents!;
       return { officer: approvedAppealRefundedCents(approved, outcome), member: memberAppealRefundedCents(approved, outcome.handBackDeclinedCents ?? 0), declined: outcome.handBackDeclinedCents ?? 0 };
     }
