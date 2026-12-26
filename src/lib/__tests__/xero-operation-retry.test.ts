@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   // ALP-1119: the supplementary creates on the retried row's anchor; none unless a case holds some.
   findManyOperation: vi.fn(),
   // ALP-1125: the retry's own row, claimed under the keys of the changes it bills.
-  createOperation: vi.fn(async (_args: { data: Record<string, unknown> }) => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z") })),
+  createOperation: vi.fn<(args: { data: Record<string, unknown> }) => Promise<{ id: string; startedAt: Date }>>(async () => ({ id: "op_retry", startedAt: new Date("2026-07-01T00:00:00.000Z") })),
   lockKey: vi.fn(),
   countPaymentTransaction: vi.fn(),
   findManyBookingModification: vi.fn().mockResolvedValue([]),
