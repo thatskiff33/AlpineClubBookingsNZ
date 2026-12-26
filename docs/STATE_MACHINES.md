@@ -6656,7 +6656,9 @@ FAILED -> same        (#5535 an open row with its attempts spent that had counte
                        INV-PAY-184)
 FAILED -> same        (#5535 a row held for a person that still owes, when a
                        refund it was held for fails too: only its lastError
-                       changes, it is never re-armed, and the officers are told
+                       changes, and the slice's next key where the row had
+                       counted that refund itself. It is never re-armed, and the
+                       officers are told
                        (owed-on-held-row); INV-PAY-184)
 (none)                (#5535 a refund recorded as paying none, or whose match
                        was undone, failing later: no row changes and none is

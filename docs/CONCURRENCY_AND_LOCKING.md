@@ -9713,8 +9713,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   failed too** (`tellOfHeldRows`, `INV-PAY-184`), last of the decisions and under
   the same locks. It writes `lastError` alone, by compare-and-set on the row's
   status, attempts, next retry, plan and `lastError`; a lost write rolls the
-  recording back, as above. It never re-arms the row, because an officer may have
-  paid by bank before recording it. A row a worker holds is left alone: if its run
+  recording back, as above. Where the failure moves that row's own slice, the slice's
+  compare-and-set comes first in the same transaction, on the same columns, and
+  leaves `lastError` to this one. It never re-arms the row, because an officer may
+  have paid by bank before recording it. A row a worker holds is left alone: if its run
   read Stripe before the failure, it finds the refund refused in the ledger and
   sends, or holds the row and tells the officers to check a refund that by then
   shows failed.

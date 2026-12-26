@@ -90,7 +90,9 @@ describe("the refund a held row was held for fails too", () => {
     const tx = heldTx([held({ type: "REFUND_SUPERSEDED_PAYMENT", allocationPlan: null, paymentTransactionId: "txn-1" })]);
     const [told] = await tell(tx, [{ stripeRefundId: "re_own", owedOn: [] }]) as FailedLaterCardRefundDebt[];
     expect(told).toMatchObject({ outcome: "owed-on-held-row", operationId: "op-held", stripeRefundId: "re_own" });
-    expect(tx.paymentRecoveryOperation.updateMany.mock.calls[0]?.[0].where).toMatchObject({ lastError: HOLD, allocationPlan: { equals: Prisma.DbNull } });
+    const { lastError, allocationPlan } = tx.paymentRecoveryOperation.updateMany.mock.calls[0]![0].where;
+    expect(lastError).toBe(HOLD);
+    expect((allocationPlan as { equals: unknown }).equals).toBe(Prisma.DbNull);
   });
 
   it("MUTATION: a held row whose own slice the failure moved is told of once, for all it owes, and by that decision where it says no more", async () => {
