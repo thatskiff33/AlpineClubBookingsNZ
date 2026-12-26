@@ -424,6 +424,14 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
       expect([await run(b), provider.out()]).toEqual(["succeeded", 2 * OWED + 1_000]);
     });
 
+    it("the debt paid twice is another booking's", async () => {
+      await paidTwice();
+      const paid = await paidByCard();
+      const provider = stripe(paid);
+      const b = await owes(paid, "B", 9);
+      expect([await run(b), provider.out()]).toEqual(["succeeded", OWED]);
+    });
+
     it("the refund is another open debt's own, its reply lost: both are right", async () => {
       const paid = await paidByCard();
       const provider = stripe(paid);
@@ -670,6 +678,65 @@ async function paidTwice(over: { recorded?: boolean } = {}) {
         return settled;
       });
       expect([await run(b), provider.out()]).toEqual(["succeeded", 2 * OWED]);
+    });
+  });
+
+  describe("a writer that commits after the reading, and before Stripe answers", () => {
+    /** A's $80.00 went back once, by the dashboard refund X. B is owed, and `writer` commits once its request has left. */
+    async function sentWith(writer: (of: { paid: Paid; provider: Provider; a: Owed; b: Owed; x: Stripe.Refund }) => Promise<unknown>, charges: () => Promise<Paid> = paidByCard) {
+      const paid = await charges();
+      const provider = stripe(paid);
+      const a = await owes(paid, "A", 0);
+      const x = provider.dashboard("X", 1);
+      clock(2);
+      await webhook(paid, [x]);
+      expect(await run(a)).toBe("succeeded");
+      const b = await owes(paid, "B", 9);
+      clock(10);
+      const send = stripeRaceHooks.refund!;
+      const wrote = vi.fn();
+      stripeRaceHooks.refund = async (args) => {
+        stripeRaceHooks.refund = send;
+        await writer({ paid, provider, a, b, x });
+        wrote();
+        return send(args);
+      };
+      expect(await run(b)).toBe("succeeded");
+      expect(wrote).toHaveBeenCalledOnce();
+      return { paid, provider, a, b, x };
+    }
+    /** Every row the payment still owes, run as the cron would. */
+    async function runTheRest(paid: Paid) {
+      for (const row of await db.paymentRecoveryOperation.findMany({ where: { bookingId: paid.id, status: { not: "SUCCEEDED" } }, select: { id: true } })) await run(row);
+    }
+
+    it("STATED LIMIT: a refund Stripe lists only then is not seen, so this debt is sent, and holds the next one", async () => {
+      const { paid, provider } = await sentWith(({ paid: of, provider: from }) => webhook(of, [from.dashboard("late", 1)]));
+      expect(provider.out()).toBe(3 * OWED);
+      const c = await owes(paid, "C", 11);
+      clock(12);
+      await expectHeld(provider, c, [{ id: `re_${paid.id}_late` }]);
+    });
+
+    it("a later failure of the first debt's refund is owed on its own row, and each debt goes once", async () => {
+      const { paid, provider } = await sentWith(({ paid: of, provider: from, x }) => fails(of, from, x.id));
+      await runTheRest(paid);
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it("Undo and Paid another way are refused on the row being sent", async () => {
+      const { provider } = await sentWith(async ({ paid, b, x }) => {
+        await expect(undo(b, x)).rejects.toMatchObject({ status: 409 });
+        await expect(anotherWay.closeCardRefundPaidAnotherWay({ operationId: b.id, amountCents: OWED, expectedOwedCents: await stillOwed(paid, b.id), note: "Bank transfer, ref RACE 1129", actingMemberId: names.officerId, paidBack: "full" })).rejects.toMatchObject({ status: 409 });
+      });
+      expect(provider.out()).toBe(2 * OWED);
+    });
+
+    it("a full cancellation leaves this debt out of its own refund: $600.00 of $600.00", async () => {
+      await db.cancellationPolicy.create({ data: { lodgeId: names.lodgeId, daysBeforeStay: 0, refundPercentage: 100, fixedFeeCents: 0 } });
+      const { paid, provider } = await sentWith(({ paid: of }) => cancel.cancelBooking(of.id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "card"), paidOnOneCharge);
+      await runTheRest(paid);
+      expect(provider.out()).toBe(CHARGED);
     });
   });
 });

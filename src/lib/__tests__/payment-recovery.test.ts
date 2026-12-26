@@ -3410,6 +3410,8 @@ describe("payment recovery worker", () => {
     );
     // The anchor payment is never read and no refund is derived from it.
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    // Nor do the refund preflight and its reading of a payment's debts taken together (INV-PAY-187) run on it.
+    expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
     expect(mockPaymentRecoveryUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: heldClaimWhere("recovery-group-settlement"),
@@ -3444,6 +3446,8 @@ describe("payment recovery worker", () => {
       CLUB_FORMAT_TEST,
     );
     expect(mockRefundPaymentTransactions).not.toHaveBeenCalled();
+    // Two group members on one card charge: that reading covers one booking's payment, so neither comes to it.
+    expect(mockListRefundsForPaymentIntent).not.toHaveBeenCalled();
     expect(mockExecuteGroupSettlementRefundPlan).not.toHaveBeenCalled();
   });
 

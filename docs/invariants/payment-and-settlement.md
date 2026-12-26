@@ -1958,7 +1958,8 @@ release).
 ## INV-PAY-145
 
 **Related: `INV-PAY-103`** (the one refund writer), **`INV-PAY-128`**
-(refused and failed-later debts), **`INV-PAY-147`** (slice evidence).
+(refused and failed-later debts), **`INV-PAY-147`** (slice evidence),
+**`INV-PAY-187`**.
 
 - Before an ordinary charge-backed recovery re-sends an unmarked slice, it
   reads Stripe's refunds for that slice's intent outside every transaction:
@@ -2033,13 +2034,13 @@ and **`INV-PAY-147`** (slice evidence).
 ## INV-PAY-147
 
 **Related: `INV-PAY-130`** (refusal generations), **`INV-PAY-145`** (preflight),
-**`INV-PAY-146`** (frozen edit allocation).
+**`INV-PAY-146`** (frozen edit allocation), **`INV-PAY-187`**.
 
 - Every slice sent by `refundPaymentTransactions` with `idempotencyKeyPrefix`
   carries Stripe metadata `refundSliceKey`, exactly
   `refundSliceStripeIdempotencyKey`'s key. Its constant and stamp live in
-  `src/lib/refund-slice-evidence.ts`. Other metadata and idempotency keys are
-  preserved. A value over Stripe's 500 characters is refused, never cut.
+  `src/lib/refund-slice-evidence.ts`. Other metadata and idempotency keys
+  stay. A value over Stripe's 500 characters is refused, never cut.
   An unkeyed send adds no slice evidence.
 - Before recovery sends again, its preflight marks an unmarked stored-plan
   slice `madeRefundId` only when a listed refund's slice key equals that
@@ -5299,7 +5300,8 @@ Officers are told of automatic answers, can undo them (owner, #5535).
   `owedSince`; refused unless exactly the slice more is owed and INV-PAY-122
   could close it.
 - A moved debt is owed once: the old row's late refund marks the new, even
-  bank-closed; failed, see `whereMovedDebtIs`. Refunded twice: `INV-PAY-185`.
+  bank-closed; failed: `whereMovedDebtIs`. Refunded twice: `INV-PAY-185`,
+  `INV-PAY-187`.
 - **Told:** an automatic match stores its alert in-transaction
   (INV-INT-042), withdrawn if undone first.
 - A later failure undoes the answer: an open debt re-plans, a closed one is
@@ -5462,7 +5464,7 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 
 ## INV-PAY-185
 
-**Related: `INV-PAY-128`**, **`INV-PAY-176`**.
+**Related: `INV-PAY-128`**, **`INV-PAY-176`**, **`INV-PAY-187`**.
 
 - **A card debt refunded twice is owed at most once** (#5535): by the app,
   its reply lost, and in the Stripe dashboard. It is owed again only once both
@@ -5494,3 +5496,36 @@ Officers are told of automatic answers, can undo them (owner, #5535).
 - Pinned by `card-refund-debt-still-paid.test.ts`,
   `card-refund-failed-later.test.ts`, `card-refund-failed-later-held.test.ts` and
   `card-refund-earlier-key.realdb.test.ts`.
+
+## INV-PAY-187
+
+**Related: `INV-PAY-145`**, **`INV-PAY-147`**, **`INV-PAY-185`**.
+
+- **Before the app sends a card refund by itself, it asks whether the payment's
+  debts, taken together, are already covered** (ALP-1129,
+  `refundsBeyondDebtsOn`). Two $80.00 debts, one refunded twice, are $160.00
+  back: the second is held, never sent.
+- **Cover is a refund that**: Stripe lists now and counts; is marked on no slice;
+  no officer said paid none; and is placed by the owed figure on nothing, on this
+  row, or on a row bank-closed before it was recorded.
+- **It pays first any debt it could have been for that is still owed**
+  (`debtEnds`, one walk through Undo, failed-later and part-close rows). Only the
+  rest covers this row, and one refund never holds two rows. One fitting no
+  debt, or already counted by a cancellation that kept nothing, covers none.
+- The preflight first lists and records the payment's other captured charges:
+  one extra Stripe request each.
+- The reading takes the Payment row alone and writes nothing
+  (`INV-LOCK-001` to `INV-LOCK-003`). It names the refunds; the hold is
+  `INV-PAY-145`'s.
+- **An officer's Try the card again meets it too.** An answer in **Record the
+  Stripe refund** is their authority: that refund is not counted again.
+- **Limits:**
+  - What commits between this reading and Stripe's reply is not seen, including
+    another worker already past its own.
+  - Held though owed: goodwill of an earlier debt's amount on its charge, made
+    after that debt was paid and before this one was raised; and an unanswered
+    dashboard refund on another charge, until answered.
+  - A held row can read as owed when nothing is (`INV-PAY-185`).
+- Pinned by `card-refund-debts-covered.test.ts`,
+  `card-refund-debts-covered.realdb.test.ts` and
+  `card-refund-resend-preflight.test.ts`.
