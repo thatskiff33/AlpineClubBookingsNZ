@@ -39,18 +39,20 @@
  *   (refused for a suppressed address, or a bounce the mail provider reported
  *   for this very email after `SENT`; since #5469 a complaint marks no row, and
  *   a report about another email to the address leaves this row as it was).
- *   A bounce report clears `UNCONFIRMED`, since it says what became of the email.
- *   It cannot be sent again under the same key;
+ *   A report that names the row's own message clears `UNCONFIRMED`. A row cut
+ *   off mid-send normally stored no message id, so a report about that first
+ *   copy names no row and leaves the mark.
+ *   An `undeliverable` email cannot be sent again under the same key;
  * - `not-sent`: no row.
  * Told means `sent`, `unconfirmed` or `withheld`, and nothing else. A row an
  * officer's Try again requeued is `retrying` by its state, which says to wait
  * for the retry cron, and told by `isKeyedEmailRowTold`, which asks only
  * whether the member may have been told.
  */
-import { EmailHandoverState, EmailLogStatus } from "@prisma/client";
+import { EmailLogStatus, type EmailHandoverState } from "@prisma/client";
 
 import { replayInFlightWindowMs } from "@/lib/email/replay-in-flight";
-import { isReplayableFailedEmail } from "@/lib/email/retry-selection";
+import { firstCopyMayHaveArrived, isReplayableFailedEmail } from "@/lib/email/retry-selection";
 import { prisma } from "@/lib/prisma";
 
 export type KeyedEmailState = "sent" | "unconfirmed" | "withheld" | "retrying" | "undeliverable" | "not-sent";
@@ -70,8 +72,8 @@ export type KeyedEmailRowStatus = {
   handoverState: EmailHandoverState | null;
 };
 
-function readStatus({ status, attempts, lastAttemptAt, handoverState }: KeyedEmailRowStatus, now: Date): StatusReading {
-  const firstCopyMayHaveArrived = handoverState === EmailHandoverState.UNCONFIRMED;
+function readStatus(row: KeyedEmailRowStatus, now: Date): StatusReading {
+  const { status, attempts, lastAttemptAt } = row;
   switch (status) {
     case EmailLogStatus.SENT:
       return "sent";
@@ -80,11 +82,11 @@ function readStatus({ status, attempts, lastAttemptAt, handoverState }: KeyedEma
     // The rest say what became of the last copy; the mark is about the first.
     case EmailLogStatus.SKIPPED_NO_EMAILS:
     case EmailLogStatus.SKIPPED_NON_PRODUCTION:
-      return firstCopyMayHaveArrived ? "unconfirmed" : "withheld";
+      return firstCopyMayHaveArrived(row) ? "unconfirmed" : "withheld";
     case EmailLogStatus.FAILED:
-      return firstCopyMayHaveArrived ? "unconfirmed" : "failed";
+      return firstCopyMayHaveArrived(row) ? "unconfirmed" : "failed";
     case EmailLogStatus.BOUNCED:
-      return firstCopyMayHaveArrived ? "unconfirmed" : "undeliverable";
+      return firstCopyMayHaveArrived(row) ? "unconfirmed" : "undeliverable";
     default: {
       // A status added later fails to compile here until it is classified.
       const unclassified: never = status;

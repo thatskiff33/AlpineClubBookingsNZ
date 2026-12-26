@@ -467,7 +467,7 @@ For those, ask about the booking.
 | `held_by_environment_settings` | The site's environment settings stopped it; `blockReason` says which, and is empty for every other outcome except `unrecognised_state` |
 | `bounced_after_sending` | It was sent and came back |
 | `address_blocked_before_sending` | The address was already blocked, so it was not sent |
-| `bounced_or_address_blocked` | One of the last two; the row does not say which |
+| `bounced_or_address_blocked` | One of the last two; the row does not say which. An earlier send that was cut off may still have arrived |
 | `withheld_by_choice` | The booking's "No emails" switch was on, or whoever created the booking chose not to email the member. The row does not say which. An earlier send that was cut off may still have arrived |
 | `withheld_test_site` | This is a test site, which sends no mail |
 | `unrecognised_state` | A stored value this release does not know |

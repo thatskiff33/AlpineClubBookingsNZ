@@ -3800,7 +3800,8 @@ the row is the cron's while the cron can still replay it, and reads as
 stopped by a blocked address (ALP-1141). Any other `FAILED` row or a `BOUNCED`
 one is undeliverable; no row is never sent. The officers' routine offer alert
 says an `unconfirmed` email may or may not have been delivered, never that the
-offer was sent (`waitlist-offer-alert-note.ts`). Both the first attempt
+offer was sent (`waitlist-offer-alert-note.ts`), and waits while the row is
+recorded but not yet handed to the mail server (`isNeverHandedOver`). Both the first attempt
 and the sweep read the row again after their send, because a send can return
 without reaching the member: a suppressed address is recorded `BOUNCED`, and
 an empty or placeholder address is recorded nowhere. Told, the notice clears;
@@ -4800,8 +4801,9 @@ claim is guarded on `handoverState` as well, so that reading is never out of dat
 interrupted again is left `QUEUED`, and the next sweep flags it `UNCONFIRMED` as before.
 A Try again this job withholds for "No emails", or stops for a blocked address, before
 its claim leaves `handoverState` as it is, so the row still says the first copy may have
-arrived (ALP-1141). A bounce report about the email itself clears it
-(`markEmailBounced`): that email did not arrive.
+arrived (ALP-1141). A bounce report that names the row's own message clears it
+(`markEmailBounced`). A row cut off mid-send normally stored no message id, so a report
+about that first copy matches no row and the mark stays.
 
 Three templates are asked whether they are still wanted before this job sends them
 (`email/retry-still-wanted.ts`): `waitlist-offer`, `admin-email-complaint`

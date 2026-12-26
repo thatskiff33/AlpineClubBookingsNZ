@@ -13,6 +13,7 @@ import {
   HANDED_OVER,
   REPLAYABLE_FAILED_EMAIL_WHERE,
   emailRetryClaimWhere,
+  firstCopyMayHaveArrived,
 } from "@/lib/email/retry-selection";
 import { retireReplayableEmailRow, type RetiredEmailBodies } from "@/lib/email/retire-replayable";
 import { tagOutgoingEmail, type SentEmailIds } from "@/lib/email/provider-message-id";
@@ -80,6 +81,8 @@ async function retireBookingEmail(
  * (#5569, `INV-INT-043`): guarded on the row as this run read it, as the claim
  * is, so a row another run has claimed or settled since is left to it.
  * `true` only when this run's write landed; a failed or missed write is logged.
+ * No such write touches `handoverState` (ALP-1141): stopping this copy says
+ * nothing about an `UNCONFIRMED` first one.
  */
 async function settleUnclaimedRow(
   emailLog: Parameters<typeof emailRetryClaimWhere>[0],
@@ -173,7 +176,7 @@ async function recordReplayFailure({ emailLog, claim, err }: {
 }): Promise<void> {
   const errorMessage = err instanceof Error ? err.message : String(err);
   const newAttempts = claim.attempts;
-  const firstCopyMayHaveArrived = emailLog.handoverState === "UNCONFIRMED";
+  const mayHaveArrived = firstCopyMayHaveArrived(emailLog);
   logger.error({ err, emailLogId: emailLog.id, attempt: newAttempts }, "Email retry failed");
   const restored = await prisma.emailLog
     .updateMany({
@@ -185,7 +188,7 @@ async function recordReplayFailure({ emailLog, claim, err }: {
         attempts: newAttempts,
         lastAttemptAt: new Date(),
         errorMessage,
-        ...(firstCopyMayHaveArrived ? { handoverState: "UNCONFIRMED" as const } : {}),
+        ...(mayHaveArrived ? { handoverState: "UNCONFIRMED" as const } : {}),
         /*
           AND CLEAR THE ENVIRONMENT BLOCK REASON (#3035 review). This row may
           have been failed by the environment gate earlier — undeclared role,
@@ -225,7 +228,7 @@ async function recordReplayFailure({ emailLog, claim, err }: {
     await alertOfficersOfUndeliveredEmail({
       recipient: emailLog.to,
       templateName: emailLog.templateName,
-      ...(firstCopyMayHaveArrived ? { stranded: "unconfirmed" as const } : { attemptCount: newAttempts }),
+      ...(mayHaveArrived ? { stranded: "unconfirmed" as const } : { attemptCount: newAttempts }),
     });
   }
 }
@@ -437,8 +440,6 @@ export async function retryFailedEmails(): Promise<{
           // environment. See the failure branch below on why the block reason
           // must not persist past the thing it described.
           deliveryBlockReason: null,
-          // ALP-1141: `handoverState` is left alone, here and in the withhold
-          // below: stopping this copy says nothing about an UNCONFIRMED first.
         },
         "Failed to update suppressed email log during retry",
       );

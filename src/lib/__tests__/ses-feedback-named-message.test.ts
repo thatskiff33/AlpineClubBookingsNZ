@@ -670,7 +670,7 @@ describe("whether a waitlisted member was told (#5469)", () => {
     expect(isToldKeyedEmailState(offerState())).toBe(false);
   });
 
-  it("MUTATION: a bounce naming an offer email that may have arrived proves it did not (ALP-1141)", async () => {
+  it("MUTATION: a bounce that names the row's own message clears its may-have-arrived mark (ALP-1141)", async () => {
     Object.assign(byId("offer"), { status: EmailLogStatus.FAILED, attempts: 3, handoverState: "UNCONFIRMED", sentAt: null });
     expect(offerState()).toBe("unconfirmed");
 

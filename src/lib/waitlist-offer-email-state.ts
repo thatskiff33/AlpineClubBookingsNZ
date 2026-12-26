@@ -33,7 +33,7 @@ import {
   type KeyedEmailState,
 } from "@/lib/email/keyed-email-state";
 import { retireReplayableEmailRow } from "@/lib/email/retire-replayable";
-import { isReplayableFailedEmail } from "@/lib/email/retry-selection";
+import { isNeverHandedOver, isReplayableFailedEmail } from "@/lib/email/retry-selection";
 import { WAITLIST_OFFER_TEMPLATE_NAME } from "@/lib/email/waitlist-offer-template";
 import logger from "@/lib/logger";
 import { owedNoticeEventKey } from "@/lib/owed-notice/store";
@@ -107,6 +107,22 @@ const OFFER_EMAIL_ROW_SELECT = KEYED_EMAIL_ROW_SELECT;
 /** The offer email's state, read outside any transaction. */
 export function readOfferEmailState(bookingId: string, offeredAt: Date): Promise<OfferEmailState> {
   return readKeyedEmailState(offerEmailLogId(bookingId, offeredAt));
+}
+
+/**
+ * The offer email's state for the officers' alert, and whether its row was
+ * never handed over at all: nothing of it has gone, so the alert must not say
+ * it may have arrived (ALP-1141).
+ */
+export async function readOfferEmailForAlert(
+  bookingId: string,
+  offeredAt: Date,
+): Promise<{ state: OfferEmailState; neverHandedOver: boolean }> {
+  const row = await prisma.emailLog.findUnique({
+    where: { id: offerEmailLogId(bookingId, offeredAt) },
+    select: OFFER_EMAIL_ROW_SELECT,
+  });
+  return { state: offerEmailRowState(row), neverHandedOver: row !== null && isNeverHandedOver(row) };
 }
 
 /** Whether the offer email's row says the member was, or may have been, told; false for no row. */

@@ -12,7 +12,8 @@
  * payment link's first attempt does not: it decides from what the send
  * returned, as before #5433, revoking a link whose email was not delivered so
  * the job's next extension sends a fresh one (`split-guest-payment-link-notice.ts`);
- * - told (sent, or withheld by "No emails" or a non-production copy): settled;
+ * - told (sent, may already have arrived, or withheld by "No emails" or a
+ *   non-production copy): settled;
  * - held back by the installation's environment gate (an undeclared role, a
  *   misplaced capture transport): settled, as before #5433, because the gate
  *   writes that row to the retry ceiling and it waits in the email-failure

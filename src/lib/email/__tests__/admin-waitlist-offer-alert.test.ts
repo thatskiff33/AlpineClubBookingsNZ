@@ -57,6 +57,7 @@ describe("sendAdminWaitlistOfferAlert", () => {
     expect(note).toContain("A waitlist offer has been made to Ada Proof");
     expect(note).toContain("it may or may not have been delivered");
     expect(note).toContain("Check with the member before");
+    expect(note).toContain("If they do not have it, tell them about the offer yourself.");
     expect(note).not.toMatch(/has been sent|did not reach/);
   });
 

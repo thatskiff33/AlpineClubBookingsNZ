@@ -555,6 +555,14 @@ describe("the sweep's officers' alert (it says the offer email has been sent: re
     },
   );
 
+  it("MUTATION: waits while the offer email is recorded but not handed to the mail server: nothing has gone, and the stranded-email sweep will send it (ALP-1141)", async () => {
+    emailRow("QUEUED", 1, true, "PENDING");
+    const handle = ref(officersMarker);
+    await expect(sweep(OFFICERS, handle)).resolves.toBe("kept");
+    expect(send.officers).not.toHaveBeenCalled();
+    expect(handle.settle).not.toHaveBeenCalled();
+  });
+
   it("goes, saying the email was not delivered, when the offer email has no row and its notice has ended (an owner with no address): it does not wait every half hour", async () => {
     emailRow(null);
     db.owedNoticeFindUnique.mockResolvedValue(null);

@@ -1,4 +1,5 @@
-import { EmailHandoverState, EmailLogStatus } from "@prisma/client";
+import { EmailLogStatus } from "@prisma/client";
+import { firstCopyMayHaveArrived } from "@/lib/email/retry-selection";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { getEmailTemplateDefinition } from "@/lib/email-message-registry";
@@ -502,7 +503,7 @@ export async function getWithheldBookingEmailSummary(
       // exists, so a count that came back empty must not render "×0".
       count: group.count + (_count._all || 1),
       latestAt: !group.latestAt || (_max.createdAt && _max.createdAt > group.latestAt) ? _max.createdAt : group.latestAt,
-      earlierCopyMayHaveArrived: group.earlierCopyMayHaveArrived || handoverState === EmailHandoverState.UNCONFIRMED,
+      earlierCopyMayHaveArrived: group.earlierCopyMayHaveArrived || firstCopyMayHaveArrived({ handoverState }),
     });
   }
   const latestAts = [...byTemplate.values()]

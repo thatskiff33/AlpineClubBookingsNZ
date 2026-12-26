@@ -19,7 +19,7 @@ export function waitlistOfferAlertNote(memberName: string, outcome: WaitlistOffe
     case "sent":
       return `A waitlist offer has been sent to ${memberName}.`;
     case "unconfirmed":
-      return `A waitlist offer has been made to ${memberName}. ${mayOrMayNotHaveBeenDelivered("the offer email")} ${checkBeforeSendingAgain("the member", "anyone sends it again")}`;
+      return `A waitlist offer has been made to ${memberName}. ${mayOrMayNotHaveBeenDelivered("the offer email")} ${checkBeforeSendingAgain("the member", "anyone sends it again")} If they do not have it, tell them about the offer yourself.`;
     case "withheld":
       return `A waitlist offer has been made to ${memberName}, but its email was withheld because "No emails" was on for this booking, so they may not know about it. Turning emails back on does not send it: contact the member directly, or retract the offer.`;
     case "not-delivered":

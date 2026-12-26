@@ -98,11 +98,13 @@ import {
   isOfferEmailRowTold,
   isToldOfferEmailState,
   offerEmailLogId,
+  readOfferEmailForAlert,
   readOfferEmailState,
   readOfferEmailTold,
   retireOfferEmailIfReplayable,
   waitlistOfferEmailKey,
   waitlistOfferMovedOn,
+  type OfferEmailState,
 } from "@/lib/waitlist-offer-email-state";
 import { WAITLIST_NOTICE_SWEEP_AFTER_MS, waitlistOfferRestartCap } from "@/lib/waitlist-offer-window";
 import { restartWaitlistOfferWindow } from "@/lib/waitlist-offer-window-restart";
@@ -442,7 +444,9 @@ async function offerEmailStillOwed(marker: OwedNoticeMarker): Promise<boolean> {
  * The officers' routine offer alert, which states what became of the offer
  * email (sent, unconfirmed, withheld, or not delivered) and the deadline in force (round 2,
  * item 7). It waits only while that is not yet known: the email is the retry
- * cron's, or never sent and still owed (review L). Then it always goes, as it
+ * cron's, recorded but not yet handed to the mail server (that cron's sweep
+ * settles it: ALP-1141), or never sent and still owed (review L). The offer
+ * ending or the alert's own cut-off ends the wait. Then it always goes, as it
  * did before #5433, including when the email cannot reach the member or its
  * notice ended with no row (an owner with no address, say): the officers then
  * also get the "not sent" alert, which says what to do. Settled once an
@@ -456,10 +460,11 @@ async function alertOfficersOfOffer(notice: WaitlistOfferNotice, marker: OwedNot
     return "settled";
   }
   const log = { bookingId: notice.bookingId, job };
-  let state: Awaited<ReturnType<typeof offerEmailStateOf>>;
+  let state: OfferEmailState;
   try {
-    state = await offerEmailStateOf(marker);
-    if (state === "retrying") return "threw";
+    const email = await readOfferEmailForAlert(marker.subjectId, marker.eventAt);
+    state = email.state;
+    if (state === "retrying" || email.neverHandedOver) return "threw";
     if (state === "not-sent" && (await offerEmailStillOwed(marker))) return "threw";
   } catch (err) {
     logger.error({ err, ...log }, "Failed to send admin waitlist offer alert");

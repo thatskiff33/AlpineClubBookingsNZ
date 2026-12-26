@@ -9,9 +9,11 @@ import {
   EMAIL_RETRY_MAX_ATTEMPTS,
   FIRST_EMAIL_ATTEMPT,
   HANDED_OVER,
+  NEVER_HANDED_OVER,
   REPLAYABLE_FAILED_EMAIL_WHERE,
   RETAINS_REPLAYABLE_EMAIL_BODY,
   STRANDED_QUEUED_MAX_AGE_MS,
+  isNeverHandedOver,
 } from "./retry-selection";
 import { CHECK_FOR_A_NEWER_COPY } from "./withheld-next-step";
 
@@ -44,15 +46,6 @@ export function strandedQueuedAfterMs(): number {
 }
 
 const STRANDED_QUEUED_BATCH = 50;
-
-/**
- * A row recorded and never handed over: `PENDING`, and still at its first
- * attempt. The attempts matter while the previous release is draining: its
- * retry job claims a row the sweep handed back without moving it off
- * `PENDING`, and raises attempts as it does, so neither a sender that stalled
- * nor the sweep may take that row for one nobody has sent.
- */
-const NEVER_HANDED_OVER = { status: "QUEUED", handoverState: "PENDING", attempts: FIRST_EMAIL_ATTEMPT } as const;
 
 /**
  * A deferred row as its sender recorded it (`recordEmailAttempt`): one the
@@ -262,9 +255,7 @@ async function settleStrandedRow(row: StrandedRow, keepsBody: boolean, now: Date
     attempts: row.attempts,
     lastAttemptAt: row.lastAttemptAt,
   };
-  const neverHandedOver =
-    row.handoverState === NEVER_HANDED_OVER.handoverState && row.attempts === NEVER_HANDED_OVER.attempts;
-  const outcome: StrandedOutcome = !neverHandedOver
+  const outcome: StrandedOutcome = !isNeverHandedOver({ ...row, status: asRead.status })
     ? "unconfirmed"
     : isOwnerRetriedAlertTemplate(row.templateName)
       ? "released_to_owner"
