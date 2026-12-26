@@ -12,7 +12,7 @@ import { isPaymentRecoveryOperationExhausted } from "@/lib/payment-recovery-cons
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
- * #5535 (`INV-PAY-184`): A ROW ALREADY HELD FOR A PERSON, AND THE REFUND IT WAS HELD FOR FAILS.
+ * #5535 (`INV-PAY-185`): A ROW ALREADY HELD FOR A PERSON, AND THE REFUND IT WAS HELD FOR FAILS.
  *
  * One debt, two refunds. The first to fail raises a row, and the runner stops it, its tries spent, because the other refund
  * still counts: the officers are told to leave it while it does. When that one fails too, nothing new is owed, so
@@ -25,6 +25,8 @@ import { sameCardDebt } from "@/lib/refund-slice-evidence";
  *   in `lastError`, and the officers are told of it (`owed-on-held-row`). Only the words change. It is never put back on the
  *   queue: an officer may have paid it by bank already, before recording that here. So for a held row whose own slice the
  *   failure has just moved, and for a superseded intent's row, which keeps no plan.
+ *   "Owes more" is read from what is not sent yet, before the cap of what the payment has left to refund. A row that only that
+ *   cap made read nothing, and that names no refund to wait for, is not told of: it is on Stuck States, as before.
  * - A row with tries left needs neither: its next run finds the refund failed, and sends.
  * - A row a worker holds is not refused or waited for. If that run read Stripe before the failure, it either finds the
  *   refund refused in the ledger and sends, or holds the row and tells the officers to check a refund that by then shows failed.

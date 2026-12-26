@@ -1696,10 +1696,10 @@ async function resentTwice(debt: Debt) {
             // An older release's refund has no slice key, so where two debts share its metadata the one it counted on is moved.
             const moved = keyed || prefix !== "modify_dates_refund_" ? first : second;
             expect((await rowOf(moved.id)).allocationPlan).toMatchObject([{ stripeKeySuffix: "refused1", failedRefundIds: [made[0]!.id] }]);
-            // The second row read as paid, and has no tries left: the officers are told that it owes again too.
+            // The second row read as paid, and has no tries left: the officers are told, once, that it owes again too, and so does its text.
             expect(failedLaterDebts).toMatchObject(
               moved === first
-                ? [{ outcome: "re-planned", operationId: first.id, amountCents: OWED }, { outcome: "owed-where-counted", operationId: second.id, amountCents: OWED }]
+                ? [{ outcome: "re-planned", operationId: first.id, amountCents: OWED }, { outcome: "owed-on-held-row", operationId: second.id, amountCents: OWED }]
                 : [{ outcome: "re-planned-dead", operationId: second.id, amountCents: OWED }],
             );
           } else if (moment === "and the app's next run is the first to see it") {

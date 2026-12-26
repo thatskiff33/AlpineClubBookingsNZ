@@ -1,5 +1,5 @@
 /**
- * #5535 (`INV-PAY-184`): a row the app stopped for a person because another refund still counted, and that refund fails
+ * #5535 (`INV-PAY-185`): a row the app stopped for a person because another refund still counted, and that refund fails
  * (`card-refund-failed-later-held.ts`). Who is told, about which row, what the row says, and that nothing here puts a row
  * back on the queue. The real-PostgreSQL proof, in both orders, is `card-refund-earlier-key.realdb.test.ts`.
  */

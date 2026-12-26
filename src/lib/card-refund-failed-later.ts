@@ -36,7 +36,7 @@
  *   retried (`FailedLaterRefundHeldError`); a `replayed` refund is read back to
  *   its caller as refused, since the caller is that row's door or worker and
  *   moves it itself (`INV-PAY-128`'s refusal path).
- * - **The open row that alone can have sent it** (`INV-PAY-184`, `openSliceMadeFor`),
+ * - **The open row that alone can have sent it** (`INV-PAY-185`, `openSliceMadeFor`),
  *   whichever row the amounts counted it on: moved to its next key in the same way, so a
  *   door still finishing cannot close it on the failed refund. Where another refund had
  *   answered that debt and still pays it, and no other open row had counted the failed one,
@@ -53,10 +53,10 @@
  *   owes or owed the debt itself, so nothing new is raised (the audit log says
  *   why); a bank transfer on it, or two debts that could each have made the
  *   refund, is HELD for a person as below.
- * - **The row that may have sent it is being worked** (`INV-PAY-184`,
+ * - **The row that may have sent it is being worked** (`INV-PAY-185`,
  *   `rowSendingRefund`): refused or read as refused, as for an open row that counted it, whichever row the amounts
  *   counted the refund on. That row would otherwise close on it.
- * - **A debt refunded twice** (`INV-PAY-184`, `card-refund-debt-still-paid.ts`):
+ * - **A debt refunded twice** (`INV-PAY-185`, `card-refund-debt-still-paid.ts`):
  *   the app's own refund, whose reply was lost, and a dashboard refund that answered
  *   it. It is owed once both have failed, on one row. While one of them counts,
  *   or a row already owes the debt, the other's failure raises nothing. Where that row is

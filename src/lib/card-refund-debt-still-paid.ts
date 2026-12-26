@@ -21,7 +21,7 @@ import type { RefundAllocationSlice } from "@/lib/refund-allocation-plan";
 import { sameCardDebt } from "@/lib/refund-slice-evidence";
 
 /**
- * #5535 (`INV-PAY-184`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
+ * #5535 (`INV-PAY-185`): ONE CARD DEBT, TWO REFUNDS, AND ONE OF THEM FAILS.
  *
  * Stripe can make the app's own refund and lose its reply. An officer refunds the same amount in the Stripe dashboard,
  * and the debt closes on that one. The debt has then been paid twice, and it is owed again only once both have failed.

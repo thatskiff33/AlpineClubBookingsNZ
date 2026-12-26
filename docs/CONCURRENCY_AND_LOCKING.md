@@ -9666,7 +9666,7 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   own key is handed back to it as refused, and it moves its own row
   (`INV-PAY-128`'s refusal path). The same holds for the row that may have SENT
   the refund, whichever row the amounts counted it on (`rowSendingRefund`,
-  `INV-PAY-184`): while that row is mid-attempt or untouched nothing is decided,
+  `INV-PAY-185`): while that row is mid-attempt or untouched nothing is decided,
   so it cannot close on a refund that has failed. That includes the row's own
   run, when it is the first to read the failure in Stripe's list: its door, or a
   run that took its claim over, may be about to close it. The run fails and sends
@@ -9723,7 +9723,7 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   close on that row counts as well. The app's own refund and the
   dashboard refund that answered it can both fail, and an officer may have paid
   the first failure's row by bank.
-- **A debt refunded twice is decided in that same step** (`INV-PAY-184`): whether
+- **A debt refunded twice is decided in that same step** (`INV-PAY-185`): whether
   another refund still pays the debt, or a row already owes it
   (`failedRefundDebtStillPaid`), from the rows, refunds and answers already read
   under the lock. Whether the booking's money was worked out while both refunds
@@ -9754,7 +9754,7 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   row the first raised, so in either order one debt has at most one row that is
   sent.
 - **A row already held for a person is told that the refund it was held for has
-  failed too** (`tellOfHeldRows`, `INV-PAY-184`), last of the decisions and under
+  failed too** (`tellOfHeldRows`, `INV-PAY-185`), last of the decisions and under
   the same locks. It writes `lastError` alone, by compare-and-set on the row's
   status, attempts, next retry, plan and `lastError`; a lost write rolls the
   recording back, as above. Where the failure moves that row's own slice, the slice's
