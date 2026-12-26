@@ -9684,9 +9684,9 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   (`failedRefundDebtStillPaid`), from the rows, refunds and answers already read
   under the lock. Whether the booking's money was worked out while both refunds
   counted (`moneySizedSince`) is read after that, on the writer's client: the
-  booking's status and `CANCELLED` events, a group cancellation's stored refund
-  plan while this booking is still to be cancelled, its edits, hand-back tasks and
-  credits, and the payment's card refund rows and refunds. A single booking's
+  booking's status and `CANCELLED` events, whether a group cancellation is still to
+  cancel it (`groupCancelInProgress`), its edits, credits and hand-back tasks
+  written to since, and the payment's card refund rows and refunds. A single booking's
   cancellation, an approved refund request and an edit's review take the Payment
   row before they read what the payment has given back, so each either committed
   first and is seen, or waits and then reads the refund as failed. An edit
@@ -9695,8 +9695,13 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   ever taking it. So this asks for `lock(1)` first, without waiting
   (`tryAcquireGlobalLock`), and only where it would otherwise call the debt paid.
   Not obtained, one of them may be part way through: the refund is held for an
-  officer. Obtained, none is, and the next one waits for this commit and reads the
-  refund as failed. The cost is that any
+  officer. Obtained, none holds it, and the next one waits for this commit and
+  reads the refund as failed. A group's cancellation is not one transaction: it
+  marks the group cancelled under `lock(1)`, loads what the payments have given back
+  with no lock, sizes under `lock(1)` again and keeps the larger of the two figures,
+  then cancels each booking. So from the first of those until this booking is
+  cancelled the refund is held too, with or without a stored plan: a cancellation
+  that gives nothing back stores none. The cost is that any
   other holder of `lock(1)` at that moment, on any booking, holds this refund too.
   One delivery that reports several
   refunds failed decides them in one transaction, each knowing the others failed.

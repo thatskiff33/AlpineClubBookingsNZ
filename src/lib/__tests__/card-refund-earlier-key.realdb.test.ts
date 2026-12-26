@@ -819,12 +819,38 @@ async function resentTwice(debt: Debt) {
           const amountCents = 1_000;
           if (model === "bookingModification") await db.bookingModification.create({ data: { bookingId: debt.id, memberId: names.officerId, modificationType: "GUEST_REMOVE", previousData: {}, newData: {}, priceDiffCents: -amountCents, createdAt } });
           if (model === "memberCredit") await db.memberCredit.create({ data: { memberId: names.memberId, type: "BOOKING_MODIFICATION_REFUND", amountCents, description: "Synthetic credit", sourceBookingId: debt.id, createdAt } });
-          if (model === "manualRefundTask") await db.manualRefundTask.create({ data: { bookingId: debt.id, kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: `${debt.id}-review`, amountCents, reason: "Synthetic hand-back", createdAt } });
+          if (model === "manualRefundTask") await db.manualRefundTask.create({ data: { bookingId: debt.id, kind: "EDIT_FINANCIAL_REVIEW", occurrenceKey: `${debt.id}-review`, amountCents, reason: "Synthetic hand-back", createdAt, updatedAt: createdAt } });
           if (model === "paymentRefund") await db.paymentRefund.create({ data: { paymentId: debt.paymentId, paymentTransactionId: debt.chargeId, stripeRefundId: `re_${debt.id}_other`, amountCents, currency: "nzd", status: "succeeded", createdAt } });
           await fails(debt, provider, own.id);
           await sendAll(debt);
           expect([provider.made.length, has(provider), await owedNow(debt)], `since: ${since}`).toEqual([1, OWED, since ? [OWED] : []]);
         }
+      });
+
+      it.each([true, false])("holds 40.00 when the app's own fails after a hand-back dismissed before was put back on the queue for less while both counted, and owes nothing when it was not: put back %s", async (putBack) => {
+        const { debt, provider, own } = await refundedTwice("before");
+        const task = await db.manualRefundTask.create({ data: { bookingId: debt.id, kind: "CANCELLED_BOOKING_HAND_BACK", occurrenceKey: `${debt.id}-hand-back`, amountCents: CHARGED - OWED, reason: "Synthetic hand-back", status: "DISMISSED", createdAt: RAISED_AT, completedAt: RAISED_AT, updatedAt: RAISED_AT } });
+        // The reopen's own write (`reopenInTransaction`), at what the payment then has left.
+        if (putBack) await db.manualRefundTask.updateMany({ where: { id: task.id, status: "DISMISSED" }, data: { status: "OPEN", completedAt: null, amountCents: CHARGED - 2 * OWED } });
+        await fails(debt, provider, own.id);
+        await sendAll(debt);
+        expect([provider.made.length, has(provider), await owedNow(debt)]).toEqual([1, OWED, putBack ? [OWED] : []]);
+      });
+
+      it.each([
+        ["CANCELLED", true, [OWED]],
+        ["CANCELLED", false, []],
+        ["OPEN", true, []],
+      ] as const)("while a booking of a group that is %s, paid for by the organiser: %s, is not cancelled and no refund is stored for it, owes %j when the app's own fails", async (status, organiserSettled, owed) => {
+        const { debt, provider, own } = await refundedTwice("before");
+        const [host, group] = [`${debt.id}-host`, `${debt.id}-group`];
+        await createHistoryBooking(db, names, host, {});
+        await db.groupBooking.create({ data: { id: group, organiserBookingId: host, organiserMemberId: names.memberId, joinCode: group, paymentMode: organiserSettled ? "ORGANISER_PAYS" : "EACH_PAYS_OWN", status } });
+        if (organiserSettled) await db.groupBookingSettlement.create({ data: { id: `${debt.id}-settlement`, groupBookingId: group, source: "INTERNET_BANKING", status: "SUCCEEDED", amountCents: CHARGED } });
+        await db.booking.update({ where: { id: debt.id }, data: { parentBookingId: host, organiserSettled, status: "PAID" } });
+        await fails(debt, provider, own.id);
+        await sendAll(debt);
+        expect([provider.made.length, has(provider), await owedNow(debt)]).toEqual([1, OWED, owed]);
       });
 
       it.each([

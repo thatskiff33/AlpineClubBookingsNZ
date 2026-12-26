@@ -2,6 +2,7 @@ import { BookingEventType, BookingStatus, type Prisma } from "@prisma/client";
 
 import { raisedForSameDebt, refundTakingFreedSlice } from "@/lib/card-refund-debt-still-paid";
 import { tryAcquireGlobalLock } from "@/lib/global-lock-held";
+import { groupCancelInProgress } from "@/lib/group-cancel-in-progress";
 import { NOT_A_SETTLEMENT_MARKER_WHERE } from "@/lib/manual-settlement-reversal-event";
 import { CARD_REFUND_OPERATION_WHERE, isOpenCardRefundOperationStatus, parseRefundAllocationPlan } from "@/lib/open-card-refund-owed";
 import { cardRefundFailedLaterRefundId, cardRefundStillOwedSource } from "@/lib/payment-recovery-keys";
@@ -23,7 +24,9 @@ import { madeRefundIdsOfPlan } from "@/lib/refund-slice-evidence";
  * failed. A single booking's cancellation, an approved refund request and an edit's review take the Payment row, which the
  * caller holds, before they read that. An edit (`refundableCashForModification`) and a bank-settled group's cancellation
  * (`group-cancel.ts`) read it under `lock(1)` alone and take the Payment row later or never, so this takes that key as
- * well, without waiting: held elsewhere, one of them may be part way through on this booking, and the answer is yes.
+ * well, without waiting: held elsewhere, one of them may be part way through on this booking, and the answer is yes. The
+ * group's reads part of it before that, and lets go of the key more than once before it cancels this booking, so the
+ * answer is yes from when it marks the group cancelled until then.
  *
  * It errs towards yes: a yes that was not needed costs an officer a look, and a wrong no loses the member money.
  */
@@ -36,17 +39,14 @@ export async function moneySizedSince(
   const cancellations = await tx.bookingEvent.findMany({ where: { bookingId, type: BookingEventType.CANCELLED, ...NOT_A_SETTLEMENT_MARKER_WHERE }, select: { occurredAt: true } });
   if (cancellations.some(({ occurredAt }) => occurredAt >= since)) return true;
   // The event is best effort on some doors, so a cancelled booking with none is read as cancelled since.
-  const booking = await tx.booking.findUnique({
-    where: { id: bookingId },
-    select: { status: true, organiserSettled: true, parentBooking: { select: { groupBookingAsOrganiser: { select: { settlement: { select: { refundPlan: true } } } } } } },
-  });
+  const booking = await tx.booking.findUnique({ where: { id: bookingId }, select: { status: true, organiserSettled: true, parentBookingId: true } });
   if (booking?.status === BookingStatus.CANCELLED && cancellations.length === 0) return true;
-  // A group's cancellation stores what each child gets back, then cancels them one by one: this one is sized, and still to go.
-  const groupPlan = booking?.organiserSettled ? (booking.parentBooking?.groupBookingAsOrganiser?.settlement?.refundPlan ?? null) : null;
-  if (groupPlan !== null && booking?.status !== BookingStatus.CANCELLED) return true;
+  // A group's cancellation claims only the bookings its organiser paid for. It can have sized this one at nothing, which it does not store.
+  if (booking?.organiserSettled && (await groupCancelInProgress(tx, booking))) return true;
   if ((await tx.bookingModification.count({ where: { bookingId, createdAt: made } })) > 0) return true;
-  // One raised before can be settled since for less, on what the payment then had left.
-  if ((await tx.manualRefundTask.count({ where: { bookingId, OR: [{ createdAt: made }, { completedAt: made }] } })) > 0) return true;
+  // One raised before can be settled since, or put back on the queue, for less, on what the payment then had left. A reopen clears
+  // `completedAt`, so any write to it since counts.
+  if ((await tx.manualRefundTask.count({ where: { bookingId, updatedAt: made } })) > 0) return true;
   if ((await tx.memberCredit.count({ where: { sourceBookingId: bookingId, createdAt: made } })) > 0) return true;
   const rows = await tx.paymentRecoveryOperation.findMany({
     where: { paymentId, ...CARD_REFUND_OPERATION_WHERE },

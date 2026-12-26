@@ -190,18 +190,19 @@ it("MUTATION: a row raised for the same debt is told by its charge and amount", 
 
 describe("whether the booking's money was worked out while the refund counted", () => {
   const SINCE = at(10);
-  type Made = { createdAt: Date; completedAt?: Date };
-  type Reads = { free?: boolean; cancelled?: Date[]; reversed?: Date[]; status?: string; groupPlan?: object | null; edits?: Made[]; tasks?: Made[]; credits?: Made[]; rows?: PaymentRecoveryOperation[]; refunds?: Array<Made & { stripeRefundId: string; status: string }> };
+  type Made = { createdAt: Date; updatedAt?: Date };
+  type Reads = { free?: boolean; cancelled?: Date[]; reversed?: Date[]; status?: string; group?: "OPEN" | "CANCELLED"; organiserSettled?: boolean; edits?: Made[]; tasks?: Made[]; credits?: Made[]; rows?: PaymentRecoveryOperation[]; refunds?: Array<Made & { stripeRefundId: string; status: string }> };
   /** Each read answers by the dates it asks for, so one that stops asking for them fails here. */
   type Dates = Partial<Record<keyof Made, { gte: Date }>>;
-  const fits = (each: Made, where: Dates) => (["createdAt", "completedAt"] as const).every((key) => where[key] === undefined || (each[key] !== undefined && each[key] >= where[key].gte));
-  const asked = <T extends Made>(all: T[], where: Dates & { OR?: Dates[] }) => all.filter((each) => fits(each, where) && (where.OR === undefined || where.OR.some((either) => fits(each, either))));
+  const fits = (each: Made, where: Dates) => (["createdAt", "updatedAt"] as const).every((key) => where[key] === undefined || (each[key] !== undefined && each[key] >= where[key].gte));
+  const asked = <T extends Made>(all: T[], where: Dates) => all.filter((each) => fits(each, where));
   const counts = (all: Made[]) => ({ count: async ({ where }: { where: Dates }) => asked(all, where).length });
-  const sized = ({ free = true, cancelled = [], reversed = [], status = "PAID", groupPlan, edits = [], tasks = [], credits = [], rows = [], refunds = [] }: Reads, since: Date | null = SINCE) => {
+  const sized = ({ free = true, cancelled = [], reversed = [], status = "PAID", group, organiserSettled = group !== undefined, edits = [], tasks = [], credits = [], rows = [], refunds = [] }: Reads, since: Date | null = SINCE) => {
     const tx = {
       $queryRaw: async () => [{ acquired: free }],
       bookingEvent: { findMany: async ({ where }: { where: object }) => [...cancelled, ...("NOT" in where || "OR" in where || "AND" in where ? [] : reversed)].map((occurredAt) => ({ occurredAt })) },
-      booking: { findUnique: async () => ({ status, organiserSettled: groupPlan !== undefined, parentBooking: groupPlan === undefined ? null : { groupBookingAsOrganiser: { settlement: { refundPlan: groupPlan } } } }) },
+      booking: { findUnique: async () => ({ status, organiserSettled, parentBookingId: group ? "b-host" : null }) },
+      groupBooking: { findUnique: async ({ where }: { where: { organiserBookingId: string } }) => (group && where.organiserBookingId === "b-host" ? { status: group } : null) },
       bookingModification: counts(edits),
       manualRefundTask: counts(tasks),
       memberCredit: counts(credits),
@@ -219,20 +220,21 @@ describe("whether the booking's money was worked out while the refund counted", 
 
   it("MUTATION: is no for what was worked out before the refund was recorded, or a reversed cash payment", async () => {
     const before = { createdAt: at(9) };
-    expect(await sized({ edits: [before], tasks: [{ ...before, completedAt: at(9) }, before], credits: [before], refunds: [{ ...before, stripeRefundId: "re_other", status: "succeeded" }] })).toBe(false);
+    expect(await sized({ edits: [before], tasks: [{ ...before, updatedAt: at(9) }], credits: [before], refunds: [{ ...before, stripeRefundId: "re_other", status: "succeeded" }] })).toBe(false);
     expect(await sized({ reversed: [at(11)] })).toBe(false);
-    expect(await sized({ groupPlan: null })).toBe(false); // settled by its organiser, and nobody is cancelling the group
-    expect(await sized({ groupPlan: { "b-1": 4_000 }, cancelled: [at(5)], status: "CANCELLED" })).toBe(false);
+    expect(await sized({ group: "OPEN" })).toBe(false); // settled by its organiser, and nobody is cancelling the group
+    expect(await sized({ group: "CANCELLED", organiserSettled: false })).toBe(false); // paid for by its own member: the group's cancellation leaves it alone
+    expect(await sized({ group: "CANCELLED", cancelled: [at(5)], status: "CANCELLED" })).toBe(false);
   });
 
   it.each<[string, Reads]>([
     ["a cancellation since", { cancelled: [at(11)], status: "CANCELLED" }],
     ["a cancelled booking with no event to date it", { status: "CANCELLED" }],
     ["a booking change part way through", { free: false }],
-    ["a group's cancellation that has stored its refunds and not yet cancelled this booking", { groupPlan: { "b-1": 4_000 } }],
+    ["a group's cancellation that has not yet cancelled this booking, whether or not it has stored a refund", { group: "CANCELLED" }],
     ["an edit since", { edits: [{ createdAt: SINCE }] }],
-    ["money handed to a person since", { tasks: [{ createdAt: SINCE }] }],
-    ["money handed to a person before, and settled since", { tasks: [{ createdAt: at(9), completedAt: SINCE }] }],
+    ["money handed to a person since", { tasks: [{ createdAt: SINCE, updatedAt: SINCE }] }],
+    ["money handed to a person before, and settled or put back for less since", { tasks: [{ createdAt: at(9), updatedAt: SINCE }] }],
     ["account credit given since", { credits: [{ createdAt: SINCE }] }],
     ["a cancellation's card refund still open with no plan", { rows: [open({ allocationPlan: null })] }],
     ["an open card refund planned for less than it owed", { rows: [open({ allocationPlan: [slice("re_dash")], amountCents: OWED + 1 })] }],
