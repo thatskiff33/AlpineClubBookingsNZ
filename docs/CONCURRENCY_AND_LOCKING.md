@@ -9809,7 +9809,10 @@ and the debt's writes come last, on `PaymentRecoveryOperation`:
   status, attempts, next retry, plan and `lastError`; a lost write rolls the
   recording back, as above. Where the failure moves that row's own slice, the slice's
   compare-and-set comes first in the same transaction, on the same columns, and
-  leaves `lastError` to this one. A held equal debt that owes more than before the
+  leaves `lastError` to this one. Where the whole delivery leaves another refund
+  paying that slice, so that nothing is owed on the row, this one still says there
+  that the refund failed and names the refund that pays it, by the same
+  compare-and-set. A held equal debt that owes more than before the
   delivery, because the refunds left now pay others, is written too: the payment is
   read once before the first decision and once after the last, under the same
   Payment row lock. It never re-arms the row, because an officer may
@@ -9835,9 +9838,10 @@ It waits for no advisory key. `lock(1)` comes before the Payment row in the orde
 so it is only tried (#5535, `INV-LOCK-002`). That is safe on two conditions, and
 this writer meets both. The try never waits. And once it succeeds this transaction
 holds `lock(1)` and can still wait, so everything it waits for from then on
-(`PaymentRecoveryOperation` rows; the voided notes' links are `NOWAIT`) comes after
-both in the order: nobody holding one of those rows waits for `lock(1)` or for the
-Payment row. It moves no booking status or
+(`PaymentRecoveryOperation` rows, and the `CardRefundDashboardAnswer` rows of the next
+refund that the same delivery reports failed; the voided notes' links are `NOWAIT`)
+comes after both in the order: nobody holding one of those rows waits for `lock(1)`
+or for the Payment row. It moves no booking status or
 capacity, and every other writer
 of that row takes the Payment row before it - "Paid another way" (`lock(1)`,
 then the Payment row, then its claim) - or touches only the row (the runner's
