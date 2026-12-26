@@ -269,7 +269,8 @@ club confirms what, if anything, is left to pay. An admin gets a log entry for
 that case. A booking with no applied credit is unchanged — the conditional
 sentence above renders exactly as before.
 
-When the Xero module is off and you invoice by hand, the "Whole-lodge booking
+When the Xero module is off, or its setting could not be read at approval, and
+you invoice by hand, the "Whole-lodge booking
 needs a manual invoice" alert quotes the same netted amount the member was asked
 to transfer, so invoice what the alert says rather than the booking's price.
 
