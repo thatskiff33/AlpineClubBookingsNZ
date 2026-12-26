@@ -2161,6 +2161,26 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             expect(await childStatuses()).toEqual(["CANCELLED", "PAYMENT_PENDING", "CANCELLED"]);
           });
 
+          it("a run that stalled with A's lines built, on a row a later run now bills B from: it writes nothing over B and asks Xero for nothing", async () => {
+            await invoiceQueuedForTheFirstJoiner();
+            const queued = await createRow();
+            const stalledRunWakes = await workerHeldWithItsLinesBuilt();
+            // An officer has marked it failed and retried it, and B has taken A's place at the same total.
+            vi.setSystemTime(new Date(Date.now() + 16 * 60_000));
+            await prisma.xeroSyncOperation.update({ where: { id: queued.id }, data: { status: "PENDING", startedAt: null, requestPayload: queued.requestPayload as object } });
+            await leaves(CHILD_A)();
+            await child(CHILD_B, "CONFIRMED", 4_500);
+            await billable(CHILD_B, 4_500);
+            const laterRunRaises = await workerHeldWithItsLinesBuilt();
+            const named = (await createRow()).requestPayload;
+            expect(named).toMatchObject({ namedChildBookingIds: [CHILD_B] });
+
+            expect(await stalledRunWakes()).not.toHaveBeenCalled();
+            expect((await createRow()).requestPayload).toEqual(named);
+            expect(await laterRunRaises()).toHaveBeenCalledTimes(1);
+            expect((await createRow()).requestPayload).toMatchObject({ childBookingIds: [CHILD_B] });
+          });
+
           /** A and B claimed by a card press now waiting for Stripe to fail it, then asked for by bank transfer in a second window. */
           async function cardPressAboutToFailBesideABankTransfer() {
             await twoJoinersToSettle({ earlier: false });

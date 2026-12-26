@@ -107,6 +107,8 @@ const mocks = vi.hoisted(() => {
     transactionDepth: 0,
     // #4919: the owed-email marker written to the RUNNING row.
     opUpdateMany: vi.fn(),
+    /** ALP-1144: the full request, stored only while the run holds its row. */
+    storeRequest: vi.fn<(args: unknown) => Promise<{ count: number }>>(async () => ({ count: 1 })),
     // #4525 (ALP-437): the combined invoice's export manifest, recorded and released.
     recordManifest: vi.fn(),
     releaseManifest: vi.fn(),
@@ -139,7 +141,9 @@ vi.mock("@/lib/prisma", () => ({
     // #2258: the withheld-send audit row for the organiser's settlement invoice.
     emailLog: { create: mocks.emailLogCreate },
     season: { findFirst: vi.fn().mockResolvedValue(null) },
-    xeroSyncOperation: { update: vi.fn(), updateMany: mocks.opUpdateMany },
+    xeroSyncOperation: {
+      updateMany: (args: { data: Record<string, unknown> }) => ("requestPayload" in args.data ? mocks.storeRequest(args) : mocks.opUpdateMany(args)),
+    },
     // #4042: the organiser's hand-back the blocked VOID alert points at; none by default.
     manualRefundTask: { aggregate: handBackAggregate },
   },
@@ -1524,6 +1528,16 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
       await run().catch(() => undefined);
       expect(mocks.nameJoiners).not.toHaveBeenCalled();
       expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+    });
+
+    it("a run whose row another run has since taken stores no request, asks Xero for nothing and records no outcome", async () => {
+      mocks.storeRequest.mockResolvedValueOnce({ count: 0 });
+      mocks.settlementFindUnique.mockResolvedValue(settlement(GroupBookingStatus.OPEN));
+      await expect(createXeroInvoiceForGroupSettlement("settle-1", { syncOperation: xeroClaim("op-1") })).resolves.toBeNull();
+      expect(mocks.storeRequest).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "op-1", status: "RUNNING", startedAt: TEST_XERO_CLAIMED_AT } }));
+      expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
+      expect(mocks.completeSync).not.toHaveBeenCalled();
+      expect(mocks.failSync).not.toHaveBeenCalled();
     });
 
     it("names nobody on a row a later attempt has replaced", async () => {

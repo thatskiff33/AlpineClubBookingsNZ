@@ -146,7 +146,7 @@ vi.mock("@/lib/prisma", () => ({
     // #5204: the engine also reads overpayment slices and their returns. None here.
     memberCreditCashAllocation: { groupBy: async () => [], findMany: async () => [], findUnique: async () => null, count: async () => 0 },
     memberCreditCashReturn: { groupBy: async () => [], findMany: async () => [] },
-    xeroSyncOperation: { update: mocks.xeroSyncOperationUpdate, findMany: mocks.xeroSyncOperationFindMany },
+    xeroSyncOperation: { update: mocks.xeroSyncOperationUpdate, updateMany: async () => ({ count: 1 }), findMany: mocks.xeroSyncOperationFindMany },
     membershipSubscriptionCharge: {
       findUnique: mocks.chargeFindUnique,
       update: mocks.chargeUpdate,

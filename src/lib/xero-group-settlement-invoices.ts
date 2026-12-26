@@ -62,7 +62,7 @@ import { alertGroupSettlementInvoice } from "@/lib/group-settlement-invoice-aler
 import { clubFormatValues } from "@/lib/club-format-server";
 import { providerAmountToCents } from "@/lib/money-provider-amount";
 import { formatCents } from "@/lib/utils";
-import type { XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
+import { ownRunningClaim, type XeroOperationClaim } from "@/lib/xero-operation-outcome-guard";
 import { LOCK1_HOLDER_TRANSACTION_BUDGET } from "@/lib/db-transaction";
 import { recordCombinedGroupInvoiceManifest } from "@/lib/member-money/doors";
 
@@ -464,10 +464,12 @@ export async function createXeroInvoiceForGroupSettlement(
   const requestPayload = { invoices: [buildInvoice(contactId)], ...lines.operationRecord };
 
   if (operationClaim) {
-    await prisma.xeroSyncOperation.update({
-      where: { id: operationClaim.id },
+    // ALP-1144: only while this run holds the row. One that lost it writes nothing over the next run's joiners, and asks Xero for nothing.
+    const stored = await prisma.xeroSyncOperation.updateMany({
+      where: { id: operationClaim.id, ...ownRunningClaim(operationClaim) },
       data: { requestPayload: sanitizeForJson(requestPayload) },
     });
+    if (stored.count === 0) return null;
   } else {
     const operation = await startXeroSyncOperation({
       direction: "OUTBOUND",
