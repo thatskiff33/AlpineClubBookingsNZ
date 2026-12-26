@@ -5,6 +5,7 @@ import {
   groupSettlementReapDeadline,
   groupSettlementReleaseDeadline,
   joinerHasHadTheirTime,
+  latestClaim,
 } from "@/lib/group-settlement-clean-up";
 
 const START = new Date("2026-08-01T00:00:00.000Z");
@@ -38,10 +39,10 @@ describe("when the clean-up may release a settlement's beds", () => {
 
 describe("whether a joiner has had their own time", () => {
   const settlement = { updatedAt: START };
-  const asked = (status: "FAILED" | "REFUNDED", joinedAfter: number, changedAfter: number, nowAfter: number) =>
-    joinerHasHadTheirTime({ createdAt: after(joinedAfter), updatedAt: after(changedAfter) }, { ...settlement, status }, { checkIn: FAR_OFF, now: after(nowAfter) });
+  const asked = (status: "FAILED" | "REFUNDED", joinedAfter: number, placedAfter: number, nowAfter: number) =>
+    joinerHasHadTheirTime({ createdAt: after(joinedAfter), groupPlaceSince: after(placedAfter), updatedAt: after(400) }, { ...settlement, status }, { checkIn: FAR_OFF, now: after(nowAfter) });
 
-  it.each(["FAILED", "REFUNDED"] as const)("%s: 48 hours since their booking last changed, however old the settlement", (status) => {
+  it.each(["FAILED", "REFUNDED"] as const)("%s: 48 hours since they were last given back or approved, however old the settlement and whatever was saved since", (status) => {
     expect(asked(status, -1, 100, 147)).toBe(false);
     expect(asked(status, -1, 100, 148)).toBe(true);
   });
@@ -50,6 +51,25 @@ describe("whether a joiner has had their own time", () => {
     expect(asked("FAILED", 0, 0, 48)).toBe(true);
     expect(asked("REFUNDED", 0, 0, 500)).toBe(false);
   });
+
+  it("goes by the booking's last save when nothing says when they came to be there", () => {
+    const unstamped = { createdAt: START, groupPlaceSince: null, updatedAt: after(10) };
+    const hadTheirTime = (nowAfter: number) =>
+      joinerHasHadTheirTime(unstamped, { ...settlement, status: "FAILED" }, { checkIn: FAR_OFF, now: after(nowAfter) });
+    expect([hadTheirTime(57), hadTheirTime(58)]).toEqual([false, true]);
+  });
+});
+
+/** ALP-1164: the clock on the beds a group holds. */
+it("the latest claim is the latest of the claims, not of the saves since", () => {
+  expect(latestClaim([])).toBeNull();
+  expect(
+    latestClaim([
+      { groupPlaceSince: after(1), updatedAt: after(90) },
+      { groupPlaceSince: after(5), updatedAt: after(5) },
+      { groupPlaceSince: null, updatedAt: after(3) },
+    ])
+  ).toEqual(after(5));
 });
 
 it("a claim is moments old for two hours", () => {

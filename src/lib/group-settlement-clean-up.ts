@@ -111,6 +111,31 @@ export function claimsWithNoSettlementWhere(now: Date) {
   } satisfies Prisma.GroupBookingWhereInput;
 }
 
+/** What `groupPlaceSince` reads. */
+export const GROUP_PLACE_SELECT = { groupPlaceSince: true, updatedAt: true } as const satisfies Prisma.BookingSelect;
+
+type GroupPlace = { groupPlaceSince: Date | null; updatedAt: Date };
+
+/**
+ * ALP-1164: when a joiner came to stand where they do in the group: joined, bed
+ * claimed or given back, approved or given a capacity hold by an officer, or first
+ * charged for a free place (the trigger's own comments say when). Never `updatedAt`
+ * once that is known: any save moves it, so a new arrival time would restart the wait.
+ * A database trigger keeps the column; a joiner not saved since it was added has
+ * none, and `updatedAt` is then the best there is.
+ */
+function groupPlaceSince(joiner: GroupPlace): Date {
+  return joiner.groupPlaceSince ?? joiner.updatedAt;
+}
+
+/** When the last of these beds was claimed, or null when there are none. Hand it `OWING_CHILD_WHERE` joiners only. */
+export function latestClaim(holdingBeds: GroupPlace[]): Date | null {
+  return holdingBeds.map(groupPlaceSince).reduce<Date | null>(
+    (latest, claimedAt) => (latest && latest >= claimedAt ? latest : claimedAt),
+    null
+  );
+}
+
 /** A press claims the beds before it writes to the settlement, which is still on its old clock. */
 export function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
   return claimedAt !== null && now.getTime() < claimedAt.getTime() + MIN_GRACE_MS;
@@ -118,20 +143,20 @@ export function claimedMomentsAgo(claimedAt: Date | null, now: Date): boolean {
 
 /**
  * Whether a PAYMENT_PENDING joiner of an expired FAILED or REFUNDED settlement
- * has had their own time: a full window since their booking last changed. The row
- * keeps its old clock while people go on joining the group (ALP-1126, and
- * ALP-1144 for a FAILED one), so on the settlement's deadline alone someone who
- * joined an hour ago would be cancelled at the next run.
+ * has had their own time: a full window since `groupPlaceSince`. The row keeps its
+ * old clock while people go on joining the group (ALP-1126, and ALP-1144 for a FAILED one), so on the
+ * settlement's deadline alone someone who joined an hour ago would be cancelled at
+ * the next run.
  *
  * A REFUNDED row also needs them to have joined before its clock last started:
  * it stays REFUNDED for good, so joining after that is joining a group whose
  * organiser has yet to be asked for them.
  */
 export function joinerHasHadTheirTime(
-  joiner: { createdAt: Date; updatedAt: Date },
+  joiner: GroupPlace & { createdAt: Date },
   settlement: { status: PaymentStatus; updatedAt: Date },
   { checkIn, now }: { checkIn: Date; now: Date }
 ): boolean {
   if (settlement.status === PaymentStatus.REFUNDED && joiner.createdAt >= settlement.updatedAt) return false;
-  return now >= groupSettlementReapDeadline(joiner.updatedAt, checkIn);
+  return now >= groupSettlementReapDeadline(groupPlaceSince(joiner), checkIn);
 }

@@ -50,6 +50,10 @@
  * handed back just before its deadline, and a joiner claimed as the worker builds
  * an invoice that does not name them; and that Stuck States counts a group exactly
  * when a clean-up run then acts on it, or keeps it for a person.
+ *
+ * ALP-1164: a save that does not move a joiner on (an arrival time) leaves the
+ * clean-up's waits alone, and a claim, a give-back, an officer's approval or hold, or
+ * a free place's first charge restarts them, by the trigger that stamps `groupPlaceSince`, which only a real database runs.
  */
 import type { PrismaClient } from "@prisma/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -285,6 +289,14 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           totalPriceCents: cents,
           finalPriceCents: cents,
         },
+      });
+    }
+
+    /** Backdates a joiner. The trigger keeps `groupPlaceSince` to itself, so it is off for this one write. */
+    async function placedInTheGroup(id: string, data: { createdAt?: Date; updatedAt: Date; groupPlaceSince: Date | null }) {
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL session_replication_role = replica`;
+        await tx.booking.update({ where: { id }, data });
       });
     }
 
@@ -758,7 +770,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
       const reapAt = new Date();
       const threeDaysAgo = new Date(reapAt.getTime() - 3 * 24 * 60 * 60 * 1000);
       await prisma.$executeRaw`UPDATE "GroupBookingSettlement" SET "updatedAt" = ${threeDaysAgo} WHERE id = ${SETTLEMENT_ID}`;
-      await prisma.booking.update({ where: { id: CHILD_A }, data: { updatedAt: threeDaysAgo } });
+      await placedInTheGroup(CHILD_A, { updatedAt: threeDaysAgo, groupPlaceSince: threeDaysAgo });
 
       const fence = () =>
         prisma.$transaction((tx) =>
@@ -1385,7 +1397,11 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           (await prisma.booking.findMany({ where: { id: { in: [CHILD_A, CHILD_B, CHILD_C] } }, orderBy: { id: "asc" }, select: { status: true } })).map((row) => row.status);
         const settlementRows = () => prisma.groupBookingSettlement.count({ where: { groupBookingId: GROUP_ID } });
         /** Joined before the club took any money: `@default(now())` is the machine's clock, not the frozen one. */
-        const joinedAt = (id: string, at: Date) => prisma.booking.update({ where: { id }, data: { createdAt: at, updatedAt: at } });
+        const joinedAt = (id: string, at: Date) => placedInTheGroup(id, { createdAt: at, updatedAt: at, groupPlaceSince: at });
+        /** Given back, then claimed by a press, as the settle writes it: a joiner already CONFIRMED is never claimed again. */
+        const claimed = async (db: Pick<PrismaClient, "booking">, id: string) => {
+          for (const status of ["PAYMENT_PENDING", "CONFIRMED"] as const) await db.booking.update({ where: { id }, data: { status, updatedAt: new Date() } });
+        };
         const LONG_AGO = new Date(Date.parse(FROZEN_TEST_CLOCK_BASE_ISO) - 30 * 86_400_000);
 
         /** Stripe fails the next press once it has claimed its joiners; `fail` lets the failure through. */
@@ -1812,7 +1828,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           hoursLater(72);
 
           const [run] = await raceBehindLockOne([cleanUp], 1, "The clean-up should queue on lock(1).", async (tx) => {
-            await tx.booking.update({ where: { id: CHILD_B }, data: { status: "CONFIRMED", updatedAt: new Date() } });
+            await claimed(tx, CHILD_B);
           });
 
           expect(run).toMatchObject({ status: "fulfilled", value: { reaped: 0 } });
@@ -1867,7 +1883,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
           await claimedThenStopped();
           hoursLater(49);
           await raceBehindLockOne([cleanUp], 1, "The clean-up should queue on lock(1).", async (tx) => {
-            await tx.booking.update({ where: { id: CHILD_A }, data: { status: "CONFIRMED", updatedAt: new Date() } });
+            await claimed(tx, CHILD_A);
           });
           expect(await childStatuses()).toEqual(["CONFIRMED", "CONFIRMED"]);
         });
@@ -2281,7 +2297,7 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             await prisma.groupBookingSettlement.update({ where: { id: SETTLEMENT_ID }, data: { status: "FAILED" } });
             await joinedAt(CHILD_A, LONG_AGO);
             hoursLater(71);
-            await joinedAt(CHILD_B, new Date());
+            await claimed(prisma, CHILD_B);
           };
           const joinedAFailedGroup = async () => {
             await joins(prisma, CHILD_C, 2_000);
@@ -2350,6 +2366,159 @@ let savedModuleSettings: { xeroIntegration: boolean; internetBankingPayments: bo
             expect(run.heldForStartedStay).toBe(expected === "kept" ? 1 : 0);
             expect((await bedsAndBill()) !== before).toBe(expected === "work");
             expect(await countedOverdue()).toBe(expected === "kept" ? 1 : 0);
+          });
+
+          describe("ALP-1164: a joiner's booking is saved, and the clean-up's waits run on from the last thing that moved the joiner on", () => {
+            type Step = () => Promise<unknown>;
+            /** What happens, the group it happens in and at which hour, and the hour the clean-up then acts and what it leaves. */
+            type WaitCase = [what: string, group: Step, happensAt: number, happens: Step, dueAt: number, after: string[]];
+            const savesArrivalTime = (id: string): Step => () => prisma.booking.update({ where: { id }, data: { expectedArrivalTime: "18:30", updatedAt: new Date() } });
+            /** As a joiner stood before the column was added. */
+            const notStampedYet = (id: string, updatedAt: Date) => placedInTheGroup(id, { updatedAt, groupPlaceSince: null });
+            const claimedBeforeTheRelease = async () => {
+              await claimedThenStopped();
+              await notStampedYet(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
+            };
+            const releasedBeforeTheRelease = async () => {
+              await paymentFailedLongAgo();
+              await notStampedYet(CHILD_A, LONG_AGO);
+              await notStampedYet(CHILD_B, LONG_AGO);
+            };
+            const costs = (id: string, finalPriceCents: number): Step => () => prisma.booking.update({ where: { id }, data: { finalPriceCents, updatedAt: new Date() } });
+            const namesTheTime: Step = () => prisma.booking.update({ where: { id: CHILD_A }, data: { groupPlaceSince: new Date(), updatedAt: new Date() } });
+            const onlyAFreeJoinerClaimed = async () => {
+              await child(CHILD_A, "CONFIRMED", 0);
+              await joinedAt(CHILD_A, new Date(FROZEN_TEST_CLOCK_BASE_ISO));
+            };
+            const freeJoinerBehindAFailedPayment = async () => {
+              await onlyAFreeJoinerClaimed();
+              await prisma.groupBookingSettlement.create({
+                data: { id: SETTLEMENT_ID, groupBookingId: GROUP_ID, source: "STRIPE", status: "FAILED", amountCents: 9_000, stripePaymentIntentId: CARD_INTENT, updatedAt: LONG_AGO },
+              });
+            };
+            const anotherJoinerClaimed = async () => {
+              await joins(prisma, CHILD_C, 2_000);
+              await claimed(prisma, CHILD_C);
+            };
+            /** A given back long ago, with nobody else left waiting. */
+            const oneJoinerWaiting = async () => {
+              await paymentFailedLongAgo();
+              await prisma.booking.update({ where: { id: CHILD_B }, data: { status: "CANCELLED" } });
+            };
+            const waitingForAnOfficer = async () => {
+              await oneJoinerWaiting();
+              await prisma.booking.update({ where: { id: CHILD_A }, data: { status: "AWAITING_REVIEW", adminReviewStatus: "PENDING", updatedAt: LONG_AGO } });
+            };
+            const flagged = () => prisma.booking.update({ where: { id: CHILD_A }, data: { adminReviewStatus: "PENDING" } });
+            /** Flagged for an officer by an edit while confirmed, then given back before the answer. */
+            const flaggedThenGivenBack = async () => {
+              await oneJoinerWaiting();
+              await flagged();
+            };
+            const flaggedWhileConfirmed = async () => {
+              await claimedThenStopped();
+              await flagged();
+            };
+            /** The approval of a booking that was not parked for review: it keeps its status. */
+            const approvedWhereTheyStand: Step = () => prisma.booking.update({ where: { id: CHILD_A }, data: { adminReviewStatus: "APPROVED", updatedAt: new Date() } });
+            /** An officer's capacity hold, as its route places and releases it. */
+            const holds = (adminCapacityHoldAt: () => Date | null): Step => () =>
+              prisma.booking.update({
+                where: { id: CHILD_A },
+                data: { adminCapacityHoldAt: adminCapacityHoldAt(), adminCapacityHoldByMemberId: adminCapacityHoldAt() && ORGANISER_ID, updatedAt: new Date() },
+              });
+            const placesAHold = holds(() => new Date());
+            const releasesTheHold = holds(() => null);
+            const heldByAnOfficer = async () => {
+              await oneJoinerWaiting();
+              await placesAHold();
+            };
+            const waitingForAFreePlace = async () => {
+              await oneJoinerWaiting();
+              await prisma.booking.update({ where: { id: CHILD_A }, data: { finalPriceCents: 0 } });
+            };
+            const changesDates: Step = () => prisma.booking.update({ where: { id: CHILD_A }, data: { checkOut: new Date(CHECK_OUT.getTime() + 86_400_000), finalPriceCents: 9_000, updatedAt: new Date() } });
+            const approved: Step = () => prisma.booking.update({ where: { id: CHILD_A }, data: { status: "PAYMENT_PENDING", adminReviewStatus: "APPROVED", updatedAt: new Date() } });
+
+            it.each<WaitCase>([
+              ["an arrival time saved an hour before the deadline, on beds claimed with no settlement", claimedThenStopped, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["an arrival time saved an hour before the deadline, on beds behind an open payment", anHourBeforeTheDeadline, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an arrival time saved an hour before the clean-up, on beds behind a refunded payment", refundedPayment, 71, savesArrivalTime(CHILD_A), 72, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an arrival time saved by a joiner whose own time is up", paymentFailedLongAgo, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
+              ["the first save since the release by a joiner whose bed was claimed before it", claimedBeforeTheRelease, 47, savesArrivalTime(CHILD_A), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["the first save since the release by a joiner given back before it", releasedBeforeTheRelease, 0, savesArrivalTime(CHILD_A), 1, ["CANCELLED", "CANCELLED"]],
+              ["a dearer edit by a joiner who already owed for their bed", claimedThenStopped, 47, costs(CHILD_A, 6_000), 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["a dearer edit by a joiner who already owed and is waiting for payment", paymentFailedLongAgo, 0, costs(CHILD_A, 6_000), 1, ["CANCELLED", "CANCELLED"]],
+              ["new dates, at a higher price, for a joiner who already owed and is waiting for payment", paymentFailedLongAgo, 0, changesDates, 1, ["CANCELLED", "CANCELLED"]],
+              ["an officer approving a flagged joiner who still holds their bed", flaggedWhileConfirmed, 47, approvedWhereTheyStand, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["an officer releasing the joiner's capacity hold", heldByAnOfficer, 47, releasesTheHold, 48, ["CANCELLED", "CANCELLED"]],
+              ["a save that names the time itself", claimedThenStopped, 47, namesTheTime, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["no save at all since the release", claimedBeforeTheRelease, 47, async () => undefined, 48, ["PAYMENT_PENDING", "CONFIRMED"]],
+            ])("the wait is not restarted by %s", async (_save, group, savedAt, save, dueAt, after) => {
+              await group();
+              hoursLater(savedAt);
+              await save();
+              hoursLater(dueAt);
+
+              expect(await countedOverdue()).toBe(1);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(after);
+              expect(await countedOverdue()).toBe(0);
+            });
+
+            it.each<WaitCase>([
+              ["a bed claimed again, with no settlement", claimedThenStopped, 47, () => claimed(prisma, CHILD_A), 95, ["PAYMENT_PENDING", "CONFIRMED"]],
+              ["another joiner's bed claimed, with no settlement", claimedThenStopped, 47, anotherJoinerClaimed, 95, ["PAYMENT_PENDING", "CONFIRMED", "PAYMENT_PENDING"]],
+              ["a bed claimed again, behind an open payment", anHourBeforeTheDeadline, 47, () => claimed(prisma, CHILD_A), 49, ["PAYMENT_PENDING", "PAYMENT_PENDING"]],
+              ["an edit that gives a joiner confirmed free of charge something to pay", onlyAFreeJoinerClaimed, 100, costs(CHILD_A, 4_500), 148, ["PAYMENT_PENDING"]],
+              ["the same edit behind a payment that failed long ago, for the two hours of a new claim", freeJoinerBehindAFailedPayment, 100, costs(CHILD_A, 4_500), 102, ["PAYMENT_PENDING"]],
+              ["an officer approving the joiner's booking", waitingForAnOfficer, 47, approved, 95, ["CANCELLED", "CANCELLED"]],
+              ["an officer approving a booking flagged before its bed was given back", flaggedThenGivenBack, 0, approvedWhereTheyStand, 48, ["CANCELLED", "CANCELLED"]],
+              ["an officer placing a capacity hold for a joiner waiting for payment", oneJoinerWaiting, 0, placesAHold, 48, ["CANCELLED", "CANCELLED"]],
+              ["an edit that gives a joiner waiting for a free place something to pay", waitingForAFreePlace, 0, costs(CHILD_A, 4_500), 48, ["CANCELLED", "CANCELLED"]],
+            ])("the wait is restarted by %s", async (_move, group, movedAt, move, dueAt, after) => {
+              await group();
+              hoursLater(movedAt);
+              await move();
+              const before = await childStatuses();
+              // An arrival time saved a quarter of an hour later changes neither deadline.
+              hoursLater(movedAt + 0.25);
+              await savesArrivalTime(CHILD_A)();
+
+              hoursLater(dueAt - 0.5);
+              expect(await countedOverdue()).toBe(0);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(before);
+
+              hoursLater(dueAt);
+              expect(await countedOverdue()).toBe(1);
+              await cleanUp();
+              expect(await childStatuses()).toEqual(after);
+            });
+
+            const placeSince = async (id: string) => (await prisma.booking.findUniqueOrThrow({ where: { id }, select: { groupPlaceSince: true } })).groupPlaceSince;
+
+            // PAID stands for the other statuses a joiner can be edited in: it is what a
+            // free joiner becomes when the group is paid. The clean-up reads none of them,
+            // so only the column can show it.
+            it("a first charge on a joiner whose free place the group's payment settled is not timed", async () => {
+              await child(CHILD_A, "CONFIRMED", 0);
+              await prisma.booking.update({ where: { id: CHILD_A }, data: { status: "PAID", updatedAt: new Date() } });
+              const settledAt = await placeSince(CHILD_A);
+              hoursLater(1);
+              await costs(CHILD_A, 4_500)();
+
+              expect(settledAt).not.toBeNull();
+              expect(await placeSince(CHILD_A)).toEqual(settledAt);
+            });
+
+            it("a booking its member pays for is never timed, whether it is saved or its status changes", async () => {
+              expect(await placeSince(ORGANISER_BOOKING_ID)).toBeNull();
+              await savesArrivalTime(ORGANISER_BOOKING_ID)();
+              expect(await placeSince(ORGANISER_BOOKING_ID)).toBeNull();
+              await prisma.booking.update({ where: { id: ORGANISER_BOOKING_ID }, data: { status: "PAYMENT_PENDING", updatedAt: new Date() } });
+              expect(await placeSince(ORGANISER_BOOKING_ID)).toBeNull();
+            });
           });
         });
       });
