@@ -3395,6 +3395,12 @@ describe("approveMemberWholeLodgeRequest (#2263)", () => {
     expect(
       result.type === "approved" ? result.exclusiveHoldConflicts : []
     ).toHaveLength(1);
+    // The approval's own new booking is not one of them (ALP-1143).
+    expect(
+      vi.mocked(findOverlappingCapacityHoldingBookings).mock.calls[0]?.[1]
+    ).toMatchObject({
+      excludeBookingId: result.type === "approved" ? result.bookingId : null,
+    });
 
     // Computed AFTER the commit, outside the advisory lock.
     expect(
