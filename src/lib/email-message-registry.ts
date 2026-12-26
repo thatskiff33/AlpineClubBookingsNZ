@@ -14,6 +14,7 @@ import { creditReleaseCadenceSummary } from "@/lib/additional-payment-chase";
 import { paymentRequestCauseSentence } from "@/lib/additional-ask-cause";
 import { bankTransferNoteText, SAMPLE_BANK_TRANSFER_OFFER } from "@/lib/credit-release-bank-transfer";
 import { ibSettlementFigureParagraph } from "@/lib/ib-settlement-figure-note";
+import { lateCashAfterCancelParagraph } from "@/lib/late-cash-after-cancel-note";
 import { duplicateCaptureKeptAction, duplicateCaptureKeptParagraph } from "@/lib/duplicate-capture-kept-note";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
 import {
@@ -474,6 +475,16 @@ const REQUIRED_TEMPLATE_TOKENS: Partial<Record<EmailAuditTemplateName, string[]>
     "settlementFigureNote",
     "xeroObjectUrl",
   ],
+  // ALP-1131: {{lateCashNote}} says what the invoice and the receipts hold, what
+  // an earlier notice covered, and that nothing was refunded or credited.
+  "admin-late-cash-after-cancel": [
+    "bookingReference",
+    "lateCashNote",
+    "memberName",
+    "reviewUrl",
+    "xeroInvoiceNumber",
+    "xeroObjectUrl",
+  ],
   // #4211: {{duplicateCaptureKeptNote}} says why nothing was refunded (no record,
   // or a recorded settler that no longer holds money) and names the other payment.
   "admin-duplicate-capture-kept": ["memberName", "reviewUrl", "duplicateCaptureKeptNote", "duplicateCaptureKeptAction"],
@@ -801,6 +812,12 @@ const TEMPLATE_TRIGGER_METADATA: Partial<
       "Xero reported a booking's bank-transfer invoice paid, and the app either kept the amount it had recorded instead of the cash the invoice collected, or the cash is not what the booking owes; or a Xero credit note the app had counted as refunded on the transfer stopped counting and left the recorded amount above the booking",
     frequency:
       "Once per booking and invoice, when the payment is first recorded - the record is written with the payment, and the email is re-sent on a later Xero delivery only if it had not gone out. For a credit note that stopped counting, once each time that leaves the recorded amount above the booking, from the Xero inbound job, usually within half an hour",
+  },
+  "admin-late-cash-after-cancel": {
+    triggerSummary:
+      "Xero reported a cancelled booking's bank-transfer invoice paid, the invoice shows more money than the app's receipts hold, and the app cannot tell how much was paid before the cancellation - so it raised no refund task and credited nothing",
+    frequency:
+      "Once for each invoice and higher total. If nobody received it, it is sent again on a later Xero delivery or by the Xero inbound job, up to three times in all; after that the Stuck states page shows the booking",
   },
   "admin-duplicate-capture-kept": {
     triggerSummary:
@@ -1463,6 +1480,10 @@ export function sampleValue(token: string): string {
   if (token === "settlementFigureNote") {
     return ibSettlementFigureParagraph({ keptReason: "folded-refund", owed: null, hasSupplementaryInvoice: false });
   }
+  // ALP-1131: previewed as a second notice, the arm that names every figure.
+  if (token === "lateCashNote") {
+    return lateCashAfterCancelParagraph({ invoiceCash: "$170.00", receipts: "$100.00", justRecorded: null, toldOf: "$150.00", newMoney: "$20.00", otherInvoice: false });
+  }
   const stripePaymentSample = stripePaymentAlertSampleValue(token);
   if (stripePaymentSample !== undefined) return stripePaymentSample;
   // #4211: previewed as the no-record arm, the case every booking paid before
@@ -1994,6 +2015,8 @@ const APPROVED_EMAIL_TEMPLATE_TOKENS = [
   "secondInstrumentConflictNote",
   // #3979: the bank-transfer settlement alert's what-needs-a-person sentence.
   "settlementFigureNote",
+  // ALP-1131: the late-cash notice's figures and instruction.
+  "lateCashNote",
   // #4211: the kept-capture alert's why-nothing-was-refunded sentence.
   "duplicateCaptureKeptNote",
   "duplicateCaptureKeptAction",

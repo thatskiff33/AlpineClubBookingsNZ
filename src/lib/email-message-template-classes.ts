@@ -73,6 +73,9 @@ export const ADMIN_SYSTEM_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // person - the stored figure kept, or the cash not what the booking owes.
   // Admin audience, unmuteable sender, delivery-locked below, for #3638's reason.
   "admin-bank-transfer-settlement-figure",
+  // ALP-1131: money on a cancelled booking's invoice the app can't place. Same
+  // audience, sender and lock.
+  "admin-late-cash-after-cancel",
   // #4211: a card capture the duplicate-capture guard kept on a paid booking with
   // no usable record of which payment settled it. Same audience, sender and lock.
   "admin-duplicate-capture-kept",
@@ -234,6 +237,9 @@ export const LOCKED_DELIVERY_TEMPLATE_NAMES = new Set<EmailAuditTemplateName>([
   // #3979: the same lock - a recorded bank-transfer figure that is wrong sizes
   // every later refund and credit, and this mail is what pulls a person to check it.
   "admin-bank-transfer-settlement-figure",
+  // ALP-1131: the same lock - the app raised no task and credited nothing, and no
+  // board lists the money, so muting it would leave it with nobody.
+  "admin-late-cash-after-cancel",
   // #4211: the same lock - nothing was refunded automatically and the club may
   // hold the price twice, so muting it would leave the money with nobody.
   "admin-duplicate-capture-kept",

@@ -1,11 +1,17 @@
 /**
  * #3638: the admin alert for a booking a card payment settled and Xero then
- * reported paid as well, and #3979's for a bank transfer whose recorded amount
- * needs checking. Split from `admin-alerts-finance.ts` by size; the barrel
+ * reported paid as well, #3979's for a bank transfer whose recorded amount
+ * needs checking, and ALP-1131's for bank transfer money on a cancelled
+ * booking's invoice. Split from `admin-alerts-finance.ts` by size; the barrel
  * (`./admin-alerts`) re-exports them with the rest of the family.
  */
 import { adminSecondInstrumentSettlementConflictTemplate } from "@/lib/email-templates/admin-finance";
 import { adminBankTransferSettlementFigureTemplate } from "@/lib/email-templates/admin-bank-transfer-settlement";
+import {
+  adminLateCashAfterCancelTemplate,
+  type LateCashAfterCancelAmounts,
+  lateCashAfterCancelNote,
+} from "@/lib/email-templates/admin-late-cash-after-cancel";
 import { adminDuplicateCaptureKeptTemplate } from "@/lib/email-templates/admin-duplicate-capture-kept";
 import { adminSupersededCaptureRefusedTemplate } from "@/lib/email-templates/admin-superseded-capture-refused";
 import { supersededCaptureRefusedAction, supersededCaptureRefusedParagraph } from "@/lib/superseded-capture-refused-note";
@@ -25,6 +31,7 @@ import { emailCalendarDay } from "@/lib/email-templates-club-time";
 import type { ClubFormat } from "@/lib/club-format";
 import { adminHref } from "@/lib/admin-hubs";
 import { getAppBaseUrl } from "@/lib/app-url";
+import { formatBookingReference } from "@/lib/booking-reference";
 
 /**
  * #3638 (`INV-PAY-102`): a card payment settled the booking and Xero then
@@ -163,6 +170,56 @@ export async function sendAdminBankTransferSettlementFigureAlert(data: {
         uncountedWithEarlierAlerts: data.uncountedWithEarlierAlertsCents ? formatMoneyCents(data.uncountedWithEarlierAlertsCents, format) : null,
         uncountedKeptAbove: data.uncountedKeptAboveCents ? formatMoneyCents(data.uncountedKeptAboveCents, format) : null,
       }),
+    },
+    requirement: { area: "finance", level: "edit" },
+  });
+}
+
+/**
+ * ALP-1131 (`INV-PAY-184`): a cancelled booking's Xero invoice holds more bank
+ * transfer money than the app's receipts, and the app can't tell how much was
+ * paid before the cancel, so it raised no task and credited nothing. It first
+ * went out through `sendAdminPaymentFailureAlert` ("Payment Failed"), which
+ * misdescribed it and let the `adminPaymentFailure` checkbox mute it. ITS OWN
+ * SUBJECT, NOT GATED ON A NOTIFICATION PREFERENCE and delivery-locked in the
+ * registry, through `sendUnmuteableAdminAlert`, as its siblings here: no board
+ * lists this money, so this mail is what pulls a person to it. Same audience:
+ * whoever can edit finance. Sent once per marker by the caller
+ * (`owed-marker-alerts.ts`), which owns the retry when nobody received it.
+ */
+export async function sendAdminLateCashAfterCancelAlert(data: LateCashAfterCancelAmounts & {
+  memberName: string;
+  checkIn: Date;
+  checkOut: Date;
+  bookingId: string;
+  xeroInvoiceNumber: string | null;
+  xeroInvoiceUrl: string | null;
+},
+  format: ClubFormat,
+) {
+  const baseUrl = getAppBaseUrl();
+  const reviewUrl = `${baseUrl}${adminHref("payments")}`;
+  const bookingUrl = `${baseUrl}/bookings/${data.bookingId}`;
+  const xeroInvoiceUrl = await stampXeroOrganisation(data.xeroInvoiceUrl);
+
+  return sendUnmuteableAdminAlert({
+    subject: `Money on a cancelled booking's invoice: ${data.memberName}`,
+    html: await renderEmailHtml(() =>
+      adminLateCashAfterCancelTemplate({ ...data, xeroInvoiceUrl, bookingUrl, reviewUrl }, format),
+    ),
+    templateName: "admin-late-cash-after-cancel",
+    templateData: {
+      memberName: data.memberName,
+      checkIn: emailCalendarDay(data.checkIn),
+      checkOut: emailCalendarDay(data.checkOut),
+      bookingReference: formatBookingReference(data.bookingId),
+      amount: formatMoneyCents(data.newMoneyCents, format),
+      paidAmount: formatMoneyCents(data.invoiceCashCents, format),
+      xeroInvoiceNumber: data.xeroInvoiceNumber ?? "unknown",
+      xeroObjectUrl: xeroInvoiceUrl ?? "",
+      bookingUrl,
+      reviewUrl,
+      lateCashNote: lateCashAfterCancelNote(data, format),
     },
     requirement: { area: "finance", level: "edit" },
   });

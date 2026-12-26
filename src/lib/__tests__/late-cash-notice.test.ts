@@ -1,7 +1,9 @@
 /**
  * The officers' notice of bank-transfer money the app cannot place on a
- * cancelled booking's invoice (ALP-1131, `INV-PAY-184`): its words, and that it
- * is claimed before it is sent, sent once, and still owed when the send fails.
+ * cancelled booking's invoice (ALP-1131, `INV-PAY-184`): what it asks for, and
+ * that it is claimed before it is sent, sent once, and still owed when the send
+ * fails or reaches nobody, up to a cap. Its words are pinned in
+ * `email-sender-composed-note-binding.test.ts`.
  * When it is written is pinned in `later-cash-hand-back.test.ts`; the whole
  * path runs on PostgreSQL in `late-cash-paid-before-cancel.realdb.test.ts`.
  */
@@ -10,13 +12,12 @@ import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 
 const mocks = vi.hoisted(() => ({ findMany: vi.fn(), updateMany: vi.fn(), booking: vi.fn(), send: vi.fn(), loggerError: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { bookingEvent: { findMany: mocks.findMany, updateMany: mocks.updateMany }, booking: { findUniqueOrThrow: mocks.booking } } }));
-vi.mock("@/lib/email", () => ({ sendAdminPaymentFailureAlert: mocks.send }));
+vi.mock("@/lib/email", () => ({ sendAdminLateCashAfterCancelAlert: mocks.send }));
 vi.mock("@/lib/logger", () => ({ default: { error: mocks.loggerError, warn: vi.fn(), info: vi.fn() } }));
 
-import { IB_LATE_CASH_UNPROVED_EVENT_KIND, type IbLateCashUnprovedEventSnapshot } from "@/lib/manual-settlement-reversal-event";
-import { lateCashNoticeMessage, sendOwedLateCashNotices } from "@/lib/xero-inbound/late-cash-notice";
+import { CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED, IB_LATE_CASH_UNPROVED_EVENT_KIND, type IbLateCashUnprovedEventSnapshot } from "@/lib/manual-settlement-reversal-event";
+import { lateCashNewMoneyCents, sendOwedLateCashNotices } from "@/lib/xero-inbound/late-cash-notice";
 
-const DELIVERED = { deliveryAllowed: true, recipients: 1, sent: 1, queuedForRetry: 0, notDelivered: 0, failedBeforeLogged: 0 };
 const CHECK_IN = new Date("2026-08-01T00:00:00.000Z");
 const CHECK_OUT = new Date("2026-08-02T00:00:00.000Z");
 const minutesAgo = (minutes: number) => new Date(new Date().getTime() - minutes * 60_000).toISOString();
@@ -26,7 +27,7 @@ const sendOwed = () => sendOwedLateCashNotices({ paymentId: "payment-1" }, CLUB_
 
 beforeEach(() => {
   vi.resetAllMocks();
-  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, alertClaimedAt: null, alertSentAt: null };
+  snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: null, justRecordedCents: 0, otherInvoice: false, alertClaimedAt: null, alertSentAt: null };
   mocks.findMany.mockImplementation(async () => (snapshot.alertSentAt ? [] : [{ id: "marker-1", bookingId: "booking-1", snapshot: { ...snapshot } }]));
   // The database's own rule: the write lands only on the marker exactly as the sender last saw it.
   mocks.updateMany.mockImplementation(async ({ where, data }) => {
@@ -35,25 +36,40 @@ beforeEach(() => {
     return { count: 1 };
   });
   mocks.booking.mockResolvedValue({ checkIn: CHECK_IN, checkOut: CHECK_OUT, member: { firstName: "Pat", lastName: "Tester" }, organisation: null });
-  mocks.send.mockResolvedValue(DELIVERED);
+  mocks.send.mockResolvedValue("sent");
 });
 
 describe("the late-cash notice (ALP-1131)", () => {
-  it("MUTATION: says what the invoice shows, what the receipts hold, and that nothing was raised or credited", () => {
-    expect(lateCashNoticeMessage({ invoiceCashCents: 40_000, receiptCents: 30_000 }, CLUB_FORMAT_TEST)).toBe(
-      "The invoice of a cancelled booking now shows $400.00 of bank transfer money, and the app's receipts hold $300.00. The app can't tell how much was paid before the cancellation, so it has raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. If money arrived after the cancellation, return it by hand. This is sent once for this amount.",
-    );
+  it.each([
+    ["the first notice: above the receipts", { invoiceCashCents: 15_000, receiptCents: 10_000, toldOfCents: null }, 5_000],
+    ["a second one: above what the first named", { invoiceCashCents: 17_000, receiptCents: 10_000, toldOfCents: 15_000 }, 2_000],
+    ["receipts that hold more than the first named", { invoiceCashCents: 17_000, receiptCents: 16_000, toldOfCents: 15_000 }, 1_000],
+    ["a marker written before the told total was kept", { invoiceCashCents: 15_000, receiptCents: 10_000 }, 5_000],
+  ])("MUTATION: asks for the new money only, %s", (_name, figures, expected) => {
+    expect(lateCashNewMoneyCents(figures)).toBe(expected);
   });
 
-  it("goes to the officers with the booking, its owner and the difference, and is recorded sent", async () => {
+  it("goes to the officers with the booking, its owner, the invoice and the figures, and is recorded sent", async () => {
+    snapshot = { ...snapshot, toldOfCents: 35_000, justRecordedCents: 2_000, otherInvoice: true };
     await expect(sendOwed()).resolves.toBe(1);
     expect(mocks.send).toHaveBeenCalledExactlyOnceWith(
-      { memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, amountCents: 10_000, errorMessage: lateCashNoticeMessage(snapshot, CLUB_FORMAT_TEST), paymentIntentId: "invoice-1" },
+      {
+        memberName: "Pat Tester", checkIn: CHECK_IN, checkOut: CHECK_OUT, bookingId: "booking-1",
+        invoiceCashCents: 40_000, receiptCents: 30_000, toldOfCents: 35_000, justRecordedCents: 2_000, newMoneyCents: 5_000, otherInvoice: true,
+        xeroInvoiceNumber: "INV-1", xeroInvoiceUrl: expect.stringContaining("invoice-1"),
+      },
       CLUB_FORMAT_TEST,
     );
     expect(snapshot.alertSentAt).toEqual(expect.any(String));
     await expect(sendOwed()).resolves.toBe(0);
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("MUTATION: a marker written before those figures were kept still goes out, as a first notice", async () => {
+    snapshot = { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: null, invoiceCashCents: 40_000, receiptCents: 30_000, alertClaimedAt: null, alertSentAt: null };
+    await expect(sendOwed()).resolves.toBe(1);
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ toldOfCents: null, justRecordedCents: 0, newMoneyCents: 10_000, otherInvoice: false, xeroInvoiceNumber: null });
+    expect(snapshot.alertSentAt).toEqual(expect.any(String));
   });
 
   it("MUTATION: two senders of one notice: only the one whose claim lands sends", async () => {
@@ -70,15 +86,28 @@ describe("the late-cash notice (ALP-1131)", () => {
 
   it.each([
     ["the send throws", () => mocks.send.mockRejectedValueOnce(new Error("mail is down"))],
-    ["it reached nobody and nothing will send it again", () => mocks.send.mockResolvedValueOnce({ ...DELIVERED, sent: 0, notDelivered: 1, failedBeforeLogged: 1 })],
+    ["it reached nobody", () => mocks.send.mockResolvedValueOnce("undelivered")],
     ["the booking cannot be read", () => mocks.booking.mockRejectedValueOnce(new Error("db down"))],
   ])("MUTATION: still owed when %s, and the next sender sends it", async (_name, fail) => {
     fail();
     await expect(sendOwed()).resolves.toBe(0);
-    expect(snapshot).toMatchObject({ alertClaimedAt: null, alertSentAt: null });
+    expect(snapshot).toMatchObject({ alertClaimedAt: null, alertSentAt: null, alertUndeliveredCount: 1 });
     expect(mocks.loggerError).toHaveBeenCalled();
     await expect(sendOwed()).resolves.toBe(1);
     expect(snapshot.alertSentAt).toEqual(expect.any(String));
+  });
+
+  it("MUTATION: a copy the email retry cron holds is that job's to send, so the notice is recorded sent", async () => {
+    mocks.send.mockResolvedValue("queued-for-retry");
+    await expect(sendOwed()).resolves.toBe(1);
+    expect(snapshot.alertSentAt).toEqual(expect.any(String));
+  });
+
+  it("MUTATION: after three sends that reached nobody no more are tried, and the marker keeps the count Stuck states reads", async () => {
+    mocks.send.mockResolvedValue("undelivered");
+    for (let run = 0; run < CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED + 2; run += 1) await expect(sendOwed()).resolves.toBe(0);
+    expect(mocks.send).toHaveBeenCalledTimes(3);
+    expect(snapshot).toMatchObject({ alertSentAt: null, alertClaimedAt: null, alertUndeliveredCount: 3 });
   });
 
   it("reads only its own kind of marker, still owed, on that payment", async () => {

@@ -281,6 +281,7 @@ export const NON_RETRYABLE_EMAIL_LOG_TEMPLATES: ReadonlySet<string> = new Set([
  */
 export const CALLER_RETRIED_ALERT_TEMPLATES: ReadonlySet<string> = new Set([
   "admin-bank-transfer-settlement-figure",
+  "admin-late-cash-after-cancel",
   "admin-unrecognised-stripe-payment",
   "admin-unmatched-app-stripe-payment",
   "admin-stripe-dispute",

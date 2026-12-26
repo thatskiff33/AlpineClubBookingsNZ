@@ -336,9 +336,17 @@ export interface IbLateCashUnprovedEventSnapshot {
   /** The invoice's cash as Xero reported it in full, and what the bank receipts hold of it, in integer cents. */
   invoiceCashCents: number;
   receiptCents: number;
+  /** The highest total an earlier notice named for this invoice, or null on the first. Absent on a marker written before it was kept: read as none. */
+  toldOfCents?: number | null;
+  /** Receipts the same delivery recorded, left out of `receiptCents`. Absent likewise: read as none. */
+  justRecordedCents?: number;
+  /** The payment is, or was once, on another invoice too, so its receipts may hold that one's cash. Absent likewise: read as no. */
+  otherInvoice?: boolean;
   /** As the floor alert's. */
   alertClaimedAt: string | null;
   alertSentAt: string | null;
+  /** Sends that reached nobody; at the cap no more are tried and Stuck states shows it. */
+  alertUndeliveredCount?: number;
 }
 
 export function asIbLateCashUnprovedSnapshot(value: unknown): IbLateCashUnprovedEventSnapshot | null {

@@ -12,14 +12,19 @@
  * delivery and the inbound cron (`retryCashSettlementAlerts`) never both send.
  * No lock is taken.
  *
- * It is recorded sent only on what the send reports: an admin has it, the email
- * retry cron holds a copy, or the club's delivery rules send it to nobody (a
- * final answer; the booking's staff timeline still shows the marker). A send
- * that threw, or that reached nobody and left nothing to replay
- * (`adminAlertNeedsResend`), gives the claim back for the next sender.
+ * It is recorded sent only on what the send reports (`reachedNobody`): an admin
+ * has it, the email retry cron holds a copy, or, for an alert the club may
+ * mute, its delivery rules send it to nobody (a final answer; the booking's
+ * staff timeline still shows the marker). A send that threw, or that reached
+ * nobody and left nothing to replay, gives the claim back for the next sender.
+ *
+ * An alert that sets `maxUndelivered` counts those failures and stops at that
+ * many: an unmuteable send writes a new email row each time, so without a stop
+ * a club whose every address is refused would gain one on every cron run. The
+ * marker then shows on Stuck states (`countExhaustedCashSettlementAlerts`).
  */
 import { BookingEventType, Prisma } from "@prisma/client";
-import { type AdminAlertRecipientsResult, adminAlertNeedsResend } from "@/lib/email/admin-alert-send-result";
+import { type AdminAlertRecipientsResult, adminAlertNeedsResend, type UnmuteableAdminAlertOutcome } from "@/lib/email/admin-alert-send-result";
 import logger from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
 import { CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS } from "./settle-from-cash-notice";
@@ -32,6 +37,8 @@ type OwedAlertSnapshot = {
   alertClaimedAt: string | null;
   /** When the alert was sent, queued, or found to go to nobody (ISO); null while it is owed. */
   alertSentAt: string | null;
+  /** Failed sends, kept only for an alert with a `maxUndelivered`. */
+  alertUndeliveredCount?: number;
 };
 
 /** One payment's owed alerts (after its settle commits, a replay included), or every marker written before a time (the inbound cron, leaving recent ones to their after-commit sender). */
@@ -42,8 +49,15 @@ export type OwedMarkerAlert<Snapshot extends OwedAlertSnapshot> = {
   /** What the alert is, for the log lines. */
   name: string;
   asSnapshot: (value: unknown) => Snapshot | null;
-  send: (marker: { bookingId: string; snapshot: Snapshot; now: Date }) => Promise<AdminAlertRecipientsResult>;
+  send: (marker: { bookingId: string; snapshot: Snapshot; now: Date }) => Promise<AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome>;
+  /** Failed sends after which no more are tried. */
+  maxUndelivered?: number;
 };
+
+/** Whether the send left the alert owed, for either sender's report: an ordinary admin alert's counts, or an unmuteable one's outcome. */
+function reachedNobody(result: AdminAlertRecipientsResult | UnmuteableAdminAlertOutcome): boolean {
+  return typeof result === "string" ? result === "undelivered" : adminAlertNeedsResend(result);
+}
 
 function claimedInFlight(snapshot: OwedAlertSnapshot, now: Date): boolean {
   return snapshot.alertClaimedAt !== null && now.getTime() - new Date(snapshot.alertClaimedAt).getTime() < CASH_SETTLEMENT_ALERT_IN_FLIGHT_MS;
@@ -81,14 +95,20 @@ export async function sendOwedMarkerAlerts<Snapshot extends OwedAlertSnapshot>(a
     const seen = alert.asSnapshot(row.snapshot);
     const now = new Date();
     if (!seen || seen.alertSentAt || claimedInFlight(seen, now)) continue;
+    const undelivered = seen.alertUndeliveredCount ?? 0;
+    if (alert.maxUndelivered !== undefined && undelivered >= alert.maxUndelivered) continue;
     const claimed = { ...seen, alertClaimedAt: now.toISOString() };
     if ((await rewriteIfUnchanged(row.id, seen, claimed)).count !== 1) continue;
     try {
       const result = await alert.send({ bookingId: row.bookingId, snapshot: seen, now });
-      if (adminAlertNeedsResend(result)) throw new Error("The alert reached no admin and no copy waits for the email retry cron");
+      if (reachedNobody(result)) throw new Error("The alert reached no admin and no copy waits for the email retry cron");
     } catch (err) {
       logger.error({ err, markerId: row.id, paymentId: seen.paymentId }, `Failed to send ${alert.name}; the next delivery or the inbound cron sends it`);
-      await rewriteIfUnchanged(row.id, claimed, { ...claimed, alertClaimedAt: null }).catch(() => undefined);
+      await rewriteIfUnchanged(row.id, claimed, {
+        ...claimed,
+        alertClaimedAt: null,
+        ...(alert.maxUndelivered === undefined ? {} : { alertUndeliveredCount: undelivered + 1 }),
+      }).catch(() => undefined);
       continue;
     }
     sent += 1;

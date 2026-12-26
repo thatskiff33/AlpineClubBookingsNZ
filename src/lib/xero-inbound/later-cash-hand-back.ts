@@ -159,9 +159,15 @@ export type LateCashDelivery = {
 
 type HeldBefore = { provedCents: number } | { provedCents: null; receiptedCents: number; spokenForCents: number };
 
+/** Whether the payment is, or was once, on another invoice too: by the stamp it had before this delivery, or by a link, active or retired. */
+async function onAnotherInvoice(tx: Prisma.TransactionClient, input: { payment: { id: string }; invoiceId: string; delivery: LateCashDelivery }): Promise<boolean> {
+  const { stampedInvoiceId } = input.delivery;
+  return (stampedInvoiceId !== null && stampedInvoiceId !== input.invoiceId) || paymentHasAnotherInvoice(input.payment.id, input.invoiceId, tx);
+}
+
 /**
  * Whether the payment's receipts can only hold THIS invoice's cash: it is on no
- * other invoice, no other payment shares this one, and a part payment the cancel
+ * other invoice and never was, no other payment shares this one, and a part payment the cancel
  * recognised (one row for all the booking's invoices) had only this one to read.
  * Nor may the settle itself have cancelled the booking for want of beds: its
  * credit or task would be on record, so an organisation's transfer that has
@@ -175,8 +181,7 @@ async function invoiceProvesReceipts(
 ): Promise<boolean> {
   const { payment, invoiceId, delivery, receipts } = input;
   if (delivery.invoicePaymentIds.some((id) => id !== payment.id) || delivery.newReceiptIds.length > 0) return false;
-  if (delivery.stampedInvoiceId !== null && delivery.stampedInvoiceId !== invoiceId) return false;
-  if (await paymentHasAnotherInvoice(payment.id, invoiceId, tx)) return false;
+  if (await onAnotherInvoice(tx, input)) return false;
   const cancelsForBeds = await tx.bookingEvent.count({
     where: { bookingId: payment.bookingId, type: BookingEventType.CANCELLED, reason: IB_LATE_CAPACITY_CANCEL_REASON },
   });
@@ -254,9 +259,18 @@ export async function oweLaterCashAfterCancel(
     const held = await heldBeforeDelivery(tx, { payment, invoiceId: invoice.id, delivery, receipts, listedCorrectionCents, noticed: noticed.length > 0 });
     if (held.provedCents === null) {
       // Only a total above every one already told of for this invoice: a lower reading is an older one, delivered late.
-      const toldOfCents = noticed.filter((notice) => notice.invoiceId === invoice.id).map((notice) => notice.invoiceCashCents);
-      if (cash.knownCents > Math.max(held.spokenForCents, ...toldOfCents)) {
-        await recordLateCashNoticeInTransaction(tx, { payment, invoice, invoiceCashCents: cash.knownCents, receiptCents: held.receiptedCents });
+      const told = noticed.filter((notice) => notice.invoiceId === invoice.id).map((notice) => notice.invoiceCashCents);
+      if (cash.knownCents > Math.max(held.spokenForCents, ...told)) {
+        await recordLateCashNoticeInTransaction(tx, {
+          payment,
+          invoice,
+          invoiceCashCents: cash.knownCents,
+          receiptCents: held.receiptedCents,
+          toldOfCents: told.length > 0 ? Math.max(...told) : null,
+          // Left out of the figure above, but the payment shows them: the notice says why.
+          justRecordedCents: receivedCents(receipts.filter((row) => delivery.newReceiptIds.includes(row.id))),
+          otherInvoice: await onAnotherInvoice(tx, { payment, invoiceId: invoice.id, delivery }),
+        });
       }
       return null;
     }

@@ -223,6 +223,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       snapshot: { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId, invoiceNumber: "INV-1", invoiceCashCents, receiptCents: 12_000, alertClaimedAt: null, alertSentAt: null },
     });
     const told = () => noticeCreate.mock.calls.map(([{ data }]) => ({ cents: data.amountCents, invoiceCashCents: data.snapshot.invoiceCashCents, receiptCents: data.snapshot.receiptCents }));
+    const recorded = () => noticeCreate.mock.calls.map(([{ data }]) => ({ toldOfCents: data.snapshot.toldOfCents, justRecordedCents: data.snapshot.justRecordedCents }));
 
     beforeEach(() => taskFindMany.mockResolvedValue([]));
 
@@ -246,7 +247,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       expect(noticeCreate).not.toHaveBeenCalled();
     });
 
-    it.each<[string, () => { delivery?: Partial<LateCashDelivery> } | void]>([
+    it.each<[string, () => { delivery?: Partial<LateCashDelivery> } | void, number?, number?]>([
       ["another payment on the invoice", () => ({ delivery: { invoicePaymentIds: ["payment-1", "payment-2"] } })],
       ["the payment stamped with another invoice", () => ({ delivery: { stampedInvoiceId: "invoice-0" } })],
       ["the payment linked to another invoice", () => void linkFindFirst.mockResolvedValue({ id: "link-1" })],
@@ -259,16 +260,32 @@ describe("owing a later transfer back (ALP-1117)", () => {
         cancelCount.mockImplementation(async ({ where }) => (where.reason === IB_LATE_CAPACITY_CANCEL_REASON ? 1 : 0));
       }],
       ["a receipt that is not sized from cash", () => void receiptFindMany.mockResolvedValue([receipt(12_000, IB_RECEIPT_KEPT_REASON)])],
-      ["the officers told once before, for less", () => void noticeFindMany.mockResolvedValue([notice(20_000)])],
+      ["the officers told once before, for less", () => void noticeFindMany.mockResolvedValue([notice(20_000)]), 10_000, 20_000],
       ["the officers told of more, on another invoice", () => void noticeFindMany.mockResolvedValue([notice(40_000, "invoice-2")])],
-    ])("MUTATION: proves nothing with %s, so it raises no task and records one notice", async (_name, arrange) => {
+    ])("MUTATION: proves nothing with %s, so it raises no task and records one notice", async (_name, arrange, cents = 18_000, toldOfCents) => {
       const given = arrange() ?? {};
       // Another booking's payment on the invoice has no receipt of its own here.
       if (given.delivery?.invoicePaymentIds) receiptFindMany.mockImplementation(async ({ where }) => (where.paymentId === "payment-1" ? [receipt(12_000)] : []));
       await expect(owe(30_000, given)).resolves.toBeNull();
       wroteNothing();
-      expect(told()).toEqual([{ cents: 18_000, invoiceCashCents: 30_000, receiptCents: 12_000 }]);
+      expect(told()).toEqual([{ cents, invoiceCashCents: 30_000, receiptCents: 12_000 }]);
+      expect(recorded()).toEqual([{ toldOfCents: toldOfCents ?? null, justRecordedCents: 0 }]);
       expect(noticeCreate.mock.calls[0][0].data).toMatchObject({ bookingId: "booking-1", type: "CANCELLED", actorMemberId: null, snapshot: { paymentId: "payment-1", invoiceId: "invoice-1", invoiceNumber: "INV-1", alertClaimedAt: null, alertSentAt: null } });
+    });
+
+    it("MUTATION TOLD BEFORE: a second notice asks only for what is new since the first, above the larger of what was told and what the receipts hold", async () => {
+      receiptFindMany.mockResolvedValue([receipt(10_000, IB_RECEIPT_KEPT_REASON)]);
+      await owe(15_000);
+      noticeFindMany.mockResolvedValue([notice(13_000), notice(15_000), notice(90_000, "invoice-2")]);
+      await owe(17_000);
+      receiptFindMany.mockResolvedValue([receipt(16_000, IB_RECEIPT_KEPT_REASON)]);
+      await owe(17_000);
+      expect(told()).toEqual([
+        { cents: 5_000, invoiceCashCents: 15_000, receiptCents: 10_000 },
+        { cents: 2_000, invoiceCashCents: 17_000, receiptCents: 10_000 },
+        { cents: 1_000, invoiceCashCents: 17_000, receiptCents: 16_000 },
+      ]);
+      expect(recorded().map((row) => row.toldOfCents)).toEqual([null, 15_000, 15_000]);
     });
 
     it("MUTATION: a receipt this delivery captured is its own cash, not money held before it", async () => {
@@ -276,6 +293,7 @@ describe("owing a later transfer back (ALP-1117)", () => {
       await expect(owe(30_000, { delivery: { newReceiptIds: ["receipt-new"] } })).resolves.toBeNull();
       wroteNothing();
       expect(told()).toEqual([{ cents: 30_000, invoiceCashCents: 30_000, receiptCents: 0 }]);
+      expect(recorded()).toEqual([{ toldOfCents: null, justRecordedCents: 30_000 }]);
     });
 
     it.each([[[30_000]], [[20_000, 40_000]]])("MUTATION: told of %s cents already, a report of 30000 cents says nothing", async (toldOf) => {

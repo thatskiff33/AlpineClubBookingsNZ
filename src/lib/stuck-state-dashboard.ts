@@ -895,7 +895,7 @@ export async function getStuckStateDashboard(input?: {
     owner: "Finance",
     count: exhaustedSettlementAlerts,
     href: adminHref("payments"),
-    summary: `${exhaustedSettlementAlerts} settlement figure alerts exhausted their retries. Check the bank transfer amounts against Xero and the staff booking timeline; no further alert emails are attempted.`,
+    summary: `${exhaustedSettlementAlerts} bank transfer alerts exhausted their retries. Check the bank transfer amounts against Xero and the staff booking timeline; no further alert emails are attempted.`,
     details: exhaustedSettlementAlertRows?.map((alert) =>
       bookingDetailRow(
         alert.id,

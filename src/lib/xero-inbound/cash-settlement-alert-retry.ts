@@ -4,6 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import {
   asIbSettlementFigureCheckSnapshot,
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  IB_LATE_CASH_UNPROVED_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
 } from "@/lib/manual-settlement-reversal-event";
@@ -24,11 +25,14 @@ const pendingMarkerWhere = {
 } satisfies Prisma.BookingEventWhereInput;
 
 /**
- * A settlement-figure marker whose alert email ran out of retries (#4446). The
- * count and the stuck-states rows both read it (#4959, `INV-SSOT`).
+ * A settlement-figure marker (#4446) or late-cash notice (ALP-1131) whose alert
+ * email ran out of retries. The count and the stuck-states rows both read it
+ * (#4959, `INV-SSOT`).
  */
 const exhaustedMarkerWhere = {
-  ...pendingMarkerWhere,
+  type: pendingMarkerWhere.type,
+  reason: pendingMarkerWhere.reason,
+  OR: [{ snapshot: pendingMarkerWhere.snapshot }, { snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } }],
   AND: [
     ...pendingMarkerWhere.AND,
     { snapshot: { path: ["alertUndeliveredCount"], gte: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED } },
@@ -40,7 +44,7 @@ export async function countExhaustedCashSettlementAlerts(): Promise<number> {
   return prisma.bookingEvent.count({ where: exhaustedMarkerWhere });
 }
 
-/** The booking whose settlement-figure alert was never delivered (#4959). */
+/** The booking whose settlement-figure alert or late-cash notice was never delivered (#4959). */
 export interface ExhaustedCashSettlementAlert {
   id: string;
   createdAt: Date;

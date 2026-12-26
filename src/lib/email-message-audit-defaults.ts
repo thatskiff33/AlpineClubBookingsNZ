@@ -346,6 +346,11 @@ const EMAIL_AUDIT_DEFAULTS_BASE = {
     "defaultSubject": "Bank transfer amount needs checking: {{memberName}}",
     "defaultBody": "Bank Transfer Amount Needs Checking\n\nThe amount recorded for this booking's bank transfer needs a person to check it.\n\n{{settlementFigureNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking: {{bookingId}}\nAmount recorded: {{amount}}\nCash Xero shows: {{paidAmount}}\nBooking owes: {{amountOwing}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
   },
+  // ALP-1131 (`INV-PAY-184`): money on a cancelled booking's invoice the app can't place.
+  "admin-late-cash-after-cancel": {
+    "defaultSubject": "Money on a cancelled booking's invoice: {{memberName}}",
+    "defaultBody": "Money on a Cancelled Booking's Invoice\n\nThis booking's invoice holds bank transfer money the app can't place. Nothing was refunded or credited, so a person needs to check it.\n\n{{lateCashNote}}\n\nMember: {{memberName}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nBooking reference: {{bookingReference}}\nAmount to check: {{amount}}\nInvoice shows: {{paidAmount}}\nXero invoice: {{xeroInvoiceNumber}}\nOpen the invoice in Xero: {{xeroObjectUrl}}\n\nOpen Booking: {{bookingUrl}}\nView Payments: {{reviewUrl}}"
+  },
   // #4211 (`INV-PAY-043`): a card capture kept on a paid booking with no usable
   // record of which payment settled it; nothing refunded, a person decides.
   "admin-duplicate-capture-kept": {

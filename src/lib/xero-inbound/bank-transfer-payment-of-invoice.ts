@@ -28,14 +28,16 @@ import { NOTE_ALLOCATION_ROLE, ROLELESS_ALLOCATION_ROLE } from "@/lib/xero-clear
 
 type Db = Pick<Prisma.TransactionClient, "payment" | "xeroObjectLink">;
 
-/** The settle's link: a payment's active primary-invoice link. */
-const PRIMARY_INVOICE_LINK_WHERE = {
+/** A payment's primary-invoice link, retired ones included. */
+const EVER_PRIMARY_INVOICE_LINK_WHERE = {
   localModel: "Payment",
   xeroObjectType: "INVOICE",
   role: "PRIMARY_INVOICE",
-  active: true,
   ...NOT_CARD_REFUND_REVERSAL_INVOICE_LINK,
 } as const satisfies Prisma.XeroObjectLinkWhereInput;
+
+/** The settle's link: a payment's active primary-invoice link. */
+const PRIMARY_INVOICE_LINK_WHERE = { ...EVER_PRIMARY_INVOICE_LINK_WHERE, active: true } as const satisfies Prisma.XeroObjectLinkWhereInput;
 
 /**
  * The settle's payment filter for one invoice: a bank transfer whose own
@@ -64,10 +66,17 @@ export function inInvoiceSettleOrder<T extends { id: string; xeroInvoiceId: stri
   return [...payments].sort((a, b) => rank(a) - rank(b) || compareOrdinal(a.id, b.id));
 }
 
-/** Whether another active primary-invoice link of this payment names a different invoice (ALP-1131): its receipts may then hold that one's cash. A retired link is not looked at: a receipt from that invoice could only lower what is owed. */
+/**
+ * Whether a primary-invoice link of this payment, active or retired, names a
+ * different invoice (ALP-1131): its receipts may then hold that one's cash. A
+ * retired link counts because the settle stamps the new invoice on the payment,
+ * so the link is all that still says where an older receipt came from, and
+ * trusting that receipt would leave a task quietly short. The rows the repair
+ * tool reserves (inactive, no money moved) are ALLOCATION rows, never these.
+ */
 export async function paymentHasAnotherInvoice(paymentId: string, invoiceId: string, db: Db): Promise<boolean> {
   const other = await db.xeroObjectLink.findFirst({
-    where: { ...PRIMARY_INVOICE_LINK_WHERE, localId: paymentId, xeroObjectId: { not: invoiceId } },
+    where: { ...EVER_PRIMARY_INVOICE_LINK_WHERE, localId: paymentId, xeroObjectId: { not: invoiceId } },
     select: { id: true },
   });
   return other !== null;

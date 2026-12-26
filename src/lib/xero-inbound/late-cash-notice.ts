@@ -13,20 +13,26 @@
  * ONCE for each payment, invoice and higher cash total. The marker is looked up and
  * written under the settle's locks (`lock(1)` and the Payment row), so two
  * deliveries of one report take turns and the second finds the first's.
+ *
+ * THE AMOUNT is what no earlier notice asked about: the cash above the highest
+ * total already told of for the invoice, or above the receipts where they hold
+ * more (`lateCashNewMoneyCents`). The notice names both totals and never says
+ * the earlier one was read or acted on.
  */
 import { BookingEventType, Prisma } from "@prisma/client";
 import { BOOKING_OWNER_NAME_SELECT, bookingOwnerName } from "@/lib/booking-owner-name";
 import type { ClubFormat } from "@/lib/club-format";
-import { sendAdminPaymentFailureAlert } from "@/lib/email";
+import { sendAdminLateCashAfterCancelAlert } from "@/lib/email";
 import logger from "@/lib/logger";
 import {
   asIbLateCashUnprovedSnapshot,
+  CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   IB_LATE_CASH_UNPROVED_EVENT_KIND,
   IB_LATE_CASH_UNPROVED_EVENT_REASON,
   type IbLateCashUnprovedEventSnapshot,
 } from "@/lib/manual-settlement-reversal-event";
 import { prisma } from "@/lib/prisma";
-import { formatCents } from "@/lib/utils";
+import { buildXeroInvoiceUrl } from "@/lib/xero-links";
 import { type OwedAlertScope, type OwedMarkerAlert, sendOwedMarkerAlerts } from "./owed-marker-alerts";
 
 /** The notices this payment already has, whether or not the email has gone: each names its invoice and the cash total told of. */
@@ -43,12 +49,19 @@ export async function lateCashNoticesOf(tx: Prisma.TransactionClient, payment: {
   return markers.flatMap((marker) => asIbLateCashUnprovedSnapshot(marker.snapshot) ?? []);
 }
 
+type LateCashFigures = Pick<IbLateCashUnprovedEventSnapshot, "invoiceCashCents" | "receiptCents" | "toldOfCents">;
+
+/** What the officers are asked to check, on the marker and in the email. */
+export function lateCashNewMoneyCents({ invoiceCashCents, receiptCents, toldOfCents }: LateCashFigures): number {
+  return invoiceCashCents - Math.max(toldOfCents ?? 0, receiptCents);
+}
+
 /** In the settle's transaction: the notice, its alert owed. The caller has asked `lateCashNoticesOf` first. */
 export async function recordLateCashNoticeInTransaction(
   tx: Prisma.TransactionClient,
-  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number },
+  input: { payment: { id: string; bookingId: string }; invoice: { id: string; number: string | null }; invoiceCashCents: number; receiptCents: number; toldOfCents: number | null; justRecordedCents: number; otherInvoice: boolean },
 ): Promise<void> {
-  const { payment, invoice, invoiceCashCents, receiptCents } = input;
+  const { payment, invoice, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents, otherInvoice } = input;
   const snapshot: IbLateCashUnprovedEventSnapshot = {
     kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
     paymentId: payment.id,
@@ -56,6 +69,9 @@ export async function recordLateCashNoticeInTransaction(
     invoiceNumber: invoice.number,
     invoiceCashCents,
     receiptCents,
+    toldOfCents,
+    justRecordedCents,
+    otherInvoice,
     alertClaimedAt: null,
     alertSentAt: null,
   };
@@ -64,36 +80,38 @@ export async function recordLateCashNoticeInTransaction(
       bookingId: payment.bookingId,
       type: BookingEventType.CANCELLED,
       actorMemberId: null,
-      amountCents: invoiceCashCents - receiptCents,
+      amountCents: lateCashNewMoneyCents(snapshot),
       reason: IB_LATE_CASH_UNPROVED_EVENT_REASON,
       snapshot: snapshot as unknown as Prisma.InputJsonValue,
     },
   });
   logger.warn(
-    { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents, receiptCents },
+    { invoiceId: invoice.id, paymentId: payment.id, bookingId: payment.bookingId, invoiceCashCents, receiptCents, toldOfCents, justRecordedCents },
     "A cancelled booking's invoice holds more Internet Banking cash than its receipts, and what it held before the cancel is not proved; no task is raised and the officers are told once (ALP-1131).",
   );
-}
-
-/** What the officers are told. */
-export function lateCashNoticeMessage(notice: { invoiceCashCents: number; receiptCents: number }, format: ClubFormat): string {
-  return `The invoice of a cancelled booking now shows ${formatCents(notice.invoiceCashCents, format)} of bank transfer money, and the app's receipts hold ${formatCents(notice.receiptCents, format)}. The app can't tell how much was paid before the cancellation, so it has raised no refund task and credited nothing. Check the invoice in Xero and the bank statement. If money arrived after the cancellation, return it by hand. This is sent once for this amount.`;
 }
 
 const lateCashNotice = (format: ClubFormat): OwedMarkerAlert<IbLateCashUnprovedEventSnapshot> => ({
   kind: IB_LATE_CASH_UNPROVED_EVENT_KIND,
   name: "the notice of unplaced bank-transfer money on a cancelled booking's invoice (ALP-1131)",
   asSnapshot: asIbLateCashUnprovedSnapshot,
+  maxUndelivered: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
   send: async ({ bookingId, snapshot }) => {
     const booking = await prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, select: { checkIn: true, checkOut: true, ...BOOKING_OWNER_NAME_SELECT } });
-    return sendAdminPaymentFailureAlert(
+    return sendAdminLateCashAfterCancelAlert(
       {
         memberName: bookingOwnerName(booking),
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
-        amountCents: snapshot.invoiceCashCents - snapshot.receiptCents,
-        errorMessage: lateCashNoticeMessage(snapshot, format),
-        paymentIntentId: snapshot.invoiceId,
+        bookingId,
+        invoiceCashCents: snapshot.invoiceCashCents,
+        receiptCents: snapshot.receiptCents,
+        justRecordedCents: snapshot.justRecordedCents ?? 0,
+        toldOfCents: snapshot.toldOfCents ?? null,
+        newMoneyCents: lateCashNewMoneyCents(snapshot),
+        otherInvoice: snapshot.otherInvoice ?? false,
+        xeroInvoiceNumber: snapshot.invoiceNumber,
+        xeroInvoiceUrl: buildXeroInvoiceUrl(snapshot.invoiceId),
       },
       format,
     );
