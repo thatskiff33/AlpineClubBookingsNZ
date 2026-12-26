@@ -619,8 +619,9 @@ function latch() {
         // While it is there, a second invoice for the change is stopped at its gate.
         const { passSupplementaryInvoiceSendGate, SupplementaryInvoiceSendStoppedError } = await import("@/lib/xero-supplementary-invoice-send-gate");
         await claimAsAnotherRun(other);
+        const claim = await readRow(other);
         const askGate = async () =>
-          passSupplementaryInvoiceSendGate({ claim: await readRow(other), bookingId, localModel: "BookingModification", billedChangeIds: [anchor], recordPayment: false, organiserExtraChangeId: null });
+          passSupplementaryInvoiceSendGate({ claim, key: claim.correlationKey!, bookingId, localModel: "BookingModification", billedChangeIds: [anchor], recordPayment: false, organiserExtraChangeId: null });
         await expect(askGate()).rejects.toThrow(SupplementaryInvoiceSendStoppedError);
 
         pass(16);
@@ -763,8 +764,9 @@ function latch() {
         const other = (await queueInvoice({ bookingId, anchor: await change(bookingId, "other", 3_000), cents: 3_000 })).queueOperationId!;
         await prisma.xeroSyncOperation.updateMany({ where: { id: other }, data: { status: "RUNNING", startedAt: new Date() } });
         const { passSupplementaryInvoiceSendGate } = await import("@/lib/xero-supplementary-invoice-send-gate");
+        const claim = await readRow(other);
         await expect(
-          passSupplementaryInvoiceSendGate({ claim: await readRow(other), bookingId, localModel: "BookingModification", billedChangeIds: [anchor], recordPayment: false, organiserExtraChangeId: null }),
+          passSupplementaryInvoiceSendGate({ claim, key: claim.correlationKey!, bookingId, localModel: "BookingModification", billedChangeIds: [anchor], recordPayment: false, organiserExtraChangeId: null }),
         ).rejects.toThrow(row);
       });
 
