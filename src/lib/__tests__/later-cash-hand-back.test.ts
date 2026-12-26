@@ -30,7 +30,7 @@ import { automaticCancelledBookingRefundTaskReasons } from "@/lib/late-capture-r
 import { cancelCardShortfallOccurrenceKey, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import { IB_LATE_CASH_UNPROVED_EVENT_KIND } from "@/lib/manual-settlement-reversal-event";
 import { PART_PAYMENT_RECOGNISED_REASON } from "@/lib/part-payment-recognition-reason";
-import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
+import { IB_LATE_CAPACITY_CANCEL_REASON, IB_LATER_CASH_REASON, IB_RECEIPT_FROM_CASH_REASON, IB_RECEIPT_KEPT_REASON, neverArrivedReceiptReason, receiptCountsInvoiceCorrections } from "@/lib/xero-inbound/ib-receipt-reasons";
 import { MANUAL_REFUND_TASK_REASON_MAX } from "@/lib/manual-subscription-payment";
 import { type LateCashDelivery, lateCashHandledCents, laterCashAlert, oweLaterCashAfterCancel, provenReceivedCents, unreceiptedCents } from "@/lib/xero-inbound/later-cash-hand-back";
 import { handBackOrganisationLateCash, lateCashCents } from "@/lib/xero-inbound/organisation-hand-back";
@@ -132,6 +132,8 @@ describe("the cash no receipt holds yet (ALP-1117)", () => {
 
   it("MUTATION: a later transfer's own receipt does not change what the first one says about corrections", () => {
     expect(receiptCountsInvoiceCorrections([receipt(30_000, IB_RECEIPT_KEPT_REASON), receipt(5_000, IB_LATER_CASH_REASON)])).toBe(true);
+    // MUTATION: nor one whose money never arrived (ALP-1136): it holds nothing, and the first receipt still answers.
+    expect(receiptCountsInvoiceCorrections([receipt(30_000, IB_RECEIPT_KEPT_REASON), receipt(0, neverArrivedReceiptReason(IB_LATER_CASH_REASON))])).toBe(true);
     expect(receiptCountsInvoiceCorrections([receipt(12_000), receipt(5_000, IB_LATER_CASH_REASON)])).toBe(false);
     expect(receiptCountsInvoiceCorrections([receipt(5_000, IB_LATER_CASH_REASON)])).toBe(false);
   });
@@ -409,6 +411,13 @@ describe("owing a later transfer back (ALP-1117)", () => {
       taskFindMany.mockResolvedValue([task(12_000), closed()]);
       await expect(owe(35_000, listing(35_000, "first", "real"))).resolves.toMatchObject({ cents: 5_000 });
       expect(resting()).toMatchObject([{ cents: 18_000, closedTask: { restingCents: 18_000, raisedCents: 5_000 } }]);
+    });
+
+    it("MUTATION: a notice about the payment's other invoice does not speak for this one", async () => {
+      taskFindMany.mockResolvedValue([task(12_000), closed()]);
+      noticeFindMany.mockResolvedValue([{ snapshot: { kind: IB_LATE_CASH_UNPROVED_EVENT_KIND, paymentId: "payment-1", invoiceId: "invoice-2", invoiceNumber: "INV-2", invoiceCashCents: 90_000, receiptCents: 12_000, closedTask: { taskIds: ["task-other"], taskCents: 18_000, restingCents: 18_000, raisedCents: 0, listedIds: null }, alertClaimedAt: null, alertSentAt: null } }]);
+      await owe(30_000, { cash: { knownCents: 30_000, complete: true, listedIds: null } });
+      expect(resting()).toMatchObject([{ cents: 18_000, told: null }]);
     });
 
     it("MUTATION: a notice about a closed task is not one about what was paid before the cancel", async () => {
