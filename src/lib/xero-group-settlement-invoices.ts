@@ -210,7 +210,8 @@ function replayCombinedInvoiceManifest(
  * ALP-1144: names whom this run is about to bill on its own CREATE row, under the
  * caller's `lock(1)`, if it is about to raise (else null). Joiners who do not total
  * the settlement, one just claimed among them, are not what it is for: it names
- * nobody over whatever an earlier run left there, so it raises nothing.
+ * nobody over whatever an earlier run left there, so it raises nothing. The names
+ * are under this run's own claim, so on a row a later run has taken they say nothing.
  */
 async function nameJoinersThisRunBills(
   tx: Prisma.TransactionClient,
@@ -221,10 +222,9 @@ async function nameJoinersThisRunBills(
         groupBooking: { status: GroupBookingStatus; organiserBookingId: string };
       })
     | null,
-  row: Parameters<typeof nameJoinersAboutToBeBilled>[1] | null,
+  run: Parameters<typeof nameJoinersAboutToBeBilled>[1],
 ): Promise<string[] | null> {
   if (
-    !row ||
     !settlement ||
     settlement.groupBooking.status === GroupBookingStatus.CANCELLED ||
     !isGroupSettlementBoundToInvoice(settlement) ||
@@ -235,7 +235,7 @@ async function nameJoinersThisRunBills(
   const confirmed = await loadConfirmedChildren(tx, settlement.groupBooking.organiserBookingId);
   const totalsTheSettlement = groupSettlementTotalCents(confirmed) === settlement.amountCents;
   const namedIds = totalsTheSettlement ? confirmed.map((child) => child.id) : [];
-  await nameJoinersAboutToBeBilled(tx, row, namedIds);
+  await nameJoinersAboutToBeBilled(tx, run, namedIds);
   return namedIds;
 }
 
@@ -308,7 +308,7 @@ export async function createXeroInvoiceForGroupSettlement(
     const row = options?.syncOperation
       ? await tx.xeroSyncOperation.findUnique({
           where: { id: options.syncOperation.id },
-          select: { id: true, correlationKey: true, startedAt: true, requestPayload: true, responsePayload: true },
+          select: { id: true, correlationKey: true, requestPayload: true, responsePayload: true },
         })
       : null;
     const current = await currentGroupSettlementInvoiceAttempt(tx, settlementId);
@@ -317,7 +317,10 @@ export async function createXeroInvoiceForGroupSettlement(
       current ??
       0;
     const superseded = current !== null && attempt < current;
-    const namedIds = superseded ? null : await nameJoinersThisRunBills(tx, settlement, row);
+    const namedIds =
+      superseded || !row || !options?.syncOperation
+        ? null
+        : await nameJoinersThisRunBills(tx, settlement, { ...options.syncOperation, requestPayload: row.requestPayload });
     return {
       // #4919: set while this row's email is owed from an earlier run.
       deferredEmail: readDeferredGroupInvoiceEmail(row?.responsePayload),

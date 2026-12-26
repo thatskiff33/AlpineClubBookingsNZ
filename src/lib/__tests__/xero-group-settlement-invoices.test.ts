@@ -32,7 +32,6 @@ const mocks = vi.hoisted(() => {
   const bookingFindMany = vi.fn();
   const nameJoiners = vi.fn(async (_args: { where: { id: string }; data: { requestPayload: unknown } }) => ({}));
   const opRequest: { current: unknown } = { current: null };
-  const opStartedAt = new Date("2026-06-30T00:05:00.000Z");
   const tx = {
     booking: { findMany: vi.fn((args: unknown) => bookingFindMany(args)) },
     $executeRaw: vi.fn(),
@@ -65,7 +64,6 @@ const mocks = vi.hoisted(() => {
       findUnique: vi.fn(async () => ({
         id: "op-1",
         correlationKey: opCorrelationKey.current,
-        startedAt: opStartedAt,
         requestPayload: opRequest.current,
         responsePayload: opResponse.current,
       })),
@@ -236,7 +234,7 @@ import {
   voidXeroInvoiceForAbandonedGroupSettlement,
   voidXeroInvoiceForCancelledGroupSettlement,
 } from "@/lib/xero-group-settlement-invoice-voids";
-import { xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
+import { TEST_XERO_CLAIMED_AT, xeroClaim } from "@/lib/__tests__/helpers/xero-claim";
 
 function settlement(status: GroupBookingStatus) {
   return {
@@ -1512,7 +1510,7 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
 
       expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
         where: { id: "op-1" },
-        data: { requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1", namedChildBookingIds: ["child-1"], namedByRunStartedAt: "2026-06-30T00:05:00.000Z" } },
+        data: { requestPayload: { queueType: "GROUP_SETTLEMENT_INVOICE", settlementId: "settle-1", namedChildBookingIds: ["child-1"], namedByRunStartedAt: TEST_XERO_CLAIMED_AT.toISOString() } },
       });
       expect(mocks.nameJoiners.mock.invocationCallOrder[0]).toBeLessThan(mocks.accountingApi.createInvoices.mock.invocationCallOrder[0]);
     });
@@ -1544,7 +1542,7 @@ describe("the bound-invoice rule in the create worker (#3642)", () => {
       await expect(run()).rejects.toThrow(/its joiners changed while its invoice was being started; no invoice was raised/);
       expect(mocks.nameJoiners).toHaveBeenCalledExactlyOnceWith({
         where: { id: "op-1" },
-        data: { requestPayload: { settlementId: "settle-1", namedChildBookingIds: [], namedByRunStartedAt: "2026-06-30T00:05:00.000Z" } },
+        data: { requestPayload: { settlementId: "settle-1", namedChildBookingIds: [], namedByRunStartedAt: TEST_XERO_CLAIMED_AT.toISOString() } },
       });
       expect(mocks.accountingApi.createInvoices).not.toHaveBeenCalled();
     });

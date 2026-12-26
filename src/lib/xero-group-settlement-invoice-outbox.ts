@@ -208,15 +208,15 @@ export async function currentGroupSettlementInvoiceAttempt(
  */
 export async function nameJoinersAboutToBeBilled(
   tx: Prisma.TransactionClient,
-  row: { id: string; startedAt: Date | null; requestPayload: Prisma.JsonValue },
+  run: { id: string; startedAt: Date | null; requestPayload: Prisma.JsonValue },
   namedChildBookingIds: string[]
 ): Promise<void> {
   await tx.xeroSyncOperation.update({
-    where: { id: row.id },
+    where: { id: run.id },
     data: {
       requestPayload: {
-        ...asRecord(row.requestPayload),
-        ...groupInvoiceChildrenNamedByRun(row.startedAt, namedChildBookingIds),
+        ...asRecord(run.requestPayload),
+        ...groupInvoiceChildrenNamedByRun(run.startedAt, namedChildBookingIds),
       } as Prisma.InputJsonObject,
     },
   });
