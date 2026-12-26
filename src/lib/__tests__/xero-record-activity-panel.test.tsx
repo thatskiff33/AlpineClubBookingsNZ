@@ -123,4 +123,17 @@ describe("XeroRecordActivityPanel", () => {
     expect(screen.queryAllByText("Waiting for an officer")).toHaveLength(labels);
     expect(screen.queryAllByText(/Not sent: the app asks an officer\./)).toHaveLength(labels);
   });
+
+  it.each([
+    ["an extra invoice for a booking change", { localModel: "BookingModification", localId: "mod_1" }, /mark every failed operation for this booking change resolved/, /press Retry in background/],
+    ["a booking's own invoice", { localModel: "Payment", localId: "pay_1" }, /press Retry in background/, /mark every failed operation/],
+  ])("ALP-1125: %s the app lost track of gets its own next step", (_label, anchor, shown, absent) => {
+    const data = makeActivityData();
+    data.operations = [{ ...failedOperation, ...anchor, lastErrorCode: "ORPHANED_STALE_RUNNING", lastErrorMessage: "Stuck running." }];
+
+    render(<XeroRecordActivityPanel localModel="Payment" localId="pay_1" initialData={data} />);
+
+    expect(screen.getByText(shown)).toBeTruthy();
+    expect(screen.queryByText(absent)).toBeNull();
+  });
 });

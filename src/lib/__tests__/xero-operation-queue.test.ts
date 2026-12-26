@@ -65,7 +65,9 @@ import { RefundNoteNotRecordedError } from "@/lib/xero-refund-note-record";
 import {
   XeroOperationNotReplayableError,
   XeroOperationResolvedInXeroError,
+  XeroOperationRetryError,
 } from "@/lib/xero-operation-retry";
+import { SupplementaryInvoiceSendStoppedError } from "@/lib/xero-supplementary-invoice-send-gate";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { matchesWhere } from "./support/prisma-where";
 import { XERO_REFUND_NOTE_AWAITING_RESOLVE_CODE } from "@/lib/xero-operation-error-codes";
@@ -444,6 +446,22 @@ describe("processQueuedXeroOperationRetries", () => {
 
     expect(mocks.failXeroSyncOperation.mock.calls[0][3].lastErrorMessage).toBe(
       "Retry of Xero operation op_123 (INVOICE CREATE) failed: Booking modification no longer has a billable Xero delta. The original operation is FAILED; fix the cause, then requeue it.",
+    );
+  });
+
+  it.each([
+    ["a refused claim", () => new XeroOperationRetryError("Another invoice bills this change.", 409)],
+    ["a send stopped at the last moment", () => new SupplementaryInvoiceSendStoppedError("Another invoice bills this change.")],
+  ])("MUTATION ALP-1125: never tells the officer to requeue after %s", async (_case, failure) => {
+    mocks.findManyQueued.mockResolvedValue([makeQueuedOperation()]);
+    mocks.retryXeroSyncOperation.mockRejectedValue(failure());
+    mocks.retryAbandonedItsClaim.mockReturnValue(false);
+    mocks.findUniqueOperation.mockResolvedValue(makeOperation({ status: "FAILED" }));
+
+    await processQueuedXeroOperationRetries({ limit: 5 }, CLUB_FORMAT_TEST);
+
+    expect(mocks.failXeroSyncOperation.mock.calls[0][3].lastErrorMessage).toBe(
+      "Retry of Xero operation op_123 (INVOICE CREATE) failed: Another invoice bills this change. The original operation is still FAILED.",
     );
   });
 

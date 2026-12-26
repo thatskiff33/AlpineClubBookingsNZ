@@ -47,7 +47,7 @@ import { MANUAL_PAYMENT_NOTE_MAX } from "@/lib/manual-payment-note";
 import { setAsideLine, type HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualRefundTaskDismissReasons } from "@/components/admin/manual-refund-task-dismiss-reasons";
 import { figuresShownOnCard } from "@/components/admin/manual-refund-task-shown-figures";
-import { ManualRefundTaskWithheldShareInstruction } from "@/components/admin/manual-refund-task-withheld-share-instruction";
+import { ManualRefundTaskWithheldShareInstruction, ManualRefundTaskWithheldShareIntro } from "@/components/admin/manual-refund-task-withheld-share-instruction";
 import type { ClubFormat } from "@/lib/club-format";
 import { useClubFormat } from "@/components/club-format-provider";
 import { PartPaymentReviewXeroPaidLine } from "@/components/admin/part-payment-review-xero-paid-line";
@@ -162,7 +162,7 @@ function isRetiredReview(task: ManualRefundTask): boolean {
  * #3213: the one row kind that is a NOTICE rather than work the club owes.
  *
  * A settled review share that could not be added to its edit's Xero invoice,
- * because that invoice had been picked up for sending and could no longer be
+ * because that invoice was on its way, or may be in Xero, and could no longer be
  * raised. Nothing is billed automatically: a mid-send job can still come back to
  * the queue and be raised to the full amount, so a second invoice raised now
  * could bill the same money twice. An officer checks Xero and closes it.
@@ -783,22 +783,7 @@ export function ManualRefundTaskQueue() {
                 sends nothing to Xero.
               </p>
             ) : null}
-            {hasWithheldShareRows ? (
-              <p
-                className="text-sm text-muted-foreground"
-                data-testid="manual-refund-task-withheld-share-intro"
-              >
-                Some of these are amounts the club may not have asked for. A
-                booking change was settled as money the member owes, but the Xero
-                invoice for that change had already been picked up for sending,
-                so it could not be raised to include the extra. Nothing was
-                invoiced automatically, on purpose: an invoice in that state can
-                still come back and go out at the full amount, and a second one
-                raised now could bill the member twice. Check the booking&apos;s
-                invoices in Xero first — if they already come to the settled
-                total, nothing is owed and you can close the item saying so.
-              </p>
-            ) : null}
+            {hasWithheldShareRows ? <ManualRefundTaskWithheldShareIntro /> : null}
             {hasLateCaptureRows ? (
               <p
                 className="text-sm text-muted-foreground"

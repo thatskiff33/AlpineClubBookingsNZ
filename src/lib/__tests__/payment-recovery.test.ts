@@ -329,7 +329,6 @@ vi.mock("@/lib/xero-operation-outbox", () => ({
   ) => mockFindWaitingSupplementaryOpForIntent(...args),
   // #3641: the rest of what the late-capture module imports, inert here, so
   // the real attach helper below loads against a complete double.
-  OUTSTANDING_SUPPLEMENTARY_INVOICE_STATUSES: ["PENDING", "RUNNING", "WAITING_PAYMENT"],
   hasReleasedXeroSupplementaryInvoiceOperationsForPaymentIntent: vi.fn(),
   releaseWaitingSupplementaryInvoiceOperations: vi.fn(),
 }));

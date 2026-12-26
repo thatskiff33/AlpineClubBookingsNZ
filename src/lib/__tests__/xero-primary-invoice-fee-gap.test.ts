@@ -48,7 +48,9 @@ vi.mock("@/lib/additional-capture-receipt-enqueue", () => ({ queueReceiptsForUnr
 vi.mock("@/lib/logger", () => ({ default: mocks.logger }));
 vi.mock("@/lib/xero-primary-invoice-review-task", () => ({ raisePrimaryInvoiceReviewTask: mocks.review }));
 
+import { primaryInvoiceGapPayload } from "@/lib/additional-capture-receipt-payload";
 import { CHANGE_FEE_LINE_DESCRIPTION } from "@/lib/xero-modification-line-items";
+import { XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE } from "@/lib/xero-operation-outbox-payload";
 import {
   billedChangeFeeCents,
   cardSettleAllocatesAppliedCredit,
@@ -794,6 +796,57 @@ describe("the primary invoice's worth gap (#3980)", () => {
       { createdByMemberId: "member_1", recordPayment: false, primaryInvoiceGap: expect.objectContaining({ coveredCaptures: [] }) },
     );
     expect(mocks.review).not.toHaveBeenCalled();
+  });
+
+  describe("another invoice got to the anchor's key first (ALP-1125)", () => {
+    const run = () => queuePrimaryInvoiceWorthGap({ bookingId: "booking_1", atLink: increaseAtLink() });
+    /** What stands on the anchor once the enqueue has waited: nothing was there at this run's own look. */
+    const standing = (cents: number, over: { gap?: boolean; status?: string; recordPayment?: boolean } = {}) => {
+      mocks.xeroSyncOperation.findFirst.mockResolvedValueOnce(null).mockResolvedValue({
+        id: "op_standing",
+        status: over.status ?? "RUNNING",
+        requestPayload: {
+          queueType: XERO_OUTBOX_SUPPLEMENTARY_INVOICE_TYPE,
+          bookingId: "booking_1",
+          bookingModificationId: "mod_edit",
+          priceDiffCents: cents,
+          changeFeeCents: 0,
+          recordPayment: over.recordPayment ?? false,
+          ...(over.gap === false ? {} : primaryInvoiceGapPayload({ coveredCaptures: [], billedChangeIds: ["mod_edit"] })),
+        },
+      });
+    };
+
+    it.each(["short-in-flight", "short-sent"])("MUTATION: %s with no invoice for this gap is the treasurer's task, for the gap", async (outcome) => {
+      mocks.enqueue.mockResolvedValue({ queueOperationId: "op_other", outcome });
+      await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: null, alreadyQueued: false, reviewOperationId: "op_review" });
+      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ kind: "UNDERBILLED", bookingId: "booking_1", xeroInvoiceId: "inv_1", gapCents: 8_000, anotherInvoiceForChange: true, keptInvoiceBillsChange: false }),
+      );
+    });
+
+    it("no change to carry the shortfall is not told of another invoice", async () => {
+      mocks.bookingModification.findMany.mockResolvedValue([]);
+      await expect(run()).resolves.toMatchObject({ reviewOperationId: "op_review" });
+      expect(mocks.review).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "UNDERBILLED", anotherInvoiceForChange: false }));
+    });
+
+    it("MUTATION: this gap's own invoice, queued by another run, is the gap's: no task, and its cash is counted", async () => {
+      mocks.enqueue.mockResolvedValue({ queueOperationId: "op_standing", outcome: "short-in-flight" });
+      standing(8_000, { recordPayment: true });
+      await expect(run()).resolves.toMatchObject({ gapCents: 8_000, queueOperationId: "op_standing", alreadyQueued: true, cashTakenCents: 8_000, reviewOperationId: null });
+      expect(mocks.review).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["one cent short of the gap", 7_999, {}],
+      ["not a gap invoice", 8_000, { gap: false }],
+      ["withdrawn", 8_000, { status: "CANCELLED" }],
+    ] as const)("MUTATION: an invoice standing there that is %s leaves the task", async (_case, cents, over) => {
+      mocks.enqueue.mockResolvedValue({ queueOperationId: "op_standing", outcome: "short-in-flight" });
+      standing(cents, over);
+      await expect(run()).resolves.toMatchObject({ alreadyQueued: false, reviewOperationId: "op_review" });
+    });
   });
 
   it("MUTATION: splits the gap into the fee recorded since the build and the price, signed as an edit's are (#1356)", async () => {

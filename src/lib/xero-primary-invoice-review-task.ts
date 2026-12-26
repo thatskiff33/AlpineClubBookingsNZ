@@ -56,6 +56,8 @@ export function primaryInvoiceReviewMessage(
     settledBy?: ReductionSettlement;
     /** #4324 (`INV-PAY-144`): the change that would carry a shortfall is billed by a kept late capture's own invoice. */
     keptInvoiceBillsChange?: boolean;
+    /** ALP-1125: another invoice for one of the changes is on its way, or was sent, so it may bill part of a shortfall. */
+    anotherInvoiceForChange?: boolean;
   },
   format: ClubFormat,
 ): string {
@@ -63,6 +65,9 @@ export function primaryInvoiceReviewMessage(
   const amount = formatCents(Math.abs(input.gapCents), format);
   if (input.kind === "UNDERBILLED" && input.keptInvoiceBillsChange) {
     return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and the change that would carry the difference is already billed by the Xero invoice for a late card payment the club kept. Check both invoices and bill in Xero whatever part of ${amount} that invoice does not already bill, then choose Resolve (fixed in Xero).`;
+  }
+  if (input.kind === "UNDERBILLED" && input.anotherInvoiceForChange) {
+    return `The primary Xero invoice for ${reference} bills ${amount} less than the booking is worth: the booking was changed while the invoice was being raised, and another Xero invoice for one of those changes is on its way or was already sent. Wait for that invoice to finish and check it in Xero, bill only whatever part of ${amount} it does not cover, then choose Resolve (fixed in Xero).`;
   }
   return input.kind === "OVERBILLED"
     ? `The primary Xero invoice for ${reference} bills ${amount} more than the booking is worth: the booking was changed while the invoice was being raised. ${settledSentence(input.settledBy, format)}Check the invoice and raise a credit note for ${amount} in Xero if one is due, then choose Resolve (fixed in Xero).`
@@ -120,6 +125,8 @@ export async function raisePrimaryInvoiceReviewTask(input: {
   settledBy?: ReductionSettlement;
   /** A shortfall's: its anchor is billed by a kept late capture's own invoice (#4324). */
   keptInvoiceBillsChange?: boolean;
+  /** A shortfall's: another invoice for one of the changes is out (ALP-1125). */
+  anotherInvoiceForChange?: boolean;
   createdByMemberId?: string;
 }): Promise<{ operationId: string; alreadyRaised: boolean }> {
   const correlationKey = primaryInvoiceReviewCorrelationKey(input);

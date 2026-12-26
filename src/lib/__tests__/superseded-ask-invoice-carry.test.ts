@@ -481,6 +481,12 @@ describe("what it refuses, leaving the row exactly as it was", () => {
     await refused("another-invoice-queued");
   });
 
+  it("MUTATION ALP-1125: an officer's retry for A's change is running, on a row with no queue type", async () => {
+    aSupersededByB();
+    store.operations.push({ ...waitingInvoice("mod_a", "none", 5000, { status: "RUNNING" }), id: "op_retry", queueType: null });
+    await refused("another-invoice-queued");
+  });
+
   it("B would bill more than it asks for", async () => {
     aSupersededByB({ b: { amountCents: 7000, carriedAskCents: 5000 } });
     await refused("carrier-would-overbill");

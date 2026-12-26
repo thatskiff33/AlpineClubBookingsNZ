@@ -113,6 +113,19 @@ describe("historical organiser billing B1", () => {
     expect(action.status).toBe("queued");
   });
 
+  it.each([
+    ["short-in-flight", "skipped"],
+    ["short-sent", "queued"],
+    ["covers-total", "queued"],
+  ])("MUTATION ALP-1125: an enqueue that answers %s is reported as %s", async (outcome, status) => {
+    const subject = context();
+    const action = (await classifyOrganiserBillingRepair(subject, deps))!.actions[0]!;
+    mocks.load.mockResolvedValue([subject]);
+    mocks.enqueue.mockResolvedValueOnce({ queueOperationId: "in_flight", outcome, message: "Another invoice is being sent." });
+    await applyHistoricalOrganiserInvoiceRepair(action, deps);
+    expect(action).toMatchObject({ status, resultMessage: "Another invoice is being sent." });
+  });
+
   it("does not enqueue if another caller already billed the reviewed change", async () => {
     const subject = context();
     const action = (await classifyOrganiserBillingRepair(subject, deps))!.actions[0]!;
