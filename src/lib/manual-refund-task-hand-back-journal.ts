@@ -9,7 +9,8 @@ import {
   withdrawRefundObligation,
   type BookingJournalContext,
 } from "@/lib/member-money/doors";
-import { memberMoneyEventKeys } from "@/lib/member-money";
+import { MemberMoneyPlanError, memberMoneyEventKeys } from "@/lib/member-money";
+import logger from "@/lib/logger";
 import { lockPaymentForRefundedTotal } from "@/lib/payment-transactions";
 import {
   DISPUTED_HAND_BACK_FULLY_LOST_REDUCTION_REFUSAL, DISPUTED_HAND_BACK_LOST_NOT_PAYABLE, DISPUTED_HAND_BACK_NOTHING_TO_REDUCE, DISPUTED_HAND_BACK_PARTLY_LOST_REFUSAL,
@@ -18,7 +19,7 @@ import {
   disputedHandBackDismissRefusal, disputedHandBackReductionRefusal, NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
 } from "@/lib/manual-refund-task-copy";
 import {
-  HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
+  APPEAL_DECLINED_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, HAND_BACK_CLUB_KEEPS_NOT_OFFERED, HAND_BACK_DISMISS_NO_AMOUNT, HAND_BACK_DISMISS_REASON_NOT_THIS_TASK, HAND_BACK_DISMISS_REASON_REQUIRED, HAND_BACK_DISMISS_REASONS,
   type ClubKeepsExclusion, type HandBackDismissalReason, type HandBackDismissReason,
 } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { ManualBookingPaymentError } from "@/lib/manual-booking-payment-error";
@@ -153,6 +154,8 @@ export type JournalHandBackDismissal = {
   asksReason: boolean;
   /** What the officer's reason records on the task (`dismissalOutcome`), or null: decided by the door, never the rule. */
   outcome: ManualRefundTaskDismissalOutcome | null;
+  /** #5740: an approved appeal's bank part the member declined, whose debt is withdrawn whole with its goodwill. Decided with `outcome`. */
+  declinedAppeal: boolean;
   reduction: { cents: number; lostDisputeIds: string[] } | null;
   /** Why the reduction is refused, in the officer's words, or null when `reduction` is offered. */
   reductionRefusal: string | null;
@@ -166,7 +169,7 @@ export type JournalHandBackDismissal = {
   markPaidRefusal: string | null;
 };
 const notThisRules: JournalHandBackDismissal = {
-  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
+  refusal: null, withdraws: false, disputeLost: false, asksReason: false, outcome: null, declinedAppeal: false, reduction: null, reductionRefusal: NOT_A_DISPUTED_HAND_BACK_REDUCTION_REFUSAL,
   unappliedLostCents: 0, markPaidRefusal: null,
 };
 
@@ -217,8 +220,8 @@ export function journalHandBackDismissal(task: PaymentHandBackTask, context: Han
  * offers (`asksReason`), in the dialog's order; none for any other task. The queue payload and the doors both ask it.
  * - "Paid another way" and "not now", always.
  * - "The member declined, so the club keeps it": on any such hand-back with an amount to keep (a cancellation's own,
- *   a card shortfall's bank part) except an edit's refund (owner decision, 14 Nov 2026, Q3) and an approved appeal's
- *   bank part (a lane decision, #5355; the owner's question is #5740): `clubKeepsExclusion`.
+ *   a card shortfall's bank part, and an approved appeal's bank part, which it cancels: owner decision, 26 Dec 2026,
+ *   #5740) except an edit's refund (owner decision, 14 Nov 2026, Q3): `clubKeepsExclusion`.
  * - "Raised in error": not on an edit's refund once its booking is cancelled, which the cancellation counted as going
  *   back (`INV-PAY-117`; the door's own after-cancel refusal says so).
  */
@@ -250,9 +253,8 @@ function dismissReasonsOf(task: HandBackFacts & { amountCents: number | null }, 
  */
 function clubKeepsExclusion(task: HandBackFacts & { amountCents: number | null }): ClubKeepsExclusion | null {
   if (isEditRefundHandBackTask(task)) return "edit";
-  if (isRefundRequestHandBackTask(task)) return "appeal";
   // Defensive: no such task asks a reason today (neither is a journal hand-back), so nothing reaches this line.
-  if (isNonCancellationHandBackTask(task)) return "other-refund";
+  if (isNonCancellationHandBackTask(task) && !isRefundRequestHandBackTask(task)) return "other-refund";
   return (task.amountCents ?? 0) > 0 ? null : "no-amount";
 }
 
@@ -296,7 +298,8 @@ export async function decideJournalHandBackDismissal(tx: Prisma.TransactionClien
 /**
  * #5355 (`INV-PAY-175`): the officer's reason, checked against that decision under the same locks. A bank or cash
  * hand-back (`asksReason`) is dismissed only with a reason that records something: "the member declined, so the club
- * keeps it" where `dismissReasonsOf` offers it, or "raised in error". "Paid another way" is its completion, and
+ * keeps it" where `dismissReasonsOf` offers it, or "raised in error". A declined appeal's bank part withdraws its debt
+ * and is never closed out (#5740, owner decision, 26 Dec 2026). "Paid another way" is its completion, and
  * "not now" never reaches a claim (`manual-refund-task-dismiss-reason.ts`). A reason on any other task, or a missing
  * one here, is refused (400) before the claim. "Raised in error" on a cancelled booking's edit refund falls to the
  * door's own after-cancel refusal (`INV-PAY-117`), which `dismissReasonsOf` mirrors.
@@ -314,7 +317,8 @@ export function withDismissReason(task: HandBackFacts & { amountCents: number | 
   if (reason !== "club-keeps" && reason !== "raised-in-error") throw new ManualBookingPaymentError(HAND_BACK_DISMISS_REASON_REQUIRED, 400);
   const exclusion = reason === "club-keeps" ? clubKeepsExclusion(task) : null;
   if (exclusion) return { ...dismissal, refusal: HAND_BACK_CLUB_KEEPS_NOT_OFFERED[exclusion] };
-  return { ...dismissal, withdraws: reason === "raised-in-error", outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
+  const declinedAppeal = reason === "club-keeps" && isRefundRequestHandBackTask(task);
+  return { ...dismissal, withdraws: reason === "raised-in-error" || declinedAppeal, declinedAppeal, outcome: DISMISSAL_OUTCOME_OF_REASON[reason] };
 }
 
 /** #5355: what each reason that closes a task as DISMISSED writes in its `dismissalOutcome`. */
@@ -356,6 +360,9 @@ export async function lockCancellationHandBackBeforeClaim(tx: Prisma.Transaction
  * - #5355 "raised in error" (`RAISED_IN_ERROR`): the same exact withdrawal, under the same key.
  * - #5355 "the member declined, so the club keeps it" (`CLUB_KEEPS`): the debt is closed out to booking revenue
  *   (`postHandBackCloseOut`), at the task's amount; refused (409, rolling the claim back) when the open debt differs.
+ * - #5740 the same answer on an approved appeal's bank part (`declinedAppeal`): its goodwill and its debt are
+ *   reversed together, whole, so nothing reaches revenue and nothing is owed. No `part` is named, because a partial
+ *   withdrawal can leave the goodwill standing; a debt already paid in part is refused (409) instead.
  */
 export async function recordHandBackDismissal(tx: Prisma.TransactionClient, journal: BookingJournalContext, input: {
   task: { id: string; bookingId: string; paymentId: string | null; amountCents: number | null };
@@ -363,21 +370,31 @@ export async function recordHandBackDismissal(tx: Prisma.TransactionClient, jour
   actingMemberId: string;
 }): Promise<void> {
   const { task, dismissal } = input;
-  if (dismissal.outcome === "CLUB_KEEPS") {
+  if (dismissal.outcome === "CLUB_KEEPS" && !dismissal.declinedAppeal) {
     const kept = await postHandBackCloseOut(tx, journal, { bookingId: task.bookingId, taskId: task.id, paymentId: task.paymentId, amountCents: task.amountCents ?? 0,
       actorMemberId: input.actingMemberId });
     if (kept === "debt-differs") throw new ManualBookingPaymentError(HAND_BACK_CLUB_KEEPS_DEBT_DIFFERS, 409);
     return;
   }
   if (!dismissal.withdraws) return;
+  const withdrawal = { bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId, senderKeyPrefix: `hand-back-dismiss:${task.id}` } as const;
+  if (dismissal.declinedAppeal) {
+    try {
+      await withdrawRefundObligation(tx, journal, { ...withdrawal, reason: "Approved appeal's refund cancelled: the member declined it" });
+    } catch (error) {
+      if (!(error instanceof MemberMoneyPlanError)) throw error;
+      logger.error({ err: error, taskId: task.id, bookingId: task.bookingId, problems: error.problems }, "A declined appeal's refund was not cancelled: the member-money journal refused to withdraw its debt (#5740)");
+      throw new ManualBookingPaymentError(APPEAL_DECLINED_DEBT_DIFFERS, 409);
+    }
+    return;
+  }
   await withdrawRefundObligation(tx, journal, {
-    bookingId: task.bookingId, scope: "hand-back", id: task.id, actorMemberId: input.actingMemberId,
+    ...withdrawal,
     reason: dismissal.outcome === "RAISED_IN_ERROR"
       ? "Hand-back dismissed as raised in error: a duplicate, or a refund recorded elsewhere"
       : dismissal.disputeLost
         ? "Disputed card payment's hand-back dismissed: the dispute was lost, so the cardholder already has the money"
         : "Card refund shortfall part to check dismissed: the officer confirmed the member already has it",
-    senderKeyPrefix: `hand-back-dismiss:${task.id}`,
     // A debt a lost dispute already reduced is no longer whole: its open rest is withdrawn instead of a reversal.
     part: { eventKey: memberMoneyEventKeys.handBackRestWithdrawn(task.id), amountCents: "open", debtorRead: "booking-row" },
   });
@@ -428,13 +445,14 @@ export async function withdrawReducedHandBackDebt(tx: Prisma.TransactionClient, 
  * an officer reopens, not only a dispute-loss one: a card shortfall's part to check, whose dismissal withdrew its
  * debt (owner decision, 15 Nov 2026), owes it again too. The restore reads the debt's own trace, so a dismissal
  * that withdrew nothing (one made before #4516, or on a booking whose R01 is not in the journal) posts nothing. An
- * approved appeal's debt, which no dismissal withdraws today, would post again with the legs its reversed R05
- * carried (its concession against goodwill), never decided again from the task. With the reopen's status claim
+ * approved appeal's debt, which "raised in error" and (#5740) the member declining it withdraw, posts again with the
+ * legs its reversed R05 carried (its concession against goodwill), never decided again from the task. With the reopen's status claim
  * and under its locks (`lock(1)`, the booking row, then any Payment row), as the dismissal took them. A task the
  * journal holds no hand-back debt for posts nothing, as before. #5355: a hand-back the club kept because the member
  * declined it (`CLUB_KEEPS`) has its close-out reversed first (`reverseHandBackCloseOut`), which leaves its R05 live
- * and open again, so the restore then finds nothing withdrawn and posts nothing more; one dismissed as raised in error
- * had its R05 withdrawn like any other dismissal, and is restored the same way.
+ * and open again, so the restore then finds nothing withdrawn and posts nothing more; one dismissed as raised in error,
+ * and a declined appeal's (which has no close-out to reverse), had its R05 withdrawn like any other dismissal, and is
+ * restored the same way.
  *
  * ALP-907 (owner decision, 18 Dec 2026, `INV-PAY-118`): `reopenedForLess` is an officer's reopen of a cancellation's
  * own hand-back for the smaller amount its payment still has free. `task` is the task as dismissed. A debt its

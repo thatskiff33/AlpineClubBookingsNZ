@@ -253,9 +253,9 @@ member is told the club will arrange their refund.
      and the money counts as booking income, with the booking's GST. The
      member's booking page says they declined the refund. Not offered on a
      booking change's refund (owner decision Q3: it was promised back on a
-     live decision) or an approved appeal's (this feature's own choice,
-     #5740: an appeal's refund is a concession, see below). Not offered on a
-     task with no amount either.
+     live decision), or on a task with no amount. An approved appeal's refund
+     has its own version of this answer, **The member declined it**, which
+     cancels the refund instead of keeping the money as income (see below).
    - **Raised in error**: a duplicate, or a refund already recorded
      elsewhere. The refund owed is cancelled exactly. If the member was never
      owed it, don't use this: correct the cancellation instead. Not offered on
@@ -504,11 +504,26 @@ arrived after the cancellation, and any card refund on the payment not yet
 made (being retried, or stopped and listed on
 [Stuck States](stuck-states.md#close-a-card-refund-stripe-gave-up-on)). Because an appeal is only ever
 made after the booking is cancelled, the cancellation never counted this task.
-Like every bank or cash hand-back, dismissing it asks why (see step 3 above);
-"the club keeps it" is not offered for an appeal. That is this feature's own
-choice, not yet the owner's (#5740): an appeal's refund is a concession,
-recorded as goodwill given. Closing it out to booking income would record
-goodwill given and income kept for the same money.
+Like every bank or cash hand-back, dismissing it asks why (see step 3 above).
+
+**When the member declines an approved appeal's refund (#5740; owner decision,
+26 Dec 2026).** Choose **The member declined it**, add a note and click
+**Record as declined**. The refund is cancelled in the club's books as if it had
+not been agreed: the goodwill recorded when you approved it and the amount owed
+to the member are both reversed, nothing is recorded as booking income, and the
+task leaves the queue. Only the bank or cash part is cancelled. On a $200 appeal
+with $120 refunded to the card and $80 to go by bank, declining the $80 leaves
+$120 given: **Refund Appeals** shows "Refunded: $120.00" and says the $80 was
+declined, and the member's booking page says "$80.00 was not refunded
+because the person it was owed to declined it." No email is sent.
+
+If the member changes their mind, find the task under **Closed with no
+adjustment, lately** and click **Put back on the queue**: the refund is owed again as before, and you pay
+it and mark it paid back as usual. The app refuses that if the same money has
+since been promised on another appeal. Declining queues nothing in Xero, because
+the app only raises this part's credit note once you mark it paid back. The app
+cannot see a credit note someone raised for it by hand in Xero, so check there,
+and void that note, before you record the refund as declined.
 
 **On a joiner's booking the group organiser paid for by internet banking
 (#3949).** Both tasks above can be raised on such a booking: a joiner's change
@@ -555,7 +570,7 @@ would raise a new one, is refused too - the member's edit screen says so before
 they save; once the booking shows as cancelled, decide whether anything more is
 owed. The rules above are unchanged: once the organiser has
 cancelled the group, a change's task can only be marked paid back. An appeal's
-Dismiss asks why, as in step 3 above, without "the club keeps it". Tasks raised before this change,
+Dismiss asks why, as for any other appeal's. Tasks raised before this change,
 which could not be marked paid back at all, now can.
 
 **The same task for a group paid by internet banking (#4042).** When the
@@ -1270,7 +1285,7 @@ Payments is a read-only ledger (aside from Generate Invoice). Its controls:
 | Reset | Restore filters, sort, and page | rolling three-month Updated range through today | Disabled while the ledger is already at its defaults |
 | Generate Invoice | Create a Xero invoice for a succeeded payment | — | Needs finance **edit**; only for succeeded, non-Internet-Banking payments with no invoice. Never offered for a manually recorded cash payment — no invoice is expected for one |
 | Record / Reverse manual payment | Record a cash or off-Xero bank-transfer settlement on a booking, or undo one | — | On the booking page, not here. Needs finance **edit**. Never contacts Xero |
-| Mark paid back / Dismiss | Close a hand-back task for a cancelled cash booking, for a price cut on a booking paid by internet banking or cash (or by a card payment Stripe has no record of), or for a group's organiser repaid by bank transfer | — | Needs finance **edit**. "Mark paid back" writes the refund into the ledger (a group organiser's refund is already there, so it records only that the money went); "Dismiss" needs a note; a group organiser's repayment cannot be dismissed; a hand-back paid by bank transfer or in cash asks why (#5355): already paid another way, the member declined (the club keeps it), raised in error, or not now, except a card refund shortfall's part to check and a disputed card payment's once its dispute is lost |
+| Mark paid back / Dismiss | Close a hand-back task for a cancelled cash booking, for a price cut on a booking paid by internet banking or cash (or by a card payment Stripe has no record of), or for a group's organiser repaid by bank transfer | — | Needs finance **edit**. "Mark paid back" writes the refund into the ledger (a group organiser's refund is already there, so it records only that the money went); "Dismiss" needs a note; a group organiser's repayment cannot be dismissed; a hand-back paid by bank transfer or in cash asks why (#5355): already paid another way, the member declined (the club keeps it, or an approved appeal's refund is cancelled), raised in error, or not now, except a card refund shortfall's part to check and a disputed card payment's once its dispute is lost |
 | Refund to card / Close without refunding | Decide a card payment that went through after its booking was cancelled and was held for a treasurer's approval | — | Needs finance **edit**. "Refund to card" refunds the card through Stripe now; "Close without refunding" refunds nothing and needs a note. Only appears on a payment held for approval, which stays held if the club later switches back to automatic refunds |
 | Refunded automatically — nothing to pay back | Read-only record of a payment Stripe returned by itself, because the booking had already been cancelled — the booking's own payment or one for a change to it | last 30 days | No controls at all: the money has already gone back. Every such refund of the last 30 days is listed, grouped into bookings that were deleted (worth a look) and bookings still on file (normally nothing to do); the audit log holds anything older. A capture you had already paid back by hand is not refunded again and is not listed here — you are emailed instead |
 

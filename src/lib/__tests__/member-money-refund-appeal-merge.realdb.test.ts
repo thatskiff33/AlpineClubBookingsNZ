@@ -9,8 +9,8 @@
  * The choreography is shared with the member-merge race suites (`support/member-merge-race.ts`): every wait is
  * matched to the backend it waits on (`pg_blocking_pids`), never counted across the database (#4861).
  *
- * #5191: each door that withdraws a refund debt whole (a kept late capture, a dismissed part to check; an appeal's
- * `release_claim` was one until ALP-921 retired it, #5877) racing
+ * #5191: each door that withdraws a refund debt whole (a kept late capture, a dismissed part to check, an appeal's bank
+ * refund the member declined, #5740; an appeal's `release_claim` was one until ALP-921 retired it, #5877) racing
  * the same merge in both orders. The door reads the owner under the booking row, so whichever
  * commits second sees the first: merge first, the reversal lands on the duplicate and moves to the survivor by one
  * `merge-residue` transfer; door first, the merge's snapshot nets the reversal and nothing moves. The survivor ends
@@ -278,6 +278,31 @@ async function conservationHolds(bookingId: string) {
         }) };
     }
 
+    /** #5740: an approved appeal's bank part, raised as the route raises it, that the member declined: its goodwill reverses with its debt. */
+    async function declineAppeal(id: string, requestId: string): Promise<Door> {
+      const { raiseRefundRequestHandBack } = await import("@/lib/edit-refund-hand-back");
+      const { refundRequestHandBackOccurrenceKey } = await import("@/lib/manual-refund-task-settlement-rules");
+      const { CLUB_FORMAT_TEST } = await import("./support/club-format-fixture");
+      const APPEAL_CENTS = 8_000;
+      const task = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await tx.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+        await tx.refundRequest.update({ where: { id: requestId }, data: { status: "APPROVED", approvedAmountCents: APPEAL_CENTS, reviewedAt: new Date() } });
+        const booking = await tx.booking.findUniqueOrThrow({ where: { id }, include: { payment: true } });
+        await raiseRefundRequestHandBack(tx, { bookingId: id, paymentId: `${id}-payment`, refundRequestId: requestId, amountCents: APPEAL_CENTS, booking, journal: context, actorMemberId: ADMIN });
+        return tx.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(requestId) }, select: { id: true } });
+      });
+      const { dismissHandBackWithReason } = await import("@/lib/manual-refund-task-dismiss-reason");
+      const { withdrawRefundObligation } = await import("@/lib/member-money/doors");
+      // Goodwill's side of the receivable and the debt's cancel out, so the withdrawal leaves nothing there for a merge to move.
+      return { cents: 0, slot: `beforeWithdraw:${id}`,
+        run: () => dismissHandBackWithReason({ taskId: task.id, reason: "club-keeps", note: "Member rang to say no", handedBackInCash: null, actingMemberId: ADMIN }, CLUB_FORMAT_TEST),
+        replay: () => prisma.$transaction(async (tx) => {
+          await openDoor(tx, id);
+          return withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: task.id, actorMemberId: ADMIN, reason: "replay", senderKeyPrefix: `hand-back-dismiss:${task.id}` });
+        }) };
+    }
+
     /** Every debt the door withdraws is reversed: the R05s of its booking carry a reversal each. */
     async function withdrew(bookingId: string) {
       const r05s = await prisma.memberMoneyEvent.findMany({ where: { sourceIdentity: bookingId, eventKey: { startsWith: "refund-obligation|" } }, select: { journal: { select: { reversedBy: { select: { id: true } } } } } });
@@ -287,6 +312,7 @@ async function conservationHolds(bookingId: string) {
     const doors = {
       "the keep": async (f: Awaited<ReturnType<typeof settled>>) => keep(f.id),
       "a part to check's dismissal": async (f: Awaited<ReturnType<typeof settled>>) => dismiss(f.id),
+      "an appeal's refund declined (#5740)": async (f: Awaited<ReturnType<typeof settled>>) => declineAppeal(f.id, f.requestId),
     } as const;
 
     for (const [name, make] of Object.entries(doors)) {
@@ -306,7 +332,8 @@ async function conservationHolds(bookingId: string) {
         expect(await withdrew(fixture.id)).toBe(true);
         expect(await receivable(fixture.id, fixture.loser)).toBe(0);
         expect(await receivable(fixture.id, fixture.master)).toBe(before - door.cents);
-        // MUTATION: reading the owner plainly before the booking row, or deleting the residue move, leaves the reversal here.
+        // MUTATION: on a door whose reversal leaves a receivable (`cents` above 0), reading the owner plainly before the booking
+        // row, or deleting the residue move, leaves it here. A declined appeal's two receivable legs cancel, so it has none to move.
         expect(await residues(fixture.id)).toBe(door.cents === 0 ? 0 : 1);
         await door.replay();
         expect(await residues(fixture.id)).toBe(door.cents === 0 ? 0 : 1);
