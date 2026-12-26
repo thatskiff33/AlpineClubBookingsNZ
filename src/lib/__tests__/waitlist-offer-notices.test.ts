@@ -157,18 +157,18 @@ function ref(marker: OwedNoticeMarker, claimed: boolean = true) {
 const sweep = (deliverer: typeof MEMBER, handle: OwedNoticeRef, now = NOW) =>
   sweepOwedNotice(deliverer, handle, new Date(now.getTime() - WAITLIST_NOTICE_SWEEP_AFTER_MS), now, "test-sweep");
 
-/** An offer email row as `readOfferEmailState` reads it; `replayable` keeps a body the retry cron can replay. */
+/** An offer email row as `readOfferEmail` reads it; `replayable` keeps a body the retry cron can replay. */
 function row(status: string, attempts = 1, replayable = true, lastAttemptAt = NOW) {
   return { status, attempts, lastAttemptAt, htmlBody: null, bookingRetryHtmlBody: replayable ? "<p>the offer</p>" : null };
 }
 
 /** The offer email's row, fixed whatever is sent. */
-function emailRow(status: string | null, attempts = 1, replayable = true) {
-  db.emailLogFindUnique.mockResolvedValue(status === null ? null : row(status, attempts, replayable));
+function emailRow(status: string | null, attempts = 1, replayable = true, handoverState: string | null = null) {
+  db.emailLogFindUnique.mockResolvedValue(status === null ? null : { ...row(status, attempts, replayable), handoverState });
 }
 
 /** No row until the member's send runs, then `after` (a SENT row by default). */
-function rowAfterSend(after: ReturnType<typeof row> | null = row("SENT")) {
+function rowAfterSend(after: (ReturnType<typeof row> & { handoverState?: string | null }) | null = row("SENT")) {
   db.emailLogFindUnique.mockImplementation(async () => (send.offer.mock.calls.length > 0 ? after : null));
 }
 
@@ -266,6 +266,16 @@ describe("the first attempt, straight after the offer commits", () => {
       expect(db.owedNoticeDeleteMany).not.toHaveBeenCalled();
     });
 
+    it("MUTATION: keeps both markers, alerting nobody, when the send returns with its email recorded but never handed over (a failed hand-over claim): the retry job may yet be refused (ALP-1141)", async () => {
+      rowAfterSend({ ...row("QUEUED"), handoverState: "PENDING" });
+      send.offer.mockResolvedValue({ status: "handover_lost", emailLogId: "row" });
+      await deliverWaitlistOfferNotices(notice(), owed);
+      expect(send.offer).toHaveBeenCalledTimes(1);
+      expect(send.unsent).not.toHaveBeenCalled();
+      expect(send.officers).not.toHaveBeenCalled();
+      expect(db.owedNoticeDeleteMany).not.toHaveBeenCalled();
+    });
+
     it("words the routine officers' alert as withheld when the offer email was withheld by design", async () => {
       rowAfterSend(row("SKIPPED_NO_EMAILS"));
       await deliverWaitlistOfferNotices(notice(), owed);
@@ -327,6 +337,16 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
     ["a QUEUED row past its first attempt (the cron is replaying it, round 2 item 3)", "QUEUED"],
   ])("waits, restarting and sending nothing, while the email retry cron holds %s", async (_case, status) => {
     emailRow(status, status === "QUEUED" ? 2 : 1, true);
+    const handle = ref(memberMarker);
+    await expect(sweep(MEMBER, handle)).resolves.toBe("kept");
+    expect(send.restart).not.toHaveBeenCalled();
+    expect(send.offer).not.toHaveBeenCalled();
+    expect(send.unsent).not.toHaveBeenCalled();
+    expect(handle.settle).not.toHaveBeenCalled();
+  });
+
+  it("MUTATION: waits, restarting, sending and alerting nothing, while the offer email is recorded but never handed over: read as told, its \"not sent\" alert could never go (ALP-1141)", async () => {
+    emailRow("QUEUED", 1, true, "PENDING");
     const handle = ref(memberMarker);
     await expect(sweep(MEMBER, handle)).resolves.toBe("kept");
     expect(send.restart).not.toHaveBeenCalled();
@@ -510,6 +530,27 @@ describe("the sweep's offer email (owner decision D2; the told rule, review B)",
       await expect(sweep(MEMBER, ref(marker), later)).resolves.toBe("expired");
       expect(send.unsent).toHaveBeenCalledTimes(1);
     });
+
+    it("MUTATION: neither clears nor alerts while the email is recorded but never handed over: the retry job has yet to settle it (ALP-1141)", async () => {
+      emailRow("QUEUED", 1, true, "PENDING");
+      const handle = ref(marker);
+      await expect(sweep(MEMBER, handle, later)).resolves.toBe("kept");
+      expect(send.unsent).not.toHaveBeenCalled();
+      expect(handle.settle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["flagged as possibly delivered", "FAILED", 3, false],
+      ["requeued by an officer's Try again", "FAILED", 2, true],
+      ["whose second copy \"No emails\" withheld", "SKIPPED_NO_EMAILS", 2, false],
+      ["whose second copy a blocked address stopped", "BOUNCED", 2, false],
+    ])("MUTATION: does not say an email %s did not reach the member, since the first copy may have (ALP-1141)", async (_case, status, attempts, replayable) => {
+      emailRow(status, attempts, replayable, "UNCONFIRMED");
+      const handle = ref(marker);
+      await expect(sweep(MEMBER, handle, later)).resolves.toBe("expired");
+      expect(send.unsent).not.toHaveBeenCalled();
+      expect(handle.settle).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("still sends while the offer's own deadline stands even after the check-in date began (an offer made close to it)", async () => {
@@ -542,6 +583,14 @@ describe("the sweep's officers' alert (it says the offer email has been sent: re
     },
   );
 
+  it("MUTATION: waits while the offer email is recorded but not handed to the mail server: nothing has gone, and the stranded-email sweep will send it (ALP-1141)", async () => {
+    emailRow("QUEUED", 1, true, "PENDING");
+    const handle = ref(officersMarker);
+    await expect(sweep(OFFICERS, handle)).resolves.toBe("kept");
+    expect(send.officers).not.toHaveBeenCalled();
+    expect(handle.settle).not.toHaveBeenCalled();
+  });
+
   it("goes, saying the email was not delivered, when the offer email has no row and its notice has ended (an owner with no address): it does not wait every half hour", async () => {
     emailRow(null);
     db.owedNoticeFindUnique.mockResolvedValue(null);
@@ -557,6 +606,17 @@ describe("the sweep's officers' alert (it says the offer email has been sent: re
     await expect(sweep(OFFICERS, handle)).resolves.toBe("delivered");
     expect(send.officers).toHaveBeenCalledWith(expect.objectContaining({ offerEmail: "not-delivered" }));
     expect(handle.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["left QUEUED by a stop the stranded-email sweep has not reached yet", "QUEUED", 1, true, "STARTED"],
+    ["the sweep flagged as possibly delivered", "FAILED", 3, false, "UNCONFIRMED"],
+    ["whose second copy \"No emails\" withheld", "SKIPPED_NO_EMAILS", 2, false, "UNCONFIRMED"],
+    ["whose second copy a blocked address stopped", "BOUNCED", 2, false, "UNCONFIRMED"],
+  ])("MUTATION: goes, saying the email may only have arrived, for one %s (ALP-1141)", async (_case, status, attempts, replayable, handoverState) => {
+    emailRow(status, attempts, replayable, handoverState);
+    await expect(sweep(OFFICERS, ref(officersMarker))).resolves.toBe("delivered");
+    expect(send.officers).toHaveBeenCalledWith(expect.objectContaining({ offerEmail: "unconfirmed" }));
   });
 
   it("holds the marker a day when nobody received the alert and nothing will replay it", async () => {
@@ -586,6 +646,9 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
     { bookingId: "replaying", offeredAt: OFFERED_AT },
     { bookingId: "stale-replay", offeredAt: OFFERED_AT },
     { bookingId: "unconfirmed", offeredAt: OFFERED_AT },
+    { bookingId: "second-withheld", offeredAt: OFFERED_AT },
+    { bookingId: "second-blocked", offeredAt: OFFERED_AT },
+    { bookingId: "never-handed-over", offeredAt: OFFERED_AT },
     { bookingId: "past-cutoff", offeredAt: OFFERED_AT },
     { bookingId: "legacy", offeredAt: OFFERED_AT },
     { bookingId: "no-offer-time", offeredAt: null },
@@ -613,12 +676,17 @@ describe("findNeverToldWaitlistOffers (D2: no offer-expired email for an offer n
           // ALP-1124: it may already have arrived, so it is told; the officers hear nothing.
           { id: emailId("unconfirmed"), status: "FAILED", attempts: 3, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
           { id: emailId("withheld"), status: "SKIPPED_NO_EMAILS", attempts: 1, lastAttemptAt: NOW },
+          // ALP-1141: a second copy stopped by "No emails" or a blocked address leaves the first one's doubt.
+          { id: emailId("second-withheld"), status: "SKIPPED_NO_EMAILS", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
+          { id: emailId("second-blocked"), status: "BOUNCED", attempts: 2, lastAttemptAt: NOW, handoverState: "UNCONFIRMED" },
+          // Recorded, but not handed to the mail server before the offer lapsed: nothing has gone.
+          { id: emailId("never-handed-over"), status: "QUEUED", attempts: 1, lastAttemptAt: NOW, handoverState: "PENDING" },
         ]),
       },
       alertCooldown: { findMany: vi.fn().mockResolvedValue([{ key: `owed-notice-past-cutoff:${memberId("past-cutoff")}` }]) },
     };
     const neverTold = await findNeverToldWaitlistOffers(tx as never, offers);
-    expect([...neverTold].sort()).toEqual(["bounced", "failed", "owed", "past-cutoff", "replaying"]);
+    expect([...neverTold].sort()).toEqual(["bounced", "failed", "never-handed-over", "owed", "past-cutoff", "replaying"]);
     // The read carries the last attempt, which tells a live replay from a stale one (round 3, item 1), and the
     // handover, which tells an email that may have arrived from one never sent (ALP-1124); never the bodies.
     expect(tx.emailLog.findMany).toHaveBeenCalledWith(

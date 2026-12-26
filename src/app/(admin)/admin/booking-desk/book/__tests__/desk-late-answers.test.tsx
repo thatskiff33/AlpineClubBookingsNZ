@@ -36,16 +36,25 @@ vi.mock("@/components/club-identity-provider", () => ({
 }))
 
 vi.mock("@/components/admin/member-picker", () => ({
-  MemberPicker: ({ onSelect }: { onSelect: (member: (typeof MEMBERS)[number]) => void }) =>
-    MEMBERS.map((member) => (
-      <button key={member.id} onClick={() => onSelect(member)}>
-        Pick {member.firstName}
-      </button>
-    )),
-}))
-
-vi.mock("@/components/admin/non-member-contact-form", () => ({
-  NonMemberContactForm: () => null,
+  MemberPicker: ({
+    selected,
+    onSelect,
+    onClear,
+  }: {
+    selected: { firstName: string; lastName: string } | null
+    onSelect: (member: (typeof MEMBERS)[number]) => void
+    onClear: () => void
+  }) => (
+    <>
+      <p data-testid="booking-owner">{selected ? `${selected.firstName} ${selected.lastName}` : "nobody"}</p>
+      <button onClick={onClear}>Change member</button>
+      {MEMBERS.map((member) => (
+        <button key={member.id} onClick={() => onSelect(member)}>
+          Pick {member.firstName}
+        </button>
+      ))}
+    </>
+  ),
 }))
 
 const LODGES = [
@@ -88,6 +97,7 @@ vi.mock("@/components/promo-code-input", () => ({
 import AdminBookPage from "@/app/(admin)/admin/booking-desk/book/page"
 import {
   CREATE_UNCONFIRMED,
+  DATES_NOT_CHECKED,
   DRAFT_UNCONFIRMED,
 } from "@/app/(admin)/admin/booking-desk/book/_lib/booking-create-refusals"
 import { BOOKING_ATTEMPT_DIFFERENT_CODE, differentAttemptMessage } from "@/lib/booking-create-attempt"
@@ -126,6 +136,7 @@ let answers: Array<() => Response>
 let presses: Press[]
 let familyReads: string[]
 let familyFails: boolean
+let datesFail: boolean
 /** While set, the next answer at that address waits for its release. */
 let held: { address: string; until: Promise<void> } | null
 
@@ -136,6 +147,17 @@ function holdNext(address: string) {
 }
 
 const CREATE = "/api/bookings?"
+const CONTACT = "/api/admin/bookings/non-member-contact"
+const KNOWN_CONTACT = {
+  id: "contact-1",
+  firstName: "Rita",
+  lastName: "Repeat",
+  email: "rita@example.test",
+  isPlaceholderEmail: false,
+  role: "NON_MEMBER",
+  phoneNumber: null,
+  bookingCount: 2,
+}
 
 beforeEach(() => {
   lodges = LODGES
@@ -144,6 +166,7 @@ beforeEach(() => {
   presses = []
   familyReads = []
   familyFails = false
+  datesFail = false
   held = null
   vi.stubGlobal(
     "fetch",
@@ -164,7 +187,15 @@ beforeEach(() => {
           ? Response.json({ error: "Failed" }, { status: 500 })
           : Response.json({ familyMembers: [], ownDependants: [] })
       }
+      if (url.includes(CONTACT)) {
+        if (init?.method !== "POST") return Response.json({ contacts: [KNOWN_CONTACT] })
+        const asked = JSON.parse(String(init.body)) as { useExistingContactId?: string; firstName: string; lastName: string }
+        return asked.useExistingContactId
+          ? Response.json({ contact: KNOWN_CONTACT, reused: true })
+          : Response.json({ contact: { ...KNOWN_CONTACT, ...asked, id: "contact-new" }, reused: false }, { status: 201 })
+      }
       if (url.includes("/api/availability/check")) {
+        if (datesFail) return lost()
         return Response.json({ minAvailable: 20, lodgeCapacity: 30, nightDetails: [{ occupiedBeds: 10, availableBeds: 20 }] })
       }
       if (url.includes("/api/payments/options")) {
@@ -427,5 +458,115 @@ describe("a refusal for the booking on the page", () => {
     await click("Pick Bo")
     await release()
     expect(document.body).not.toHaveTextContent(DEPENDANT_IDENTITY_UNANSWERABLE_MESSAGE)
+  })
+})
+
+describe("a dropped connection while the dates are checked", () => {
+  it("says so, and the same dates can be chosen again", async () => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesFail = true
+    await click("Two nights")
+    await waitFor(() => expect(banner()).toHaveTextContent(DATES_NOT_CHECKED))
+    expect(await datesStep()).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "One visitor" })).not.toBeInTheDocument()
+    datesFail = false
+    await click("Two nights")
+    expect(await guestsStep()).toBeInTheDocument()
+    expect(banner()).toBeEmptyDOMElement()
+  })
+
+  it("says nothing about dates the officer has since left", async () => {
+    render(<AdminBookPage />)
+    await click("Pick Alex")
+    datesFail = true
+    const release = holdNext("/api/availability/check")
+    await click("Two nights")
+    await click("Pick Bo")
+    await release()
+    expect(banner()).toBeEmptyDOMElement()
+  })
+})
+
+const LATE_CONTACT = "Robin Visitor was saved as a non-member contact"
+const owner = () => screen.getByTestId("booking-owner")
+
+async function fillContact() {
+  await click("Non-member booking")
+  fireEvent.change(await screen.findByLabelText("First name"), { target: { value: "Robin" } })
+  fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "Visitor" } })
+  fireEvent.click(screen.getByRole("checkbox", { name: /No email address/ }))
+}
+
+describe("a non-member contact", () => {
+  it("starts their booking when the officer is still on the form", async () => {
+    render(<AdminBookPage />)
+    await fillContact()
+    await click("Create new & continue")
+    await waitFor(() => expect(owner()).toHaveTextContent("Robin Visitor"))
+    expect(await datesStep()).toBeInTheDocument()
+    expect(screen.queryByText(LATE_CONTACT)).not.toBeInTheDocument()
+  })
+
+  it("made after the officer picked a member leaves that member's booking alone, and says it was made", async () => {
+    render(<AdminBookPage />)
+    await fillContact()
+    const release = holdNext(CONTACT)
+    await click("Create new & continue")
+    await click("Existing member")
+    await reachReview("Bo")
+    await release()
+    expect(await screen.findByText(LATE_CONTACT)).toBeInTheDocument()
+    expect(owner()).toHaveTextContent("Bo Other")
+    expect(await reviewStep()).toBeInTheDocument()
+    await press()
+    expect(presses[0].forMemberId).toBe("member-2")
+
+    // Booking for a non-member after all takes the notice away.
+    await click("Change member")
+    await click("Non-member booking")
+    expect(screen.getByText(LATE_CONTACT)).toBeInTheDocument()
+    fireEvent.change(await screen.findByLabelText("Last name"), { target: { value: "Repeat" } })
+    await click("Use existing")
+    await waitFor(() => expect(owner()).toHaveTextContent("Rita Repeat"))
+    expect(screen.queryByText(LATE_CONTACT)).not.toBeInTheDocument()
+  })
+
+  it("reused after the officer picked a member moves nothing and says nothing was made", async () => {
+    render(<AdminBookPage />)
+    await fillContact()
+    const useExisting = await screen.findByRole("button", { name: "Use existing" })
+    const release = holdNext(CONTACT)
+    fireEvent.click(useExisting)
+    await click("Existing member")
+    await click("Pick Bo")
+    await release()
+    expect(owner()).toHaveTextContent("Bo Other")
+    expect(screen.queryByText(/was saved as a non-member contact/)).not.toBeInTheDocument()
+  })
+})
+
+describe("the buttons while an earlier booking is still being answered", () => {
+  it.each<[Button, string, string]>([
+    ["Confirm Booking", "Creating booking...", "Still waiting for an answer about the earlier booking for Alex Member."],
+    ["Save as Draft", "Saving draft...", "Still waiting for an answer about the earlier draft for Alex Member."],
+  ])("%s says it is busy only on the booking it was pressed for", async (button, busy, waiting) => {
+    const release = await pressAndHold(refused("Not this weekend."), button)
+    expect(await screen.findByRole("button", { name: busy })).toBeDisabled()
+    expect(screen.queryByText(new RegExp(waiting))).not.toBeInTheDocument()
+    const regions = screen.getAllByRole("status")
+
+    await reachReview("Bo")
+    expect(screen.queryByRole("button", { name: busy })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Confirm Booking" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Save as Draft" })).toBeDisabled()
+    const words = screen.getByText(new RegExp(waiting))
+    // Said in a region the page already had, or a screen reader may miss it.
+    expect(regions.some((region) => region.contains(words))).toBe(true)
+
+    await release()
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm Booking" })).toBeEnabled())
+    expect(screen.getByRole("button", { name: "Save as Draft" })).toBeEnabled()
+    expect(screen.queryByText(new RegExp(waiting))).not.toBeInTheDocument()
   })
 })

@@ -594,7 +594,7 @@ let review: typeof import("@/lib/email-failure-review");
           status: "FAILED",
           attempts: 3,
           handoverState: "UNCONFIRMED",
-          errorMessage: expect.stringContaining("may already have reached the recipient"),
+          errorMessage: expect.stringContaining("may or may not have been delivered"),
         }),
       );
     }

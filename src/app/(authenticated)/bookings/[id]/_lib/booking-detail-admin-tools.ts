@@ -70,6 +70,7 @@ export async function loadBookingDetailAdminTools({
     subject: group.subject,
     latestAt: group.latestAt.toISOString(),
     remedy: group.remedy,
+    earlierCopyMayHaveArrived: group.earlierCopyMayHaveArrived,
   }));
   const noEmailsState = canSeeAdminTools
     ? {
