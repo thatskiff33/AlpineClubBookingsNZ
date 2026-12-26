@@ -1,15 +1,19 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
-import { postHandBackObligation } from "@/lib/member-money/doors";
+import { postBookingReceipts, postHandBackObligation, withdrawRefundObligation } from "@/lib/member-money/doors";
 import { memberMoneyEventKeys } from "@/lib/member-money";
 import { readMemberMoneyApplicationState } from "@/lib/member-money/internal/application-read";
 import { memberMoneyConservationProblems } from "@/lib/member-money/internal/application-state";
-import { editRefundHandBackOccurrenceKey, openTaskOwedCents } from "@/lib/manual-refund-task-settlement-rules";
+import { editRefundHandBackOccurrenceKey, openTaskOwedCents, refundRequestHandBackOccurrenceKey } from "@/lib/manual-refund-task-settlement-rules";
 import type { HandBackDismissReason } from "@/lib/manual-refund-task-dismiss-reason-copy";
 import { CLUB_FORMAT_TEST } from "./support/club-format-fixture";
 import { cleanHistories, createHistoryBooking, historyNames, seedHistoryFixtures } from "./support/booking-ledger-history";
 import { memberMoneyTestContext } from "./support/member-money-fixtures";
 import { assertSafeRaceDbUrl } from "./support/race-db-url";
+import { backendPid, RACE_TRANSACTION_BUDGET, untilBlockedBy } from "./support/race-lock-waits";
+import { raceSession } from "./support/race-session-double";
+import { resetStripeRaceHooks, stripeRaceHooks } from "./support/stripe-race-double";
 
 /**
  * #5355 (`INV-PAY-175`, owner decisions of 14 Nov 2026, comment 6863722255, and 15 Nov 2026, comment 6888293958, on
@@ -29,6 +33,9 @@ import { assertSafeRaceDbUrl } from "./support/race-db-url";
  *   the retained part plus the hand-back; reopened, it is owed as the cancel left it; marked paid, it ends where a
  *   straight Mark paid does. The census finds nothing at any step. Without R01, nothing posts.
  * - A reopen an older server left unfinished is finished by the next door (review MEDIUM 2).
+ * - An approved appeal's bank refund the member declined (#5740, owner decision 26 Dec 2026): its goodwill and its debt
+ *   are both reversed, for the declined bank part alone, and nothing reaches revenue. Put back and paid, it ends where a
+ *   straight Mark paid does. The appeal is approved through the real route.
  * - A second keep repeats the first close-out's tax split, whatever the club's rate is by then (review LOW 6).
  * - Races (`INV-LOCK-001`..`003`): every pair has one winner; the loser writes no batch and no audit row, and the
  *   batches and balances are the winner's alone. A Dismiss and a reopen never contend for one claim: a Dismiss claims
@@ -67,6 +74,8 @@ vi.mock("@/lib/member-money/internal/hand-backs", async (importOriginal) => {
 const RUN = process.env.RUN_CONCURRENCY_RACE_TESTS === "1";
 const PREFIX = "race-5355-";
 const names = historyNames(PREFIX);
+/** The officer who approves an appeal through the real route, which needs a signed-in admin. */
+const APPEAL_OFFICER = `${PREFIX}appeal-officer`;
 const context = memberMoneyTestContext();
 const FOUR_WAY_TIMEOUT = 60_000;
 let db: PrismaClient;
@@ -183,8 +192,50 @@ async function expectConsistent(bookingId: string, ignore: readonly string[] = [
   expect(report.disagreements.filter((row) => row.bookingId === bookingId && !ignore.includes(row.identity)).map((row) => `${row.identity} ${row.columnCents}/${row.ledgerCents}`)).toEqual([]);
 }
 
+/** Every census finding on the booking, integrity and disagreement alike, as text two reads can be compared by. */
+async function findings(bookingId: string): Promise<string[]> {
+  const report = await censusStore.censusBookingLedgerProjection(db);
+  return [
+    ...report.integrity.findings.filter((finding) => finding.bookingId === bookingId).map((finding) => `${finding.kind} ${finding.lineId}`),
+    ...report.disagreements.filter((row) => row.bookingId === bookingId).map((row) => `${row.identity} ${row.columnCents}/${row.ledgerCents}`),
+  ].sort();
+}
+
+/** The identities already disagreeing on the booking, for a fixture whose bare cancel leaves its price apart. */
+async function disagreeing(bookingId: string): Promise<string[]> {
+  return (await censusStore.censusBookingLedgerProjection(db)).disagreements.filter((row) => row.bookingId === bookingId).map((row) => row.identity);
+}
+
+/**
+ * A booking paid by receipts the app holds (a matched bank transfer, a card capture), its R01 and each receipt posted.
+ * An appeal can be approved on one; a booking settled by hand (`settledBankBooking`) has no payment an appeal can refund.
+ */
+async function bookingPaidByReceipts(receipts: ReadonlyArray<readonly ["INTERNET_BANKING" | "STRIPE", number]>): Promise<string> {
+  const id = `${PREFIX}${++sequence}`;
+  const total = receipts.reduce((sum, [, cents]) => sum + cents, 0);
+  await createHistoryBooking(db, names, id, { payment: { amountCents: total, source: "INTERNET_BANKING" } });
+  const { postBookingConfirmationLedgerLines, readConfirmationBooking } = await import("@/lib/booking-ledger-confirmation-sync");
+  const transactionIds: string[] = [];
+  for (const [source, amountCents] of receipts) {
+    const row = await db.paymentTransaction.create({ data: { paymentId: `${id}-payment`, source, kind: "PRIMARY", status: "SUCCEEDED", amountCents,
+      stripePaymentIntentId: source === "STRIPE" ? `pi_${id}` : null } });
+    transactionIds.push(row.id);
+  }
+  const { syncBookingLedgerSettlements } = await import("@/lib/booking-ledger-settlement-sync");
+  await db.$transaction(async (tx) => {
+    await postBookingConfirmationLedgerLines(tx, await readConfirmationBooking(tx, id), context);
+    await tx.payment.update({ where: { id: `${id}-payment` }, data: { status: "SUCCEEDED" } });
+    await syncBookingLedgerSettlements({ paymentId: `${id}-payment`, store: tx });
+    await postBookingReceipts(tx, context, { paymentId: `${id}-payment`, decision: { transactionIds, collect: true } });
+  });
+  return id;
+}
+
 async function cleanup() {
   await cleanHistories(db, PREFIX);
+  await db.auditLog.deleteMany({ where: { OR: [{ actorMemberId: APPEAL_OFFICER }, { memberId: APPEAL_OFFICER }] } });
+  await db.memberAccessRole.deleteMany({ where: { memberId: APPEAL_OFFICER } });
+  await db.member.deleteMany({ where: { id: APPEAL_OFFICER } });
 }
 
 (RUN ? describe : describe.skip)("#5355 the four-way Dismiss of a bank or cash hand-back, on PostgreSQL", { timeout: FOUR_WAY_TIMEOUT }, () => {
@@ -199,6 +250,8 @@ async function cleanup() {
     censusStore = await import("@/lib/booking-ledger-projection-census-store");
     await cleanup();
     await seedHistoryFixtures(db, PREFIX);
+    await db.member.create({ data: { id: APPEAL_OFFICER, email: `${APPEAL_OFFICER}@example.invalid`, passwordHash: "x", firstName: "Appeal", lastName: "Officer",
+      ageTier: "ADULT", role: "ADMIN", canLogin: true, accessRoles: { create: { role: "ADMIN" } } } });
   }, FOUR_WAY_TIMEOUT);
   afterAll(async () => {
     if (!db) return;
@@ -413,6 +466,303 @@ async function cleanup() {
       expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
       expect(await eventOf(memberMoneyEventKeys.refundCloseOut(taskId))).toBeNull();
       expect(await batches(id)).toBe(0);
+    });
+  });
+
+  describe("an approved appeal's bank refund the member declined (#5740)", () => {
+    afterEach(() => resetStripeRaceHooks());
+    const APPEAL_CENTS = 8_000;
+    const CARD_CENTS = 12_000;
+    const DECLINED_REASON = "Approved appeal's refund cancelled: the member declined it";
+
+    /** An appeal approved through the real route, with no email: the task its bank part raises. */
+    async function approveAppeal(bookingId: string, cents: number, tag = "appeal"): Promise<{ requestId: string; taskId: string }> {
+      const requestId = `${bookingId}-${tag}`;
+      await db.refundRequest.create({ data: { id: requestId, bookingId, memberId: names.memberId, reason: "race 5740 appeal", requestedAmountCents: cents } });
+      const send = vi.spyOn(await import("@/lib/email"), "sendEmail").mockResolvedValue(undefined as never);
+      raceSession.current = { user: { id: APPEAL_OFFICER, role: "ADMIN" } };
+      try {
+        const { PUT } = await import("@/app/api/admin/refund-requests/[id]/route");
+        const response = await PUT(new NextRequest(`http://localhost/api/admin/refund-requests/${requestId}`, {
+          method: "PUT", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status: "APPROVED", approvedAmountCents: cents, notifyMember: false }),
+        }), { params: Promise.resolve({ id: requestId }) });
+        expect(await response.json()).toMatchObject({ status: "APPROVED" });
+      } finally {
+        raceSession.current = null;
+        send.mockRestore();
+      }
+      const task = await db.manualRefundTask.findUniqueOrThrow({ where: { occurrenceKey: refundRequestHandBackOccurrenceKey(requestId) }, select: { id: true } });
+      return { requestId, taskId: task.id };
+    }
+
+    /** A $200.00 booking paid by a matched bank transfer and cancelled for real: $100.00 back as account credit, $100.00 kept. */
+    async function cancelledKeepingSome(): Promise<string> {
+      const id = await bookingPaidByReceipts([["INTERNET_BANKING", 20_000]]);
+      const { cancelBooking } = await import("@/lib/booking-cancel");
+      expect((await cancelBooking(id, names.officerId, "ADMIN", "127.0.0.1", CLUB_FORMAT_TEST, "credit")).status).toBe(200);
+      expect(await owedAndKept(id)).toEqual({ receivable: 0, revenue: RETAINED_CENTS });
+      return id;
+    }
+
+    /** That booking with $80.00 of the $100.00 the club kept approved on appeal, by bank. */
+    async function approvedOnCancelled() {
+      const id = await cancelledKeepingSome();
+      const before = await balances(id);
+      return { id, before, ...(await approveAppeal(id, APPEAL_CENTS)) };
+    }
+
+    /** What the appeal's outcome reads (the officer's list and the member's page), in cents. */
+    async function appealReads(requestId: string) {
+      const { readApprovedAppealOutcomes } = await import("@/lib/refund-appeal-outcome");
+      const { approvedAppealRefundedCents, memberAppealRefundedCents } = await import("@/lib/refund-request-card-refund-copy");
+      const request = await db.refundRequest.findUniqueOrThrow({ where: { id: requestId }, include: { booking: { include: { payment: true } } } });
+      const outcome = (await readApprovedAppealOutcomes(db, [request])).get(requestId) ?? {};
+      const approved = request.approvedAmountCents!;
+      return { officer: approvedAppealRefundedCents(approved, outcome), member: memberAppealRefundedCents(approved, outcome.handBackDeclinedCents ?? 0), declined: outcome.handBackDeclinedCents ?? 0 };
+    }
+
+    const refundable = async (bookingId: string) => {
+      const { refundAppealApprovalCeiling } = await import("@/lib/edit-refund-hand-back");
+      return db.$transaction(async (tx) => (await refundAppealApprovalCeiling(tx, await tx.payment.findUniqueOrThrow({ where: { bookingId } }))).ceilingCents);
+    };
+    const raise = (taskId: string) => eventOf(memberMoneyEventKeys.refundObligation("hand-back", taskId));
+    const less = (after: Record<string, number>, before: Record<string, number>, account: string) => (after[account] ?? 0) - (before[account] ?? 0);
+
+    /** Both officers queued on `lock(1)`, the first ahead of the second: PostgreSQL grants it in that order. */
+    async function queuedInOrder(presses: ReadonlyArray<() => Promise<unknown>>): Promise<PromiseSettledResult<unknown>[]> {
+      const pending: Promise<unknown>[] = [];
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const holder = await backendPid(tx);
+        for (const press of presses) {
+          pending.push(press());
+          pending.at(-1)!.catch(() => undefined);
+          await untilBlockedBy(db, [holder], pending.length);
+        }
+      }, RACE_TRANSACTION_BUDGET);
+      return Promise.allSettled(pending);
+    }
+
+    it("the whole $80.00 declined: goodwill and debt back to $0.00 in one entry, revenue, GST and bank untouched, and $80.00 can be asked for again", async () => {
+      const { id, before, requestId, taskId } = await approvedOnCancelled();
+      const approved = await balances(id);
+      expect([less(approved, before, "GOODWILL"), less(approved, before, "REFUND_PAYABLE")]).toEqual([APPEAL_CENTS, -APPEAL_CENTS]);
+      expect(await refundable(id)).toBe(RETAINED_CENTS - APPEAL_CENTS);
+      expect(await appealReads(requestId)).toEqual({ officer: 0, member: APPEAL_CENTS, declined: 0 });
+      const batchesBefore = await batches(id);
+      await expectConsistent(id);
+
+      const result = await answer(taskId, "club-keeps");
+
+      expect(result.message).toBe("Refund cancelled: the member declined it.");
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+      // MUTATION: closing the debt out instead of withdrawing it puts $80.00 into revenue and leaves the goodwill.
+      const reversal = (await raise(taskId))!.journal!.reversedBy!;
+      expect((await db.memberMoneyJournal.findUniqueOrThrow({ where: { id: reversal.id }, include: { lines: true, event: true } }))).toMatchObject({ event: { reason: DECLINED_REASON } });
+      const lines = await db.memberMoneyLine.findMany({ where: { journalId: reversal.id }, select: { side: true, account: true, amountCents: true } });
+      expect(lines.map((l) => `${l.side} ${l.account} ${l.amountCents}`).sort()).toEqual([
+        "CREDIT GOODWILL 8000", "CREDIT MEMBER_RECEIVABLE 8000", "DEBIT MEMBER_RECEIVABLE 8000", "DEBIT REFUND_PAYABLE 8000"]);
+      expect(await batches(id)).toBe(batchesBefore + 1);
+      expect(await eventOf(memberMoneyEventKeys.refundCloseOut(taskId))).toBeNull();
+      // The books read as though no refund had been agreed.
+      expect(await balances(id)).toEqual(before);
+      expect(await refundable(id)).toBe(RETAINED_CENTS);
+      expect(await appealReads(requestId)).toEqual({ officer: 0, member: 0, declined: APPEAL_CENTS });
+      expect(openTaskOwedCents([await taskRow(taskId)]).handBackCents).toBe(0);
+      // The cancellation's own story is unchanged: a declined appeal is not a declined cancellation refund.
+      const { readCardShortfallTaskStatuses } = await import("@/lib/cancel-card-refund-shortfall-status");
+      expect((await readCardShortfallTaskStatuses(id)).declined?.handBackCents ?? 0).toBe(0);
+      await expectConsistent(id);
+    });
+
+    it("$200.00 approved, $120.00 by card and $80.00 by bank: declining reverses the $80.00 alone, and the appeal reads as $120.00 given", async () => {
+      const id = await bookingPaidByReceipts([["INTERNET_BANKING", APPEAL_CENTS], ["STRIPE", CARD_CENTS]]);
+      await db.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+      const before = await balances(id);
+      // The fixture's bare cancel posts no R04, so the price identities disagree on it before the appeal; no other may.
+      const fixtureApart = await disagreeing(id);
+      expect(fixtureApart).not.toContain("JOURNAL_REFUND_PAYABLE");
+      stripeRaceHooks.refund = async (args) => ({ id: `re_${id}`, object: "refund", status: "succeeded", amount: args.amountCents, currency: "nzd", created: 1, payment_intent: args.paymentIntentId, metadata: args.metadata ?? {} });
+      const { requestId, taskId } = await approveAppeal(id, CARD_CENTS + APPEAL_CENTS);
+      expect(await taskRow(taskId)).toMatchObject({ amountCents: APPEAL_CENTS });
+      const approved = await balances(id);
+      expect([less(approved, before, "GOODWILL"), less(approved, before, "REFUND_PAYABLE")]).toEqual([CARD_CENTS + APPEAL_CENTS, -APPEAL_CENTS]);
+      await expectConsistent(id, fixtureApart);
+
+      await answer(taskId, "club-keeps");
+
+      const after = await balances(id);
+      // MUTATION: reversing the request's own debt as well would take the card's goodwill with it.
+      const { REFUND_PAYABLE: owed, ...untouched } = approved;
+      expect(owed).toBe(-APPEAL_CENTS);
+      expect(after).toEqual({ ...untouched, GOODWILL: CARD_CENTS });
+      expect((await db.payment.findUniqueOrThrow({ where: { bookingId: id } })).refundedAmountCents).toBe(CARD_CENTS);
+      expect(await appealReads(requestId)).toEqual({ officer: CARD_CENTS, member: CARD_CENTS, declined: APPEAL_CENTS });
+      await expectConsistent(id, fixtureApart);
+
+      await reopen(taskId);
+      await markPaid(taskId);
+      expect(await appealReads(requestId)).toEqual({ officer: CARD_CENTS + APPEAL_CENTS, member: CARD_CENTS + APPEAL_CENTS, declined: 0 });
+      await expectConsistent(id, fixtureApart);
+    });
+
+    it("declined, put back, declined again, put back, then paid: owed again each time, and it ends where a straight Mark paid does", async () => {
+      const straight = await approvedOnCancelled();
+      await markPaid(straight.taskId);
+      const expected = await balances(straight.id);
+      await expectConsistent(straight.id);
+
+      const { id, before, requestId, taskId } = await approvedOnCancelled();
+      const approved = await balances(id);
+      for (let round = 0; round < 2; round += 1) {
+        await answer(taskId, "club-keeps");
+        expect(await balances(id)).toEqual(before);
+        await expectConsistent(id);
+        await reopen(taskId);
+        // MUTATION: a reopen that skips the repost leaves the task owed with no debt or goodwill behind it.
+        expect(await balances(id)).toEqual(approved);
+        expect(await taskRow(taskId)).toMatchObject({ status: "OPEN", dismissalOutcome: null });
+        expect(await appealReads(requestId)).toEqual({ officer: 0, member: APPEAL_CENTS, declined: 0 });
+        await expectConsistent(id);
+      }
+
+      await markPaid(taskId);
+
+      expect(await balances(id)).toEqual(expected);
+      expect((await eventOf(memberMoneyEventKeys.handBackPaid(taskId)))?.journal?.applications.reduce((sum, a) => sum + a.amountCents, 0)).toBe(APPEAL_CENTS);
+      expect(await appealReads(requestId)).toEqual({ officer: APPEAL_CENTS, member: APPEAL_CENTS, declined: 0 });
+      await expectConsistent(id);
+      // A paid one can be neither declined nor put back.
+      await expect(answer(taskId, "club-keeps")).rejects.toMatchObject({ status: 409 });
+      await expect(reopen(taskId)).rejects.toMatchObject({ status: 409 });
+      expect(await balances(id)).toEqual(expected);
+    });
+
+    it("the freed $80.00 promised again on a second appeal: the first cannot be put back, and only the second is owed", async () => {
+      const { id, taskId } = await approvedOnCancelled();
+      await answer(taskId, "club-keeps");
+      const second = await approveAppeal(id, APPEAL_CENTS, "appeal-2");
+      const owed = await balances(id);
+
+      await expect(reopen(taskId)).rejects.toMatchObject({ status: 409 });
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+      expect(await balances(id)).toEqual(owed);
+      await expectConsistent(id);
+      await markPaid(second.taskId);
+      expect((await balances(id)).REFUND_PAYABLE ?? 0).toBe(0);
+      await expectConsistent(id);
+    });
+
+    it("the member's own $50.00 declined beside a declined $80.00 appeal: the club keeps the $50.00, and the $80.00 never reaches revenue", async () => {
+      const id = await bookingPaidByReceipts([["INTERNET_BANKING", 20_000]]);
+      await db.booking.update({ where: { id }, data: { status: "CANCELLED" } });
+      const fixtureApart = await disagreeing(id);
+      expect(fixtureApart).not.toContain("JOURNAL_REFUND_PAYABLE");
+      const ownTaskId = await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        const own = await tx.manualRefundTask.create({ data: { bookingId: id, paymentId: `${id}-payment`, amountCents: 5_000, raisedAmountCents: 5_000, kind: "CANCELLED_BOOKING_HAND_BACK",
+          reason: `Booking ${id} cancelled, refund by hand.` } });
+        await postHandBackObligation(tx, context, { bookingId: id, taskId: own.id, amountCents: 5_000, origin: "APP", debtorRead: "booking-row" });
+        return own.id;
+      });
+      await answer(ownTaskId, "club-keeps");
+      const ownKept = { balances: await balances(id), kept: await owedAndKept(id) };
+      expect(await eventOf(memberMoneyEventKeys.refundCloseOut(ownTaskId))).not.toBeNull();
+      const { taskId } = await approveAppeal(id, APPEAL_CENTS);
+
+      await answer(taskId, "club-keeps");
+
+      expect({ balances: await balances(id), kept: await owedAndKept(id) }).toEqual(ownKept);
+      expect(await eventOf(memberMoneyEventKeys.refundCloseOut(taskId))).toBeNull();
+      const { readCardShortfallTaskStatuses } = await import("@/lib/cancel-card-refund-shortfall-status");
+      expect(await readCardShortfallTaskStatuses(id)).toEqual({ declined: { bankPart: false, handBackCents: 5_000 } });
+      await expectConsistent(id, fixtureApart);
+    });
+
+    it("approved before the journal recorded the goodwill: nothing posts, the task still closes, and declining adds no census finding", async () => {
+      const id = await cancelledKeepingSome();
+      const requestId = `${id}-old`;
+      await db.refundRequest.create({ data: { id: requestId, bookingId: id, memberId: names.memberId, reason: "approved before M4c", status: "APPROVED", approvedAmountCents: APPEAL_CENTS, reviewedAt: new Date() } });
+      const { id: taskId } = await db.manualRefundTask.create({ data: { bookingId: id, paymentId: `${id}-payment`, amountCents: APPEAL_CENTS, raisedAmountCents: APPEAL_CENTS, kind: "CANCELLED_BOOKING_HAND_BACK",
+        occurrenceKey: refundRequestHandBackOccurrenceKey(requestId), reason: "Approved refund request - refund by bank transfer.", createdAt: BEFORE_HAND_BACK_ERA } });
+      const before = { balances: await balances(id), batches: await batches(id), findings: await findings(id) };
+
+      await answer(taskId, "club-keeps");
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+      expect({ balances: await balances(id), batches: await batches(id) }).toEqual({ balances: before.balances, batches: before.batches });
+      expect((await findings(id)).filter((finding) => !before.findings.includes(finding))).toEqual([]);
+      expect(await appealReads(requestId)).toEqual({ officer: 0, member: 0, declined: APPEAL_CENTS });
+      await reopen(taskId);
+      expect(await batches(id)).toBe(before.batches);
+      expect(await findings(id)).toEqual(before.findings);
+    });
+
+    it("a booking with a Xero invoice: declining asks Xero for nothing, and only Mark paid queues the $80.00's note", async () => {
+      const { id, taskId } = await approvedOnCancelled();
+      await db.payment.update({ where: { bookingId: id }, data: { xeroInvoiceId: `${id}-invoice` } });
+      const queued = () => db.xeroSyncOperation.count({ where: { localId: { in: [id, `${id}-payment`] } } });
+      const before = await queued();
+
+      await answer(taskId, "club-keeps");
+      expect(await queued()).toBe(before);
+      await reopen(taskId);
+      expect(await queued()).toBe(before);
+
+      await markPaid(taskId);
+      expect(await queued()).toBe(before + 1);
+      await expect(answer(taskId, "club-keeps")).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("$30.00 of the $80.00 already answered in the books: refused in plain words, the task stays open and nothing more posts", async () => {
+      const { id, taskId } = await approvedOnCancelled();
+      const { APPEAL_DECLINED_DEBT_DIFFERS } = await import("@/lib/manual-refund-task-dismiss-reason-copy");
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(1)`;
+        await withdrawRefundObligation(tx, context, { bookingId: id, scope: "hand-back", id: taskId, reason: "part answered (#5740 proof)", senderKeyPrefix: `proof:${taskId}`,
+          part: { eventKey: memberMoneyEventKeys.handBackReduced(taskId, ["proof"]), amountCents: 3_000, debtorRead: "booking-row" } });
+      });
+      const before = { balances: await balances(id), batches: await batches(id), audits: await audits(taskId) };
+
+      // MUTATION: letting the plan's refusal through unmapped gives the officer a server error instead of this.
+      await expect(answer(taskId, "club-keeps")).rejects.toMatchObject({ status: 409, message: APPEAL_DECLINED_DEBT_DIFFERS });
+
+      expect(await taskRow(taskId)).toMatchObject({ status: "OPEN", dismissalOutcome: null });
+      expect({ balances: await balances(id), batches: await batches(id), audits: await audits(taskId) }).toEqual(before);
+    });
+
+    it.each([
+      ["declined first", "decline"],
+      ["paid first", "pay"],
+    ] as const)("two officers at once, %s: that one wins, the other is told it is closed and posts nothing", async (_label, first) => {
+      const { id, before, requestId, taskId } = await approvedOnCancelled();
+      const batchesBefore = await batches(id);
+      const auditsBefore = await audits(taskId);
+      const inOrder = [() => answer(taskId, "club-keeps"), () => markPaid(taskId)];
+      if (first === "pay") inOrder.reverse();
+
+      const [held, arrived] = await queuedInOrder(inOrder);
+
+      expect(held).toMatchObject({ status: "fulfilled" });
+      // MUTATION: dropping the claim's status guard lets the second officer's entry post as well.
+      expect(arrived).toMatchObject({ status: "rejected", reason: { status: 409, message: expect.stringContaining("already been closed") } });
+      expect(await batches(id)).toBe(batchesBefore + 1);
+      expect(await audits(taskId)).toBe(auditsBefore + 1);
+      const row = await taskRow(taskId);
+      if (first === "decline") {
+        expect(row).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS" });
+        expect(await balances(id)).toEqual(before);
+        expect(await eventOf(memberMoneyEventKeys.handBackPaid(taskId))).toBeNull();
+        expect(await appealReads(requestId)).toEqual({ officer: 0, member: 0, declined: APPEAL_CENTS });
+      } else {
+        expect(row).toMatchObject({ status: "COMPLETED", dismissalOutcome: null });
+        expect((await raise(taskId))?.journal?.reversedBy).toBeNull();
+        expect(less(await balances(id), before, "GOODWILL")).toBe(APPEAL_CENTS);
+        expect(await appealReads(requestId)).toEqual({ officer: APPEAL_CENTS, member: APPEAL_CENTS, declined: 0 });
+      }
+      await expectConsistent(id);
     });
   });
 
