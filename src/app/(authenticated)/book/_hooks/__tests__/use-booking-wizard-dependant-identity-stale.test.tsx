@@ -108,6 +108,8 @@ type Scenario = {
   family: { familyMembers: FamilyMember[]; ownDependants: unknown } | null;
   /** What `POST /api/bookings` answers. `null` = an ordinary success. */
   createRefusal: { code: string; error: string } | null;
+  /** What `POST /api/bookings/exception-requests` answers. */
+  exceptionRefusal?: { code: string; error: string };
 };
 
 function stubFetch(scenario: Scenario) {
@@ -143,6 +145,9 @@ function stubFetch(scenario: Scenario) {
     }
     if (u.includes("/api/promo-codes/available")) return jsonResponse([]);
     if (u.includes("/api/work-parties/active")) return jsonResponse({ events: [] });
+    if (u.endsWith("/api/bookings/exception-requests") && scenario.exceptionRefusal) {
+      return jsonResponse(scenario.exceptionRefusal, false, 409);
+    }
     if (u.endsWith("/api/bookings") && init?.method === "POST") {
       return scenario.createRefusal
         ? jsonResponse(
@@ -233,6 +238,34 @@ describe("own-dependant refusal against a stale client list (#2721)", () => {
     ).toEqual(["dep-sam"]);
     expect(result.current.error).toBe(DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE);
   });
+
+  it.each([DEPENDANT_IDENTITY_UNRESOLVED_CODE, DEPENDANT_IDENTITY_DECLARATION_INVALID_CODE])(
+    "does the same when the exception request is refused with %s",
+    async (code) => {
+      const scenario: Scenario = {
+        family: { familyMembers: [SELF], ownDependants: [] },
+        createRefusal: null,
+        exceptionRefusal: { code, error: DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE },
+      };
+      const { result } = await wizardBlindToTheDependant(scenario);
+      scenario.family = {
+        familyMembers: [SELF, SAM],
+        ownDependants: [{ id: "dep-sam", firstName: "Sam", lastName: "Smith" }],
+      };
+
+      await act(async () => {
+        await result.current
+          .submitExceptionRequest({ memberMessage: "Back for work.", supersedeRequestId: null })
+          .catch(() => {});
+      });
+
+      expect(result.current.step).toBe("guests");
+      await waitFor(() =>
+        expect(result.current.dependantIdentityCollisions).toHaveLength(1),
+      );
+      expect(result.current.error).toBe(DEPENDANT_IDENTITY_UNRESOLVED_MESSAGE);
+    },
+  );
 
   it("and the member can then answer it and get through", async () => {
     const scenario: Scenario = {

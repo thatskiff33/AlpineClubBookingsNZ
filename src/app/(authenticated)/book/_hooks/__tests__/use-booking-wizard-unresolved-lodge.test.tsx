@@ -42,6 +42,8 @@ vi.mock("@/components/booking-calendar", () => ({
 
 import { DatesStep } from "@/app/(authenticated)/book/_components/dates-step"
 import { useBookingWizard } from "@/app/(authenticated)/book/_hooks/use-booking-wizard"
+import { refusalMessageOr } from "@/lib/api-error-message"
+import { BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE } from "@/lib/booking-lodge-scope"
 
 function response(body: unknown = {}) {
   return { ok: true, status: 200, json: async () => body } as Response
@@ -103,6 +105,17 @@ describe("member booking wizard unresolved lodge scope (#2701, #2887)", () => {
     const calls = vi.mocked(fetch).mock.calls.map(([input]) => String(input))
     expect(calls.filter((url) => LODGE_DEPENDENT.some((path) => url.includes(path)))).toEqual([])
     expect(calls.filter((url) => url.endsWith("/api/bookings"))).toEqual([])
+  })
+
+  it("refuses an exception request in its own words, not as one that may have been sent (#5347)", async () => {
+    const { result } = renderHook(() => useBookingWizard())
+
+    await act(async () => {
+      const failure = await result.current
+        .submitExceptionRequest({ memberMessage: "Please review", supersedeRequestId: null })
+        .catch((err: unknown) => err)
+      expect(refusalMessageOr(failure, "unconfirmed")).toBe(BOOKING_LODGE_UNRESOLVED_MEMBER_MESSAGE)
+    })
   })
 
   it("retry returns to Dates, reloads the options, and a recovered lodge mounts the calendar", async () => {
