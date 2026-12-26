@@ -16,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { RECENT_AUTH_WINDOW_MS } from "@/lib/recent-auth";
 import { createOAuthState, getOAuthStateCookieOptions, isSameOAuthState } from "@/lib/xero-oauth-state";
 import { BounceMailboxChangedError, lockBounceMailboxSettingsRow } from "./bounce-mailbox-config";
-import { cancelGoogleGrant, GOOGLE_ACCESS_CANCEL_NEXT, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
+import { cancelGoogleGrant, googleAccessCancelNext, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
 import {
   bounceMailboxAuthorizationUrl,
   BounceMailboxSignInFailure,
@@ -357,12 +357,15 @@ export async function completeBounceMailboxSignIn(params: {
     throw error;
   }
 
+  // The provider has now given access: a sign-in that loses from here on leaves
+  // it live, so at Google, which has a page for it, the reason says to remove it.
+  const lost = () => new BounceMailboxSignInFailure(pending.provider === "GOOGLE" ? "changed-google" : "changed");
   const { replacedGrant, sameGoogleAccount } = await withCredentialTransaction([BOUNCE_MAILBOX_PROVIDER], async (tx) => {
     // The settings row first, created if there is none, the order a save and
     // a turn-off take their rows in, so a finish racing either queues behind
     // it rather than deadlocking, even on a first-ever setup.
     await lockBounceMailboxSettingsRow(tx, actor.memberId).catch((error: unknown) => {
-      if (error instanceof BounceMailboxChangedError) throw new BounceMailboxSignInFailure("changed");
+      if (error instanceof BounceMailboxChangedError) throw lost();
       throw error;
     });
     // The claim: this pending sign-in as this callback marked it. A newer
@@ -380,7 +383,7 @@ export async function completeBounceMailboxSignIn(params: {
       if (error instanceof StaleCredentialWriteError) return false;
       throw error;
     });
-    if (!claimed) throw new BounceMailboxSignInFailure("changed");
+    if (!claimed) throw lost();
 
     const row = await tx.bounceMailboxSettings.findUnique({ where: { id: BOUNCE_MAILBOX_SETTINGS_ID } });
     const replacedGrant = await readStoredGoogleGrant(tx, row);
@@ -452,7 +455,7 @@ export async function completeBounceMailboxSignIn(params: {
             ? ""
             : sameGoogleAccount
               ? "; earlier Google access not cancelled, as that could cancel this sign-in too"
-              : `; ${GOOGLE_ACCESS_CANCEL_NEXT}`),
+              : `; ${googleAccessCancelNext(replacedGrant)}`),
       },
       tx,
     );

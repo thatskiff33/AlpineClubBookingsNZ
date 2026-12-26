@@ -35,15 +35,21 @@ import {
  * but the body of the one request.
  */
 
-/** Said in the change's own audit row, which commits before `cancelGoogleGrant` runs and writes a row of its own. */
-export const GOOGLE_ACCESS_CANCEL_NEXT = "earlier Google sign-in removed, what became of its access at Google is recorded next";
-
 export type StoredGoogleGrant = {
   /** The mailbox it reads: which Google account to look in, for a person. */
   address: string | null;
   /** Null when the stored token is missing or can no longer be decrypted. */
   refreshToken: string | null;
 };
+
+/**
+ * Said in the change's own audit row, which commits before `cancelGoogleGrant`
+ * runs and writes a row of its own. It names the account, so an administrator
+ * can still find it when that second row was never written.
+ */
+export function googleAccessCancelNext(grant: StoredGoogleGrant): string {
+  return `earlier Google sign-in to ${grant.address ?? "an unknown mailbox"} removed, what became of its access at Google is recorded next`;
+}
 
 /**
  * The Google grant `row` names, or null when it names none (no mailbox, a

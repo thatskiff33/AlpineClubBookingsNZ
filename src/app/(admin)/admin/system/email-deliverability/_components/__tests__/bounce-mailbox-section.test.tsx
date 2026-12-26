@@ -276,6 +276,64 @@ describe("BounceMailboxSection after a Google sign-in is removed", () => {
     expect(reads).toBe(2);
   });
 
+  /**
+   * The change is made, but its answer is lost: a retry would find nothing
+   * left to cancel, so what became of the access must be looked up.
+   */
+  function loseTheAnswer(answer: () => Promise<Response>) {
+    let changed = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method) {
+          changed = true;
+          return answer();
+        }
+        return Response.json(changed ? NOT_CONFIGURED : CONFIGURED);
+      }),
+    );
+  }
+  const LOST = [
+    ["the connection drops", async () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["the proxy times out", async () => new Response("<html>504</html>", { status: 504 })],
+    ["the answer is cut short", async () => new Response('{"googleAc', { status: 200 })],
+  ] as const;
+  const IN_AUDIT_LOG =
+    "If it removed a Google sign-in, the audit log says which account and whether Google confirmed that its access is cancelled. With no entry saying so, treat it as not confirmed.";
+
+  it.each(LOST)("reads the card again and points to the audit log when %s during a turn-off", async (_label, answer) => {
+    loseTheAnswer(answer);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off bounce reading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect(
+      await screen.findByText(`No answer came back, so this change may already have been made. Check what this card now shows before you try again. ${IN_AUDIT_LOG}`),
+    ).toBeInTheDocument();
+    // The mailbox is gone, so there is nothing to turn off a second time.
+    expect(screen.getByText("No bounce mailbox is set up, so bounces are not read.")).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to turn off|Bounce reading turned off/)).not.toBeInTheDocument();
+  });
+
+  it.each(LOST)("does not call a save failed, and points to the audit log, when %s", async (_label, answer) => {
+    loseTheAnswer(answer);
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "new password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText(`No answer came back, so this change may already have been made. Reload the page and check what is saved before you try again. ${IN_AUDIT_LOG}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Failed to save|Bounce mailbox saved/)).not.toBeInTheDocument();
+  });
+
+  it.each(["changed-google", "no-address-google"] as const)("shows how to remove the access Google gave to a sign-in that ended %s", async (code) => {
+    window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
+    window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxError=${code}`);
+    stubApi(CONFIGURED);
+    renderSection();
+    expect(await screen.findByText(/remove your club's app from the account at myaccount\.google\.com\/permissions\.$/)).toBeInTheDocument();
+  });
+
   it("keeps the instruction when only the sign-in's own message is dismissed", async () => {
     window.sessionStorage.setItem("bounce-mailbox-sign-in-started", "1");
     window.history.replaceState(null, "", `${adminHref("email-deliverability")}?bounceMailboxConnected=GOOGLE&bounceMailboxGoogleAccess=not-confirmed`);

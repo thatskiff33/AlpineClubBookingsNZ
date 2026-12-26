@@ -309,7 +309,7 @@ describe("completeBounceMailboxSignIn", () => {
   it.each([
     ["token-refused", async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })],
     ["unreachable", async () => Promise.reject(new TypeError("fetch failed"))],
-    ["no-address", async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1" }), { status: 200 })],
+    ["no-address-google", async () => new Response(JSON.stringify({ access_token: "a", refresh_token: "refresh-1" }), { status: 200 })],
     [
       "no-refresh-token",
       async () =>
@@ -408,9 +408,19 @@ describe("completeBounceMailboxSignIn", () => {
       delete state.credentials[PENDING];
       return grants()("", {});
     });
-    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+    // Google had already given access, which the reason says how to remove.
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
     expect(state.credentials["oauth-refresh-token"]).toBeUndefined();
     expect(tx.bounceMailboxSettings.update).not.toHaveBeenCalled();
+  });
+
+  it("says nothing of Google when a Microsoft sign-in is lost during the exchange", async () => {
+    const { state: signInState } = await start({ draft: { provider: "MICROSOFT", clientId: "ms-app", tenant: null, folder: "INBOX" } });
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => {
+      delete state.credentials[PENDING];
+      return grants()("", {});
+    });
+    await expect(finish({ state: signInState, fetchImpl })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
   });
 });
 
@@ -467,6 +477,14 @@ describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
     expect(mocks.createAuditLog).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: "email.bounce_mailbox.google_access_cancel", details: "mailbox old@club.example.org; Google confirmed" }),
     );
+    // The connect row commits with the change, and names the account by itself should that last one never be written.
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "email.bounce_mailbox.connect",
+        details: expect.stringContaining("earlier Google sign-in to old@club.example.org removed, what became of its access at Google is recorded next"),
+      }),
+      tx,
+    );
   });
 
   it.each([
@@ -511,7 +529,7 @@ describe("completeBounceMailboxSignIn over a Google mailbox (ALP-1172)", () => {
       if (url !== REVOKE) delete state.credentials[PENDING];
       return fetchImpl(url, init);
     };
-    await expect(finish({ state: signInState, fetchImpl: exchangeThenLose })).rejects.toEqual(new BounceMailboxSignInFailure("changed"));
+    await expect(finish({ state: signInState, fetchImpl: exchangeThenLose })).rejects.toEqual(new BounceMailboxSignInFailure("changed-google"));
     expect(revoked).toEqual([]);
     expect(state.credentials["oauth-refresh-token"]?.value).toBe(EARLIER);
   });

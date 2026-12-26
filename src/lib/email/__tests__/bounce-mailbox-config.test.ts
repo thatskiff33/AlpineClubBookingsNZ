@@ -505,6 +505,22 @@ describe("cancelling a Google mailbox's access at Google (ALP-1172)", () => {
     );
   });
 
+  // The answer's own row may never be written: the change's row has to name the account by itself.
+  it.each([
+    ["turn_off", "a turn-off", turnOff],
+    ["update", "a switch to a password", switchToPassword],
+  ])("names the Google account it dropped in the %s row, which commits with %s", async (action, _label, change) => {
+    connected({ username: "earlier@club.example.org" });
+    await change(google(confirms).fetchImpl);
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: `email.bounce_mailbox.${action}`,
+        details: expect.stringContaining("earlier Google sign-in to earlier@club.example.org removed, what became of its access at Google is recorded next"),
+      }),
+      tx,
+    );
+  });
+
   it.each([
     ["refuses", async () => new Response(JSON.stringify({ error: "invalid_token", error_description: TOKEN }), { status: 400 })],
     ["cannot be reached", async () => Promise.reject(new TypeError(`fetch failed for ${TOKEN}`))],

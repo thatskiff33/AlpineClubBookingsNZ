@@ -19,6 +19,7 @@ const {
   revokeGoogleGrant,
   signedInAddress,
 } = await import("../bounce-mailbox-oauth");
+const { BOUNCE_MAILBOX_GOOGLE_ACCESS, BOUNCE_MAILBOX_SIGN_IN_ERRORS } = await import("../bounce-mailbox-oauth-shared");
 
 const GOOGLE_APP = { provider: "GOOGLE", clientId: "123.apps.googleusercontent.com", tenant: null, clientSecret: "secret" } as const;
 const MICROSOFT_APP = { provider: "MICROSOFT", clientId: "0000-app", tenant: "club.onmicrosoft.com", clientSecret: "secret" } as const;
@@ -117,10 +118,32 @@ describe("exchangeBounceMailboxCode", () => {
   it.each([
     ["a refused code", provider(400, { error: "invalid_grant" }), "token-refused"],
     ["no refresh token", provider(200, { access_token: "a", id_token: idToken({ email: "a@example.org", email_verified: true }) }), "no-refresh-token"],
-    ["no address", provider(200, { access_token: "a", refresh_token: "r" }), "no-address"],
+    ["no address", provider(200, { access_token: "a", refresh_token: "r" }), "no-address-google"],
     ["a provider that cannot be reached", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))), "unreachable"],
   ])("fails with a fixed reason for %s", async (_label, fetchImpl, reason) => {
     await expect(exchangeBounceMailboxCode(GOOGLE_APP, params, fetchImpl)).rejects.toEqual(new BounceMailboxSignInFailure(reason as never));
+  });
+});
+
+describe("what a sign-in that was not saved tells the administrator (ALP-1172)", () => {
+  it("fails a Microsoft sign-in with no address without a word of Google", async () => {
+    const fetchImpl = provider(200, { access_token: "a", refresh_token: "r" });
+    await expect(
+      exchangeBounceMailboxCode(MICROSOFT_APP, { code: "code-1", codeVerifier: "verifier-1", redirectUri: REDIRECT }, fetchImpl),
+    ).rejects.toEqual(new BounceMailboxSignInFailure("no-address"));
+  });
+
+  it.each(["changed", "no-address"] as const)("says how to remove the access Google gave, and when not to, for %s-google only", (reason) => {
+    const plain = BOUNCE_MAILBOX_SIGN_IN_ERRORS[reason];
+    const atGoogle = BOUNCE_MAILBOX_SIGN_IN_ERRORS[`${reason}-google`];
+    expect(plain).not.toMatch(/Google/);
+    expect(atGoogle).toBe(
+      `${plain} Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at myaccount.google.com/permissions.`,
+    );
+  });
+
+  it("asks for the app to be removed only if it is still listed, when Google did not confirm", () => {
+    expect(BOUNCE_MAILBOX_GOOGLE_ACCESS["not-confirmed"]).toContain("myaccount.google.com/permissions and remove your club's app if it is listed.");
   });
 });
 

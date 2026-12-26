@@ -178,6 +178,19 @@ export function bounceMailboxClientSecretProblem(secret: string): string | null 
   return null;
 }
 
+/** Where a person removes an app's access to their own Google account. */
+const GOOGLE_APP_ACCESS_PAGE = "myaccount.google.com/permissions";
+
+const NO_ADDRESS = "The provider did not say which mailbox signed in. Check the app registration asks for the account's email address.";
+const CHANGED = "Someone else changed the bounce mailbox at the same time. Reload the page and try again.";
+
+/**
+ * Added when Google had already given access to a sign-in that was then not
+ * saved (ALP-1172): the site holds no token to cancel it with. Google cancels
+ * a grant for every site and sign-in that uses it, hence the two conditions.
+ */
+const UNSAVED_GOOGLE_ACCESS = `Google still allows the access you just gave. If you will not sign in with that Google account again, no other site uses that access and this card does not show that mailbox, remove your club's app from the account at ${GOOGLE_APP_ACCESS_PAGE}.`;
+
 /**
  * Why a sign-in did not finish, as the callback tells the screen. A closed
  * list: the screen shows its own sentence for each and never text from the
@@ -191,10 +204,13 @@ export const BOUNCE_MAILBOX_SIGN_IN_ERRORS = {
   "token-refused":
     "The provider would not finish the sign-in. Check the client id, client secret and redirect address in your app registration.",
   "unreachable": "The provider could not be reached. Try again in a few minutes.",
-  "no-address": "The provider did not say which mailbox signed in. Check the app registration asks for the account's email address.",
+  "no-address": NO_ADDRESS,
+  "no-address-google": `${NO_ADDRESS} ${UNSAVED_GOOGLE_ACCESS}`,
   "no-refresh-token":
     "The provider did not grant lasting access. Remove this app's access from the account, then sign in again.",
-  "changed": "Someone else changed the bounce mailbox at the same time. Reload the page and try again.",
+  "changed": CHANGED,
+  // Lost after Google had given access; "changed" alone is a loss before that, or at Microsoft.
+  "changed-google": `${CHANGED} ${UNSAVED_GOOGLE_ACCESS}`,
   // The same sign-in returned twice (a reload while the first was connecting): the first one carries on.
   "in-progress": "This sign-in is already finishing. Reload the page to see the result.",
   "not-allowed": "Only a Full Admin can connect the bounce mailbox.",
@@ -205,9 +221,6 @@ export type BounceMailboxSignInError = keyof typeof BOUNCE_MAILBOX_SIGN_IN_ERROR
 export function isBounceMailboxSignInError(value: unknown): value is BounceMailboxSignInError {
   return typeof value === "string" && Object.hasOwn(BOUNCE_MAILBOX_SIGN_IN_ERRORS, value);
 }
-
-/** Where a person removes an app's access to their own Google account. */
-const GOOGLE_APP_ACCESS_PAGE = "myaccount.google.com/permissions";
 
 /** The audit entry that names the account an administrator must remove access from; the instruction below quotes it. */
 export const GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY = "Could not confirm the bounce mailbox's earlier access is cancelled at Google";
@@ -224,7 +237,7 @@ export const GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY = "Could not confirm the bounce
 export const BOUNCE_MAILBOX_GOOGLE_ACCESS = {
   "cancelled": "Google confirmed that this site's earlier access to the mailbox is cancelled.",
   "not-confirmed":
-    `Google did not confirm that this site's earlier access to a mailbox is cancelled. Remove it yourself: find “${GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY}” in the audit log, sign in to the Google account it names, go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app. If there is a second new entry, do the same for its account.`,
+    `Google did not confirm that this site's earlier access to a mailbox is cancelled. Remove it yourself: find “${GOOGLE_ACCESS_NOT_CONFIRMED_SUMMARY}” in the audit log, sign in to the Google account it names, go to ${GOOGLE_APP_ACCESS_PAGE} and remove your club's app if it is listed. If there is a second new entry, do the same for its account.`,
   // A copy of the live site's data holds the live site's access, so only the declared live site asks (`INV-CONFIG-003`).
   "not-live-site":
     `Google was not asked to cancel the earlier access, because this site is not confirmed as your club's live site, and cancelling could stop the live site reading the mailbox. If no other site uses that access, remove your club's app at ${GOOGLE_APP_ACCESS_PAGE}.`,

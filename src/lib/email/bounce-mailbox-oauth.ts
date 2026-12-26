@@ -214,7 +214,8 @@ export async function exchangeBounceMailboxCode(
   const { refresh_token: refreshToken, id_token: idToken } = result.body;
   if (typeof refreshToken !== "string" || !refreshToken) throw new BounceMailboxSignInFailure("no-refresh-token");
   const address = signedInAddress(app.provider, idToken);
-  if (!address) throw new BounceMailboxSignInFailure("no-address");
+  // The access was given all the same, and the token is not kept.
+  if (!address) throw new BounceMailboxSignInFailure(app.provider === "GOOGLE" ? "no-address-google" : "no-address");
   return { refreshToken, address };
 }
 

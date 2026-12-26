@@ -14,7 +14,7 @@ import {
 } from "@/lib/integration-credentials";
 import { prisma } from "@/lib/prisma";
 import { isPrismaUniqueConstraintError } from "@/lib/prisma-errors";
-import { cancelGoogleGrant, GOOGLE_ACCESS_CANCEL_NEXT, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
+import { cancelGoogleGrant, googleAccessCancelNext, readStoredGoogleGrant } from "./bounce-mailbox-google-access";
 import { bounceMailboxRedirectUri, type ProviderFetch } from "./bounce-mailbox-oauth";
 import {
   BOUNCE_MAILBOX_OAUTH_IMAP,
@@ -303,7 +303,7 @@ export async function saveBounceMailboxSettings(params: {
         details:
           `changed: ${changedFields.join(", ") || "none"}; mailbox ${draft.username} at ${draft.host}:${draft.port}, folder ${draft.folder}` +
           (password !== null ? "; password replaced" : "") +
-          (droppedGrant ? `; ${GOOGLE_ACCESS_CANCEL_NEXT}` : ""),
+          (droppedGrant ? `; ${googleAccessCancelNext(droppedGrant)}` : ""),
       },
       tx,
     );
@@ -359,7 +359,7 @@ export async function turnOffBounceMailbox(params: {
         entityType: "BounceMailboxSettings",
         entityId: BOUNCE_MAILBOX_SETTINGS_ID,
         summary: "Turned off bounce mailbox reading and removed its password or sign-in",
-        details: grant ? GOOGLE_ACCESS_CANCEL_NEXT : undefined,
+        details: grant ? googleAccessCancelNext(grant) : undefined,
       },
       tx,
     );
