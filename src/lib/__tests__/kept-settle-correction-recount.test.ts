@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   floor: vi.fn(),
   sendFloorAlert: vi.fn(),
   sendOwed: vi.fn(),
+  sendOwedNotices: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: { xeroObjectLink: { findFirst: mocks.linkFindFirst, findMany: mocks.linkFindMany } } }));
@@ -30,6 +31,8 @@ vi.mock("@/lib/xero-inbound/credit-note-bank-transfer-floor", () => ({
 }));
 // #5289 F: the owed floor alert's claim and send, pinned against PostgreSQL in bank-transfer-floor-corrections.realdb.test.ts.
 vi.mock("@/lib/xero-inbound/kept-settle-floor-alert", () => ({ sendOwedKeptFloorAlerts: mocks.sendOwed }));
+// ALP-1131: the late-cash notice, sent on the same terms; its own claim and send are pinned in `late-cash-notice.test.ts`.
+vi.mock("@/lib/xero-inbound/late-cash-notice", () => ({ sendOwedLateCashNotices: mocks.sendOwedNotices }));
 vi.mock("@/lib/xero-inbound/account-credit-modification-notes", () => ({
   readModificationNoteCash: mocks.readModificationNoteCash,
 }));
@@ -115,8 +118,13 @@ describe("afterKeptSettleCommits (#4449)", () => {
     expect(mocks.repair).not.toHaveBeenCalled();
   });
 
-  it("a failure to send is logged and never stops the recount", async () => {
-    mocks.sendOwed.mockRejectedValue(new Error("db down"));
+  it("MUTATION (ALP-1131): sends the payment's owed late-cash notices too, a replay included", async () => {
+    await afterKeptSettleCommits(INVOICE_ID, PAYMENT_ID, { correctionNotes: [] }, format);
+    expect(mocks.sendOwedNotices).toHaveBeenCalledExactlyOnceWith({ paymentId: PAYMENT_ID }, format);
+  });
+
+  it.each(["sendOwed", "sendOwedNotices"] as const)("a failure to send (%s) is logged and never stops the recount", async (sender) => {
+    mocks[sender].mockRejectedValue(new Error("db down"));
     await expect(afterKeptSettleCommits(INVOICE_ID, PAYMENT_ID, { correctionNotes: [{ id: "note-1", appliedCents: 10_000 }] }, format)).resolves.toEqual([]);
     expect(mocks.loggerError).toHaveBeenCalled();
     expect(mocks.repair).toHaveBeenCalled();

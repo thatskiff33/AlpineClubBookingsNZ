@@ -4,6 +4,7 @@ import type { ClubFormat } from "@/lib/club-format";
 import {
   asIbSettlementFigureCheckSnapshot,
   CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED,
+  IB_LATE_CASH_UNPROVED_EVENT_KIND,
   IB_SETTLEMENT_FIGURE_CHECK_EVENT_KIND,
   IB_UNCOUNTED_NOTE_EXCESS_CLOSED_EVENT_REASON,
 } from "@/lib/manual-settlement-reversal-event";
@@ -13,6 +14,7 @@ import {
   raiseCashSettlementAlert,
 } from "./settle-from-cash-notice";
 import { sendOwedKeptFloorAlerts } from "./kept-settle-floor-alert";
+import { sendOwedLateCashNotices } from "./late-cash-notice";
 
 const pendingMarkerWhere = {
   type: BookingEventType.CANCELLED,
@@ -23,11 +25,14 @@ const pendingMarkerWhere = {
 } satisfies Prisma.BookingEventWhereInput;
 
 /**
- * A settlement-figure marker whose alert email ran out of retries (#4446). The
- * count and the stuck-states rows both read it (#4959, `INV-SSOT`).
+ * A settlement-figure marker (#4446) or late-cash notice (ALP-1131) whose alert
+ * email ran out of retries. The count and the stuck-states rows both read it
+ * (#4959, `INV-SSOT`).
  */
 const exhaustedMarkerWhere = {
-  ...pendingMarkerWhere,
+  type: pendingMarkerWhere.type,
+  reason: pendingMarkerWhere.reason,
+  OR: [{ snapshot: pendingMarkerWhere.snapshot }, { snapshot: { path: ["kind"], equals: IB_LATE_CASH_UNPROVED_EVENT_KIND } }],
   AND: [
     ...pendingMarkerWhere.AND,
     { snapshot: { path: ["alertUndeliveredCount"], gte: CASH_SETTLEMENT_ALERT_MAX_UNDELIVERED } },
@@ -39,7 +44,7 @@ export async function countExhaustedCashSettlementAlerts(): Promise<number> {
   return prisma.bookingEvent.count({ where: exhaustedMarkerWhere });
 }
 
-/** The booking whose settlement-figure alert was never delivered (#4959). */
+/** The booking whose settlement-figure alert or late-cash notice was never delivered (#4959). */
 export interface ExhaustedCashSettlementAlert {
   id: string;
   createdAt: Date;
@@ -81,6 +86,8 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
   // #5289 F (D4): a kept settle's floor alert still owed, claimed before it is sent, so this run and a
   // retried delivery never both send it. Its failures are logged by the sender and left for the next run.
   const keptFloorAlertsSent = await sendOwedKeptFloorAlerts({ writtenBefore }, format);
+  // ALP-1131: the late-cash notice, by the same sender and on the same terms.
+  const lateCashNoticesSent = await sendOwedLateCashNotices({ writtenBefore }, format);
   const rows = await prisma.bookingEvent.findMany({
     where: {
       ...pendingMarkerWhere,
@@ -113,5 +120,5 @@ export async function retryCashSettlementAlerts(format: ClubFormat): Promise<num
       format,
     });
   }
-  return candidates + keptFloorAlertsSent;
+  return candidates + keptFloorAlertsSent + lateCashNoticesSent;
 }

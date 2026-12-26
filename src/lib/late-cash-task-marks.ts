@@ -11,8 +11,8 @@ import { nonNegativeCentsSchema } from "@/lib/cents-schema";
 
 /**
  * `INV-PAY-025`: THE OCCURRENCE-KEY PREFIX of a hand-back raised for a LATER
- * bank transfer on a cancelled booking's invoice, once an earlier one was
- * credited or owed back (`later-cash-hand-back.ts`). A cancellation's OWN
+ * bank transfer on a cancelled booking's invoice, once an earlier payment was
+ * dealt with (`later-cash-hand-back.ts`). A cancellation's OWN
  * hand-back, so it is deliberately not a non-cancellation prefix.
  */
 export const LATER_CASH_HAND_BACK_KEY_PREFIX = "later-cash-hand-back:";
