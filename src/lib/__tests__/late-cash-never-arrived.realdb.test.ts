@@ -124,7 +124,7 @@ async function expectBooks({ cancelCreditCents = 0, ...figures }: { netCents: nu
   expect(facts ? classifyHandBacks(BOOKING_ID, facts) : []).toEqual([]);
 }
 
-async function close(taskId: string, dismissReason: "raised-in-error" | "never-arrived"): Promise<unknown> {
+async function close(taskId: string, dismissReason: "raised-in-error" | "never-arrived" | "club-keeps"): Promise<unknown> {
   const { resolveManualRefundTask } = await import("@/lib/manual-refund-task-resolution");
   return resolveManualRefundTask({ taskId, resolution: "dismissed", note: "Checked the bank statement", actingMemberId: OFFICER_ID, recordedNightPrices: null, dismissReason }, CLUB_FORMAT_TEST);
 }
@@ -227,6 +227,17 @@ async function markedPaidByOlderServer(taskId: string, receiptCents: number): Pr
   const unfinished = vi.spyOn(await import("@/lib/manual-refund-task-four-way-state"), "assertNoUnfinishedReopen").mockImplementation(() => undefined);
   try {
     await markPaid(taskId);
+  } finally {
+    unfinished.mockRestore();
+  }
+  await prisma.manualRefundTask.update({ where: { id: taskId }, data: { neverArrivedReceiptCents: receiptCents } });
+}
+
+/** What the release before writes when it closes a task it put back as kept by the club: this door's close, which it has too, without finishing the reopen first and with the receipt's column left set. */
+async function keptByOlderServer(taskId: string, receiptCents: number): Promise<void> {
+  const unfinished = vi.spyOn(await import("@/lib/manual-refund-task-four-way-state"), "assertNoUnfinishedReopen").mockImplementation(() => undefined);
+  try {
+    await close(taskId, "club-keeps");
   } finally {
     unfinished.mockRestore();
   }
@@ -954,6 +965,23 @@ async function putBack(taskId: string): Promise<unknown> {
       await putBack(mistakeId);
       expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 18_000, 5_000]);
       await expectBooks({ netCents: 0, receivedCents: 35_000, refundedCents: 0, owedCents: 23_000 });
+    });
+
+    it("OLDER SERVER, CLOSED AGAIN AS KEPT BY THE CLUB: the receipt stays at 0 beside the money kept, and a put-back here restores it and owes the money again", async () => {
+      const mistakeId = await mistakeRaised("MEMBER");
+      await close(mistakeId, "never-arrived");
+      await putBackByOlderServer(mistakeId);
+      await keptByOlderServer(mistakeId, 18_000);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "DISMISSED", dismissalOutcome: "CLUB_KEEPS", neverArrivedReceiptCents: 18_000 });
+      // A stated limit: the club is recorded as keeping 180 dollars that no receipt holds, so Net Collected reads low by them.
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 0]);
+      await expectBooks({ netCents: 0, receivedCents: 12_000, refundedCents: 0, owedCents: 0 });
+      await deliverPayments([FIRST, MISTAKE]);
+      expect(await tasksNow()).toHaveLength(1);
+      await putBack(mistakeId);
+      expect(await taskNow(mistakeId)).toMatchObject({ status: "OPEN", dismissalOutcome: null, neverArrivedReceiptCents: null });
+      expect((await receiptsNow()).map((receipt) => receipt.amountCents)).toEqual([12_000, 18_000]);
+      await expectBooks({ netCents: 0, receivedCents: 30_000, refundedCents: 0, owedCents: 18_000 });
     });
 
     it("MUTATION OLDER SERVER, MARKED PAID BESIDE ITS REPLACEMENT: the newer task is not paid as well, and closes as raised in error", async () => {

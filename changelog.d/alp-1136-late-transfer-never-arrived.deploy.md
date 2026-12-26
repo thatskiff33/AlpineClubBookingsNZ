@@ -4,9 +4,16 @@ owner
 
 ## What to do
 
-Do not close or put back a late bank transfer refund until the update has finished. One put back during the update may show less than the bank transfer: return the rest by hand and raise its Xero credit note by hand.
+Before or during the deploy, tell every finance officer not to close or put back a late bank transfer refund in **Money to settle** until the old version has fully stopped. This also holds for as long as the old version runs after a rollback. A server on the old version does not know the new choice **The money never arrived**. If it puts back a refund closed that way, the bank transfer stays out of the booking's payments, and closing or paying the refund there can leave the payments wrong or the same money owed twice.
 
-Then look for one that was closed as **Raised in error** because the money never came. If there is none, there is nothing to do. Closed tasks are listed for 30 days in **Money to settle**, on the admin payments page. For each one:
+Once the old version has fully stopped, check whether any late bank transfer refund was closed, put back or paid while both versions were running. If none was, go on to the last part. For each one:
+
+1. Open its booking and use **Sync from Xero now**, so the new version reads the invoice again and owes anything the old version left out.
+2. If it was put back and shows less than the bank transfer, return the rest by hand and raise its Xero credit note by hand.
+3. If it was put back and then closed again as **Raised in error** or as kept by the club, it still reads "The money never arrived" or shows the transfer missing from the booking's payments. Put it back and close it again the same way, so the payments count the transfer.
+4. If it was put back and marked paid, the booking's payments stay short by that transfer: ask the treasurer to note it. If another refund on the same booking then refuses **Mark paid**, follow the message it gives.
+
+Then look for a refund that was closed as **Raised in error** before this update because the money never came. If there is none, there is nothing more to do. Closed tasks are listed for 30 days in **Money to settle**, on the admin payments page. For each one:
 
 1. Check the bank statement and the invoice in Xero.
 2. If real money has arrived since and nobody has returned it, put the task back and pay it. If the amount is different, leave the task closed, return the money and raise its Xero credit note by hand.
